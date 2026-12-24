@@ -2,7 +2,7 @@
 namespace cheaphand.tui
 
 /// Slash commands: name, arguments and what each does.
-priv const COMMANDS: [(str, str, str); 25] = [
+priv const COMMANDS: [(str, str, str); 26] = [
     ("help", "", "keys and commands"),
     ("model", "[NAME [EFFORT]] [default]", "pick or name a model"),
     ("effort", "[LEVEL] [default]", "how hard the model thinks"),
@@ -12,6 +12,7 @@ priv const COMMANDS: [(str, str, str); 25] = [
     ("copy", "[code|output|command]", "copy the last answer, or part of it"),
     ("rewind", "", "go back to an earlier message, with or without the files"),
     ("undo", "", "put back the files the last turn changed"),
+    ("find", "WORDS", "look for words in the conversation, the last first"),
     ("diff", "", "what the last turn changed in the files"),
     ("fork", "", "go on in a copy, from here or an earlier message"),
     ("compact", "[WHAT TO KEEP]", "summarize to free up context"),
@@ -32,7 +33,7 @@ priv const COMMANDS: [(str, str, str); 25] = [
 
 priv const KEYS: str = "Drag over text to copy it. Click a command or a thought to open or fold it, and click an answer to a question to give it.
 Tab goes from block to block: Enter opens or folds it, Ctrl-Y copies it. Ctrl-Y alone copies the selection or the last answer.
-End goes back to the bottom. @shot.png in a message sends that picture, and so does dropping the file here.
+End goes back to the bottom. @ in a message offers the project's files. A picture named that way is sent, and so is one that is dropped here.
 Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
 Esc stops the model. A message sent while it works reaches it at its next step.
 !COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself.
@@ -52,8 +53,9 @@ priv fn Screen.hide(mut s: Screen) {
 }
 
 /// The commands and skills that go with what is typed, shown while it is a single `/word`.
-priv fn Screen.offer(mut s: Screen) {
-    if s.list != List.None && s.list != List.Commands { return }
+fn Screen.offer(mut s: Screen) {
+    if s.list != List.None && s.list != List.Commands && s.list != List.Files { return }
+    if s.offer_files() { return }
     let t = s.input.text()
     if !t.starts_with("/") || t.contains(" ") || t.contains("\n") {
         s.hide()
@@ -103,6 +105,10 @@ pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
     }
     if ctrl && k.code == 'd' && s.input.is_empty() {
         s.leaving = .Close
+        return
+    }
+    if ctrl && k.code == 'f' {
+        s.find_text("")
         return
     }
     if ctrl && k.code == 'o' {
@@ -194,10 +200,11 @@ priv fn Screen.list_key(mut s: Screen, k: tui.KeyEvent) -> bool {
         }
         return false
     }
-    if k.code == terminal.KEY_ENTER {
+    if k.code == terminal.KEY_ENTER || (s.list == List.Files && k.code == terminal.KEY_TAB) {
         s.take_choice()
         return true
     }
+    if s.list == List.Files { return false }
     // Typing goes back to the message.
     s.hide()
     false
@@ -236,6 +243,7 @@ priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
             s.moving = true
             s.tell(.Fork { at: value.clone() })
         },
+        .Files => s.take_file(value),
         .Ways => s.go_back(value),
         .Sessions => s.open(value),
         .Copies => s.keep(value, "the code block"),
@@ -306,6 +314,7 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
     else if name == "rewind" { s.travel(.Rewind) }
     else if name == "undo" { s.travel(.Undo) }
     else if name == "fork" { s.travel(.Fork) }
+    else if name == "find" { s.find_text(rest) }
     else if name == "diff" { s.show_diff() }
     else if name == "rename" { if rest == "" { s.wrong("Give it a name: /rename NAME.") } else { s.tell(.Rename { title: rest }) } }
     else if name == "export" { s.ask("session.export", obj().text("session", s.session).text("path", rest).done(), .Export) }

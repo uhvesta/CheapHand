@@ -12,6 +12,7 @@ pub enum Ask {
     /// The settings, to show as a list or only to know.
     Settings { show: bool },
     Export,
+    Files,
     Nothing,
 }
 
@@ -32,7 +33,7 @@ pub struct Skill { pub name: str, pub description: str, pub path: str }
 pub struct Choice { pub label: str, pub hint: str, pub value: str }
 
 @derive(Eq, Show, Copy)
-pub enum List { None, Commands, Models, Efforts, Sessions, Copies, Scope, Settings, Values, Points, Forks, Ways }
+pub enum List { None, Commands, Models, Efforts, Sessions, Copies, Scope, Settings, Values, Points, Forks, Ways, Files }
 
 /// How much output of a running command is kept.
 priv const MOST_RUNNING: u64 = 262_144
@@ -132,6 +133,12 @@ pub struct Screen {
     pub can_back: str = ""
     /// This front end asked to go on in another session.
     pub moving: bool = false
+    /// The project's files, for picking one with @, and when they were asked for.
+    pub files: Vec<str> = []
+    pub files_at: u64 = 0
+    /// What /find looks for, in small letters, and which place it is at.
+    pub sought: str = ""
+    pub sought_at: u64 = 0
     /// Lines under a list on what its choices do.
     pub about: Vec<str> = []
     /// A session was opened with what the command line asked for.
@@ -265,6 +272,10 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
             }
             if now.is_empty() { s.note("There are no other sessions in this folder.") } else { s.show(.Sessions, now) }
         },
+        .Files => {
+            s.files = copilot.json.get_texts(r, "files")
+            if s.list == List.None || s.list == List.Files { s.offer() }
+        },
         .Settings { show } => {
             s.read_settings(r)
             if show { s.offer_settings() }
@@ -283,6 +294,7 @@ priv fn origin_of(x: std.json.Value) -> str {
 
 pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {
     s.wrong(why)
+    s.moving = false
     if ask == Ask.Open && !s.after.is_empty() {
         // What couldn't be sent goes back to where it was typed.
         s.input.set_text(std.text.join(s.after, "\n"))

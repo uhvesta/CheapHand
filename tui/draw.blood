@@ -236,7 +236,8 @@ priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
             for p in l.spans { x.spans.push(p.clone()) }
             out.push(x)
         } }
-        if s.list != List.Commands { out.push(Line.of("  Enter or a click picks, Esc leaves it as it is", faint)) }
+        if s.list == List.Files { out.push(Line.of("  Enter or Tab takes it, Esc closes the list", faint)) }
+        else if s.list != List.Commands { out.push(Line.of("  Enter or a click picks, Esc leaves it as it is", faint)) }
         return out
     }
     if s.questions.is_empty() { return out }

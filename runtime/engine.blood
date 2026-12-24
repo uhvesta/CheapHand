@@ -101,6 +101,7 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     e.core.start(mut fx)
     let out: Vec<Event> = []
     e.apply(e.core.session.clone(), move fx, mut out)
+    if e.files.off == "" { e.snap(.Warm, mut out) }
     // A turn that was cut off has no copy of its files yet.
     let n = e.files.turns.list.len()
     if n > 0 && e.files.off == "" && e.files.turns.list[n - 1].before.tree != "" && e.files.turns.list[n - 1].after.tree == "" {

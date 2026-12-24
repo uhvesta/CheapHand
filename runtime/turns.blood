@@ -91,6 +91,8 @@ fn Turns.until(t: Turns, at: str) -> Vec<Turn> {
 /// Something to be done by `cheaphand snapshot`, one after the other.
 @derive(Eq)
 enum SnapWork {
+    /// Everything once, so that the first turn needn't wait for it.
+    Warm,
     /// The files before the turn at `i`, and after it.
     Before { i: u64 },
     After { i: u64 },
@@ -148,7 +150,7 @@ fn Files.holds(f: Files) -> bool {
 fn Files.request(f: Files, w: SnapWork) -> std.json.Value {
     let o = copilot.json.Obj.new().text("root", f.root)
     match w {
-        .Before { .. } => (move o).text("work", "take").done(),
+        .Warm | .Before { .. } => (move o).text("work", "take").done(),
         .After { i } => (move o).text("work", "take").text("since", f.turns.list[i].before.tree).done(),
         .Plan { at } => {
             let list: Vec<std.json.Value> = []
@@ -278,15 +280,12 @@ fn Engine.snap_result(mut e: Engine, w: SnapWork, v: std.json.Value, mut out: Ve
     let why = copilot.json.get_text(v, "why")
     let home = e.core.opts.home.clone()
     match w {
+        .Warm => if why != "" { e.no_copies(why) },
         .Before { i } => if why == "" {
             e.files.turns.list[i].before = Snap.from_json(copilot.json.get(v, "now"))
             // Kept at once, for a turn that is cut off.
             e.files.turns.save(home, e.core.session)
-        } else if e.files.off == "" {
-            // From now on without, here and in later sessions of this project.
-            e.files.off = why.clone()
-            let _ = try std.sys.write_text(off_mark(home, e.files.root), "$why\n")
-        },
+        } else { e.no_copies(why) },
         .After { i } => if why == "" {
             e.files.turns.list[i].after = Snap.from_json(copilot.json.get(v, "now"))
             e.files.turns.list[i].files = read_file_changes(v, "files")
@@ -323,6 +322,13 @@ fn Engine.snap_result(mut e: Engine, w: SnapWork, v: std.json.Value, mut out: Ve
             }
         },
     }
+}
+
+/// From now on without copies, here and in later sessions of this project.
+fn Engine.no_copies(mut e: Engine, why: str) needs { std.sys.Fs } {
+    if e.files.off != "" { return }
+    e.files.off = why.clone()
+    let _ = try std.sys.write_text(off_mark(e.core.opts.home, e.files.root), "$why\n")
 }
 
 /// Leaves this session for one that ends before the message `at`, or for the one that was left

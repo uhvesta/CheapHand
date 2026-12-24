@@ -306,6 +306,7 @@ priv fn Server.act(mut v: Server, at: u64, method: str, p: std.json.Value) -> Do
         return Done { result: cheaphand.describe_settings(load()?) }
     }
     if method == "session.open" { return v.open(at, p)? }
+    if method == "folder.files" { return Done { result: copilot.json.Obj.new().put("files", copilot.json.texts(cheaphand.project_files(folder_of(p)?))).done() } }
     if method == "folder.info" || method == "folder.trust" { return Done { result: folder(folder_of(p)?, method == "folder.trust")? } }
     let .Some(name) = (try std.text.strip_prefix(method, "session.")).ok() else { fail RpcError { code: -32601, message: "There is no method $method." } }
     let id = copilot.json.get_text(p, "session")
