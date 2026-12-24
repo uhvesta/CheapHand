@@ -4,17 +4,17 @@ namespace cheaphand.tui
 /// Slash commands: name, arguments and what each does.
 priv const COMMANDS: [(str, str, str); 14] = [
     ("help", "", "keys and commands"),
-    ("model", "[NAME [EFFORT]]", "change the model, or list the models"),
+    ("model", "[NAME [EFFORT]]", "pick or name a model"),
     ("new", "", "start a new session"),
-    ("resume", "", "go on with an earlier session of this folder"),
-    ("compact", "", "summarize the conversation to free context"),
-    ("skills", "", "list the skills; /NAME runs one"),
+    ("resume", "", "go on with an earlier session"),
+    ("compact", "", "summarize to free up context"),
+    ("skills", "", "list the skills (/NAME runs one)"),
     ("mcp", "", "list the MCP servers"),
-    ("trust", "", "load this folder's instructions, skills and MCP servers"),
-    ("yolo", "", "run tool calls without asking, or ask again"),
+    ("trust", "", "load this project's skills and rules"),
+    ("yolo", "", "stop asking before commands"),
     ("usage", "", "tokens of this session"),
     ("login", "", "sign in to GitHub Copilot"),
-    ("detach", "", "leave, and let the session finish in the background"),
+    ("detach", "", "leave while the model goes on"),
     ("quit", "", "end the session and leave"),
     ("exit", "", "the same as /quit"),
 ]
@@ -46,7 +46,7 @@ priv fn Screen.offer(mut s: Screen) {
     }
     let word = t[1..].clone()
     let now: Vec<Choice> = []
-    for c in COMMANDS { if c.0.starts_with(word) && c.0 != "exit" { now.push(Choice { label: "/${c.0}${if c.1 == "" { "" } else { " ${c.1}" }}", hint: c.2.clone(), value: c.0.clone() }) } }
+    for c in COMMANDS { if c.0.starts_with(word) && c.0 != "exit" { now.push(Choice { label: "/${c.0}", hint: c.2.clone(), value: c.0.clone() }) } }
     for k in s.skills { if k.name.starts_with(word) { now.push(Choice { label: "/${k.name}", hint: cheaphand.text.first_line(k.description, 100), value: k.name.clone() }) } }
     if now.is_empty() { s.hide() } else {
         let at = std.num.min(s.at, now.len() - 1)

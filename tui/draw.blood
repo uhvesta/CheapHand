@@ -8,7 +8,7 @@ priv const QUESTION_ROWS: u64 = 12
 priv const INPUT_ROWS: u64 = 8
 
 priv fn style_of(t: tui.Theme, l: Look) -> tui.Style {
-    let pen = match l.ink { .Text => t.text, .Quiet => t.quiet, .Faint => t.faint, .Accent => t.accent, .Ok => t.ok, .Warn => t.warn, .Danger => t.danger }
+    let pen = match l.ink { .Text => t.text, .Quiet => t.quiet, .Faint => t.faint, .Accent => t.link, .Ok => t.ok, .Warn => t.warn, .Danger => t.danger }
     tui.Style { foreground: pen.foreground, attributes: pen.attributes, bold: l.bold, dim: l.dim, italic: l.italic, underline: l.underline, strike: l.strike, reverse: l.reverse }
 }
 
@@ -76,7 +76,7 @@ pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
         }
         let (left, right) = s.footer(now)
         v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1 }, gap: 1 }) { mut v =>
-            v.text(left, tui.TextOptions { width: .Fill, foreground: if s.busy { theme.accent.foreground } else { theme.faint.foreground } })
+            v.text(left, tui.TextOptions { width: .Fill, foreground: if !s.questions.is_empty() || s.warned { theme.warn.foreground } else if s.busy { theme.link.foreground } else { theme.faint.foreground } })
             v.text(right, tui.TextOptions { foreground: if s.yolo { theme.warn.foreground } else { theme.faint.foreground } })
         }
     }
@@ -140,7 +140,18 @@ priv fn Screen.greeting(s: Screen, width: u64) -> Vec<Line> {
     let out: Vec<Line> = [Line.of("cheaphand ${cheaphand.VERSION}", Look { bold: true })]
     out.push(Line.of(cheaphand.text.cut(cheaphand.text.tilde(s.cwd, s.user_home), width), quiet))
     out.push(Line {})
-    out.push(Line.of("Commands run as you, with no sandbox; you approve each one unless you turn on /yolo.", quiet))
+    for l in wrap("Commands run as you, with no sandbox; you approve each one unless you turn on /yolo.", width, quiet) { out.push(l.clone()) }
+    out.push(Line {})
+    for c in [("/skills", "kinds of task it has instructions for"), ("/compact", "summarize a long conversation"), ("/model", "pick a model"), ("/help", "everything else")] {
+        let l = Line.of("  ${c.0}", Look { ink: .Accent })
+        let pad = c.0.len()
+        while pad < 11 {
+            l.add(" ", quiet)
+            pad += 1
+        }
+        l.add(cheaphand.text.cut(c.1, if width > 15 { width - 13 } else { 1 }), quiet)
+        out.push(l)
+    }
     out
 }
 
@@ -187,7 +198,9 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
     let keys = Line.of("  y", Look { ink: .Warn, bold: true })
     keys.add(" yes   ", faint)
     keys.add("a", Look { ink: .Warn, bold: true })
-    keys.add(" yes, and don't ask again for ${q.tool} in this session   ", faint)
+    // Every answer has to be in view, also in a narrow window.
+    let long = " yes, and don't ask again for ${q.tool} in this session   "
+    keys.add(if std.text.str_width(long) + 18 <= width { long } else { " always this session   " }, faint)
     keys.add("n", Look { ink: .Warn, bold: true })
     keys.add(" no", faint)
     out.push(keys)
@@ -204,7 +217,8 @@ priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
             "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}, Esc stops"
         }
         else if s.up > 0 { "${s.up} lines below" }
-        else if s.session == "" || !s.ready { "" }
+        else if s.session != "" && !s.ready { "${tui.kit.spinner_glyph(now / 120_000_000)} Starting the Copilot runtime" }
+        else if s.session == "" { "" }
         else if s.title != "" { s.title.clone() }
         else { cheaphand.text.tilde(s.cwd, s.user_home) }
     let parts: Vec<str> = []
