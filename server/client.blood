@@ -1,0 +1,79 @@
+/// The client side, for a front end written in Blood: finds the server, or starts it, and talks
+/// to it. The caller owns the socket, so one task can read while another sends.
+namespace cheaphand.server
+
+@derive(Eq, Show)
+pub struct NoServer { pub why: str }
+
+priv const START_NS: u64 = 5_000_000_000
+
+/// Connects to the server of this cheaphand folder. When none runs, starts `program serve` in the
+/// background; it leaves by itself once nobody needs it. A server of another version is asked to
+/// make way, which it does unless a session is at work there.
+pub fn reach(home: str, program: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { NoServer } {
+    if knock(home) is .Some(fd) {
+        let held = Lines.new()
+        let info = ask(fd, mut held, "server.info", copilot.json.Obj.new().done()) catch { _ => .Null }
+        if copilot.json.get_text(info, "version") == cheaphand.VERSION && copilot.json.get_num(info, "protocol") == PROTOCOL { return fd }
+        let r = ask(fd, mut held, "server.stop", copilot.json.Obj.new().done()) catch { _ => .Null }
+        std.sys.Net.close_quiet(move fd)
+        if !copilot.json.get_flag(r, "stopped") {
+            fail NoServer { why: "Another version of cheaphand has a session at work here. Wait for it, or end it with `cheaphand stop`." }
+        }
+    }
+    let cmd = std.sys.command(program)
+    for a in ["serve", "--leave"] { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true }
+    let from = std.sys.Clock.now()
+    let tried: u64 = 0
+    loop {
+        // An old server may still be on its way out, holding the lock, so start again now and then.
+        if tried % 25 == 0 {
+            let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail NoServer { why: "The server can't be started ($program serve)." } }
+            match move std.sys.IoChild.detach(move child) {
+                .Ok(_) => {},
+                .Err(e) => {
+                    let std.sys.IoDetachError { child: c, .. } = move e
+                    std.sys.IoChild.abort(move c)
+                },
+            }
+        }
+        tried += 1
+        if knock(home) is .Some(fd) { return fd }
+        if std.sys.Clock.now() - from > START_NS { fail NoServer { why: "The server doesn't start. Run `cheaphand serve` to see why." } }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+    }
+}
+
+/// Connects if a server is there.
+pub fn knock(home: str) -> Option<std.os.Fd> needs { std.sys.Unix } { (try std.sys.Unix.connect(socket_path(home))).ok() }
+
+pub fn send(fd: std.os.Fd, id: u64, method: str, move params: std.json.Value) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.send(fd, request_line(id, method, move params))?
+}
+
+/// Waits for bytes and answers the frames they complete; `None` once the server is gone.
+pub fn receive(fd: std.os.Fd, mut held: Lines) -> Option<Vec<Frame>> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    let n = std.sys.Net.recv(fd, mut buf) catch { _ => 0 }
+    if n == 0 { return .None }
+    held.feed(buf.view_of())
+    let out: Vec<Frame> = []
+    for text in held.take() { if (try read_frame(text)).ok() is .Some(f) { out.push(f) } }
+    .Some(out)
+}
+
+/// Sends one request and waits for its answer, before any session is open on this connection.
+pub fn ask(fd: std.os.Fd, mut held: Lines, method: str, move params: std.json.Value) -> std.json.Value needs { std.sys.Net } fails { RpcError } {
+    send(fd, 1, method, move params) catch { _ => fail RpcError { code: 1, message: "The server is gone." } }
+    loop {
+        let .Some(frames) = receive(fd, mut held) else { fail RpcError { code: 1, message: "The server is gone." } }
+        for f in frames {
+            match f {
+                .Reply { result, .. } => return result.clone(),
+                .Fault { error, .. } => fail error.clone(),
+                _ => {},
+            }
+        }
+    }
+}

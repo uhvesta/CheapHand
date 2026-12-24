@@ -7,12 +7,15 @@ namespace cheaphand.e2e
 @derive(Eq, Show)
 pub struct Failed { pub why: str }
 
-/// One `cheaphand serve` in a folder of its own, and the model it talks to.
+/// One `cheaphand serve` in a folder of its own, a client of it, and the model it talks to.
 struct World {
     dir: str
     listener: std.os.Fd
     child: std.sys.IoChild
-    held: std.bytes.Bytes
+    socket: std.os.Fd
+    held: cheaphand.server.Lines
+    /// The session the client has open.
+    session: str
     script: Vec<Say>
     /// Every request the model got, and every event the front end got.
     asked: Vec<std.json.Value>
@@ -21,18 +24,33 @@ struct World {
     seen: u64
 }
 
-const STEP_NS: u64 = 5_000_000
+const STEP_NS: i64 = 5_000_000
 const PATIENCE_NS: u64 = 25_000_000_000
 
-fn command(name: str) -> copilot.json.Obj { copilot.json.Obj.new().text("command", name) }
-
-fn World.tell(mut w: World, move o: copilot.json.Obj) fails { std.sys.IoError } {
-    w.child.write_all("${(move o).done().encode()}\n")?
+/// Sends one command to the open session.
+fn World.tell(w: World, c: cheaphand.Command) needs { std.sys.Net } fails { std.sys.IoError } {
+    let (name, params) = c.to_json()
+    let p = copilot.json.Obj.new().text("session", w.session)
+    for m in copilot.json.members(params) { p = (move p).put(m.0, m.1.clone()) }
+    cheaphand.server.send(w.socket, 1, "session.$name", (move p).done())?
 }
 
-fn World.prompt(mut w: World, text: str) fails { std.sys.IoError } { w.tell(command("prompt").text("text", text))? }
+fn World.prompt(w: World, text: str) needs { std.sys.Net } fails { std.sys.IoError } { w.tell(.Prompt { text: text.clone() })? }
 
-fn World.pump(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
+/// Asks the server something while no session is open on this connection.
+fn World.ask(mut w: World, method: str, move p: copilot.json.Obj) -> std.json.Value needs { std.sys.Net } fails { std.sys.IoError, Failed } {
+    std.sys.Net.set_nonblocking(w.socket, false)?
+    let r = cheaphand.server.ask(w.socket, mut w.held, method, (move p).done()) catch { e => fail Failed { why: "$method: ${e.message}" } }
+    std.sys.Net.set_nonblocking(w.socket, true)?
+    r
+}
+
+fn World.open(mut w: World, move p: copilot.json.Obj) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
+    // Events may follow the answer at once, so it is read like them.
+    cheaphand.server.send(w.socket, 2, "session.open", (move p).text("cwd", "${w.dir}/work").done())?
+}
+
+fn World.pump(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let got = try std.sys.Net.accept_nonblocking(w.listener)
     match move got {
         .Ok(fd) => {
@@ -43,9 +61,19 @@ fn World.pump(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Faile
         },
         .Err(_) => {},
     }
-    let r = try w.child.read_stdout_within(mut w.held, STEP_NS)
-    if r is .Ok(n) && n == 0 { fail Failed { why: "cheaphand ended early" } }
-    while next_line(mut w.held) is .Some(line) { w.events.push(std.json.Value.parse(line) ?? .Null) }
+    let buf = std.bytes.Bytes.new()
+    let r = try std.sys.Net.recv(w.socket, mut buf)
+    match r {
+        .Ok(n) => if n == 0 { fail Failed { why: "the server left" } },
+        .Err(_) => std.sys.Clock.sleep(std.time.Duration { ns: STEP_NS }),
+    }
+    w.held.feed(buf.view_of())
+    for line in w.held.take() {
+        let v = std.json.Value.parse(line) ?? .Null
+        if copilot.json.has(v, "error") { fail Failed { why: copilot.json.get_text(copilot.json.get(v, "error"), "message") } }
+        if copilot.json.get_text(v, "method") == "event" { w.events.push(copilot.json.get(v, "params")) }
+        else if copilot.json.get_num(v, "id") == 2 { w.session = copilot.json.get_text(copilot.json.get(v, "result"), "session") }
+    }
 }
 
 /// Waits for the next event of this name.
@@ -85,9 +113,17 @@ fn want(ok: bool, why: str) fails { Failed } { if !ok { fail Failed { why: why.c
 
 struct Setup { program: str, runtime: str, dir: str, self_path: str }
 
+fn connect(home: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Clock } fails { Failed } {
+    for _ in 0..500u64 {
+        if cheaphand.server.knock(home) is .Some(fd) { return fd }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+    fail Failed { why: "the server doesn't answer" }
+}
+
 /// Starts `cheaphand serve` in `s.dir`, which keeps its state between starts.
-fn open_world(s: Setup, args: Vec<str>, script: Vec<Say>) -> World
-    needs { std.sys.Net, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+fn open_world(s: Setup, script: Vec<Say>) -> World
+    needs { std.sys.Net, std.sys.Unix, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let home = "${s.dir}/home"
     let work = "${s.dir}/work"
     std.sys.Fs.make_dir_all(home)?
@@ -109,25 +145,30 @@ fn open_world(s: Setup, args: Vec<str>, script: Vec<Say>) -> World
     std.sys.write_text("$home/config.json", (move o).done().encode())?
     let cmd = std.sys.command("env")
     // No account of this machine takes part.
-    for a in ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "CHEAPHAND_HOME=$home", "COPILOT_HOME=${s.dir}/copilot", "HOME=${s.dir}", "SCRIPTED_KEY=none", s.program.clone(), "serve", "-C", work.clone()] { std.sys.arg(mut cmd, a) }
-    for a in args { std.sys.arg(mut cmd, a) }
+    for a in ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "CHEAPHAND_HOME=$home", "COPILOT_HOME=${s.dir}/copilot", "HOME=${s.dir}", "SCRIPTED_KEY=none", s.program.clone(), "serve", "--leave"] { std.sys.arg(mut cmd, a) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: std.sys.Stream.Inherit, ..std.sys.SpawnOptions.piped() })?
-    World { dir: s.dir.clone(), listener, child, held: std.bytes.Bytes.new(), script: script.clone(), asked: [], events: [], seen: 0 }
+    errdefer std.sys.IoChild.abort(move child)
+    let socket = connect(home)?
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.set_nonblocking(socket, true)?
+    World { dir: s.dir.clone(), listener, child, socket, held: cheaphand.server.Lines.new(), session: "", script: script.clone(), asked: [], events: [], seen: 0 }
 }
 
+/// Closes the session, which leaves the server nothing to do, and ends the server.
 fn close_world(move w: World) needs { std.sys.Net, std.sys.Process } {
     let own = move w
-    let _ = try own.tell(command("quit"))
+    cheaphand.server.send(own.socket, 1, "server.stop", copilot.json.Obj.new().flag("force", true).done()) ?? ()
     let _ = try own.child.wait_within(5_000_000_000)
-    let World { listener, child, .. } = move own
+    let World { listener, child, socket, .. } = move own
     std.sys.IoChild.abort(move child)
+    std.sys.Net.close_quiet(move socket)
     std.sys.Net.close_quiet(move listener)
 }
 
 fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
     let ready = w.until("ready")?
     want(copilot.json.get_text(ready, "model") == "scripted", "the model has the wrong name")?
-    w.tell(command("yolo").flag("on", true))?
+    w.tell(.Yolo { on: true })?
     w.prompt("say hi")?
     let end = w.until("tool_end")?
     want(copilot.json.get_text(end, "output").starts_with("hi there"), "bash gave the wrong output")?
@@ -145,18 +186,18 @@ fn permission(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fai
     w.prompt("touch things")?
     let p = w.until("permission")?
     want(copilot.json.get_text(p, "detail") == "touch denied", "the question doesn't show the command")?
-    w.tell(command("answer").text("id", copilot.json.get_text(p, "id")).text("decision", "deny").text("feedback", "not that one"))?
+    w.tell(.Answer { id: copilot.json.get_text(p, "id"), decision: .Deny, feedback: "not that one" })?
     let q = w.until("permission")?
     want(!(std.sys.Fs.exists("${w.dir}/work/denied")?), "a denied command ran")?
     want(w.last("tool").contains("not that one"), "the model didn't get the reason: ${w.last("tool")}")?
-    w.tell(command("answer").text("id", copilot.json.get_text(q, "id")).text("decision", "always"))?
+    w.tell(.Answer { id: copilot.json.get_text(q, "id"), decision: .Always, feedback: "" })?
     let _ = w.until("idle")?
     want(std.sys.Fs.exists("${w.dir}/work/one")? && std.sys.Fs.exists("${w.dir}/work/two")?, "approved commands didn't run")?
 }
 
 fn context_edit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
-    w.tell(command("yolo").flag("on", true))?
+    w.tell(.Yolo { on: true })?
     w.prompt("count for me")?
     let _ = w.until("context_edited")?
     let _ = w.until("idle")?
@@ -169,7 +210,7 @@ fn context_edit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } f
 
 fn time_limit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
-    w.tell(command("yolo").flag("on", true))?
+    w.tell(.Yolo { on: true })?
     w.prompt("sleep")?
     let _ = w.until("idle")?
     want(w.last("tool").contains("early\n[killed after 1s, its time limit"), "the time limit didn't hold: ${w.last("tool")}")?
@@ -177,10 +218,10 @@ fn time_limit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fai
 
 fn stop_and_steer(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
-    w.tell(command("yolo").flag("on", true))?
+    w.tell(.Yolo { on: true })?
     w.prompt("wait")?
     let _ = w.until("tool_output")?
-    w.tell(command("abort"))?
+    w.tell(.Abort)?
     let idle = w.until("idle")?
     want(copilot.json.get_flag(idle, "aborted"), "the turn didn't end as stopped")?
     w.prompt("again")?
@@ -188,7 +229,7 @@ fn stop_and_steer(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs }
     w.prompt("and be quick")?
     let _ = w.until("idle")?
     want(w.asked[w.asked.len() - 1].encode().contains("and be quick"), "a message sent while it worked didn't reach the model")?
-    w.tell(command("shell").text("text", "echo mine").flag("share", true))?
+    w.tell(.Shell { command: "echo mine", share: true })?
     let _ = w.until("tool_end")?
     w.prompt("see that?")?
     let _ = w.until("idle")?
@@ -200,7 +241,7 @@ fn mcp(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { st
     w.prompt("add")?
     let p = w.until("permission")?
     want(copilot.json.get_text(p, "tool") == "sums/add", "the question names ${copilot.json.get_text(p, "tool")}")?
-    w.tell(command("answer").text("id", copilot.json.get_text(p, "id")).text("decision", "once"))?
+    w.tell(.Answer { id: copilot.json.get_text(p, "id"), decision: .Once, feedback: "" })?
     let _ = w.until("idle")?
     want(w.last("tool").contains("sum=5"), "the server's answer didn't reach the model: ${w.last("tool")}")?
 }
@@ -224,28 +265,68 @@ fn skills(mut w: World, trusted: bool) needs { std.sys.Net, std.sys.Clock, std.s
     want(sys.contains("Always say please.") == trusted, "the project's instructions are loaded when they shouldn't be, or not when they should")?
 }
 
-fn new_session(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
-    let a = w.until("ready")?
+fn two_sessions(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    let a = w.session.clone()
     w.prompt("apple")?
     let _ = w.until("idle")?
-    w.tell(command("new"))?
-    let b = w.until("ready")?
-    want(copilot.json.get_text(a, "session") != copilot.json.get_text(b, "session"), "/new kept the session")?
+    w.open(copilot.json.Obj.new())?
+    let _ = w.until("ready")?
+    want(w.session != a, "a second session has the first one's id")?
     w.prompt("banana")?
     let _ = w.until("idle")?
-    want(!w.asked[1].encode().contains("apple"), "the new session remembers the old one")?
-    w.tell(command("resume").text("id", copilot.json.get_text(a, "session")))?
-    let _ = w.until("ready")?
+    want(!w.asked[1].encode().contains("apple"), "the second session remembers the first")?
+    w.session = a.clone()
     w.prompt("cherry")?
-    let _ = w.until("idle")?
+    let idle = w.until("idle")?
+    want(copilot.json.get_text(idle, "session") == a, "the event names the wrong session")?
     let all = w.asked[2].encode()
-    want(all.contains("apple") && all.contains("cherry") && !all.contains("banana"), "the old session came back wrong")?
+    want(all.contains("apple") && all.contains("cherry") && !all.contains("banana"), "the first session lost its way")?
+}
+
+/// A client that joins a session at work sees what happened, and the session outlives the client
+/// that opened it.
+fn join(mut w: World) needs { std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    w.prompt("go")?
+    let _ = w.until("permission")?
+    let mode = std.sys.Fs.stat(cheaphand.server.socket_path("${w.dir}/home"))?.mode & 0o777
+    want(mode == 0o600, "others can reach the socket")?
+    std.sys.Net.close_quiet(std.mem.replace(mut w.socket, connect("${w.dir}/home")?))
+    std.sys.Net.set_nonblocking(w.socket, true)?
+    w.held = cheaphand.server.Lines.new()
+    w.events = []
+    w.seen = 0
+    w.open(copilot.json.Obj.new().text("resume", w.session))?
+    let user = w.until("user")?
+    want(copilot.json.get_text(user, "text") == "go", "the message isn't replayed")?
+    let p = w.until("permission")?
+    w.tell(.Answer { id: copilot.json.get_text(p, "id"), decision: .Once, feedback: "" })?
+    let end = w.until("tool_end")?
+    want(copilot.json.get_text(end, "output").starts_with("joined"), "the command didn't run")?
+    let _ = w.until("idle")?
+}
+
+/// Requests that can't be done say why, and don't disturb the server.
+fn refusals(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    for x in [("server.dance", "no method"), ("session.prompt", "\"session\" is missing"), ("session.open", "full path")] {
+        let why = try {
+            let _ = w.ask(x.0, copilot.json.Obj.new())?
+            "nothing"
+        } catch {
+            Failed { why } => why,
+            _ => "a broken line",
+        }
+        want(why.contains(x.1), "${x.0} answered: $why")?
+    }
+    let info = w.ask("server.info", copilot.json.Obj.new())?
+    want(copilot.json.get_num(info, "protocol") == cheaphand.server.PROTOCOL && copilot.json.get_num(info, "sessions") == 0, "the server's account of itself is wrong")?
 }
 
 /// A command that rewrites the context file with the long counting output cut out.
 const TRIM: str = "f=$$(ls -t $$CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i 's/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"[^\"]*\"/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"counted to 2000\"/' $$f; echo trimmed"
 
-struct Case { name: str, dir: str, args: Vec<str> = [], script: Vec<Say> }
+struct Case { name: str, dir: str, resume: bool = false, trust: bool = false, script: Vec<Say> = [] }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -263,15 +344,17 @@ pub fn main() -> u8 {
         let sum = Say { text: "summing", tool: "sums-add", args: copilot.json.Obj.new().num("a", 2).num("b", 3).done() }
         let cases: Vec<Case> = [
             Case { name: "one task", dir: "a", script: [bash("on it", "echo hi there"), done("All done.")] },
-            Case { name: "resume", dir: "a", args: ["-c"], script: [done("Still here.")] },
+            Case { name: "resume", dir: "a", resume: true, script: [done("Still here.")] },
             Case { name: "permission", dir: "b", script: [bash("x", "touch denied"), bash("y", "touch one"), bash("z", "touch two"), done("ok")] },
             Case { name: "context edit", dir: "c", script: [bash("counting", "seq 1 2000"), bash("trimming", TRIM), bash("breaking", "echo oops > $$(ls -t $$CHEAPHAND_HOME/sessions/*/context.jsonl | head -1)"), done("ok")] },
             Case { name: "time limit", dir: "d", script: [slow, done("ok")] },
             Case { name: "stop and steer", dir: "e", script: [bash("w", "echo start; sleep 20"), bash("w", "echo start; sleep 1"), done("ok"), done("ok"), done("ok")] },
             Case { name: "MCP", dir: "f", script: [sum, done("5")] },
             Case { name: "untrusted folder", dir: "g", script: [done("hi")] },
-            Case { name: "trusted folder", dir: "g", args: ["--trust"], script: [done("hi")] },
-            Case { name: "new session", dir: "h", script: [done("1"), done("2"), done("3")] },
+            Case { name: "trusted folder", dir: "g", trust: true, script: [done("hi")] },
+            Case { name: "two sessions", dir: "h", script: [done("1"), done("2"), done("3")] },
+            Case { name: "join", dir: "i", script: [bash("j", "echo joined"), done("ok")] },
+            Case { name: "refusals", dir: "j" },
         ]
         let base = std.sys.Fs.resolve("/tmp") ?? "/tmp"
         let root = "$base/cheaphand-e2e-${std.sys.Process.pid()}"
@@ -300,20 +383,29 @@ pub fn main() -> u8 {
     }
 }
 
-fn run_case(s: Setup, c: Case) needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Failed } {
+fn run_case(s: Setup, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Failed } {
     if c.dir == "g" {
         std.sys.Fs.make_dir_all("${s.dir}/work/.agents/skills/greet")?
         std.sys.write_text("${s.dir}/work/.agents/skills/greet/SKILL.md", "---\nname: greet\ndescription: How to greet\n---\nBe kind.\n")?
         std.sys.write_text("${s.dir}/work/AGENTS.md", "Always say please.\n")?
     }
-    let w = open_world(s, c.args, c.script)?
-    let r = try check_case(mut w, c.name)
+    let w = open_world(s, c.script)?
+    let r = try check_case(mut w, c)
     close_world(move w)
     if r is .Err(e) { fail e.clone() }
 }
 
-fn check_case(mut w: World, name: str) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { Failed } {
+fn check_case(mut w: World, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Fs } fails { Failed } {
+    let name = c.name
     try {
+        if c.trust { let _ = w.ask("folder.trust", copilot.json.Obj.new().text("cwd", "${w.dir}/work"))? }
+        let o = copilot.json.Obj.new()
+        if c.resume {
+            let saved = copilot.json.get_list(w.ask("session.list", copilot.json.Obj.new())?, "sessions")
+            want(saved.len() == 1 && copilot.json.get_text(saved[0], "title") == "say hi", "the earlier session isn't listed")?
+            o = (move o).text("resume", copilot.json.get_text(saved[0], "id"))
+        }
+        if name != "refusals" { w.open(move o)? }
         if name == "one task" { one_task(mut w)? }
         else if name == "resume" { resumed(mut w)? }
         else if name == "permission" { permission(mut w)? }
@@ -323,7 +415,9 @@ fn check_case(mut w: World, name: str) needs { std.sys.Net, std.sys.Clock, std.s
         else if name == "MCP" { mcp(mut w)? }
         else if name == "untrusted folder" { skills(mut w, false)? }
         else if name == "trusted folder" { skills(mut w, true)? }
-        else { new_session(mut w)? }
+        else if name == "two sessions" { two_sessions(mut w)? }
+        else if name == "join" { join(mut w)? }
+        else { refusals(mut w)? }
     } catch {
         std.sys.IoError { path, kind } => fail Failed { why: "I/O: $path $kind" },
         _ => ?,

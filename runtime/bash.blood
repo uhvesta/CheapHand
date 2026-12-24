@@ -16,10 +16,11 @@ pub struct Job {
 /// Sets up the shell: `$1` is the log and `$2` the command.
 priv const WRAPPER: str = "exec </dev/null >\"$$1\" 2>&1; export CHEAPHAND=1 PAGER=cat GIT_PAGER=cat; exec bash -c \"$$2\""
 
-pub fn Job.start(spec: JobSpec, cwd: str, log: str, now: u64) -> Job needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn Job.start(spec: JobSpec, cwd: str, env: Vec<str>, log: str, now: u64) -> Job needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("bash")
     for a in ["-c", WRAPPER, "cheaphand", log.clone(), spec.command.clone()] { std.sys.arg(mut cmd, a) }
     cmd.cwd = cwd.clone()
+    cmd.env = .Some(env.clone())
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null,
         own_group: true, reset_sigpipe: true,

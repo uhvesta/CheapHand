@@ -26,8 +26,8 @@ pub enum Message {
 /// How to start the runtime.
 pub struct Launch {
     pub program: str
-    /// Extra environment as `(name, value)`, over this process's own.
-    pub env: Vec<(str, str)> = []
+    /// Its environment, as `NAME=value`; empty hands on this process's own.
+    pub env: Vec<str> = []
 }
 
 pub struct Client {
@@ -38,10 +38,10 @@ pub struct Client {
 }
 
 /// Starts the runtime. The caller still has to `connect` ([[connect_call]]).
-pub fn Client.start(launch: Launch) -> Client needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+pub fn Client.start(launch: Launch) -> Client needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(launch.program)
     for a in ["--headless", "--no-auto-update", "--stdio"] { std.sys.arg(mut cmd, a) }
-    if !launch.env.is_empty() { cmd.env = .Some(merged_env(launch.env)) }
+    if !launch.env.is_empty() { cmd.env = .Some(launch.env.clone()) }
     let opts = std.sys.SpawnOptions { stderr: std.sys.Stream.Null, ..std.sys.SpawnOptions.piped() }
     let child = std.sys.spawn_io(cmd, opts)?
     Client { child, frames: Decoder.new() }
@@ -129,16 +129,4 @@ priv fn clean_error(s: str) -> str {
     if s == "" { return "the runtime gave no reason" }
     let .Some(i) = (try s.find(mark)).ok() else { return s.clone() }
     s[i + mark.len()..].clone()
-}
-
-/// This process's environment with `extra` set over it, as `KEY=VALUE` strings.
-priv fn merged_env(extra: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
-    let out: Vec<str> = []
-    for e in std.sys.Env.vars_bytes() {
-        let key = std.text.from_utf8_lossy(e.key.view_of())
-        let taken = for x in extra { if x.0 == key { break true } } else { false }
-        if !taken { out.push("$key=${std.text.from_utf8_lossy(e.value.view_of())}") }
-    }
-    for x in extra { out.push("${x.0}=${x.1}") }
-    out
 }

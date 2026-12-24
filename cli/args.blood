@@ -2,7 +2,7 @@
 namespace cheaphand.cli
 
 @derive(Eq, Show, Copy)
-pub enum Verb { Tui, Print, Serve, Login, Setup, Sessions, Skills, Mcp, Models, Prompt, Help, Version }
+pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Models, Prompt, Help, Version }
 
 @derive(Eq, Show)
 pub struct Args {
@@ -16,14 +16,16 @@ pub struct Args {
     pub go_on: bool = false
     pub yolo: bool = false
     pub trust: bool = false
+    /// With `serve`: leave once nobody needs the server.
+    pub leave: bool = false
     pub dir: str = ""
 }
 
 @derive(Eq, Show)
 pub struct BadArgs { pub why: str }
 
-priv const VERBS: [(str, Verb); 8] = [
-    ("serve", .Serve), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
+priv const VERBS: [(str, Verb); 9] = [
+    ("serve", .Serve), ("stop", .Stop), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
     ("skills", .Skills), ("mcp", .Mcp), ("models", .Models), ("prompt", .Prompt),
 ]
 
@@ -40,6 +42,7 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
         else if x == "-c" || x == "--continue" { a.go_on = true }
         else if x == "--yolo" { a.yolo = true }
         else if x == "--trust" { a.trust = true }
+        else if x == "--leave" { a.leave = true }
         else if x == "-p" || x == "--print" || x == "-m" || x == "--model" || x == "--effort" || x == "-r" || x == "--resume" || x == "-C" {
             if i >= argv.len() { fail BadArgs { why: "$x needs a value" } }
             let v = argv[i].clone()
@@ -72,7 +75,8 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
 
   cheaphand [MESSAGE]       talk to it in this folder
   cheaphand -p MESSAGE      do one task and print the answer (- reads the message from standard input)
-  cheaphand serve           the agent as JSON lines on standard input and output, for other front ends
+  cheaphand serve           the local server alone, for other front ends (a session starts it by itself)
+  cheaphand stop            end the server and every session in it
   cheaphand login           sign in to GitHub Copilot
   cheaphand setup           install the Copilot runtime cheaphand needs (uses npm)
   cheaphand sessions        this folder's sessions
@@ -89,6 +93,7 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
       --trust               load this folder's instructions, skills and MCP servers from now on
   -C DIR                    work in DIR
       --json                with -p: every event as a JSON line
+      --leave               with serve: exit once nobody needs the server
   -h, --help    -V, --version
 
 Settings are in ~/.cheaphand/config.json. cheaphand has no sandbox: commands run as you."

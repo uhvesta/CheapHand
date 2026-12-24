@@ -1,0 +1,11 @@
+/// The local server front ends talk to, and the Blood client for it: JSON-RPC over a Unix socket
+/// only this user can open. docs/rpc.md describes the methods.
+Package {
+    name: "cheaphand.server"
+    caps: [.Fs, .Process, .Env, .Clock, .Net]
+    test_caps: [.Fs, .Process, .Env, .Clock, .Net]
+    deps: [
+        Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
+        Dep { name: "copilot", caps: [.Process] }
+    ]
+}

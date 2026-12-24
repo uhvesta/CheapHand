@@ -1,9 +1,6 @@
 /// The `cheaphand` program: reads the command line and picks a front end.
 namespace cheaphand.cli
 
-/// How long a quiet front end waits for the runtime before it looks at its own input.
-priv const QUIET_NS: u64 = 40_000_000
-
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = parse_args(std.os.args()) catch { BadArgs { why } => {
@@ -34,7 +31,8 @@ pub fn main() -> u8 {
         match args.verb {
             .Tui => run_tui(config, cwd, resume, args.prompt),
             .Print => run_print(config, cwd, resume, args),
-            .Serve => run_serve(config, cwd, resume),
+            .Serve => run_serve(config, args),
+            .Stop => run_stop(config),
             .Login => run_login(config, cwd),
             .Setup => run_setup(config),
             .Sessions => show_sessions(config, cwd),
@@ -144,54 +142,33 @@ priv fn last_line(s: str) -> str {
     match (try t.rfind("\n")).ok() { .Some(i) => t[i + 1..].clone(), .None => t }
 }
 
-/// The agent as a child process: commands as JSON lines in, events as JSON lines out.
-priv fn run_serve(config: cheaphand.Config, cwd: str, resume: str) -> u8 needs { std.sys.Host, std.os.Libc } {
-    let notes: Vec<str> = []
-    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone(), resume: resume.clone() }, mut notes) catch {
-        cheaphand.CantStart { why } => {
-            let _ = put("${cheaphand.Event.Error(why).to_json().encode()}\n")
-            return 1
-        }
+/// The local server, until it is stopped.
+priv fn run_serve(config: cheaphand.Config, args: Args) -> u8 needs { std.sys.Host } {
+    if !args.leave { say("cheaphand serves on ${cheaphand.server.socket_path(config.home)}. Ctrl-C stops it.") }
+    try {
+        cheaphand.server.serve(cheaphand.server.Serving { home: config.home.clone(), leave: args.leave })?
+        0
+    } catch {
+        cheaphand.server.ServeError.AlreadyRunning => {
+            say("cheaphand: a server is running already.")
+            1
+        },
+        cheaphand.server.ServeError.Io { why } => {
+            say("cheaphand: the server can't run: $why")
+            1
+        },
     }
-    let out: Vec<cheaphand.Event> = []
-    for n in notes { out.push(.Note(n.clone())) }
-    let held = std.bytes.Bytes.new()
-    let open = true
-    while open {
-        open = e.tick(QUIET_NS, mut out)
-        let more = read_ready(mut held)
-        while take_line(mut held) is .Some(line) {
-            if line.trim() == "" { continue }
-            let got = try cheaphand.Command.from_json(line)
-            match got {
-                .Ok(cmd) => {
-                    if cmd is .Quit { open = false } else { e.command(cmd, mut out) }
-                },
-                .Err(bad) => out.push(.Error(bad.why.clone())),
-            }
-        }
-        if !more { open = false }
-        for ev in std.mem.replace(mut out, []) { let _ = put("${ev.to_json().encode()}\n") }
+}
+
+priv fn run_stop(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
+    let .Some(fd) = cheaphand.server.knock(config.home) else {
+        say("There is no server running.")
+        return 0
     }
-    cheaphand.Engine.stop(move e)
+    let held = cheaphand.server.Lines.new()
+    let _ = try cheaphand.server.ask(fd, mut held, "server.stop", copilot.json.Obj.new().flag("force", true).done())
+    std.sys.Net.close_quiet(move fd)
     0
-}
-
-/// Takes what is waiting on standard input without blocking; `false` at its end.
-priv fn read_ready(mut held: std.bytes.Bytes) -> bool needs { std.os.Libc } {
-    let got: Option<u64> = try { .Some(std.sys.read_fd_within(0, "standard input", mut held, 0, false)?) } catch { std.sys.IoError { kind, .. } => if kind is std.sys.IoKind.TimedOut { .None } else { .Some(0) } }
-    match got { .Some(n) => n > 0, .None => true }
-}
-
-priv fn take_line(mut held: std.bytes.Bytes) -> Option<str> {
-    let bytes: [u8] = held.view_of()
-    let nl = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
-    if nl >= bytes.len() { return .None }
-    let line = std.text.from_utf8_lossy(bytes[..nl])
-    let rest = std.bytes.Bytes.new()
-    rest.push_bytes(bytes[nl + 1..])
-    held = rest
-    .Some(line)
 }
 
 /// Signs in to GitHub Copilot with a code typed at github.com. The runtime keeps the sign-in.

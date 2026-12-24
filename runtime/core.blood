@@ -71,9 +71,7 @@ priv enum Stage { None, Aborting, Placing }
 
 pub struct Core {
     pub opts: CoreOptions
-    /// The open session's id, and the one the next new session takes.
-    pub session: str = ""
-    pub next_id: str = ""
+    pub session: str
     pub model: str = ""
     pub effort: str = ""
     pub title: str = ""
@@ -113,11 +111,12 @@ pub struct Core {
     priv cached: u64 = 0
 }
 
-pub fn Core.new(move opts: CoreOptions, move first_id: str) -> Core {
+/// `session` names a new session, or an earlier one when `resuming`.
+pub fn Core.new(move opts: CoreOptions, move session: str, resuming: bool) -> Core {
     let model = opts.model.clone()
     let effort = opts.effort.clone()
     let yolo = opts.yolo
-    Core { opts, next_id: first_id, model, effort, yolo }
+    Core { opts, session, resuming, model, effort, yolo }
 }
 
 pub fn Core.context_path(c: Core) -> str { std.path.join(session_dir(c.opts.home, c.session), "context.jsonl") }
@@ -125,10 +124,12 @@ pub fn Core.context_path(c: Core) -> str { std.path.join(session_dir(c.opts.home
 /// Remembers what the call `id` was for.
 pub fn Core.sent(mut c: Core, id: u64, move ask: Ask) { c.asks.insert(id, move ask) }
 
-/// The first thing to do: greet the runtime, then open a new session or `resume`.
-pub fn Core.start(mut c: Core, resume: str, mut fx: Fx) {
-    c.resuming = resume != ""
-    c.session = if c.resuming { resume.clone() } else { c.next_id.clone() }
+/// Whether a call still waits for its reply.
+pub fn Core.owed(c: Core) -> bool { !c.asks.is_empty() }
+
+/// The first thing to do: greet the runtime; the session opens on its reply.
+pub fn Core.start(c: Core, mut fx: Fx) {
+    let _ = c
     call(mut fx, "connect", copilot.json.Obj.new().done(), .Connect)
 }
 
@@ -146,28 +147,6 @@ priv fn open_session(mut c: Core, mut fx: Fx) {
         mcp: c.opts.mcp.clone(), provider: c.opts.provider.clone(), compact: c.opts.compact,
     }
     call(mut fx, if c.resuming { "session.resume" } else { "session.create" }, copilot.session_params(o, c.resuming), .Open)
-}
-
-/// Forgets the conversation, before another session opens.
-priv fn forget(mut c: Core) {
-    c.items = []
-    c.first = ""
-    c.written = ""
-    c.edited = .None
-    c.withheld = []
-    c.stage = .None
-    c.open_calls = []
-    c.ended = []
-    c.pending = []
-    c.always = []
-    c.shared = ""
-    c.title = ""
-    c.busy = false
-    c.stopping = false
-    c.context = 0
-    c.input = 0
-    c.output = 0
-    c.cached = 0
 }
 
 // ---------------------------------------------------------------- commands
@@ -212,25 +191,9 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) needs { std
                 call(mut fx, "session.history.compact", copilot.of(c.session).text("trigger", "manual").done(), .Compact)
             }
         },
-        .New => switch_session(mut c, "", mut fx),
-        .Resume { id } => switch_session(mut c, id, mut fx),
         .Yolo { on } => set_yolo(mut c, on, mut fx),
         .Login => call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin),
-        .Quit => { fx.kill = true },
     }
-}
-
-/// Leaves the open session as it is on disk and opens `id`, or a new one when it is empty.
-priv fn switch_session(mut c: Core, id: str, mut fx: Fx) {
-    if c.busy {
-        fx.events.push(.Note { text: "The model is working; stop it first." })
-        return
-    }
-    if c.ready { call(mut fx, "session.detach", copilot.of(c.session).done(), .Other) }
-    forget(mut c)
-    c.resuming = id != ""
-    c.session = if c.resuming { id.clone() } else { c.next_id.clone() }
-    open_session(mut c, mut fx)
 }
 
 priv fn send(mut c: Core, text: str, now: u64, mut fx: Fx) {

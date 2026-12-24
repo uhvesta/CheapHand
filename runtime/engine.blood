@@ -8,6 +8,8 @@ pub struct Engine {
     priv client: copilot.Client
     priv jobs: Vec<Job>
     priv output_limit: u64
+    /// What commands see, as `NAME=value`.
+    priv env: Vec<str>
     priv logs: u64 = 0
     priv alive: bool = true
 }
@@ -46,14 +48,14 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
         model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, bash_timeout: c.bash_timeout,
         compact: c.compact, builtins: c.tools.clone(), mcp, provider,
     }
-    let core = Core.new(move opts, new_id())
-    let client = copilot.Client.start(copilot.Launch { program: program.clone() }) catch {
+    let core = Core.new(move opts, if s.resume == "" { new_id() } else { s.resume.clone() }, s.resume != "")
+    let env = own_env()
+    let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
     }
-    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit }
+    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, env }
     let fx = Fx {}
-    e.core.start(s.resume, mut fx)
-    e.core.next_id = new_id()
+    e.core.start(mut fx)
     let out: Vec<Event> = []
     e.apply(move fx, mut out)
     e
@@ -91,23 +93,21 @@ priv fn today() -> str needs { std.sys.Clock } {
     std.time.format_date(d.date)
 }
 
+/// The environment of whoever started this session, which its commands inherit.
+priv fn own_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for v in std.sys.Env.vars() { out.push("${v.0}=${v.1}") }
+    out
+}
+
 priv fn new_id() -> str needs { std.sys.Random, std.sys.Clock } {
     let id = std.Uuid.v4() catch { _ => std.Uuid.v7_from(std.sys.Clock.now() / 1_000_000 % 0x1000000000000, 0, 0) }
     id.text()
 }
 
-pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if cmd is .Resume { id } {
-        let known = load_session(e.core.opts.home, id)
-        if known is .Some(s) && s.cwd != e.core.opts.cwd {
-            out.push(.Error { text: "That session belongs to ${s.cwd}. Start cheaphand there to go on with it." })
-            return
-        }
-    }
+pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let fx = Fx {}
     e.core.command(cmd, std.sys.Clock.now(), mut fx)
-    if cmd is .New { e.core.next_id = new_id() }
     e.apply(move fx, mut out)
 }
 
@@ -142,8 +142,11 @@ pub fn Engine.tick(mut e: Engine, wait_ns: u64, mut out: Vec<Event>) -> bool
     open
 }
 
-/// Whether anything is under way, so a front end can wait longer when nothing is.
-pub fn Engine.active(e: Engine) -> bool { e.core.busy || !e.jobs.is_empty() || !e.core.ready }
+/// Whether the model or a command is at work.
+pub fn Engine.working(e: Engine) -> bool { e.core.busy || !e.jobs.is_empty() }
+
+/// Whether news is on its way: something is at work, or the runtime owes a reply.
+pub fn Engine.expecting(e: Engine) -> bool { e.working() || e.core.owed() }
 
 priv fn Engine.move_jobs(mut e: Engine, kill: bool, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if e.jobs.is_empty() { return }
@@ -186,7 +189,7 @@ priv fn Engine.apply(mut e: Engine, move fx: Fx, mut out: Vec<Event>) needs { st
         let dir = session_dir(e.core.opts.home, e.core.session)
         let _ = try std.sys.Fs.make_dir_all(dir)
         let now = std.sys.Clock.now()
-        let started = try Job.start(spec, e.core.opts.cwd, std.path.join(dir, "output-$now.txt"), now)
+        let started = try Job.start(spec, e.core.opts.cwd, e.env, std.path.join(dir, "output-$now.txt"), now)
         match move started {
             .Ok(j) => e.jobs.push_linear(move j),
             .Err(_) => {

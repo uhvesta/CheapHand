@@ -3,6 +3,10 @@
 Package {
     name: "cheaphand.e2e"
     entry: "cheaphand.e2e.main"
-    deps: [Dep { name: "copilot", caps: [.Process] }]
+    deps: [
+        Dep { name: "copilot", caps: [.Process] }
+        Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
+        Dep { name: "cheaphand.server", caps: [.Fs, .Process, .Env, .Clock, .Net] }
+    ]
     ffi: Ffi {}
 }

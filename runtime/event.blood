@@ -1,5 +1,5 @@
 /// What passes between the runtime and a front end: [[Command]] in, [[Event]] out. Both are plain
-/// data with a JSON form, so a front end can be another process (`cheaphand serve`).
+/// data with a JSON form, because front ends are other processes that reach the runtime by RPC.
 namespace cheaphand
 
 @derive(Eq, Show, Copy)
@@ -23,12 +23,8 @@ pub enum Command {
     Model { id: str, effort: str },
     Models,
     Compact,
-    /// Start a fresh session in the same folder.
-    New,
-    Resume { id: str },
     Yolo { on: bool },
     Login,
-    Quit,
 }
 
 @derive(Eq, Show)
@@ -109,32 +105,96 @@ pub fn Event.to_json(e: Event) -> std.json.Value {
     }
 }
 
-/// A command line of `cheaphand serve` that means nothing.
+/// The same event read back from [[Event.to_json]]; `None` for one this version doesn't know.
+pub fn Event.from_json(v: std.json.Value) -> Option<Event> {
+    let name = copilot.json.get_text(v, "event")
+    let id = copilot.json.get_text(v, "id")
+    let text = copilot.json.get_text(v, "text")
+    let e: Event = if name == "ready" { .Ready { session: copilot.json.get_text(v, "session"), model: copilot.json.get_text(v, "model"), cwd: copilot.json.get_text(v, "cwd"), resumed: copilot.json.get_flag(v, "resumed") } }
+        else if name == "user" { .User { text } }
+        else if name == "delta" { .Delta { text } }
+        else if name == "thinking" { .Thinking { text } }
+        else if name == "answer" { .Answer { text } }
+        else if name == "tool_start" { .ToolStart { id, tool: copilot.json.get_text(v, "tool"), args: copilot.json.get_text(v, "args") } }
+        else if name == "tool_output" { .ToolOutput { id, text } }
+        else if name == "tool_end" { .ToolEnd { id, ok: copilot.json.get_flag(v, "ok"), output: copilot.json.get_text(v, "output"), ms: copilot.json.get_num(v, "ms") } }
+        else if name == "permission" { .Permission { id, tool: copilot.json.get_text(v, "tool"), detail: copilot.json.get_text(v, "detail") } }
+        else if name == "settled" { .Settled { id, allowed: copilot.json.get_flag(v, "allowed") } }
+        else if name == "usage" { .Usage { context: copilot.json.get_num(v, "context"), limit: copilot.json.get_num(v, "limit"), input: copilot.json.get_num(v, "input"), output: copilot.json.get_num(v, "output"), cached: copilot.json.get_num(v, "cached") } }
+        else if name == "busy" { .Busy }
+        else if name == "idle" { .Idle { aborted: copilot.json.get_flag(v, "aborted") } }
+        else if name == "title" { .Title { text } }
+        else if name == "models" { .Models { list: read_models(v) } }
+        else if name == "model_changed" { .ModelChanged { id, effort: copilot.json.get_text(v, "effort") } }
+        else if name == "yolo" { .Yolo { on: copilot.json.get_flag(v, "on") } }
+        else if name == "context_edited" { .ContextEdited { before: copilot.json.get_num(v, "before"), after: copilot.json.get_num(v, "after") } }
+        else if name == "compacted" { .Compacted { before: copilot.json.get_num(v, "before"), after: copilot.json.get_num(v, "after") } }
+        else if name == "device" { .Device { url: copilot.json.get_text(v, "url"), code: copilot.json.get_text(v, "code") } }
+        else if name == "signed_in" { .SignedIn { login: copilot.json.get_text(v, "login") } }
+        else if name == "note" { .Note { text } }
+        else if name == "error" { .Error { text } }
+        else if name == "stopped" { .Stopped }
+        else { return .None }
+    .Some(e)
+}
+
+priv fn read_models(v: std.json.Value) -> Vec<ModelInfo> {
+    let list: Vec<ModelInfo> = []
+    for m in copilot.json.get_list(v, "list") {
+        list.push(ModelInfo { id: copilot.json.get_text(m, "id"), name: copilot.json.get_text(m, "name"), context: copilot.json.get_num(m, "context"), efforts: copilot.json.get_texts(m, "efforts") })
+    }
+    list
+}
+
+/// A command that means nothing.
 @derive(Eq, Show)
 pub struct BadCommand { pub why: str }
 
-/// Reads `{"command": "prompt", "text": "…"}` and the like.
-pub fn Command.from_json(line: str) -> Command fails { BadCommand } {
-    let v = std.json.Value.parse(line) catch { e => fail BadCommand { why: "not JSON: ${e.format()}" } }
-    let name = copilot.json.get_text(v, "command")
+/// The command's name, and its fields as JSON.
+pub fn Command.to_json(c: Command) -> (str, std.json.Value) {
+    let o = copilot.json.Obj.new()
+    match c {
+        .Prompt { text } => ("prompt", (move o).text("text", text).done()),
+        .Shell { command, share } => ("shell", (move o).text("command", command).flag("share", share).done()),
+        .Answer { id, decision, feedback } => {
+            let d = match decision { .Once => "once", .Always => "always", .Deny => "deny" }
+            ("answer", (move o).text("id", id).text("decision", d).text("feedback", feedback).done())
+        },
+        .Abort => ("abort", (move o).done()),
+        .Model { id, effort } => ("model", (move o).text("id", id).text("effort", effort).done()),
+        .Models => ("models", (move o).done()),
+        .Compact => ("compact", (move o).done()),
+        .Yolo { on } => ("yolo", (move o).flag("on", on).done()),
+        .Login => ("login", (move o).done()),
+    }
+}
+
+/// Reads what [[Command.to_json]] wrote.
+pub fn Command.from_json(name: str, v: std.json.Value) -> Command fails { BadCommand } {
     let id = copilot.json.get_text(v, "id")
-    if name == "prompt" { return .Prompt(copilot.json.get_text(v, "text")) }
-    if name == "shell" { return .Shell { command: copilot.json.get_text(v, "text"), share: copilot.json.get_flag(v, "share") } }
+    if name == "prompt" { return .Prompt(needed(v, "text")?) }
+    if name == "shell" { return .Shell { command: needed(v, "command")?, share: copilot.json.get_flag(v, "share") } }
     if name == "answer" {
         let d = copilot.json.get_text(v, "decision")
         let decision: Decision = if d == "once" { .Once } else if d == "always" { .Always } else if d == "deny" { .Deny } else {
             fail BadCommand { why: "\"decision\" has to be once, always or deny" }
         }
-        return .Answer { id, decision, feedback: copilot.json.get_text(v, "feedback") }
+        return .Answer { id: needed(v, "id")?, decision, feedback: copilot.json.get_text(v, "feedback") }
     }
     if name == "abort" { return .Abort }
-    if name == "model" { return .Model { id, effort: copilot.json.get_text(v, "effort") } }
+    if name == "model" { return .Model { id: needed(v, "id")?, effort: copilot.json.get_text(v, "effort") } }
     if name == "models" { return .Models }
     if name == "compact" { return .Compact }
-    if name == "new" { return .New }
-    if name == "resume" { return .Resume(id) }
-    if name == "yolo" { return .Yolo(copilot.json.get_flag(v, "on")) }
+    if name == "yolo" {
+        if !copilot.json.has(v, "on") { fail BadCommand { why: "\"on\" is missing" } }
+        return .Yolo(copilot.json.get_flag(v, "on"))
+    }
     if name == "login" { return .Login }
-    if name == "quit" { return .Quit }
-    fail BadCommand { why: "unknown command \"$name\"" }
+    fail BadCommand { why: "there is no command $name" }
+}
+
+priv fn needed(v: std.json.Value, key: str) -> str fails { BadCommand } {
+    let s = copilot.json.get_text(v, key)
+    if s == "" { fail BadCommand { why: "\"$key\" is missing" } }
+    s
 }
