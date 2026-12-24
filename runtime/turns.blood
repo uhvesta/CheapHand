@@ -1,0 +1,431 @@
+/// The turns of a session: which message began each, and the project's files before and after it.
+/// Kept in the session's folder, so that a session that is resumed can still be rewound.
+namespace cheaphand
+
+/// One message of the user's that a session can go back to, with the files its turn changed.
+@derive(Eq, Show)
+pub struct Point { pub id: str, pub text: str, pub files: Vec<FileChange> = [] }
+
+/// How a session came from another one.
+@derive(Eq, Show)
+pub struct Origin {
+    /// The session it came from, or empty.
+    pub from: str = ""
+    /// `fork` or `rewind`.
+    pub how: str = ""
+    /// The message it stops before, or empty for all of them.
+    pub at: str = ""
+}
+
+@derive(Eq, Show)
+struct Turn {
+    /// The runtime's id of the message, once known. A rewind of the files alone has none.
+    event: str = ""
+    before: Snap = Snap { tree: "" }
+    after: Snap = Snap { tree: "" }
+    files: Vec<FileChange> = []
+    /// It was cut off and `after` was taken later, so others may have had a hand in it.
+    loose: bool = false
+}
+
+/// What the last rewind can be taken back with: the session as it was, if it was left, and the
+/// files as they were.
+@derive(Eq, Show)
+struct Back { session: str = "", files: Option<TurnFiles> = .None }
+
+struct Turns { list: Vec<Turn> = [], back: Option<Back> = .None }
+
+fn turns_path(home: str, id: str) -> str { std.path.join(session_dir(home, id), "turns.json") }
+
+fn Turns.save(t: Turns, home: str, id: str) needs { std.sys.Fs } {
+    let list: Vec<std.json.Value> = []
+    for x in t.list {
+        list.push(copilot.json.Obj.new().text("event", x.event).put("before", x.before.to_json()).put("after", x.after.to_json()).put("files", changes_json(x.files)).flag("loose", x.loose).done())
+    }
+    let o = copilot.json.Obj.new().put("turns", copilot.json.list(move list))
+    if t.back is .Some(b) {
+        let own = copilot.json.Obj.new().text("session", b.session)
+        if b.files is .Some(f) { own = (move own).put("files", f.to_json()) }
+        o = (move o).put("back", (move own).done())
+    }
+    let _ = try std.sys.Fs.make_dir_all(session_dir(home, id))
+    let _ = try std.sys.write_text(turns_path(home, id), (move o).done().encode())
+}
+
+fn Turns.load(home: str, id: str) -> Turns needs { std.sys.Fs } {
+    let v: std.json.Value = std.json.Value.parse(std.sys.Fs.read_text(turns_path(home, id)) ?? "") ?? .Null
+    let t = Turns {}
+    for x in copilot.json.get_list(v, "turns") {
+        t.list.push(Turn {
+            event: copilot.json.get_text(x, "event"), before: Snap.from_json(copilot.json.get(x, "before")), after: Snap.from_json(copilot.json.get(x, "after")),
+            files: read_file_changes(x, "files"), loose: copilot.json.get_flag(x, "loose"),
+        })
+    }
+    if copilot.json.has(v, "back") {
+        let b = copilot.json.get(v, "back")
+        t.back = .Some(Back { session: copilot.json.get_text(b, "session"), files: if copilot.json.has(b, "files") { .Some(TurnFiles.from_json(copilot.json.get(b, "files"))) } else { .None } })
+    }
+    t
+}
+
+/// The name a front end asks for a turn by.
+fn Turns.name(t: Turns, i: u64) -> str { if t.list[i].event == "" { "#$i" } else { t.list[i].event.clone() } }
+
+fn Turns.find(t: Turns, name: str) -> Option<u64> {
+    for i in 0..t.list.len() { if t.name(i) == name { return .Some(i) } }
+    .None
+}
+
+/// The turns before the message `at`, or all of them.
+fn Turns.until(t: Turns, at: str) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in t.list {
+        if at != "" && x.event == at { break }
+        out.push(x.clone())
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the work on files
+
+/// Something to be done by `cheaphand snapshot`, one after the other.
+@derive(Eq)
+enum SnapWork {
+    /// The files before the turn at `i`, and after it.
+    Before { i: u64 },
+    After { i: u64 },
+    /// What going back to `at` would do to the files.
+    Plan { at: str },
+    Restore { at: str, talk: bool, to: str, seen: str, paths: Vec<str> },
+    Diff { turn: str },
+}
+
+/// What the user was last shown about going back to `at`.
+@derive(Eq)
+struct Planned { at: str, to: str, seen: str, files: Vec<FileChange> }
+
+/// The files' side of a session.
+struct Files {
+    root: str
+    /// Why there are no copies, or empty.
+    off: str = ""
+    turns: Turns = Turns {}
+    /// The messages known when the last turn began.
+    points: u64 = 0
+    queue: Vec<SnapWork> = []
+    now: Option<SnapWork> = .None
+    /// Commands that wait until the files are copied.
+    held: Vec<JobSpec> = []
+    planned: Option<Planned> = .None
+    count: u64 = 0
+}
+
+/// The owner of the jobs that work on copies of files.
+const SNAPSHOT: str = "snapshot"
+/// The longest that copying may take, and commands wait for it.
+const SNAP_SECONDS: u64 = 30
+/// The name of the point before the last rewind.
+pub const BACK: str = "back"
+
+fn Files.new(home: str, user_home: str, root: str, on: bool) -> Files needs { std.sys.Fs } {
+    let off = if !on { "\"snapshots\" is off in the settings" }
+        else if root == user_home || root == "/" { "this folder is too much to keep copies of" }
+        else { (std.sys.Fs.read_text(off_mark(home, root)) ?? "").trim() }
+    Files { root: root.clone(), off }
+}
+
+/// Where it is written down that a project can't be copied, so that not every session tries.
+fn off_mark(home: str, root: str) -> str { std.path.join(std.path.join(home, "snapshots"), "${shadow_name(root)}.off") }
+
+/// Whether commands have to wait for a copy of the files.
+fn Files.holds(f: Files) -> bool {
+    if f.now is .Some(w) && w is .Before { .. } { return true }
+    for w in f.queue { if w is .Before { .. } { return true } }
+    false
+}
+
+/// The request for a piece of work, or null when there is nothing to do.
+fn Files.request(f: Files, w: SnapWork) -> std.json.Value {
+    let o = copilot.json.Obj.new().text("root", f.root)
+    match w {
+        .Before { .. } => (move o).text("work", "take").done(),
+        .After { i } => (move o).text("work", "take").text("since", f.turns.list[i].before.tree).done(),
+        .Plan { at } => {
+            let list: Vec<std.json.Value> = []
+            if at == BACK {
+                if f.turns.back is .Some(b) && b.files is .Some(x) { list.push(x.to_json()) }
+            } else if f.turns.find(at) is .Some(from) {
+                for i in from..f.turns.list.len() {
+                    let t = f.turns.list[i].clone()
+                    // One whose copies are missing has nothing to take back.
+                    if t.before.tree == "" || t.after.tree == "" { continue }
+                    let one = copilot.json.Obj.new().flag("loose", t.loose)
+                    for m in copilot.json.members((TurnFiles { before: t.before, after: t.after }).to_json()) { one = (move one).put(m.0, m.1.clone()) }
+                    list.push((move one).done())
+                }
+            }
+            if list.is_empty() { return .Null }
+            (move o).text("work", "plan").put("turns", copilot.json.list(move list)).done()
+        },
+        .Restore { to, seen, paths, .. } => (move o).text("work", "restore").text("to", to).text("seen", seen).put("paths", copilot.json.texts(paths)).done(),
+        .Diff { turn } => match f.turns.find(turn) {
+            .Some(i) => (move o).text("work", "diff").text("a", f.turns.list[i].before.tree).text("b", f.turns.list[i].after.tree).done(),
+            .None => .Null,
+        },
+    }
+}
+
+/// The tree that going back to `at` makes the files into.
+fn Files.target(f: Files, at: str) -> str {
+    if at == BACK { return if f.turns.back is .Some(b) && b.files is .Some(x) { x.before.tree.clone() } else { "" } }
+    match f.turns.find(at) { .Some(i) => f.turns.list[i].before.tree.clone(), .None => "" }
+}
+
+// ---------------------------------------------------------------- in the engine
+
+/// Begins a turn: its files are copied while the model starts to think.
+fn Engine.begin_turn(mut e: Engine, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    e.files.planned = .None
+    e.files.turns.back = .None
+    e.files.points = e.core.points.len()
+    e.files.turns.list.push(Turn {})
+    let i = e.files.turns.list.len() - 1
+    if e.files.off == "" { e.snap(.Before { i }, mut out) }
+}
+
+fn Engine.end_turn(mut e: Engine, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    e.name_turn()
+    let n = e.files.turns.list.len()
+    if n > 0 && e.files.off == "" { e.snap(.After { i: n - 1 }, mut out) } else { e.files.turns.save(e.core.opts.home, e.core.session) }
+}
+
+/// Gives the turn the id of the message that began it, once the runtime has told.
+fn Engine.name_turn(mut e: Engine) needs { std.sys.Fs } {
+    let n = e.files.turns.list.len()
+    if n == 0 || e.files.turns.list[n - 1].event != "" || e.files.turns.list[n - 1].after.tree != "" { return }
+    if e.core.points.len() > e.files.points { 
+        e.files.turns.list[n - 1].event = e.core.points[e.files.points].id.clone()
+        if e.files.turns.list[n - 1].before.tree != "" { e.files.turns.save(e.core.opts.home, e.core.session) }
+    }
+}
+
+/// Whether the project's files are being copied or put back.
+pub fn Engine.copying(e: Engine) -> bool { e.files.now is .Some || !e.files.queue.is_empty() }
+
+fn Engine.snap(mut e: Engine, w: SnapWork, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    e.files.queue.push(w.clone())
+    e.next_snap(mut out)
+}
+
+/// Starts the next piece of work on copies, if none runs.
+fn Engine.next_snap(mut e: Engine, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    while e.files.now is .None && !e.files.queue.is_empty() {
+        let w = e.files.queue[0].clone()
+        let rest: Vec<SnapWork> = []
+        for i in 1..e.files.queue.len() { rest.push(e.files.queue[i].clone()) }
+        e.files.queue = rest
+        if w is .After { i } && e.files.turns.list[i].before.tree == "" { continue }
+        let q = if e.files.off == "" { e.files.request(w) } else { std.json.Value.Null }
+        if q.is_null() {
+            e.snap_result(w, copilot.json.Obj.new().text("why", if e.files.off == "" { "there are no copies of the files from then" } else { e.files.off }).done(), mut out)
+            continue
+        }
+        let dir = session_dir(e.core.opts.home, e.core.session)
+        let now = std.sys.Clock.now()
+        e.files.count += 1
+        let file = std.path.join(dir, "work-$now-${e.files.count}.json")
+        let wrote = try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(file, copilot.json.Obj.new().text("home", e.core.opts.home).put("work", q).done().encode())?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let program = std.sys.Process.self_path() ?? ""
+        let spec = JobSpec { key: "", call: "", command: "exec ${shell_quote(program)} snapshot ${shell_quote(file)}", timeout: SNAP_SECONDS, mine: true, owner: SNAPSHOT }
+        let started = try Job.start(spec, "/", e.env, "$file.out", now)
+        match move started {
+            .Ok(j) => if wrote {
+                e.jobs.push_linear(move j)
+                e.files.now = .Some(w)
+            } else {
+                let Job { child, .. } = move j
+                std.sys.IoChild.abort(move child)
+                e.snap_result(w, copilot.json.Obj.new().text("why", "$file can't be written").done(), mut out)
+            },
+            .Err(_) => e.snap_result(w, copilot.json.Obj.new().text("why", "bash can't be started").done(), mut out),
+        }
+    }
+    e.let_go(mut out)
+}
+
+/// Starts the commands that waited for the copy.
+fn Engine.let_go(mut e: Engine, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if e.files.holds() { return }
+    for spec in std.mem.replace(mut e.files.held, []) { if spec.agent { e.start_sub(spec, mut out) } else { e.start_job(spec, mut out) } }
+}
+
+fn shell_quote(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// A piece of work on copies ended.
+fn Engine.snap_done(mut e: Engine, d: JobDone, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(w) = std.mem.replace(mut e.files.now, .None) else { return }
+    let v: std.json.Value = std.json.Value.parse(d.text) ?? .Null
+    if v.is_null() { v = copilot.json.Obj.new().text("why", "copying the files was ${d.status}").done() }
+    e.snap_result(w, v, mut out)
+    e.next_snap(mut out)
+}
+
+fn Engine.snap_result(mut e: Engine, w: SnapWork, v: std.json.Value, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let why = copilot.json.get_text(v, "why")
+    let home = e.core.opts.home.clone()
+    match w {
+        .Before { i } => if why == "" {
+            e.files.turns.list[i].before = Snap.from_json(copilot.json.get(v, "now"))
+            // Kept at once, for a turn that is cut off.
+            e.files.turns.save(home, e.core.session)
+        } else if e.files.off == "" {
+            // From now on without, here and in later sessions of this project.
+            e.files.off = why.clone()
+            let _ = try std.sys.write_text(off_mark(home, e.files.root), "$why\n")
+        },
+        .After { i } => if why == "" {
+            e.files.turns.list[i].after = Snap.from_json(copilot.json.get(v, "now"))
+            e.files.turns.list[i].files = read_file_changes(v, "files")
+            // While a session is read back, its turns show their files in their place.
+            if !e.core.ready { e.core.known_files.insert(e.files.turns.list[i].event.clone(), e.files.turns.list[i].files.clone()) }
+            else if !e.files.turns.list[i].files.is_empty() { out.push(.Changed { turn: e.files.turns.name(i), files: e.files.turns.list[i].files.clone() }) }
+            e.files.turns.save(home, e.core.session)
+        },
+        .Plan { at } => {
+            let files = read_file_changes(v, "files")
+            e.files.planned = if why == "" { .Some(Planned { at: at.clone(), to: e.files.target(at), seen: Snap.from_json(copilot.json.get(v, "now")).tree, files: files.clone() }) } else { .None }
+            out.push(.Plan { at: at.clone(), files, left: copilot.json.get_texts(v, "left"), why })
+        },
+        .Diff { turn } => {
+            let text = copilot.json.get_text(v, "text")
+            out.push(.Diff { turn: turn.clone(), text: if why == "" { text } else { "The changes can't be shown: $why." } })
+        },
+        .Restore { at, talk, .. } => {
+            e.files.planned = .None
+            if why != "" {
+                out.push(.Error { text: "The files are as they were: $why." })
+                return
+            }
+            let done = TurnFiles { before: Snap.from_json(copilot.json.get(v, "now")), after: Snap.from_json(copilot.json.get(v, "after")) }
+            let n = copilot.json.get_num(v, "count")
+            let failed = copilot.json.get_texts(v, "failed")
+            out.push(.Note { text: "$n file${if n == 1 { " was" } else { "s were" }} put back." })
+            if !failed.is_empty() { out.push(.Error { text: "These can't be put back: ${std.text.join(failed, ", ")}" }) }
+            if talk { e.go_back(at, .Some(done), mut out) } else {
+                // In this session it is a step like a turn, which can be taken back too.
+                e.files.turns.list.push(Turn { before: done.before.clone(), after: done.after.clone() })
+                e.files.turns.back = if at == BACK { .None } else { .Some(Back { files: .Some(done) }) }
+                e.files.turns.save(home, e.core.session)
+            }
+        },
+    }
+}
+
+/// Leaves this session for one that ends before the message `at`, or for the one that was left
+/// at the last rewind. `files` is what was done to the files on the way.
+fn Engine.go_back(mut e: Engine, at: str, files: Option<TurnFiles>, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if at == BACK {
+        if e.files.turns.back is .Some(b) && b.session != "" { out.push(.Moved { session: b.session.clone(), how: "back", text: "" }) }
+        return
+    }
+    e.go_files = files.clone()
+    e.branch(at, true, mut out)
+}
+
+/// Asks the runtime for a copy of the conversation up to the message `at`, or all of it.
+fn Engine.branch(mut e: Engine, at: str, rewind: bool, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let title = if rewind { e.core.title.clone() } else { free_title(e.core.opts.home, e.core.title) }
+    let fx = Fx {}
+    e.core.branch(at, title, rewind, mut fx)
+    e.apply(e.core.session.clone(), move fx, mut out)
+}
+
+/// `TITLE (fork)`, with a number when there is one already.
+fn free_title(home: str, title: str) -> str needs { std.sys.Fs } {
+    let base = match (try title.find(" (fork")).ok() { .Some(i) => title[..i].clone(), .None => title.clone() }
+    let taken: Vec<str> = []
+    for s in list_sessions(home) { taken.push(s.title.clone()) }
+    let n: u64 = 1
+    loop {
+        let name = if n == 1 { "$base (fork)" } else { "$base (fork $n)" }
+        if !taken.contains(name) { return name }
+        n += 1
+    }
+}
+
+/// The copy is made: it gets what cheaphand knows of the conversation.
+fn Engine.branched(mut e: Engine, id: str, at: str, title: str, rewind: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let home = e.core.opts.home.clone()
+    let text = for p in e.core.points { if p.id == at { break cheaphand.text.first_line(p.text, 60) } } else { "" }
+    let info = SessionInfo {
+        id: id.clone(), cwd: e.core.opts.cwd.clone(), title: title.clone(), model: e.core.model.clone(), effort: e.core.effort.clone(), used: (std.sys.Clock.wall().ns / 1_000_000).to_u64(),
+        named: !rewind || e.core.named, origin: Origin { from: e.core.session.clone(), how: if rewind { "rewind" } else { "fork" }, at: text },
+    }
+    let _ = try save_session(home, info)
+    let t = Turns { list: e.files.turns.until(at) }
+    if rewind { t.back = .Some(Back { session: e.core.session.clone(), files: std.mem.replace(mut e.go_files, .None) }) }
+    t.save(home, id)
+}
+
+/// The commands that look at or change where the session stands.
+fn Engine.travel(mut e: Engine, cmd: Command, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    match cmd {
+        .Points => {
+            let list: Vec<Point> = []
+            for p in e.core.points {
+                let files: Vec<FileChange> = match e.files.turns.find(p.id) { .Some(i) => e.files.turns.list[i].files.clone(), .None => [] }
+                list.push(Point { id: p.id.clone(), text: p.text.clone(), files })
+            }
+            out.push(.Points { list, back: match e.files.turns.back { .Some(b) => if b.session == "" { "files" } else if b.files is .Some { "both" } else { "talk" }, .None => "" } })
+            return
+        },
+        .Diff { turn } => {
+            e.snap(.Diff { turn: turn.clone() }, mut out)
+            return
+        },
+        _ => {},
+    }
+    if e.core.busy || !e.subs.is_empty() {
+        out.push(.Note { text: "The model is working. Stop it first, with Esc." })
+        return
+    }
+    if !e.core.ready {
+        out.push(.Note { text: "The session isn't open yet. Try again in a moment." })
+        return
+    }
+    let known = match cmd { .Fork { at } => at == "" || e.core.has_point(at), .Plan { at } | .Rewind { at, .. } => (at == BACK && e.files.turns.back is .Some) || e.core.has_point(at), _ => true }
+    if !known {
+        out.push(.Error { text: "There is no such message to go back to." })
+        return
+    }
+    match cmd {
+        .Fork { at } => e.branch(at, false, mut out),
+        .Plan { at } => e.snap(.Plan { at: at.clone() }, mut out),
+        .Rewind { at, talk, files, mine } => {
+            if !files {
+                if talk { e.go_back(at, .None, mut out) }
+                return
+            }
+            let .Some(p) = e.files.planned.clone() else {
+                out.push(.Error { text: "Look first at what would change in the files." })
+                return
+            }
+            if p.at != at {
+                out.push(.Error { text: "Look first at what would change in the files." })
+                return
+            }
+            let paths: Vec<str> = []
+            for c in p.files { if mine || !c.mine { paths.push(c.path.clone()) } }
+            if paths.is_empty() {
+                if talk { e.go_back(at, .None, mut out) } else { out.push(.Note { text: "There is nothing to put back." }) }
+                return
+            }
+            e.snap(.Restore { at: at.clone(), talk, to: p.to.clone(), seen: p.seen.clone(), paths }, mut out)
+        },
+        _ => {},
+    }
+}

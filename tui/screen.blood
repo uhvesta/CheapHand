@@ -11,6 +11,7 @@ pub enum Ask {
     Sessions,
     /// The settings, to show as a list or only to know.
     Settings { show: bool },
+    Export,
     Nothing,
 }
 
@@ -31,7 +32,7 @@ pub struct Skill { pub name: str, pub description: str, pub path: str }
 pub struct Choice { pub label: str, pub hint: str, pub value: str }
 
 @derive(Eq, Show, Copy)
-pub enum List { None, Commands, Models, Efforts, Sessions, Copies, Scope, Settings, Values }
+pub enum List { None, Commands, Models, Efforts, Sessions, Copies, Scope, Settings, Values, Points, Forks, Ways }
 
 /// How much output of a running command is kept.
 priv const MOST_RUNNING: u64 = 262_144
@@ -122,6 +123,20 @@ pub struct Screen {
     pub changing: str = ""
     pub models: Vec<cheaphand.ModelInfo> = []
 
+    /// What the messages to go back to are wanted for, and the one that was picked.
+    pub trip: Trip = .None
+    pub back_to: str = ""
+    pub back_text: str = ""
+    pub undoing: bool = false
+    /// What of the last rewind can be taken back.
+    pub can_back: str = ""
+    /// This front end asked to go on in another session.
+    pub moving: bool = false
+    /// Lines under a list on what its choices do.
+    pub about: Vec<str> = []
+    /// A session was opened with what the command line asked for.
+    pub opened: bool = false
+
     pub skills: Vec<Skill> = []
     pub servers: Vec<str> = []
     /// The kept messages that go as slash commands.
@@ -154,7 +169,7 @@ pub fn Screen.tell(mut s: Screen, c: cheaphand.Command) {
 pub fn Screen.note(mut s: Screen, text: str) { s.add(Entry { kind: .Note, text: text.clone() }) }
 pub fn Screen.wrong(mut s: Screen, text: str) { s.add(Entry { kind: .Error, text: text.clone() }) }
 
-priv fn Screen.add(mut s: Screen, move e: Entry) {
+fn Screen.add(mut s: Screen, move e: Entry) {
     s.entries.push(move e)
 }
 
@@ -178,8 +193,12 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     s.total = 0
     s.cursor = .None
     s.selection = .None
+    s.moving = false
+    s.trip = .None
     let p = obj()
-    for m in copilot.json.members(s.opening) { p = (move p).put(m.0, m.1.clone()) }
+    // The model the command line names is for the first session and for new ones.
+    let opening = if resume != "" && s.opened { with_model(s.opening, "", "") } else { s.opening.clone() }
+    for m in copilot.json.members(opening) { p = (move p).put(m.0, m.1.clone()) }
     p = if resume == "" { (move p).text("cwd", s.cwd) } else { (move p).text("resume", resume) }
     s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Nothing })
     s.ask("settings.get", obj().done(), .Settings { show: false })
@@ -210,7 +229,11 @@ pub fn Screen.close(mut s: Screen) { if s.session != "" && !s.ended { s.ask("ses
 /// The answer to a request.
 pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
     match ask {
-        .Open => { s.session = copilot.json.get_text(r, "session") },
+        .Open => {
+            s.session = copilot.json.get_text(r, "session")
+            s.opened = true
+        },
+        .Export => s.note("Wrote the conversation to ${copilot.json.get_text(r, "path")}."),
         .Folder { say } => {
             s.folder(r)
             match say {
@@ -238,7 +261,7 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
                 let id = copilot.json.get_text(x, "id")
                 if id == s.session { continue }
                 let title = copilot.json.get_text(x, "title")
-                now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${id[..std.num.min(8, id.len())]}${if copilot.json.get_flag(x, "working") { "  at work" } else { "" }}", value: id })
+                now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${cheaphand.text.duration(copilot.json.get_num(x, "ago"))} ago${if copilot.json.get_flag(x, "working") { "  at work" } else { "" }}${origin_of(x)}", value: id })
             }
             if now.is_empty() { s.note("There are no other sessions in this folder.") } else { s.show(.Sessions, now) }
         },
@@ -248,6 +271,14 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
         },
         .Nothing => {},
     }
+}
+
+/// How a session came from another, for the list to tell them apart.
+priv fn origin_of(x: std.json.Value) -> str {
+    if copilot.json.get_flag(x, "left") { return "  before a rewind" }
+    let how = copilot.json.get_text(x, "how")
+    let at = copilot.json.get_text(x, "at")
+    if how == "rewind" { "  rewound to before: $at" } else if how == "fork" && at != "" { "  forked before: $at" } else if how == "fork" { "  fork" } else { "" }
 }
 
 pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {
@@ -476,7 +507,15 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
             s.note(if on { "Tool calls run without asking. /yolo turns this off." } else { "Tool calls need your approval." })
         },
         .ContextEdited { before, after } => s.note("The model edited its context: about ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens."),
-        .Compacted { before, after } => s.note("The conversation was summarized: ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens."),
+        .Compacted { before, after, summary } => {
+            let said = "The conversation was summarized: ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens."
+            if summary == "" { s.note(said) } else { s.add(Entry { kind: .Summary, args: "$said Open this to read the summary.", text: summary.clone() }) }
+        },
+        .Changed { turn, files } => s.changed(turn, files),
+        .Diff { turn, text } => s.got_diff(turn, text),
+        .Points { list, back } => s.offer_points(list, back),
+        .Plan { at, files, left, why } => s.offer_plan(at, files, left, why),
+        .Moved { session, how, text } => s.moved(session, how, text),
         .Device { url, code } => s.note(if code == "" { "Open $url to sign in." } else { "Open $url and enter the code $code to sign in." }),
         .SignedIn { login } => s.note("Signed in as $login."),
         .Note { text } => s.note(text),

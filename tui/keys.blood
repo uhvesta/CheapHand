@@ -2,7 +2,7 @@
 namespace cheaphand.tui
 
 /// Slash commands: name, arguments and what each does.
-priv const COMMANDS: [(str, str, str); 19] = [
+priv const COMMANDS: [(str, str, str); 25] = [
     ("help", "", "keys and commands"),
     ("model", "[NAME [EFFORT]] [default]", "pick or name a model"),
     ("effort", "[LEVEL] [default]", "how hard the model thinks"),
@@ -10,7 +10,13 @@ priv const COMMANDS: [(str, str, str); 19] = [
     ("new", "", "start a new session"),
     ("resume", "", "go on with an earlier session"),
     ("copy", "[code|output|command]", "copy the last answer, or part of it"),
-    ("compact", "", "summarize to free up context"),
+    ("rewind", "", "go back to an earlier message, with or without the files"),
+    ("undo", "", "put back the files the last turn changed"),
+    ("diff", "", "what the last turn changed in the files"),
+    ("fork", "", "go on in a copy, from here or an earlier message"),
+    ("compact", "[WHAT TO KEEP]", "summarize to free up context"),
+    ("rename", "NAME", "name this session"),
+    ("export", "[FILE]", "write the conversation to a Markdown file"),
     ("skills", "", "list the skills (/NAME runs one)"),
     ("plugins", "", "list the plugins"),
     ("agents", "", "list the named sub-agents"),
@@ -34,6 +40,7 @@ Ctrl-O shows tool output and thinking in full, PgUp, PgDn and the wheel scroll, 
 
 pub fn Screen.show(mut s: Screen, list: List, choices: Vec<Choice>) {
     s.list = list
+    if list != List.Ways { s.about = [] }
     s.choices = choices.clone()
     s.at = 0
 }
@@ -220,6 +227,16 @@ priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
             let key = s.changing.clone()
             s.change(key, value, true)
         },
+        .Points => {
+            for c in s.choices { if c.value == value { s.back_text = c.label.clone() } }
+            let text = s.back_text.clone()
+            s.look_back(value, text)
+        },
+        .Forks => {
+            s.moving = true
+            s.tell(.Fork { at: value.clone() })
+        },
+        .Ways => s.go_back(value),
         .Sessions => s.open(value),
         .Copies => s.keep(value, "the code block"),
         .None | .Commands => {},
@@ -285,7 +302,13 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
     } else if name == "new" { s.open("") }
     else if name == "resume" { s.ask("session.list", obj().text("cwd", s.cwd).done(), .Sessions) }
     else if name == "copy" { s.copy_named(rest) }
-    else if name == "compact" { s.tell(.Compact) }
+    else if name == "compact" { s.tell(.Compact { focus: rest }) }
+    else if name == "rewind" { s.travel(.Rewind) }
+    else if name == "undo" { s.travel(.Undo) }
+    else if name == "fork" { s.travel(.Fork) }
+    else if name == "diff" { s.show_diff() }
+    else if name == "rename" { if rest == "" { s.wrong("Give it a name: /rename NAME.") } else { s.tell(.Rename { title: rest }) } }
+    else if name == "export" { s.ask("session.export", obj().text("session", s.session).text("path", rest).done(), .Export) }
     else if name == "skills" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Skills }) }
     else if name == "plugins" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Plugins }) }
     else if name == "agents" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Agents }) }

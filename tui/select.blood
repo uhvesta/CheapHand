@@ -314,6 +314,7 @@ pub fn Screen.fold(mut s: Screen, i: u64) {
     let before = s.entries[i].height()
     let open = s.entries[i].open ?? s.whole
     s.entries[i].open = .Some(!open)
+    if !open && s.entries[i].kind == Kind.Changed && s.entries[i].text == "" { s.tell(.Diff { turn: s.entries[i].id.clone() }) }
     let after = s.entries[i].layout(s.width, s.whole)
     s.selection = .None
     if after > before {

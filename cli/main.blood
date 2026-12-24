@@ -45,6 +45,7 @@ pub fn main() -> u8 {
             .Models => show_models(config, cwd),
             .Prompt => show_prompt(config, cwd),
             .Config => run_config(config, args),
+            .Snapshot => run_snapshot(args.prompt),
             .Help | .Version => 0,
         }
     }
@@ -147,10 +148,15 @@ priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -
             }
         }
     }
+    // The turn's files are still being copied.
+    let end = std.sys.Clock.now() + 5_000_000_000
+    while open_files(e, end) && e.tick(20_000_000, mut out) {}
     cheaphand.Engine.stop(move e)
     if !args.json && answer != "" { let _ = put("$answer\n") }
     status
 }
+
+priv fn open_files(e: cheaphand.Engine, end: u64) -> bool needs { std.sys.Clock } { e.copying() && std.sys.Clock.now() < end }
 
 /// What happens, for a person watching standard error.
 priv fn narrate(ev: cheaphand.Event) needs { std.sys.Stdio } {
@@ -301,6 +307,14 @@ priv fn run_config(config: cheaphand.Config, args: Args) -> u8 needs { std.sys.H
         return 2
     } }
     0
+}
+
+/// Works on copies of a project's files, for a session: see [[cheaphand.snapshot_work]].
+priv fn run_snapshot(file: str) -> u8 needs { std.sys.Host } {
+    let v: std.json.Value = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+    let _ = try std.sys.Fs.remove(file)
+    if v.is_null() { return 2 }
+    put("${cheaphand.snapshot_work(copilot.json.get_text(v, "home"), copilot.json.get(v, "work")).encode()}\n")
 }
 
 priv fn show_sessions(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {

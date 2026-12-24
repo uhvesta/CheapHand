@@ -187,7 +187,7 @@ fn remember(mut log: Vec<cheaphand.Event>, e: cheaphand.Event) {
         // A sub-agent's output comes whole with its end.
         .Agent { inner, .. } => if !inner.is_empty() && inner[0] is .ToolOutput { .. } { return },
         // An offer of models or a sign-in code is for the moment.
-        .Models { .. } | .Device { .. } => return,
+        .Models { .. } | .Device { .. } | .Points { .. } | .Plan { .. } | .Diff { .. } | .Moved { .. } => return,
         _ => {},
     }
     log.push(e.clone())
@@ -321,6 +321,7 @@ priv fn Server.act(mut v: Server, at: u64, method: str, p: std.json.Value) -> Do
         }
         return nothing()
     }
+    if name == "export" { return Done { result: v.export(i, copilot.json.get_text(p, "path"))? } }
     let cmd = cheaphand.Command.from_json(name, p) catch { cheaphand.BadCommand { why } => fail RpcError { code: if why.starts_with("there is no") { -32601 } else { -32602 }, message: why } }
     let out: Vec<cheaphand.Event> = []
     v.live[i].engine.command(cmd, mut out)
@@ -329,16 +330,37 @@ priv fn Server.act(mut v: Server, at: u64, method: str, p: std.json.Value) -> Do
 }
 
 /// The saved sessions, of one folder or of all, latest first, with what is open here.
-priv fn Server.list(v: Server, cwd: str) -> std.json.Value needs { std.sys.Fs } {
+priv fn Server.list(v: Server, cwd: str) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } {
     let out: Vec<std.json.Value> = []
-    for s in cheaphand.list_sessions(v.home) {
+    let all = cheaphand.list_sessions(v.home)
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    // The ones that a rewind left behind.
+    let left: Vec<str> = []
+    for s in all { if s.origin.how == "rewind" { left.push(s.origin.from.clone()) } }
+    for s in all {
         if cwd != "" && s.cwd != cwd { continue }
         let at = v.find(s.id)
         let working = match at { .Some(i) => v.live[i].engine.working(), .None => false }
         out.push(copilot.json.Obj.new().text("id", s.id).text("cwd", s.cwd).text("title", s.title).text("model", s.model).num("used", s.used)
+            .num("ago", if now > s.used { now - s.used } else { 0 }).text("from", s.origin.from).text("how", s.origin.how).text("at", s.origin.at).flag("left", left.contains(s.id))
             .flag("open", at is .Some).flag("working", working).done())
     }
     copilot.json.Obj.new().put("sessions", copilot.json.list(move out)).done()
+}
+
+/// Writes the conversation of the session at `i` as Markdown into a file that isn't there yet.
+priv fn Server.export(v: Server, i: u64, path: str) -> std.json.Value needs { std.sys.Fs } fails { RpcError } {
+    let l = v.live[i].log.clone()
+    let title = v.live[i].engine.core.title.clone()
+    let name: str = ""
+    for c in 0..title.len() {
+        let b = title.byte(c)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { name.push(title[c..c + 1]) } else if name != "" && !name.ends_with("-") { name.push("-") }
+    }
+    let at = std.path.join(v.live[i].cwd, if path != "" { path.clone() } else { "${if name == "" { "conversation" } else { if name.ends_with("-") { name[..name.len() - 1].clone() } else { name.clone() } }}.md" })
+    if std.sys.Fs.exists(at) ?? true { fail bad("There is a file $at already. Give another name.") }
+    try { std.sys.write_text(at, cheaphand.markdown_of(title, l))? } catch { std.sys.IoError { kind, .. } => fail bad("$at can't be written: $kind.") }
+    copilot.json.Obj.new().text("path", at).done()
 }
 
 priv fn folder_of(p: std.json.Value) -> str needs { std.sys.Fs } fails { RpcError } {

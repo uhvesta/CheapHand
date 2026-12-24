@@ -53,3 +53,11 @@ pub fn tilde(path: str, home: str) -> str {
     if path.starts_with("$home/") { return "~${path[home.len()..]}" }
     path.clone()
 }
+
+/// At most the first `max` bytes of `s`, up to the end of a line, saying so when more follows.
+pub fn cut_bytes(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let head = s[..s.floor_char_boundary(max)].clone()
+    let end = (try head.rfind("\n")).ok() ?? head.len()
+    "${head[..end]}\n… ${count(s.len() - end)} more bytes"
+}

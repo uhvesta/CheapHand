@@ -136,7 +136,10 @@ test "every event survives its JSON" {
     let all: Vec<cheaphand.Event> = [
         .Ready { session: "s", model: "m", effort: "low", yolo: true, cwd: "/w", resumed: true }, .Delta { text: "d" }, .Idle { aborted: true },
         .Permission { id: "i", call: "c", tool: "bash", detail: "ls" }, .Settled { id: "i", allowed: true },
-        .Usage { context: 1, limit: 2, input: 3, output: 4, cached: 5 }, .Busy, .Stopped, .Compacted { before: 9, after: 1 },
+        .Usage { context: 1, limit: 2, input: 3, output: 4, cached: 5 }, .Busy, .Stopped, .Compacted { before: 9, after: 1, summary: "s" },
+        .Changed { turn: "t", files: [cheaphand.FileChange { path: "a", kind: "added", add: 1, del: 0, mine: true }] }, .Diff { turn: "t", text: "+a" },
+        .Points { list: [cheaphand.Point { id: "p", text: "hi" }], back: "both" }, .Moved { session: "s", how: "fork", text: "" },
+        .Plan { at: "p", files: [], left: ["big"], why: "" },
         .Models { list: [cheaphand.ModelInfo { id: "m", name: "M", context: 8, efforts: ["low"] }] },
     ]
     for e in all { assert cheaphand.Event.from_json(e.to_json()) == .Some(e.clone()) }

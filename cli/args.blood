@@ -2,7 +2,7 @@
 namespace cheaphand.cli
 
 @derive(Eq, Show, Copy)
-pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Config, Help, Version }
+pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Config, Snapshot, Help, Version }
 
 @derive(Eq, Show)
 pub struct Args {
@@ -79,6 +79,12 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
     if a.verb == Verb.Tui && words[0] == "plugin" && words.len() == 3 && (words[1] == "add" || words[1] == "remove") {
         a.verb = if words[1] == "add" { .PluginAdd } else { .PluginRemove }
         a.prompt = words[2].clone()
+        return a
+    }
+    // Not in the help, because only a session has use for it.
+    if a.verb == Verb.Tui && words[0] == "snapshot" && words.len() == 2 && words[1].starts_with("/") {
+        a.verb = .Snapshot
+        a.prompt = words[1].clone()
         return a
     }
     // `config` may also begin a message, so three words count only with the name of a setting.

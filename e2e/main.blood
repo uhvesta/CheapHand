@@ -368,6 +368,44 @@ fn picture(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails 
     want(w.asked[0].encode().contains("data:image/png;base64,iVBOR"), "the picture didn't reach the model")?
 }
 
+/// Going back to an earlier message takes the files along and leaves the first session as it was;
+/// what the user changed since stays, and a fork goes its own way.
+fn rewind(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    let first = w.session.clone()
+    w.tell(.Yolo { on: true })?
+    w.prompt("first")?
+    let one = w.until("changed")?
+    want(copilot.json.get_list(one, "files").len() == 2, "the first turn's files aren't told")?
+    w.prompt("the wrong way")?
+    let _ = w.until("changed")?
+    std.sys.write_text("${w.dir}/work/mine", "my own")?
+    w.tell(.Points)?
+    let points = copilot.json.get_list(w.until("points")?, "list")
+    want(points.len() == 2, "there are ${points.len()} messages to go back to")?
+    let at = copilot.json.get_text(points[1], "id")
+    w.tell(.Rewind { at: at.clone(), talk: true, files: true, mine: false })?
+    want(copilot.json.get_text(w.until("error")?, "text").contains("Look first"), "a rewind of files goes ahead unseen")?
+    w.tell(.Plan { at: at.clone() })?
+    want(copilot.json.get_list(w.until("plan")?, "files").len() == 2, "the plan isn't about two files")?
+    w.tell(.Rewind { at, talk: true, files: true, mine: false })?
+    let there = copilot.json.get_text(w.until("moved")?, "to")
+    want((std.sys.Fs.read_text("${w.dir}/work/a") ?? "") == "one\n" && std.sys.Fs.exists("${w.dir}/work/b")? && std.sys.Fs.exists("${w.dir}/work/mine")?, "the files aren't what they were")?
+    w.open(copilot.json.Obj.new().text("resume", there))?
+    let _ = w.until("ready")?
+    want(w.session == there && there != first, "the rewound session isn't open")?
+    w.prompt("third")?
+    let _ = w.until("idle")?
+    want(!w.asked[w.asked.len() - 1].encode().contains("the wrong way"), "the model still sees what was taken back")?
+    w.tell(.Fork { at: "" })?
+    let copy = copilot.json.get_text(w.until("moved")?, "to")
+    w.open(copilot.json.Obj.new().text("resume", copy))?
+    let _ = w.until("ready")?
+    w.prompt("fourth")?
+    let _ = w.until("idle")?
+    want(w.asked[w.asked.len() - 1].encode().contains("third"), "the fork lost the conversation")?
+}
+
 /// The runtime is killed in the middle of a turn, and the session goes on in a new one.
 fn runtime_dies(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
@@ -448,6 +486,7 @@ pub fn main() -> u8 {
             Case { name: "picture", dir: "m", script: [done("a dot")] },
             Case { name: "runtime dies", dir: "o", script: [bash("x", "pkill -9 -P $$PPID copilot; sleep 20"), done("back")] },
             Case { name: "hook", dir: "n", script: [bash("x", "rm -f x"), done("no")] },
+            Case { name: "rewind", dir: "p", script: [bash("x", "echo one > a; echo b > b"), done("ok"), bash("x", "echo two > a; rm b"), done("ok"), done("again"), done("forked")] },
             Case { name: "two agents", dir: "l", script: [both, bash("x", "echo one; sleep 20"), bash("y", "echo two; sleep 20"), done("yes")] },
         ]
         let base = std.sys.Fs.resolve("/tmp") ?? "/tmp"
@@ -527,6 +566,7 @@ fn check_case(mut w: World, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.
         else if name == "picture" { picture(mut w)? }
         else if name == "runtime dies" { runtime_dies(mut w)? }
         else if name == "hook" { hook(mut w)? }
+        else if name == "rewind" { rewind(mut w)? }
         else if name == "join" { join(mut w)? }
         else { refusals(mut w)? }
     } catch {

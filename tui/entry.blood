@@ -2,7 +2,7 @@
 namespace cheaphand.tui
 
 @derive(Eq, Show, Copy)
-pub enum Kind { User, Answer, Thinking, Tool, Note, Error }
+pub enum Kind { User, Answer, Thinking, Tool, Note, Error, Changed, Summary }
 
 @derive(Eq, Show, Copy)
 pub enum State { Asking, Running, Ok, Failed, Denied }
@@ -22,6 +22,8 @@ pub struct Entry {
     pub ms: u64 = 0
     /// What the sub-agent did, when this is the call that started it.
     pub steps: Vec<Step> = []
+    /// The files a turn changed, whose diff is `text` once it was asked for.
+    pub files: Vec<cheaphand.FileChange> = []
     /// Pieces are still coming.
     pub live: bool = false
     /// The user opened or folded this one; otherwise it goes with the rest.
@@ -113,10 +115,15 @@ priv fn finished(text: str) -> u64 {
 pub fn Entry.height(e: Entry) -> u64 { e.lines.len() }
 
 /// Whether it can be opened and folded.
-pub fn Entry.folds(e: Entry) -> bool { e.kind == Kind.Tool || e.kind == Kind.Thinking }
+pub fn Entry.folds(e: Entry) -> bool { e.kind == Kind.Tool || e.kind == Kind.Thinking || e.kind == Kind.Changed || e.kind == Kind.Summary }
 
 /// What copying it takes, and what to call that.
 pub fn Entry.source(e: Entry) -> (str, str) {
+    if e.kind == Kind.Changed {
+        let names: Vec<str> = []
+        for f in e.files { names.push(f.path.clone()) }
+        return if e.text != "" { (e.text.clone(), "the diff") } else { (std.text.join(names, "\n"), "the names") }
+    }
     if e.kind != Kind.Tool { return (e.text.clone(), if e.kind == Kind.Answer { "the answer" } else { "the block" }) }
     let (body, _) = split_status(e, e.tool == "bash" || e.tool == "!" || e.tool == "agent")
     if body.trim() == "" { (e.args.clone(), "the command") } else { (clean(body), "the output") }
@@ -155,6 +162,12 @@ priv fn Entry.draw(e: Entry, width: u64, whole: bool) -> Vec<Line> {
             marked("~", look, move ls)
         },
         .Tool => e.draw_tool(w, whole),
+        .Changed => marked("±", Look { ink: .Accent, bold: true }, draw_changed(e, w, whole)),
+        .Summary => {
+            let ls = wrap(e.args, w, quiet)
+            if whole { for l in markdown(e.text, w) { ls.push(l.clone()) } }
+            marked("·", quiet, move ls)
+        },
     }
 }
 

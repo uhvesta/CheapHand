@@ -1,0 +1,224 @@
+/// Going back and branching off: the lists behind /rewind, /undo and /fork, and what a turn did
+/// to the files.
+namespace cheaphand.tui
+
+/// What the list of messages was asked for.
+@derive(Eq, Show, Copy)
+pub enum Trip { None, Rewind, Fork, Undo }
+
+/// Files named under a rewind before the rest are only counted.
+priv const PLAN_ROWS: u64 = 8
+
+fn files_word(n: u64) -> str { "$n file${if n == 1 { "" } else { "s" }}" }
+
+fn sum_of(files: Vec<cheaphand.FileChange>) -> str {
+    let add: u64 = 0
+    let del: u64 = 0
+    for f in files {
+        add += f.add
+        del += f.del
+    }
+    "+$add −$del"
+}
+
+fn Screen.travel(mut s: Screen, trip: Trip) {
+    s.trip = trip
+    s.tell(.Points)
+}
+
+fn Screen.offer_points(mut s: Screen, list: Vec<cheaphand.Point>, back: str) {
+    s.can_back = back.clone()
+    let trip = std.mem.replace(mut s.trip, .None)
+    if trip == Trip.None { return }
+    if trip == Trip.Undo {
+        // The last turn that changed files.
+        for i in 0..list.len() {
+            let p = list[list.len() - 1 - i].clone()
+            if p.files.is_empty() && i + 1 < list.len() { continue }
+            s.undoing = true
+            s.look_back(p.id, p.text)
+            return
+        }
+        s.note("There is nothing to undo yet.")
+        return
+    }
+    let now: Vec<Choice> = []
+    if trip == Trip.Fork { now.push(Choice { label: "From here, with everything so far", hint: "", value: "" }) }
+    else if back != "" { now.push(Choice { label: "Take back the last rewind", hint: "", value: cheaphand.BACK }) }
+    if list.is_empty() && back == "" {
+        s.note(if trip == Trip.Fork { "There is nothing to fork yet." } else { "There is nothing to go back to yet." })
+        return
+    }
+    for i in 0..list.len() {
+        let p = list[list.len() - 1 - i].clone()
+        now.push(Choice { label: cheaphand.text.first_line(p.text, 60), hint: if p.files.is_empty() { "" } else { "${files_word(p.files.len())} ${sum_of(p.files)}" }, value: p.id })
+    }
+    s.show(if trip == Trip.Fork { .Forks } else { .Points }, now)
+}
+
+/// Asks what going back to `at` would do.
+fn Screen.look_back(mut s: Screen, at: str, text: str) {
+    s.back_to = at.clone()
+    s.back_text = cheaphand.text.first_line(text, 60)
+    s.tell(.Plan { at: at.clone() })
+}
+
+/// The files that would be put back, and the ways to do it.
+fn Screen.offer_plan(mut s: Screen, at: str, files: Vec<cheaphand.FileChange>, left: Vec<str>, why: str) {
+    if at != s.back_to { return }
+    // A rewind of files alone left the conversation where it is.
+    let undoing = std.mem.replace(mut s.undoing, false) || (at == cheaphand.BACK && s.can_back == "files")
+    let mine: Vec<cheaphand.FileChange> = []
+    let safe: Vec<cheaphand.FileChange> = []
+    for f in files { if f.mine { mine.push(f.clone()) } else { safe.push(f.clone()) } }
+    let about: Vec<str> = []
+    if why != "" { about.push("Files stay as they are, because $why.") }
+    else if files.is_empty() { about.push("No files would change.") }
+    for i in 0..files.len() {
+        if i == PLAN_ROWS && files.len() > PLAN_ROWS + 1 {
+            about.push("… and ${files.len() - i} more")
+            break
+        }
+        let f = files[i].clone()
+        let what = if f.kind == "added" { "comes back" } else if f.kind == "deleted" { "goes away" } else { "+${f.add} −${f.del}" }
+        about.push("${f.path}  $what${if f.mine { "  (also changed outside the turns)" } else { "" }}")
+    }
+    for p in left { about.push("$p can't be put back, because it was too big to copy or can't be read.") }
+    if !files.is_empty() { about.push("Files that Git ignores, other folders and anything a command did elsewhere stay as they are.") }
+    s.about = about
+    let now: Vec<Choice> = []
+    if !safe.is_empty() {
+        if !undoing { now.push(Choice { label: "Conversation and files", hint: "puts back ${files_word(safe.len())}", value: "both" }) }
+        now.push(Choice { label: "Files only", hint: "puts back ${files_word(safe.len())}, keeps the conversation", value: "files" })
+    }
+    if !undoing { now.push(Choice { label: "Conversation only", hint: if files.is_empty() { "" } else { "leaves the files as they are" }, value: "talk" }) }
+    if !mine.is_empty() {
+        if !undoing { now.push(Choice { label: "Conversation and all files", hint: "also ${mine.len()} changed outside the turns", value: "both mine" }) }
+        now.push(Choice { label: "All files, nothing else", hint: "also ${mine.len()} changed outside the turns", value: "files mine" })
+    }
+    if now.is_empty() {
+        s.note("There is nothing to undo: ${if why != "" { why } else { "no files changed since then" }}.")
+        return
+    }
+    s.show(.Ways, now)
+}
+
+fn Screen.go_back(mut s: Screen, way: str) {
+    s.moving = true
+    s.tell(.Rewind { at: s.back_to.clone(), talk: way.starts_with("both") || way == "talk", files: way != "talk", mine: way.ends_with("mine") })
+}
+
+/// The conversation goes on in another session, which this front end asked for.
+fn Screen.moved(mut s: Screen, session: str, how: str, text: str) {
+    if !std.mem.replace(mut s.moving, false) { return }
+    let from = s.title.clone()
+    // Others may still be watching the one that is left.
+    s.ask("session.leave", obj().text("session", s.session).done(), .Nothing)
+    s.session = ""
+    s.open(session)
+    s.later = if how == "fork" { "This is a copy of the conversation. \"$from\" is as it was, and /resume goes back to it. Both work on the same files." }
+        else if how == "back" { "The rewind is taken back." }
+        else { "Rewound. Your message is in the box again, and /rewind can take this back." }
+    if how == "rewind" && s.input.is_empty() { s.input.set_text(text.clone()) }
+}
+
+// ---------------------------------------------------------------- what a turn changed
+
+fn Screen.changed(mut s: Screen, turn: str, files: Vec<cheaphand.FileChange>) { s.add(Entry { kind: .Changed, id: turn.clone(), files: files.clone() }) }
+
+fn Screen.got_diff(mut s: Screen, turn: str, text: str) {
+    for e in mut s.entries { if e.kind == Kind.Changed && e.id == turn {
+        e.text = text.clone()
+        e.touch()
+    } }
+}
+
+/// `/diff`: opens what the last turn that changed files did to them.
+fn Screen.show_diff(mut s: Screen) {
+    for back in 0..s.entries.len() {
+        let i = s.entries.len() - 1 - back
+        if s.entries[i].kind != Kind.Changed { continue }
+        if s.entries[i].open != .Some(true) { s.fold(i) }
+        s.reveal(i)
+        return
+    }
+    s.note("No files were changed in this session${if s.busy { " yet; a turn's changes show once it is over" } else { "" }}.")
+}
+
+/// Scrolls so that the entry at `i` begins at the top of the window.
+fn Screen.reveal(mut s: Screen, i: u64) {
+    let below: u64 = 0
+    for k in i..s.entries.len() { below += s.entries[k].layout(s.width, s.whole) + 1 }
+    s.up = if below > s.page + 1 { below - 1 - s.page } else { 0 }
+    s.cursor = .Some(i)
+}
+
+/// A turn's files, and with them their diff once it is there.
+priv fn verb_of(f: cheaphand.FileChange) -> (str, Ink) { if f.kind == "added" { ("new", .Ok) } else if f.kind == "deleted" { ("deleted", .Danger) } else { ("", .Quiet) } }
+
+fn draw_changed(e: Entry, w: u64, whole: bool) -> Vec<Line> {
+    let faint = Look { ink: .Faint }
+    let head = Line.of("${files_word(e.files.len())} changed ", Look { ink: .Quiet })
+    let add: u64 = 0
+    let del: u64 = 0
+    for f in e.files {
+        add += f.add
+        del += f.del
+    }
+    head.add("+$add", Look { ink: .Ok })
+    head.add(" −$del", Look { ink: .Danger })
+    let out: Vec<Line> = [head]
+    if whole && e.text != "" { return draw_diff(e.text, w, move out) }
+    let most: u64 = if whole { 200 } else { 5 }
+    for i in 0..e.files.len() {
+        if i == most && e.files.len() > most + 1 {
+            out.push(Line.of("… ${e.files.len() - i} more", faint))
+            break
+        }
+        let f = e.files[i].clone()
+        let v = verb_of(f)
+        let l = Line.of(cheaphand.text.cut(plain_command(f.path).replace("\n", "↵"), if w > 24 { w - 20 } else { w }), Look {})
+        if v.0 != "" { l.add("  ${v.0}", Look { ink: v.1 }) }
+        l.add("  +${f.add} −${f.del}", faint)
+        out.push(l)
+    }
+    out
+}
+
+/// Most lines of a diff that are shown.
+priv const DIFF_ROWS: u64 = 3000
+
+priv fn draw_diff(text: str, w: u64, move out: Vec<Line>) -> Vec<Line> {
+    let n: u64 = 0
+    // Until its first change a file's part is headers, of which its names are enough.
+    let head = true
+    let file: str = ""
+    let rows = clean(text).split("\n")
+    for l in rows {
+        n += 1
+        if n > DIFF_ROWS {
+            out.push(Line.of("… ${rows.len() - n + 1} more lines", Look { ink: .Faint }))
+            break
+        }
+        if l.starts_with("diff --git ") {
+            head = true
+            file = l[11..].clone()
+            let cut = (try file.rfind(" b/")).ok() ?? 0
+            out.push(Line {})
+            out.push(Line.of(cheaphand.text.cut(if cut > 0 { file[cut + 3..].clone() } else { file.clone() }, w), Look { bold: true }))
+            continue
+        }
+        if l.starts_with("@@") {
+            head = false
+            out.push(Line.of(cheaphand.text.cut(l, w), Look { ink: .Accent }))
+            continue
+        }
+        if head {
+            for x in ["new file", "deleted file", "rename from", "rename to", "Binary files", "old mode", "new mode"] { if l.starts_with(x) { out.push(Line.of(cheaphand.text.cut(l, w), Look { ink: .Faint })) } }
+            continue
+        }
+        let ink: Ink = if l.starts_with("+") { .Ok } else if l.starts_with("-") { .Danger } else { .Quiet }
+        for x in wrap(l, w, Look { ink }) { out.push(x.clone()) }
+    }
+    out
+}

@@ -15,6 +15,8 @@ pub enum Ask {
     Models,
     Model { id: str, effort: str },
     Compact,
+    /// A copy of the conversation before the message `at`.
+    Branch { at: str, title: str, rewind: bool },
     LoginBegin,
     LoginStep { flow: str },
     /// The four steps that put an edited context in place.
@@ -56,6 +58,11 @@ pub struct Fx {
     pub events: Vec<Event> = []
     /// End every running command.
     pub kill: bool = false
+    /// Messages that have another id now.
+    pub renamed: Vec<(str, str)> = []
+    /// A copy of the conversation was made: its session, the message it stops before, its title,
+    /// and whether it is for a rewind.
+    pub branched: Option<(str, str, str, bool)> = .None
 }
 
 pub struct CoreOptions {
@@ -97,6 +104,14 @@ pub struct Core {
     pub ready: bool = false
     pub busy: bool = false
     pub yolo: bool = false
+    /// The user gave the title, so the runtime's own don't replace it.
+    pub named: bool = false
+    /// The user's messages with their ids, to go back to.
+    pub points: Vec<Point> = []
+    /// Files that earlier turns changed, by the message each began with, to show on a resume.
+    pub known_files: Map<str, Vec<FileChange>> = Map.new()
+    priv due: str = ""
+    priv old_points: Vec<Point> = []
     /// The conversation as the model sees it.
     pub items: Vec<Item> = []
     pub context: u64 = 0
@@ -251,17 +266,35 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
                 fx.events.push(.Models { list })
             }
         },
-        .Compact => {
+        .Compact { focus } => {
             if c.busy { fx.events.push(.Note { text: "The model is working; compact once it is done." }) }
             else if c.items.is_empty() { fx.events.push(.Note { text: "There is nothing to compact yet." }) }
             else if c.ready {
                 fx.events.push(.Note { text: "Compacting the conversation…" })
-                call(mut fx, "session.history.compact", copilot.of(c.session).text("trigger", "manual").done(), .Compact)
+                call(mut fx, "session.history.compact", (if focus.trim() == "" { copilot.of(c.session).text("trigger", "manual") } else { copilot.of(c.session).text("trigger", "manual").text("customInstructions", focus.trim()) }).done(), .Compact)
             }
+        },
+        // The engine does these, because they are about files too.
+        .Points | .Fork { .. } | .Plan { .. } | .Rewind { .. } | .Diff { .. } => {},
+        .Rename { title } => {
+            c.title = cheaphand.text.first_line(title.trim(), 80)
+            c.named = true
+            call(mut fx, "session.name.set", copilot.of(c.session).text("name", c.title).done(), .Other)
+            fx.events.push(.Title { text: c.title.clone() })
         },
         .Yolo { on } => set_yolo(mut c, on, mut fx),
         .Login => call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin),
     }
+}
+
+/// Whether `id` is a message of the user's to go back to.
+pub fn Core.has_point(c: Core, id: str) -> bool { for p in c.points { if p.id == id { break true } } else { false } }
+
+pub fn Core.branch(c: Core, at: str, title: str, rewind: bool, mut fx: Fx) {
+    let p = copilot.of(c.session)
+    if at != "" { p = (move p).text("toEventId", at) }
+    if title != "" { p = (move p).text("name", title) }
+    call(mut fx, "sessions.fork", (move p).done(), .Branch { at: at.clone(), title: title.clone(), rewind })
 }
 
 priv fn send(mut c: Core, text: str, now: u64, mut fx: Fx) {
@@ -396,12 +429,29 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
             login_step(mut c, mut fx)
         },
         .LoginStep { .. } => login_result(mut c, r, mut fx),
+        .Branch { at, title, rewind } => {
+            let id = copilot.json.get_text(r, "sessionId")
+            fx.branched = .Some((id.clone(), at.clone(), title.clone(), rewind))
+            let text = for p in c.points { if p.id == at { break p.text.clone() } } else { "" }
+            fx.events.push(.Moved { session: id, how: if rewind { "rewind" } else { "fork" }, text: if rewind { text } else { "" } })
+        },
         .EditTruncate => {
             c.first = ""
+            c.old_points = std.mem.replace(mut c.points, [])
             call(mut fx, "session.history.importConversation", copilot.of(c.session).put("events", import_events(c.items)).done(), .EditImport)
         },
         .EditImport => {
             c.stage = .None
+            // The messages that stayed have new ids.
+            let from: u64 = 0
+            let old = std.mem.replace(mut c.old_points, [])
+            for p in c.points { for i in from..old.len() {
+                if old[i].text == p.text {
+                    fx.renamed.push((old[i].id.clone(), p.id.clone()))
+                    from = i + 1
+                    break
+                }
+            } }
             if c.stopping {
                 turn_over(mut c, true, mut fx)
             } else {
@@ -429,7 +479,7 @@ priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
             fx.events.push(.Error { text: "The edited context can't be put in place: $why" })
             turn_over(mut c, true, mut fx)
         },
-        .Models | .Model { .. } | .Compact | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: why.clone() }),
+        .Models | .Model { .. } | .Compact | .Branch { .. } | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: why.clone() }),
     }
 }
 
@@ -448,8 +498,18 @@ priv fn plain_model(id: str) -> str {
 
 priv fn open_done(mut c: Core, now: u64, mut fx: Fx) {
     c.ready = true
+    show_due(mut c, "", mut fx)
+    if c.title != "" { fx.events.push(.Title { text: c.title.clone() }) }
     fx.events.push(.Ready { session: c.session.clone(), model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, cwd: c.opts.cwd.clone(), resumed: c.resuming })
     flush_waiting(mut c, now, mut fx)
+}
+
+/// Shows the files that the turn before the message `id` changed, when that message began a turn.
+priv fn show_due(mut c: Core, id: str, mut fx: Fx) {
+    if id != "" && !c.known_files.contains(id) { return }
+    let turn = std.mem.replace(mut c.due, id.clone())
+    let files = c.known_files.get(turn) ?? []
+    if !files.is_empty() { fx.events.push(.Changed { turn, files }) }
 }
 
 /// One event of a resumed session: into the conversation, and shown.
@@ -458,7 +518,9 @@ priv fn replay(mut c: Core, kind: str, id: str, data: std.json.Value, mut fx: Fx
     fold_event(mut c.items, kind, data)
     if kind == "user.message" {
         if c.first == "" { c.first = id.clone() }
+        show_due(mut c, id, mut fx)
         let text = copilot.json.get_text(data, "content")
+        c.points.push(Point { id: id.clone(), text: text.clone() })
         if text != "" { fx.events.push(.User { text }) }
     } else if kind == "assistant.message" {
         let text = copilot.json.get_text(data, "content")
@@ -467,9 +529,15 @@ priv fn replay(mut c: Core, kind: str, id: str, data: std.json.Value, mut fx: Fx
         fx.events.push(tool_start(data))
     } else if kind == "tool.execution_complete" {
         fx.events.push(tool_end(data))
+    } else if kind == "session.compaction_complete" && copilot.json.get_flag(data, "success") {
+        fx.events.push(compacted(data))
     } else if kind == "session.title_changed" {
-        c.title = copilot.json.get_text(data, "title")
+        if !c.named { c.title = copilot.json.get_text(data, "title") }
     }
+}
+
+priv fn compacted(data: std.json.Value) -> Event {
+    .Compacted { before: copilot.json.get_num(data, "preCompactionTokens"), after: copilot.json.get_num(data, "postCompactionTokens"), summary: copilot.json.get_text(data, "summaryContent") }
 }
 
 priv fn tool_start(data: std.json.Value) -> Event {
@@ -495,13 +563,17 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
         if kind == "session.idle" && c.stage == Stage.Aborting {
             c.stage = .Placing
             call(mut fx, "session.history.truncate", copilot.of(c.session).text("eventId", c.first).done(), .EditTruncate)
-        } else if kind == "user.message" && c.first == "" { c.first = id.clone() }
+        } else if kind == "user.message" {
+            if c.first == "" { c.first = id.clone() }
+            c.points.push(Point { id: id.clone(), text: copilot.json.get_text(data, "content") })
+        }
         return
     }
     if copilot.json.get_text(data, "parentToolCallId") != "" { return }
     fold_event(mut c.items, kind, data)
     if kind == "user.message" {
         if c.first == "" { c.first = id.clone() }
+        c.points.push(Point { id: id.clone(), text: copilot.json.get_text(data, "content") })
     } else if kind == "assistant.turn_start" {
         c.calls_made += 1
         if !c.busy {
@@ -549,6 +621,7 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
     } else if kind == "session.idle" {
         turn_over(mut c, copilot.json.get_flag(data, "aborted"), mut fx)
     } else if kind == "session.title_changed" {
+        if c.named { return }
         c.title = copilot.json.get_text(data, "title")
         fx.events.push(.Title { text: c.title.clone() })
     } else if kind == "session.error" {
@@ -572,7 +645,7 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
         }
     } else if kind == "session.compaction_complete" {
         if copilot.json.get_flag(data, "success") {
-            fx.events.push(.Compacted { before: copilot.json.get_num(data, "preCompactionTokens"), after: copilot.json.get_num(data, "postCompactionTokens") })
+            fx.events.push(compacted(data))
         } else {
             let why = copilot.json.get_text(data, "error")
             fx.events.push(.Error { text: if why == "" { "The conversation couldn't be compacted." } else { "The conversation couldn't be compacted: $why" } })

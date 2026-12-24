@@ -205,6 +205,9 @@ priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     let faint = Look { ink: .Faint }
     if s.list != List.None {
+        if s.list == List.Ways { out.push(Line.of(cheaphand.text.cut(if s.back_to == cheaphand.BACK { "Take back the last rewind" } else { "Back to before: ${s.back_text}" }, width), Look { bold: true })) }
+        else if s.list == List.Points { out.push(Line.of("Go back to before which message?", Look { bold: true })) }
+        else if s.list == List.Forks { out.push(Line.of("Copy the conversation from where?", Look { bold: true })) }
         let from = if s.at >= LIST_ROWS { s.at + 1 - LIST_ROWS } else { 0 }
         let wide: u64 = 12
         for c in s.choices { wide = std.num.max(wide, std.num.min(std.text.str_width(c.label), 46)) }
@@ -224,6 +227,11 @@ priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
             out.push(l)
         }
         if s.list == List.Settings { for l in wrap(s.about_setting(), width - 2, faint) {
+            let x = Line.of("  ", faint)
+            for p in l.spans { x.spans.push(p.clone()) }
+            out.push(x)
+        } }
+        for a in s.about { for l in wrap(plain_command(a).replace("\n", "↵"), width - 2, faint) {
             let x = Line.of("  ", faint)
             for p in l.spans { x.spans.push(p.clone()) }
             out.push(x)

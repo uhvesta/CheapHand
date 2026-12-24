@@ -5,25 +5,29 @@ namespace cheaphand
 
 pub struct Engine {
     pub core: Core
-    priv client: copilot.Client
-    priv jobs: Vec<Job>
+    client: copilot.Client
+    jobs: Vec<Job>
     priv output_limit: u64
     priv user_home: str
     /// What commands see, as `NAME=value`.
-    priv env: Vec<str>
+    env: Vec<str>
     priv prompts: Vec<Prompt>
     priv kinds: Vec<AgentKind>
     /// The prompt sub-agents start from.
     priv child_system: str
-    priv subs: Vec<Sub> = []
+    subs: Vec<Sub> = []
     /// Tasks that wait until a sub-agent is done.
     priv queue: Vec<JobSpec> = []
     priv logs: u64 = 0
+    files: Files
+    /// What a rewind did to the files, until its session is there.
+    go_files: Option<TurnFiles> = .None
     priv alive: bool = true
+    origin: Origin = Origin {}
 }
 
 /// A sub-agent at work: a session of its own on the same runtime, with the same shell.
-priv struct Sub {
+struct Sub {
     core: Core
     spec: JobSpec
     started: u64
@@ -82,15 +86,27 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     }
     let core = Core.new(move opts, if s.resume == "" { new_id() } else { s.resume.clone() }, s.resume != "")
     core.title = known.title.clone()
+    core.named = known.named
+    let files = Files.new(c.home, c.user_home, if place.root == "" { s.cwd } else { place.root }, c.snapshots)
+    if s.resume != "" {
+        files.turns = Turns.load(c.home, s.resume)
+        for t in files.turns.list { if t.event != "" { core.known_files.insert(t.event.clone(), t.files.clone()) } }
+    }
     let env = own_env()
     let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
     }
-    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
+    let e = Engine { core, client, files, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), origin: known.origin.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
     let fx = Fx {}
     e.core.start(mut fx)
     let out: Vec<Event> = []
     e.apply(e.core.session.clone(), move fx, mut out)
+    // A turn that was cut off has no copy of its files yet.
+    let n = e.files.turns.list.len()
+    if n > 0 && e.files.off == "" && e.files.turns.list[n - 1].before.tree != "" && e.files.turns.list[n - 1].after.tree == "" {
+        e.files.turns.list[n - 1].loose = true
+        e.snap(.After { i: n - 1 }, mut out)
+    }
     e
 }
 
@@ -178,6 +194,10 @@ pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>) needs { 
             let held = e.core.yolo
             if held == on { e.for_subs(mut out) { mut c, mut f => c.command(.Yolo { on }, now, mut f) } }
         },
+        .Points | .Fork { .. } | .Plan { .. } | .Rewind { .. } | .Diff { .. } => {
+            e.travel(cmd, mut out)
+            return
+        },
         .Prompt { text } => {
             e.know_images(text, mut out)
             e.core.command(cmd, now, mut fx)
@@ -254,7 +274,10 @@ priv fn Engine.deliver(mut e: Engine, m: copilot.Message, mut out: Vec<Event>) n
         s.core.message(m, now, mut fx)
         break
     }
-    if who == e.core.session { e.core.message(m, now, mut fx) }
+    if who == e.core.session {
+        e.core.message(m, now, mut fx)
+        e.name_turn()
+    }
     e.apply(who, move fx, mut out)
 }
 
@@ -275,9 +298,10 @@ priv fn Engine.move_jobs(mut e: Engine, kill: str, mut out: Vec<Event>) needs { 
     let news: Vec<(str, Event)> = []
     running.drain_with { move j =>
         let job = move j
-        let text = job.news(now)
+        let copies = job.spec.owner == SNAPSHOT
+        let text = if copies { "" } else { job.news(now) }
         if text != "" { news.push((job.spec.owner.clone(), .ToolOutput { id: job.spec.call.clone(), text })) }
-        match move Job.check(move job, now, kill, limit) {
+        match move Job.check(move job, now, if copies { "" } else { kill }, if copies { 268_435_456 } else { limit }) {
             .Running(k) => still.push_linear(move k),
             .Done(d) => done.push(d),
         }
@@ -286,7 +310,7 @@ priv fn Engine.move_jobs(mut e: Engine, kill: str, mut out: Vec<Event>) needs { 
     for n in news { e.show(n.0, n.1, mut out) }
     for d in done {
         let who = d.job.owner.clone()
-        e.job_done(who, d, mut out)
+        if who == SNAPSHOT { e.snap_done(d, mut out) } else { e.job_done(who, d, mut out) }
     }
 }
 
@@ -332,7 +356,7 @@ priv fn Engine.show(mut e: Engine, who: str, ev: Event, mut out: Vec<Event>) {
 }
 
 /// Does what the core of session `who` asked for.
-priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let mine = who == e.core.session
     let save = false
     for c in fx.calls {
@@ -341,9 +365,11 @@ priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) 
     }
     for ev in fx.events {
         if ev is .Busy | .Title { .. } | .Idle { .. } | .ModelChanged { .. } { save = true }
+        if mine && ev is .Busy { e.begin_turn(mut out) }
         e.show(who, ev, mut out)
     }
     if fx.kill && mine {
+        for h in std.mem.replace(mut e.files.held, []) { out.push(.ToolEnd { id: h.call.clone(), ok: false, output: "stopped by the user", ms: 0 }) }
         // The sub-agents' turns stop before their commands, so no result starts a new step.
         e.queue = []
         for s in e.subs { let _ = try e.client.call("session.abort", copilot.of(s.core.session).done()) }
@@ -351,9 +377,19 @@ priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) 
         for s in stopped { out.push(.ToolEnd { id: s.spec.call.clone(), ok: false, output: "stopped by the user", ms: (std.sys.Clock.now() - s.started) / 1_000_000 }) }
         e.move_jobs("stopped by the user", mut out)
     }
+    if mine {
+        for r in fx.renamed { for t in mut e.files.turns.list { if t.event == r.0 { t.event = r.1.clone() } } }
+        if fx.branched is .Some(b) { e.branched(b.0, b.1, b.2, b.3) }
+        for ev in fx.events { if ev is .Idle { .. } { e.end_turn(mut out) } }
+    }
     for spec in fx.jobs {
         let own = spec.clone()
         own.owner = who.clone()
+        // The model's own commands wait until the files are copied.
+        if !own.mine && e.files.holds() {
+            e.files.held.push(own)
+            continue
+        }
         if own.agent { e.start_sub(own, mut out) } else { e.start_job(own, mut out) }
     }
     // A session with nothing in it isn't worth listing.
@@ -361,12 +397,13 @@ priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) 
         let info = SessionInfo {
             id: e.core.session.clone(), cwd: e.core.opts.cwd.clone(), title: e.core.title.clone(), model: e.core.model.clone(), effort: e.core.effort.clone(),
             used: (std.sys.Clock.wall().ns / 1_000_000).to_u64(),
+            named: e.core.named, origin: e.origin.clone(),
         }
         let _ = try save_session(e.core.opts.home, info)
     }
 }
 
-priv fn Engine.start_job(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn Engine.start_job(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let dir = session_dir(e.core.opts.home, e.core.session)
     let _ = try std.sys.Fs.make_dir_all(dir)
     let now = std.sys.Clock.now()
@@ -380,7 +417,7 @@ priv fn Engine.start_job(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) need
 
 /// Opens a session for a sub-agent and gives it its task, or keeps the task for later when many
 /// are at work.
-priv fn Engine.start_sub(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn Engine.start_sub(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if e.subs.len() >= MOST_SUBS {
         e.queue.push(spec.clone())
         return
@@ -444,6 +481,14 @@ pub fn Engine.stop(move e: Engine) needs { std.sys.Process, std.sys.Fs, std.sys.
     let own = move e
     own.move_jobs("ended with the session", mut gone)
     let Engine { client, jobs, .. } = move own
-    jobs.drain_with { move j => { std.sys.IoChild.abort(move j.child) } }
+    // A rewind of files that is under way isn't left half done.
+    jobs.drain_with { move j =>
+        let job = move j
+        if job.spec.owner == SNAPSHOT { for _ in 0..300 {
+            if ((try job.child.try_wait()).ok() ?? .None) is .Some(_) { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+        } }
+        std.sys.IoChild.abort(move job.child)
+    }
     copilot.Client.stop(move client)
 }

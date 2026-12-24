@@ -4,8 +4,8 @@ namespace cheaphand
 
 /// A command that is running.
 pub struct Job {
-    priv spec: JobSpec
-    priv child: std.sys.IoChild
+    spec: JobSpec
+    child: std.sys.IoChild
     priv log: str
     priv started: u64
     /// Output already shown to the user.

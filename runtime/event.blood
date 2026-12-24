@@ -24,7 +24,21 @@ pub enum Command {
     Abort,
     Model { id: str, effort: str },
     Models,
-    Compact,
+    /// Summarize the conversation, with what the user wants kept in `focus`.
+    Compact { focus: str },
+    /// The messages to go back to, answered by [[Event.Points]].
+    Points,
+    /// Go on in a copy of the conversation up to the message `at`, or all of it.
+    Fork { at: str },
+    /// What going back to before the message `at` would do to the files, answered by [[Event.Plan]].
+    /// `back` stands for the last rewind.
+    Plan { at: str },
+    /// Go back to before the message `at`: the conversation, the files as the last plan showed them,
+    /// or both. With `mine`, also the files that changed outside the turns.
+    Rewind { at: str, talk: bool, files: bool, mine: bool },
+    /// The changes of a turn as text, answered by [[Event.Diff]].
+    Diff { turn: str },
+    Rename { title: str },
     Yolo { on: bool },
     Login,
 }
@@ -70,7 +84,18 @@ pub enum Event {
     Yolo { on: bool },
     /// The model edited its own context.
     ContextEdited { before: u64, after: u64 },
-    Compacted { before: u64, after: u64 },
+    Compacted { before: u64, after: u64, summary: str },
+    /// Files that a turn changed.
+    Changed { turn: str, files: Vec<FileChange> },
+    Diff { turn: str, text: str },
+    /// The user's messages, oldest first. `back` says what of the last rewind can be taken back:
+    /// `talk`, `files`, `both` or nothing.
+    Points { list: Vec<Point>, back: str },
+    /// What a rewind would do to the files. `left` can't be put back; `why` says why there is nothing.
+    Plan { at: str, files: Vec<FileChange>, left: Vec<str>, why: str },
+    /// The conversation goes on in `session`. `how` is `fork`, `rewind` or `back`, and `text` the
+    /// message a rewind went back to. On the wire the new session is `to`.
+    Moved { session: str, how: str, text: str },
     /// Sign in by entering `code` at `url`.
     Device { url: str, code: str },
     SignedIn { login: str },
@@ -90,7 +115,8 @@ pub fn Event.name(e: Event) -> str {
         .ToolEnd { .. } => "tool_end", .Permission { .. } => "permission", .Settled { .. } => "settled",
         .Usage { .. } => "usage", .Busy => "busy", .Idle { .. } => "idle", .Title { .. } => "title",
         .Models { .. } => "models", .ModelChanged { .. } => "model_changed", .Yolo { .. } => "yolo",
-        .ContextEdited { .. } => "context_edited", .Compacted { .. } => "compacted", .Device { .. } => "device",
+        .ContextEdited { .. } => "context_edited", .Compacted { .. } => "compacted", .Changed { .. } => "changed", .Diff { .. } => "diff",
+        .Points { .. } => "points", .Plan { .. } => "plan", .Moved { .. } => "moved", .Device { .. } => "device",
         .SignedIn { .. } => "signed_in", .Note { .. } => "note", .Error { .. } => "error", .Stopped => "stopped",
         .Agent { inner, .. } => if inner.is_empty() { "note" } else { inner[0].name() },
     }
@@ -115,7 +141,17 @@ pub fn Event.to_json(e: Event) -> std.json.Value {
         },
         .ModelChanged { id, effort } => (move o).text("id", id).text("effort", effort).done(),
         .Yolo { on } => (move o).flag("on", on).done(),
-        .ContextEdited { before, after } | .Compacted { before, after } => (move o).num("before", before).num("after", after).done(),
+        .ContextEdited { before, after } => (move o).num("before", before).num("after", after).done(),
+        .Compacted { before, after, summary } => (move o).num("before", before).num("after", after).text("summary", summary).done(),
+        .Changed { turn, files } => (move o).text("turn", turn).put("files", changes_json(files)).done(),
+        .Diff { turn, text } => (move o).text("turn", turn).text("text", text).done(),
+        .Points { list, back } => {
+            let ps: Vec<std.json.Value> = []
+            for p in list { ps.push(copilot.json.Obj.new().text("id", p.id).text("text", p.text).put("files", changes_json(p.files)).done()) }
+            (move o).put("list", copilot.json.list(move ps)).text("back", back).done()
+        },
+        .Plan { at, files, left, why } => (move o).text("at", at).put("files", changes_json(files)).put("left", copilot.json.texts(left)).text("why", why).done(),
+        .Moved { session, how, text } => (move o).text("to", session).text("how", how).text("text", text).done(),
         .Device { url, code } => (move o).text("url", url).text("code", code).done(),
         .SignedIn { login } => (move o).text("login", login).done(),
         .Agent { id, inner } => {
@@ -160,7 +196,12 @@ priv fn plain_event(v: std.json.Value) -> Option<Event> {
         else if name == "model_changed" { .ModelChanged { id, effort: copilot.json.get_text(v, "effort") } }
         else if name == "yolo" { .Yolo { on: copilot.json.get_flag(v, "on") } }
         else if name == "context_edited" { .ContextEdited { before: copilot.json.get_num(v, "before"), after: copilot.json.get_num(v, "after") } }
-        else if name == "compacted" { .Compacted { before: copilot.json.get_num(v, "before"), after: copilot.json.get_num(v, "after") } }
+        else if name == "compacted" { .Compacted { before: copilot.json.get_num(v, "before"), after: copilot.json.get_num(v, "after"), summary: copilot.json.get_text(v, "summary") } }
+        else if name == "changed" { .Changed { turn: copilot.json.get_text(v, "turn"), files: read_file_changes(v, "files") } }
+        else if name == "diff" { .Diff { turn: copilot.json.get_text(v, "turn"), text } }
+        else if name == "points" { .Points { list: read_points(v), back: copilot.json.get_text(v, "back") } }
+        else if name == "plan" { .Plan { at: copilot.json.get_text(v, "at"), files: read_file_changes(v, "files"), left: copilot.json.get_texts(v, "left"), why: copilot.json.get_text(v, "why") } }
+        else if name == "moved" { .Moved { session: copilot.json.get_text(v, "to"), how: copilot.json.get_text(v, "how"), text } }
         else if name == "device" { .Device { url: copilot.json.get_text(v, "url"), code: copilot.json.get_text(v, "code") } }
         else if name == "signed_in" { .SignedIn { login: copilot.json.get_text(v, "login") } }
         else if name == "note" { .Note { text } }
@@ -168,6 +209,12 @@ priv fn plain_event(v: std.json.Value) -> Option<Event> {
         else if name == "stopped" { .Stopped }
         else { return .None }
     .Some(e)
+}
+
+priv fn read_points(v: std.json.Value) -> Vec<Point> {
+    let list: Vec<Point> = []
+    for p in copilot.json.get_list(v, "list") { list.push(Point { id: copilot.json.get_text(p, "id"), text: copilot.json.get_text(p, "text"), files: read_file_changes(p, "files") }) }
+    list
 }
 
 priv fn read_models(v: std.json.Value) -> Vec<ModelInfo> {
@@ -196,7 +243,13 @@ pub fn Command.to_json(c: Command) -> (str, std.json.Value) {
         .Abort => ("abort", (move o).done()),
         .Model { id, effort } => ("model", (move o).text("id", id).text("effort", effort).done()),
         .Models => ("models", (move o).done()),
-        .Compact => ("compact", (move o).done()),
+        .Compact { focus } => ("compact", (move o).text("focus", focus).done()),
+        .Points => ("points", (move o).done()),
+        .Fork { at } => ("fork", (move o).text("at", at).done()),
+        .Plan { at } => ("plan", (move o).text("at", at).done()),
+        .Rewind { at, talk, files, mine } => ("rewind", (move o).text("at", at).flag("talk", talk).flag("files", files).flag("mine", mine).done()),
+        .Diff { turn } => ("diff", (move o).text("turn", turn).done()),
+        .Rename { title } => ("rename", (move o).text("title", title).done()),
         .Yolo { on } => ("yolo", (move o).flag("on", on).done()),
         .Login => ("login", (move o).done()),
     }
@@ -217,7 +270,18 @@ pub fn Command.from_json(name: str, v: std.json.Value) -> Command fails { BadCom
     if name == "abort" { return .Abort }
     if name == "model" { return .Model { id: needed(v, "id")?, effort: copilot.json.get_text(v, "effort") } }
     if name == "models" { return .Models }
-    if name == "compact" { return .Compact }
+    if name == "compact" { return .Compact { focus: copilot.json.get_text(v, "focus") } }
+    if name == "points" { return .Points }
+    if name == "fork" { return .Fork { at: copilot.json.get_text(v, "at") } }
+    if name == "plan" { return .Plan { at: needed(v, "at")? } }
+    if name == "diff" { return .Diff { turn: needed(v, "turn")? } }
+    if name == "rename" { return .Rename { title: needed(v, "title")? } }
+    if name == "rewind" {
+        let talk = copilot.json.get_flag(v, "talk")
+        let files = copilot.json.get_flag(v, "files")
+        if !talk && !files { fail BadCommand { why: "\"talk\", \"files\" or both have to be true" } }
+        return .Rewind { at: needed(v, "at")?, talk, files, mine: copilot.json.get_flag(v, "mine") }
+    }
     if name == "yolo" {
         if !copilot.json.has(v, "on") { fail BadCommand { why: "\"on\" is missing" } }
         return .Yolo(copilot.json.get_flag(v, "on"))
