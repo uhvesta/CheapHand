@@ -81,7 +81,7 @@ pub fn read_output(log: str, limit: u64) -> (str, bool) needs { std.sys.Fs } {
 
 priv fn read_from(path: str, at: u64, max: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
     let out = std.bytes.Bytes.new()
-    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { _ => return out }
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { std.sys.IoError { .. } => return out }
     let _ = try std.sys.Fs.read_at(fd, at, max, mut out)
     let _ = try std.sys.Fs.close(move fd)
     out

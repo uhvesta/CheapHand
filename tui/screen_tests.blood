@@ -1,0 +1,175 @@
+/// The screen, driven with events and keys and drawn in memory.
+namespace cheaphand.tui.screen_tests
+
+fn opened() -> cheaphand.tui.Screen {
+    let s = cheaphand.tui.Screen.new("/h/w", "/h", .Null)
+    s.open("")
+    s.answered(.Open, copilot.json.Obj.new().text("session", "s1").done())
+    s.happened(.Ready { session: "s1", model: "m1", effort: "", yolo: false, cwd: "/h/w", resumed: false })
+    s.outbox = []
+    s
+}
+
+fn typed(mut s: cheaphand.tui.Screen, text: str) {
+    for i in 0..text.len() { s.key(tui.KeyEvent { code: text.byte(i).to_u32() }) }
+}
+
+fn enter(mut s: cheaphand.tui.Screen) { s.key(tui.KeyEvent { code: terminal.KEY_ENTER }) }
+
+fn shown(mut s: cheaphand.tui.Screen) -> str {
+    let app = tui.TestApp.new<()>(60, 20)
+    app.draw { mut v => s.draw(mut v) }
+    app.text()
+}
+
+test "a message goes out and the answer is drawn" {
+    let s = opened()
+    typed(mut s, "hello")
+    assert shown(mut s).contains("› hello")
+    enter(mut s)
+    assert s.outbox.len() == 1 && s.outbox[0].method == "session.prompt"
+    assert copilot.json.get_text(s.outbox[0].params, "session") == "s1"
+    s.happened(.User { text: "hello" })
+    s.happened(.Busy)
+    s.happened(.Delta { text: "Some **bo" })
+    assert shown(mut s).contains("Working")
+    s.happened(.Answer { text: "Some **bold** words" })
+    s.happened(.Idle { aborted: false })
+    let t = shown(mut s)
+    assert t.contains("Some bold words") && !t.contains("Working")
+    assert s.entries.len() == 2
+}
+
+test "a question shows the whole command and takes a key" {
+    let s = opened()
+    s.happened(.ToolStart { id: "c1", tool: "bash", args: "rm x" })
+    s.happened(.Permission { id: "p1", call: "c1", tool: "bash", detail: "rm x" })
+    assert shown(mut s).contains("Run bash?")
+    typed(mut s, "y")
+    assert s.outbox[0].method == "session.answer" && copilot.json.get_text(s.outbox[0].params, "decision") == "once"
+    assert s.questions.is_empty() && s.input.is_empty()
+}
+
+test "words refuse a question and say why" {
+    let s = opened()
+    s.happened(.ToolStart { id: "c1", tool: "bash", args: "rm x" })
+    s.happened(.Permission { id: "p1", call: "c1", tool: "bash", detail: "rm x" })
+    typed(mut s, "keep it")
+    enter(mut s)
+    let p = s.outbox[0].params.clone()
+    assert copilot.json.get_text(p, "decision") == "deny" && copilot.json.get_text(p, "feedback") == "keep it"
+    assert shown(mut s).contains("not run: keep it")
+}
+
+test "slash commands complete, and a skill becomes a message" {
+    let s = opened()
+    s.answered(.Folder { say: .Nothing }, std.json.Value.parse(r#"{"trusted": true, "skills": [{"name": "greet", "description": "How to greet", "path": "/p/SKILL.md"}]}"#)?)
+    typed(mut s, "/gr")
+    assert shown(mut s).contains("How to greet")
+    enter(mut s)
+    assert copilot.json.get_text(s.outbox[0].params, "text") == "Use the greet skill (/p/SKILL.md)."
+    typed(mut s, "/nope")
+    enter(mut s)
+    assert shown(mut s).contains("There is no command /nope")
+}
+
+test "a long message wraps, and the caret stays in view" {
+    let s = opened()
+    for i in 0..120u64 { typed(mut s, "word ") }
+    typed(mut s, "last")
+    let t = shown(mut s)
+    assert t.contains("last") && !t.contains("› word")
+    s.paste("\nsecond line")
+    assert s.message_box(40).0.len() > 7
+    s.input.clear()
+    typed(mut s, "ab")
+    s.key(tui.KeyEvent { code: terminal.KEY_LEFT })
+    let (rows, row) = s.message_box(40)
+    assert row == 0 && rows[0].spans[1].text == "b" && rows[0].spans[1].look.reverse
+}
+
+test "a path at the start is a message, not a command" {
+    let s = opened()
+    typed(mut s, "/etc/hosts is odd")
+    enter(mut s)
+    assert s.outbox[0].method == "session.prompt"
+}
+
+test "the user's own commands" {
+    let s = opened()
+    typed(mut s, "!!ls")
+    enter(mut s)
+    typed(mut s, "!make")
+    enter(mut s)
+    assert !copilot.json.get_flag(s.outbox[0].params, "share") && copilot.json.get_text(s.outbox[0].params, "command") == "ls"
+    assert copilot.json.get_flag(s.outbox[1].params, "share") && copilot.json.get_text(s.outbox[1].params, "command") == "make"
+}
+
+test "long output is cut until asked for, and scrolls" {
+    let s = opened()
+    let out: str = ""
+    for i in 0..50u64 { out.push("row $i\n") }
+    s.happened(.ToolStart { id: "c1", tool: "bash", args: "seq" })
+    s.happened(.ToolEnd { id: "c1", ok: true, output: "${out}exit 0", ms: 3 })
+    let t = shown(mut s)
+    assert t.contains("45 lines above") && t.contains("row 49") && !t.contains("row 44")
+    s.key(tui.KeyEvent { code: 'o', mods: terminal.MOD_CTRL })
+    assert shown(mut s).contains("row 44")
+    s.key(tui.KeyEvent { code: terminal.KEY_PAGE_UP })
+    let up = shown(mut s)
+    assert !up.contains("row 49") && up.contains("lines below")
+    for _ in 0..9u64 { s.key(tui.KeyEvent { code: terminal.KEY_PAGE_UP }) }
+    assert shown(mut s).contains("$$ seq")
+}
+
+test "Esc stops the model, Ctrl-C twice leaves, and Up brings a message back" {
+    let s = opened()
+    typed(mut s, "one")
+    enter(mut s)
+    s.key(tui.KeyEvent { code: terminal.KEY_UP })
+    assert s.input.text() == "one"
+    s.key(tui.KeyEvent { code: 'c', mods: terminal.MOD_CTRL })
+    assert s.input.is_empty() && s.leaving == cheaphand.tui.Leaving.No
+    s.happened(.Busy)
+    s.outbox = []
+    s.key(tui.KeyEvent { code: terminal.KEY_ESCAPE })
+    assert s.outbox[0].method == "session.abort"
+    s.key(tui.KeyEvent { code: 'c', mods: terminal.MOD_CTRL })
+    assert shown(mut s).contains("Ctrl-C again")
+    s.key(tui.KeyEvent { code: 'c', mods: terminal.MOD_CTRL })
+    assert s.leaving == cheaphand.tui.Leaving.Close
+}
+
+test "picking a model asks for its effort" {
+    let s = opened()
+    s.happened(.Models { list: [cheaphand.ModelInfo { id: "a", name: "A", context: 1000, efforts: [] }, cheaphand.ModelInfo { id: "b", name: "B", context: 1000, efforts: ["low", "high"] }] })
+    s.key(tui.KeyEvent { code: terminal.KEY_DOWN })
+    enter(mut s)
+    assert s.list == cheaphand.tui.List.Efforts
+    s.key(tui.KeyEvent { code: terminal.KEY_UP })
+    enter(mut s)
+    let p = s.outbox[0].params.clone()
+    assert copilot.json.get_text(p, "id") == "b" && copilot.json.get_text(p, "effort") == "high"
+}
+
+test "escape sequences in output can't reach the terminal" {
+    let s = opened()
+    s.happened(.ToolStart { id: "c1", tool: "bash", args: "x\x1b[2J" })
+    s.happened(.ToolEnd { id: "c1", ok: true, output: "a\x1b]0;t\x07b\nexit 0", ms: 3 })
+    s.happened(.Answer { text: "c\x1b[2Jd" })
+    let app = tui.TestApp.new<()>(60, 20)
+    app.draw { mut v => s.draw(mut v) }
+    assert app.contains("ab") && app.contains("cd")
+    assert !app.ansi_str().contains("\x1b]0;")
+}
+
+test "a tiny window is no trouble" {
+    let s = opened()
+    typed(mut s, "a long message that has to wrap around in this small window")
+    s.happened(.Permission { id: "p", call: "", tool: "bash", detail: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine" })
+    for size in [(20u16, 6u16), (9, 3), (1, 1), (12, 40)] {
+        let app = tui.TestApp.new<()>(size.0, size.1)
+        app.draw { mut v => s.draw(mut v) }
+        assert app.text().contains("Run bash?") == (size.1 >= 6)
+    }
+}

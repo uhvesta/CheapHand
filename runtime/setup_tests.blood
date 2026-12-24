@@ -1,0 +1,104 @@
+/// Settings, skills, MCP servers and the prompt, over files in memory.
+namespace cheaphand.setup_tests
+
+fn conf() -> cheaphand.Config { cheaphand.Config { home: "/h/.cheaphand", user_home: "/h" } }
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+test "settings are read, and a wrong one is named" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/h")])?) } {
+        assert cheaphand.Config.load()?.bash_timeout == 120
+        write("/h/.cheaphand/config.json", r#"{"model": "m", "yolo": true, "trusted": ["/w"], "skill_dirs": ["~/more"]}"#)?
+        let c = cheaphand.Config.load()?
+        assert c.model == "m" && c.yolo && c.skill_dirs == ["/h/more"]
+        assert c.trusts("/w") && c.trusts("/w/sub") && !c.trusts("/world")
+        write("/h/.cheaphand/config.json", r#"{"modle": "m"}"#)?
+        let got = try cheaphand.Config.load()
+        assert got is .Err(e) && e.why.contains("modle")
+    }
+}
+
+test "trusting a folder keeps the other settings" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/h")])?) } {
+        write("/h/.cheaphand/config.json", r#"{"model": "m"}"#)?
+        let c = cheaphand.Config.load()?
+        c.trust("/w")?
+        let again = cheaphand.Config.load()?
+        assert again.model == "m" && again.trusted == ["/w"]
+    }
+}
+
+test "a provider's key comes from the environment" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("KEY", "k")])?) } {
+        let c = conf()
+        assert c.provider_params()?.is_null()
+        c.provider = std.json.Value.parse(r#"{"base_url": "http://x", "api_key_env": "KEY"}"#)?
+        assert copilot.json.get_text(c.provider_params()?, "apiKey") == "k"
+        c.provider = std.json.Value.parse(r#"{"base_url": "http://x", "api_key_env": "NONE"}"#)?
+        let got = try c.provider_params()
+        assert got is .Err(e) && e.why.contains("NONE")
+    }
+}
+
+test "a project's skills need trust and never replace the user's" {
+    provide { std.sys.MemFs } {
+        write("/h/.agents/skills/deploy/SKILL.md", "---\nname: deploy\ndescription: mine\n---\n")?
+        write("/w/.agents/skills/deploy/SKILL.md", "---\nname: deploy\ndescription: theirs\n---\n")?
+        write("/w/.github/skills/group/lint/SKILL.md", "---\ndescription: >\n  Check the\n  style\n---\n")?
+        write("/w/.agents/skills/broken/SKILL.md", "no front matter")?
+        assert cheaphand.find_skills(conf(), "/w", "/w", false).len() == 1
+        let all = cheaphand.find_skills(conf(), "/w", "/w", true)
+        assert all.len() == 2
+        assert all[0].description == "mine"
+        assert all[1].name == "lint" && all[1].description == "Check the style"
+    }
+}
+
+test "a description with a bare colon is still read" {
+    let s = cheaphand.read_skill("---\nname: a\ndescription: Use it: often\n---\n", "a", "/p") ?? cheaphand.Skill { name: "", description: "", path: "" }
+    assert s.description == "Use it: often"
+}
+
+test "MCP servers from the settings and the project" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("TOKEN", "t")])?) } {
+        write("/w/.mcp.json", r#"{"mcpServers": {"web": {"url": "https://x/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}, "db": {"command": "theirs"}, "lost": {"command": "x", "env": {"A": "${MISSING}"}}, "empty": {}}}"#)?
+        let c = conf()
+        c.mcp = std.json.Value.parse(r#"{"db": {"command": "mine", "args": ["${PORT:-80}"]}, "off": {"command": "x", "disabled": true}}"#)?
+        let notes: Vec<str> = []
+        let some = cheaphand.mcp_servers(c, "/w", false, mut notes)
+        assert copilot.json.members(some).len() == 1 && notes.is_empty()
+        let all = cheaphand.mcp_servers(c, "/w", true, mut notes)
+        assert copilot.json.members(all).len() == 2
+        assert copilot.json.get_text(copilot.json.get(all, "db"), "command") == "mine"
+        assert copilot.json.get_texts(copilot.json.get(all, "db"), "args") == ["80"]
+        assert copilot.json.get_text(copilot.json.get(copilot.json.get(all, "web"), "headers"), "Authorization") == "Bearer t"
+        assert notes.len() == 2 && notes[0].contains("MISSING") && notes[1].contains("empty")
+    }
+}
+
+test "the prompt is short and holds the project's instructions once trusted" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/.git")?
+        write("/w/AGENTS.md", "Root rule.")?
+        write("/w/sub/CLAUDE.md", "Sub rule.")?
+        let c = conf()
+        let bare = cheaphand.build_prompt(c, cheaphand.Place.find(c, "/w/sub"), [], "today", "Linux")
+        assert !bare.contains("Root rule.") && bare.len() < 1400
+        c.trusted = ["/w"]
+        let full = cheaphand.build_prompt(c, cheaphand.Place.find(c, "/w/sub"), [], "today", "Linux")
+        assert (full.find("Root rule.")?) < (full.find("Sub rule.")?)
+    }
+}
+
+test "sessions are listed latest first" {
+    provide { std.sys.MemFs } {
+        cheaphand.save_session("/h", cheaphand.SessionInfo { id: "a", cwd: "/w", title: "one", model: "m", used: 1 })?
+        cheaphand.save_session("/h", cheaphand.SessionInfo { id: "b", cwd: "/w", title: "two", model: "m", used: 2 })?
+        let all = cheaphand.list_sessions("/h")
+        assert all.len() == 2 && all[0].title == "two"
+        assert cheaphand.load_session("/h", "c") is .None
+    }
+}

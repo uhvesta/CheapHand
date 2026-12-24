@@ -16,8 +16,8 @@ pub fn mcp_servers(c: Config, root: str, trusted: bool, mut notes: Vec<str>) -> 
         for f in PROJECT_FILES {
             let text = std.sys.Fs.read_text(std.path.join(root, f.0)) ?? ""
             if text == "" { continue }
-            let v = std.json.Value.parse(text) catch { _ => {
-                notes.push("${f.0} isn't valid JSON, so its MCP servers are left out")
+            let v = std.json.Value.parse(text) catch { e => {
+                notes.push("${f.0} isn't valid JSON (${e.format()}), so its MCP servers are left out")
                 continue
             } }
             for m in copilot.json.members(copilot.json.get(v, f.1)) { add_server(m.0, m.1, mut names, mut out, mut notes) }

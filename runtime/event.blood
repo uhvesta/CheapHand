@@ -33,7 +33,7 @@ pub struct ModelInfo { pub id: str, pub name: str, pub context: u64, pub efforts
 @derive(Eq)
 pub enum Event {
     /// A session is open. `resumed` says its earlier messages come before this.
-    Ready { session: str, model: str, cwd: str, resumed: bool },
+    Ready { session: str, model: str, effort: str, yolo: bool, cwd: str, resumed: bool },
     User { text: str },
     /// A piece of the answer being written, and of the model's reasoning.
     Delta { text: str },
@@ -43,8 +43,8 @@ pub enum Event {
     ToolStart { id: str, tool: str, args: str },
     ToolOutput { id: str, text: str },
     ToolEnd { id: str, ok: bool, output: str, ms: u64 },
-    /// The turn waits for a [[Command.Answer]] with this id.
-    Permission { id: str, tool: str, detail: str },
+    /// The turn waits for a [[Command.Answer]] with this id. `call` is the tool call it is about.
+    Permission { id: str, call: str, tool: str, detail: str },
     Settled { id: str, allowed: bool },
     /// `context` of `limit` tokens are in use; the rest are totals of this session.
     Usage { context: u64, limit: u64, input: u64, output: u64, cached: u64 },
@@ -82,12 +82,12 @@ pub fn Event.name(e: Event) -> str {
 pub fn Event.to_json(e: Event) -> std.json.Value {
     let o = copilot.json.Obj.new().text("event", e.name())
     match e {
-        .Ready { session, model, cwd, resumed } => (move o).text("session", session).text("model", model).text("cwd", cwd).flag("resumed", resumed).done(),
+        .Ready { session, model, effort, yolo, cwd, resumed } => (move o).text("session", session).text("model", model).text("effort", effort).flag("yolo", yolo).text("cwd", cwd).flag("resumed", resumed).done(),
         .User { text } | .Delta { text } | .Thinking { text } | .Answer { text } | .Title { text } | .Note { text } | .Error { text } => (move o).text("text", text).done(),
         .ToolStart { id, tool, args } => (move o).text("id", id).text("tool", tool).text("args", args).done(),
         .ToolOutput { id, text } => (move o).text("id", id).text("text", text).done(),
         .ToolEnd { id, ok, output, ms } => (move o).text("id", id).flag("ok", ok).text("output", output).num("ms", ms).done(),
-        .Permission { id, tool, detail } => (move o).text("id", id).text("tool", tool).text("detail", detail).done(),
+        .Permission { id, call, tool, detail } => (move o).text("id", id).text("call", call).text("tool", tool).text("detail", detail).done(),
         .Settled { id, allowed } => (move o).text("id", id).flag("allowed", allowed).done(),
         .Usage { context, limit, input, output, cached } => (move o).num("context", context).num("limit", limit).num("input", input).num("output", output).num("cached", cached).done(),
         .Idle { aborted } => (move o).flag("aborted", aborted).done(),
@@ -110,7 +110,7 @@ pub fn Event.from_json(v: std.json.Value) -> Option<Event> {
     let name = copilot.json.get_text(v, "event")
     let id = copilot.json.get_text(v, "id")
     let text = copilot.json.get_text(v, "text")
-    let e: Event = if name == "ready" { .Ready { session: copilot.json.get_text(v, "session"), model: copilot.json.get_text(v, "model"), cwd: copilot.json.get_text(v, "cwd"), resumed: copilot.json.get_flag(v, "resumed") } }
+    let e: Event = if name == "ready" { .Ready { session: copilot.json.get_text(v, "session"), model: copilot.json.get_text(v, "model"), effort: copilot.json.get_text(v, "effort"), yolo: copilot.json.get_flag(v, "yolo"), cwd: copilot.json.get_text(v, "cwd"), resumed: copilot.json.get_flag(v, "resumed") } }
         else if name == "user" { .User { text } }
         else if name == "delta" { .Delta { text } }
         else if name == "thinking" { .Thinking { text } }
@@ -118,7 +118,7 @@ pub fn Event.from_json(v: std.json.Value) -> Option<Event> {
         else if name == "tool_start" { .ToolStart { id, tool: copilot.json.get_text(v, "tool"), args: copilot.json.get_text(v, "args") } }
         else if name == "tool_output" { .ToolOutput { id, text } }
         else if name == "tool_end" { .ToolEnd { id, ok: copilot.json.get_flag(v, "ok"), output: copilot.json.get_text(v, "output"), ms: copilot.json.get_num(v, "ms") } }
-        else if name == "permission" { .Permission { id, tool: copilot.json.get_text(v, "tool"), detail: copilot.json.get_text(v, "detail") } }
+        else if name == "permission" { .Permission { id, call: copilot.json.get_text(v, "call"), tool: copilot.json.get_text(v, "tool"), detail: copilot.json.get_text(v, "detail") } }
         else if name == "settled" { .Settled { id, allowed: copilot.json.get_flag(v, "allowed") } }
         else if name == "usage" { .Usage { context: copilot.json.get_num(v, "context"), limit: copilot.json.get_num(v, "limit"), input: copilot.json.get_num(v, "input"), output: copilot.json.get_num(v, "output"), cached: copilot.json.get_num(v, "cached") } }
         else if name == "busy" { .Busy }
@@ -171,7 +171,6 @@ pub fn Command.to_json(c: Command) -> (str, std.json.Value) {
 
 /// Reads what [[Command.to_json]] wrote.
 pub fn Command.from_json(name: str, v: std.json.Value) -> Command fails { BadCommand } {
-    let id = copilot.json.get_text(v, "id")
     if name == "prompt" { return .Prompt(needed(v, "text")?) }
     if name == "shell" { return .Shell { command: needed(v, "command")?, share: copilot.json.get_flag(v, "share") } }
     if name == "answer" {

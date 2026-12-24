@@ -8,14 +8,14 @@ pub struct NoServer { pub why: str }
 priv const START_NS: u64 = 5_000_000_000
 
 /// Connects to the server of this cheaphand folder. When none runs, starts `program serve` in the
-/// background; it leaves by itself once nobody needs it. A server of another version is asked to
+/// background; it leaves by itself once nobody needs it. A server of another build is asked to
 /// make way, which it does unless a session is at work there.
-pub fn reach(home: str, program: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { NoServer } {
+pub fn reach(home: str, program: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { NoServer } {
     if knock(home) is .Some(fd) {
         let held = Lines.new()
-        let info = ask(fd, mut held, "server.info", copilot.json.Obj.new().done()) catch { _ => .Null }
-        if copilot.json.get_text(info, "version") == cheaphand.VERSION && copilot.json.get_num(info, "protocol") == PROTOCOL { return fd }
-        let r = ask(fd, mut held, "server.stop", copilot.json.Obj.new().done()) catch { _ => .Null }
+        let info = ask(fd, mut held, "server.info", copilot.json.Obj.new().done()) catch { RpcError { .. } => .Null }
+        if copilot.json.get_text(info, "build") == build_of(program) && copilot.json.get_num(info, "protocol") == PROTOCOL { return fd }
+        let r = ask(fd, mut held, "server.stop", copilot.json.Obj.new().done()) catch { RpcError { .. } => .Null }
         std.sys.Net.close_quiet(move fd)
         if !copilot.json.get_flag(r, "stopped") {
             fail NoServer { why: "Another version of cheaphand has a session at work here. Wait for it, or end it with `cheaphand stop`." }
@@ -55,7 +55,7 @@ pub fn send(fd: std.os.Fd, id: u64, method: str, move params: std.json.Value) ne
 /// Waits for bytes and answers the frames they complete; `None` once the server is gone.
 pub fn receive(fd: std.os.Fd, mut held: Lines) -> Option<Vec<Frame>> needs { std.sys.Net } {
     let buf = std.bytes.Bytes.new()
-    let n = std.sys.Net.recv(fd, mut buf) catch { _ => 0 }
+    let n = std.sys.Net.recv(fd, mut buf) catch { std.sys.IoError { .. } => 0 }
     if n == 0 { return .None }
     held.feed(buf.view_of())
     let out: Vec<Frame> = []

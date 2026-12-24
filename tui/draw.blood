@@ -1,0 +1,215 @@
+/// Draws the screen: the transcript, then a list or a question if there is one, the message box
+/// and a line on the state of things.
+namespace cheaphand.tui
+
+/// Most lines of a list, a question and the message box.
+priv const LIST_ROWS: u64 = 8
+priv const QUESTION_ROWS: u64 = 12
+priv const INPUT_ROWS: u64 = 8
+
+priv fn style_of(t: tui.Theme, l: Look) -> tui.Style {
+    let pen = match l.ink { .Text => t.text, .Quiet => t.quiet, .Faint => t.faint, .Accent => t.accent, .Ok => t.ok, .Warn => t.warn, .Danger => t.danger }
+    tui.Style { foreground: pen.foreground, attributes: pen.attributes, bold: l.bold, dim: l.dim, italic: l.italic, underline: l.underline, strike: l.strike, reverse: l.reverse }
+}
+
+priv fn put<Msg>(mut v: tui.View<Msg>, l: Line) {
+    if l.spans.is_empty() {
+        v.text(" ")
+        return
+    }
+    let t = v.theme()
+    v.rich(tui.TextOptions { height: .Fixed { cells: 1 } }) { mut v =>
+        for s in l.spans { v.span(s.text, style_of(t, s.look)) }
+    }
+}
+
+/// The lines of the transcript that a window of `rows` shows.
+pub fn Screen.window(mut s: Screen, width: u64, rows: u64) -> Vec<Line> {
+    let total: u64 = 0
+    let whole = s.whole
+    for e in mut s.entries { total += e.layout(width, whole) + 1 }
+    if total > 0 { total -= 1 }
+    let most = if total > rows { total - rows } else { 0 }
+    if s.up > most { s.up = most }
+    let end = total - s.up
+    let start = if end > rows { end - rows } else { 0 }
+    let out: Vec<Line> = []
+    let at: u64 = 0
+    for i in 0..s.entries.len() {
+        let n = s.entries[i].layout(width, whole)
+        if at < end && at + n + 1 > start {
+            for k in 0..n { if at + k >= start && at + k < end { out.push(s.entries[i].line(k)) } }
+            if at + n >= start && at + n < end { out.push(Line {}) }
+        }
+        at += n + 1
+        if at >= end { break }
+    }
+    out
+}
+
+pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
+    let width = v.width().to_u64()
+    let height = v.height().to_u64()
+    if width < 10 || height < 6 { return }
+    let now = v.now()
+    if s.busy && s.since == 0 { s.since = now }
+    let below = s.below(width - 2)
+    let box = s.message_box(width - 3)
+    let input_rows = std.num.clamp(box.0.len(), 1, std.num.min(INPUT_ROWS, height / 3))
+    // The row with the caret stays in view.
+    let first = if box.1 >= input_rows { box.1 + 1 - input_rows } else { 0 }
+    let fixed = input_rows + 2
+    let room = height - fixed - 1
+    if below.len() > room { below.truncate(room) }
+    let rows = height - fixed - below.len()
+    s.page = rows
+    let window = if s.entries.is_empty() { s.greeting(width) } else { s.window(width, rows) }
+    let theme = v.theme()
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        v.col(tui.Box { width: .Fill, height: .Fixed { cells: rows.to_u16() }, clip: true }) { mut v => for l in window { put(mut v, l) } }
+        v.divider()
+        for l in below { put(mut v, l) }
+        for i in first..first + input_rows {
+            let l = Line.of(if i == 0 { "› " } else { "  " }, Look { ink: .Accent, bold: true })
+            for x in box.0[i].spans { l.spans.push(x.clone()) }
+            put(mut v, l)
+        }
+        let (left, right) = s.footer(now)
+        v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1 }, gap: 1 }) { mut v =>
+            v.text(left, tui.TextOptions { width: .Fill, foreground: if s.busy { theme.accent.foreground } else { theme.faint.foreground } })
+            v.text(right, tui.TextOptions { foreground: if s.yolo { theme.warn.foreground } else { theme.faint.foreground } })
+        }
+    }
+}
+
+/// The typed message wrapped to `width` columns with its caret, and the row the caret is in.
+fn Screen.message_box(s: Screen, width: u64) -> (Vec<Line>, u64) {
+    let caret = Look { reverse: true }
+    if s.input.is_empty() {
+        let hint = s.placeholder()
+        let l = Line.of(hint[..1].clone(), Look { ink: .Faint, reverse: true })
+        l.add(hint[1..].clone(), Look { ink: .Faint })
+        return ([l], 0)
+    }
+    let t = s.input.text()
+    let at = s.input.caret()
+    let out: Vec<Line> = []
+    let row: u64 = 0
+    let line = Line {}
+    let plain: str = ""
+    let used: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let end = std.text.cluster_bounded(t, i, t.len()).end
+        let c = t[i..end].clone()
+        let newline = c == "\n"
+        let wide = if newline { 0 } else { std.num.max(std.text.str_width(c), 1) }
+        if !newline && used + wide > width {
+            line.add(std.mem.replace(mut plain, ""), Look {})
+            out.push(std.mem.replace(mut line, Line {}))
+            used = 0
+        }
+        if i == at {
+            row = out.len()
+            line.add(std.mem.replace(mut plain, ""), Look {})
+            line.add(if newline { " " } else { c }, caret)
+        } else if !newline { plain.push(c) }
+        used += wide
+        if newline {
+            line.add(std.mem.replace(mut plain, ""), Look {})
+            out.push(std.mem.replace(mut line, Line {}))
+            used = 0
+        }
+        i = end
+    }
+    line.add(plain, Look {})
+    if at >= t.len() {
+        row = out.len()
+        line.add(" ", caret)
+    }
+    out.push(line)
+    (out, row)
+}
+
+priv fn Screen.placeholder(s: Screen) -> str {
+    if !s.questions.is_empty() { "y, a or n, or say what to do instead" } else if s.busy { "Steer it, or Esc to stop" } else { "Ask for something, or / for commands" }
+}
+
+priv fn Screen.greeting(s: Screen, width: u64) -> Vec<Line> {
+    let quiet = Look { ink: .Quiet }
+    let out: Vec<Line> = [Line.of("cheaphand ${cheaphand.VERSION}", Look { bold: true })]
+    out.push(Line.of(cheaphand.text.cut(cheaphand.text.tilde(s.cwd, s.user_home), width), quiet))
+    out.push(Line {})
+    out.push(Line.of("Commands run as you, with no sandbox; you approve each one unless you turn on /yolo.", quiet))
+    out
+}
+
+/// The list to pick from, or else the question that waits.
+priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let faint = Look { ink: .Faint }
+    if s.list != List.None {
+        let from = if s.at >= LIST_ROWS { s.at + 1 - LIST_ROWS } else { 0 }
+        let wide: u64 = 12
+        for c in s.choices { wide = std.num.max(wide, std.num.min(std.text.str_width(c.label), 46)) }
+        for i in from..std.num.min(from + LIST_ROWS, s.choices.len()) {
+            let c = s.choices[i].clone()
+            let on = i == s.at
+            let l = Line.of(if on { "› " } else { "  " }, Look { ink: .Accent, bold: true })
+            let label = cheaphand.text.cut(cheaphand.text.first_line(c.label, wide), wide)
+            let pad = std.text.str_width(label)
+            while pad < wide + 2 {
+                label.push(" ")
+                pad += 1
+            }
+            l.add(label, Look { ink: if on { .Accent } else { .Text }, bold: on })
+            l.add(cheaphand.text.cut(c.hint, if width > wide + 4 { width - wide - 4 } else { 1 }), faint)
+            out.push(l)
+        }
+        if s.list != List.Commands { out.push(Line.of("  Enter picks, Esc leaves it as it is", faint)) }
+        return out
+    }
+    if s.questions.is_empty() { return out }
+    let q = s.questions[0].clone()
+    out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}${if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }}", Look { ink: .Warn, bold: true }))
+    let body = wrap(q.detail, width - 2, Look {})
+    let hidden = if body.len() > QUESTION_ROWS { body.len() - QUESTION_ROWS } else { 0 }
+    // What is approved has to be visible, so the end shows too when the middle doesn't fit.
+    for i in 0..body.len() {
+        if hidden > 0 && i >= QUESTION_ROWS / 2 && i < QUESTION_ROWS / 2 + hidden {
+            if i == QUESTION_ROWS / 2 { out.push(Line.of("  … $hidden more lines: Ctrl-O shows them above", Look { ink: .Warn })) }
+            continue
+        }
+        let l = Line.of("  ", faint)
+        for x in body[i].spans { l.spans.push(x.clone()) }
+        out.push(l)
+    }
+    let keys = Line.of("  y", Look { ink: .Warn, bold: true })
+    keys.add(" yes   ", faint)
+    keys.add("a", Look { ink: .Warn, bold: true })
+    keys.add(" yes, and don't ask again for ${q.tool} in this session   ", faint)
+    keys.add("n", Look { ink: .Warn, bold: true })
+    keys.add(" no", faint)
+    out.push(keys)
+    out
+}
+
+/// What the last line says: what goes on at its left, the settings and the context at its right.
+priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
+    let left = if s.warned { "Ctrl-C again ends the session and leaves" }
+        else if s.gone { "The server is gone" }
+        else if !s.questions.is_empty() { "Waiting for you" }
+        else if s.busy {
+            let secs = if now > s.since { (now - s.since) / 1_000_000_000 } else { 0 }
+            "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}, Esc stops"
+        }
+        else if s.up > 0 { "${s.up} lines below" }
+        else if s.session == "" || !s.ready { "" }
+        else if s.title != "" { s.title.clone() }
+        else { cheaphand.text.tilde(s.cwd, s.user_home) }
+    let parts: Vec<str> = []
+    if s.yolo { parts.push("yolo") }
+    if s.model != "" { parts.push(if s.effort == "" { s.model.clone() } else { "${s.model} ${s.effort}" }) }
+    if s.limit > 0 { parts.push("${cheaphand.text.count(s.context)}/${cheaphand.text.count(s.limit)}") }
+    (left, std.text.join(parts, " · "))
+}

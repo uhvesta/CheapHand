@@ -1,0 +1,339 @@
+/// The state behind the screen. It does no I/O: what the server sends and what the user types go
+/// in, and requests for the server come out in `outbox`, so tests drive it with plain data.
+namespace cheaphand.tui
+
+/// What a request was for, so that its answer finds its way.
+@derive(Eq, Copy)
+pub enum Ask {
+    Folder { say: Say },
+    Trust,
+    Open,
+    Sessions,
+    Nothing,
+}
+
+/// What to tell once the answer about the folder is in.
+@derive(Eq, Show, Copy)
+pub enum Say { Nothing, Skills, Servers }
+
+pub struct Request { pub method: str, pub params: std.json.Value, pub ask: Ask }
+
+pub struct Question { pub id: str, pub call: str, pub tool: str, pub detail: str }
+
+@derive(Eq, Show)
+pub struct Skill { pub name: str, pub description: str, pub path: str }
+
+/// A line of a list to pick from. `value` is what picking it means.
+@derive(Eq, Show)
+pub struct Choice { pub label: str, pub hint: str, pub value: str }
+
+@derive(Eq, Show, Copy)
+pub enum List { None, Commands, Models, Efforts, Sessions }
+
+/// How the user left: the session ends with them, or goes on in the server.
+@derive(Eq, Show, Copy)
+pub enum Leaving { No, Close, Detach }
+
+pub struct Screen {
+    pub cwd: str
+    pub user_home: str = ""
+    /// Fields every `session.open` of this front end carries: the environment and the options.
+    pub opening: std.json.Value = .Null
+    pub outbox: Vec<Request> = []
+    pub leaving: Leaving = .No
+
+    pub session: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub title: str = ""
+    pub ready: bool = false
+    pub busy: bool = false
+    pub yolo: bool = false
+    pub gone: bool = false
+    pub context: u64 = 0
+    pub limit: u64 = 0
+    pub sent: u64 = 0
+    pub received: u64 = 0
+    pub cached: u64 = 0
+    /// When the turn began; 0 until the next drawing notes the time.
+    pub since: u64 = 0
+
+    pub entries: Vec<Entry> = []
+    pub questions: Vec<Question> = []
+    /// Lines between the end of the transcript and the bottom of the window.
+    pub up: u64 = 0
+    /// How many lines the transcript has room for.
+    pub page: u64 = 0
+    pub whole: bool = false
+
+    pub input: tui.TextInputState
+    pub said: Vec<str> = []
+    pub said_at: u64 = 0
+
+    pub list: List = .None
+    pub choices: Vec<Choice> = []
+    pub at: u64 = 0
+    /// The model whose effort is being picked.
+    pub picked: str = ""
+    pub models: Vec<cheaphand.ModelInfo> = []
+
+    pub skills: Vec<Skill> = []
+    pub servers: Vec<str> = []
+    pub trusted: bool = true
+    /// A first Ctrl-C was pressed.
+    pub warned: bool = false
+}
+
+pub fn Screen.new(cwd: str, user_home: str, move opening: std.json.Value) -> Screen {
+    Screen { cwd: cwd.clone(), user_home: user_home.clone(), opening, input: tui.TextInputState.multiline() }
+}
+
+fn obj() -> copilot.json.Obj { copilot.json.Obj.new() }
+
+fn Screen.ask(mut s: Screen, method: str, move params: std.json.Value, move ask: Ask) {
+    s.outbox.push(Request { method: method.clone(), params: move params, ask: move ask })
+}
+
+/// Sends a command to the open session.
+pub fn Screen.tell(mut s: Screen, c: cheaphand.Command) {
+    let (name, fields) = c.to_json()
+    let p = obj().text("session", s.session)
+    for m in copilot.json.members(fields) { p = (move p).put(m.0, m.1.clone()) }
+    s.ask("session.$name", (move p).done(), .Nothing)
+}
+
+pub fn Screen.note(mut s: Screen, text: str) { s.add(Entry { kind: .Note, text: text.clone() }) }
+pub fn Screen.wrong(mut s: Screen, text: str) { s.add(Entry { kind: .Error, text: text.clone() }) }
+
+priv fn Screen.add(mut s: Screen, move e: Entry) {
+    if s.up > 0 { s.up += 1 }
+    s.entries.push(move e)
+}
+
+// ---------------------------------------------------------------- sessions
+
+/// Opens a session, new or `resume`, in place of the one there is.
+pub fn Screen.open(mut s: Screen, resume: str) {
+    s.close()
+    s.entries = []
+    s.questions = []
+    s.session = ""
+    s.title = ""
+    s.ready = false
+    s.busy = false
+    s.context = 0
+    s.sent = 0
+    s.received = 0
+    s.cached = 0
+    s.up = 0
+    let p = obj()
+    for m in copilot.json.members(s.opening) { p = (move p).put(m.0, m.1.clone()) }
+    p = if resume == "" { (move p).text("cwd", s.cwd) } else { (move p).text("resume", resume) }
+    s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Nothing })
+    s.ask("session.open", (move p).done(), .Open)
+}
+
+pub fn Screen.close(mut s: Screen) { if s.session != "" { s.ask("session.close", obj().text("session", s.session).done(), .Nothing) } }
+
+/// The answer to a request.
+pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
+    match ask {
+        .Open => { s.session = copilot.json.get_text(r, "session") },
+        .Folder { say } => {
+            s.folder(r)
+            match say {
+                .Nothing => {},
+                .Skills => s.show_skills(),
+                .Servers => s.note(if s.servers.is_empty() { "No MCP servers are set up here. See the README on \"mcp_servers\"." } else { "MCP servers: ${std.text.join(s.servers, ", ")}" }),
+            }
+        },
+        .Trust => {
+            s.folder(r)
+            // The session has to start over to load what the folder brings; what was said stays.
+            let resume = for e in s.entries { if e.kind == Kind.User { break s.session.clone() } } else { "" }
+            s.open(resume)
+            s.note("This folder is trusted: its instructions, skills and MCP servers are loaded.")
+        },
+        .Sessions => {
+            let now: Vec<Choice> = []
+            for x in copilot.json.get_list(r, "sessions") {
+                let id = copilot.json.get_text(x, "id")
+                if id == s.session { continue }
+                let title = copilot.json.get_text(x, "title")
+                now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${id[..std.num.min(8, id.len())]}${if copilot.json.get_flag(x, "working") { "  at work" } else { "" }}", value: id })
+            }
+            if now.is_empty() { s.note("There are no other sessions in this folder.") } else { s.show(.Sessions, now) }
+        },
+        .Nothing => {},
+    }
+}
+
+pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {
+    let _ = ask
+    s.wrong(why)
+}
+
+priv fn Screen.folder(mut s: Screen, r: std.json.Value) {
+    s.skills = []
+    for x in copilot.json.get_list(r, "skills") {
+        s.skills.push(Skill { name: copilot.json.get_text(x, "name"), description: copilot.json.get_text(x, "description"), path: copilot.json.get_text(x, "path") })
+    }
+    s.servers = copilot.json.get_texts(r, "mcp_servers")
+    s.trusted = copilot.json.get_flag(r, "trusted")
+}
+
+priv fn Screen.show_skills(mut s: Screen) {
+    if s.skills.is_empty() {
+        s.note("There are no skills here. Put them in ~/.agents/skills/NAME/SKILL.md or this project's .agents/skills.")
+        return
+    }
+    let text = "Skills (the model uses them by itself, or run one with /NAME):"
+    for k in s.skills { text.push("\n  /${k.name}  ${cheaphand.text.cut(k.description, 100)}") }
+    s.note(text)
+}
+
+// ---------------------------------------------------------------- what the session reports
+
+fn Screen.find(s: Screen, id: str) -> Option<u64> {
+    for back in 0..s.entries.len() {
+        let i = s.entries.len() - 1 - back
+        if s.entries[i].kind == Kind.Tool && s.entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Screen.mark(mut s: Screen, call: str, from: State, to: State) {
+    let .Some(i) = s.find(call) else { return }
+    if s.entries[i].state != from { return }
+    s.entries[i].state = to
+    s.entries[i].touch()
+}
+
+/// Adds a piece to the message or thought being written, or begins one.
+priv fn Screen.piece(mut s: Screen, kind: Kind, text: str) {
+    let n = s.entries.len()
+    if n > 0 && s.entries[n - 1].kind == kind && s.entries[n - 1].live {
+        s.entries[n - 1].text.push(text)
+        s.entries[n - 1].touch()
+        return
+    }
+    s.settle()
+    s.add(Entry { kind, text: text.clone(), live: true })
+}
+
+/// Nothing is being written any more.
+priv fn Screen.settle(mut s: Screen) {
+    let n = s.entries.len()
+    if n > 0 && s.entries[n - 1].live {
+        s.entries[n - 1].live = false
+        s.entries[n - 1].touch()
+    }
+}
+
+pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
+    match e {
+        .Ready { session, model, effort, yolo, .. } => {
+            s.effort = effort.clone()
+            s.yolo = yolo
+            s.session = session.clone()
+            s.model = model.clone()
+            s.ready = true
+            // A call that was cut off in an earlier run never got its end.
+            for i in 0..s.entries.len() {
+                if s.entries[i].state == State.Running {
+                    s.entries[i].state = .Failed
+                    s.entries[i].text = "stopped"
+                    s.entries[i].touch()
+                }
+            }
+        },
+        .User { text } => {
+            s.settle()
+            s.add(Entry { kind: .User, text: text.clone() })
+        },
+        .Delta { text } => s.piece(.Answer, text),
+        .Thinking { text } => s.piece(.Thinking, text),
+        .Answer { text } => {
+            let n = s.entries.len()
+            if n > 0 && s.entries[n - 1].kind == Kind.Answer && s.entries[n - 1].live {
+                s.entries[n - 1].text = text.clone()
+                s.settle()
+            } else {
+                s.settle()
+                s.add(Entry { kind: .Answer, text: text.clone() })
+            }
+        },
+        .ToolStart { id, tool, args } => {
+            s.settle()
+            if s.find(id) is .None { s.add(Entry { kind: .Tool, id: id.clone(), tool: tool.clone(), args: args.clone(), state: .Running }) }
+        },
+        .ToolOutput { id, text } => if s.find(id) is .Some(i) {
+            s.entries[i].text.push(text)
+            s.entries[i].touch()
+        },
+        .ToolEnd { id, ok, output, ms } => if s.find(id) is .Some(i) {
+            if s.entries[i].state != State.Denied {
+                s.entries[i].state = if ok { .Ok } else { .Failed }
+                s.entries[i].text = output.clone()
+            }
+            s.entries[i].ms = ms
+            s.entries[i].touch()
+        },
+        .Permission { id, call, tool, detail } => {
+            s.questions.push(Question { id: id.clone(), call: call.clone(), tool: tool.clone(), detail: detail.clone() })
+            s.up = 0
+            s.mark(call, .Running, .Asking)
+        },
+        .Settled { id, allowed } => {
+            let left: Vec<Question> = []
+            for q in std.mem.replace(mut s.questions, []) {
+                if q.id != id { left.push(q.clone()) } else if allowed { s.mark(q.call, .Asking, .Running) } else { s.mark(q.call, .Asking, .Denied) }
+            }
+            s.questions = left
+        },
+        .Usage { context, limit, input, output, cached } => {
+            s.context = context
+            s.limit = limit
+            s.sent = input
+            s.received = output
+            s.cached = cached
+        },
+        .Busy => {
+            s.busy = true
+            s.since = 0
+        },
+        .Idle { aborted } => {
+            s.settle()
+            s.busy = false
+            s.questions = []
+            if aborted { s.note("Stopped.") }
+        },
+        .Title { text } => { s.title = text.clone() },
+        .Models { list } => {
+            s.models = list.clone()
+            let now: Vec<Choice> = []
+            for m in list { now.push(Choice { label: if m.name == "" { m.id.clone() } else { m.name.clone() }, hint: "${m.id}  ${cheaphand.text.count(m.context)} tokens", value: m.id.clone() }) }
+            if now.is_empty() { s.note("Your account offers no models.") } else { s.show(.Models, now) }
+        },
+        .ModelChanged { id, effort } => {
+            s.model = id.clone()
+            s.effort = effort.clone()
+            s.note("The model is now $id${if effort == "" { "" } else { " with $effort effort" }}.")
+        },
+        .Yolo { on } => {
+            s.yolo = on
+            s.note(if on { "Tool calls run without asking. /yolo turns this off." } else { "Tool calls need your approval." })
+        },
+        .ContextEdited { before, after } => s.note("The model edited its context: about ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens."),
+        .Compacted { before, after } => s.note("The conversation was summarized: ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens."),
+        .Device { url, code } => s.note(if code == "" { "Open $url to sign in." } else { "Open $url and enter the code $code to sign in." }),
+        .SignedIn { login } => s.note("Signed in as $login."),
+        .Note { text } => s.note(text),
+        .Error { text } => s.wrong(text),
+        .Stopped => {
+            s.busy = false
+            s.ready = false
+            s.questions = []
+        },
+    }
+}

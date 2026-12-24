@@ -1,0 +1,276 @@
+/// What the user does: keys, the message box, lists and slash commands.
+namespace cheaphand.tui
+
+/// Slash commands: name, arguments and what each does.
+priv const COMMANDS: [(str, str, str); 14] = [
+    ("help", "", "keys and commands"),
+    ("model", "[NAME [EFFORT]]", "change the model, or list the models"),
+    ("new", "", "start a new session"),
+    ("resume", "", "go on with an earlier session of this folder"),
+    ("compact", "", "summarize the conversation to free context"),
+    ("skills", "", "list the skills; /NAME runs one"),
+    ("mcp", "", "list the MCP servers"),
+    ("trust", "", "load this folder's instructions, skills and MCP servers"),
+    ("yolo", "", "run tool calls without asking, or ask again"),
+    ("usage", "", "tokens of this session"),
+    ("login", "", "sign in to GitHub Copilot"),
+    ("detach", "", "leave, and let the session finish in the background"),
+    ("quit", "", "end the session and leave"),
+    ("exit", "", "the same as /quit"),
+]
+
+priv const KEYS: str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
+Esc stops the model. A message sent while it works reaches it at its next step.
+!COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself.
+Ctrl-O shows tool output and thinking in full, PgUp, PgDn and the wheel scroll, and Ctrl-C twice or Ctrl-D leaves."
+
+pub fn Screen.show(mut s: Screen, list: List, choices: Vec<Choice>) {
+    s.list = list
+    s.choices = choices.clone()
+    s.at = 0
+}
+
+priv fn Screen.hide(mut s: Screen) {
+    s.list = .None
+    s.choices = []
+    s.at = 0
+}
+
+/// The commands and skills that go with what is typed, shown while it is a single `/word`.
+priv fn Screen.offer(mut s: Screen) {
+    if s.list != List.None && s.list != List.Commands { return }
+    let t = s.input.text()
+    if !t.starts_with("/") || t.contains(" ") || t.contains("\n") {
+        s.hide()
+        return
+    }
+    let word = t[1..].clone()
+    let now: Vec<Choice> = []
+    for c in COMMANDS { if c.0.starts_with(word) && c.0 != "exit" { now.push(Choice { label: "/${c.0}${if c.1 == "" { "" } else { " ${c.1}" }}", hint: c.2.clone(), value: c.0.clone() }) } }
+    for k in s.skills { if k.name.starts_with(word) { now.push(Choice { label: "/${k.name}", hint: cheaphand.text.first_line(k.description, 100), value: k.name.clone() }) } }
+    if now.is_empty() { s.hide() } else {
+        let at = std.num.min(s.at, now.len() - 1)
+        s.show(.Commands, now)
+        s.at = at
+    }
+}
+
+pub fn Screen.paste(mut s: Screen, text: str) {
+    let _ = s.input.paste(text)
+    s.offer()
+}
+
+pub fn Screen.scroll(mut s: Screen, lines: u64, back: bool) {
+    // Drawing keeps this within the transcript.
+    s.up = if back { s.up + lines } else if s.up > lines { s.up - lines } else { 0 }
+}
+
+/// Handles one key press.
+pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
+    if k.kind == terminal.KEY_RELEASE { return }
+    let ctrl = (k.mods & terminal.MOD_CTRL) != 0
+    let warned = s.warned
+    s.warned = false
+    if ctrl && k.code == 'c' {
+        if !s.input.is_empty() {
+            s.input.clear()
+            s.offer()
+        } else if warned { s.leaving = .Close } else {
+            s.warned = true
+        }
+        return
+    }
+    if ctrl && k.code == 'd' && s.input.is_empty() {
+        s.leaving = .Close
+        return
+    }
+    if ctrl && k.code == 'o' {
+        s.whole = !s.whole
+        return
+    }
+    if k.code == terminal.KEY_PAGE_UP || k.code == terminal.KEY_PAGE_DOWN {
+        s.scroll(if s.page > 2 { s.page - 2 } else { 1 }, k.code == terminal.KEY_PAGE_UP)
+        return
+    }
+    if s.list != List.None && s.list_key(k) { return }
+    if !s.questions.is_empty() && s.input.is_empty() && !ctrl && s.question_key(k) { return }
+    if k.code == terminal.KEY_UP && s.input.cursor_coords().1 == 0 {
+        s.recall(true)
+        return
+    }
+    if k.code == terminal.KEY_DOWN && s.input.cursor_coords().1 + 1 >= s.input.line_count() {
+        s.recall(false)
+        return
+    }
+    match s.input.handle_key(k) {
+        .Submit => s.submit(),
+        .Cancel => {
+            if s.busy { s.tell(.Abort) }
+        },
+        .Changed => {
+            s.said_at = s.said.len()
+            s.offer()
+        },
+        .None => {},
+    }
+}
+
+/// Moves through the messages sent before.
+priv fn Screen.recall(mut s: Screen, back: bool) {
+    if back {
+        if s.said_at == 0 || (s.said_at == s.said.len() && !s.input.is_empty()) { return }
+        s.said_at -= 1
+    } else {
+        if s.said_at >= s.said.len() { return }
+        s.said_at += 1
+    }
+    s.input.set_text(if s.said_at < s.said.len() { s.said[s.said_at].clone() } else { "" })
+}
+
+priv fn Screen.list_key(mut s: Screen, k: tui.KeyEvent) -> bool {
+    if k.code == terminal.KEY_UP {
+        s.at = if s.at == 0 { s.choices.len() - 1 } else { s.at - 1 }
+        return true
+    }
+    if k.code == terminal.KEY_DOWN {
+        s.at = if s.at + 1 >= s.choices.len() { 0 } else { s.at + 1 }
+        return true
+    }
+    if k.code == terminal.KEY_ESCAPE {
+        s.hide()
+        return true
+    }
+    let pick = s.choices[s.at].clone()
+    if s.list == List.Commands {
+        if k.code == terminal.KEY_TAB {
+            s.input.set_text("/${pick.value} ")
+            s.hide()
+            return true
+        }
+        if k.code == terminal.KEY_ENTER && k.mods == 0 {
+            s.input.set_text("/${pick.value}")
+            s.hide()
+            s.submit()
+            return true
+        }
+        return false
+    }
+    if k.code == terminal.KEY_ENTER {
+        let list = s.list
+        s.hide()
+        s.picked_one(list, pick.value)
+        return true
+    }
+    // Typing goes back to the message.
+    s.hide()
+    false
+}
+
+priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
+    match list {
+        .Models => {
+            for m in s.models {
+                if m.id == value && !m.efforts.is_empty() {
+                    let now: Vec<Choice> = [Choice { label: "default", hint: "effort of ${m.id}", value: "" }]
+                    for x in m.efforts { now.push(Choice { label: x.clone(), hint: "", value: x.clone() }) }
+                    s.picked = value.clone()
+                    s.show(.Efforts, now)
+                    return
+                }
+            }
+            s.tell(.Model { id: value.clone(), effort: "" })
+        },
+        .Efforts => {
+            let id = s.picked.clone()
+            s.tell(.Model { id, effort: value.clone() })
+        },
+        .Sessions => s.open(value),
+        .None | .Commands => {},
+    }
+}
+
+priv fn Screen.question_key(mut s: Screen, k: tui.KeyEvent) -> bool {
+    if k.code == 'y' { s.decide(.Once, "") }
+    else if k.code == 'a' { s.decide(.Always, "") }
+    else if k.code == 'n' { s.decide(.Deny, "") }
+    else { return false }
+    true
+}
+
+priv fn Screen.decide(mut s: Screen, decision: cheaphand.Decision, why: str) {
+    let q = s.questions[0].clone()
+    if s.find(q.call) is .Some(i) {
+        s.entries[i].state = if decision == cheaphand.Decision.Deny { .Denied } else { .Running }
+        if why != "" { s.entries[i].text = why.clone() }
+        s.entries[i].touch()
+    }
+    s.tell(.Answer { id: q.id.clone(), decision, feedback: why.clone() })
+    let left: Vec<Question> = []
+    for x in s.questions { if x.id != q.id { left.push(x.clone()) } }
+    s.questions = left
+}
+
+/// Sends what is in the message box, or does what it says.
+pub fn Screen.submit(mut s: Screen) {
+    let t = s.input.text().trim().clone()
+    if t == "" { return }
+    if !t.starts_with("/") && s.session == "" {
+        s.wrong("No session is open. Use /new once what is said above is dealt with.")
+        return
+    }
+    s.input.clear()
+    s.hide()
+    s.up = 0
+    if s.said.is_empty() || s.said[s.said.len() - 1] != t { s.said.push(t.clone()) }
+    s.said_at = s.said.len()
+    if t.starts_with("/") && s.command(t[1..].clone()) { return }
+    if t.starts_with("!!") { s.tell(.Shell { command: t[2..].trim().clone(), share: false }) }
+    else if t.starts_with("!") { s.tell(.Shell { command: t[1..].trim().clone(), share: true }) }
+    // With a question open, words are the reason to refuse it.
+    else if !s.questions.is_empty() { s.decide(.Deny, t) }
+    else { s.tell(.Prompt { text: t }) }
+}
+
+/// Does a slash command. `false` means that `line` is none, such as a path that starts a message.
+priv fn Screen.command(mut s: Screen, line: str) -> bool {
+    let cut = (try line.find(" ")).ok() ?? line.len()
+    let name = line[..cut].clone()
+    let rest = line[cut..].trim().clone()
+    if name == "help" {
+        let text = KEYS.clone()
+        for c in COMMANDS { if c.0 != "exit" { text.push("\n  /${c.0}${if c.1 == "" { "" } else { " ${c.1}" }}  ${c.2}") } }
+        s.note(text)
+    } else if name == "model" {
+        if rest == "" { s.tell(.Models) } else {
+            let at = (try rest.find(" ")).ok() ?? rest.len()
+            s.tell(.Model { id: rest[..at].clone(), effort: rest[at..].trim().clone() })
+        }
+    } else if name == "new" { s.open("") }
+    else if name == "resume" { s.ask("session.list", obj().text("cwd", s.cwd).done(), .Sessions) }
+    else if name == "compact" { s.tell(.Compact) }
+    else if name == "skills" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Skills }) }
+    else if name == "mcp" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Servers }) }
+    else if name == "trust" {
+        if s.busy { s.note("The model is working; stop it first.") }
+        else if s.trusted { s.note("This folder is trusted already.") }
+        else { s.ask("folder.trust", obj().text("cwd", s.cwd).done(), .Trust) }
+    }
+    else if name == "yolo" { s.tell(.Yolo { on: !s.yolo }) }
+    else if name == "usage" {
+        s.note("Context: ${cheaphand.text.count(s.context)} of ${cheaphand.text.count(s.limit)} tokens. This session sent ${cheaphand.text.count(s.sent)} (${cheaphand.text.count(s.cached)} from cache) and got ${cheaphand.text.count(s.received)}.")
+    }
+    else if name == "login" { s.tell(.Login) }
+    else if name == "detach" { s.leaving = .Detach }
+    else if name == "quit" || name == "exit" { s.leaving = .Close }
+    else {
+        for k in s.skills {
+            if k.name == name {
+                s.tell(.Prompt { text: "Use the ${k.name} skill (${k.path}).${if rest == "" { "" } else { " $rest" }}" })
+                return true
+            }
+        }
+        if name == "" || name.contains("/") { return false }
+        s.wrong("There is no command /$name. /help lists them.")
+    }
+    true
+}

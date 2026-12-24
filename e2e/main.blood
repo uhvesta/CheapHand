@@ -45,7 +45,7 @@ fn World.ask(mut w: World, method: str, move p: copilot.json.Obj) -> std.json.Va
     r
 }
 
-fn World.open(mut w: World, move p: copilot.json.Obj) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
+fn World.open(mut w: World, move p: copilot.json.Obj) needs { std.sys.Net } fails { std.sys.IoError } {
     // Events may follow the answer at once, so it is read like them.
     cheaphand.server.send(w.socket, 2, "session.open", (move p).text("cwd", "${w.dir}/work").done())?
 }
@@ -165,7 +165,7 @@ fn close_world(move w: World) needs { std.sys.Net, std.sys.Process } {
     std.sys.Net.close_quiet(move listener)
 }
 
-fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let ready = w.until("ready")?
     want(copilot.json.get_text(ready, "model") == "scripted", "the model has the wrong name")?
     w.tell(.Yolo { on: true })?
@@ -195,7 +195,7 @@ fn permission(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fai
     want(std.sys.Fs.exists("${w.dir}/work/one")? && std.sys.Fs.exists("${w.dir}/work/two")?, "approved commands didn't run")?
 }
 
-fn context_edit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn context_edit(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     w.tell(.Yolo { on: true })?
     w.prompt("count for me")?
@@ -208,7 +208,7 @@ fn context_edit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } f
     want(w.last("tool").contains("Your edit of the context was not used"), "a broken edit wasn't reported")?
 }
 
-fn time_limit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn time_limit(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     w.tell(.Yolo { on: true })?
     w.prompt("sleep")?
@@ -216,7 +216,7 @@ fn time_limit(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fai
     want(w.last("tool").contains("early\n[killed after 1s, its time limit"), "the time limit didn't hold: ${w.last("tool")}")?
 }
 
-fn stop_and_steer(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn stop_and_steer(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     w.tell(.Yolo { on: true })?
     w.prompt("wait")?
@@ -236,7 +236,7 @@ fn stop_and_steer(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs }
     want(w.last("user").contains("echo mine") && w.last("user").contains("see that?"), "the user's own command didn't reach the model")?
 }
 
-fn mcp(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn mcp(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     w.prompt("add")?
     let p = w.until("permission")?
@@ -246,7 +246,7 @@ fn mcp(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { st
     want(w.last("tool").contains("sum=5"), "the server's answer didn't reach the model: ${w.last("tool")}")?
 }
 
-fn resumed(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn resumed(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let r = w.until("ready")?
     want(copilot.json.get_flag(r, "resumed"), "it isn't the earlier session")?
     want(w.saw("user") && w.saw("answer") && w.saw("tool_end"), "the earlier conversation isn't shown")?
@@ -256,7 +256,7 @@ fn resumed(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails 
     want(all.contains("say hi") && all.contains("go on"), "the model didn't get the earlier conversation")?
 }
 
-fn skills(mut w: World, trusted: bool) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn skills(mut w: World, trusted: bool) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     w.prompt("hello")?
     let _ = w.until("idle")?
@@ -265,7 +265,7 @@ fn skills(mut w: World, trusted: bool) needs { std.sys.Net, std.sys.Clock, std.s
     want(sys.contains("Always say please.") == trusted, "the project's instructions are loaded when they shouldn't be, or not when they should")?
 }
 
-fn two_sessions(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn two_sessions(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
     let a = w.session.clone()
     w.prompt("apple")?
@@ -308,14 +308,14 @@ fn join(mut w: World) needs { std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.
 }
 
 /// Requests that can't be done say why, and don't disturb the server.
-fn refusals(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+fn refusals(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
     for x in [("server.dance", "no method"), ("session.prompt", "\"session\" is missing"), ("session.open", "full path")] {
         let why = try {
             let _ = w.ask(x.0, copilot.json.Obj.new())?
             "nothing"
         } catch {
             Failed { why } => why,
-            _ => "a broken line",
+            std.sys.IoError { kind, .. } => "$kind",
         }
         want(why.contains(x.1), "${x.0} answered: $why")?
     }

@@ -49,6 +49,7 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
         compact: c.compact, builtins: c.tools.clone(), mcp, provider,
     }
     let core = Core.new(move opts, if s.resume == "" { new_id() } else { s.resume.clone() }, s.resume != "")
+    if s.resume != "" && load_session(c.home, s.resume) is .Some(known) { core.title = known.title.clone() }
     let env = own_env()
     let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
@@ -176,7 +177,7 @@ priv fn Engine.move_jobs(mut e: Engine, kill: bool, mut out: Vec<Event>) needs {
 priv fn Engine.apply(mut e: Engine, move fx: Fx, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let save = false
     for ev in fx.events {
-        if ev is .Ready { .. } | .Title { .. } | .Idle { .. } | .ModelChanged { .. } { save = true }
+        if ev is .Busy | .Title { .. } | .Idle { .. } | .ModelChanged { .. } { save = true }
         out.push(ev.clone())
     }
     for c in fx.calls {
@@ -200,10 +201,10 @@ priv fn Engine.apply(mut e: Engine, move fx: Fx, mut out: Vec<Event>) needs { st
         }
     }
     // A session with nothing in it isn't worth listing.
-    if save && !e.core.items.is_empty() {
+    if save && e.core.title != "" {
         let info = SessionInfo {
             id: e.core.session.clone(), cwd: e.core.opts.cwd.clone(), title: e.core.title.clone(), model: e.core.model.clone(),
-            used: (std.sys.Clock.wall().ns / 1_000_000_000).to_u64(),
+            used: (std.sys.Clock.wall().ns / 1_000_000).to_u64(),
         }
         let _ = try save_session(e.core.opts.home, info)
     }

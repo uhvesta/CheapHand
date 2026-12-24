@@ -8,7 +8,7 @@ pub struct SessionInfo {
     pub cwd: str
     pub title: str
     pub model: str
-    /// When it was last used, in Unix seconds.
+    /// When it was last used, in milliseconds of Unix time.
     pub used: u64
 }
 

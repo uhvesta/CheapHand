@@ -1,0 +1,128 @@
+/// Text turned into lines for the transcript: Markdown, commands and their output, each cut to
+/// the width there is, so the screen only has to show a slice of them.
+namespace cheaphand.tui
+
+@derive(Eq, Show, Copy)
+pub enum Ink { Text, Quiet, Faint, Accent, Ok, Warn, Danger }
+
+@derive(Eq, Show, Copy)
+pub struct Look { pub ink: Ink = .Text, pub bold: bool = false, pub dim: bool = false, pub italic: bool = false, pub underline: bool = false, pub strike: bool = false, pub reverse: bool = false }
+
+@derive(Eq, Show)
+pub struct Span { pub text: str, pub look: Look }
+
+@derive(Eq, Show)
+pub struct Line { pub spans: Vec<Span> = [] }
+
+pub fn Line.of(text: str, look: Look) -> Line { Line { spans: [Span { text: text.clone(), look }] } }
+
+pub fn Line.add(mut l: Line, text: str, look: Look) { if text != "" { l.spans.push(Span { text: text.clone(), look }) } }
+
+/// The words alone.
+pub fn Line.text(l: Line) -> str {
+    let out: str = ""
+    for s in l.spans { out.push(s.text) }
+    out
+}
+
+/// Text from outside, made fit to show: no escape sequences, and of a line that overwrote itself
+/// (as progress bars do) only what was last on screen.
+pub fn clean(s: str) -> str {
+    let t = s.replace("\r\n", "\n")
+    if t.contains("\r") {
+        let out: Vec<str> = []
+        for l in t.split("\n") {
+            let cut: u64 = match (try l.trim_end().rfind("\r")).ok() { .Some(i) => i + 1, .None => 0 }
+            out.push(l[cut..].clone())
+        }
+        t = std.text.join(out, "\n")
+    }
+    if t.contains("\t") { t = t.replace("\t", "    ") }
+    if terminal.has_term_hazard(t) { terminal.sanitize(t) } else { t }
+}
+
+/// Wraps plain text to `width` columns.
+pub fn wrap(s: str, width: u64, look: Look) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let w = std.num.max(width, 1)
+    for l in clean(s).split("\n") {
+        let at: u64 = 0
+        loop {
+            let b = ui.tokens.wrap_break(l, at, l.len(), w)
+            out.push(Line.of(l[at..b.end].clone(), look))
+            if b.next >= l.len() || b.next <= at { break }
+            at = b.next
+        }
+    }
+    out
+}
+
+/// Renders Markdown for `width` columns.
+pub fn markdown(s: str, width: u64) -> Vec<Line> { from_ansi(md.to_ansi(clean(s), std.num.max(width, 10))) }
+
+/// Reads text with SGR styles, the only escape sequences `md` writes, into lines.
+pub fn from_ansi(s: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let look = Look {}
+    let line = Line {}
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == '\n' {
+            line.add(s[from..at].clone(), look)
+            out.push(std.mem.replace(mut line, Line {}))
+            at += 1
+            from = at
+        } else if c == 0x1b && at + 1 < s.len() && s.byte(at + 1) == '[' {
+            line.add(s[from..at].clone(), look)
+            let end = at + 2
+            while end < s.len() && s.byte(end) != 'm' { end += 1 }
+            let codes = s[at + 2..end].clone()
+            for code in codes.split(";") { restyle(mut look, code) }
+            at = std.num.min(end + 1, s.len())
+            from = at
+        } else { at += 1 }
+    }
+    if from < s.len() { line.add(s[from..].clone(), look) }
+    if !line.spans.is_empty() { out.push(line) }
+    while !out.is_empty() && out[out.len() - 1].text().trim() == "" { out.truncate(out.len() - 1) }
+    out
+}
+
+priv fn restyle(mut l: Look, code: str) {
+    if code == "" || code == "0" { l = Look {} }
+    else if code == "1" { l.bold = true }
+    else if code == "2" { l.dim = true }
+    else if code == "3" { l.italic = true }
+    else if code == "4" { l.underline = true }
+    else if code == "9" { l.strike = true }
+    else if code == "22" {
+        l.bold = false
+        l.dim = false
+    }
+    else if code == "23" { l.italic = false }
+    else if code == "24" { l.underline = false }
+    else if code == "29" { l.strike = false }
+    else if code == "36" { l.ink = .Accent }
+    else if code == "39" { l.ink = .Text }
+}
+
+test "Markdown becomes styled lines" {
+    let ls = markdown("Some **bold** and `code`.\n\n- one\n- two", 40)
+    assert ls[0].text() == "Some bold and code."
+    assert ls[0].spans[1] == Span { text: "bold", look: Look { bold: true } }
+    assert ls[0].spans[3].look.ink == Ink.Accent
+    assert ls.len() == 4
+}
+
+test "output that redraws itself shows its last state" {
+    assert clean("10%\r50%\r100%\ndone") == "100%\ndone"
+    assert clean("\x1b[31mred\x1b[0m\r\n") == "red\n"
+}
+
+test "long lines wrap" {
+    let ls = wrap("aaaa bbbb cccc", 9, Look {})
+    assert ls.len() == 2 && ls[0].text().trim() == "aaaa bbbb" && ls[1].text() == "cccc"
+    assert wrap("", 9, Look {}).len() == 1
+}

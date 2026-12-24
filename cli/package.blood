@@ -6,7 +6,8 @@ Package {
         Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
         Dep { name: "cheaphand.server", caps: [.Fs, .Process, .Env, .Clock, .Net] }
         Dep { name: "copilot", caps: [.Process] }
-        Dep { name: "cheaphand.tui", caps: [.Env, .Fs, .Process, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "cheaphand.tui", caps: [.Env, .Fs, .Process, .Clock, .Net, .Scheduler], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
     ]
     ffi: Ffi {}
 }

@@ -2,7 +2,7 @@
 namespace cheaphand.cli
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks } {
         let args = parse_args(std.os.args()) catch { BadArgs { why } => {
             say("cheaphand: $why. See cheaphand --help.")
             return 2
@@ -16,20 +16,20 @@ pub fn main() -> u8 {
         if args.model != "" { config.model = args.model.clone() }
         if args.effort != "" { config.effort = args.effort.clone() }
         if args.yolo { config.yolo = true }
-        let cwd = std.sys.Fs.resolve(if args.dir == "" { "." } else { args.dir }) catch { _ => {
+        let cwd = std.sys.Fs.resolve(if args.dir == "" { "." } else { args.dir }) catch { std.sys.IoError { .. } => {
             say("cheaphand: there is no folder ${args.dir}.")
             return 2
         } }
         if args.trust {
             let place = cheaphand.Place.find(config, cwd)
-            config.trust(if place.root == "" { cwd } else { place.root }) catch { _ => say("cheaphand: ${config.path()} can't be written.") }
+            config.trust(if place.root == "" { cwd } else { place.root }) catch { std.sys.IoError { .. } => say("cheaphand: ${config.path()} can't be written.") }
         }
         let resume = pick_session(config.home, cwd, args) catch { BadArgs { why } => {
             say("cheaphand: $why.")
             return 2
         } }
         match args.verb {
-            .Tui => run_tui(config, cwd, resume, args.prompt),
+            .Tui => run_tui(config, cwd, resume, args),
             .Print => run_print(config, cwd, resume, args),
             .Serve => run_serve(config, args),
             .Stop => run_stop(config),
@@ -68,9 +68,29 @@ priv fn pick_session(home: str, cwd: str, args: Args) -> str needs { std.sys.Fs 
     found[0].clone()
 }
 
-priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, prompt: str) -> u8 needs { std.sys.Host } {
-    say("the terminal front end comes next: $prompt")
-    1
+/// The terminal front end, on a server that it starts if none runs.
+priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> u8
+    needs { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        say("cheaphand: this needs a terminal. For one task without one, use cheaphand -p MESSAGE.")
+        return 2
+    }
+    // The session gets this shell's environment, not that of whoever started the server.
+    let env = copilot.json.Obj.new()
+    for x in std.sys.Env.vars() { env = (move env).text(x.0, x.1) }
+    let opening = copilot.json.Obj.new().put("env", (move env).done())
+    if args.model != "" { opening = (move opening).text("model", args.model) }
+    if args.effort != "" { opening = (move opening).text("effort", args.effort) }
+    if args.yolo { opening = (move opening).flag("yolo", true) }
+    let session = cheaphand.tui.run(cheaphand.tui.Start {
+        home: config.home.clone(), user_home: config.user_home.clone(), program: std.sys.Process.self_path() ?? "cheaphand",
+        cwd: cwd.clone(), resume: resume.clone(), prompt: args.prompt.clone(), opening: (move opening).done(),
+    }) catch { cheaphand.server.NoServer { why } => {
+        say("cheaphand: $why")
+        return 1
+    } }
+    if session != "" { say("To go on with this session: cheaphand -r ${session[..std.num.min(8, session.len())]}") }
+    0
 }
 
 /// One task from start to end: the answer on standard output, everything else on standard error.
@@ -249,13 +269,13 @@ priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
 }
 
 priv fn show_sessions(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
-    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     let any = false
     for s in cheaphand.list_sessions(config.home) {
         if s.cwd != cwd { continue }
         any = true
         let ago = if now > s.used { now - s.used } else { 0 }
-        let _ = put("${s.id[..std.num.min(8, s.id.len())]}  ${cheaphand.text.duration(ago * 1000)} ago  ${s.title}\n")
+        let _ = put("${s.id[..std.num.min(8, s.id.len())]}  ${cheaphand.text.duration(ago)} ago  ${s.title}\n")
     }
     if !any { say("There are no sessions in $cwd yet.") }
     0

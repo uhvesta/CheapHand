@@ -7,6 +7,11 @@ pub const PROTOCOL: u64 = 1
 /// Where the server of this cheaphand folder listens.
 pub fn socket_path(home: str) -> str { std.path.join(home, "server.sock") }
 
+/// Tells one build of the program at `path` from another, also when the version is the same.
+pub fn build_of(path: str) -> str needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat(path)).ok() { .Some(s) => "${s.len}-${s.modified.ns}", .None => "" }
+}
+
 /// A request that can't be done. `code` is JSON-RPC's: -32700 not JSON, -32601 no such method,
 /// -32602 bad parameters, and 1 for everything else.
 @derive(Eq, Show)

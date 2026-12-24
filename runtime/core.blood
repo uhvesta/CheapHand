@@ -151,7 +151,7 @@ priv fn open_session(mut c: Core, mut fx: Fx) {
 
 // ---------------------------------------------------------------- commands
 
-pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
     match cmd {
         .Prompt { text } => {
             if text.trim() == "" { return }
@@ -265,7 +265,7 @@ pub fn Core.message(mut c: Core, m: copilot.Message, now: u64, mut fx: Fx) needs
     }
 }
 
-priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
     match ask {
         .Connect => {
             let v = copilot.json.get_num(r, "protocolVersion")
@@ -363,7 +363,7 @@ priv fn plain_model(id: str) -> str {
 
 priv fn open_done(mut c: Core, now: u64, mut fx: Fx) {
     c.ready = true
-    fx.events.push(.Ready { session: c.session.clone(), model: c.model.clone(), cwd: c.opts.cwd.clone(), resumed: c.resuming })
+    fx.events.push(.Ready { session: c.session.clone(), model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, cwd: c.opts.cwd.clone(), resumed: c.resuming })
     flush_waiting(mut c, now, mut fx)
 }
 
@@ -560,7 +560,7 @@ priv fn ask_permission(mut c: Core, data: std.json.Value, mut fx: Fx) {
         call(mut fx, "session.permissions.handlePendingPermissionRequest", copilot.permission_params(c.session, p.id, true, ""), .Other)
         return
     }
-    fx.events.push(.Permission { id: p.id.clone(), tool, detail })
+    fx.events.push(.Permission { id: p.id.clone(), call: p.call.clone(), tool, detail })
     c.pending.push(p)
 }
 
@@ -677,7 +677,7 @@ priv fn login_result(mut c: Core, r: std.json.Value, mut fx: Fx) {
         fx.events.push(.Device { url: copilot.json.get_text(r, "url"), code: "" })
         login_step(mut c, mut fx)
     } else if kind == "plaintext-consent-required" {
-        fx.events.push(.Permission { id: PLAINTEXT, tool: "sign-in", detail: "This machine has no keychain the Copilot runtime can use. Allow it to keep the sign-in in a plain file in its own folder (~/.copilot)?" })
+        fx.events.push(.Permission { id: PLAINTEXT, call: "", tool: "sign-in", detail: "This machine has no keychain the Copilot runtime can use. Allow it to keep the sign-in in a plain file in its own folder (~/.copilot)?" })
     } else if kind == "completed" {
         let a = copilot.json.get(r, "account")
         fx.events.push(.SignedIn { login: copilot.json.get_text(a, "login") })

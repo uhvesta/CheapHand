@@ -1,0 +1,147 @@
+/// One thing in the transcript, and how it looks.
+namespace cheaphand.tui
+
+@derive(Eq, Show, Copy)
+pub enum Kind { User, Answer, Thinking, Tool, Note, Error }
+
+@derive(Eq, Show, Copy)
+pub enum State { Asking, Running, Ok, Failed, Denied }
+
+pub struct Entry {
+    pub kind: Kind
+    /// A tool call's id, name and arguments.
+    pub id: str = ""
+    pub tool: str = ""
+    pub args: str = ""
+    pub text: str = ""
+    pub state: State = .Ok
+    pub ms: u64 = 0
+    /// Pieces are still coming.
+    pub live: bool = false
+    priv lines: Vec<Line> = []
+    priv width: u64 = 0
+    priv whole: bool = false
+}
+
+/// How much of a tool call shows until the user asks for all of it.
+priv const FEW_ARGS: u64 = 6
+priv const FEW_OUTPUT: u64 = 5
+/// Lines of output worth laying out at all; the rest is in the session.
+priv const MOST_OUTPUT: u64 = 2000
+
+/// Has to be called after any change.
+pub fn Entry.touch(mut e: Entry) { e.width = 0 }
+
+/// The entry's lines at `width` columns, laid out again only when something changed.
+pub fn Entry.layout(mut e: Entry, width: u64, whole: bool) -> u64 {
+    if e.width != width || e.whole != whole {
+        e.lines = e.draw(width, whole)
+        e.width = width
+        e.whole = whole
+    }
+    e.lines.len()
+}
+
+pub fn Entry.line(e: Entry, i: u64) -> Line { e.lines[i].clone() }
+
+/// Puts `mark` in front of the first line and blanks in front of the others.
+priv fn marked(mark: str, look: Look, move ls: Vec<Line>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in ls {
+        let n = Line {}
+        n.add(if out.is_empty() { "$mark " } else { "  " }, look)
+        for s in l.spans { n.spans.push(s.clone()) }
+        out.push(n)
+    }
+    out
+}
+
+priv fn Entry.draw(e: Entry, width: u64, whole: bool) -> Vec<Line> {
+    let w = if width > 4 { width - 2 } else { 2 }
+    let quiet = Look { ink: .Quiet }
+    match e.kind {
+        .User => marked("›", Look { ink: .Accent, bold: true }, wrap(e.text, w, Look { bold: true })),
+        .Answer => marked(" ", Look {}, markdown(e.text, w)),
+        .Note => marked("·", quiet, wrap(e.text, w, quiet)),
+        .Error => marked("!", Look { ink: .Danger, bold: true }, wrap(e.text, w, Look { ink: .Danger })),
+        .Thinking => {
+            let look = Look { ink: .Faint, italic: true }
+            if whole { return marked("~", look, wrap(e.text.trim(), w, look)) }
+            let t = clean(e.text.trim())
+            let last = match (try t.rfind("\n")).ok() { .Some(i) => t[i + 1..].clone(), .None => t.clone() }
+            let shown = if e.live { last } else { cheaphand.text.first_line(t, 400) }
+            let ls = wrap(shown.replace("**", ""), w, look)
+            if ls.len() > 1 { ls = [Line.of("${ls[0].text().trim_end()} …", look)] }
+            marked("~", look, move ls)
+        },
+        .Tool => e.draw_tool(w, whole),
+    }
+}
+
+priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
+    let shell = e.tool == "bash" || e.tool == "!"
+    let ink: Ink = match e.state { .Asking => .Warn, .Running => .Accent, .Ok => .Ok, .Failed | .Denied => .Danger }
+    let head = if shell { e.args.trim_end() } else if e.args == "" { e.tool.clone() } else { "${e.tool} ${e.args}" }
+    let ls = wrap(head, w, Look {})
+    if !whole && ls.len() > FEW_ARGS {
+        let more = ls.len() - FEW_ARGS
+        ls.truncate(FEW_ARGS)
+        ls.push(Line.of("… $more more lines", Look { ink: .Faint }))
+    }
+    let (body, status) = split_status(e, shell)
+    let quiet = Look { ink: .Quiet }
+    if body.trim() != "" {
+        // The end is what matters while a command runs and mostly afterwards.
+        let rows = clean(body.trim_end())
+        let all = tail_lines(rows, MOST_OUTPUT)
+        let out = wrap(all.0, w, quiet)
+        let hidden = all.1
+        if !whole && out.len() > FEW_OUTPUT {
+            hidden += out.len() - FEW_OUTPUT
+            let kept: Vec<Line> = []
+            for i in out.len() - FEW_OUTPUT..out.len() { kept.push(out[i].clone()) }
+            out = kept
+        }
+        if hidden > 0 { ls.push(Line.of("… $hidden lines above", Look { ink: .Faint })) }
+        for l in out { ls.push(l.clone()) }
+    }
+    if status != "" { ls.push(Line.of(status, Look { ink: if e.state == State.Ok { .Faint } else { .Danger } })) }
+    marked(if e.tool == "!" { "!" } else if shell { "$$" } else { "*" }, Look { ink, bold: true }, move ls)
+}
+
+/// The output and a line on how it ended, which a command that went well and quickly doesn't get.
+priv fn split_status(e: Entry, shell: bool) -> (str, str) {
+    if e.state == State.Denied { return ("", if e.text == "" { "not run" } else { "not run: ${cheaphand.text.first_line(e.text, 200)}" }) }
+    if e.state == State.Asking || e.state == State.Running { return (e.text.clone(), "") }
+    let took = if e.ms >= 1000 { cheaphand.text.duration(e.ms) } else { "" }
+    if !shell { return (e.text.clone(), if took != "" { took } else if e.state == State.Failed && e.text.trim() == "" { "failed" } else { "" }) }
+    let t = e.text.trim_end().clone()
+    let cut = (try t.rfind("\n")).ok() ?? 0
+    let body = t[..cut].clone()
+    let status = t[cut..].trim().clone()
+    // A session that is read back has the meter where a fresh command has its status.
+    if status.starts_with("[") && status.contains("; context ") {
+        let end = status.find(";") ?? 1
+        status = status[1..end].clone().replace(",", " ·")
+    }
+    else if took != "" { status = "$status · $took" }
+    (body, if e.state == State.Ok && took == "" && status.starts_with("exit 0") { "" } else { status })
+}
+
+/// The last `max` lines of `s`, and how many came before.
+priv fn tail_lines(s: str, max: u64) -> (str, u64) {
+    let n: u64 = 0
+    let at = s.len()
+    while at > 0 {
+        at -= 1
+        if s.byte(at) == '\n' {
+            n += 1
+            if n == max {
+                let before: u64 = 1
+                for b in 0..at { if s.byte(b) == '\n' { before += 1 } }
+                return (s[at + 1..].clone(), before)
+            }
+        }
+    }
+    (s.clone(), 0)
+}
