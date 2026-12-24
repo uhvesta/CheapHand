@@ -49,12 +49,14 @@ priv const QUIET_NS: u64 = 250_000_000
 priv const LINGER_NS: u64 = 5_000_000_000
 /// A client that sends a longer line, or reads so slowly that this much waits, is dropped.
 priv const MOST_HELD: u64 = 268_435_456
+/// How much of a running command's output is kept for clients that join.
+priv const MOST_OUTPUT: u64 = 262_144
 
 /// Serves until told to stop. The lock, not the socket file, says whether a server runs, so a
 /// file that a crash left behind is no obstacle.
 pub fn serve(s: Serving) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Signals } fails { ServeError } {
     let path = socket_path(s.home)
-    let _ = try std.sys.Fs.make_dir_all(s.home)
+    cheaphand.make_home(s.home)
     try {
         std.sys.Fs.with_lock(std.path.join(s.home, "server.lock"), .ExclusiveNonBlocking) { => run(s, path)? }?
     } catch {
@@ -142,16 +144,32 @@ priv fn Server.publish(mut v: Server, i: u64, out: Vec<cheaphand.Event>) {
 fn remember(mut log: Vec<cheaphand.Event>, e: cheaphand.Event) {
     let n = log.len()
     match e {
-        .Delta { text } => if n > 0 && log[n - 1] is .Delta { text: had } {
-            log[n - 1] = .Delta { text: "$had$text" }
+        .Delta { text } => if n > 0 && log[n - 1] is .Delta { .. } {
+            // Moved out and back, because a copy for each piece would make a long answer slow.
+            if std.mem.replace(mut log[n - 1], .Busy) is .Delta { text: had } {
+                let all = had
+                all.push(text)
+                log[n - 1] = .Delta { text: all }
+            }
             return
         },
-        .Thinking { text } => if n > 0 && log[n - 1] is .Thinking { text: had } {
-            log[n - 1] = .Thinking { text: "$had$text" }
+        .Thinking { text } => if n > 0 && log[n - 1] is .Thinking { .. } {
+            // Moved out and back, because a copy for each piece would make a long answer slow.
+            if std.mem.replace(mut log[n - 1], .Busy) is .Thinking { text: had } {
+                let all = had
+                all.push(text)
+                log[n - 1] = .Thinking { text: all }
+            }
             return
         },
-        .ToolOutput { id, text } => if n > 0 && log[n - 1] is .ToolOutput { id: other, text: had } && other == id {
-            log[n - 1] = .ToolOutput { id: id.clone(), text: "$had$text" }
+        // Output comes whole with its command's end. Until then its latest part is enough.
+        .ToolOutput { id, text } => if n > 0 && log[n - 1] is .ToolOutput { id: other, .. } && other == id {
+            if std.mem.replace(mut log[n - 1], .Busy) is .ToolOutput { text: had, .. } {
+                let all = had
+                all.push(text)
+                if all.len() > MOST_OUTPUT { all = all[all.floor_char_boundary(all.len() - MOST_OUTPUT / 2)..].clone() }
+                log[n - 1] = .ToolOutput { id: id.clone(), text: all }
+            }
             return
         },
         .Answer { .. } => if n > 0 && log[n - 1] is .Delta { .. } {

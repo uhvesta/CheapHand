@@ -59,6 +59,7 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     }
     let provider = c.provider_params() catch { e => fail CantStart { why: "${e.path}: ${e.why}" } }
     if !provider.is_null() && c.model == "" { fail CantStart { why: "With a \"provider\" of your own, name the \"model\" too, in ${c.path()} or with --model." } }
+    make_home(c.home)
     let kit = Kit.gather(c, s.cwd)
     for n in kit.notes { notes.push(n.clone()) }
     let place = kit.place.clone()
@@ -218,11 +219,11 @@ pub fn Engine.tick(mut e: Engine, wait_ns: u64, mut out: Vec<Event>) -> bool
         if m is copilot.Message.Request { id, method } { let _ = try e.client.refuse(id.clone(), method) }
         e.deliver(m, mut out)
     }
-    e.move_jobs(false, mut out)
+    e.move_jobs("", mut out)
     e.end_subs(mut out)
     if !open {
         e.alive = false
-        e.move_jobs(true, mut out)
+        e.move_jobs("ended with the Copilot runtime", mut out)
         out.push(.Error { text: if why == "" { "The Copilot runtime ended." } else { "The Copilot runtime sent something unreadable: $why" } })
         out.push(.Stopped)
     }
@@ -255,7 +256,8 @@ pub fn Engine.working(e: Engine) -> bool { e.core.busy || !e.jobs.is_empty() }
 /// Whether news is on its way: something is at work, or the runtime owes a reply.
 pub fn Engine.expecting(e: Engine) -> bool { e.working() || e.core.owed() }
 
-priv fn Engine.move_jobs(mut e: Engine, kill: bool, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+/// Moves the running commands along, or ends them all, where `kill` says why.
+priv fn Engine.move_jobs(mut e: Engine, kill: str, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if e.jobs.is_empty() { return }
     let running = std.mem.replace(mut e.jobs, Vec.new_linear<Job>())
     let done: Vec<JobDone> = []
@@ -339,7 +341,7 @@ priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) 
         for s in e.subs { let _ = try e.client.call("session.abort", copilot.of(s.core.session).done()) }
         let stopped = std.mem.replace(mut e.subs, [])
         for s in stopped { out.push(.ToolEnd { id: s.spec.call.clone(), ok: false, output: "stopped by the user", ms: (std.sys.Clock.now() - s.started) / 1_000_000 }) }
-        e.move_jobs(true, mut out)
+        e.move_jobs("stopped by the user", mut out)
     }
     for spec in fx.jobs {
         let own = spec.clone()
@@ -432,7 +434,7 @@ priv fn Engine.end_subs(mut e: Engine, mut out: Vec<Event>) needs { std.sys.Proc
 pub fn Engine.stop(move e: Engine) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let gone: Vec<Event> = []
     let own = move e
-    own.move_jobs(true, mut gone)
+    own.move_jobs("ended with the session", mut gone)
     let Engine { client, jobs, .. } = move own
     jobs.drain_with { move j => { std.sys.IoChild.abort(move j.child) } }
     copilot.Client.stop(move client)

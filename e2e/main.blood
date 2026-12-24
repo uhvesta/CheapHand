@@ -363,6 +363,21 @@ fn picture(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails 
     want(w.asked[0].encode().contains("data:image/png;base64,iVBOR"), "the picture didn't reach the model")?
 }
 
+/// The runtime is killed in the middle of a turn, and the session goes on in a new one.
+fn runtime_dies(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    w.tell(.Yolo { on: true })?
+    w.prompt("break it")?
+    let _ = w.until("stopped")?
+    let id = w.session.clone()
+    w.open(copilot.json.Obj.new().text("resume", id))?
+    let _ = w.until("ready")?
+    want(w.session == id, "another session was opened")?
+    w.prompt("go on")?
+    let _ = w.until("answer")?
+    want(w.asked[w.asked.len() - 1].encode().contains("break it"), "the conversation is lost")?
+}
+
 /// A hook refuses a command, and the model is told why.
 fn hook(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
     let _ = w.until("ready")?
@@ -426,6 +441,7 @@ pub fn main() -> u8 {
             Case { name: "refusals", dir: "j" },
             Case { name: "sub-agent", dir: "k", script: [agent("handing over", "helper", "say it"), bash("x", "echo from the child"), done("child's report"), done("ok")] },
             Case { name: "picture", dir: "m", script: [done("a dot")] },
+            Case { name: "runtime dies", dir: "o", script: [bash("x", "pkill -9 -P $$PPID copilot; sleep 20"), done("back")] },
             Case { name: "hook", dir: "n", script: [bash("x", "rm -f x"), done("no")] },
             Case { name: "two agents", dir: "l", script: [both, bash("x", "echo one; sleep 20"), bash("y", "echo two; sleep 20"), done("yes")] },
         ]
@@ -504,6 +520,7 @@ fn check_case(mut w: World, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.
         else if name == "sub-agent" { sub_agent(mut w)? }
         else if name == "two agents" { two_agents(mut w)? }
         else if name == "picture" { picture(mut w)? }
+        else if name == "runtime dies" { runtime_dies(mut w)? }
         else if name == "hook" { hook(mut w)? }
         else if name == "join" { join(mut w)? }
         else { refusals(mut w)? }

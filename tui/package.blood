@@ -4,6 +4,7 @@ Package {
     caps: [.Env, .Fs, .Process, .Clock, .Net, .Scheduler]
     test_caps: [.Env, .Fs, .Process, .Clock, .Net, .Scheduler]
     deps: [
+        Dep { name: "verify", source: .Blood }
         Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
         Dep { name: "cheaphand.server", caps: [.Fs, .Process, .Env, .Clock, .Net] }
         Dep { name: "copilot", caps: [.Process] }

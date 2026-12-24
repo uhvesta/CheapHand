@@ -29,16 +29,35 @@ priv fn listen(fd: std.os.Fd, inbox: std.sync.Channel<Msg>, waker: terminal.Wake
     let _ = waker.wake()
 }
 
-struct Running { screen: Screen, asks: Map<u64, Ask>, last: u64, prompt: str }
+struct Running { screen: Screen, asks: Map<u64, Ask>, last: u64 }
 
 /// Shows the screen until the user leaves. Answers the session, if it is worth going on with.
 pub fn run(st: Start) -> str
     needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks }
     fails { cheaphand.server.NoServer } {
-    let fd = cheaphand.server.reach(st.home, st.program)?
     let screen = Screen.new(st.cwd, st.user_home, st.opening.clone())
+    if st.prompt != "" { screen.after.push(st.prompt.clone()) }
     screen.open(st.resume)
-    let r = Running { screen, asks: Map.new(), last: 0, prompt: st.prompt.clone() }
+    let r = Running { screen, asks: Map.new(), last: 0 }
+    // A server that keeps ending is not started for ever.
+    let tries: u64 = 0
+    loop {
+        let from = std.sys.Clock.now()
+        r.show(st)?
+        if !r.screen.gone || r.screen.leaving != Leaving.No { break }
+        tries = if std.sys.Clock.now() - from > 60_000_000_000 { 1 } else { tries + 1 }
+        if tries > 3 { fail cheaphand.server.NoServer { why: "The server keeps ending. Run `cheaphand serve` to see why." } }
+        r.asks = Map.new()
+        r.screen.reconnect()
+    }
+    if r.screen.has_talk() { r.screen.session.clone() } else { "" }
+}
+
+/// Connects and shows the screen until the user leaves or the server is gone.
+priv fn Running.show(mut r: Running, st: Start)
+    needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks }
+    fails { cheaphand.server.NoServer } {
+    let fd = cheaphand.server.reach(st.home, st.program)?
     let config = tui.RunConfig { title: "cheaphand", tick_ms: 120 }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     rt.set_ground_follow(true)
@@ -54,7 +73,7 @@ pub fn run(st: Start) -> str
             { mut r, move m =>
                 r.take(m)
                 r.flush(fd)
-                tui.Action.Redraw
+                r.next()
             },
             { mut r, ev, rx =>
                 r.input(ev, rx)
@@ -63,7 +82,7 @@ pub fn run(st: Start) -> str
                     let text = std.mem.replace(mut r.screen.clip, "")
                     if !put_clipboard(text) { r.screen.flash("Sent to the terminal, which may not allow copying.") }
                 }
-                if r.screen.leaving == Leaving.No { tui.Action.Redraw } else { tui.Action.Quit }
+                r.next()
             },
         )
         if r.screen.leaving != Leaving.Detach { r.screen.close() }
@@ -75,9 +94,9 @@ pub fn run(st: Start) -> str
     std.sync.Channel.release(move inbox)
     terminal.WakeChannel.close(move wake)
     std.sys.Net.close_quiet(move fd)
-    let said = for e in r.screen.entries { if e.kind == Kind.User { break true } } else { false }
-    if said { r.screen.session.clone() } else { "" }
 }
+
+priv fn Running.next(r: Running) -> tui.Action { if r.screen.leaving != Leaving.No || r.screen.gone { .Quit } else { .Redraw } }
 
 /// Sends what the screen wants to say.
 priv fn Running.flush(mut r: Running, fd: std.os.Fd) needs { std.sys.Net } {
@@ -103,7 +122,6 @@ priv fn Running.take(mut r: Running, m: Msg) {
         .Gone => {
             r.screen.gone = true
             r.screen.busy = false
-            r.screen.wrong("The server ended. Leave with Ctrl-D and start cheaphand -c to go on.")
         },
         .Frames { list } => for f in list {
             match f {
@@ -112,9 +130,6 @@ priv fn Running.take(mut r: Running, m: Msg) {
                 .Event { session, event } => {
                     // Events of a session that was just left may still arrive.
                     if session == r.screen.session { r.screen.happened(event) }
-                    if event is .Ready { .. } && r.prompt != "" && r.screen.ready {
-                        r.screen.tell(.Prompt { text: std.mem.replace(mut r.prompt, "") })
-                    }
                 },
                 _ => {},
             }

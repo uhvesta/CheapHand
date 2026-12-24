@@ -105,7 +105,7 @@ priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
     let shell = e.tool == "bash" || e.tool == "!"
     let ink = ink_of(e.state)
     let head = if shell { e.args.trim_end() } else if e.tool == "agent" && e.args != "" { e.args.clone() } else if e.args == "" { e.tool.clone() } else { "${e.tool} ${e.args}" }
-    let ls = wrap(head, w, Look {})
+    let ls = wrap(plain_command(head), w, Look {})
     if !whole && ls.len() > FEW_ARGS {
         let more = ls.len() - FEW_ARGS
         ls.truncate(FEW_ARGS)
@@ -146,7 +146,7 @@ priv fn Entry.draw_steps(e: Entry, w: u64, whole: bool, mut ls: Vec<Line>) {
         let mark = if st.tool == "bash" { "$$" } else { "*" }
         let text = if st.tool == "bash" { st.args.clone() } else { "${st.tool} ${st.args}" }
         let l = Line.of("  $mark ", Look { ink: ink_of(st.state), bold: true })
-        l.add(cheaphand.text.first_line(clean(text), if w > 6 { w - 6 } else { 1 }), Look { ink: .Quiet })
+        l.add(cheaphand.text.first_line(plain_command(text), if w > 6 { w - 6 } else { 1 }), Look { ink: .Quiet })
         ls.push(l)
         if whole {
             for o in tail_lines(clean(st.output.trim_end()), MOST_OUTPUT).0.split("\n") {

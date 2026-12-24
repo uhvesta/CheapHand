@@ -5,6 +5,7 @@ Package {
     caps: [.Fs, .Process, .Env, .Clock]
     test_caps: [.Fs, .Process, .Env, .Clock]
     deps: [
+        Dep { name: "verify", source: .Blood }
         Dep { name: "copilot", caps: [.Process] }
         Dep { name: "yaml", source: .Blood }
     ]

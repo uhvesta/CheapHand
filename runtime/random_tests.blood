@@ -1,0 +1,117 @@
+/// The conversation's file under random edits, and characters under random cuts.
+namespace cheaphand.random_tests
+
+fn some_items(mut t: std.Tape) -> Vec<cheaphand.Item> {
+    let out: Vec<cheaphand.Item> = []
+    let words: [str; 5] = ["", "do it", "two\nlines \"quoted\"", "é👋", "{\"role\":\"user\"}"]
+    for _ in 0..t.pick(12) {
+        let kind = t.pick(3)
+        let text = words[t.pick(5)].clone()
+        if kind == 0 { out.push(.User { text }) }
+        else if kind == 1 { out.push(.Tool { call: "c${t.pick(5)}", text }) }
+        else {
+            let calls: Vec<cheaphand.ToolCall> = []
+            for _ in 0..t.pick(3) { calls.push(cheaphand.ToolCall { id: "c${t.pick(5)}", name: "bash", arguments: copilot.json.Obj.new().text("command", "ls").done() }) }
+            out.push(.Assistant { text, calls })
+        }
+    }
+    out
+}
+
+test "the context file reads back as it was written" {
+    verify.property(seed: 5, trials: 300) { mut t =>
+        let items = some_items(mut t)
+        let got = try cheaphand.decode_items(cheaphand.encode_items(items))
+        got is .Ok(back) && back == items
+    }
+}
+
+test "however the model edits its context, a model accepts the result" {
+    verify.property(seed: 6, trials: 400) { mut t =>
+        let got = try cheaphand.mend(some_items(mut t), some_items(mut t))
+        let .Ok(items) = got else { return true }
+        // Each call is followed by its result, each result follows its call, and there is
+        // something to answer at the end.
+        let due: Vec<str> = []
+        let good = true
+        for it in items {
+            match it {
+                .Tool { call, .. } => {
+                    if due.is_empty() || due[0] != call { good = false } else {
+                        let rest: Vec<str> = []
+                        for i in 1..due.len() { rest.push(due[i].clone()) }
+                        due = rest
+                    }
+                },
+                .User { text } => if !due.is_empty() || text.trim() == "" { good = false },
+                .Assistant { calls, .. } => {
+                    if !due.is_empty() { good = false }
+                    for c in calls { due.push(c.id.clone()) }
+                },
+            }
+        }
+        good && due.is_empty() && !(items[items.len() - 1] is .Assistant { .. })
+    }
+}
+
+/// Sends the core one session event.
+priv fn event(mut c: cheaphand.Core, kind: str, move data: copilot.json.Obj, mut fx: cheaphand.Fx) needs { std.sys.Fs } {
+    c.message(.Event { session: "s", kind: kind.clone(), id: "e", data: (move data).done() }, 1, mut fx)
+}
+
+test "in any order of events, a command runs only when it is allowed, and each question is settled once" {
+    provide { std.sys.MemFs } {
+        verify.property(seed: 9, trials: 500) { mut t =>
+            let c = cheaphand.Core.new(cheaphand.CoreOptions { home: "/h", cwd: "/w", system: "" }, "s", false)
+            c.ready = true
+            // What the runtime was told of each question, and whether it may say yes.
+            let settled: Vec<str> = []
+            let yes: Vec<str> = []
+            let asked: u64 = 0
+            let always = false
+            let good = true
+            for _ in 0..1 + t.pick(40) {
+                let fx = cheaphand.Fx {}
+                let what = t.pick(9)
+                let id = "p${t.pick(6)}"
+                if what == 0 { c.command(.Prompt { text: "go" }, 1, mut fx) }
+                else if what <= 2 {
+                    asked += 1
+                    let r = copilot.json.Obj.new().text("kind", "custom-tool").text("toolName", "bash").text("toolCallId", "c$asked").put("args", copilot.json.Obj.new().text("command", "x").done()).done()
+                    if c.yolo || always { yes.push("p$asked") }
+                    event(mut c, "permission.requested", copilot.json.Obj.new().text("requestId", "p$asked").put("permissionRequest", r), mut fx)
+                }
+                else if what == 3 {
+                    let open = c.question(id) != ""
+                    let all: [cheaphand.Decision; 3] = [.Once, .Always, .Deny]
+                    let d = all[t.pick(3)]
+                    if open && d != cheaphand.Decision.Deny { yes.push(id.clone()) }
+                    if open && d == cheaphand.Decision.Always {
+                        always = true
+                        for n in 1..asked + 1 { yes.push("p$n") }
+                    }
+                    c.command(.Answer { id, decision: d, feedback: "" }, 1, mut fx)
+                }
+                else if what == 4 {
+                    let on = t.pick(2) == 0
+                    if on { for n in 1..asked + 1 { if c.question("p$n") != "" { yes.push("p$n") } } }
+                    c.command(.Yolo { on }, 1, mut fx)
+                }
+                else if what == 5 { c.command(.Abort, 1, mut fx) }
+                else if what == 6 { event(mut c, "session.idle", copilot.json.Obj.new(), mut fx) }
+                else if what == 7 { event(mut c, "assistant.turn_start", copilot.json.Obj.new(), mut fx) }
+                else { event(mut c, "permission.completed", copilot.json.Obj.new().text("requestId", id), mut fx) }
+                for x in fx.calls {
+                    if x.method != "session.permissions.handlePendingPermissionRequest" { continue }
+                    let rid = copilot.json.get_text(x.params, "requestId")
+                    if settled.contains(rid) { good = false }
+                    settled.push(rid.clone())
+                    if copilot.json.get_text(copilot.json.get(x.params, "result"), "kind").starts_with("approve") && !yes.contains(rid) { good = false }
+                }
+                // An idle session has no question open.
+                if !c.busy { for n in 1..asked + 1 { if what == 6 && c.question("p$n") != "" { good = false } } }
+            }
+            good
+        }
+    }
+}

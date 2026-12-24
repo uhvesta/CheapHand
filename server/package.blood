@@ -5,6 +5,7 @@ Package {
     caps: [.Fs, .Process, .Env, .Clock, .Net]
     test_caps: [.Fs, .Process, .Env, .Clock, .Net]
     deps: [
+        Dep { name: "verify", source: .Blood }
         Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
         Dep { name: "copilot", caps: [.Process] }
     ]

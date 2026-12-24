@@ -3,5 +3,8 @@
 Package {
     name: "copilot"
     caps: [.Process]
+    deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
     test_caps: [.Process, .Env, .Fs, .Clock]
 }

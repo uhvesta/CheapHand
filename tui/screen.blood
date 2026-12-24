@@ -50,7 +50,14 @@ pub struct Screen {
     pub ready: bool = false
     pub busy: bool = false
     pub yolo: bool = false
+    /// The connection to the server is lost.
     pub gone: bool = false
+    /// The session ended without being told to; the next message takes it up again.
+    pub ended: bool = false
+    /// Messages to send once the session takes them.
+    pub after: Vec<str> = []
+    /// What to say once the session is open and its history is in view.
+    pub later: str = ""
     pub context: u64 = 0
     pub limit: u64 = 0
     pub sent: u64 = 0
@@ -146,6 +153,7 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     s.session = ""
     s.title = ""
     s.ready = false
+    s.ended = false
     s.busy = false
     s.context = 0
     s.sent = 0
@@ -162,7 +170,20 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     s.ask("session.open", (move p).done(), .Open)
 }
 
-pub fn Screen.close(mut s: Screen) { if s.session != "" { s.ask("session.close", obj().text("session", s.session).done(), .Nothing) } }
+/// Whether the user has said anything, so that the session is worth going on with.
+pub fn Screen.has_talk(s: Screen) -> bool { for e in s.entries { if e.kind == Kind.User { break true } } else { false } }
+
+/// Takes up the session again on a new connection.
+pub fn Screen.reconnect(mut s: Screen) {
+    let id = if s.has_talk() { s.session.clone() } else { "" }
+    s.outbox = []
+    s.gone = false
+    s.session = ""
+    s.open(id)
+    s.later = if id == "" { "The server ended, so this is a new session." } else { "The server ended and was started again. What was running has stopped." }
+}
+
+pub fn Screen.close(mut s: Screen) { if s.session != "" && !s.ended { s.ask("session.close", obj().text("session", s.session).done(), .Nothing) } }
 
 /// The answer to a request.
 pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
@@ -181,9 +202,9 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
         .Trust => {
             s.folder(r)
             // The session has to start over to load what the folder brings; what was said stays.
-            let resume = for e in s.entries { if e.kind == Kind.User { break s.session.clone() } } else { "" }
+            let resume = if s.has_talk() { s.session.clone() } else { "" }
             s.open(resume)
-            s.note("This folder is trusted: its instructions, skills and MCP servers are loaded.")
+            s.later = "This folder is trusted: its instructions, skills and MCP servers are loaded."
         },
         .Sessions => {
             let now: Vec<Choice> = []
@@ -200,8 +221,12 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
 }
 
 pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {
-    let _ = ask
     s.wrong(why)
+    if ask == Ask.Open && !s.after.is_empty() {
+        // What couldn't be sent goes back to where it was typed.
+        s.input.set_text(std.text.join(s.after, "\n"))
+        s.after = []
+    }
 }
 
 priv fn Screen.folder(mut s: Screen, r: std.json.Value) {
@@ -332,6 +357,8 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
             s.session = session.clone()
             s.model = model.clone()
             s.ready = true
+            if s.later != "" { s.note(std.mem.replace(mut s.later, "")) }
+            for t in std.mem.replace(mut s.after, []) { s.tell(.Prompt { text: t.clone() }) }
             // A call that was cut off in an earlier run never got its end.
             for i in 0..s.entries.len() {
                 if s.entries[i].state == State.Running {
@@ -420,6 +447,9 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
         .Note { text } => s.note(text),
         .Error { text } => s.wrong(text),
         .Stopped => {
+            s.settle()
+            s.ended = true
+            s.note(if s.has_talk() { "The session ended. Your next message goes on from here." } else { "The session ended. Your next message starts a new one." })
             s.busy = false
             s.ready = false
             s.questions = []

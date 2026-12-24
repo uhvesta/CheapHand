@@ -252,16 +252,18 @@ fn Screen.decide(mut s: Screen, decision: cheaphand.Decision, why: str) {
 pub fn Screen.submit(mut s: Screen) {
     let t = s.input.text().trim().clone()
     if t == "" { return }
-    if !t.starts_with("/") && s.session == "" {
-        s.wrong("No session is open. Use /new once what is said above is dealt with.")
-        return
-    }
     s.input.clear()
     s.hide()
     s.up = 0
     if s.said.is_empty() || s.said[s.said.len() - 1] != t { s.said.push(t.clone()) }
     s.said_at = s.said.len()
     if t.starts_with("/") && s.command(t[1..].clone()) { return }
+    if s.session == "" || s.ended {
+        // Tried again with each message, since what stood in the way may be dealt with.
+        s.after.push(t)
+        s.open(if s.has_talk() { s.session.clone() } else { "" })
+        return
+    }
     if t.starts_with("!!") { s.tell(.Shell { command: t[2..].trim().clone(), share: false }) }
     else if t.starts_with("!") { s.tell(.Shell { command: t[1..].trim().clone(), share: true }) }
     // With a question open, words are the reason to refuse it.

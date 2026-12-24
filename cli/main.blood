@@ -22,7 +22,10 @@ pub fn main() -> u8 {
         } }
         if args.trust {
             let place = cheaphand.Place.find(config, cwd)
-            config.trust(if place.root == "" { cwd } else { place.root }) catch { std.sys.IoError { .. } => say("cheaphand: ${config.path()} can't be written.") }
+            config.trust(if place.root == "" { cwd } else { place.root }) catch {
+                std.sys.IoError { .. } => say("cheaphand: ${config.path()} can't be written."),
+                cheaphand.BadConfig { path, why } => say("cheaphand: $path: $why."),
+            }
         }
         let resume = pick_session(config.home, cwd, args) catch { BadArgs { why } => {
             say("cheaphand: $why.")
@@ -255,6 +258,7 @@ priv fn read_line() -> str needs { std.sys.Stdio } {
 priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
     let name = "@microsoft/copilot-sdk-${cheaphand.platform()}@${cheaphand.RUNTIME_VERSION}"
     let dir = std.path.join(config.home, "runtime")
+    cheaphand.make_home(config.home)
     if std.sys.which("npm", std.sys.WhichMode.AllowScripts) is .None {
         say("cheaphand: setup needs npm, which comes with Node.js. Or unpack $name yourself and set \"runtime\" in ${config.path()}.")
         return 1
@@ -327,6 +331,7 @@ priv fn show_plugins(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.H
 priv fn add_plugin(config: cheaphand.Config, source: str) -> u8 needs { std.sys.Host } {
     let dir = cheaphand.plugins_dir(config.home)
     let work = std.path.join(dir, ".new")
+    cheaphand.make_home(config.home)
     let _ = try std.sys.Fs.make_dir_all(dir)
     if std.sys.Fs.exists(work) ?? false { let _ = try std.sys.Fs.remove_tree(work) }
     let within: str = ""

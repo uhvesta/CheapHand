@@ -123,6 +123,8 @@ pub struct Core {
     priv locked: bool = false
     priv login_flow: str = ""
     priv calls_made: u64 = 0
+    /// The user was told that the model is being tried again.
+    priv retried: bool = false
     priv turn_from: u64 = 0
     priv own_jobs: u64 = 0
     priv input: u64 = 0
@@ -256,6 +258,7 @@ priv fn send(mut c: Core, text: str, now: u64, mut fx: Fx) {
     if !steer {
         c.busy = true
         c.calls_made = 0
+        c.retried = false
         c.turn_from = now
         c.ended = []
         fx.events.push(.Busy)
@@ -522,7 +525,13 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
         c.title = copilot.json.get_text(data, "title")
         fx.events.push(.Title { text: c.title.clone() })
     } else if kind == "session.error" {
-        fx.events.push(.Error { text: copilot.json.get_text(data, "message") })
+        fx.events.push(.Error { text: explain(data, !c.opts.provider.is_null()) })
+    } else if kind == "assistant.turn_retry" {
+        // Once a turn is enough: the runtime may try for a while.
+        if !c.retried {
+            c.retried = true
+            fx.events.push(.Note { text: if copilot.json.get_text(data, "reason") == "rate_limit" { "The model is over its rate limit for now. Trying again…" } else { "The model didn't answer. Trying again…" } })
+        }
     } else if kind == "session.warning" {
         fx.events.push(.Note { text: copilot.json.get_text(data, "message") })
     } else if kind == "session.model_change" {
@@ -552,6 +561,29 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
             }
         }
     }
+}
+
+/// What went wrong with the model, and what the user can do about it. `own` says that the model
+/// comes from a provider in the settings and not from Copilot.
+fn explain(data: std.json.Value, own: bool) -> str {
+    let kind = copilot.json.get_text(data, "errorType")
+    let code = copilot.json.get_text(data, "errorCode")
+    let status = copilot.json.get_num(data, "statusCode")
+    // The runtime's own advice names settings that cheaphand doesn't have.
+    let kept: Vec<str> = []
+    for l in copilot.json.get_text(data, "message").split("\n") { if !l.trim().starts_with("Check ") { kept.push(l.clone()) } }
+    let text = std.text.join(kept, "\n").trim().clone()
+    if text == "" { text = "The model failed." }
+    let hint = if kind == "authentication" || status == 401 || code == "no_account" || copilot.json.get_text(data, "remediation") == "sign_in" {
+        if own { "Check the key in the environment variable that \"api_key_env\" of your provider names." } else { "Sign in with /login." }
+    }
+    else if kind == "quota" || status == 402 { "Pick another model with /model, or look at your Copilot plan's allowance." }
+    else if kind == "rate_limit" || status == 429 { "Send the message again in a while, or pick another model with /model." }
+    else if status == 404 || code.contains("model") { "Pick another model with /model." }
+    else if status == 0 && (kind == "connection" || kind == "network" || text.contains("onnect")) { "Check the network, then send the message again." }
+    else if code == "request_too_large" { "Make room with /compact, or go back with /rewind." }
+    else { "" }
+    if hint == "" { text } else { "$text\n$hint" }
 }
 
 priv fn drop_text(mut v: Vec<str>, s: str) {

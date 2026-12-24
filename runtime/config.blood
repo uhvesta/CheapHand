@@ -97,30 +97,48 @@ pub fn Config.trusts(c: Config, dir: str) -> bool {
 }
 
 /// Trusts `dir` from now on, keeping everything else in the file.
-pub fn Config.trust(mut c: Config, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Config.trust(mut c: Config, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, BadConfig } {
     if c.trusts(dir) { return }
     c.trusted.push(dir.clone())
     c.save_key("trusted", copilot.json.texts(c.trusted))?
 }
 
-/// Writes one setting into the file, leaving the others as they are.
-pub fn Config.save_key(c: Config, key: str, move value: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let old: std.json.Value = std.json.Value.parse(std.sys.Fs.read_text(c.path()) ?? "{}") ?? .Null
+/// Makes cheaphand's folder, which only its user may read: it holds conversations and output.
+pub fn make_home(home: str) needs { std.sys.Fs } {
+    for dir in [home.clone(), std.path.join(home, "sessions")] {
+        if std.sys.Fs.exists(dir) ?? false { continue }
+        let _ = try std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "/")
+        let _ = try std.sys.Fs.create_dir_mode(dir, 0o700)
+    }
+}
+
+/// Writes one setting into the file, or takes it out when `value` is null, leaving the others as
+/// they are. A file that can't be read as settings is left alone.
+pub fn Config.save_key(c: Config, key: str, move value: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError, BadConfig } {
+    // The file may be a link into a folder of dotfiles, which has to stay one.
+    let path = std.sys.Fs.resolve(c.path()) ?? c.path()
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } if kind is std.sys.IoKind.NotFound => "{}",
+        std.sys.IoError { .. } => fail BadConfig { path, why: "it can't be read" },
+        std.Malformed { .. } => fail BadConfig { path, why: "it isn't UTF-8 text" },
+    }
+    let old = std.json.Value.parse(text) catch { e => fail BadConfig { path, why: e.format_in(text) } }
+    if !old.is_object() { fail BadConfig { path, why: "it has to be a JSON object" } }
     let o = copilot.json.Obj.new()
     let put = false
     for m in copilot.json.members(old) {
         if m.0 == key {
-            o = (move o).put(key, value.clone())
+            if !value.is_null() { o = (move o).put(key, value.clone()) }
             put = true
         } else {
             o = (move o).put(m.0, m.1.clone())
         }
     }
-    if !put { o = (move o).put(key, move value) }
-    std.sys.Fs.make_dir_all(c.home)?
-    let text = std.json.format_pretty((move o).done().encode()) ?? "{}"
-    text.push("\n")
-    std.sys.write_text(c.path(), text)?
+    if !put && !value.is_null() { o = (move o).put(key, move value) }
+    make_home(c.home)
+    let out = std.json.format_pretty((move o).done().encode()) ?? "{}"
+    out.push("\n")
+    std.sys.write_text(path, out)?
 }
 
 /// The provider as the runtime takes it, with its key read from the environment variable that

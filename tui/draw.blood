@@ -231,7 +231,7 @@ priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
     let more = if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }
     let who = if q.agent == "" { "" } else { "  sub-agent ${s.task_of(q.agent)}" }
     out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}$more$who", Look { ink: .Warn, bold: true }))
-    let body = wrap(q.detail, width - 2, Look {})
+    let body = wrap(plain_command(q.detail), width - 2, Look {})
     let hidden = if body.len() > QUESTION_ROWS { body.len() - QUESTION_ROWS } else { 0 }
     // What is approved has to be visible, so the end shows too when the middle doesn't fit.
     for i in 0..body.len() {
@@ -277,7 +277,7 @@ priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
             let secs = if now > s.since { (now - s.since) / 1_000_000_000 } else { 0 }
             "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}$agents, Esc stops"
         }
-        else if s.session != "" && !s.ready { "${tui.kit.spinner_glyph(now / 120_000_000)} Starting the Copilot runtime" }
+        else if s.session != "" && !s.ready && !s.ended { "${tui.kit.spinner_glyph(now / 120_000_000)} Starting the Copilot runtime" }
         else if s.session == "" { "" }
         else if s.title != "" { s.title.clone() }
         else { cheaphand.text.tilde(s.cwd, s.user_home) }
