@@ -32,6 +32,9 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
 | `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills` (`name`, `description`, `path`), `agents` and `commands` (`name`, `description`), `plugins` (what each `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
+| `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
+| `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
+| `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
 
 ## Sessions
@@ -40,7 +43,8 @@ Any number of sessions can be open, each with its own runtime process. A client 
 
 | Method | Parameters | Result |
 |---|---|---|
-| `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `open`, `working` |
+| `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
+| `session.export` | `session`, `path` (optional) | `path`: the Markdown file that was written. A file that is there already is never replaced |
 | `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `yolo`, `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
@@ -61,7 +65,13 @@ Commands all take `session`:
 | `session.models` | | Asks for a `models` event |
 | `session.model` | `id`, `effort` (optional) | Changes the model |
 | `session.yolo` | `on` | Runs tool calls without asking, or asks again |
-| `session.compact` | | Has the runtime summarize the conversation |
+| `session.compact` | `focus` (optional) | Has the runtime summarize the conversation, with what `focus` says kept |
+| `session.rename` | `title` | |
+| `session.points` | | Asks for a `points` event: the messages to go back to |
+| `session.fork` | `at` (optional) | Copies the conversation, all of it or up to before the message `at`. A `moved` event names the copy |
+| `session.plan` | `at` | Asks for a `plan` event: what going back would do to the files. `at` is a message, or `back` for the last rewind |
+| `session.rewind` | `at`, `talk`, `files`, `mine` | Goes back to before the message `at`. With `files`, the files become what the last plan for `at` said, but not those marked `mine` unless `mine` is true. With `talk`, the conversation goes on in a copy that a `moved` event names |
+| `session.diff` | `turn` | Asks for a `diff` event |
 | `session.login` | | Signs in to GitHub Copilot: a `device` event, then `signed_in` |
 
 ## Events
@@ -82,11 +92,16 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `settled` | `id`, `allowed` | That question is answered, perhaps by another client |
 | `usage` | `context`, `limit`, `input`, `output`, `cached` | Tokens in the context now, the most it can hold, and this session's totals |
 | `title` | `text` | |
-| `models` | `list` of `id`, `name`, `context`, `efforts` | |
+| `models` | `list` of `id`, `name`, `context`, `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account) | |
+| `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
+| `diff` | `turn`, `text` | Those changes as Git writes them |
+| `points` | `list` of `id`, `text`, `files`; `back` | The user's messages, oldest first. `back` says what of the last rewind can be taken back: `talk`, `files`, `both` or nothing |
+| `plan` | `at`, `files`, `left`, `why` | What would happen to the files; `mine` marks one that also changed outside the turns. `left` can't be put back. `why` says why there are no copies |
+| `moved` | `to`, `how` (`fork`, `rewind`, `back`), `text` | The copy is the session `to`, for the front end that asked to open with `resume`. The old one stays as it is. `text` is the message a rewind went back to |
 | `model_changed` | `id`, `effort` | |
 | `yolo` | `on` | |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
-| `compacted` | `before`, `after` | |
+| `compacted` | `before`, `after`, `summary` | |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
 | `note`, `error` | `text` | For the user to read |

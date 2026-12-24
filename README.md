@@ -13,7 +13,7 @@ The agent runs in a small local server. The terminal UI talks to it over RPC, an
 
 ## Build and run
 
-You need Linux or macOS, Clang 16 or newer, npm for the setup step, and Blood 0.0.22:
+You need Linux or macOS (15 or newer on Apple silicon is what the checks run on), Clang 16 or newer, npm for the setup step, and Blood 0.0.22:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
@@ -26,7 +26,7 @@ Then, in this repository:
 ```sh
 blood pkg fetch     # Blood's own packages, once
 blood build cheaphand.cli.main -o cheaphand
-./cheaphand setup     # fetches the Copilot runtime (about 250 MB) into ~/.cheaphand
+./cheaphand setup     # fetches the Copilot runtime (about 250 MB) into ~/.cheaphand; the first start offers it too
 ./cheaphand login     # signs in to GitHub Copilot with a code
 ```
 
@@ -39,7 +39,9 @@ cheaphand -c                          # go on with the last session here
 cheaphand -p "add a test for parse()" --yolo   # one task, with the answer on standard output
 ```
 
-`cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest.
+`cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest. If something doesn't work, `cheaphand doctor` says what is missing and what to do about it, and prints what a bug report needs, without keys. `cheaphand completions bash` (or `zsh`, `fish`) writes completions for your shell.
+
+To update, pull, build again and run `cheaphand setup`. To remove it, run `cheaphand stop` and delete `~/.cheaphand` and the program; the sign-in is the Copilot runtime's, in `~/.copilot`.
 
 ## In the terminal
 
@@ -54,17 +56,36 @@ cheaphand -p "add a test for parse()" --yolo   # one task, with the answer on st
 | Click | Open or fold a command, its output, a sub-agent or a thought; pick from a list; answer a question |
 | Tab, Shift-Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | `/copy`, Ctrl-Y | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part |
+| `/find WORDS`, Ctrl-F | Go to where the conversation says it, the last place first |
 | Ctrl-O | Show all output and thinking in full, or fold it all |
 | Wheel, PgUp, PgDn, End | Scroll, and go back to the bottom. The line above the message says when there is new text below |
-| `@shot.png` | Send a picture along. Dropping the file on the terminal writes this for you |
+| `@` | Pick one of the project's files. A picture named this way is sent along. Dropping the file on the terminal writes this for you |
 | Ctrl-C twice, Ctrl-D | End the session and leave |
-| `/` | Commands: `/model`, `/new`, `/resume`, `/copy`, `/compact`, `/skills`, `/agents`, `/plugins`, `/mcp`, `/trust`, `/yolo`, `/usage`, `/login`, `/detach`, `/quit` |
+| `/` | Commands: [all of them](docs/commands.md), and in which situations each was tried |
 
 `/detach` leaves while the model goes on. `cheaphand -c` comes back to it.
 
 A click answers a question only where the button goes down and up on that answer, and only once the question has been there for a moment, so the end of a drag or a click meant for something else approves nothing.
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS). Tested in tmux 3.4 on Linux and by reading what is sent to a bare terminal; other terminals and macOS are untested.
+
+## Going back, branching off and summing up
+
+- **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
+- **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
+- **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
+- **`/compact WHAT TO KEEP`** summarizes the conversation to free up context. A click shows the summary, and you can still rewind to before it.
+- `/rename` names a session, and `/export` writes it to a Markdown file.
+
+Your own changes are safe: a file that changed outside the model's turns is marked, and stays as it is unless you pick the choice that includes it. If a file changes between the list and your choice, nothing is touched. Changes you make while the model works count as the turn's, because nothing tells them apart.
+
+A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off.
+
+## Notifications
+
+When a turn is done, a question waits or something fails while the terminal isn't in front, CheapHand tells you which project and what. Inside [cmux](https://cmux.com) it runs `cmux notify`; elsewhere it sends the terminal's own sequence: OSC 99 for kitty, OSC 777 for Ghostty, WezTerm, foot, urxvt and cmux without its command, OSC 9 for iTerm2 and others. tmux passes it on only with `set -g allow-passthrough on`. `notify` in the settings is `away`, `always` or `off`, `notify_on` picks from `done`, `question` and `error`, and `notify_command` runs a command of yours, with `CHEAPHAND_EVENT`, `_TITLE`, `_BODY`, `_CWD` and `_SESSION` in its environment.
+
+This was checked by the bytes that are sent and with a stand-in for `cmux`, not in cmux itself.
 
 ## Sub-agents
 
@@ -97,7 +118,15 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 
 ## Settings
 
-`~/.cheaphand/config.json`, all optional:
+`/settings` shows them all and changes them, with the keys or the mouse. When you pick a model with `/model`, it asks whether that is for this session or the default for new ones too; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
+
+```sh
+cheaphand config                 # every setting, its value and what it is for
+cheaphand config model NAME      # the default model
+cheaphand config effort default  # back to what it was
+```
+
+They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself stay, and a file with a mistake is named and left alone:
 
 ```json
 {
@@ -107,6 +136,9 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
   "bash_timeout": 120,
   "output_limit": 30000,
   "compact": true,
+  "snapshots": true,
+  "notify": "away",
+  "theme": "auto",
   "tools": [],
   "skill_dirs": ["~/work/skills"],
   "plugins": ["~/work/my-plugin"],
@@ -121,7 +153,8 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 ```
 
 - `tools` adds tools of the Copilot runtime by name, such as `web_fetch`.
-- `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too.
+- `yolo` never asks before a command. There is no sandbox, so the model can then change or delete anything you can.
+- `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, and in `models` of the provider the ones `/model` should offer.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.
 
 ## How it is built
@@ -151,3 +184,5 @@ The checks need no account and no network.
 ## What it leaves out
 
 Built-in web search and file tools (some can be turned on with `tools`), undo of file changes, plugin marketplaces, pasting a picture from the clipboard (drop or name the file), a sandbox, sign-in to MCP servers with OAuth (use a token in `headers`), and Windows.
+
+`tools/release.sh` builds and packs a release for the machine it runs on, into `dist/`. It publishes nothing.

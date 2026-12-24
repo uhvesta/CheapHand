@@ -48,3 +48,5 @@ jobs:
       - run: blood build cheaphand.cli.main -o "$RUNNER_TEMP/cheaphand"
       - run: blood build --dev cheaphand.e2e.main -o "$RUNNER_TEMP/e2e"
       - run: $RUNNER_TEMP/e2e "$RUNNER_TEMP/cheaphand" "$RUNTIME"
+      # Packs a release to see that it can be; nothing is published.
+      - run: tools/release.sh
