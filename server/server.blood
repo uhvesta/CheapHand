@@ -57,6 +57,7 @@ priv const MOST_OUTPUT: u64 = 262_144
 pub fn serve(s: Serving) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Signals } fails { ServeError } {
     let path = socket_path(s.home)
     cheaphand.make_home(s.home)
+    cheaphand.sweep_output(s.home)
     try {
         std.sys.Fs.with_lock(std.path.join(s.home, "server.lock"), .ExclusiveNonBlocking) { => run(s, path)? }?
     } catch {
@@ -122,7 +123,8 @@ priv fn Server.move_sessions(mut v: Server) -> bool needs { std.sys.Process, std
         if v.live[i].ended { continue }
         let out: Vec<cheaphand.Event> = []
         let open = v.live[i].engine.tick(0, mut out)
-        if !open { v.live[i].ended = true }
+        // One that couldn't be opened ends too.
+        if !open || (for e in out { if e is .Stopped { break true } } else { false }) { v.live[i].ended = true }
         if out.is_empty() { continue }
         moved = true
         v.publish(i, out)

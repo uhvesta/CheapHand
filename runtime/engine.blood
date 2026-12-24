@@ -93,7 +93,7 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
         for t in files.turns.list { if t.event != "" { core.known_files.insert(t.event.clone(), t.files.clone()) } }
     }
     let env = own_env()
-    let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
+    let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone(), log: open_log(c.home, "runtime") }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
     }
     let e = Engine { core, client, files, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), origin: known.origin.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
@@ -412,7 +412,7 @@ fn Engine.start_job(mut e: Engine, spec: JobSpec, mut out: Vec<Event>) needs { s
     let started = try Job.start(spec, e.core.opts.cwd, e.env, std.path.join(dir, "output-$now-${e.logs}.txt"), now)
     match move started {
         .Ok(j) => e.jobs.push_linear(move j),
-        .Err(_) => e.job_done(spec.owner.clone(), JobDone { job: spec.clone(), text: "", status: "bash can't be started", ok: false, ms: 0 }, mut out),
+        .Err(_) => e.job_done(spec.owner.clone(), JobDone { job: spec.clone(), text: "", status: if std.sys.Fs.exists(e.core.opts.cwd) ?? true { "bash can't be started" } else { "the folder ${e.core.opts.cwd} is gone, so nothing can run in it" }, ok: false, ms: 0 }, mut out),
     }
 }
 

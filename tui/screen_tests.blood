@@ -37,7 +37,7 @@ test "a message goes out and the answer is drawn" {
     s.happened(.Idle { aborted: false })
     let t = shown(mut s)
     assert t.contains("Some bold words") && !t.contains("Working")
-    assert s.entries.len() == 2
+    assert s.entries.len() == 3
 }
 
 test "a question shows the whole command and takes a key" {
@@ -175,7 +175,7 @@ test "a sub-agent's commands and questions show under its task" {
     s.happened(.ToolEnd { id: "a1", ok: true, output: "One file.\n[agent done, 1 command]", ms: 9 })
     assert shown(mut s).contains("One file.") && !shown(mut s).contains("a file")
     s.key(tui.KeyEvent { code: 'o', mods: terminal.MOD_CTRL })
-    assert shown(mut s).contains("a file") && s.entries.len() == 1
+    assert shown(mut s).contains("a file") && s.entries.len() == 2
 }
 
 test "a picture dropped on the terminal becomes a word of the message" {

@@ -9,6 +9,15 @@ pub fn main() -> u8 {
         } }
         if args.verb == Verb.Help { return put("$HELP\n") }
         if args.verb == Verb.Version { return put("cheaphand ${cheaphand.VERSION}\n") }
+        // These have to work with settings that don't.
+        if args.verb == Verb.Doctor { return run_doctor(std.sys.Fs.resolve(".") ?? "/") }
+        if args.verb == Verb.Completions {
+            let .Some(text) = completions(args.prompt) else {
+                say("cheaphand: completions are for bash, zsh and fish.")
+                return 2
+            }
+            return put(text)
+        }
         let config = cheaphand.Config.load() catch { cheaphand.BadConfig { path, why } => {
             say("cheaphand: $path: $why.")
             return 2
@@ -46,7 +55,7 @@ pub fn main() -> u8 {
             .Prompt => show_prompt(config, cwd),
             .Config => run_config(config, args),
             .Snapshot => run_snapshot(args.prompt),
-            .Help | .Version => 0,
+            .Help | .Version | .Doctor | .Completions => 0,
         }
     }
 }
@@ -81,6 +90,16 @@ priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> 
         say("cheaphand: this needs a terminal. For one task without one, use cheaphand -p MESSAGE.")
         return 2
     }
+    if cheaphand.find_runtime(config) == "" {
+        let _ = put("Welcome to cheaphand. It needs the Copilot runtime, which isn't here yet.\nInstall it from npm into ${cheaphand.text.tilde(config.home, config.user_home)} (about 250 MB)? [Y/n] ")
+        let said = read_line().trim().lower()
+        if said != "" && said != "y" && said != "yes" {
+            say("Then install it with cheaphand setup, or set \"runtime\" to where it is.")
+            return 1
+        }
+        let r = run_setup(config)
+        if r != 0 { return r }
+    }
     // The session gets this shell's environment, not that of whoever started the server.
     let env = copilot.json.Obj.new()
     for x in std.sys.Env.vars() { env = (move env).text(x.0, x.1) }
@@ -90,7 +109,7 @@ priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> 
     if args.yolo { opening = (move opening).flag("yolo", true) }
     let session = cheaphand.tui.run(cheaphand.tui.Start {
         home: config.home.clone(), user_home: config.user_home.clone(), program: std.sys.Process.self_path() ?? "cheaphand",
-        cwd: cwd.clone(), resume: resume.clone(), prompt: args.prompt.clone(), opening: (move opening).done(),
+        cwd: cwd.clone(), resume: resume.clone(), prompt: args.prompt.clone(), opening: (move opening).done(), theme: copilot.json.get_text(config.raw, "theme"),
     }) catch { cheaphand.server.NoServer { why } => {
         say("cheaphand: $why")
         return 1
@@ -280,7 +299,7 @@ priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
         say("cheaphand: npm didn't install the runtime.")
         return 1
     }
-    say("Done. Sign in with cheaphand login, then start cheaphand in a project.")
+    say("Done.${if config.provider.is_null() { " Sign in with cheaphand login, or with /login inside." } else { "" }}")
     0
 }
 

@@ -26,6 +26,35 @@ pub fn save_session(home: str, s: SessionInfo) needs { std.sys.Fs } fails { std.
     std.sys.write_text(std.path.join(dir, "session.json"), v.encode())?
 }
 
+/// Where the program `name` writes what goes wrong: `server` or `runtime`.
+pub fn log_path(home: str, name: str) -> str { std.path.join(std.path.join(home, "logs"), "$name.log") }
+
+/// Most of a log that is kept.
+priv const MOST_OWN_LOG: u64 = 1_048_576
+/// How long the whole output of a command stays after it was too long for the model.
+priv const OUTPUT_NS: i64 = 1_209_600_000_000_000
+
+/// Gets a log ready to be written to. Answers its path, or empty when it can't be.
+pub fn open_log(home: str, name: str) -> str needs { std.sys.Fs } {
+    let path = log_path(home, name)
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(home, "logs"))
+    if (try std.sys.Fs.stat(path)).ok() is .Some(st) { if st.len > MOST_OWN_LOG { let _ = try std.sys.Fs.remove(path) } }
+    if std.sys.Fs.exists(std.path.join(home, "logs")) ?? false { path } else { "" }
+}
+
+/// Removes the output that commands left behind weeks ago.
+pub fn sweep_output(home: str) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    for s in std.sys.Fs.list(std.path.join(home, "sessions")) ?? [] {
+        let dir = session_dir(home, s.name)
+        for f in std.sys.Fs.list(dir) ?? [] {
+            if !f.name.starts_with("output-") && !f.name.starts_with("work-") { continue }
+            let at = std.path.join(dir, f.name)
+            if (try std.sys.Fs.stat(at)).ok() is .Some(st) { if now - st.modified.ns > OUTPUT_NS { let _ = try std.sys.Fs.remove(at) } }
+        }
+    }
+}
+
 /// Every session, the latest first.
 pub fn list_sessions(home: str) -> Vec<SessionInfo> needs { std.sys.Fs } {
     let out: Vec<SessionInfo> = []

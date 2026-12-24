@@ -1,0 +1,43 @@
+/// Completions for the shell: `cheaphand completions bash`, `zsh` or `fish`.
+namespace cheaphand.cli
+
+priv const OPTIONS: str = "--print --json --continue --resume --model --effort --yolo --trust --help --version -C"
+
+fn completions(shell: str) -> Option<str> {
+    let verbs: Vec<str> = ["plugin"]
+    for v in VERBS { verbs.push(v.0.clone()) }
+    let keys: Vec<str> = []
+    for s in cheaphand.all_settings() { keys.push(s.key.clone()) }
+    let words = std.text.join(verbs, " ")
+    let settings = std.text.join(keys, " ")
+    let body = "    local cur=\"$${COMP_WORDS[COMP_CWORD]}\" prev=\"$${COMP_WORDS[COMP_CWORD-1]}\"
+    case \"$$prev\" in
+        config) COMPREPLY=($$(compgen -W \"$settings\" -- \"$$cur\")); return ;;
+        plugin) COMPREPLY=($$(compgen -W \"add remove\" -- \"$$cur\")); return ;;
+        completions) COMPREPLY=($$(compgen -W \"bash zsh fish\" -- \"$$cur\")); return ;;
+        -r|--resume) COMPREPLY=($$(compgen -W \"$$(cheaphand sessions 2>/dev/null | cut -d' ' -f1)\" -- \"$$cur\")); return ;;
+        -C|add) COMPREPLY=($$(compgen -d -- \"$$cur\")); return ;;
+    esac
+    if [[ $$cur == -* ]]; then COMPREPLY=($$(compgen -W \"$OPTIONS\" -- \"$$cur\"))
+    elif [[ $$COMP_CWORD == 1 ]]; then COMPREPLY=($$(compgen -W \"$words\" -- \"$$cur\")); fi"
+    if shell == "bash" { return .Some("_cheaphand() {\n$body\n}\ncomplete -F _cheaphand cheaphand\n") }
+    if shell == "zsh" { return .Some("autoload -U +X bashcompinit && bashcompinit\n_cheaphand() {\n$body\n}\ncomplete -F _cheaphand cheaphand\n") }
+    if shell == "fish" {
+        return .Some("complete -c cheaphand -f
+complete -c cheaphand -n __fish_use_subcommand -a \"$words\"
+complete -c cheaphand -n \"__fish_seen_subcommand_from config\" -a \"$settings\"
+complete -c cheaphand -n \"__fish_seen_subcommand_from plugin\" -a \"add remove\"
+complete -c cheaphand -n \"__fish_seen_subcommand_from completions\" -a \"bash zsh fish\"
+complete -c cheaphand -s p -l print -x
+complete -c cheaphand -l json
+complete -c cheaphand -s c -l continue
+complete -c cheaphand -s r -l resume -x -a \"(cheaphand sessions 2>/dev/null | string split -f1 ' ')\"
+complete -c cheaphand -s m -l model -x
+complete -c cheaphand -l effort -x -a \"low medium high\"
+complete -c cheaphand -l yolo
+complete -c cheaphand -l trust
+complete -c cheaphand -s C -x -a \"(__fish_complete_directories)\"
+")
+    }
+    .None
+}

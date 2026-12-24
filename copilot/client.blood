@@ -28,6 +28,8 @@ pub struct Launch {
     pub program: str
     /// Its environment, as `NAME=value`; empty hands on this process's own.
     pub env: Vec<str> = []
+    /// A file for what it writes on standard error, or empty to drop that.
+    pub log: str = ""
 }
 
 pub struct Client {
@@ -42,7 +44,7 @@ pub fn Client.start(launch: Launch) -> Client needs { std.sys.Process } fails { 
     let cmd = std.sys.command(launch.program)
     for a in ["--headless", "--no-auto-update", "--stdio"] { std.sys.arg(mut cmd, a) }
     if !launch.env.is_empty() { cmd.env = .Some(launch.env.clone()) }
-    let opts = std.sys.SpawnOptions { stderr: std.sys.Stream.Null, ..std.sys.SpawnOptions.piped() }
+    let opts = std.sys.SpawnOptions { stderr: if launch.log == "" { std.sys.Stream.Null } else { .File { path: launch.log.clone(), append: true } }, ..std.sys.SpawnOptions.piped() }
     let child = std.sys.spawn_io(cmd, opts)?
     Client { child, frames: Decoder.new() }
 }

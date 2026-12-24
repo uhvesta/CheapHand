@@ -35,7 +35,7 @@ pub fn all_settings() -> Vec<SettingInfo> {
         info("notify", .Text, "away", ["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
         info("notify_on", .List, "done, question, error", [], "What to tell you of: done, question and error."),
         info("notify_command", .Text, "", [], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
-        info("theme", .Text, "auto", ["auto", "dark", "light"], "The colors. auto goes by the terminal's background."),
+        info("theme", .Text, "auto", ["auto", "dark", "light"], "The colors, from the next start. auto goes by the terminal's background."),
         info("compact", .Flag, "true", [], "Summarize a conversation that nears the model's limit."),
         info("snapshots", .Flag, "true", [], "Remember the project's files before each message, so that /rewind can bring them back."),
         info("agents", .Flag, "true", [], "Let the model hand tasks to sub-agents."),

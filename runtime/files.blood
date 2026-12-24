@@ -15,15 +15,15 @@ pub fn project_files(cwd: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs }
     std.sys.timeout(mut cmd, 3_000_000_000)
     let out: Vec<str> = []
     let got = try std.sys.Process.run_status(cmd)
-    if got is .Ok(r) && r.status is std.sys.Exit.Code { code } && code == 0 {
-        for p in r.stdout.split("\0") {
+    let listed = match got { .Ok(r) => if r.status is std.sys.Exit.Code { code } && code == 0 { Option<str>.Some(r.stdout.clone()) } else { Option<str>.None }, .Err(_) => Option<str>.None }
+    match listed {
+        .Some(all) => for p in all.split("\0") {
             if p == "" || p.ends_with("/") { continue }
             if out.len() == MOST_LISTED { break }
             out.push(p.clone())
-        }
-        return out
+        },
+        .None => walk(cwd, "", 0, mut out),
     }
-    walk(cwd, "", 0, mut out)
     out
 }
 

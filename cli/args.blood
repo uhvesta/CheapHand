@@ -2,7 +2,7 @@
 namespace cheaphand.cli
 
 @derive(Eq, Show, Copy)
-pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Config, Snapshot, Help, Version }
+pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Config, Snapshot, Doctor, Completions, Help, Version }
 
 @derive(Eq, Show)
 pub struct Args {
@@ -27,9 +27,9 @@ pub struct Args {
 @derive(Eq, Show)
 pub struct BadArgs { pub why: str }
 
-priv const VERBS: [(str, Verb); 11] = [
+const VERBS: [(str, Verb); 12] = [
     ("serve", .Serve), ("stop", .Stop), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
-    ("skills", .Skills), ("mcp", .Mcp), ("plugins", .Plugins), ("models", .Models), ("prompt", .Prompt), ("config", .Config),
+    ("skills", .Skills), ("mcp", .Mcp), ("plugins", .Plugins), ("models", .Models), ("prompt", .Prompt), ("config", .Config), ("doctor", .Doctor),
 ]
 
 pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
@@ -81,6 +81,11 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
         a.prompt = words[2].clone()
         return a
     }
+    if a.verb == Verb.Tui && words[0] == "completions" && words.len() == 2 {
+        a.verb = .Completions
+        a.prompt = words[1].clone()
+        return a
+    }
     // Not in the help, because only a session has use for it.
     if a.verb == Verb.Tui && words[0] == "snapshot" && words.len() == 2 && words[1].starts_with("/") {
         a.verb = .Snapshot
@@ -118,6 +123,8 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
   cheaphand plugin remove NAME
   cheaphand config [KEY [VALUE]]  the settings, one of them, or a change to it
   cheaphand models          the models your account can use
+  cheaphand doctor          look for what is missing, and print what a bug report needs
+  cheaphand completions SHELL     completions for bash, zsh or fish
   cheaphand prompt          the system prompt of a session here
 
   -c, --continue            go on with the last session here

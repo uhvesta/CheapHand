@@ -231,7 +231,11 @@ fn Screen.name_setting(mut s: Screen, rest: str) {
     }
     let cut = (try rest.find(" ")).ok() ?? rest.len()
     let key = rest[..cut].clone()
-    let known = for x in s.settings { if x.key == key { break true } } else { false }
+    let known = false
+    for i in 0..s.settings.len() { if s.settings[i].key == key {
+        known = true
+        s.setting_at = i
+    } }
     if !known { s.wrong("There is no setting \"$key\". /settings lists them.") }
     else if cut == rest.len() { s.pick_setting(key) }
     else { s.change(key, rest[cut..].trim(), true) }

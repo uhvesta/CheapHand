@@ -2,7 +2,7 @@
 namespace cheaphand.tui
 
 @derive(Eq, Show, Copy)
-pub enum Kind { User, Answer, Thinking, Tool, Note, Error, Changed, Summary }
+pub enum Kind { User, Answer, Thinking, Tool, Note, Error, Changed, Summary, Hello }
 
 @derive(Eq, Show, Copy)
 pub enum State { Asking, Running, Ok, Failed, Denied }
@@ -162,6 +162,7 @@ priv fn Entry.draw(e: Entry, width: u64, whole: bool) -> Vec<Line> {
             marked("~", look, move ls)
         },
         .Tool => e.draw_tool(w, whole),
+        .Hello => greeting(e.text, width),
         .Changed => marked("±", Look { ink: .Accent, bold: true }, draw_changed(e, w, whole)),
         .Summary => {
             let ls = wrap(e.args, w, quiet)

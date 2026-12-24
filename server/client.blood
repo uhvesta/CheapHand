@@ -23,7 +23,9 @@ pub fn reach(home: str, program: str) -> std.os.Fd needs { std.sys.Unix, std.sys
     }
     let cmd = std.sys.command(program)
     for a in ["serve", "--leave"] { std.sys.arg(mut cmd, a) }
-    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true }
+    let path = cheaphand.open_log(home, "server")
+    let log: std.sys.Stream = if path == "" { .Null } else { .File { path, append: true } }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: log, own_group: false, reset_sigpipe: true, detached: true }
     let from = std.sys.Clock.now()
     let tried: u64 = 0
     loop {

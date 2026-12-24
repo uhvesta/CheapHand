@@ -13,6 +13,8 @@ pub struct Start {
     pub prompt: str = ""
     /// Fields for every `session.open`: `env`, and `model`, `effort` and `yolo` where given.
     pub opening: std.json.Value = .Null
+    /// `dark` or `light`; anything else goes by the terminal's background.
+    pub theme: str = ""
 }
 
 enum Msg { Frames { list: Vec<cheaphand.server.Frame> }, Gone }
@@ -68,7 +70,8 @@ priv fn Running.show(mut r: Running, st: Start)
     let fd = cheaphand.server.reach(st.home, st.program)?
     let config = tui.RunConfig { title: "cheaphand", tick_ms: 120 }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
-    rt.set_ground_follow(true)
+    if st.theme == "light" { rt.set_mode(.Light) }
+    rt.set_ground_follow(st.theme != "light" && st.theme != "dark")
     let wake = terminal.WakeChannel.open()
     let inbox = std.sync.Channel.new<Msg>(0)
     r.flush(fd)

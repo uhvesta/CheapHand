@@ -281,6 +281,7 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
             c.named = true
             call(mut fx, "session.name.set", copilot.of(c.session).text("name", c.title).done(), .Other)
             fx.events.push(.Title { text: c.title.clone() })
+            fx.events.push(.Note { text: "This session is called \"${c.title}\" now." })
         },
         .Yolo { on } => set_yolo(mut c, on, mut fx),
         .Login => call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin),
@@ -468,7 +469,21 @@ priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
     match ask {
         .Other | .Auth => {},
         .Connect | .Open | .Lean | .History => {
+            // A model or an effort from the settings may not be there for this account.
+            if ask is .Open && c.effort != "" {
+                fx.events.push(.Note { text: "${if c.model == "" { "The model" } else { c.model.clone() }} doesn't take the effort ${c.effort}, so this session goes without it." })
+                c.effort = ""
+                open_session(mut c, mut fx)
+                return
+            }
+            if ask is .Open && c.model != "" && c.opts.provider.is_null() && why.contains("odel") {
+                fx.events.push(.Note { text: "The model ${c.model} can't be used, so Copilot picks one: $why" })
+                c.model = ""
+                open_session(mut c, mut fx)
+                return
+            }
             fx.events.push(.Error { text: if c.resuming { "The session can't be resumed: $why" } else { "The session can't be opened: $why" } })
+            fx.events.push(.Stopped)
         },
         .Send => {
             fx.events.push(.Error { text: why.clone() })
@@ -479,7 +494,7 @@ priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
             fx.events.push(.Error { text: "The edited context can't be put in place: $why" })
             turn_over(mut c, true, mut fx)
         },
-        .Models | .Model { .. } | .Compact | .Branch { .. } | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: why.clone() }),
+        .Models | .Model { .. } | .Compact | .Branch { .. } | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: if why.starts_with("Not authenticated") { "You're not signed in yet. Sign in with /login." } else { why.clone() } }),
     }
 }
 

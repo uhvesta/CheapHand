@@ -1,0 +1,156 @@
+/// `cheaphand doctor`: looks at everything a session needs and says what to do about what is
+/// missing. What it prints can go into a bug report: it holds no keys, and names the home folder `~`.
+namespace cheaphand.cli
+
+struct Report { lines: Vec<str> = [], bad: u64 = 0 }
+
+fn Report.ok(mut r: Report, what: str) { r.lines.push("  ok    $what") }
+fn Report.say(mut r: Report, what: str) { r.lines.push("        $what") }
+/// Something that doesn't keep a session from working.
+fn Report.hint(mut r: Report, what: str, fix: str) { r.lines.push("  note  $what\n        $fix") }
+fn Report.wrong(mut r: Report, what: str, fix: str) {
+    r.bad += 1
+    r.lines.push("  FIX   $what\n        $fix")
+}
+
+fn run_doctor(cwd: str) -> u8 needs { std.sys.Host } {
+    let r = Report {}
+    let home = cheaphand.home_dir()
+    let me = std.sys.Env.var("HOME") ?? ""
+
+    let config = cheaphand.Config.load() catch { cheaphand.BadConfig { path, why } => {
+        r.wrong("${cheaphand.text.tilde(path, me)}: $why", "Edit the file, or move it away to start with the defaults.")
+        cheaphand.Config { home: home.clone(), user_home: me.clone() }
+    } }
+    if r.bad == 0 { r.ok("settings: ${cheaphand.text.tilde(config.path(), me)}${if config.raw.is_null() { ", which isn't there yet" } else { "" }}") }
+    for n in config.notes { r.hint(n.replace(me, "~"), "See cheaphand config for the settings there are.") }
+    if (try std.sys.Fs.stat(home)).ok() is .Some(st) { if st.mode % 64 != 0 { r.hint("${cheaphand.text.tilde(home, me)} can be read by other users of this machine", "chmod 700 ${cheaphand.text.tilde(home, me)}") } }
+
+    for tool in [("bash", "It runs the model's commands. Install bash."), ("git", "Without it there is no /undo and no diff of a turn. Install git.")] {
+        if std.sys.which(tool.0, std.sys.WhichMode.AllowScripts) is .Some(p) { r.ok("${tool.0}: ${cheaphand.text.tilde(p, me)}") }
+        else if tool.0 == "bash" { r.wrong("bash isn't on the PATH", tool.1) } else { r.hint("git isn't on the PATH", tool.1) }
+    }
+
+    let runtime = cheaphand.find_runtime(config)
+    if runtime == "" || !(std.sys.Fs.exists(runtime) ?? false) {
+        r.wrong("the Copilot runtime isn't ${if runtime == "" { "installed" } else { "at ${cheaphand.text.tilde(runtime, me)}" }}", "Run cheaphand setup.")
+    } else {
+        r.ok("Copilot runtime: ${cheaphand.text.tilde(runtime, me)}")
+        ask_runtime(mut r, config, runtime)
+    }
+    if !config.provider.is_null() {
+        let key = copilot.json.get_text(config.provider, "api_key_env")
+        if key != "" && (std.sys.Env.var(key) ?? "") == "" { r.wrong("the provider's key isn't in this shell's environment", "Set $key.") }
+        else { r.ok("your own model provider, with the model ${if config.model == "" { "(none)" } else { config.model.clone() }}") }
+        if config.model == "" { r.wrong("your own provider needs a model", "cheaphand config model NAME") }
+    }
+
+    match cheaphand.server.knock(home) {
+        .Some(fd) => {
+            let held = cheaphand.server.Lines.new()
+            let info = cheaphand.server.ask(fd, mut held, "server.info", copilot.json.Obj.new().done()) catch { cheaphand.server.RpcError { .. } => std.json.Value.Null }
+            std.sys.Net.close_quiet(move fd)
+            if info.is_null() { r.wrong("the server doesn't answer", "cheaphand stop, then start again.") }
+            else {
+                r.ok("server: ${copilot.json.get_text(info, "version")}, ${copilot.json.get_num(info, "sessions")} open")
+                if copilot.json.get_text(info, "build") != cheaphand.server.build_of(std.sys.Process.self_path() ?? "") { r.hint("the server is of another build", "It makes way once its sessions are done, or with cheaphand stop.") }
+            }
+        },
+        .None => r.ok("server: not running; a session starts it"),
+    }
+
+    let k = cheaphand.Kit.gather(config, cwd)
+    r.ok("this folder: ${cheaphand.text.tilde(cwd, me)}, ${if k.place.trusted { "trusted" } else { "not trusted, so what it brings isn't loaded" }}")
+    r.say("${k.skills.len()} skills, ${k.agents.len()} agents, ${k.prompts.len()} commands, ${k.plugins.len()} plugins, ${copilot.json.members(k.mcp).len()} MCP servers")
+    for n in k.notes { if !config.notes.contains(n) { r.hint(n.replace(me, "~"), "") } }
+    r.ok("terminal: ${std.sys.Env.var("TERM") ?? "none"}${if (std.sys.Env.var("TERM_PROGRAM") ?? "") == "" { "" } else { ", ${std.sys.Env.var("TERM_PROGRAM") ?? ""}" }}${if (std.sys.Env.var("TMUX") ?? "") == "" { "" } else { ", in tmux" }}, ${if (std.sys.Env.var("COLORTERM") ?? "") == "" { "no word on full color" } else { "full color" }}")
+
+    let _ = put("cheaphand ${cheaphand.VERSION} on ${cheaphand.platform()}\n${std.text.join(r.lines, "\n")}\n")
+    for name in ["server", "runtime"] {
+        let tail = last_lines(std.sys.Fs.read_text(cheaphand.log_path(home, name)) ?? "", 8)
+        if tail != "" { let _ = put("\nThe end of ${cheaphand.text.tilde(cheaphand.log_path(home, name), me)}:\n${without_secrets(tail).replace(me, "~")}\n") }
+    }
+    let _ = put(if r.bad == 0 { "\nEverything a session needs is here.\n" } else { "\n${r.bad} to fix, marked FIX.\n" })
+    if r.bad == 0 { 0 } else { 1 }
+}
+
+/// Starts the runtime, and asks who is signed in.
+priv fn ask_runtime(mut r: Report, config: cheaphand.Config, program: str) needs { std.sys.Host } {
+    let c = copilot.Client.start(copilot.Launch { program: program.clone() }) catch { std.sys.IoError { .. } => {
+        r.wrong("the Copilot runtime can't be started", "Run cheaphand setup again.")
+        return
+    } }
+    defer { copilot.Client.stop(move c) }
+    let hello = wait_for(mut c, "connect") catch { NoAnswer { why } => {
+        r.wrong("the Copilot runtime doesn't answer: $why", "Run cheaphand setup again.")
+        return
+    } }
+    let v = copilot.json.get_num(hello, "protocolVersion")
+    if v != copilot.PROTOCOL {
+        r.wrong("the runtime speaks protocol $v and cheaphand ${copilot.PROTOCOL}", "Run cheaphand setup.")
+        return
+    }
+    if !config.provider.is_null() { return }
+    let who = wait_for(mut c, "auth.getStatus") catch { NoAnswer { why } => {
+        r.wrong("the sign-in can't be looked up: $why", "Check the network.")
+        return
+    } }
+    if copilot.json.get_flag(who, "isAuthenticated") { r.ok("signed in to GitHub Copilot") } else { r.wrong("not signed in to GitHub Copilot", "Run cheaphand login.") }
+}
+
+priv struct NoAnswer { why: str }
+
+priv fn wait_for(mut c: copilot.Client, method: str) -> std.json.Value needs { std.sys.Host } fails { NoAnswer } {
+    let id = c.call(method, copilot.json.Obj.new().done()) catch { std.sys.IoError { .. } => fail NoAnswer { why: "it ended" } }
+    let end = std.sys.Clock.now() + 20_000_000_000
+    while std.sys.Clock.now() < end {
+        let got: Vec<copilot.Message> = []
+        let open = c.poll(100_000_000, mut got) catch { copilot.BadFrame { .. } => false, std.sys.IoError { .. } => false }
+        for m in got {
+            match m {
+                .Reply { id: i, result } => if i == id { return result.clone() },
+                .Fault { id: i, message } => if i == id { fail NoAnswer { why: message.clone() } },
+                _ => {},
+            }
+        }
+        if !open { fail NoAnswer { why: "it ended" } }
+    }
+    fail NoAnswer { why: "nothing came for 20 seconds" }
+}
+
+priv fn last_lines(text: str, n: u64) -> str {
+    let ls = text.trim_end().split("\n")
+    let out: Vec<str> = []
+    for i in (if ls.len() > n { ls.len() - n } else { 0 })..ls.len() { out.push(cheaphand.text.cut(ls[i], 300)) }
+    std.text.join(out, "\n").trim().clone()
+}
+
+/// How the keys that turn up in logs begin.
+priv const SECRETS: [str; 11] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "Bearer ", "xox", "AKIA", "eyJ"]
+
+/// `text` with what looks like a key taken out.
+fn without_secrets(text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let hit = for s in SECRETS { if text[i..].starts_with(s) && (i == 0 || !word_byte(text.byte(i - 1))) { break s.len() } } else { 0 }
+        if hit == 0 {
+            let n = std.text.decode_char(text, i).len
+            out.push(text[i..i + n])
+            i += n
+            continue
+        }
+        let end = i + hit
+        while end < text.len() && (word_byte(text.byte(end)) || text.byte(end) == '-' || text.byte(end) == '.') { end += 1 }
+        // Short ones are words.
+        if end - i >= 16 { out.push("[left out]") } else { out.push(text[i..end]) }
+        i = end
+    }
+    out
+}
+
+priv fn word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+test "keys are left out of a report" {
+    assert without_secrets("token ghp_abcdefghijklmnop1234 and Bearer abc.def-ghijklmnop é, sk-1, risk-averse") == "token [left out] and [left out] é, sk-1, risk-averse"
+}

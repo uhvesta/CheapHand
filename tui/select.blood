@@ -343,7 +343,7 @@ pub fn Screen.step(mut s: Screen, back: bool) {
                 return
             }
         }
-        if i < n && s.entries[i].kind != Kind.Note { break }
+        if i < n && s.entries[i].kind != Kind.Note && s.entries[i].kind != Kind.Hello { break }
     }
     s.cursor = .Some(i)
     // Bring it into view.

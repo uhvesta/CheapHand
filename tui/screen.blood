@@ -202,6 +202,7 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     s.selection = .None
     s.moving = false
     s.trip = .None
+    if resume == "" { s.add(Entry { kind: .Hello, text: cheaphand.text.tilde(s.cwd, s.user_home) }) }
     let p = obj()
     // The model the command line names is for the first session and for new ones.
     let opening = if resume != "" && s.opened { with_model(s.opening, "", "") } else { s.opening.clone() }

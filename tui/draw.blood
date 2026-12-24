@@ -87,7 +87,7 @@ pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
     if below.len() > room { below.truncate(room) }
     let rows = height - fixed - below.len()
     s.page = rows
-    let window = if s.entries.is_empty() { s.greeting(width) } else { s.window(width, rows) }
+    let window = s.window(width, rows)
     // The rows of a list or a question are known only now.
     for h in mut s.hits { h.row += rows + 1 }
     let sign = s.down_sign(width)
@@ -175,10 +175,11 @@ priv fn Screen.placeholder(s: Screen) -> str {
     if !s.questions.is_empty() { "y, a or n, or say what to do instead" } else if s.busy { "Steer it, or Esc to stop" } else { "Ask for something, or / for commands" }
 }
 
-priv fn Screen.greeting(s: Screen, width: u64) -> Vec<Line> {
+/// What a new session begins with, in the folder `place`.
+fn greeting(place: str, width: u64) -> Vec<Line> {
     let quiet = Look { ink: .Quiet }
     let out: Vec<Line> = [Line.of("cheaphand ${cheaphand.VERSION}", Look { bold: true })]
-    out.push(Line.of(cheaphand.text.cut(cheaphand.text.tilde(s.cwd, s.user_home), width), quiet))
+    out.push(Line.of(cheaphand.text.cut(place, width), quiet))
     out.push(Line {})
     for l in wrap("Commands run as you, with no sandbox; you approve each one unless you turn on /yolo.", width, quiet) { out.push(l.clone()) }
     out.push(Line {})

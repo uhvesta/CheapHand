@@ -9,6 +9,7 @@ fn rig(cols: u16, rows: u16) -> Rig {
     s.answered(.Open, copilot.json.Obj.new().text("session", "s1").done())
     s.happened(.Ready { session: "s1", model: "m1", effort: "", yolo: false, cwd: "/h/w", resumed: false })
     s.outbox = []
+    s.entries = []
     Rig { screen: s, app: tui.TestApp.new<()>(cols, rows) }
 }
 
