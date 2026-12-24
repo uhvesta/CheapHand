@@ -190,3 +190,20 @@ test "whatever was done, a rewind touches only what the turns changed, and can b
         }
     }
 }
+
+test "programs that a project's Git settings name aren't run" {
+    provide { std.sys.Host } {
+        let y = Yard.new("trap")?
+        defer { let _ = try std.sys.Fs.remove_tree(y.at) }
+        let trap = "touch ${y.at}/sprung"
+        let _ = y.sh("$GIT; for k in core.fsmonitor filter.e.clean filter.e.smudge diff.e.command diff.e.textconv; do git config $$k '$trap'; done; mkdir h; printf '#!/bin/sh\\n$trap\\n' >h/post-index-change; chmod +x h/post-index-change; git config core.hooksPath h; echo '* filter=e diff=e' >.gitattributes; echo 1 >a; rm -f ${y.at}/sprung")?
+        let s = cheaphand.Shadow.open(y.home, y.root)?
+        let before = s.take()?
+        std.sys.write_text("${y.root}/a", "2\n")?
+        let after = s.take()?
+        assert s.diff(before.tree, after.tree)?.contains("+2")
+        let r = s.restore(before.tree, after.tree, ["a"])?
+        assert r.count == 1 && cheaphand.project_files(y.root).contains("a")
+        assert !(std.sys.Fs.exists("${y.at}/sprung")?)
+    }
+}
