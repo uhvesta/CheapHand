@@ -1,0 +1,49 @@
+# Builds cheaphand and runs every check on Linux and macOS. The end-to-end checks use the real
+# Copilot runtime with a scripted model, so they need no account.
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: macos-15, platform: darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.blood
+            ~/copilot-runtime
+          key: tools-${{ matrix.platform }}-0.0.22-2.0.16
+      - name: Install Blood
+        run: |
+          if [ ! -x "$HOME/.blood/bin/blood" ]; then
+            curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+            sh install.sh --version 0.0.22
+            rm install.sh
+          fi
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install the Copilot runtime
+        run: |
+          at="$HOME/copilot-runtime"
+          [ -d "$at" ] || npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-${{ matrix.platform }}@2.0.16
+          echo "RUNTIME=$at/node_modules/@microsoft/copilot-sdk-${{ matrix.platform }}/prebuilds/${{ matrix.platform }}/copilot-runtime" >> "$GITHUB_ENV"
+      - run: blood check
+      - run: blood lint
+      - run: blood test copilot runtime server tui cli
+      - run: blood build cheaphand.cli.main -o "$RUNNER_TEMP/cheaphand"
+      - run: blood build --dev cheaphand.e2e.main -o "$RUNNER_TEMP/e2e"
+      - run: $RUNNER_TEMP/e2e "$RUNNER_TEMP/cheaphand" "$RUNTIME"
