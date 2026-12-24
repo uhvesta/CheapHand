@@ -180,7 +180,7 @@ priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
     if !whole && ls.len() > FEW_ARGS {
         let more = ls.len() - FEW_ARGS
         ls.truncate(FEW_ARGS)
-        ls.push(Line.of("… $more more lines", Look { ink: .Faint }))
+        ls.push(Line.of("… $more more line${if more == 1 { "" } else { "s" }}", Look { ink: .Faint }))
     }
     let agent = e.tool == "agent"
     if agent { e.draw_steps(w, whole, mut ls) }

@@ -45,7 +45,7 @@ test "a rewind shows the files, keeps the user's own apart, and goes where it wa
     let _ = sent(mut s)
     s.happened(.Plan { at: "p2", files: [change("a.py", "changed", false), change("b.py", "deleted", true)], left: ["big.bin"], why: "" })
     let w = shown(mut s)
-    assert w.contains("› Conversation and files") && w.contains("puts back 1 file") && w.contains("b.py  goes away  (also changed outside the turns)") && w.contains("big.bin can't be put back")
+    assert w.contains("Back to before: second ask") && w.contains("› Conversation and files") && w.contains("puts back 1 file") && w.contains("b.py  goes away  (also changed outside the turns)") && w.contains("big.bin can't be put back")
     press(mut s, terminal.KEY_ENTER)
     assert sent(mut s) == ["session.rewind {\"session\":\"s1\",\"at\":\"p2\",\"talk\":true,\"files\":true,\"mine\":false}"]
     // Another front end's move is none of this one's.

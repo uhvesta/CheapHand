@@ -89,7 +89,7 @@ fn Screen.offer_plan(mut s: Screen, at: str, files: Vec<cheaphand.FileChange>, l
     let now: Vec<Choice> = []
     if !safe.is_empty() {
         if !undoing { now.push(Choice { label: "Conversation and files", hint: "puts back ${files_word(safe.len())}", value: "both" }) }
-        now.push(Choice { label: "Files only", hint: "puts back ${files_word(safe.len())}, keeps the conversation", value: "files" })
+        now.push(Choice { label: "Files only", hint: "puts back ${files_word(safe.len())}", value: "files" })
     }
     if !undoing { now.push(Choice { label: "Conversation only", hint: if files.is_empty() { "" } else { "leaves the files as they are" }, value: "talk" }) }
     if !mine.is_empty() {
@@ -197,7 +197,7 @@ priv fn draw_diff(text: str, w: u64, move out: Vec<Line>) -> Vec<Line> {
     for l in rows {
         n += 1
         if n > DIFF_ROWS {
-            out.push(Line.of("… ${rows.len() - n + 1} more lines", Look { ink: .Faint }))
+            out.push(Line.of("… ${rows.len() - n + 1} more line${if rows.len() == n { "" } else { "s" }}", Look { ink: .Faint }))
             break
         }
         if l.starts_with("diff --git ") {

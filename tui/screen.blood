@@ -269,7 +269,7 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
                 let id = copilot.json.get_text(x, "id")
                 if id == s.session { continue }
                 let title = copilot.json.get_text(x, "title")
-                now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${cheaphand.text.duration(copilot.json.get_num(x, "ago"))} ago${if copilot.json.get_flag(x, "working") { "  at work" } else { "" }}${origin_of(x)}", value: id })
+                now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${if copilot.json.get_flag(x, "working") { "at work, " } else { "" }}${origin_of(x, "${cheaphand.text.duration(copilot.json.get_num(x, "ago"))} ago")}", value: id })
             }
             if now.is_empty() { s.note("There are no other sessions in this folder.") } else { s.show(.Sessions, now) }
         },
@@ -286,11 +286,12 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
 }
 
 /// How a session came from another, for the list to tell them apart.
-priv fn origin_of(x: std.json.Value) -> str {
-    if copilot.json.get_flag(x, "left") { return "  before a rewind" }
+priv fn origin_of(x: std.json.Value, ago: str) -> str {
+    if copilot.json.get_flag(x, "left") { return "before a rewind, $ago" }
     let how = copilot.json.get_text(x, "how")
     let at = copilot.json.get_text(x, "at")
-    if how == "rewind" { "  rewound to before: $at" } else if how == "fork" && at != "" { "  forked before: $at" } else if how == "fork" { "  fork" } else { "" }
+    if how == "" { return ago.clone() }
+    "${if how == "rewind" { "rewound" } else { "fork" }}, $ago${if at == "" { "" } else { ", before: $at" }}"
 }
 
 pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {

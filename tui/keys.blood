@@ -214,6 +214,7 @@ priv fn Screen.list_key(mut s: Screen, k: tui.KeyEvent) -> bool {
 fn Screen.take_choice(mut s: Screen) {
     let list = s.list
     let pick = s.choices[s.at].clone()
+    if list == List.Points { s.back_text = pick.label.clone() }
     s.hide()
     if list == List.Commands {
         s.input.set_text("/${pick.value}")
@@ -235,7 +236,6 @@ priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
             s.change(key, value, true)
         },
         .Points => {
-            for c in s.choices { if c.value == value { s.back_text = c.label.clone() } }
             let text = s.back_text.clone()
             s.look_back(value, text)
         },
