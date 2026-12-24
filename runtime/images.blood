@@ -1,0 +1,60 @@
+/// Pictures in a message: a word such as `@shot.png` or `@"my shot.png"` sends that file along.
+namespace cheaphand
+
+priv const KINDS: [str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+
+pub fn is_image(path: str) -> bool {
+    let p = path.lower()
+    for k in KINDS { if p.ends_with(k) && p.len() > k.len() { return true } }
+    false
+}
+
+/// The pictures that `text` names, as it names them.
+pub fn images_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let starts = text.byte(i) == '@' && (i == 0 || text.byte(i - 1) <= ' ' || text.byte(i - 1) == '(')
+        i += 1
+        if !starts || i >= text.len() { continue }
+        let quoted = text.byte(i) == '"'
+        if quoted { i += 1 }
+        let from = i
+        while i < text.len() && (if quoted { text.byte(i) != '"' } else { text.byte(i) > ' ' }) { i += 1 }
+        let name = text[from..i].clone()
+        // The end of a sentence isn't part of the name.
+        while !quoted && name != "" && ",.;:!?)".contains(name[name.len() - 1..]) { name = name[..name.len() - 1].clone() }
+        if is_image(name) && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// How to write `path` in a message.
+pub fn image_word(path: str) -> str { if path.contains(" ") { "@\"$path\"" } else { "@$path" } }
+
+/// The path in what a terminal pastes when a file is dropped on it: quoted, with escapes, or as a
+/// URL. `None` when it isn't just the path of a picture.
+pub fn dropped_image(pasted: str) -> Option<str> {
+    let t = pasted.trim().clone()
+    if t.contains("\n") || !is_image(t.trim_matches("'\"")) { return .None }
+    if t.len() > 2 && (t.starts_with("'") && t.ends_with("'") || t.starts_with("\"") && t.ends_with("\"")) { t = t[1..t.len() - 1].clone() }
+    else if t.starts_with("file://") { t = t[7..].clone().replace("%20", " ") }
+    else {
+        t = t.replace("\\ ", "\x01")
+        if t.contains(" ") { return .None }
+        t = t.replace("\x01", " ").replace("\\", "")
+    }
+    if t.starts_with("/") || t.starts_with("~/") { .Some(t) } else { .None }
+}
+
+test "pictures are found in a message" {
+    assert images_in("@a.png and (see @b.jpg or @b.jpg). Mail me@c.png, @notes.txt @\"my shot.PNG\" @/x/d.webp?") == ["a.png", "b.jpg", "my shot.PNG", "/x/d.webp"]
+    assert images_in("look at @a.png, then @a.png.") == ["a.png"]
+}
+
+test "a dropped file becomes a word" {
+    assert dropped_image("/tmp/my\\ shot.png ") == .Some("/tmp/my shot.png")
+    assert dropped_image("'/tmp/my shot.png'") == .Some("/tmp/my shot.png")
+    assert dropped_image("file:///tmp/a%20b.png") == .Some("/tmp/a b.png")
+    assert dropped_image("see /tmp/a.png") is .None && dropped_image("a.png") is .None && dropped_image("/tmp/a.txt") is .None
+}

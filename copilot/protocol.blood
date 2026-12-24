@@ -95,8 +95,13 @@ pub fn lean_params(session: str) -> std.json.Value {
 pub fn of(session: str) -> copilot.json.Obj { copilot.json.Obj.new().text("sessionId", session) }
 
 /// A user message; `steer` hands it to a turn that is running instead of queueing it.
-pub fn send_params(session: str, prompt: str, steer: bool) -> std.json.Value {
-    of(session).text("prompt", prompt).text("mode", if steer { "immediate" } else { "enqueue" }).done()
+/// `files` are full paths of pictures to send along.
+pub fn send_params(session: str, prompt: str, steer: bool, files: [str]) -> std.json.Value {
+    let o = of(session).text("prompt", prompt).text("mode", if steer { "immediate" } else { "enqueue" })
+    if files.is_empty() { return (move o).done() }
+    let list: Vec<std.json.Value> = []
+    for f in files { list.push(copilot.json.Obj.new().text("type", "file").text("path", f).done()) }
+    (move o).put("attachments", copilot.json.list(move list)).done()
 }
 
 pub fn permission_params(session: str, request: str, allow: bool, feedback: str) -> std.json.Value {

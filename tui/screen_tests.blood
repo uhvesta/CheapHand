@@ -173,3 +173,27 @@ test "a tiny window is no trouble" {
         assert app.text().contains("Run bash?") == (size.1 >= 6)
     }
 }
+
+test "a sub-agent's commands and questions show under its task" {
+    let s = opened()
+    s.happened(.ToolStart { id: "a1", tool: "agent", args: "look around" })
+    s.happened(.Agent { id: "a1", inner: [.ToolStart { id: "c1", tool: "bash", args: "ls -la" }] })
+    s.happened(.Agent { id: "a1", inner: [.Permission { id: "p1", call: "c1", tool: "bash", detail: "ls -la" }] })
+    let asked = shown(mut s)
+    assert asked.contains("@ look around") && asked.contains("$$ ls -la") && asked.contains("sub-agent look around")
+    typed(mut s, "y")
+    assert copilot.json.get_text(s.outbox[0].params, "id") == "p1"
+    s.happened(.Agent { id: "a1", inner: [.ToolEnd { id: "c1", ok: true, output: "a file\nexit 0", ms: 3 }] })
+    s.happened(.ToolEnd { id: "a1", ok: true, output: "One file.\n[agent done, 1 command]", ms: 9 })
+    assert shown(mut s).contains("One file.") && !shown(mut s).contains("a file")
+    s.key(tui.KeyEvent { code: 'o', mods: terminal.MOD_CTRL })
+    assert shown(mut s).contains("a file") && s.entries.len() == 1
+}
+
+test "a picture dropped on the terminal becomes a word of the message" {
+    let s = opened()
+    s.paste("/tmp/my\\ shot.png")
+    assert s.input.text() == "@\"/tmp/my shot.png\" "
+    s.paste("some text")
+    assert s.input.text().ends_with("some text")
+}

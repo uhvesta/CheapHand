@@ -352,6 +352,26 @@ fn two_agents(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys
     let _ = w.until("answer")?
 }
 
+/// A picture that a message names goes to the model, and one that isn't there is told of.
+fn picture(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    std.sys.Fs.write("${w.dir}/work/dot.png", DOT[..].to_vec())?
+    w.prompt("what is in @dot.png and @gone.png?")?
+    let note = w.until("note")?
+    want(copilot.json.get_text(note, "text").contains("gone.png"), "the missing picture isn't told of")?
+    let _ = w.until("answer")?
+    want(w.asked[0].encode().contains("data:image/png;base64,iVBOR"), "the picture didn't reach the model")?
+}
+
+/// A hook refuses a command, and the model is told why.
+fn hook(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    w.tell(.Yolo { on: true })?
+    w.prompt("remove it")?
+    let _ = w.until("idle")?
+    want(w.last("tool").contains("not on a Friday"), "the hook didn't stop the command: ${w.last("tool")}")?
+}
+
 /// Requests that can't be done say why, and don't disturb the server.
 fn refusals(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
     for x in [("server.dance", "no method"), ("session.prompt", "\"session\" is missing"), ("session.open", "full path")] {
@@ -367,6 +387,9 @@ fn refusals(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed 
     let info = w.ask("server.info", copilot.json.Obj.new())?
     want(copilot.json.get_num(info, "protocol") == cheaphand.server.PROTOCOL && copilot.json.get_num(info, "sessions") == 0, "the server's account of itself is wrong")?
 }
+
+/// A red square, 8 by 8.
+const DOT: [u8; 75] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0, 75, 109, 41, 220, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 128, 21, 97, 23, 29, 180, 18, 0, 40, 255, 63, 193, 110, 236, 223, 97, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
 
 /// A command that rewrites the context file with the long counting output cut out.
 const TRIM: str = "f=$$(ls -t $$CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i 's/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"[^\"]*\"/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"counted to 2000\"/' $$f; echo trimmed"
@@ -402,6 +425,8 @@ pub fn main() -> u8 {
             Case { name: "join", dir: "i", script: [bash("j", "echo joined"), done("ok")] },
             Case { name: "refusals", dir: "j" },
             Case { name: "sub-agent", dir: "k", script: [agent("handing over", "helper", "say it"), bash("x", "echo from the child"), done("child's report"), done("ok")] },
+            Case { name: "picture", dir: "m", script: [done("a dot")] },
+            Case { name: "hook", dir: "n", script: [bash("x", "rm -f x"), done("no")] },
             Case { name: "two agents", dir: "l", script: [both, bash("x", "echo one; sleep 20"), bash("y", "echo two; sleep 20"), done("yes")] },
         ]
         let base = std.sys.Fs.resolve("/tmp") ?? "/tmp"
@@ -436,6 +461,10 @@ fn run_case(s: Setup, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.Fs, st
         std.sys.Fs.make_dir_all("${s.dir}/work/.agents/skills/greet")?
         std.sys.write_text("${s.dir}/work/.agents/skills/greet/SKILL.md", "---\nname: greet\ndescription: How to greet\n---\nBe kind.\n")?
         std.sys.write_text("${s.dir}/work/AGENTS.md", "Always say please.\n")?
+    }
+    if c.dir == "n" {
+        std.sys.Fs.make_dir_all("${s.dir}/home/hooks")?
+        std.sys.write_text("${s.dir}/home/hooks/fridays.json", r#"{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "grep -q 'rm -f' && echo '{\"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"not on a Friday\"}'"}]}}"#)?
     }
     if c.dir == "k" {
         let at = "${s.dir}/home/plugins/kit"
@@ -474,6 +503,8 @@ fn check_case(mut w: World, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.
         else if name == "two sessions" { two_sessions(mut w)? }
         else if name == "sub-agent" { sub_agent(mut w)? }
         else if name == "two agents" { two_agents(mut w)? }
+        else if name == "picture" { picture(mut w)? }
+        else if name == "hook" { hook(mut w)? }
         else if name == "join" { join(mut w)? }
         else { refusals(mut w)? }
     } catch {

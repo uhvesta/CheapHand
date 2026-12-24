@@ -2,10 +2,10 @@
 
 A lean coding agent for the terminal, written in [Blood](https://github.com/anomalyco/blood). It runs on the Copilot SDK's own runtime, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
-- **One tool.** `bash`, plus the tools of the MCP servers you add.
-- **A short prompt.** About 200 words. A first request takes about 400 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
+- **Two tools.** `bash`, and `agent` to hand a task to a sub-agent, plus the tools of the MCP servers you add.
+- **A short prompt.** About 200 words. A first request takes about 450 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
-- **The rest is there.** Sessions you can resume, approvals, steering while it works, skills, MCP, instructions files, compaction, model choice.
+- **The rest is there.** Sessions you can resume, approvals, steering while it works, sub-agents, skills, plugins, hooks, MCP, pictures, instructions files, compaction, model choice.
 
 The agent runs in a small local server. The terminal UI talks to it over RPC, and a desktop app can do the same: see [docs/rpc.md](docs/rpc.md).
 
@@ -49,12 +49,27 @@ cheaphand -p "add a test for parse()" --yolo   # one task, with the answer on st
 | Typing while it works | Steers it: the message arrives at its next step |
 | `y`, `a`, `n` | Run a command, run it and stop asking for that tool in this session, refuse. Words instead refuse it and say why |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
-| Ctrl-O | Show output and thinking in full |
-| PgUp, PgDn, wheel | Scroll. Hold Shift (Option on macOS) to select text |
+| Drag | Select text and copy it. Hold the pointer at the top or bottom to go on past the edge |
+| Click | Open or fold a command, its output, a sub-agent or a thought; pick from a list; answer a question |
+| Tab, Shift-Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
+| `/copy`, Ctrl-Y | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part |
+| Ctrl-O | Show all output and thinking in full, or fold it all |
+| Wheel, PgUp, PgDn, End | Scroll, and go back to the bottom. The line above the message says when there is new text below |
+| `@shot.png` | Send a picture along. Dropping the file on the terminal writes this for you |
 | Ctrl-C twice, Ctrl-D | End the session and leave |
-| `/` | Commands: `/model`, `/new`, `/resume`, `/compact`, `/skills`, `/mcp`, `/trust`, `/yolo`, `/usage`, `/login`, `/detach`, `/quit` |
+| `/` | Commands: `/model`, `/new`, `/resume`, `/copy`, `/compact`, `/skills`, `/agents`, `/plugins`, `/mcp`, `/trust`, `/yolo`, `/usage`, `/login`, `/detach`, `/quit` |
 
 `/detach` leaves while the model goes on. `cheaphand -c` comes back to it.
+
+A click answers a question only where the button goes down and up on that answer, and only once the question has been there for a moment, so the end of a drag or a click meant for something else approves nothing.
+
+**Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS). Tested in tmux 3.4 on Linux and by reading what is sent to a bare terminal; other terminals and macOS are untested.
+
+## Sub-agents
+
+The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has only `bash`, starts none itself, and its commands go through the same approvals, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
+
+Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away.
 
 ## Skills, MCP and instructions
 
@@ -62,7 +77,22 @@ cheaphand -p "add a test for parse()" --yolo   # one task, with the answer on st
 - **MCP servers** come from `mcp_servers` in the settings, and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment.
 - **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`.
 
+- **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
+- **Hooks** run a program at certain moments, such as before each command, which they can refuse. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
+
 What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do.
+
+## Plugins
+
+A plugin is a folder with any of the above, in the format of Copilot CLI and Claude Code: a `plugin.json`, and `skills/`, `agents/`, `commands/`, `hooks.json` and `.mcp.json` beside it.
+
+```sh
+cheaphand plugin add ./my-plugin      # or OWNER/REPO, or a git address
+cheaphand plugins                     # what is there, and what each brings
+cheaphand plugin remove my-plugin
+```
+
+They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folders, and a trusted project's `.cheaphand/plugins` count too. A plugin's hooks and MCP servers run programs as you, so add only what you trust. Its language servers and extensions aren't used, and there are no marketplaces.
 
 ## Settings
 
@@ -78,6 +108,8 @@ What a project brings is loaded only once you trust it, with `/trust` or `--trus
   "compact": true,
   "tools": [],
   "skill_dirs": ["~/work/skills"],
+  "plugins": ["~/work/my-plugin"],
+  "agents": true,
   "mcp_servers": {
     "docs": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"}},
     "db": {"command": "db-mcp", "args": ["--read-only"]}
@@ -96,7 +128,7 @@ What a project brings is loaded only once you trust it, with `/trust` or `--trus
 | Package | |
 |---|---|
 | `copilot/` | A client of the Copilot SDK's protocol: JSON-RPC with the `copilot-runtime` program |
-| `runtime/` | The agent: configuration, prompt, skills, MCP, `bash`, approvals, sessions, the editable context. No user interface |
+| `runtime/` | The agent: configuration, prompt, skills, plugins, MCP, `bash`, sub-agents, approvals, sessions, the editable context. No user interface |
 | `server/` | Offers the runtime over a local socket, with a Blood client |
 | `tui/` | The terminal UI, a client of the server |
 | `cli/` | The `cheaphand` program |
@@ -104,7 +136,7 @@ What a project brings is loaded only once you trust it, with `/trust` or `--trus
 
 There is no Copilot SDK for Blood. The official SDKs are clients of one native program, `copilot-runtime`, which holds the model connection, sign-in, sessions and MCP; `copilot/` speaks the same protocol to it. So the runtime has to be installed, and its version is pinned (2.0.16, protocol 4) in `runtime/engine.blood`.
 
-When the model edits its context, CheapHand stops the turn, replaces the session's history with the edited one and lets the model go on. A provider's private reasoning from before the edit is lost then.
+When the model edits its context, CheapHand stops the turn, replaces the session's history with the edited one and lets the model go on. A provider's private reasoning and the pictures from before the edit are lost then.
 
 ```sh
 blood check && blood lint
@@ -117,4 +149,4 @@ The checks need no account and no network.
 
 ## What it leaves out
 
-Images, sub-agents, built-in web search and file tools (some can be turned on with `tools`), undo of file changes, plugins and hooks, a sandbox, sign-in to MCP servers with OAuth (use a token in `headers`), and Windows.
+Built-in web search and file tools (some can be turned on with `tools`), undo of file changes, plugin marketplaces, pasting a picture from the clipboard (drop or name the file), a sandbox, sign-in to MCP servers with OAuth (use a token in `headers`), and Windows.

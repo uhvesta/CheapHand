@@ -24,7 +24,8 @@ priv const COMMANDS: [(str, str, str); 17] = [
 
 priv const KEYS: str = "Drag over text to copy it. Click a command or a thought to open or fold it, and click an answer to a question to give it.
 Tab goes from block to block: Enter opens or folds it, Ctrl-Y copies it. Ctrl-Y alone copies the selection or the last answer.
-End goes back to the bottom. Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
+End goes back to the bottom. @shot.png in a message sends that picture, and so does dropping the file here.
+Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
 Esc stops the model. A message sent while it works reaches it at its next step.
 !COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself.
 Ctrl-O shows tool output and thinking in full, PgUp, PgDn and the wheel scroll, and Ctrl-C twice or Ctrl-D leaves."
@@ -62,7 +63,7 @@ priv fn Screen.offer(mut s: Screen) {
 }
 
 pub fn Screen.paste(mut s: Screen, text: str) {
-    let _ = s.input.paste(text)
+    let _ = s.input.paste(match cheaphand.dropped_image(text) { .Some(path) => "${cheaphand.image_word(path)} ", .None => text.clone() })
     s.offer()
 }
 

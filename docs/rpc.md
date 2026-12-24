@@ -31,7 +31,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 |---|---|---|
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
-| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills` (`name`, `description`, `path`), `mcp_servers` (names) |
+| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills` (`name`, `description`, `path`), `agents` and `commands` (`name`, `description`), `plugins` (what each `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
 
 ## Sessions
@@ -53,7 +53,8 @@ Commands all take `session`:
 
 | Method | Parameters | What it does |
 |---|---|---|
-| `session.prompt` | `text` | Sends a message. While the model works, it reaches the model at its next step |
+| `session.prompt` | `text` | Sends a message. While the model works, it reaches the model at its next step. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along |
+| `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for |
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback` | Answers a `permission` event. `feedback` goes to the model with a refusal |
 | `session.abort` | | Stops the turn and every command it runs |
 | `session.shell` | `command`, `share` | Runs a command for the user. With `share` the model gets it and its output with the next message |
@@ -90,6 +91,8 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `signed_in` | `login` | |
 | `note`, `error` | `text` | For the user to read |
 | `stopped` | | The session is closed |
+
+**Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.
 
 ## Errors
 

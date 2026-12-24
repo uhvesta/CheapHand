@@ -8,6 +8,7 @@ pub struct Engine {
     priv client: copilot.Client
     priv jobs: Vec<Job>
     priv output_limit: u64
+    priv user_home: str
     /// What commands see, as `NAME=value`.
     priv env: Vec<str>
     priv prompts: Vec<Prompt>
@@ -76,7 +77,7 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
     }
-    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
+    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
     let fx = Fx {}
     e.core.start(mut fx)
     let out: Vec<Event> = []
@@ -139,7 +140,9 @@ pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>) needs { 
                 out.push(.Error { text: "There is no command /$name." })
                 return
             }
-            e.core.command(.Prompt { text: p.fill(args) }, now, mut fx)
+            let text = p.fill(args)
+            e.know_images(text, mut out)
+            e.core.command(.Prompt { text }, now, mut fx)
             // The user sees what they typed.
             for ev in mut fx.events { if ev is .User { .. } { ev = .User { text: if args == "" { "/$name" } else { "/$name $args" } } } }
         },
@@ -166,9 +169,23 @@ pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>) needs { 
             let held = e.core.yolo
             if held == on { e.for_subs(mut out) { mut c, mut f => c.command(.Yolo { on }, now, mut f) } }
         },
+        .Prompt { text } => {
+            e.know_images(text, mut out)
+            e.core.command(cmd, now, mut fx)
+        },
         _ => e.core.command(cmd, now, mut fx),
     }
     e.apply(main, move fx, mut out)
+}
+
+/// Finds the pictures that a message names.
+priv fn Engine.know_images(mut e: Engine, text: str, mut out: Vec<Event>) needs { std.sys.Fs } {
+    for name in images_in(text) {
+        let path = expand_home(name, e.user_home)
+        if !path.starts_with("/") { path = std.path.join(e.core.opts.cwd, path) }
+        if std.sys.Fs.exists(path) ?? false { e.core.images.insert(name.clone(), path) }
+        else { out.push(.Note { text: "There is no picture $path, so only its name was sent." }) }
+    }
 }
 
 /// Does something to every sub-agent's core, and then what it asks for.

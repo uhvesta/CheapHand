@@ -98,7 +98,7 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
   -m, --model NAME          the model to use
       --effort LEVEL        its reasoning effort
       --yolo                run every tool call without asking
-      --trust               load this folder's instructions, skills and MCP servers from now on
+      --trust               load what this folder brings (instructions, skills, plugins, hooks, MCP) from now on
   -C DIR                    work in DIR
       --json                with -p: every event as a JSON line
       --leave               with serve: exit once nobody needs the server

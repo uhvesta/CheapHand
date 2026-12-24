@@ -114,6 +114,8 @@ pub struct Core {
     priv pending: Vec<Pending> = []
     priv always: Vec<str> = []
     priv waiting: Vec<str> = []
+    /// Pictures messages may name, with their full paths.
+    images: Map<str, str> = Map.new()
     /// Output of the user's own commands, for the next message.
     priv shared: str = ""
     priv stopping: bool = false
@@ -259,7 +261,9 @@ priv fn send(mut c: Core, text: str, now: u64, mut fx: Fx) {
         fx.events.push(.Busy)
         if c.title == "" { c.title = cheaphand.text.first_line(text, 60) }
     }
-    call(mut fx, "session.send", copilot.send_params(c.session, prompt, steer), .Send)
+    let files: Vec<str> = []
+    for name in images_in(text) { if c.images.contains(name) { files.push(c.images.get(name) ?? "") } }
+    call(mut fx, "session.send", copilot.send_params(c.session, prompt, steer, files), .Send)
 }
 
 priv fn flush_waiting(mut c: Core, now: u64, mut fx: Fx) {
