@@ -17,8 +17,11 @@ blood build cheaphand.cli.main -o "dist/$name/cheaphand"
 strip "dist/$name/cheaphand" 2>/dev/null || true
 # A Mac runs only signed programs; this signs it for itself, which is no developer's signature.
 [ "$(uname -s)" = Darwin ] && codesign --force --sign - "dist/$name/cheaphand"
-cp README.md "dist/$name/"
-[ -f LICENSE ] && cp LICENSE "dist/$name/"
+cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/$name/"
+# The program holds parts of Blood, whose license and notices have to come along.
+mkdir -p "dist/$name/licenses/blood"
+blood_dir=$(dirname "$(realpath "$(command -v blood)")")
+for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$blood_dir/$f" "dist/$name/licenses/blood/"; done
 "dist/$name/cheaphand" --version
 tar -czf "dist/$name.tar.gz" -C dist "$name"
 if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi

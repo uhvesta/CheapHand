@@ -186,3 +186,7 @@ The checks need no account and no network.
 Built-in web search and file tools (some can be turned on with `tools`), undo of file changes, plugin marketplaces, pasting a picture from the clipboard (drop or name the file), a sandbox, sign-in to MCP servers with OAuth (use a token in `headers`), and Windows.
 
 `tools/release.sh` builds and packs a release for the machine it runs on, into `dist/`. It publishes nothing.
+
+## License
+
+[MIT](LICENSE). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) names what comes from others. The Copilot runtime that `cheaphand setup` downloads is a separate program from GitHub, with its own license.
