@@ -182,7 +182,7 @@ priv fn Screen.greeting(s: Screen, width: u64) -> Vec<Line> {
     out.push(Line {})
     for l in wrap("Commands run as you, with no sandbox; you approve each one unless you turn on /yolo.", width, quiet) { out.push(l.clone()) }
     out.push(Line {})
-    for c in [("/skills", "kinds of task it has instructions for"), ("/compact", "summarize a long conversation"), ("/model", "pick a model"), ("/help", "everything else")] {
+    for c in [("/model", "pick a model"), ("/settings", "see and change the settings"), ("/skills", "kinds of task it has instructions for"), ("/help", "keys and all commands")] {
         let l = Line.of("  ${c.0}", Look { ink: .Accent })
         let pad = c.0.len()
         while pad < 11 {
@@ -223,6 +223,11 @@ priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
             l.add(cheaphand.text.cut(c.hint, if width > wide + 4 { width - wide - 4 } else { 1 }), faint)
             out.push(l)
         }
+        if s.list == List.Settings { for l in wrap(s.about_setting(), width - 2, faint) {
+            let x = Line.of("  ", faint)
+            for p in l.spans { x.spans.push(p.clone()) }
+            out.push(x)
+        } }
         if s.list != List.Commands { out.push(Line.of("  Enter or a click picks, Esc leaves it as it is", faint)) }
         return out
     }

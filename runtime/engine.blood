@@ -46,6 +46,10 @@ pub struct Start {
     pub cwd: str
     /// The session to resume, or empty for a new one.
     pub resume: str = ""
+    /// The model and effort asked for, or empty: a session that is resumed keeps its own then, and
+    /// a new one takes the settings'.
+    pub model: str = ""
+    pub effort: str = ""
 }
 
 /// Starts the runtime and opens a session. `notes` gets what the user should know, such as an
@@ -58,7 +62,11 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
         fail CantStart { why: "The Copilot runtime isn't installed. Run `cheaphand setup` to fetch it, or set \"runtime\" in ${c.path()} to its path." }
     }
     let provider = c.provider_params() catch { e => fail CantStart { why: "${e.path}: ${e.why}" } }
-    if !provider.is_null() && c.model == "" { fail CantStart { why: "With a \"provider\" of your own, name the \"model\" too, in ${c.path()} or with --model." } }
+    let known: SessionInfo = (if s.resume == "" { Option<SessionInfo>.None } else { load_session(c.home, s.resume) }) ?? SessionInfo { id: "", cwd: "", title: "", model: c.model.clone(), effort: c.effort.clone(), used: 0 }
+    let model = if s.model != "" { s.model.clone() } else if known.model != "" { known.model.clone() } else { c.model.clone() }
+    // An effort goes with the model it was picked for.
+    let effort = if s.effort != "" { s.effort.clone() } else if s.model != "" && s.model != known.model { "" } else { known.effort.clone() }
+    if !provider.is_null() && model == "" { fail CantStart { why: "With a \"provider\" of your own, name the \"model\" too, in ${c.path()} or with --model." } }
     make_home(c.home)
     let kit = Kit.gather(c, s.cwd)
     for n in kit.notes { notes.push(n.clone()) }
@@ -69,11 +77,11 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     }
     let opts = CoreOptions {
         home: c.home.clone(), cwd: s.cwd.clone(), system: build_prompt(c, kit, today(), os_name()),
-        model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, bash_timeout: c.bash_timeout,
-        compact: c.compact, builtins: c.tools.clone(), agents: c.agents, mcp: kit.mcp.clone(), hook_dirs, provider,
+        model, effort, yolo: c.yolo, bash_timeout: c.bash_timeout,
+        compact: c.compact, builtins: c.tools.clone(), agents: c.agents, mcp: kit.mcp.clone(), hook_dirs, provider, models: copilot.json.get_texts(c.provider, "models"),
     }
     let core = Core.new(move opts, if s.resume == "" { new_id() } else { s.resume.clone() }, s.resume != "")
-    if s.resume != "" && load_session(c.home, s.resume) is .Some(known) { core.title = known.title.clone() }
+    core.title = known.title.clone()
     let env = own_env()
     let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
@@ -351,7 +359,7 @@ priv fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) 
     // A session with nothing in it isn't worth listing.
     if mine && save && e.core.title != "" {
         let info = SessionInfo {
-            id: e.core.session.clone(), cwd: e.core.opts.cwd.clone(), title: e.core.title.clone(), model: e.core.model.clone(),
+            id: e.core.session.clone(), cwd: e.core.opts.cwd.clone(), title: e.core.title.clone(), model: e.core.model.clone(), effort: e.core.effort.clone(),
             used: (std.sys.Clock.wall().ns / 1_000_000).to_u64(),
         }
         let _ = try save_session(e.core.opts.home, info)

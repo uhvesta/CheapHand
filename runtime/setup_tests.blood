@@ -16,8 +16,34 @@ test "settings are read, and a wrong one is named" {
         assert c.model == "m" && c.yolo && c.skill_dirs == ["/h/more"]
         assert c.trusts("/w") && c.trusts("/w/sub") && !c.trusts("/world")
         write("/h/.cheaphand/config.json", r#"{"modle": "m"}"#)?
+        assert cheaphand.Config.load()?.notes[0].contains("modle")
+        write("/h/.cheaphand/config.json", r#"{"yolo": "yes"}"#)?
         let got = try cheaphand.Config.load()
-        assert got is .Err(e) && e.why.contains("modle")
+        assert got is .Err(e) && e.why.contains("true or false")
+    }
+}
+
+test "a setting is changed in place, and a broken file is left alone" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/h")])?) } {
+        let path = "/h/.cheaphand/config.json"
+        write(path, r#"{"later": [1], "model": "a", "provider": {"base_url": "http://x", "api_key": "SECRET"}}"#)?
+        let c = cheaphand.Config.load()?
+        c.set("model", "b")?
+        c.set("bash_timeout", "90")?
+        c.set("notify_on", "done, error")?
+        let now = cheaphand.Config.load()?
+        assert now.model == "b" && now.bash_timeout == 90
+        assert std.sys.Fs.read_text(path)?.contains("later") && std.sys.Fs.read_text(path)?.contains("SECRET")
+        let shown = cheaphand.describe_settings(now).encode()
+        assert !shown.contains("SECRET") && shown.contains("http://x")
+        now.set("model", "")?
+        assert cheaphand.Config.load()?.model == ""
+        for bad in [("yolo", "maybe"), ("nope", "1"), ("theme", "pink"), ("bash_timeout", "-1"), ("provider", "x"), ("trusted", "/")] {
+            assert (try now.set(bad.0, bad.1)) is .Err(_)
+        }
+        write(path, "{ broken")?
+        assert (try now.set("model", "c")) is .Err(_)
+        assert std.sys.Fs.read_text(path)? == "{ broken"
     }
 }
 

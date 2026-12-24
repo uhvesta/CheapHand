@@ -37,7 +37,7 @@ priv fn listen(fd: std.os.Fd, inbox: std.sync.Channel<Msg>, waker: terminal.Wake
     let _ = waker.wake()
 }
 
-struct Running { screen: Screen, asks: Map<u64, Ask>, last: u64 }
+struct Running { notified: u64, screen: Screen, asks: Map<u64, Ask>, last: u64 }
 
 /// Shows the screen until the user leaves. Answers the session, if it is worth going on with.
 pub fn run(st: Start) -> str
@@ -46,7 +46,7 @@ pub fn run(st: Start) -> str
     let screen = Screen.new(st.cwd, st.user_home, st.opening.clone())
     if st.prompt != "" { screen.after.push(st.prompt.clone()) }
     screen.open(st.resume)
-    let r = Running { screen, asks: Map.new(), last: 0 }
+    let r = Running { notified: 0, screen, asks: Map.new(), last: 0 }
     // A server that keeps ending is not started for ever.
     let tries: u64 = 0
     loop {
@@ -81,6 +81,7 @@ priv fn Running.show(mut r: Running, st: Start)
             { mut r, move m =>
                 r.take(m)
                 r.flush(fd)
+                r.notify()
                 r.next()
             },
             { mut r, ev, rx =>
@@ -104,6 +105,14 @@ priv fn Running.show(mut r: Running, st: Start)
     std.sys.Net.close_quiet(move fd)
 }
 
+/// Tells the user of what the screen wants them to know.
+priv fn Running.notify(mut r: Running) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    for n in std.mem.replace(mut r.screen.notices, []) {
+        r.notified += 1
+        send_notice(r.screen.notice_title(), r.screen.title, r.screen.session, r.screen.cwd, n, r.screen.setting("notify_command"), r.notified)
+    }
+}
+
 priv fn Running.next(r: Running) -> tui.Action { if r.screen.leaving != Leaving.No || r.screen.gone { .Quit } else { .Redraw } }
 
 /// Sends what the screen wants to say.
@@ -121,6 +130,7 @@ priv fn Running.input(mut r: Running, ev: terminal.Event, rx: [u8]) {
         .Key { code, mods, kind, .. } => r.screen.key(tui.KeyEvent { code, mods, kind }),
         .Paste { span } => r.screen.paste(std.text.from_utf8_lossy(rx[span.off.to_u64()..(span.off + span.len).to_u64()])),
         .Mouse { kind, button, col, row, .. } => r.screen.mouse(kind, button, col.to_u64(), row.to_u64()),
+        .Focus { gained } => { r.screen.focused = .Some(gained) },
         _ => {},
     }
 }

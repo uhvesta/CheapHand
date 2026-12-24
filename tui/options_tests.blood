@@ -1,0 +1,173 @@
+/// The model, the settings and notifications, on a screen without a server.
+namespace cheaphand.tui.options_tests
+
+const SETTINGS: str = r#"{"path": "/h/c.json", "settings": [
+    {"key": "model", "kind": "text", "value": "a-1", "default": "", "set": true, "choices": [], "about": "The model."},
+    {"key": "yolo", "kind": "flag", "value": "false", "default": "false", "set": false, "choices": [], "about": "No asking."},
+    {"key": "notify", "kind": "text", "value": "away", "default": "away", "set": false, "choices": ["away", "always", "off"], "about": "When."},
+    {"key": "notify_on", "kind": "list", "value": "done, question, error", "default": "done, question, error", "set": false, "choices": [], "about": "What."},
+    {"key": "compact", "kind": "flag", "value": "true", "default": "true", "set": false, "choices": [], "about": "Sum up."},
+    {"key": "bash_timeout", "kind": "number", "value": "120", "default": "120", "set": false, "choices": [], "about": "Seconds."},
+    {"key": "provider", "kind": "object", "value": "", "default": "", "set": false, "choices": [], "about": "Own."}]}"#
+
+fn opened() -> cheaphand.tui.Screen {
+    let s = cheaphand.tui.Screen.new("/h/w", "/h", .Null)
+    s.open("")
+    s.answered(.Settings { show: false }, std.json.Value.parse(SETTINGS) ?? .Null)
+    s.answered(.Open, copilot.json.Obj.new().text("session", "s1").done())
+    s.happened(.Ready { session: "s1", model: "a-1", effort: "", yolo: false, cwd: "/h/w", resumed: false })
+    s.outbox = []
+    s
+}
+
+fn say(mut s: cheaphand.tui.Screen, text: str) {
+    s.input.set_text(text.clone())
+    s.key(tui.KeyEvent { code: terminal.KEY_ENTER })
+}
+fn press(mut s: cheaphand.tui.Screen, code: u32) { s.key(tui.KeyEvent { code }) }
+
+fn shown(mut s: cheaphand.tui.Screen) -> str {
+    let app = tui.TestApp.new<()>(90, 24)
+    app.draw { mut v => s.draw(mut v) }
+    app.text()
+}
+
+/// The last request, as `method key=value …`, and empties the outbox.
+fn sent(mut s: cheaphand.tui.Screen) -> Vec<str> {
+    let out: Vec<str> = []
+    for q in std.mem.replace(mut s.outbox, []) {
+        let line = q.method.clone()
+        for m in copilot.json.members(q.params) { if m.0 != "session" { line.push(" ${m.0}=${m.1.as_str() ?? m.1.encode()}") } }
+        out.push(line)
+    }
+    out
+}
+
+fn models() -> cheaphand.Event {
+    .Models { list: [
+        cheaphand.ModelInfo { id: "a-1", name: "A One", context: 200_000, efforts: ["low", "high"], effort: "low", cost: "1x" },
+        cheaphand.ModelInfo { id: "b-2", name: "B Two", context: 100_000, efforts: [] },
+        cheaphand.ModelInfo { id: "c-3", name: "C Three", context: 100_000, efforts: [], off: true },
+    ] }
+}
+
+test "a picked model is for this session, or for new ones too" {
+    let s = opened()
+    say(mut s, "/model")
+    assert sent(mut s) == ["session.models"]
+    s.happened(models())
+    let list = shown(mut s)
+    assert list.contains("in use  default  a-1  200k tokens  1x") && list.contains("off in your Copilot settings")
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    assert shown(mut s).contains("New sessions too")
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s) == ["session.model id=b-2 effort="]
+    s.happened(.ModelChanged { id: "b-2", effort: "" })
+    assert sent(mut s).is_empty() && shown(mut s).contains("The model is now b-2, in this session.")
+    // And as the default, with an effort.
+    say(mut s, "/model")
+    s.happened(models())
+    press(mut s, terminal.KEY_UP)
+    press(mut s, terminal.KEY_ENTER)
+    assert shown(mut s).contains("low, what a-1 does by itself")
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s) == ["session.models", "session.model id=a-1 effort=high"]
+    s.happened(.ModelChanged { id: "a-1", effort: "high" })
+    assert sent(mut s) == ["settings.set key=model value=a-1", "settings.set key=effort value=high"]
+    assert shown(mut s).contains("here and in new sessions")
+}
+
+test "a model that can't be used doesn't become the default" {
+    let s = opened()
+    say(mut s, "/model nope high default")
+    assert sent(mut s) == ["session.model id=nope effort=high"]
+    s.happened(.Error { text: "There is no model nope." })
+    s.happened(.ModelChanged { id: "b-2", effort: "" })
+    assert sent(mut s).is_empty()
+    s.happened(models())
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s).is_empty() && shown(mut s).contains("is turned off for your account")
+}
+
+test "effort alone" {
+    let s = opened()
+    say(mut s, "/effort high")
+    say(mut s, "/effort default")
+    say(mut s, "/effort low default")
+    say(mut s, "/effort low lower")
+    assert sent(mut s) == ["session.model id=a-1 effort=high", "session.model id=a-1 effort=", "session.model id=a-1 effort=low"]
+    say(mut s, "/effort")
+    assert shown(mut s).contains("medium")
+    press(mut s, terminal.KEY_ESCAPE)
+    s.happened(models())
+    press(mut s, terminal.KEY_ESCAPE)
+    s.happened(.ModelChanged { id: "b-2", effort: "" })
+    say(mut s, "/effort")
+    assert shown(mut s).contains("b-2 has no levels of effort")
+}
+
+test "settings are listed, explained and changed" {
+    let s = opened()
+    say(mut s, "/settings")
+    assert sent(mut s) == ["settings.get"]
+    s.answered(.Settings { show: true }, std.json.Value.parse(SETTINGS)?)
+    press(mut s, terminal.KEY_DOWN)
+    let t = shown(mut s)
+    assert t.contains("false  (default)") && t.contains("No asking.")
+    // Never asking takes a second, plain choice.
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s).is_empty() && shown(mut s).contains("with no sandbox")
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s) == ["settings.set key=yolo value=true"]
+    s.answered(.Settings { show: true }, std.json.Value.parse(SETTINGS)?)
+    // The list is back at the same line.
+    assert s.at == 1
+    for _ in 0..3u64 { press(mut s, terminal.KEY_DOWN) }
+    press(mut s, terminal.KEY_ENTER)
+    assert sent(mut s) == ["settings.set key=compact value=false"]
+    s.answered(.Settings { show: true }, std.json.Value.parse(SETTINGS)?)
+    press(mut s, terminal.KEY_DOWN)
+    press(mut s, terminal.KEY_ENTER)
+    assert s.input.text() == "/settings bash_timeout 120"
+    say(mut s, "/settings bash_timeout 300")
+    say(mut s, "/settings notify")
+    assert shown(mut s).contains("always")
+    press(mut s, terminal.KEY_ESCAPE)
+    say(mut s, "/settings nope 1")
+    say(mut s, "/settings provider")
+    assert sent(mut s) == ["settings.set key=bash_timeout value=300"]
+    assert shown(mut s).contains("There is no setting \"nope\"") && shown(mut s).contains("edit it in /h/c.json")
+}
+
+test "notifications come when the user is away, once for each thing" {
+    let s = opened()
+    s.focused = .Some(true)
+    s.happened(.Busy)
+    s.happened(.Answer { text: "All\ndone" })
+    s.happened(.Idle { aborted: false })
+    assert s.notices.is_empty()
+    s.focused = .Some(false)
+    s.happened(.Busy)
+    s.happened(.ToolStart { id: "a", tool: "agent", args: "bugs: look" })
+    for i in 0..3u64 {
+        s.happened(.Agent { id: "a", inner: [.ToolStart { id: "c$i", tool: "bash", args: "ls" }] })
+        s.happened(.Agent { id: "a", inner: [.Permission { id: "p$i", call: "c$i", tool: "bash", detail: "ls\n-la" }] })
+    }
+    assert s.notices == [cheaphand.tui.Notice { event: "question", body: "The sub-agent bugs: look asks: run bash? ls -la" }]
+    s.happened(.Answer { text: "All\ndone" })
+    s.happened(.Idle { aborted: false })
+    assert s.notices.len() == 2 && s.notices[1] == cheaphand.tui.Notice { event: "done", body: "All done" }
+    s.happened(.Busy)
+    s.happened(.Error { text: "It broke" })
+    s.happened(.Idle { aborted: false })
+    s.happened(.Busy)
+    s.happened(.Idle { aborted: true })
+    assert s.notices.len() == 3 && s.notices[2].event == "error"
+}

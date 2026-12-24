@@ -13,8 +13,6 @@ pub fn main() -> u8 {
             say("cheaphand: $path: $why.")
             return 2
         } }
-        if args.model != "" { config.model = args.model.clone() }
-        if args.effort != "" { config.effort = args.effort.clone() }
         if args.yolo { config.yolo = true }
         let cwd = std.sys.Fs.resolve(if args.dir == "" { "." } else { args.dir }) catch { std.sys.IoError { .. } => {
             say("cheaphand: there is no folder ${args.dir}.")
@@ -46,6 +44,7 @@ pub fn main() -> u8 {
             .PluginRemove => remove_plugin(config, args.prompt),
             .Models => show_models(config, cwd),
             .Prompt => show_prompt(config, cwd),
+            .Config => run_config(config, args),
             .Help | .Version => 0,
         }
     }
@@ -114,7 +113,7 @@ priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -
         return 2
     }
     let notes: Vec<str> = []
-    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone(), resume: resume.clone() }, mut notes) catch {
+    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone(), resume: resume.clone(), model: args.model.clone(), effort: args.effort.clone() }, mut notes) catch {
         cheaphand.CantStart { why } => {
             say("cheaphand: $why")
             return 1
@@ -276,6 +275,31 @@ priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
         return 1
     }
     say("Done. Sign in with cheaphand login, then start cheaphand in a project.")
+    0
+}
+
+/// Shows the settings, one of them, or changes one.
+priv fn run_config(config: cheaphand.Config, args: Args) -> u8 needs { std.sys.Host } {
+    let v = cheaphand.describe_settings(config)
+    if args.key == "" {
+        for s in copilot.json.get_list(v, "settings") {
+            let value = copilot.json.get_text(s, "value")
+            let _ = put("${copilot.json.get_text(s, "key")} = ${if value == "" { "(empty)" } else { value }}${if copilot.json.get_flag(s, "set") { "" } else { "  (default)" }}\n    ${copilot.json.get_text(s, "about")}\n")
+        }
+        say("The file is ${config.path()}. Change a setting with cheaphand config KEY VALUE, or KEY default.")
+        return 0
+    }
+    if !args.change {
+        for s in copilot.json.get_list(v, "settings") {
+            if copilot.json.get_text(s, "key") == args.key { return put("${copilot.json.get_text(s, "value")}\n") }
+        }
+        say("cheaphand: there is no setting \"${args.key}\". See cheaphand config.")
+        return 2
+    }
+    config.set(args.key, args.prompt) catch { cheaphand.BadSetting { why } => {
+        say("cheaphand: $why.")
+        return 2
+    } }
     0
 }
 

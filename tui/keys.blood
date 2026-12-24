@@ -2,9 +2,11 @@
 namespace cheaphand.tui
 
 /// Slash commands: name, arguments and what each does.
-priv const COMMANDS: [(str, str, str); 17] = [
+priv const COMMANDS: [(str, str, str); 19] = [
     ("help", "", "keys and commands"),
-    ("model", "[NAME [EFFORT]]", "pick or name a model"),
+    ("model", "[NAME [EFFORT]] [default]", "pick or name a model"),
+    ("effort", "[LEVEL] [default]", "how hard the model thinks"),
+    ("settings", "[KEY VALUE]", "see and change the settings"),
     ("new", "", "start a new session"),
     ("resume", "", "go on with an earlier session"),
     ("copy", "[code|output|command]", "copy the last answer, or part of it"),
@@ -207,21 +209,16 @@ fn Screen.take_choice(mut s: Screen) {
 
 priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
     match list {
-        .Models => {
-            for m in s.models {
-                if m.id == value && !m.efforts.is_empty() {
-                    let now: Vec<Choice> = [Choice { label: "default", hint: "effort of ${m.id}", value: "" }]
-                    for x in m.efforts { now.push(Choice { label: x.clone(), hint: "", value: x.clone() }) }
-                    s.picked = value.clone()
-                    s.show(.Efforts, now)
-                    return
-                }
-            }
-            s.tell(.Model { id: value.clone(), effort: "" })
+        .Models => s.pick_model(value),
+        .Efforts => s.pick_effort(value),
+        .Scope => {
+            s.aim = if value == "both" { .Both } else { .Session }
+            s.use_model()
         },
-        .Efforts => {
-            let id = s.picked.clone()
-            s.tell(.Model { id, effort: value.clone() })
+        .Settings => s.pick_setting(value),
+        .Values => {
+            let key = s.changing.clone()
+            s.change(key, value, true)
         },
         .Sessions => s.open(value),
         .Copies => s.keep(value, "the code block"),
@@ -281,10 +278,10 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
         for c in COMMANDS { if c.0 != "exit" { text.push("\n  /${c.0}${if c.1 == "" { "" } else { " ${c.1}" }}  ${c.2}") } }
         s.note(text)
     } else if name == "model" {
-        if rest == "" { s.tell(.Models) } else {
-            let at = (try rest.find(" ")).ok() ?? rest.len()
-            s.tell(.Model { id: rest[..at].clone(), effort: rest[at..].trim().clone() })
-        }
+        s.aim = .Session
+        if rest == "" { s.tell(.Models) } else { s.name_model(rest) }
+    } else if name == "effort" { s.name_effort(rest)
+    } else if name == "settings" { s.name_setting(rest)
     } else if name == "new" { s.open("") }
     else if name == "resume" { s.ask("session.list", obj().text("cwd", s.cwd).done(), .Sessions) }
     else if name == "copy" { s.copy_named(rest) }

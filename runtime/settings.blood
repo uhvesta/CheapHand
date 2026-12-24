@@ -1,0 +1,135 @@
+/// The settings one by one: what each is, what it is now and where that comes from, for front
+/// ends that show and change them. [[Config]] is what a session makes of them.
+namespace cheaphand
+
+@derive(Eq, Show, Copy)
+pub enum SettingKind { Text, Flag, Number, List, Object }
+
+pub struct SettingInfo {
+    pub key: str
+    pub kind: SettingKind
+    /// Its value when the file doesn't name it, as text.
+    pub default: str
+    /// Values to offer. Others may be allowed too.
+    pub choices: Vec<str>
+    pub about: str
+}
+
+/// A value that a setting can't have.
+@derive(Eq, Show)
+pub struct BadSetting { pub why: str }
+
+priv fn info(key: str, kind: SettingKind, default: str, choices: Vec<str>, about: str) -> SettingInfo {
+    SettingInfo { key: key.clone(), kind, default: default.clone(), choices: choices.clone(), about: about.clone() }
+}
+
+/// What there is to notify of.
+priv const NOTICES: str = "done question error"
+
+/// Every setting there is, the ones people change most first.
+pub fn all_settings() -> Vec<SettingInfo> {
+    [
+        info("model", .Text, "", [], "The model new sessions use. Empty leaves it to Copilot."),
+        info("effort", .Text, "", ["low", "medium", "high"], "How hard the model thinks in new sessions, for models that offer it."),
+        info("yolo", .Flag, "false", [], "Run every command in new sessions without asking. There is no sandbox, so the model can then change or delete anything you can."),
+        info("notify", .Text, "away", ["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
+        info("notify_on", .List, "done, question, error", [], "What to tell you of: done, question and error."),
+        info("notify_command", .Text, "", [], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
+        info("theme", .Text, "auto", ["auto", "dark", "light"], "The colors. auto goes by the terminal's background."),
+        info("compact", .Flag, "true", [], "Summarize a conversation that nears the model's limit."),
+        info("snapshots", .Flag, "true", [], "Remember the project's files before each message, so that /rewind can bring them back."),
+        info("agents", .Flag, "true", [], "Let the model hand tasks to sub-agents."),
+        info("bash_timeout", .Number, "120", [], "Seconds a command may run when the model names no limit."),
+        info("output_limit", .Number, "30000", [], "Most bytes of a command's output the model is given."),
+        info("tools", .List, "", [], "Tools of the Copilot runtime to offer besides bash, such as web_fetch."),
+        info("skill_dirs", .List, "", [], "More folders of skills."),
+        info("plugins", .List, "", [], "More plugins, or folders of them."),
+        info("trusted", .List, "", [], "Folders whose instructions, skills, plugins and servers may be loaded."),
+        info("prompt_file", .Text, "", [], "A file whose text replaces the system prompt."),
+        info("runtime", .Text, "", [], "The path of the copilot-runtime program."),
+        info("provider", .Object, "", [], "A model provider with your own key, in place of GitHub Copilot."),
+        info("mcp_servers", .Object, "", [], "MCP servers by name."),
+    ]
+}
+
+pub fn find_setting(key: str) -> Option<SettingInfo> {
+    for s in all_settings() { if s.key == key { return .Some(s.clone()) } }
+    .None
+}
+
+/// Why `v` can't be the value of `s`, or empty when it can.
+pub fn SettingInfo.refuses(s: SettingInfo, v: std.json.Value) -> str {
+    let fits = match s.kind {
+        .Text => v.as_str() is .Some(_),
+        .Flag => v.as_bool() is .Some(_),
+        .Number => v.as_u64() is .Some(_),
+        .List => v.is_array() && copilot.json.items(v).len() == copilot.json.get_texts(copilot.json.Obj.new().put("x", v.clone()).done(), "x").len(),
+        .Object => v.is_object(),
+    }
+    if !fits { return "\"${s.key}\" has to be ${match s.kind { .Text => "text in quotes", .Flag => "true or false", .Number => "a whole number", .List => "a list of texts", .Object => "an object" }}" }
+    if s.key == "notify" || s.key == "theme" {
+        if !s.choices.contains(v.as_str() ?? "") { return "\"${s.key}\" has to be one of ${std.text.join(s.choices, ", ")}" }
+    }
+    if s.key == "notify_on" {
+        for x in copilot.json.items(v) { if !NOTICES.split(" ").contains(x.as_str() ?? "") { return "\"notify_on\" takes done, question and error" } }
+    }
+    ""
+}
+
+/// Reads a value as a person types it: `true`, `90`, `a, b`, or text as it is.
+pub fn SettingInfo.parse(s: SettingInfo, text: str) -> std.json.Value fails { BadSetting } {
+    let t = text.trim().clone()
+    let v: std.json.Value = match s.kind {
+        .Text => copilot.json.text(t),
+        .Flag => if t == "true" || t == "on" || t == "yes" { copilot.json.flag(true) } else if t == "false" || t == "off" || t == "no" { copilot.json.flag(false) } else { .Null },
+        .Number => match (try std.num.parse_u64(t)).ok() { .Some(n) => copilot.json.num(n), .None => .Null },
+        .List => {
+            let parts: Vec<str> = []
+            for p in t.split(",") { if p.trim() != "" { parts.push(p.trim()) } }
+            copilot.json.texts(parts)
+        },
+        .Object => fail BadSetting { why: "\"${s.key}\" has more than one value inside, so edit it in the file" },
+    }
+    let why = s.refuses(v)
+    if why != "" { fail BadSetting { why } }
+    v
+}
+
+/// A value for a person to read. Of what may hold a key, only names show.
+priv fn SettingInfo.shown(s: SettingInfo, v: std.json.Value) -> str {
+    if s.key == "provider" {
+        let env = copilot.json.get_text(v, "api_key_env")
+        return "${copilot.json.get_text(v, "base_url")}${if env == "" { "" } else { ", key from $$$env" }}"
+    }
+    if s.kind == SettingKind.Object {
+        let names: Vec<str> = []
+        for m in copilot.json.members(v) { names.push(m.0.clone()) }
+        return std.text.join(names, ", ")
+    }
+    if s.kind == SettingKind.List { return std.text.join(copilot.json.get_texts(copilot.json.Obj.new().put("x", v.clone()).done(), "x"), ", ") }
+    v.as_str() ?? v.encode()
+}
+
+/// The settings of the file, as JSON that no key or token can be in.
+pub fn describe_settings(c: Config) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for s in all_settings() {
+        let own = copilot.json.has(c.raw, s.key)
+        let kind = match s.kind { .Text => "text", .Flag => "flag", .Number => "number", .List => "list", .Object => "object" }
+        out.push(copilot.json.Obj.new().text("key", s.key).text("kind", kind).text("value", if own { s.shown(copilot.json.get(c.raw, s.key)) } else { s.default })
+            .text("default", s.default).flag("set", own).put("choices", copilot.json.texts(s.choices)).text("about", s.about).done())
+    }
+    copilot.json.Obj.new().text("path", c.path()).put("settings", copilot.json.list(move out)).done()
+}
+
+/// Changes one setting in the file; an empty `text` for one that isn't text, or `default`, takes
+/// it out, so that the default holds again.
+pub fn Config.set(c: Config, key: str, text: str) needs { std.sys.Fs } fails { BadSetting } {
+    let .Some(s) = find_setting(key) else { fail BadSetting { why: "there is no setting \"$key\"" } }
+    if s.key == "trusted" { fail BadSetting { why: "folders are trusted with /trust or --trust" } }
+    let v: std.json.Value = if text.trim() == "" || text.trim() == "default" { .Null } else { s.parse(text)? }
+    c.save_key(key, move v) catch {
+        BadConfig { path, why } => fail BadSetting { why: "$path can't be changed: $why" },
+        std.sys.IoError { path, .. } => fail BadSetting { why: "$path can't be written" },
+    }
+}

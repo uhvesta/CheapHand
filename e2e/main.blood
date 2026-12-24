@@ -412,7 +412,7 @@ fn refusals(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed 
 const DOT: [u8; 75] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0, 75, 109, 41, 220, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 128, 21, 97, 23, 29, 180, 18, 0, 40, 255, 63, 193, 110, 236, 223, 97, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
 
 /// A command that rewrites the context file with the long counting output cut out.
-const TRIM: str = "f=$$(ls -t $$CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i 's/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"[^\"]*\"/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"counted to 2000\"/' $$f; echo trimmed"
+const TRIM: str = "f=$$(ls -t $$CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i.old 's/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"[^\"]*\"/\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"counted to 2000\"/' $$f; echo trimmed"
 
 struct Case { name: str, dir: str, resume: bool = false, trust: bool = false, script: Vec<Say> = [] }
 

@@ -74,6 +74,8 @@ pub struct CoreOptions {
     pub mcp: std.json.Value = .Null
     pub hook_dirs: Vec<str> = []
     pub provider: std.json.Value = .Null
+    /// The models of that provider, for a user to pick from.
+    pub models: Vec<str> = []
 }
 
 /// The id a consent to store a sign-in in a plain file is asked under.
@@ -123,6 +125,8 @@ pub struct Core {
     priv locked: bool = false
     priv login_flow: str = ""
     priv calls_made: u64 = 0
+    /// The effort of a model that is picked and not yet in use.
+    priv next_effort: str = ""
     /// The user was told that the model is being tried again.
     priv retried: bool = false
     priv turn_from: u64 = 0
@@ -230,18 +234,27 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
             }
         },
         .Model { id, effort } => {
-            if !c.ready { return }
-            let p = copilot.of(c.session).text("modelId", id)
-            if effort != "" { p = (move p).text("reasoningEffort", effort) }
-            call(mut fx, "session.model.switchTo", (move p).done(), .Model { id: id.clone(), effort: effort.clone() })
+            if !c.ready {
+                fx.events.push(.Note { text: "The session isn't open yet. Pick the model again in a moment." })
+                return
+            }
+            let name = if id == "" { c.model.clone() } else { id.clone() }
+            if !c.opts.models.is_empty() && !c.opts.models.contains(name) { fx.events.push(.Note { text: "$name isn't among your provider's models in the settings. It is tried as you wrote it." }) }
+            call(mut fx, "session.model.switchTo", copilot.model_params(c.session, name, effort), .Model { id: name, effort: effort.clone() })
         },
         .Models => {
             if c.opts.provider.is_null() { call(mut fx, "models.list", copilot.json.Obj.new().done(), .Models) }
-            else { fx.events.push(.Note { text: "Models come from your own provider here: use /model NAME." }) }
+            else if c.opts.models.is_empty() { fx.events.push(.Note { text: "Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in \"models\" of the provider in the settings file." }) }
+            else {
+                let list: Vec<ModelInfo> = []
+                for m in c.opts.models { list.push(ModelInfo { id: m.clone(), name: "", context: 0, efforts: [] }) }
+                fx.events.push(.Models { list })
+            }
         },
         .Compact => {
             if c.busy { fx.events.push(.Note { text: "The model is working; compact once it is done." }) }
-            else if c.ready && !c.items.is_empty() {
+            else if c.items.is_empty() { fx.events.push(.Note { text: "There is nothing to compact yet." }) }
+            else if c.ready {
                 fx.events.push(.Note { text: "Compacting the conversation…" })
                 call(mut fx, "session.history.compact", copilot.of(c.session).text("trigger", "manual").done(), .Compact)
             }
@@ -360,15 +373,23 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
                 list.push(ModelInfo {
                     id: copilot.json.get_text(m, "id"), name: copilot.json.get_text(m, "name"),
                     context: copilot.json.get_num(copilot.json.get(caps, "limits"), "max_context_window_tokens"),
-                    efforts: copilot.json.get_texts(m, "supportedReasoningEfforts"),
+                    efforts: copilot.json.get_texts(m, "supportedReasoningEfforts"), effort: copilot.json.get_text(m, "defaultReasoningEffort"),
+                    cost: cost_of(copilot.json.get(m, "billing")),
+                    off: copilot.json.get_text(copilot.json.get(m, "policy"), "state") == "disabled",
                 })
             }
             fx.events.push(.Models { list })
         },
         .Model { id, effort } => {
-            c.model = id.clone()
+            if copilot.json.get_flag(r, "deferred") {
+                c.next_effort = effort.clone()
+                fx.events.push(.Note { text: "The model changes to $id once this turn is over." })
+                return
+            }
+            let now = plain_model(copilot.json.get_text(r, "modelId"))
+            c.model = if now == "" { id.clone() } else { now }
             c.effort = effort.clone()
-            fx.events.push(.ModelChanged { id: id.clone(), effort: effort.clone() })
+            fx.events.push(.ModelChanged { id: c.model.clone(), effort: effort.clone() })
         },
         .LoginBegin => {
             c.login_flow = copilot.json.get_text(r, "flowId")
@@ -410,6 +431,12 @@ priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
         },
         .Models | .Model { .. } | .Compact | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: why.clone() }),
     }
+}
+
+/// How a model's price compares with the base rate, such as `0.33x`, or empty.
+priv fn cost_of(billing: std.json.Value) -> str {
+    let .Some(v) = billing.get_view("multiplier") else { return "" }
+    if v.is_null() { "" } else { "${v.encode()}x" }
 }
 
 /// `byok/gpt-x` is `gpt-x` to the user.
@@ -536,8 +563,11 @@ priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, m
         fx.events.push(.Note { text: copilot.json.get_text(data, "message") })
     } else if kind == "session.model_change" {
         let m = plain_model(copilot.json.get_text(data, "newModel"))
-        if m != "" && m != c.model {
+        // While a pick waits for its reply, the reply says it.
+        let asked = for a in c.asks.values() { if a is .Model { .. } { break true } } else { false }
+        if m != "" && m != c.model && !asked {
             c.model = m.clone()
+            c.effort = std.mem.replace(mut c.next_effort, "")
             fx.events.push(.ModelChanged { id: m, effort: c.effort.clone() })
         }
     } else if kind == "session.compaction_complete" {

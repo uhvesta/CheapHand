@@ -34,16 +34,17 @@ pub struct Config {
     pub runtime: str = ""
     /// A file whose text replaces the built-in system prompt.
     pub prompt_file: str = ""
+    /// Remember the project's files before each message.
+    pub snapshots: bool = true
+    /// The file as it was read.
+    pub raw: std.json.Value = .Null
+    /// What the user should know about the file, such as a setting that isn't one.
+    pub notes: Vec<str> = []
 }
 
 /// The settings could not be read; `why` says what to fix.
 @derive(Eq, Show)
 pub struct BadConfig { pub path: str, pub why: str }
-
-priv const KEYS: [str; 15] = [
-    "model", "effort", "yolo", "bash_timeout", "output_limit", "compact", "agents", "tools", "skill_dirs", "plugins",
-    "trusted", "mcp_servers", "provider", "runtime", "prompt_file",
-]
 
 pub fn home_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("CHEAPHAND_HOME") is .Some(h) && h != "" { return h }
@@ -63,15 +64,22 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } fails { BadConf
     let v = std.json.Value.parse(text) catch { e => fail BadConfig { path, why: e.format_in(text) } }
     if !v.is_object() { fail BadConfig { path, why: "it has to be a JSON object" } }
     for m in copilot.json.members(v) {
-        let known = for k in KEYS { if k == m.0 { break true } } else { false }
-        if !known { fail BadConfig { path, why: "it has an unknown setting, \"${m.0}\"" } }
+        let .Some(s) = find_setting(m.0) else {
+            // A newer cheaphand may know it, so it is no reason not to start.
+            c.notes.push("There is no setting \"${m.0}\", so that line of $path does nothing.")
+            continue
+        }
+        let bad = if m.1.is_null() { "" } else { s.refuses(m.1) }
+        if bad != "" { fail BadConfig { path, why: bad } }
     }
+    c.raw = v.clone()
     c.model = copilot.json.get_text(v, "model")
     c.effort = copilot.json.get_text(v, "effort")
     c.yolo = copilot.json.get_flag(v, "yolo")
     if copilot.json.has(v, "bash_timeout") { c.bash_timeout = std.num.clamp(copilot.json.get_num(v, "bash_timeout"), 1, 86_400) }
     if copilot.json.has(v, "output_limit") { c.output_limit = std.num.clamp(copilot.json.get_num(v, "output_limit"), 1000, 1_000_000) }
     if copilot.json.has(v, "compact") { c.compact = copilot.json.get_flag(v, "compact") }
+    if copilot.json.has(v, "snapshots") { c.snapshots = copilot.json.get_flag(v, "snapshots") }
     if copilot.json.has(v, "agents") { c.agents = copilot.json.get_flag(v, "agents") }
     c.tools = copilot.json.get_texts(v, "tools")
     for d in copilot.json.get_texts(v, "skill_dirs") { c.skill_dirs.push(expand_home(d, c.user_home)) }

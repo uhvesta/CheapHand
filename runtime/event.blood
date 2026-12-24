@@ -30,7 +30,18 @@ pub enum Command {
 }
 
 @derive(Eq, Show)
-pub struct ModelInfo { pub id: str, pub name: str, pub context: u64, pub efforts: Vec<str> }
+pub struct ModelInfo {
+    pub id: str
+    pub name: str
+    pub context: u64
+    /// The levels of effort it takes, if any, and the one it has by itself.
+    pub efforts: Vec<str>
+    pub effort: str = ""
+    /// Its price beside the base rate, such as `0.33x`.
+    pub cost: str = ""
+    /// The account's settings have it turned off.
+    pub off: bool = false
+}
 
 @derive(Eq)
 pub enum Event {
@@ -99,7 +110,7 @@ pub fn Event.to_json(e: Event) -> std.json.Value {
         .Idle { aborted } => (move o).flag("aborted", aborted).done(),
         .Models { list } => {
             let ms: Vec<std.json.Value> = []
-            for m in list { ms.push(copilot.json.Obj.new().text("id", m.id).text("name", m.name).num("context", m.context).put("efforts", copilot.json.texts(m.efforts)).done()) }
+            for m in list { ms.push(copilot.json.Obj.new().text("id", m.id).text("name", m.name).num("context", m.context).put("efforts", copilot.json.texts(m.efforts)).text("effort", m.effort).text("cost", m.cost).flag("off", m.off).done()) }
             (move o).put("list", copilot.json.list(move ms)).done()
         },
         .ModelChanged { id, effort } => (move o).text("id", id).text("effort", effort).done(),
@@ -162,7 +173,7 @@ priv fn plain_event(v: std.json.Value) -> Option<Event> {
 priv fn read_models(v: std.json.Value) -> Vec<ModelInfo> {
     let list: Vec<ModelInfo> = []
     for m in copilot.json.get_list(v, "list") {
-        list.push(ModelInfo { id: copilot.json.get_text(m, "id"), name: copilot.json.get_text(m, "name"), context: copilot.json.get_num(m, "context"), efforts: copilot.json.get_texts(m, "efforts") })
+        list.push(ModelInfo { id: copilot.json.get_text(m, "id"), name: copilot.json.get_text(m, "name"), context: copilot.json.get_num(m, "context"), efforts: copilot.json.get_texts(m, "efforts"), effort: copilot.json.get_text(m, "effort"), cost: copilot.json.get_text(m, "cost"), off: copilot.json.get_flag(m, "off") })
     }
     list
 }

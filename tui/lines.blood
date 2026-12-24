@@ -172,6 +172,13 @@ priv fn join_up(mut ls: Vec<Line>, at: u64, whole: str) -> u64 {
     0
 }
 
+/// Markdown without its marks.
+pub fn plain_text(s: str) -> str {
+    let out: Vec<str> = []
+    for l in markdown(s, 200) { out.push(l.text().trim()) }
+    std.text.join(out, "\n")
+}
+
 /// Reads text with SGR styles, the only escape sequences `md` writes, into lines.
 pub fn from_ansi(s: str) -> Vec<Line> {
     let out: Vec<Line> = []

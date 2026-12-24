@@ -19,7 +19,7 @@ pub struct Kit {
 pub fn Kit.gather(c: Config, cwd: str) -> Kit needs { std.sys.Env, std.sys.Fs } {
     let place = Place.find(c, cwd)
     let base = if place.root == "" { cwd.clone() } else { place.root.clone() }
-    let notes: Vec<str> = []
+    let notes = c.notes.clone()
     let plugins = find_plugins(c, base, place.trusted, mut notes)
     let skills = find_skills(c, cwd, place.root, place.trusted)
     let agents: Vec<AgentKind> = []

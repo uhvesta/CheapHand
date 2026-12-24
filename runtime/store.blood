@@ -8,6 +8,7 @@ pub struct SessionInfo {
     pub cwd: str
     pub title: str
     pub model: str
+    pub effort: str = ""
     /// When it was last used, in milliseconds of Unix time.
     pub used: u64
 }
@@ -17,7 +18,7 @@ pub fn session_dir(home: str, id: str) -> str { std.path.join(std.path.join(home
 pub fn save_session(home: str, s: SessionInfo) needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = session_dir(home, s.id)
     std.sys.Fs.make_dir_all(dir)?
-    let v = copilot.json.Obj.new().text("cwd", s.cwd).text("title", s.title).text("model", s.model).num("used", s.used).done()
+    let v = copilot.json.Obj.new().text("cwd", s.cwd).text("title", s.title).text("model", s.model).text("effort", s.effort).num("used", s.used).done()
     std.sys.write_text(std.path.join(dir, "session.json"), v.encode())?
 }
 
@@ -38,6 +39,6 @@ pub fn load_session(home: str, id: str) -> Option<SessionInfo> needs { std.sys.F
     if v.is_null() { return .None }
     .Some(SessionInfo {
         id: id.clone(), cwd: copilot.json.get_text(v, "cwd"), title: copilot.json.get_text(v, "title"),
-        model: copilot.json.get_text(v, "model"), used: copilot.json.get_num(v, "used"),
+        model: copilot.json.get_text(v, "model"), effort: copilot.json.get_text(v, "effort"), used: copilot.json.get_num(v, "used"),
     })
 }

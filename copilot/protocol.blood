@@ -94,6 +94,12 @@ pub fn lean_params(session: str) -> std.json.Value {
 /// Parameters that start with the session's id.
 pub fn of(session: str) -> copilot.json.Obj { copilot.json.Obj.new().text("sessionId", session) }
 
+/// Another model for the session. Without an `effort` the model's own default holds, which has to
+/// be said, since the runtime would keep the one there is.
+pub fn model_params(session: str, model: str, effort: str) -> std.json.Value {
+    of(session).text("modelId", model).put("reasoningEffort", if effort == "" { .Null } else { copilot.json.text(effort) }).done()
+}
+
 /// A user message; `steer` hands it to a turn that is running instead of queueing it.
 /// `files` are full paths of pictures to send along.
 pub fn send_params(session: str, prompt: str, steer: bool, files: [str]) -> std.json.Value {

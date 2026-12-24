@@ -9,6 +9,8 @@ pub enum Ask {
     Trust,
     Open,
     Sessions,
+    /// The settings, to show as a list or only to know.
+    Settings { show: bool },
     Nothing,
 }
 
@@ -29,7 +31,7 @@ pub struct Skill { pub name: str, pub description: str, pub path: str }
 pub struct Choice { pub label: str, pub hint: str, pub value: str }
 
 @derive(Eq, Show, Copy)
-pub enum List { None, Commands, Models, Efforts, Sessions, Copies }
+pub enum List { None, Commands, Models, Efforts, Sessions, Copies, Scope, Settings, Values }
 
 /// How much output of a running command is kept.
 priv const MOST_RUNNING: u64 = 262_144
@@ -108,6 +110,16 @@ pub struct Screen {
     pub at: u64 = 0
     /// The model whose effort is being picked.
     pub picked: str = ""
+    pub picked_effort: str = ""
+    pub aim: Aim = .Session
+    pub settings: Vec<Setting> = []
+    pub notices: Vec<Notice> = []
+    /// Whether the terminal is in front, once it has said so.
+    pub focused: Option<bool> = .None
+    pub settings_path: str = ""
+    /// The line of the settings to come back to, and the setting whose value is being picked.
+    pub setting_at: u64 = 0
+    pub changing: str = ""
     pub models: Vec<cheaphand.ModelInfo> = []
 
     pub skills: Vec<Skill> = []
@@ -170,7 +182,14 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     for m in copilot.json.members(s.opening) { p = (move p).put(m.0, m.1.clone()) }
     p = if resume == "" { (move p).text("cwd", s.cwd) } else { (move p).text("resume", resume) }
     s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Nothing })
+    s.ask("settings.get", obj().done(), .Settings { show: false })
     s.ask("session.open", (move p).done(), .Open)
+}
+
+priv fn with_model(opening: std.json.Value, model: str, effort: str) -> std.json.Value {
+    let o = obj()
+    for m in copilot.json.members(opening) { if m.0 != "model" && m.0 != "effort" { o = (move o).put(m.0, m.1.clone()) } }
+    (move o).text("model", model).text("effort", effort).done()
 }
 
 /// Whether the user has said anything, so that the session is worth going on with.
@@ -206,7 +225,11 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
             s.folder(r)
             // The session has to start over to load what the folder brings; what was said stays.
             let resume = if s.has_talk() { s.session.clone() } else { "" }
+            // One that has nothing to resume would forget which model was picked.
+            let opening = s.opening.clone()
+            if resume == "" && s.model != "" { s.opening = with_model(opening, s.model, s.effort) }
             s.open(resume)
+            s.opening = opening
             s.later = "This folder is trusted: its instructions, skills and MCP servers are loaded."
         },
         .Sessions => {
@@ -218,6 +241,10 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
                 now.push(Choice { label: if title == "" { "(no title)" } else { title }, hint: "${id[..std.num.min(8, id.len())]}${if copilot.json.get_flag(x, "working") { "  at work" } else { "" }}", value: id })
             }
             if now.is_empty() { s.note("There are no other sessions in this folder.") } else { s.show(.Sessions, now) }
+        },
+        .Settings { show } => {
+            s.read_settings(r)
+            if show { s.offer_settings() }
         },
         .Nothing => {},
     }
@@ -298,6 +325,7 @@ priv fn Screen.agent_did(mut s: Screen, id: str, e: cheaphand.Event) {
             }
         },
         .Permission { id: q, call, tool, detail } => {
+            if s.questions.is_empty() { s.notice("question", "The sub-agent ${cheaphand.text.first_line(s.entries[i].args, 40)} asks: run $tool? $detail") }
             s.questions.push(Question { id: q.clone(), agent: id.clone(), call: call.clone(), tool: tool.clone(), detail: detail.clone() })
             s.up = 0
             s.mark(id, call, .Running, .Asking)
@@ -407,6 +435,7 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
             s.entries[i].touch()
         },
         .Permission { id, call, tool, detail } => {
+            if s.questions.is_empty() { s.notice("question", "Run $tool? $detail") }
             s.questions.push(Question { id: id.clone(), call: call.clone(), tool: tool.clone(), detail: detail.clone() })
             s.up = 0
             s.mark("", call, .Running, .Asking)
@@ -426,21 +455,21 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
         },
         .Idle { aborted } => {
             s.settle()
+            // One that failed has said so.
+            if s.busy && !aborted {
+                let last = if s.entries.is_empty() { Kind.Note } else { s.entries[s.entries.len() - 1].kind }
+                if last != Kind.Error { s.notice("done", if last == Kind.Answer { plain_text(s.entries[s.entries.len() - 1].text) } else { "Finished." }) }
+            }
             s.busy = false
             s.questions = []
             if aborted { s.note("Stopped.") }
         },
         .Title { text } => { s.title = text.clone() },
         .Models { list } => {
-            s.models = list.clone()
-            let now: Vec<Choice> = []
-            for m in list { now.push(Choice { label: if m.name == "" { m.id.clone() } else { m.name.clone() }, hint: "${m.id}  ${cheaphand.text.count(m.context)} tokens", value: m.id.clone() }) }
-            if now.is_empty() { s.note("Your account offers no models.") } else { s.show(.Models, now) }
+            s.offer_models(list)
         },
         .ModelChanged { id, effort } => {
-            s.model = id.clone()
-            s.effort = effort.clone()
-            s.note("The model is now $id${if effort == "" { "" } else { " with $effort effort" }}.")
+            s.model_is(id, effort)
         },
         .Yolo { on } => {
             s.yolo = on
@@ -451,7 +480,11 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
         .Device { url, code } => s.note(if code == "" { "Open $url to sign in." } else { "Open $url and enter the code $code to sign in." }),
         .SignedIn { login } => s.note("Signed in as $login."),
         .Note { text } => s.note(text),
-        .Error { text } => s.wrong(text),
+        .Error { text } => {
+            s.aim = .Session
+            if s.busy { s.notice("error", text) }
+            s.wrong(text)
+        },
         .Stopped => {
             s.settle()
             s.ended = true

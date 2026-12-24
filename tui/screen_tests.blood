@@ -140,18 +140,6 @@ test "Esc stops the model, Ctrl-C twice leaves, and Up brings a message back" {
     assert s.leaving == cheaphand.tui.Leaving.Close
 }
 
-test "picking a model asks for its effort" {
-    let s = opened()
-    s.happened(.Models { list: [cheaphand.ModelInfo { id: "a", name: "A", context: 1000, efforts: [] }, cheaphand.ModelInfo { id: "b", name: "B", context: 1000, efforts: ["low", "high"] }] })
-    s.key(tui.KeyEvent { code: terminal.KEY_DOWN })
-    enter(mut s)
-    assert s.list == cheaphand.tui.List.Efforts
-    s.key(tui.KeyEvent { code: terminal.KEY_UP })
-    enter(mut s)
-    let p = s.outbox[0].params.clone()
-    assert copilot.json.get_text(p, "id") == "b" && copilot.json.get_text(p, "effort") == "high"
-}
-
 test "escape sequences in output can't reach the terminal" {
     let s = opened()
     s.happened(.ToolStart { id: "c1", tool: "bash", args: "x\x1b[2J" })

@@ -2,7 +2,7 @@
 namespace cheaphand.cli
 
 @derive(Eq, Show, Copy)
-pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Help, Version }
+pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Config, Help, Version }
 
 @derive(Eq, Show)
 pub struct Args {
@@ -19,14 +19,17 @@ pub struct Args {
     /// With `serve`: leave once nobody needs the server.
     pub leave: bool = false
     pub dir: str = ""
+    /// With `config`: the setting, and whether to change it to `prompt`.
+    pub key: str = ""
+    pub change: bool = false
 }
 
 @derive(Eq, Show)
 pub struct BadArgs { pub why: str }
 
-priv const VERBS: [(str, Verb); 10] = [
+priv const VERBS: [(str, Verb); 11] = [
     ("serve", .Serve), ("stop", .Stop), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
-    ("skills", .Skills), ("mcp", .Mcp), ("plugins", .Plugins), ("models", .Models), ("prompt", .Prompt),
+    ("skills", .Skills), ("mcp", .Mcp), ("plugins", .Plugins), ("models", .Models), ("prompt", .Prompt), ("config", .Config),
 ]
 
 pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
@@ -36,6 +39,13 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
     while i < argv.len() {
         let x = argv[i].clone()
         i += 1
+        if x == "--" {
+            while i < argv.len() {
+                words.push(argv[i].clone())
+                i += 1
+            }
+            break
+        }
         if x == "-h" || x == "--help" { return Args { verb: .Help } }
         if x == "-V" || x == "--version" { return Args { verb: .Version } }
         if x == "--json" { a.json = true }
@@ -71,6 +81,16 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
         a.prompt = words[2].clone()
         return a
     }
+    // `config` may also begin a message, so three words count only with the name of a setting.
+    if a.verb == Verb.Tui && words[0] == "config" && (words.len() == 2 || cheaphand.find_setting(words[1]) is .Some) {
+        a.verb = .Config
+        a.key = words[1].clone()
+        a.change = words.len() > 2
+        let rest: Vec<str> = []
+        for i in 2..words.len() { rest.push(words[i].clone()) }
+        a.prompt = std.text.join(rest, " ")
+        return a
+    }
     if a.verb == Verb.Print { fail BadArgs { why: "-p takes one message; put it in quotes" } }
     a.prompt = std.text.join(words, " ")
     a
@@ -90,6 +110,7 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
   cheaphand plugins         the plugins a session here loads
   cheaphand plugin add SOURCE     a folder, a Git address, or OWNER/REPO[:PATH] on GitHub
   cheaphand plugin remove NAME
+  cheaphand config [KEY [VALUE]]  the settings, one of them, or a change to it
   cheaphand models          the models your account can use
   cheaphand prompt          the system prompt of a session here
 

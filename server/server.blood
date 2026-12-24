@@ -299,6 +299,12 @@ priv fn Server.act(mut v: Server, at: u64, method: str, p: std.json.Value) -> Do
         return Done { result: copilot.json.Obj.new().flag("stopped", stop).done() }
     }
     if method == "session.list" { return Done { result: v.list(copilot.json.get_text(p, "cwd")) } }
+    if method == "settings.get" { return Done { result: cheaphand.describe_settings(load()?) } }
+    if method == "settings.set" {
+        let c = load()?
+        c.set(copilot.json.get_text(p, "key"), copilot.json.get_text(p, "value")) catch { cheaphand.BadSetting { why } => fail bad("$why.") }
+        return Done { result: cheaphand.describe_settings(load()?) }
+    }
     if method == "session.open" { return v.open(at, p)? }
     if method == "folder.info" || method == "folder.trust" { return Done { result: folder(folder_of(p)?, method == "folder.trust")? } }
     let .Some(name) = (try std.text.strip_prefix(method, "session.")).ok() else { fail RpcError { code: -32601, message: "There is no method $method." } }
@@ -406,12 +412,8 @@ priv fn Server.open(mut v: Server, at: u64, p: std.json.Value) -> Done
 priv fn start(cwd: str, resume: str, p: std.json.Value, mut notes: Vec<str>) -> cheaphand.Engine
     needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } fails { RpcError } {
     let config = load()?
-    let model = copilot.json.get_text(p, "model")
-    if model != "" { config.model = model }
-    let effort = copilot.json.get_text(p, "effort")
-    if effort != "" { config.effort = effort }
     if copilot.json.has(p, "yolo") { config.yolo = copilot.json.get_flag(p, "yolo") }
-    cheaphand.Engine.start(cheaphand.Start { config, cwd: cwd.clone(), resume: resume.clone() }, mut notes) catch {
+    cheaphand.Engine.start(cheaphand.Start { config, cwd: cwd.clone(), resume: resume.clone(), model: copilot.json.get_text(p, "model"), effort: copilot.json.get_text(p, "effort") }, mut notes) catch {
         cheaphand.CantStart { why } => fail RpcError { code: 1, message: why }
     }
 }

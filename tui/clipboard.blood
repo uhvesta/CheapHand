@@ -17,7 +17,7 @@ pub fn put_clipboard(text: str) -> bool needs { std.sys.Process, std.sys.Env, st
     caps.osc52
 }
 
-priv fn set(name: str) -> bool needs { std.sys.Env } { (std.sys.Env.var(name) ?? "") != "" }
+fn set(name: str) -> bool needs { std.sys.Env } { (std.sys.Env.var(name) ?? "") != "" }
 
 /// Runs `program` with `text` as its input, if it is installed.
 priv fn feed(program: str, args: Vec<str>, text: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
