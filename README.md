@@ -79,7 +79,7 @@ A click answers a question only where the button goes down and up on that answer
 
 Your own changes are safe: a file that changed outside the model's turns is marked, and stays as it is unless you pick the choice that includes it. If a file changes between the list and your choice, nothing is touched. Changes you make while the model works count as the turn's, because nothing tells them apart.
 
-A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off.
+A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. The model's `bash` waits until they are made; a tool of an MCP server or of the runtime doesn't, so what it changes in the first tenth of a second may be missed. They last one to two months. `"snapshots": false` turns them off.
 
 ## Notifications
 
