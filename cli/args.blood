@@ -113,7 +113,7 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
   cheaphand -p MESSAGE      do one task and print the answer (- reads the message from standard input)
   cheaphand serve           the local server alone, for other front ends (a session starts it by itself)
   cheaphand stop            end the server and every session in it
-  cheaphand login           sign in to GitHub Copilot
+  cheaphand login           sign in to GitHub Copilot, if no GitHub sign-in is found by itself
   cheaphand setup           install the Copilot runtime cheaphand needs (uses npm)
   cheaphand sessions        this folder's sessions
   cheaphand skills          the skills a session here is told about

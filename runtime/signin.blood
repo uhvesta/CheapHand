@@ -1,0 +1,126 @@
+/// Which GitHub sign-in the runtime finds by itself: a token in the environment, its own stored
+/// sign-in, or the GitHub CLI's, in that order.
+///
+/// One case needs help. The GitHub CLI answers with `GH_TOKEN` or `GITHUB_TOKEN` when one is set,
+/// so a token that is there for something else, and that Copilot doesn't take, hides its sign-in.
+/// When nobody is signed in and such a token is set, the runtime is started once more without it.
+namespace cheaphand
+
+/// The variables that the GitHub CLI and other tools use too.
+pub const SHARED_TOKENS: Vec<str> = ["GH_TOKEN", "GITHUB_TOKEN"]
+pub const COPILOT_TOKEN: str = "COPILOT_GITHUB_TOKEN"
+
+@derive(Eq, Show)
+pub enum SignIn {
+    /// Someone is signed in. `who` is the login and where it came from, and `passed_over` names
+    /// the variables whose tokens Copilot didn't take.
+    In { who: str, passed_over: Vec<str> },
+    /// No sign-in works; `refused` names the variables whose tokens Copilot didn't take.
+    Nobody { refused: Vec<str> },
+    /// There is a sign-in, and GitHub couldn't be asked about it.
+    Unknown { why: str },
+    /// The runtime works, and no account was asked for.
+    Runs,
+    /// The runtime itself doesn't work.
+    Broken { why: str, fix: str },
+}
+
+/// Whether `env`, a list of `NAME=value`, gives `name` a value.
+pub fn has_var(env: Vec<str>, name: str) -> bool {
+    for v in env { if v.starts_with("$name=") && v.len() > name.len() + 1 { return true } }
+    false
+}
+
+/// The tokens in `env` that may be passed over.
+pub fn shared_tokens(env: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in SHARED_TOKENS { if has_var(env, name) { out.push(name.clone()) } }
+    out
+}
+
+pub fn without_vars(env: Vec<str>, names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in env {
+        let name = v.split("=")[0]
+        if !names.contains(name) { out.push(v.clone()) }
+    }
+    out
+}
+
+/// Why GitHub couldn't be asked, from the answer to `account.getCurrentAuth`; empty when it said
+/// no, or when there was nothing to ask about.
+pub fn unreachable(current: std.json.Value) -> str {
+    let why = ""
+    for e in copilot.json.get_texts(current, "authErrors") {
+        for code in ["(401)", "(403)", "(404)"] { if e.contains(code) { return "" } }
+        if why == "" { why = e.clone() }
+    }
+    why
+}
+
+pub fn nobody_text(refused: Vec<str>) -> str {
+    let how = "Sign in with /login, or in a shell with `cheaphand login` or `gh auth login`."
+    if refused.is_empty() { "No GitHub sign-in was found on this machine. $how" }
+    else { "Copilot doesn't take the token in ${std.text.join(refused, " or ")}, and no other GitHub sign-in was found. $how" }
+}
+
+pub fn passed_over_text(names: Vec<str>, who: str) -> str { "Copilot doesn't take the token in ${std.text.join(names, " or ")}, so this session is signed in as $who." }
+
+/// Starts the runtime and asks who is signed in; with `account` false, only whether it works.
+pub fn find_sign_in(program: str, env: Vec<str>, account: bool) -> SignIn needs { std.sys.Process, std.sys.Clock } {
+    let shared = shared_tokens(env)
+    let first = ask_sign_in(program, env, account)
+    let .Nobody { .. } = first else { return first }
+    let refused: Vec<str> = if has_var(env, COPILOT_TOKEN) { [COPILOT_TOKEN.clone()] } else { [] }
+    for n in shared { refused.push(n.clone()) }
+    if shared.is_empty() { return .Nobody { refused } }
+    match ask_sign_in(program, without_vars(env, shared), account) {
+        .In { who, .. } => .In { who: who.clone(), passed_over: shared },
+        .Nobody { .. } => .Nobody { refused },
+        other => other,
+    }
+}
+
+priv fn ask_sign_in(program: str, env: Vec<str>, account: bool) -> SignIn needs { std.sys.Process, std.sys.Clock } {
+    let c = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone() }) catch { std.sys.IoError { .. } => {
+        return .Broken { why: "the Copilot runtime can't be started", fix: "Run cheaphand setup again." }
+    } }
+    defer { copilot.Client.stop(move c) }
+    let hello = wait_for(mut c, "connect") catch { NoAnswer { why } => {
+        return .Broken { why: "the Copilot runtime doesn't answer: $why", fix: "Run cheaphand setup again." }
+    } }
+    let v = copilot.json.get_num(hello, "protocolVersion")
+    if v != copilot.PROTOCOL { return .Broken { why: "the runtime speaks protocol $v and cheaphand ${copilot.PROTOCOL}", fix: "Run cheaphand setup." } }
+    if !account { return .Runs }
+    let status = wait_for(mut c, "auth.getStatus") catch { NoAnswer { why } => { return .Unknown { why: why.clone() } } }
+    if copilot.json.get_flag(status, "isAuthenticated") { return .In { who: who_of(status), passed_over: [] } }
+    let current = wait_for(mut c, "account.getCurrentAuth") catch { NoAnswer { .. } => std.json.Value.Null }
+    let why = unreachable(current)
+    if why == "" { .Nobody { refused: [] } } else { .Unknown { why } }
+}
+
+/// `octo (via gh)`, from the answer to `auth.getStatus`.
+pub fn who_of(status: std.json.Value) -> str {
+    let text = copilot.json.get_text(status, "statusMessage")
+    if text == "" { copilot.json.get_text(status, "login") } else { text }
+}
+
+priv struct NoAnswer { why: str }
+
+priv fn wait_for(mut c: copilot.Client, method: str) -> std.json.Value needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
+    let id = c.call(method, copilot.json.Obj.new().done()) catch { std.sys.IoError { .. } => fail NoAnswer { why: "it ended" } }
+    let end = std.sys.Clock.now() + 20_000_000_000
+    while std.sys.Clock.now() < end {
+        let got: Vec<copilot.Message> = []
+        let open = c.poll(100_000_000, mut got) catch { copilot.BadFrame { .. } => false, std.sys.IoError { .. } => false }
+        for m in got {
+            match m {
+                .Reply { id: i, result } => if i == id { return result.clone() },
+                .Fault { id: i, message } => if i == id { fail NoAnswer { why: message.clone() } },
+                _ => {},
+            }
+        }
+        if !open { fail NoAnswer { why: "it ended" } }
+    }
+    fail NoAnswer { why: "nothing came for 20 seconds" }
+}

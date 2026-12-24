@@ -27,8 +27,9 @@ Then, in this repository:
 blood pkg fetch     # Blood's own packages, once
 blood build cheaphand.cli.main -o cheaphand
 ./cheaphand setup     # fetches the Copilot runtime (about 250 MB) into ~/.cheaphand; the first start offers it too
-./cheaphand login     # signs in to GitHub Copilot with a code
 ```
+
+There is nothing to sign in to if this machine already has a GitHub sign-in: a token in `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, the Copilot CLI's, or the GitHub CLI's (`gh auth login`), looked for in that order. A `GH_TOKEN` or `GITHUB_TOKEN` that Copilot doesn't take is passed over. If none is found, `/login` or `cheaphand login` signs you in with a code. The account needs Copilot.
 
 Put `cheaphand` on your `PATH` and start it in a project:
 
@@ -41,7 +42,7 @@ cheaphand -p "add a test for parse()" --yolo   # one task, with the answer on st
 
 `cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest. If something doesn't work, `cheaphand doctor` says what is missing and what to do about it, and prints what a bug report needs, without keys. `cheaphand completions bash` (or `zsh`, `fish`) writes completions for your shell.
 
-To update, pull, build again and run `cheaphand setup`. To remove it, run `cheaphand stop` and delete `~/.cheaphand` and the program; the sign-in is the Copilot runtime's, in `~/.copilot`.
+To update, pull, build again and run `cheaphand setup`. To remove it, run `cheaphand stop` and delete `~/.cheaphand` and the program; a sign-in made with `/login` is the Copilot runtime's, in the system's keychain or `~/.copilot`.
 
 ## In the terminal
 

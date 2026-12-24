@@ -227,6 +227,11 @@ priv fn run_stop(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
 
 /// Signs in to GitHub Copilot with a code typed at github.com. The runtime keeps the sign-in.
 priv fn run_login(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    if cheaphand.find_sign_in(cheaphand.find_runtime(config), cheaphand.own_env(), true) is cheaphand.SignIn.In { who, .. } {
+        let _ = put("You're signed in as $who, and cheaphand uses that. Sign in with a code instead? [y/N] ")
+        let said = read_line().trim().lower()
+        if said != "y" && said != "yes" { return 0 }
+    }
     let c = config.clone()
     c.provider = .Null
     let notes: Vec<str> = []
@@ -299,7 +304,19 @@ priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
         say("cheaphand: npm didn't install the runtime.")
         return 1
     }
-    say("Done.${if config.provider.is_null() { " Sign in with cheaphand login, or with /login inside." } else { "" }}")
+    if !config.provider.is_null() {
+        say("Done.")
+        return 0
+    }
+    match cheaphand.find_sign_in(at, cheaphand.own_env(), true) {
+        .In { who, .. } => say("Done. You're signed in to GitHub as $who, so there is nothing more to do."),
+        .Unknown { why } => say("Done. Your GitHub sign-in couldn't be checked: $why"),
+        .Broken { why, fix } => {
+            say("cheaphand: $why. $fix")
+            return 1
+        },
+        _ => say("Done. No GitHub sign-in that Copilot takes was found: sign in with cheaphand login or gh auth login."),
+    }
     0
 }
 

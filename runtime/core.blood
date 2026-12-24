@@ -17,6 +17,11 @@ pub enum Ask {
     Compact,
     /// A copy of the conversation before the message `at`.
     Branch { at: str, title: str, rewind: bool },
+    /// Why nobody is signed in.
+    AuthWhy,
+    /// Whether a sign-in has turned up since, and then that the session has it.
+    AuthAgain,
+    AuthApply { who: str },
     LoginBegin,
     LoginStep { flow: str },
     /// The four steps that put an edited context in place.
@@ -58,6 +63,8 @@ pub struct Fx {
     pub events: Vec<Event> = []
     /// End every running command.
     pub kill: bool = false
+    /// Start the runtime anew without these variables; its session isn't open yet.
+    pub start_without: Vec<str> = []
     /// Messages that have another id now.
     pub renamed: Vec<(str, str)> = []
     /// A copy of the conversation was made: its session, the message it stops before, its title,
@@ -83,6 +90,10 @@ pub struct CoreOptions {
     pub provider: std.json.Value = .Null
     /// The models of that provider, for a user to pick from.
     pub models: Vec<str> = []
+    /// Variables with a GitHub token that the runtime was given and that it can do without.
+    pub shared_tokens: Vec<str> = []
+    /// The runtime was given a token that is meant for Copilot.
+    pub copilot_token: bool = false
 }
 
 /// The id a consent to store a sign-in in a plain file is asked under.
@@ -139,6 +150,11 @@ pub struct Core {
     /// The organization requires that a person approves.
     priv locked: bool = false
     priv login_flow: str = ""
+    /// Variables whose tokens Copilot didn't take.
+    priv refused: Vec<str> = []
+    /// Nobody was signed in when last asked; `looking` while that is asked again.
+    priv signed_out: bool = false
+    priv looking: bool = false
     priv calls_made: u64 = 0
     /// The effort of a model that is picked and not yet in use.
     priv next_effort: str = ""
@@ -228,7 +244,13 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
         .Prompt { text } => {
             if text.trim() == "" { return }
             fx.events.push(.User { text: text.clone() })
-            if !c.ready || c.stage != Stage.None { c.waiting.push(text.clone()) } else { send(mut c, text, now, mut fx) }
+            if !c.ready || c.stage != Stage.None || c.looking { c.waiting.push(text.clone()) }
+            else if c.signed_out && !c.busy {
+                // `gh auth login` in another shell is enough.
+                c.waiting.push(text.clone())
+                c.looking = true
+                call(mut fx, "auth.getStatus", copilot.json.Obj.new().done(), .AuthAgain)
+            } else { send(mut c, text, now, mut fx) }
         },
         // The engine knows the messages and sends the one that is meant.
         .Run { .. } => {},
@@ -364,7 +386,7 @@ priv fn answer(mut c: Core, id: str, decision: Decision, feedback: str, mut fx: 
 pub fn Core.message(mut c: Core, m: copilot.Message, now: u64, mut fx: Fx) needs { std.sys.Fs } {
     match m {
         .Reply { id, result } => { if c.asks.remove(id) is .Some(ask) { reply(mut c, ask, result, now, mut fx) } },
-        .Fault { id, message } => { if c.asks.remove(id) is .Some(ask) { fault(mut c, ask, message, mut fx) } },
+        .Fault { id, message } => { if c.asks.remove(id) is .Some(ask) { fault(mut c, ask, message, now, mut fx) } },
         .Event { session, kind, id, data } => { if session == c.session { event(mut c, kind, id, data, now, mut fx) } },
         .Request { .. } | .Notice { .. } => {},
     }
@@ -380,12 +402,29 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
                 return
             }
             if c.opts.provider.is_null() { call(mut fx, "auth.getStatus", copilot.json.Obj.new().done(), .Auth) }
-            open_session(mut c, mut fx)
+            // With a token that may have to go, the session waits until it is known to be good.
+            if !waits_for_auth(c) { open_session(mut c, mut fx) }
         },
         .Auth => {
             if !copilot.json.get_flag(r, "isAuthenticated") {
-                fx.events.push(.Note { text: "You're not signed in to GitHub Copilot. Sign in with /login, or `cheaphand login` in a shell." })
+                call(mut fx, "account.getCurrentAuth", copilot.json.Obj.new().done(), .AuthWhy)
+                return
             }
+            c.signed_out = false
+            if !c.refused.is_empty() { fx.events.push(.Note { text: passed_over_text(c.refused, who_of(r)) }) }
+            if waits_for_auth(c) { open_session(mut c, mut fx) }
+        },
+        .AuthWhy => auth_why(mut c, r, mut fx),
+        .AuthAgain => {
+            if copilot.json.get_flag(r, "isAuthenticated") { call(mut fx, "session.gitHubAuth.applyCurrentState", copilot.of(c.session).done(), .AuthApply { who: who_of(r) }) }
+            else { looked(mut c, now, mut fx) }
+        },
+        .AuthApply { who } => {
+            if !r.is_null() {
+                c.signed_out = false
+                fx.events.push(.Note { text: "Signed in as $who." })
+            }
+            looked(mut c, now, mut fx)
         },
         .Open => {
             let model = copilot.json.get_text(copilot.json.get(r, "modelState"), "modelId")
@@ -465,9 +504,12 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
     }
 }
 
-priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
+priv fn fault(mut c: Core, ask: Ask, why: str, now: u64, mut fx: Fx) {
     match ask {
-        .Other | .Auth => {},
+        .Other => {},
+        .Auth => if waits_for_auth(c) { open_session(mut c, mut fx) },
+        .AuthWhy => auth_why(mut c, .Null, mut fx),
+        .AuthAgain | .AuthApply { .. } => looked(mut c, now, mut fx),
         .Connect | .Open | .Lean | .History => {
             // A model or an effort from the settings may not be there for this account.
             if ask is .Open && c.effort != "" {
@@ -887,6 +929,33 @@ priv fn begin_edit(mut c: Core, mut fx: Fx) {
 
 // ---------------------------------------------------------------- signing in
 
+priv fn waits_for_auth(c: Core) -> bool { c.opts.provider.is_null() && !c.opts.shared_tokens.is_empty() }
+
+/// Sends what waited for the sign-in to be looked up, also when there is still none: the runtime
+/// says so then.
+priv fn looked(mut c: Core, now: u64, mut fx: Fx) {
+    c.looking = false
+    flush_waiting(mut c, now, mut fx)
+}
+
+/// Nobody is signed in, and `r` may say why.
+priv fn auth_why(mut c: Core, r: std.json.Value, mut fx: Fx) {
+    c.signed_out = true
+    let why = unreachable(r)
+    if why != "" { fx.events.push(.Note { text: "Your GitHub sign-in can't be checked, because GitHub doesn't answer. `cheaphand doctor` says more." }) }
+    else if waits_for_auth(c) {
+        // The GitHub CLI may have a sign-in that these tokens hide.
+        fx.start_without = std.mem.replace(mut c.opts.shared_tokens, [])
+        for n in fx.start_without { c.refused.push(n.clone()) }
+        c.asks = Map.new()
+        return
+    } else {
+        if c.opts.copilot_token && !c.refused.contains(COPILOT_TOKEN) { c.refused.push(COPILOT_TOKEN.clone()) }
+        fx.events.push(.Note { text: nobody_text(c.refused) })
+    }
+    if waits_for_auth(c) { open_session(mut c, mut fx) }
+}
+
 priv fn login_step(mut c: Core, mut fx: Fx) {
     call(mut fx, "account.authenticate.advance", copilot.json.Obj.new().text("flowId", c.login_flow).done(), .LoginStep { flow: c.login_flow.clone() })
 }
@@ -903,6 +972,7 @@ priv fn login_result(mut c: Core, r: std.json.Value, mut fx: Fx) {
         fx.events.push(.Permission { id: PLAINTEXT, call: "", tool: "sign-in", detail: "This machine has no keychain the Copilot runtime can use. Allow it to keep the sign-in in a plain file in its own folder (~/.copilot)?" })
     } else if kind == "completed" {
         let a = copilot.json.get(r, "account")
+        c.signed_out = false
         fx.events.push(.SignedIn { login: copilot.json.get_text(a, "login") })
         let id = copilot.json.get_text(a, "accountId")
         if c.ready && id != "" { call(mut fx, "session.account.setActive", copilot.of(c.session).text("accountId", id).done(), .Other) }

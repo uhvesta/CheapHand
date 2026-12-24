@@ -146,7 +146,7 @@ fn open_world(s: Setup, script: Vec<Say>) -> World
     std.sys.write_text("$home/config.json", (move o).done().encode())?
     let cmd = std.sys.command("env")
     // No account of this machine takes part.
-    for a in ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "CHEAPHAND_HOME=$home", "COPILOT_HOME=${s.dir}/copilot", "HOME=${s.dir}", "SCRIPTED_KEY=none", s.program.clone(), "serve", "--leave"] { std.sys.arg(mut cmd, a) }
+    for a in ["-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "COPILOT_GITHUB_TOKEN", "CHEAPHAND_HOME=$home", "COPILOT_HOME=${s.dir}/copilot", "HOME=${s.dir}", "SCRIPTED_KEY=none", s.program.clone(), "serve", "--leave"] { std.sys.arg(mut cmd, a) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: std.sys.Stream.Inherit, ..std.sys.SpawnOptions.piped() })?
     errdefer std.sys.IoChild.abort(move child)
     let socket = connect(home)?

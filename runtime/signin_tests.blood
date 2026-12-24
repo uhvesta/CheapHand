@@ -1,0 +1,106 @@
+/// How a sign-in is found, and what happens to a token that Copilot doesn't take.
+namespace cheaphand.signin_tests
+
+const OUT: str = r#"{"isAuthenticated": false}"#
+const REFUSED: str = r#"{"authErrors": ["Failed to fetch PAT user login (401): GitHub returned: Bad credentials"]}"#
+
+fn core(tokens: Vec<str>) -> cheaphand.Core {
+    cheaphand.Core.new(cheaphand.CoreOptions { home: "/h", cwd: "/w", system: "s", shared_tokens: tokens.clone() }, "s1", false)
+}
+
+fn answer(mut c: cheaphand.Core, move ask: cheaphand.Ask, reply: str) -> cheaphand.Fx needs { std.sys.Fs } {
+    c.sent(9, move ask)
+    let fx = cheaphand.Fx {}
+    c.message(.Reply { id: 9, result: std.json.Value.parse(reply) ?? .Null }, 0, mut fx)
+    fx
+}
+
+fn calls(fx: cheaphand.Fx) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in fx.calls { out.push(c.method.clone()) }
+    out
+}
+
+fn notes(fx: cheaphand.Fx) -> str {
+    let out: Vec<str> = []
+    for e in fx.events { if e is .Note { text } { out.push(text.clone()) } }
+    std.text.join(out, "\n")
+}
+
+const HELLO: str = "{\"protocolVersion\": 4}"
+
+test "tokens that are shared with other tools can go, and Copilot's own stays" {
+    let env: Vec<str> = ["PATH=/bin", "GITHUB_TOKEN=a=b", "GH_TOKEN="]
+    assert cheaphand.shared_tokens(env) == ["GITHUB_TOKEN"]
+    assert cheaphand.without_vars(env, ["GITHUB_TOKEN"]) == ["PATH=/bin", "GH_TOKEN="]
+    env.push("COPILOT_GITHUB_TOKEN=c")
+    assert cheaphand.shared_tokens(env) == ["GITHUB_TOKEN"] && cheaphand.without_vars(env, cheaphand.shared_tokens(env)).contains("COPILOT_GITHUB_TOKEN=c")
+}
+
+test "a session without such a token opens at once" {
+    provide { std.sys.MemFs } {
+        let c = core([])
+        assert calls(answer(mut c, .Connect, HELLO)) == ["auth.getStatus", "session.create"]
+        assert calls(answer(mut c, .Auth, OUT)) == ["account.getCurrentAuth"]
+        let fx = answer(mut c, .AuthWhy, "{}")
+        assert fx.start_without.is_empty() && notes(fx).starts_with("No GitHub sign-in was found")
+    }
+}
+
+test "a good token opens the session once it is known to be good" {
+    provide { std.sys.MemFs } {
+        let c = core(["GH_TOKEN"])
+        assert calls(answer(mut c, .Connect, HELLO)) == ["auth.getStatus"]
+        let fx = answer(mut c, .Auth, r#"{"isAuthenticated": true, "statusMessage": "octo (via GH_TOKEN)"}"#)
+        assert calls(fx) == ["session.create"] && notes(fx) == ""
+    }
+}
+
+test "a token that is refused makes way for another sign-in" {
+    provide { std.sys.MemFs } {
+        let c = core(["GITHUB_TOKEN"])
+        let _ = answer(mut c, .Connect, HELLO)
+        let _ = answer(mut c, .Auth, OUT)
+        let fx = answer(mut c, .AuthWhy, REFUSED)
+        assert fx.start_without == ["GITHUB_TOKEN"] && fx.calls.is_empty() && fx.events.is_empty()
+        // The new runtime.
+        assert calls(answer(mut c, .Connect, HELLO)) == ["auth.getStatus", "session.create"]
+        let found = answer(mut c, .Auth, r#"{"isAuthenticated": true, "statusMessage": "octo (via gh)"}"#)
+        assert found.calls.is_empty() && notes(found) == "Copilot doesn't take the token in GITHUB_TOKEN, so this session is signed in as octo (via gh)."
+        // Or nobody is signed in there either, and that is the end of it.
+        let none = answer(mut c, .AuthWhy, "{}")
+        assert none.start_without.is_empty() && notes(none).contains("the token in GITHUB_TOKEN, and no other")
+    }
+}
+
+test "without a network the token stays and nobody is told to sign in" {
+    provide { std.sys.MemFs } {
+        let c = core(["GITHUB_TOKEN"])
+        let _ = answer(mut c, .Connect, HELLO)
+        let fx = answer(mut c, .AuthWhy, r#"{"authErrors": ["Failed to fetch PAT user login: network fetch failed"]}"#)
+        assert fx.start_without.is_empty() && calls(fx) == ["session.create"]
+        assert notes(fx).contains("GitHub doesn't answer") && !notes(fx).contains("/login")
+    }
+}
+
+test "a sign-in from elsewhere is found with the next message" {
+    provide { std.sys.MemFs } {
+        let c = core([])
+        c.ready = true
+        let _ = answer(mut c, .AuthWhy, "{}")
+        let fx = cheaphand.Fx {}
+        c.command(.Prompt { text: "hi" }, 0, mut fx)
+        assert calls(fx) == ["auth.getStatus"]
+        let found = answer(mut c, .AuthAgain, r#"{"isAuthenticated": true, "statusMessage": "octo (via gh)"}"#)
+        assert calls(found) == ["session.gitHubAuth.applyCurrentState"]
+        let sent = answer(mut c, .AuthApply { who: "octo (via gh)" }, r#"{"selectionId": "x"}"#)
+        assert calls(sent).contains("session.send") && notes(sent) == "Signed in as octo (via gh)."
+        // Still nobody: the message goes out, and the runtime says what is wrong.
+        let d = core([])
+        d.ready = true
+        let _ = answer(mut d, .AuthWhy, "{}")
+        let again = cheaphand.Fx {}
+        d.command(.Prompt { text: "hi" }, 0, mut again)
+        assert calls(answer(mut d, .AuthAgain, OUT)).contains("session.send")
+    }
+}

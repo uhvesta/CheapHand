@@ -6,6 +6,7 @@ namespace cheaphand
 pub struct Engine {
     pub core: Core
     client: copilot.Client
+    priv launch: copilot.Launch
     jobs: Vec<Job>
     priv output_limit: u64
     priv user_home: str
@@ -79,10 +80,12 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
     if !place.trusted && place.has_project_files() {
         notes.push("This folder's instructions, skills, plugins and servers are not loaded, because it isn't trusted. Use /trust, or start with --trust.")
     }
+    let env = own_env()
     let opts = CoreOptions {
         home: c.home.clone(), cwd: s.cwd.clone(), system: build_prompt(c, kit, today(), os_name()),
         model, effort, yolo: c.yolo, bash_timeout: c.bash_timeout,
         compact: c.compact, builtins: c.tools.clone(), agents: c.agents, mcp: kit.mcp.clone(), hook_dirs, provider, models: copilot.json.get_texts(c.provider, "models"),
+        shared_tokens: shared_tokens(env), copilot_token: has_var(env, COPILOT_TOKEN),
     }
     let core = Core.new(move opts, if s.resume == "" { new_id() } else { s.resume.clone() }, s.resume != "")
     core.title = known.title.clone()
@@ -92,11 +95,11 @@ pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
         files.turns = Turns.load(c.home, s.resume)
         for t in files.turns.list { if t.event != "" { core.known_files.insert(t.event.clone(), t.files.clone()) } }
     }
-    let env = own_env()
-    let client = copilot.Client.start(copilot.Launch { program: program.clone(), env: env.clone(), log: open_log(c.home, "runtime") }) catch {
+    let launch = copilot.Launch { program: program.clone(), env: env.clone(), log: open_log(c.home, "runtime") }
+    let client = copilot.Client.start(launch) catch {
         std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
     }
-    let e = Engine { core, client, files, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), origin: known.origin.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
+    let e = Engine { core, client, launch, files, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit, user_home: c.user_home.clone(), env, prompts: kit.prompts.clone(), kinds: kit.agents.clone(), origin: known.origin.clone(), child_system: build_prompt(c, kit, today(), os_name(), true) }
     let fx = Fx {}
     e.core.start(mut fx)
     let out: Vec<Event> = []
@@ -144,7 +147,7 @@ priv fn today() -> str needs { std.sys.Clock } {
 }
 
 /// The environment of whoever started this session, which its commands inherit.
-priv fn own_env() -> Vec<str> needs { std.sys.Env } {
+pub fn own_env() -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for v in std.sys.Env.vars() { out.push("${v.0}=${v.1}") }
     out
@@ -357,6 +360,21 @@ priv fn Engine.show(mut e: Engine, who: str, ev: Event, mut out: Vec<Event>) {
 }
 
 /// Does what the core of session `who` asked for.
+/// Puts a new runtime in place of one that has no session open, without these variables.
+priv fn Engine.start_again(mut e: Engine, names: Vec<str>, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    e.launch.env = without_vars(e.launch.env, names)
+    let next = copilot.Client.start(e.launch) catch { std.sys.IoError { .. } => {
+        out.push(.Error { text: "The Copilot runtime can't be started again." })
+        out.push(.Stopped)
+        return
+    } }
+    let old = std.mem.replace(mut e.client, move next)
+    copilot.Client.stop(move old)
+    let fx = Fx {}
+    e.core.start(mut fx)
+    e.apply(e.core.session.clone(), move fx, mut out)
+}
+
 fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let mine = who == e.core.session
     let save = false
@@ -379,6 +397,7 @@ fn Engine.apply(mut e: Engine, who: str, move fx: Fx, mut out: Vec<Event>) needs
         e.move_jobs("stopped by the user", mut out)
     }
     if mine {
+        if !fx.start_without.is_empty() { e.start_again(fx.start_without, mut out) }
         for r in fx.renamed { for t in mut e.files.turns.list { if t.event == r.0 { t.event = r.1.clone() } } }
         if fx.branched is .Some(b) { e.branched(b.0, b.1, b.2, b.3) }
         for ev in fx.events { if ev is .Idle { .. } { e.end_turn(mut out) } }

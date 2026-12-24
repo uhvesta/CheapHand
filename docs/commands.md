@@ -26,7 +26,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/trust` | Load this project's skills and rules |
 | `/yolo` | Stop asking before commands |
 | `/usage` | Tokens of this session |
-| `/login` | Sign in to GitHub Copilot |
+| `/login` | Sign in to GitHub Copilot, if no GitHub sign-in was found by itself |
 | `/detach` | Leave while the model goes on |
 | `/quit` | End the session and leave |
 

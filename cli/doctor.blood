@@ -74,48 +74,21 @@ fn run_doctor(cwd: str) -> u8 needs { std.sys.Host } {
     if r.bad == 0 { 0 } else { 1 }
 }
 
-/// Starts the runtime, and asks who is signed in.
+/// Whether the runtime works, and who is signed in.
 priv fn ask_runtime(mut r: Report, config: cheaphand.Config, program: str) needs { std.sys.Host } {
-    let c = copilot.Client.start(copilot.Launch { program: program.clone() }) catch { std.sys.IoError { .. } => {
-        r.wrong("the Copilot runtime can't be started", "Run cheaphand setup again.")
-        return
-    } }
-    defer { copilot.Client.stop(move c) }
-    let hello = wait_for(mut c, "connect") catch { NoAnswer { why } => {
-        r.wrong("the Copilot runtime doesn't answer: $why", "Run cheaphand setup again.")
-        return
-    } }
-    let v = copilot.json.get_num(hello, "protocolVersion")
-    if v != copilot.PROTOCOL {
-        r.wrong("the runtime speaks protocol $v and cheaphand ${copilot.PROTOCOL}", "Run cheaphand setup.")
-        return
+    match cheaphand.find_sign_in(program, cheaphand.own_env(), config.provider.is_null()) {
+        .Runs => {},
+        .In { who, passed_over } => {
+            r.ok("signed in to GitHub Copilot as $who")
+            if !passed_over.is_empty() { r.hint("Copilot doesn't take the token in ${std.text.join(passed_over, " or ")}", "cheaphand passes it over and uses the sign-in above.") }
+        },
+        .Nobody { refused } => {
+            let what = if refused.is_empty() { "no GitHub sign-in was found" } else { "Copilot doesn't take the token in ${std.text.join(refused, " or ")}, and no other GitHub sign-in was found" }
+            r.wrong(what, "Run cheaphand login, or gh auth login.")
+        },
+        .Unknown { why } => r.wrong("your GitHub sign-in can't be checked: $why", "Check the network."),
+        .Broken { why, fix } => r.wrong(why, fix),
     }
-    if !config.provider.is_null() { return }
-    let who = wait_for(mut c, "auth.getStatus") catch { NoAnswer { why } => {
-        r.wrong("the sign-in can't be looked up: $why", "Check the network.")
-        return
-    } }
-    if copilot.json.get_flag(who, "isAuthenticated") { r.ok("signed in to GitHub Copilot") } else { r.wrong("not signed in to GitHub Copilot", "Run cheaphand login.") }
-}
-
-priv struct NoAnswer { why: str }
-
-priv fn wait_for(mut c: copilot.Client, method: str) -> std.json.Value needs { std.sys.Host } fails { NoAnswer } {
-    let id = c.call(method, copilot.json.Obj.new().done()) catch { std.sys.IoError { .. } => fail NoAnswer { why: "it ended" } }
-    let end = std.sys.Clock.now() + 20_000_000_000
-    while std.sys.Clock.now() < end {
-        let got: Vec<copilot.Message> = []
-        let open = c.poll(100_000_000, mut got) catch { copilot.BadFrame { .. } => false, std.sys.IoError { .. } => false }
-        for m in got {
-            match m {
-                .Reply { id: i, result } => if i == id { return result.clone() },
-                .Fault { id: i, message } => if i == id { fail NoAnswer { why: message.clone() } },
-                _ => {},
-            }
-        }
-        if !open { fail NoAnswer { why: "it ended" } }
-    }
-    fail NoAnswer { why: "nothing came for 20 seconds" }
 }
 
 priv fn last_lines(text: str, n: u64) -> str {

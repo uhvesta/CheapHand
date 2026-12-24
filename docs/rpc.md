@@ -50,7 +50,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
 - `resume` takes up a saved session, with its earlier messages as events before `ready`. If it is open already the client joins it (`joined` is `true`) and gets everything that happened there so far, a question that waits included.
-- `env` is an object of environment variables for the session's commands. Without it they get the server's own, which is seldom what a user expects.
+- `env` is an object of environment variables for the session: its commands get it, and the sign-in is looked for in it (a token, or `gh` on its `PATH`). Without it the server's own is used, which is seldom what a user expects.
 - Closing the connection leaves every session it watched.
 
 Commands all take `session`:
