@@ -1,0 +1,34 @@
+/// The clipboard. Over SSH only the terminal can reach the user's, through the OSC 52 sequence;
+/// on this machine a program can, and some terminals don't know the sequence. Inside tmux, tmux
+/// keeps the text and hands it to its terminal.
+namespace cheaphand.tui
+
+/// Puts `text` on the clipboard. Answers `false` when it was only sent to a terminal that isn't
+/// known to take it.
+pub fn put_clipboard(text: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if set("TMUX") && feed("tmux", ["load-buffer", "-w", "-"], text) { return true }
+    if !set("SSH_CONNECTION") && !set("SSH_TTY") {
+        if std.os.target() is .MacOs && feed("pbcopy", [], text) { return true }
+        if set("WAYLAND_DISPLAY") && feed("wl-copy", [], text) { return true }
+        if set("DISPLAY") && (feed("xclip", ["-selection", "clipboard"], text) || feed("xsel", ["--clipboard", "--input"], text)) { return true }
+    }
+    let caps = terminal.caps_from_env()
+    let _ = try std.sys.Stdio.write_out(terminal.clip_seq_for(text, caps.mux))
+    caps.osc52
+}
+
+priv fn set(name: str) -> bool needs { std.sys.Env } { (std.sys.Env.var(name) ?? "") != "" }
+
+/// Runs `program` with `text` as its input, if it is installed.
+priv fn feed(program: str, args: Vec<str>, text: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.sys.which(program, std.sys.WhichMode.AllowScripts) is .None { return false }
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions { stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return false }
+    let sent = try child.write_all(text)
+    child.close_stdin()
+    let exit = (try child.wait_within(2_000_000_000)).ok() ?? .None
+    std.sys.IoChild.abort(move child)
+    sent is .Ok(_) && exit is .Some(x) && x is .Code { code } && code == 0
+}

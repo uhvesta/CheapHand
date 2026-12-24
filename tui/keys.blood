@@ -2,11 +2,12 @@
 namespace cheaphand.tui
 
 /// Slash commands: name, arguments and what each does.
-priv const COMMANDS: [(str, str, str); 16] = [
+priv const COMMANDS: [(str, str, str); 17] = [
     ("help", "", "keys and commands"),
     ("model", "[NAME [EFFORT]]", "pick or name a model"),
     ("new", "", "start a new session"),
     ("resume", "", "go on with an earlier session"),
+    ("copy", "[code|output|command]", "copy the last answer, or part of it"),
     ("compact", "", "summarize to free up context"),
     ("skills", "", "list the skills (/NAME runs one)"),
     ("plugins", "", "list the plugins"),
@@ -21,7 +22,9 @@ priv const COMMANDS: [(str, str, str); 16] = [
     ("exit", "", "the same as /quit"),
 ]
 
-priv const KEYS: str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
+priv const KEYS: str = "Drag over text to copy it. Click a command or a thought to open or fold it, and click an answer to a question to give it.
+Tab goes from block to block: Enter opens or folds it, Ctrl-Y copies it. Ctrl-Y alone copies the selection or the last answer.
+End goes back to the bottom. Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages.
 Esc stops the model. A message sent while it works reaches it at its next step.
 !COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself.
 Ctrl-O shows tool output and thinking in full, PgUp, PgDn and the wheel scroll, and Ctrl-C twice or Ctrl-D leaves."
@@ -74,6 +77,11 @@ pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
     let ctrl = (k.mods & terminal.MOD_CTRL) != 0
     let warned = s.warned
     s.warned = false
+    if ctrl && k.code == 'y' {
+        s.copy_best()
+        return
+    }
+    s.selection = .None
     if ctrl && k.code == 'c' {
         if !s.input.is_empty() {
             s.input.clear()
@@ -89,6 +97,7 @@ pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
     }
     if ctrl && k.code == 'o' {
         s.whole = !s.whole
+        for e in mut s.entries { e.open = .None }
         return
     }
     if k.code == terminal.KEY_PAGE_UP || k.code == terminal.KEY_PAGE_DOWN {
@@ -96,6 +105,24 @@ pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
         return
     }
     if s.list != List.None && s.list_key(k) { return }
+    if k.code == terminal.KEY_END && s.up > 0 {
+        s.up = 0
+        return
+    }
+    if k.code == terminal.KEY_TAB && s.input.is_empty() {
+        s.step((k.mods & terminal.MOD_SHIFT) == 0)
+        return
+    }
+    if s.cursor is .Some(i) && s.input.is_empty() && i < s.entries.len() {
+        if k.code == terminal.KEY_ENTER {
+            s.fold(i)
+            return
+        }
+        if k.code == terminal.KEY_ESCAPE {
+            s.cursor = .None
+            return
+        }
+    }
     if !s.questions.is_empty() && s.input.is_empty() && !ctrl && s.question_key(k) { return }
     if k.code == terminal.KEY_UP && s.input.cursor_coords().1 == 0 {
         s.recall(true)
@@ -112,6 +139,7 @@ pub fn Screen.key(mut s: Screen, k: tui.KeyEvent) {
         },
         .Changed => {
             s.said_at = s.said.len()
+            s.cursor = .None
             s.offer()
         },
         .None => {},
@@ -151,22 +179,29 @@ priv fn Screen.list_key(mut s: Screen, k: tui.KeyEvent) -> bool {
             return true
         }
         if k.code == terminal.KEY_ENTER && k.mods == 0 {
-            s.input.set_text("/${pick.value}")
-            s.hide()
-            s.submit()
+            s.take_choice()
             return true
         }
         return false
     }
     if k.code == terminal.KEY_ENTER {
-        let list = s.list
-        s.hide()
-        s.picked_one(list, pick.value)
+        s.take_choice()
         return true
     }
     // Typing goes back to the message.
     s.hide()
     false
+}
+
+/// Does what the chosen line of the list means.
+fn Screen.take_choice(mut s: Screen) {
+    let list = s.list
+    let pick = s.choices[s.at].clone()
+    s.hide()
+    if list == List.Commands {
+        s.input.set_text("/${pick.value}")
+        s.submit()
+    } else { s.picked_one(list, pick.value) }
 }
 
 priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
@@ -188,6 +223,7 @@ priv fn Screen.picked_one(mut s: Screen, list: List, value: str) {
             s.tell(.Model { id, effort: value.clone() })
         },
         .Sessions => s.open(value),
+        .Copies => s.keep(value, "the code block"),
         .None | .Commands => {},
     }
 }
@@ -200,7 +236,7 @@ priv fn Screen.question_key(mut s: Screen, k: tui.KeyEvent) -> bool {
     true
 }
 
-priv fn Screen.decide(mut s: Screen, decision: cheaphand.Decision, why: str) {
+fn Screen.decide(mut s: Screen, decision: cheaphand.Decision, why: str) {
     let q = s.questions[0].clone()
     let to: State = if decision == cheaphand.Decision.Deny { .Denied } else { .Running }
     s.mark(q.agent, q.call, .Asking, to)
@@ -248,6 +284,7 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
         }
     } else if name == "new" { s.open("") }
     else if name == "resume" { s.ask("session.list", obj().text("cwd", s.cwd).done(), .Sessions) }
+    else if name == "copy" { s.copy_named(rest) }
     else if name == "compact" { s.tell(.Compact) }
     else if name == "skills" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Skills }) }
     else if name == "plugins" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Plugins }) }

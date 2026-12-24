@@ -24,6 +24,8 @@ pub struct Entry {
     pub steps: Vec<Step> = []
     /// Pieces are still coming.
     pub live: bool = false
+    /// The user opened or folded this one; otherwise it goes with the rest.
+    pub open: Option<bool> = .None
     priv lines: Vec<Line> = []
     priv width: u64 = 0
     priv whole: bool = false
@@ -40,7 +42,8 @@ priv const MOST_OUTPUT: u64 = 2000
 pub fn Entry.touch(mut e: Entry) { e.width = 0 }
 
 /// The entry's lines at `width` columns, laid out again only when something changed.
-pub fn Entry.layout(mut e: Entry, width: u64, whole: bool) -> u64 {
+pub fn Entry.layout(mut e: Entry, width: u64, all: bool) -> u64 {
+    let whole = e.open ?? all
     if e.width != width || e.whole != whole {
         e.lines = e.draw(width, whole)
         e.width = width
@@ -49,13 +52,26 @@ pub fn Entry.layout(mut e: Entry, width: u64, whole: bool) -> u64 {
     e.lines.len()
 }
 
+/// How many lines it took when it was last laid out.
+pub fn Entry.height(e: Entry) -> u64 { e.lines.len() }
+
+/// Whether it can be opened and folded.
+pub fn Entry.folds(e: Entry) -> bool { e.kind == Kind.Tool || e.kind == Kind.Thinking }
+
+/// What copying it takes, and what to call that.
+pub fn Entry.source(e: Entry) -> (str, str) {
+    if e.kind != Kind.Tool { return (e.text.clone(), if e.kind == Kind.Answer { "the answer" } else { "the block" }) }
+    let (body, _) = split_status(e, e.tool == "bash" || e.tool == "!" || e.tool == "agent")
+    if body.trim() == "" { (e.args.clone(), "the command") } else { (clean(body), "the output") }
+}
+
 pub fn Entry.line(e: Entry, i: u64) -> Line { e.lines[i].clone() }
 
 /// Puts `mark` in front of the first line and blanks in front of the others.
 priv fn marked(mark: str, look: Look, move ls: Vec<Line>) -> Vec<Line> {
     let out: Vec<Line> = []
     for l in ls {
-        let n = Line {}
+        let n = Line { margin: l.margin + 2, join: l.join }
         n.add(if out.is_empty() { "$mark " } else { "  " }, look)
         for s in l.spans { n.spans.push(s.clone()) }
         out.push(n)
@@ -68,7 +84,7 @@ priv fn Entry.draw(e: Entry, width: u64, whole: bool) -> Vec<Line> {
     let quiet = Look { ink: .Quiet }
     match e.kind {
         .User => marked("›", Look { ink: .Accent, bold: true }, wrap(e.text, w, Look { bold: true })),
-        .Answer => marked(" ", Look {}, markdown(e.text, w)),
+        .Answer => marked(" ", Look {}, if e.live { markdown(e.text, w) } else { joined_markdown(e.text, w) }),
         .Note => marked("·", quiet, wrap(e.text, w, quiet)),
         .Error => marked("!", Look { ink: .Danger, bold: true }, wrap(e.text, w, Look { ink: .Danger })),
         .Thinking => {

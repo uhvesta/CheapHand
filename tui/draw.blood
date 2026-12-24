@@ -29,16 +29,32 @@ pub fn Screen.window(mut s: Screen, width: u64, rows: u64) -> Vec<Line> {
     let whole = s.whole
     for e in mut s.entries { total += e.layout(width, whole) + 1 }
     if total > 0 { total -= 1 }
+    if width != s.width { s.selection = .None }
+    // What is in view stays there while text is added below it.
+    if s.up > 0 && width == s.width && total > s.total {
+        s.up += total - s.total
+        s.fresh = true
+    }
+    s.width = width
+    s.total = total
     let most = if total > rows { total - rows } else { 0 }
     if s.up > most { s.up = most }
+    if s.up == 0 { s.fresh = false }
     let end = total - s.up
     let start = if end > rows { end - rows } else { 0 }
+    s.top = start
     let out: Vec<Line> = []
     let at: u64 = 0
     for i in 0..s.entries.len() {
-        let n = s.entries[i].layout(width, whole)
+        let n = s.entries[i].height()
         if at < end && at + n + 1 > start {
-            for k in 0..n { if at + k >= start && at + k < end { out.push(s.entries[i].line(k)) } }
+            for k in 0..n {
+                if at + k < start || at + k >= end { continue }
+                let l = s.entries[i].line(k)
+                if k == 0 && s.cursor == .Some(i) && !l.spans.is_empty() { l.spans[0].look.reverse = true }
+                if s.selection is .Some(sel) && sel.span(at + k) is .Some(c) { l = l.marked(c.0, c.1) }
+                out.push(l)
+            }
             if at + n >= start && at + n < end { out.push(Line {}) }
         }
         at += n + 1
@@ -52,7 +68,15 @@ pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
     let height = v.height().to_u64()
     if width < 10 || height < 6 { return }
     let now = v.now()
+    s.now = now
     if s.busy && s.since == 0 { s.since = now }
+    let id = if s.questions.is_empty() { "" } else { s.questions[0].id.clone() }
+    if id != s.asked_id {
+        s.asked_id = id
+        s.asked_at = now
+    }
+    s.creep(now)
+    s.hits = []
     let below = s.below(width - 2)
     let box = s.message_box(width - 3)
     let input_rows = std.num.clamp(box.0.len(), 1, std.num.min(INPUT_ROWS, height / 3))
@@ -64,10 +88,14 @@ pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
     let rows = height - fixed - below.len()
     s.page = rows
     let window = if s.entries.is_empty() { s.greeting(width) } else { s.window(width, rows) }
+    // The rows of a list or a question are known only now.
+    for h in mut s.hits { h.row += rows + 1 }
+    let sign = s.down_sign(width)
+    if s.up > 0 { s.hits.push(Hit { row: rows, from: 0, to: width, what: .Down }) }
     let theme = v.theme()
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.col(tui.Box { width: .Fill, height: .Fixed { cells: rows.to_u16() }, clip: true }) { mut v => for l in window { put(mut v, l) } }
-        v.divider()
+        if s.up > 0 { put(mut v, sign) } else { v.divider() }
         for l in below { put(mut v, l) }
         for i in first..first + input_rows {
             let l = Line.of(if i == 0 { "› " } else { "  " }, Look { ink: .Accent, bold: true })
@@ -76,10 +104,22 @@ pub fn Screen.draw<Msg>(mut s: Screen, mut v: tui.View<Msg>) {
         }
         let (left, right) = s.footer(now)
         v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1 }, gap: 1 }) { mut v =>
-            v.text(left, tui.TextOptions { width: .Fill, foreground: if !s.questions.is_empty() || s.warned { theme.warn.foreground } else if s.busy { theme.link.foreground } else { theme.faint.foreground } })
+            v.text(left, tui.TextOptions { width: .Fill, foreground: if !s.questions.is_empty() || s.warned { theme.warn.foreground } else if s.busy || s.now < s.flash_until { theme.link.foreground } else { theme.faint.foreground } })
             v.text(right, tui.TextOptions { foreground: if s.yolo { theme.warn.foreground } else { theme.faint.foreground } })
         }
     }
+}
+
+/// The line above the message box while there is more below what is in view.
+priv fn Screen.down_sign(s: Screen, width: u64) -> Line {
+    let text = if s.fresh { " ↓ new text below, End shows it " } else { " ↓ ${s.up} lines below, End goes there " }
+    let faint = Look { ink: .Faint }
+    let l = Line.of("──", faint)
+    l.add(text, Look { ink: if s.fresh { .Accent } else { .Quiet } })
+    let rule: str = ""
+    for _ in 0..(if width > std.text.str_width(text) + 2 { width - std.text.str_width(text) - 2 } else { 0 }) { rule.push("─") }
+    l.add(rule, faint)
+    l
 }
 
 /// The typed message wrapped to `width` columns with its caret, and the row the caret is in.
@@ -161,7 +201,7 @@ priv fn Screen.task_of(s: Screen, call: str) -> str {
 }
 
 /// The list to pick from, or else the question that waits.
-priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
+priv fn Screen.below(mut s: Screen, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     let faint = Look { ink: .Faint }
     if s.list != List.None {
@@ -170,6 +210,7 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
         for c in s.choices { wide = std.num.max(wide, std.num.min(std.text.str_width(c.label), 46)) }
         for i in from..std.num.min(from + LIST_ROWS, s.choices.len()) {
             let c = s.choices[i].clone()
+            s.hits.push(Hit { row: out.len(), from: 0, to: width + 2, what: .Choice { i } })
             let on = i == s.at
             let l = Line.of(if on { "› " } else { "  " }, Look { ink: .Accent, bold: true })
             let label = cheaphand.text.cut(cheaphand.text.first_line(c.label, wide), wide)
@@ -182,13 +223,14 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
             l.add(cheaphand.text.cut(c.hint, if width > wide + 4 { width - wide - 4 } else { 1 }), faint)
             out.push(l)
         }
-        if s.list != List.Commands { out.push(Line.of("  Enter picks, Esc leaves it as it is", faint)) }
+        if s.list != List.Commands { out.push(Line.of("  Enter or a click picks, Esc leaves it as it is", faint)) }
         return out
     }
     if s.questions.is_empty() { return out }
     let q = s.questions[0].clone()
-    let who = if q.agent == "" { "" } else { "  sub-agent: ${s.task_of(q.agent)}" }
-    out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}$who${if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }}", Look { ink: .Warn, bold: true }))
+    let more = if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }
+    let who = if q.agent == "" { "" } else { "  sub-agent ${s.task_of(q.agent)}" }
+    out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}$more$who", Look { ink: .Warn, bold: true }))
     let body = wrap(q.detail, width - 2, Look {})
     let hidden = if body.len() > QUESTION_ROWS { body.len() - QUESTION_ROWS } else { 0 }
     // What is approved has to be visible, so the end shows too when the middle doesn't fit.
@@ -209,6 +251,16 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
     keys.add(if std.text.str_width(long) + 18 <= width { long } else { " always this session   " }, faint)
     keys.add("n", Look { ink: .Warn, bold: true })
     keys.add(" no", faint)
+    // Each key and its word can be clicked, and nothing else in the question.
+    let col: u64 = 0
+    let answers: [cheaphand.Decision; 3] = [.Once, .Always, .Deny]
+    for i in 0..3u64 {
+        let word = keys.spans[i * 2].text.clone()
+        let after = keys.spans[i * 2 + 1].text.clone()
+        let wide = std.text.str_width(word) + std.text.str_width(after.trim_end())
+        s.hits.push(Hit { row: out.len(), from: col + (if i == 0 { 2 } else { 0 }), to: col + wide, what: .Decide { d: answers[i] } })
+        col += std.text.str_width(word) + std.text.str_width(after)
+    }
     out.push(keys)
     out
 }
@@ -217,6 +269,7 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
 priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
     let left = if s.warned { "Ctrl-C again ends the session and leaves" }
         else if s.gone { "The server is gone" }
+        else if now < s.flash_until { s.flashed.clone() }
         else if !s.questions.is_empty() { "Waiting for you" }
         else if s.busy {
             let n = s.agents_at_work()
@@ -224,7 +277,6 @@ priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
             let secs = if now > s.since { (now - s.since) / 1_000_000_000 } else { 0 }
             "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}$agents, Esc stops"
         }
-        else if s.up > 0 { "${s.up} lines below" }
         else if s.session != "" && !s.ready { "${tui.kit.spinner_glyph(now / 120_000_000)} Starting the Copilot runtime" }
         else if s.session == "" { "" }
         else if s.title != "" { s.title.clone() }

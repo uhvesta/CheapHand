@@ -33,7 +33,7 @@ struct Running { screen: Screen, asks: Map<u64, Ask>, last: u64, prompt: str }
 
 /// Shows the screen until the user leaves. Answers the session, if it is worth going on with.
 pub fn run(st: Start) -> str
-    needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks }
+    needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks }
     fails { cheaphand.server.NoServer } {
     let fd = cheaphand.server.reach(st.home, st.program)?
     let screen = Screen.new(st.cwd, st.user_home, st.opening.clone())
@@ -59,6 +59,10 @@ pub fn run(st: Start) -> str
             { mut r, ev, rx =>
                 r.input(ev, rx)
                 r.flush(fd)
+                if r.screen.clip != "" {
+                    let text = std.mem.replace(mut r.screen.clip, "")
+                    if !put_clipboard(text) { r.screen.flash("Sent to the terminal, which may not allow copying.") }
+                }
                 if r.screen.leaving == Leaving.No { tui.Action.Redraw } else { tui.Action.Quit }
             },
         )
@@ -89,10 +93,7 @@ priv fn Running.input(mut r: Running, ev: terminal.Event, rx: [u8]) {
     match ev {
         .Key { code, mods, kind, .. } => r.screen.key(tui.KeyEvent { code, mods, kind }),
         .Paste { span } => r.screen.paste(std.text.from_utf8_lossy(rx[span.off.to_u64()..(span.off + span.len).to_u64()])),
-        .Mouse { kind, .. } => {
-            if kind == terminal.MOUSE_SCROLL_UP { r.screen.scroll(3, true) }
-            if kind == terminal.MOUSE_SCROLL_DOWN { r.screen.scroll(3, false) }
-        },
+        .Mouse { kind, button, col, row, .. } => r.screen.mouse(kind, button, col.to_u64(), row.to_u64()),
         _ => {},
     }
 }

@@ -29,7 +29,7 @@ pub struct Skill { pub name: str, pub description: str, pub path: str }
 pub struct Choice { pub label: str, pub hint: str, pub value: str }
 
 @derive(Eq, Show, Copy)
-pub enum List { None, Commands, Models, Efforts, Sessions }
+pub enum List { None, Commands, Models, Efforts, Sessions, Copies }
 
 /// How the user left: the session ends with them, or goes on in the server.
 @derive(Eq, Show, Copy)
@@ -66,6 +66,28 @@ pub struct Screen {
     /// How many lines the transcript has room for.
     pub page: u64 = 0
     pub whole: bool = false
+    /// The first line in view, all the lines there are, and the width they are laid out for.
+    pub top: u64 = 0
+    pub total: u64 = 0
+    pub width: u64 = 0
+    /// Something was added below what is in view.
+    pub fresh: bool = false
+    /// The time of the last drawing.
+    pub now: u64 = 0
+
+    pub selection: Option<Selection> = .None
+    pub pressed: Option<Press> = .None
+    pub hits: Vec<Hit> = []
+    pub crept: u64 = 0
+    /// The block Tab is on.
+    pub cursor: Option<u64> = .None
+    /// Text for the clipboard, until it is put there.
+    pub clip: str = ""
+    pub flashed: str = ""
+    pub flash_until: u64 = 0
+    /// The question in view, and since when.
+    pub asked_id: str = ""
+    pub asked_at: u64 = 0
 
     pub input: tui.TextInputState
     pub said: Vec<str> = []
@@ -111,7 +133,6 @@ pub fn Screen.note(mut s: Screen, text: str) { s.add(Entry { kind: .Note, text: 
 pub fn Screen.wrong(mut s: Screen, text: str) { s.add(Entry { kind: .Error, text: text.clone() }) }
 
 priv fn Screen.add(mut s: Screen, move e: Entry) {
-    if s.up > 0 { s.up += 1 }
     s.entries.push(move e)
 }
 
@@ -131,6 +152,9 @@ pub fn Screen.open(mut s: Screen, resume: str) {
     s.received = 0
     s.cached = 0
     s.up = 0
+    s.total = 0
+    s.cursor = .None
+    s.selection = .None
     let p = obj()
     for m in copilot.json.members(s.opening) { p = (move p).put(m.0, m.1.clone()) }
     p = if resume == "" { (move p).text("cwd", s.cwd) } else { (move p).text("resume", resume) }

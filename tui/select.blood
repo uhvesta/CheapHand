@@ -1,0 +1,354 @@
+/// The mouse, selecting and copying. The terminal hands every mouse event to the program, so the
+/// screen selects text itself. A selection is kept in lines of the whole transcript, not of the
+/// window, and can be longer than what is in view.
+namespace cheaphand.tui
+
+/// A place in the transcript: the line from its start, and the column.
+@derive(Eq, Show, Copy)
+pub struct Point { pub line: u64 = 0, pub col: u64 = 0 }
+
+pub struct Selection {
+    pub from: Point
+    pub to: Point
+    /// The button is still down.
+    pub held: bool = true
+    /// Where the pointer is now, for scrolling at the edges.
+    pub row: u64 = 0
+    pub col: u64 = 0
+}
+
+/// Something in the window that can be clicked.
+@derive(Eq, Show, Copy)
+pub enum Target { Choice { i: u64 }, Decide { d: cheaphand.Decision }, Down }
+
+pub struct Hit { pub row: u64, pub from: u64, pub to: u64, pub what: Target }
+
+/// A press that may become a click: on what, and which question was asked then.
+pub struct Press { pub row: u64, pub col: u64, pub what: Option<Target>, pub question: str, pub at: u64 }
+
+/// How long a question has to be in view before a click can answer it, so that a click meant for
+/// what was there before doesn't.
+priv const SETTLED_NS: u64 = 600_000_000
+priv const FLASH_NS: u64 = 3_000_000_000
+
+pub fn Selection.empty(s: Selection) -> bool { s.from == s.to }
+
+/// Its ends in reading order.
+pub fn Selection.ends(s: Selection) -> (Point, Point) {
+    if s.from.line < s.to.line || (s.from.line == s.to.line && s.from.col <= s.to.col) { (s.from, s.to) } else { (s.to, s.from) }
+}
+
+/// The columns of line `n` that are selected.
+fn Selection.span(s: Selection, n: u64) -> Option<(u64, u64)> {
+    if s.empty() { return .None }
+    let (a, b) = s.ends()
+    if n < a.line || n > b.line { return .None }
+    // The cell under the pointer is part of it.
+    .Some((if n == a.line { a.col } else { 0 }, if n == b.line { b.col + 1 } else { 1_000_000 }))
+}
+
+/// Cuts `l` at columns: what is before `from`, up to `to`, and after.
+fn Line.cut(l: Line, from: u64, to: u64) -> (Line, Line, Line) {
+    let parts = (Line {}, Line {}, Line {})
+    let col: u64 = 0
+    for s in l.spans {
+        let held: [str; 3] = ["", "", ""]
+        let i: u64 = 0
+        while i < s.text.len() {
+            let end = std.text.cluster_bounded(s.text, i, s.text.len()).end
+            let c = s.text[i..end].clone()
+            let w = std.num.max(std.text.str_width(c), 1)
+            let part: u64 = if col + w <= from { 0 } else if col < to { 1 } else { 2 }
+            held[part].push(c)
+            col += w
+            i = end
+        }
+        parts.0.add(held[0], s.look)
+        parts.1.add(held[1], s.look)
+        parts.2.add(held[2], s.look)
+    }
+    parts
+}
+
+/// The line with columns `from` to `to` marked.
+fn Line.marked(l: Line, from: u64, to: u64) -> Line {
+    // The margin isn't text, so it is never marked.
+    let (a, b, c) = l.cut(std.num.max(from, l.margin), to)
+    let out = Line { margin: l.margin, join: l.join }
+    for s in a.spans { out.spans.push(s.clone()) }
+    for s in b.spans {
+        let look = s.look
+        look.reverse = true
+        out.spans.push(Span { text: s.text.clone(), look })
+    }
+    for s in c.spans { out.spans.push(s.clone()) }
+    out
+}
+
+// ---------------------------------------------------------------- the transcript by line
+
+/// The entry that line `n` belongs to; `None` for the empty line between two.
+fn Screen.entry_at(s: Screen, n: u64) -> Option<u64> {
+    let at: u64 = 0
+    for i in 0..s.entries.len() {
+        let h = s.entries[i].height()
+        if n < at + h { return .Some(i) }
+        if n == at + h { return .None }
+        at += h + 1
+    }
+    .None
+}
+
+fn Screen.first_line_of(s: Screen, entry: u64) -> u64 {
+    let at: u64 = 0
+    for i in 0..entry { at += s.entries[i].height() + 1 }
+    at
+}
+
+/// The selected text: without the margin, and with wrapped lines whole again.
+pub fn Screen.selected(s: Screen) -> str {
+    let .Some(sel) = s.selection else { return "" }
+    let out: str = ""
+    let at: u64 = 0
+    let begun = false
+    let (a, b) = sel.ends()
+    for e in s.entries {
+        let h = e.height()
+        for k in 0..h + 1 {
+            let n = at + k
+            if n < a.line || n > b.line { continue }
+            let .Some(cols) = sel.span(n) else { continue }
+            let l = if k < h { e.line(k) } else { Line {} }
+            if begun { out.push(match l.join { .Not => "\n", .Tight => "", .Spaced => " " }) }
+            begun = true
+            out.push(l.cut(std.num.max(cols.0, l.margin), cols.1).1.text().trim_end())
+        }
+        at += h + 1
+        if at > b.line { break }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- copying
+
+/// Hands `text` to the clipboard and says so.
+pub fn Screen.keep(mut s: Screen, text: str, what: str) {
+    if text.trim() == "" {
+        s.flash("There is nothing to copy.")
+        return
+    }
+    s.clip = text.clone()
+    s.flash("Copied $what.")
+}
+
+pub fn Screen.flash(mut s: Screen, text: str) {
+    s.flashed = text.clone()
+    s.flash_until = s.now + FLASH_NS
+}
+
+fn lines_of(text: str) -> str {
+    let n: u64 = 1
+    for i in 0..text.len() { if text.byte(i) == '\n' { n += 1 } }
+    if n == 1 { "${std.text.str_width(text)} characters" } else { "$n lines" }
+}
+
+/// Ctrl-Y: the selection, else the block Tab is on, else the last answer.
+pub fn Screen.copy_best(mut s: Screen) {
+    let sel = s.selected()
+    if sel != "" {
+        s.keep(sel, lines_of(sel))
+        return
+    }
+    if s.cursor is .Some(i) && i < s.entries.len() {
+        let (text, what) = s.entries[i].source()
+        s.keep(text, what)
+        return
+    }
+    s.copy_named("")
+}
+
+/// `/copy`, `/copy code`, `/copy output` and `/copy command`.
+pub fn Screen.copy_named(mut s: Screen, what: str) {
+    if what == "code" {
+        let blocks: Vec<str> = []
+        for e in s.entries { if e.kind == Kind.Answer { blocks.append_move(code_blocks(e.text)) } }
+        if blocks.is_empty() { s.flash("No answer has a code block.") }
+        else if blocks.len() == 1 { s.keep(blocks[0], "the code block") }
+        else {
+            let now: Vec<Choice> = []
+            // The latest is what is mostly meant.
+            for back in 0..blocks.len() {
+                let b = blocks[blocks.len() - 1 - back].clone()
+                now.push(Choice { label: cheaphand.text.first_line(b, 40), hint: lines_of(b), value: b })
+            }
+            s.show(.Copies, now)
+        }
+        return
+    }
+    if what != "" && what != "output" && what != "command" {
+        s.wrong("/copy takes code, output or command, or nothing for the last answer.")
+        return
+    }
+    for back in 0..s.entries.len() {
+        let e = s.entries[s.entries.len() - 1 - back].clone()
+        let shell = e.kind == Kind.Tool && (e.tool == "bash" || e.tool == "!")
+        if what == "" && e.kind == Kind.Answer { return s.keep(e.text, "the last answer") }
+        if what == "output" && e.kind == Kind.Tool && e.source().0.trim() != "" { return s.keep(e.source().0, "the last output") }
+        if what == "command" && shell { return s.keep(e.args, "the last command") }
+    }
+    s.flash("There is nothing to copy yet.")
+}
+
+/// The fenced code blocks of Markdown text.
+pub fn code_blocks(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let fence: str = ""
+    let block: Vec<str> = []
+    for l in text.lines() {
+        let t = l.trim()
+        if fence == "" {
+            if t.starts_with("```") { fence = "```" } else if t.starts_with("~~~") { fence = "~~~" }
+        } else if t.starts_with(fence) {
+            out.push(std.text.join(block, "\n"))
+            block = []
+            fence = ""
+        } else { block.push(l.clone()) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the mouse
+
+pub fn Screen.mouse(mut s: Screen, kind: u8, button: u8, col: u64, row: u64) {
+    if kind == terminal.MOUSE_SCROLL_UP { s.scroll(3, true) }
+    else if kind == terminal.MOUSE_SCROLL_DOWN { s.scroll(3, false) }
+    else if kind == terminal.MOUSE_PRESS && button == 0 { s.press(col, row) }
+    else if kind == terminal.MOUSE_DRAG && button == 0 { s.drag(col, row) }
+    else if kind == terminal.MOUSE_RELEASE && button == 0 { s.release(col, row) }
+}
+
+priv fn Screen.target(s: Screen, col: u64, row: u64) -> Option<Target> {
+    for h in s.hits { if h.row == row && col >= h.from && col < h.to { return .Some(h.what) } }
+    .None
+}
+
+priv fn Screen.asked(s: Screen) -> str { if s.questions.is_empty() { "" } else { s.questions[0].id.clone() } }
+
+priv fn Screen.press(mut s: Screen, col: u64, row: u64) {
+    s.selection = .None
+    s.pressed = .Some(Press { row, col, what: s.target(col, row), question: s.asked(), at: s.now })
+    if row < s.page && !s.entries.is_empty() {
+        let p = s.point(col, row)
+        s.selection = .Some(Selection { from: p, to: p, row, col })
+    }
+}
+
+/// The place in the transcript under a cell of the window, or the nearest one.
+priv fn Screen.point(s: Screen, col: u64, row: u64) -> Point {
+    let last = if s.total > 0 { s.total - 1 } else { 0 }
+    Point { line: std.num.min(s.top + std.num.min(row, if s.page > 0 { s.page - 1 } else { 0 }), last), col }
+}
+
+priv fn Screen.drag(mut s: Screen, col: u64, row: u64) {
+    let p = s.point(col, row)
+    if s.selection is .Some(sel) && sel.held {
+        let next = sel.clone()
+        next.to = p
+        next.row = row
+        next.col = col
+        s.selection = .Some(next)
+    }
+}
+
+/// While the pointer is held at an edge, goes on in that direction.
+fn Screen.creep(mut s: Screen, now: u64) {
+    let .Some(sel) = s.selection else { return }
+    if !sel.held || sel.empty() || now - s.crept < 60_000_000 { return }
+    let back = sel.row == 0 && s.top > 0
+    let on = sel.row + 1 >= s.page && s.up > 0
+    if !back && !on { return }
+    s.crept = now
+    s.scroll(2, back)
+    let next = sel.clone()
+    let top = if back { if s.top > 2 { s.top - 2 } else { 0 } } else { s.top + 2 }
+    next.to = Point { line: std.num.min(if back { top } else { top + s.page - 1 }, if s.total > 0 { s.total - 1 } else { 0 }), col: sel.col }
+    s.selection = .Some(next)
+}
+
+priv fn Screen.release(mut s: Screen, col: u64, row: u64) {
+    let .Some(p) = std.mem.replace(mut s.pressed, .None) else { return }
+    if s.selection is .Some(sel) {
+        let next = sel.clone()
+        next.held = false
+        s.selection = .Some(next)
+        if !sel.empty() {
+            let text = s.selected()
+            if text.trim() != "" { s.keep(text, lines_of(text)) }
+            return
+        }
+        s.selection = .None
+        // A click in the transcript: open or fold what is there.
+        if s.entry_at(s.point(col, row).line) is .Some(i) { s.fold(i) }
+        return
+    }
+    // A click counts only where the button went down and up on the same thing.
+    let .Some(what) = p.what else { return }
+    if s.target(col, row) != .Some(what) { return }
+    match what {
+        .Choice { i } => if i < s.choices.len() {
+            s.at = i
+            s.take_choice()
+        },
+        .Down => s.up = 0,
+        .Decide { d } => {
+            if p.question == "" || p.question != s.asked() || !s.input.is_empty() { return }
+            if p.at < s.asked_at + SETTLED_NS { return }
+            s.decide(d, "")
+        },
+    }
+}
+
+/// Opens or folds one block, and keeps its first line where it is.
+pub fn Screen.fold(mut s: Screen, i: u64) {
+    if !s.entries[i].folds() { return }
+    let before = s.entries[i].height()
+    let open = s.entries[i].open ?? s.whole
+    s.entries[i].open = .Some(!open)
+    let after = s.entries[i].layout(s.width, s.whole)
+    s.selection = .None
+    if after > before {
+        s.up += after - before
+        s.total += after - before
+    } else {
+        let less = before - after
+        s.up = if s.up > less { s.up - less } else { 0 }
+        s.total -= less
+    }
+}
+
+/// Moves to the block before or after that can be opened or copied.
+pub fn Screen.step(mut s: Screen, back: bool) {
+    let n = s.entries.len()
+    let i = s.cursor ?? (if back { n } else { 0 })
+    loop {
+        if back {
+            if i == 0 { return }
+            i -= 1
+        } else {
+            i += 1
+            if i >= n {
+                s.cursor = .None
+                s.up = 0
+                return
+            }
+        }
+        if i < n && s.entries[i].kind != Kind.Note { break }
+    }
+    s.cursor = .Some(i)
+    // Bring it into view.
+    let first = s.first_line_of(i)
+    if first < s.top || first >= s.top + s.page {
+        let bottom = first + s.page * 2 / 3
+        s.up = if s.total > bottom { s.total - bottom } else { 0 }
+    }
+}

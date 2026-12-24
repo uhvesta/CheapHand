@@ -11,8 +11,14 @@ pub struct Look { pub ink: Ink = .Text, pub bold: bool = false, pub dim: bool = 
 @derive(Eq, Show)
 pub struct Span { pub text: str, pub look: Look }
 
+/// How a line goes on from the one before: not at all, or because it was too long, with or without
+/// a space where it was broken.
+@derive(Eq, Show, Copy)
+pub enum Join { Not, Tight, Spaced }
+
+/// `margin` is how many of its first columns are marks and not text.
 @derive(Eq, Show)
-pub struct Line { pub spans: Vec<Span> = [] }
+pub struct Line { pub spans: Vec<Span> = [], pub margin: u64 = 0, pub join: Join = .Not }
 
 pub fn Line.of(text: str, look: Look) -> Line { Line { spans: [Span { text: text.clone(), look }] } }
 
@@ -47,9 +53,13 @@ pub fn wrap(s: str, width: u64, look: Look) -> Vec<Line> {
     let w = std.num.max(width, 1)
     for l in clean(s).split("\n") {
         let at: u64 = 0
+        let join: Join = .Not
         loop {
             let b = ui.tokens.wrap_break(l, at, l.len(), w)
-            out.push(Line.of(l[at..b.end].clone(), look))
+            let piece = Line.of(l[at..b.end].clone(), look)
+            piece.join = join
+            out.push(piece)
+            join = if b.next > b.end { .Spaced } else { .Tight }
             if b.next >= l.len() || b.next <= at { break }
             at = b.next
         }
@@ -59,6 +69,74 @@ pub fn wrap(s: str, width: u64, look: Look) -> Vec<Line> {
 
 /// Renders Markdown for `width` columns.
 pub fn markdown(s: str, width: u64) -> Vec<Line> { from_ansi(md.to_ansi(clean(s), std.num.max(width, 10))) }
+
+/// The same, with the lines that go on from the one before marked, so that copying them can put them
+/// together again. The renderer doesn't say where it broke a line, so this compares its lines with
+/// those of a very wide window.
+pub fn joined_markdown(s: str, width: u64) -> Vec<Line> {
+    let ls = markdown(s, width)
+    let wide: Vec<str> = []
+    for l in markdown(s, 20_000) { if l.text().trim() != "" { wide.push(l.text().trim()) } }
+    let w: u64 = 0
+    let i: u64 = 0
+    while i < ls.len() {
+        let found: u64 = 0
+        for j in w..std.num.min(w + 40, wide.len()) {
+            found = join_up(mut ls, i, wide[j])
+            if found > 0 {
+                w = j + 1
+                break
+            }
+        }
+        i += std.num.max(found, 1)
+    }
+    // Code is set in by two columns, which aren't part of it.
+    let code: Vec<str> = []
+    for b in code_blocks(s) { for l in b.split("\n") { code.push("  ${clean(l)}") } }
+    for i in 0..ls.len() {
+        let t = ls[i].text().trim_end()
+        if ls[i].join != Join.Not || !t.starts_with("  ") { continue }
+        for c in code {
+            if c.starts_with(t) {
+                let l = ls[i].clone()
+                l.margin = 2
+                ls[i] = l
+                break
+            }
+        }
+    }
+    ls
+}
+
+/// Marks the lines from `at` on that together are `whole`, and answers how many they are.
+priv fn join_up(mut ls: Vec<Line>, at: u64, whole: str) -> u64 {
+    let k: u64 = 0
+    let joins: Vec<Join> = []
+    let n: u64 = 0
+    while at + n < ls.len() {
+        let t = ls[at + n].text().trim()
+        if t == "" { return 0 }
+        let join: Join = .Tight
+        while k < whole.len() && whole.byte(k) == ' ' {
+            k += 1
+            join = .Spaced
+        }
+        if !whole[k..].starts_with(t) { return 0 }
+        k += t.len()
+        joins.push(join)
+        n += 1
+        if k >= whole.len() {
+            for i in 1..n {
+                let l = ls[at + i].clone()
+                l.join = joins[i]
+                l.margin = std.text.str_width(l.text()) - std.text.str_width(l.text().trim_start())
+                ls[at + i] = l
+            }
+            return n
+        }
+    }
+    0
+}
 
 /// Reads text with SGR styles, the only escape sequences `md` writes, into lines.
 pub fn from_ansi(s: str) -> Vec<Line> {
@@ -114,6 +192,15 @@ test "Markdown becomes styled lines" {
     assert ls[0].spans[1] == Span { text: "bold", look: Look { bold: true } }
     assert ls[0].spans[3].look.ink == Ink.Accent
     assert ls.len() == 4
+}
+
+test "wrapped Markdown can be put together again" {
+    let ls = joined_markdown("one two three four\n\n- five six seven eight\n\n```\nnine ten eleven\n```\n\none two", 12)
+    let joins: Vec<Join> = []
+    for l in ls { joins.push(l.join) }
+    assert joins[..2] == [Join.Not, Join.Spaced] && ls[1].margin == 0
+    assert ls[4].join == Join.Spaced && ls[4].margin == 2
+    assert joins[joins.len() - 1] == Join.Not
 }
 
 test "output that redraws itself shows its last state" {
