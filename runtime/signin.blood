@@ -59,9 +59,28 @@ pub fn unreachable(current: std.json.Value) -> str {
 }
 
 pub fn nobody_text(refused: Vec<str>) -> str {
-    let how = "Sign in with /login, or in a shell with `cheaphand login` or `gh auth login`."
+    let how = "Sign in with /login, or run `${gh_login(refused)}` in another shell and then send your message."
     if refused.is_empty() { "No GitHub sign-in was found on this machine. $how" }
     else { "Copilot doesn't take the token in ${std.text.join(refused, " or ")}, and no other GitHub sign-in was found. $how" }
+}
+
+/// How to sign in with the GitHub CLI, which refuses to while one of its tokens is set.
+pub fn gh_login(refused: Vec<str>) -> str {
+    let unset = ""
+    for n in refused { if SHARED_TOKENS.contains(n) { unset = "$unset-u $n " } }
+    if unset == "" { "gh auth login" } else { "env ${unset}gh auth login" }
+}
+
+/// What `/login` says to someone who is signed in, from the answer to `auth.getStatus`. A session
+/// keeps the account it has: another one that the GitHub CLI or the environment gives needs a
+/// new start.
+pub fn signed_in_text(status: std.json.Value) -> str {
+    let now = "You're signed in as ${who_of(status)}."
+    let kind = copilot.json.get_text(status, "authType")
+    let how = if kind == "gh-cli" { "To use another account of the GitHub CLI, run `gh auth login` or `gh auth switch` in another shell, then quit and start `cheaphand -c`: this one needs a restart." }
+        else if kind == "env" { "That token comes from your shell. To use another, set it there, then quit and start `cheaphand -c`." }
+        else { "" }
+    "$now $how".trim().clone()
 }
 
 pub fn passed_over_text(names: Vec<str>, who: str) -> str { "Copilot doesn't take the token in ${std.text.join(names, " or ")}, so this session is signed in as $who." }

@@ -27,6 +27,9 @@ fn notes(fx: cheaphand.Fx) -> str {
     std.text.join(out, "\n")
 }
 
+const APPLIED: str = r#"{"selectionId": "x", "authInfo": {"type": "gh-cli", "login": "octo"}}"#
+const BY_GH: str = r#"{"isAuthenticated": true, "authType": "gh-cli", "statusMessage": "octo (via gh)"}"#
+
 const HELLO: str = "{\"protocolVersion\": 4}"
 
 test "tokens that are shared with other tools can go, and Copilot's own stays" {
@@ -93,8 +96,8 @@ test "a sign-in from elsewhere is found with the next message" {
         assert calls(fx) == ["auth.getStatus"]
         let found = answer(mut c, .AuthAgain, r#"{"isAuthenticated": true, "statusMessage": "octo (via gh)"}"#)
         assert calls(found) == ["session.gitHubAuth.applyCurrentState"]
-        let sent = answer(mut c, .AuthApply { who: "octo (via gh)" }, r#"{"selectionId": "x"}"#)
-        assert calls(sent).contains("session.send") && notes(sent) == "Signed in as octo (via gh)."
+        let sent = answer(mut c, .AuthApply { login: false }, APPLIED)
+        assert calls(sent).contains("session.send") && sent.events[0] is .SignedIn { login } && login == "octo"
         // Still nobody: the message goes out, and the runtime says what is wrong.
         let d = core([])
         d.ready = true
@@ -103,4 +106,55 @@ test "a sign-in from elsewhere is found with the next message" {
         d.command(.Prompt { text: "hi" }, 0, mut again)
         assert calls(answer(mut d, .AuthAgain, OUT)).contains("session.send")
     }
+}
+
+fn log_in(mut c: cheaphand.Core) -> cheaphand.Fx needs { std.sys.Fs } {
+    let fx = cheaphand.Fx {}
+    c.command(.Login, 0, mut fx)
+    fx
+}
+
+const CODE: str = r#"{"kind": "device-code", "userCode": "AB-1", "verificationUri": "https://github.com/login/device"}"#
+
+test "/login names the GitHub CLI too, and a sign-in made there ends the wait for the code" {
+    provide { std.sys.MemFs } {
+        let c = core([])
+        c.ready = true
+        let _ = answer(mut c, .AuthWhy, "{}")
+        assert calls(log_in(mut c)) == ["auth.getStatus"]
+        assert calls(answer(mut c, .LoginLook, OUT)) == ["account.authenticate.begin"]
+        let _ = answer(mut c, .LoginBegin, r#"{"flowId": "f1"}"#)
+        let shown = answer(mut c, .LoginStep { flow: "f1" }, CODE)
+        assert notes(shown).contains("`gh auth login` in another shell") && notes(shown).contains("don't need to restart")
+        // Signed in with gh meanwhile, and /login again.
+        assert calls(answer(mut c, .LoginLook, BY_GH)) == ["session.gitHubAuth.applyCurrentState"]
+        assert calls(answer(mut c, .AuthApply { login: true }, APPLIED)) == ["account.authenticate.cancel"]
+        assert answer(mut c, .LoginStep { flow: "f1" }, r#"{"kind": "failed", "message": "cancelled"}"#).events.is_empty()
+    }
+}
+
+test "/login while signed in says when a restart is needed" {
+    provide { std.sys.MemFs } {
+        let c = core([])
+        c.ready = true
+        let fx = answer(mut c, .LoginLook, BY_GH)
+        assert calls(fx) == ["account.authenticate.begin"]
+        assert notes(fx).contains("octo (via gh)") && notes(fx).contains("restart")
+        // The stored sign-in comes before the GitHub CLI's, so gh has no say there.
+        assert !cheaphand.signed_in_text(std.json.Value.parse(r#"{"authType": "user", "statusMessage": "octo"}"#) ?? .Null).contains("gh auth")
+    }
+}
+
+test "/login before the session is open waits for it, also when the runtime is started again" {
+    provide { std.sys.MemFs } {
+        let c = core(["GITHUB_TOKEN"])
+        assert log_in(mut c).calls.is_empty()
+        let _ = answer(mut c, .AuthWhy, REFUSED)
+        assert calls(answer(mut c, .Lean, "{}")) == ["auth.getStatus"]
+    }
+}
+
+test "the GitHub CLI doesn't sign in while one of its tokens is set" {
+    assert cheaphand.gh_login([]) == "gh auth login"
+    assert cheaphand.gh_login(["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"]) == "env -u GITHUB_TOKEN gh auth login"
 }

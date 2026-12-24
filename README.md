@@ -31,6 +31,8 @@ blood build cheaphand.cli.main -o cheaphand
 
 There is nothing to sign in to if this machine already has a GitHub sign-in: a token in `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, the Copilot CLI's, or the GitHub CLI's (`gh auth login`), looked for in that order. A `GH_TOKEN` or `GITHUB_TOKEN` that Copilot doesn't take is passed over. If none is found, `/login` or `cheaphand login` signs you in with a code. The account needs Copilot.
 
+You can also run `gh auth login` in another shell while CheapHand is open: your next message uses it, with no restart. Only a session that is signed in already keeps its account, so to change to another one with `gh`, quit and start `cheaphand -c`.
+
 Put `cheaphand` on your `PATH` and start it in a project:
 
 ```sh

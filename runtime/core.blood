@@ -21,7 +21,9 @@ pub enum Ask {
     AuthWhy,
     /// Whether a sign-in has turned up since, and then that the session has it.
     AuthAgain,
-    AuthApply { who: str },
+    AuthApply { login: bool },
+    /// Who is signed in as `/login` is asked for.
+    LoginLook,
     LoginBegin,
     LoginStep { flow: str },
     /// The four steps that put an edited context in place.
@@ -150,6 +152,8 @@ pub struct Core {
     /// The organization requires that a person approves.
     priv locked: bool = false
     priv login_flow: str = ""
+    /// `/login` was asked for before the session was open.
+    priv login_wanted: bool = false
     /// Variables whose tokens Copilot didn't take.
     priv refused: Vec<str> = []
     /// Nobody was signed in when last asked; `looking` while that is asked again.
@@ -306,7 +310,7 @@ pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) {
             fx.events.push(.Note { text: "This session is called \"${c.title}\" now." })
         },
         .Yolo { on } => set_yolo(mut c, on, mut fx),
-        .Login => call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin),
+        .Login => if c.ready { login(mut fx) } else { c.login_wanted = true },
     }
 }
 
@@ -416,15 +420,24 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
         },
         .AuthWhy => auth_why(mut c, r, mut fx),
         .AuthAgain => {
-            if copilot.json.get_flag(r, "isAuthenticated") { call(mut fx, "session.gitHubAuth.applyCurrentState", copilot.of(c.session).done(), .AuthApply { who: who_of(r) }) }
+            if copilot.json.get_flag(r, "isAuthenticated") { call(mut fx, "session.gitHubAuth.applyCurrentState", copilot.of(c.session).done(), .AuthApply { login: false }) }
             else { looked(mut c, now, mut fx) }
         },
-        .AuthApply { who } => {
+        .AuthApply { login: wanted } => {
             if !r.is_null() {
                 c.signed_out = false
-                fx.events.push(.Note { text: "Signed in as $who." })
-            }
+                end_login(mut c, mut fx)
+                fx.events.push(.SignedIn { login: copilot.json.get_text(copilot.json.get(r, "authInfo"), "login") })
+            } else if wanted { login_begin(mut c, mut fx) }
             looked(mut c, now, mut fx)
+        },
+        .LoginLook => {
+            if !copilot.json.get_flag(r, "isAuthenticated") { login_begin(mut c, mut fx) }
+            else if c.signed_out { call(mut fx, "session.gitHubAuth.applyCurrentState", copilot.of(c.session).done(), .AuthApply { login: true }) }
+            else {
+                fx.events.push(.Note { text: signed_in_text(r) })
+                login_begin(mut c, mut fx)
+            }
         },
         .Open => {
             let model = copilot.json.get_text(copilot.json.get(r, "modelState"), "modelId")
@@ -468,7 +481,7 @@ priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) {
             c.login_flow = copilot.json.get_text(r, "flowId")
             login_step(mut c, mut fx)
         },
-        .LoginStep { .. } => login_result(mut c, r, mut fx),
+        .LoginStep { flow } => if flow == c.login_flow { login_result(mut c, r, mut fx) },
         .Branch { at, title, rewind } => {
             let id = copilot.json.get_text(r, "sessionId")
             fx.branched = .Some((id.clone(), at.clone(), title.clone(), rewind))
@@ -509,7 +522,12 @@ priv fn fault(mut c: Core, ask: Ask, why: str, now: u64, mut fx: Fx) {
         .Other => {},
         .Auth => if waits_for_auth(c) { open_session(mut c, mut fx) },
         .AuthWhy => auth_why(mut c, .Null, mut fx),
-        .AuthAgain | .AuthApply { .. } => looked(mut c, now, mut fx),
+        .AuthAgain => looked(mut c, now, mut fx),
+        .AuthApply { login: wanted } => {
+            if wanted { login_begin(mut c, mut fx) }
+            looked(mut c, now, mut fx)
+        },
+        .LoginLook => login_begin(mut c, mut fx),
         .Connect | .Open | .Lean | .History => {
             // A model or an effort from the settings may not be there for this account.
             if ask is .Open && c.effort != "" {
@@ -536,7 +554,8 @@ priv fn fault(mut c: Core, ask: Ask, why: str, now: u64, mut fx: Fx) {
             fx.events.push(.Error { text: "The edited context can't be put in place: $why" })
             turn_over(mut c, true, mut fx)
         },
-        .Models | .Model { .. } | .Compact | .Branch { .. } | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: if why.starts_with("Not authenticated") { "You're not signed in yet. Sign in with /login." } else { why.clone() } }),
+        .LoginStep { flow } => if flow == c.login_flow { fx.events.push(.Error { text: "The sign-in didn't finish: $why" }) },
+        .Models | .Model { .. } | .Compact | .Branch { .. } | .LoginBegin => fx.events.push(.Error { text: if why.starts_with("Not authenticated") { "You're not signed in yet. Sign in with /login." } else { why.clone() } }),
     }
 }
 
@@ -557,6 +576,10 @@ priv fn open_done(mut c: Core, now: u64, mut fx: Fx) {
     c.ready = true
     show_due(mut c, "", mut fx)
     if c.title != "" { fx.events.push(.Title { text: c.title.clone() }) }
+    if c.login_wanted {
+        c.login_wanted = false
+        login(mut fx)
+    }
     fx.events.push(.Ready { session: c.session.clone(), model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, cwd: c.opts.cwd.clone(), resumed: c.resuming })
     flush_waiting(mut c, now, mut fx)
 }
@@ -956,6 +979,21 @@ priv fn auth_why(mut c: Core, r: std.json.Value, mut fx: Fx) {
     if waits_for_auth(c) { open_session(mut c, mut fx) }
 }
 
+/// A sign-in made elsewhere may be there by now, so look before asking for a code.
+priv fn login(mut fx: Fx) { call(mut fx, "auth.getStatus", copilot.json.Obj.new().done(), .LoginLook) }
+
+priv fn login_begin(mut c: Core, mut fx: Fx) {
+    end_login(mut c, mut fx)
+    call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin)
+}
+
+/// Gives up the code that was last shown.
+priv fn end_login(mut c: Core, mut fx: Fx) {
+    if c.login_flow == "" { return }
+    call(mut fx, "account.authenticate.cancel", copilot.json.Obj.new().text("flowId", c.login_flow).done(), .Other)
+    c.login_flow = ""
+}
+
 priv fn login_step(mut c: Core, mut fx: Fx) {
     call(mut fx, "account.authenticate.advance", copilot.json.Obj.new().text("flowId", c.login_flow).done(), .LoginStep { flow: c.login_flow.clone() })
 }
@@ -964,6 +1002,7 @@ priv fn login_result(mut c: Core, r: std.json.Value, mut fx: Fx) {
     let kind = copilot.json.get_text(r, "kind")
     if kind == "device-code" {
         fx.events.push(.Device { url: copilot.json.get_text(r, "verificationUri"), code: copilot.json.get_text(r, "userCode") })
+        if c.signed_out { fx.events.push(.Note { text: "Or use the GitHub CLI: run `${gh_login(c.refused)}` in another shell, then send your message here. You don't need to restart." }) }
         login_step(mut c, mut fx)
     } else if kind == "open-url" {
         fx.events.push(.Device { url: copilot.json.get_text(r, "url"), code: "" })
@@ -973,6 +1012,7 @@ priv fn login_result(mut c: Core, r: std.json.Value, mut fx: Fx) {
     } else if kind == "completed" {
         let a = copilot.json.get(r, "account")
         c.signed_out = false
+        c.login_flow = ""
         fx.events.push(.SignedIn { login: copilot.json.get_text(a, "login") })
         let id = copilot.json.get_text(a, "accountId")
         if c.ready && id != "" { call(mut fx, "session.account.setActive", copilot.of(c.session).text("accountId", id).done(), .Other) }
