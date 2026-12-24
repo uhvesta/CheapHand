@@ -1,0 +1,94 @@
+/// The command line.
+namespace cheaphand.cli
+
+@derive(Eq, Show, Copy)
+pub enum Verb { Tui, Print, Serve, Login, Setup, Sessions, Skills, Mcp, Models, Prompt, Help, Version }
+
+@derive(Eq, Show)
+pub struct Args {
+    pub verb: Verb = .Tui
+    /// The message of `-p`, or the first one of an interactive session.
+    pub prompt: str = ""
+    pub json: bool = false
+    pub model: str = ""
+    pub effort: str = ""
+    pub resume: str = ""
+    pub go_on: bool = false
+    pub yolo: bool = false
+    pub trust: bool = false
+    pub dir: str = ""
+}
+
+@derive(Eq, Show)
+pub struct BadArgs { pub why: str }
+
+priv const VERBS: [(str, Verb); 8] = [
+    ("serve", .Serve), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
+    ("skills", .Skills), ("mcp", .Mcp), ("models", .Models), ("prompt", .Prompt),
+]
+
+pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
+    let a = Args {}
+    let i: u64 = 0
+    let words: Vec<str> = []
+    while i < argv.len() {
+        let x = argv[i].clone()
+        i += 1
+        if x == "-h" || x == "--help" { return Args { verb: .Help } }
+        if x == "-V" || x == "--version" { return Args { verb: .Version } }
+        if x == "--json" { a.json = true }
+        else if x == "-c" || x == "--continue" { a.go_on = true }
+        else if x == "--yolo" { a.yolo = true }
+        else if x == "--trust" { a.trust = true }
+        else if x == "-p" || x == "--print" || x == "-m" || x == "--model" || x == "--effort" || x == "-r" || x == "--resume" || x == "-C" {
+            if i >= argv.len() { fail BadArgs { why: "$x needs a value" } }
+            let v = argv[i].clone()
+            i += 1
+            if x == "-p" || x == "--print" {
+                a.verb = .Print
+                a.prompt = v
+            } else if x == "-m" || x == "--model" { a.model = v }
+            else if x == "--effort" { a.effort = v }
+            else if x == "-C" { a.dir = v }
+            else { a.resume = v }
+        } else if x.starts_with("-") && x != "-" { fail BadArgs { why: "there is no option $x" } }
+        else { words.push(x) }
+    }
+    if words.is_empty() { return a }
+    if a.verb == Verb.Tui && words.len() == 1 {
+        for v in VERBS {
+            if v.0 == words[0] {
+                a.verb = v.1
+                return a
+            }
+        }
+    }
+    if a.verb == Verb.Print { fail BadArgs { why: "-p takes one message; put it in quotes" } }
+    a.prompt = std.text.join(words, " ")
+    a
+}
+
+pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
+
+  cheaphand [MESSAGE]       talk to it in this folder
+  cheaphand -p MESSAGE      do one task and print the answer (- reads the message from standard input)
+  cheaphand serve           the agent as JSON lines on standard input and output, for other front ends
+  cheaphand login           sign in to GitHub Copilot
+  cheaphand setup           install the Copilot runtime cheaphand needs (uses npm)
+  cheaphand sessions        this folder's sessions
+  cheaphand skills          the skills a session here is told about
+  cheaphand mcp             the MCP servers a session here starts
+  cheaphand models          the models your account can use
+  cheaphand prompt          the system prompt of a session here
+
+  -c, --continue            go on with the last session here
+  -r, --resume ID           go on with a session; the start of its id is enough
+  -m, --model NAME          the model to use
+      --effort LEVEL        its reasoning effort
+      --yolo                run every tool call without asking
+      --trust               load this folder's instructions, skills and MCP servers from now on
+  -C DIR                    work in DIR
+      --json                with -p: every event as a JSON line
+  -h, --help    -V, --version
+
+Settings are in ~/.cheaphand/config.json. cheaphand has no sandbox: commands run as you."

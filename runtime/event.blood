@@ -1,0 +1,140 @@
+/// What passes between the runtime and a front end: [[Command]] in, [[Event]] out. Both are plain
+/// data with a JSON form, so a front end can be another process (`cheaphand serve`).
+namespace cheaphand
+
+@derive(Eq, Show, Copy)
+pub enum Decision {
+    /// Run it.
+    Once,
+    /// Run it, and don't ask again about this tool in this session.
+    Always,
+    Deny,
+}
+
+@derive(Eq)
+pub enum Command {
+    /// A message from the user. While the model works it is delivered at its next step.
+    Prompt { text: str },
+    /// A command the user runs; with `share` the model sees it and its output with the next message.
+    Shell { command: str, share: bool },
+    Answer { id: str, decision: Decision, feedback: str },
+    /// Stop the turn, and every command it runs.
+    Abort,
+    Model { id: str, effort: str },
+    Models,
+    Compact,
+    /// Start a fresh session in the same folder.
+    New,
+    Resume { id: str },
+    Yolo { on: bool },
+    Login,
+    Quit,
+}
+
+@derive(Eq, Show)
+pub struct ModelInfo { pub id: str, pub name: str, pub context: u64, pub efforts: Vec<str> }
+
+@derive(Eq)
+pub enum Event {
+    /// A session is open. `resumed` says its earlier messages come before this.
+    Ready { session: str, model: str, cwd: str, resumed: bool },
+    User { text: str },
+    /// A piece of the answer being written, and of the model's reasoning.
+    Delta { text: str },
+    Thinking { text: str },
+    /// The whole message the pieces made.
+    Answer { text: str },
+    ToolStart { id: str, tool: str, args: str },
+    ToolOutput { id: str, text: str },
+    ToolEnd { id: str, ok: bool, output: str, ms: u64 },
+    /// The turn waits for a [[Command.Answer]] with this id.
+    Permission { id: str, tool: str, detail: str },
+    Settled { id: str, allowed: bool },
+    /// `context` of `limit` tokens are in use; the rest are totals of this session.
+    Usage { context: u64, limit: u64, input: u64, output: u64, cached: u64 },
+    Busy,
+    /// The turn is over.
+    Idle { aborted: bool },
+    Title { text: str },
+    Models { list: Vec<ModelInfo> },
+    ModelChanged { id: str, effort: str },
+    Yolo { on: bool },
+    /// The model edited its own context.
+    ContextEdited { before: u64, after: u64 },
+    Compacted { before: u64, after: u64 },
+    /// Sign in by entering `code` at `url`.
+    Device { url: str, code: str },
+    SignedIn { login: str },
+    Note { text: str },
+    Error { text: str },
+    /// The runtime is gone; nothing more comes.
+    Stopped,
+}
+
+pub fn Event.name(e: Event) -> str {
+    match e {
+        .Ready { .. } => "ready", .User { .. } => "user", .Delta { .. } => "delta", .Thinking { .. } => "thinking",
+        .Answer { .. } => "answer", .ToolStart { .. } => "tool_start", .ToolOutput { .. } => "tool_output",
+        .ToolEnd { .. } => "tool_end", .Permission { .. } => "permission", .Settled { .. } => "settled",
+        .Usage { .. } => "usage", .Busy => "busy", .Idle { .. } => "idle", .Title { .. } => "title",
+        .Models { .. } => "models", .ModelChanged { .. } => "model_changed", .Yolo { .. } => "yolo",
+        .ContextEdited { .. } => "context_edited", .Compacted { .. } => "compacted", .Device { .. } => "device",
+        .SignedIn { .. } => "signed_in", .Note { .. } => "note", .Error { .. } => "error", .Stopped => "stopped",
+    }
+}
+
+pub fn Event.to_json(e: Event) -> std.json.Value {
+    let o = copilot.json.Obj.new().text("event", e.name())
+    match e {
+        .Ready { session, model, cwd, resumed } => (move o).text("session", session).text("model", model).text("cwd", cwd).flag("resumed", resumed).done(),
+        .User { text } | .Delta { text } | .Thinking { text } | .Answer { text } | .Title { text } | .Note { text } | .Error { text } => (move o).text("text", text).done(),
+        .ToolStart { id, tool, args } => (move o).text("id", id).text("tool", tool).text("args", args).done(),
+        .ToolOutput { id, text } => (move o).text("id", id).text("text", text).done(),
+        .ToolEnd { id, ok, output, ms } => (move o).text("id", id).flag("ok", ok).text("output", output).num("ms", ms).done(),
+        .Permission { id, tool, detail } => (move o).text("id", id).text("tool", tool).text("detail", detail).done(),
+        .Settled { id, allowed } => (move o).text("id", id).flag("allowed", allowed).done(),
+        .Usage { context, limit, input, output, cached } => (move o).num("context", context).num("limit", limit).num("input", input).num("output", output).num("cached", cached).done(),
+        .Idle { aborted } => (move o).flag("aborted", aborted).done(),
+        .Models { list } => {
+            let ms: Vec<std.json.Value> = []
+            for m in list { ms.push(copilot.json.Obj.new().text("id", m.id).text("name", m.name).num("context", m.context).put("efforts", copilot.json.texts(m.efforts)).done()) }
+            (move o).put("list", copilot.json.list(move ms)).done()
+        },
+        .ModelChanged { id, effort } => (move o).text("id", id).text("effort", effort).done(),
+        .Yolo { on } => (move o).flag("on", on).done(),
+        .ContextEdited { before, after } | .Compacted { before, after } => (move o).num("before", before).num("after", after).done(),
+        .Device { url, code } => (move o).text("url", url).text("code", code).done(),
+        .SignedIn { login } => (move o).text("login", login).done(),
+        .Busy | .Stopped => (move o).done(),
+    }
+}
+
+/// A command line of `cheaphand serve` that means nothing.
+@derive(Eq, Show)
+pub struct BadCommand { pub why: str }
+
+/// Reads `{"command": "prompt", "text": "…"}` and the like.
+pub fn Command.from_json(line: str) -> Command fails { BadCommand } {
+    let v = std.json.Value.parse(line) catch { e => fail BadCommand { why: "not JSON: ${e.format()}" } }
+    let name = copilot.json.get_text(v, "command")
+    let id = copilot.json.get_text(v, "id")
+    if name == "prompt" { return .Prompt(copilot.json.get_text(v, "text")) }
+    if name == "shell" { return .Shell { command: copilot.json.get_text(v, "text"), share: copilot.json.get_flag(v, "share") } }
+    if name == "answer" {
+        let d = copilot.json.get_text(v, "decision")
+        let decision: Decision = if d == "once" { .Once } else if d == "always" { .Always } else if d == "deny" { .Deny } else {
+            fail BadCommand { why: "\"decision\" has to be once, always or deny" }
+        }
+        return .Answer { id, decision, feedback: copilot.json.get_text(v, "feedback") }
+    }
+    if name == "abort" { return .Abort }
+    if name == "model" { return .Model { id, effort: copilot.json.get_text(v, "effort") } }
+    if name == "models" { return .Models }
+    if name == "compact" { return .Compact }
+    if name == "new" { return .New }
+    if name == "resume" { return .Resume(id) }
+    if name == "yolo" { return .Yolo(copilot.json.get_flag(v, "on")) }
+    if name == "login" { return .Login }
+    if name == "quit" { return .Quit }
+    fail BadCommand { why: "unknown command \"$name\"" }
+}

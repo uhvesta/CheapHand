@@ -1,0 +1,87 @@
+/// Running commands. Each writes to a file of its own, not a pipe: a process it leaves behind
+/// can keep writing without holding up the turn, and output too long for the model stays whole.
+namespace cheaphand
+
+/// A command that is running.
+pub struct Job {
+    priv spec: JobSpec
+    priv child: std.sys.IoChild
+    priv log: str
+    priv started: u64
+    /// Output already shown to the user.
+    priv shown: u64 = 0
+    priv looked: u64 = 0
+}
+
+/// Sets up the shell: `$1` is the log and `$2` the command.
+priv const WRAPPER: str = "exec </dev/null >\"$$1\" 2>&1; export CHEAPHAND=1 PAGER=cat GIT_PAGER=cat; exec bash -c \"$$2\""
+
+pub fn Job.start(spec: JobSpec, cwd: str, log: str, now: u64) -> Job needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("bash")
+    for a in ["-c", WRAPPER, "cheaphand", log.clone(), spec.command.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.cwd = cwd.clone()
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null,
+        own_group: true, reset_sigpipe: true,
+    })?
+    Job { spec: spec.clone(), child, log: log.clone(), started: now }
+}
+
+/// Output since the last look, for the user; at most a few times a second.
+pub fn Job.news(mut j: Job, now: u64) -> str needs { std.sys.Fs } {
+    if now - j.looked < 150_000_000 { return "" }
+    j.looked = now
+    let bytes = read_from(j.log, j.shown, 65_536)
+    j.shown += bytes.len()
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// How it ended, or the job itself while it runs.
+pub enum JobState { Running { job: Job }, Done { done: JobDone } }
+
+pub fn Job.check(move j: Job, now: u64, kill: bool, limit: u64) -> JobState needs { std.sys.Process, std.sys.Fs } {
+    let ms = (now - j.started) / 1_000_000
+    let exit = (try j.child.try_wait()).ok() ?? .None
+    let late = ms >= j.spec.timeout * 1000
+    if exit is .None && !kill && !late { return .Running(move j) }
+    let Job { spec, child, log, .. } = move j
+    let status: str = ""
+    let ok = false
+    if exit is .Some(x) {
+        let _ = try std.sys.IoChild.close_exit(move child)
+        match x {
+            .Code { code } => {
+                status = "exit $code"
+                ok = code == 0
+            },
+            .Signal { number } => { status = "killed by signal $number" },
+            .Unknown => { status = "ended" },
+        }
+    } else {
+        std.sys.IoChild.abort(move child)
+        status = if kill { "stopped by the user" } else { "killed after ${spec.timeout}s, its time limit" }
+    }
+    let (text, whole) = read_output(log, limit)
+    if whole { let _ = try std.sys.Fs.remove(log) }
+    .Done(JobDone { job: spec, text, status, ok, ms })
+}
+
+/// The output in `log`, and whether that is all of it. Too much keeps the start and, mostly, the
+/// end, and names the file.
+pub fn read_output(log: str, limit: u64) -> (str, bool) needs { std.sys.Fs } {
+    let size: u64 = match (try std.sys.Fs.stat(log)).ok() { .Some(s) => s.len, .None => 0 }
+    if size <= limit { return (std.text.from_utf8_lossy(read_from(log, 0, limit).view_of()), true) }
+    let head = limit / 3
+    let tail = limit - head
+    let a = std.text.from_utf8_lossy(read_from(log, 0, head).view_of())
+    let b = std.text.from_utf8_lossy(read_from(log, size - tail, tail).view_of())
+    ("$a\n[... ${size - limit} bytes left out; all of it is in $log ...]\n$b", false)
+}
+
+priv fn read_from(path: str, at: u64, max: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { _ => return out }
+    let _ = try std.sys.Fs.read_at(fd, at, max, mut out)
+    let _ = try std.sys.Fs.close(move fd)
+    out
+}

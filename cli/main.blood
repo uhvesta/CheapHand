@@ -1,0 +1,348 @@
+/// The `cheaphand` program: reads the command line and picks a front end.
+namespace cheaphand.cli
+
+/// How long a quiet front end waits for the runtime before it looks at its own input.
+priv const QUIET_NS: u64 = 40_000_000
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args = parse_args(std.os.args()) catch { BadArgs { why } => {
+            say("cheaphand: $why. See cheaphand --help.")
+            return 2
+        } }
+        if args.verb == Verb.Help { return put("$HELP\n") }
+        if args.verb == Verb.Version { return put("cheaphand ${cheaphand.VERSION}\n") }
+        let config = cheaphand.Config.load() catch { cheaphand.BadConfig { path, why } => {
+            say("cheaphand: $path: $why.")
+            return 2
+        } }
+        if args.model != "" { config.model = args.model.clone() }
+        if args.effort != "" { config.effort = args.effort.clone() }
+        if args.yolo { config.yolo = true }
+        let cwd = std.sys.Fs.resolve(if args.dir == "" { "." } else { args.dir }) catch { _ => {
+            say("cheaphand: there is no folder ${args.dir}.")
+            return 2
+        } }
+        if args.trust {
+            let place = cheaphand.Place.find(config, cwd)
+            config.trust(if place.root == "" { cwd } else { place.root }) catch { _ => say("cheaphand: ${config.path()} can't be written.") }
+        }
+        let resume = pick_session(config.home, cwd, args) catch { BadArgs { why } => {
+            say("cheaphand: $why.")
+            return 2
+        } }
+        match args.verb {
+            .Tui => run_tui(config, cwd, resume, args.prompt),
+            .Print => run_print(config, cwd, resume, args),
+            .Serve => run_serve(config, cwd, resume),
+            .Login => run_login(config, cwd),
+            .Setup => run_setup(config),
+            .Sessions => show_sessions(config, cwd),
+            .Skills => show_skills(config, cwd),
+            .Mcp => show_mcp(config, cwd),
+            .Models => show_models(config, cwd),
+            .Prompt => show_prompt(config, cwd),
+            .Help | .Version => 0,
+        }
+    }
+}
+
+priv fn put(s: str) -> u8 needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(s)
+    0
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+
+/// The session `-c` or `-r` means, or empty for a new one.
+priv fn pick_session(home: str, cwd: str, args: Args) -> str needs { std.sys.Fs } fails { BadArgs } {
+    if args.resume == "" && !args.go_on { return "" }
+    let here: Vec<cheaphand.SessionInfo> = []
+    for s in cheaphand.list_sessions(home) { if s.cwd == cwd { here.push(s.clone()) } }
+    if args.resume == "" {
+        if here.is_empty() { fail BadArgs { why: "there is no session to continue in $cwd" } }
+        return here[0].id.clone()
+    }
+    let found: Vec<str> = []
+    for s in here { if s.id.starts_with(args.resume) { found.push(s.id.clone()) } }
+    if found.is_empty() { fail BadArgs { why: "no session here starts with ${args.resume}; see cheaphand sessions" } }
+    if found.len() > 1 { fail BadArgs { why: "${found.len()} sessions here start with ${args.resume}" } }
+    found[0].clone()
+}
+
+priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, prompt: str) -> u8 needs { std.sys.Host } {
+    say("the terminal front end comes next: $prompt")
+    1
+}
+
+/// One task from start to end: the answer on standard output, everything else on standard error.
+priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> u8 needs { std.sys.Host } {
+    let prompt = args.prompt.clone()
+    if prompt == "-" {
+        let b = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+        prompt = std.text.from_utf8_lossy(b.view_of())
+    }
+    if prompt.trim() == "" {
+        say("cheaphand: the message is empty.")
+        return 2
+    }
+    let notes: Vec<str> = []
+    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone(), resume: resume.clone() }, mut notes) catch {
+        cheaphand.CantStart { why } => {
+            say("cheaphand: $why")
+            return 1
+        }
+    }
+    for n in notes { say("note: $n") }
+    let out: Vec<cheaphand.Event> = []
+    let answer: str = ""
+    let status: u8 = 1
+    let ready = false
+    let open = true
+    while open {
+        open = e.tick(100_000_000, mut out)
+        let batch = std.mem.replace(mut out, [])
+        for ev in batch {
+            if args.json { let _ = put("${ev.to_json().encode()}\n") } else { narrate(ev) }
+            match ev {
+                .Ready { .. } => {
+                    ready = true
+                    e.command(.Prompt(prompt.clone()), mut out)
+                },
+                .Permission { id, .. } => e.command(.Answer { id: id.clone(), decision: .Deny, feedback: "Nobody is here to approve this. cheaphand -p runs tools only with --yolo." }, mut out),
+                .Answer { text } => if ready { answer = text.clone() },
+                .Error { .. } => if !ready { open = false } else { status = 1 },
+                .Idle { aborted } => {
+                    status = if aborted || answer == "" { 1 } else { 0 }
+                    open = false
+                },
+                _ => {},
+            }
+        }
+    }
+    cheaphand.Engine.stop(move e)
+    if !args.json && answer != "" { let _ = put("$answer\n") }
+    status
+}
+
+/// What happens, for a person watching standard error.
+priv fn narrate(ev: cheaphand.Event) needs { std.sys.Stdio } {
+    match ev {
+        .ToolStart { tool, args, .. } => say("> ${if tool == "bash" { "$$" } else { tool }} ${cheaphand.text.first_line(args, 160)}"),
+        .ToolEnd { ok, output, .. } => if !ok { say("  failed: ${cheaphand.text.first_line(last_line(output), 160)}") },
+        .Permission { tool, .. } => say("  $tool was not approved: use --yolo to run tools without asking"),
+        .Note { text } => say("note: $text"),
+        .Error { text } => say("error: $text"),
+        .ContextEdited { before, after } => say("  the model edited its context: about ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens"),
+        _ => {},
+    }
+}
+
+priv fn last_line(s: str) -> str {
+    let t = s.trim()
+    match (try t.rfind("\n")).ok() { .Some(i) => t[i + 1..].clone(), .None => t }
+}
+
+/// The agent as a child process: commands as JSON lines in, events as JSON lines out.
+priv fn run_serve(config: cheaphand.Config, cwd: str, resume: str) -> u8 needs { std.sys.Host, std.os.Libc } {
+    let notes: Vec<str> = []
+    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone(), resume: resume.clone() }, mut notes) catch {
+        cheaphand.CantStart { why } => {
+            let _ = put("${cheaphand.Event.Error(why).to_json().encode()}\n")
+            return 1
+        }
+    }
+    let out: Vec<cheaphand.Event> = []
+    for n in notes { out.push(.Note(n.clone())) }
+    let held = std.bytes.Bytes.new()
+    let open = true
+    while open {
+        open = e.tick(QUIET_NS, mut out)
+        let more = read_ready(mut held)
+        while take_line(mut held) is .Some(line) {
+            if line.trim() == "" { continue }
+            let got = try cheaphand.Command.from_json(line)
+            match got {
+                .Ok(cmd) => {
+                    if cmd is .Quit { open = false } else { e.command(cmd, mut out) }
+                },
+                .Err(bad) => out.push(.Error(bad.why.clone())),
+            }
+        }
+        if !more { open = false }
+        for ev in std.mem.replace(mut out, []) { let _ = put("${ev.to_json().encode()}\n") }
+    }
+    cheaphand.Engine.stop(move e)
+    0
+}
+
+/// Takes what is waiting on standard input without blocking; `false` at its end.
+priv fn read_ready(mut held: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    let got: Option<u64> = try { .Some(std.sys.read_fd_within(0, "standard input", mut held, 0, false)?) } catch { std.sys.IoError { kind, .. } => if kind is std.sys.IoKind.TimedOut { .None } else { .Some(0) } }
+    match got { .Some(n) => n > 0, .None => true }
+}
+
+priv fn take_line(mut held: std.bytes.Bytes) -> Option<str> {
+    let bytes: [u8] = held.view_of()
+    let nl = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
+    if nl >= bytes.len() { return .None }
+    let line = std.text.from_utf8_lossy(bytes[..nl])
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(bytes[nl + 1..])
+    held = rest
+    .Some(line)
+}
+
+/// Signs in to GitHub Copilot with a code typed at github.com. The runtime keeps the sign-in.
+priv fn run_login(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let c = config.clone()
+    c.provider = .Null
+    let notes: Vec<str> = []
+    let e = cheaphand.Engine.start(cheaphand.Start { config: c, cwd: cwd.clone() }, mut notes) catch {
+        cheaphand.CantStart { why } => {
+            say("cheaphand: $why")
+            return 1
+        }
+    }
+    let out: Vec<cheaphand.Event> = []
+    e.command(.Login, mut out)
+    let status: u8 = 1
+    let open = true
+    while open {
+        open = e.tick(100_000_000, mut out)
+        for ev in std.mem.replace(mut out, []) {
+            match ev {
+                .Device { url, code } => {
+                    if code == "" { say("Open $url to sign in.") } else { say("Open $url and enter the code $code.") }
+                },
+                .Permission { id, detail, .. } => {
+                    let _ = put("$detail [y/N] ")
+                    let yes = read_line().trim() == "y"
+                    e.command(.Answer { id: id.clone(), decision: if yes { .Once } else { .Deny }, feedback: "" }, mut out)
+                },
+                .SignedIn { login } => {
+                    say("Signed in as $login.")
+                    status = 0
+                    open = false
+                },
+                .Error { text } => {
+                    say("error: $text")
+                    open = false
+                },
+                _ => {},
+            }
+        }
+    }
+    cheaphand.Engine.stop(move e)
+    status
+}
+
+priv fn read_line() -> str needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut b) ?? 0
+        if n == 0 || std.text.from_utf8_lossy(b.view_of()).contains("\n") { break }
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// Installs the official runtime package of the Copilot SDK under cheaphand's own folder.
+priv fn run_setup(config: cheaphand.Config) -> u8 needs { std.sys.Host } {
+    let name = "@microsoft/copilot-sdk-${cheaphand.platform()}@${cheaphand.RUNTIME_VERSION}"
+    let dir = std.path.join(config.home, "runtime")
+    if std.sys.which("npm", std.sys.WhichMode.AllowScripts) is .None {
+        say("cheaphand: setup needs npm, which comes with Node.js. Or unpack $name yourself and set \"runtime\" in ${config.path()}.")
+        return 1
+    }
+    say("Installing $name in $dir (about 250 MB).")
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let cmd = std.sys.command("npm")
+    for a in ["install", "--prefix", dir.clone(), "--ignore-scripts", "--no-audit", "--no-fund", name] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Inherit
+    cmd.stderr = std.sys.Stream.Inherit
+    let ok = try { std.sys.Process.run_status(cmd)?.status is std.sys.Exit.Code { code } && code == 0 } catch { std.sys.IoError { .. } => false }
+    let at = cheaphand.installed_runtime(config.home)
+    if !ok || !(std.sys.Fs.exists(at) ?? false) {
+        say("cheaphand: npm didn't install the runtime.")
+        return 1
+    }
+    say("Done. Sign in with cheaphand login, then start cheaphand in a project.")
+    0
+}
+
+priv fn show_sessions(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let any = false
+    for s in cheaphand.list_sessions(config.home) {
+        if s.cwd != cwd { continue }
+        any = true
+        let ago = if now > s.used { now - s.used } else { 0 }
+        let _ = put("${s.id[..std.num.min(8, s.id.len())]}  ${cheaphand.text.duration(ago * 1000)} ago  ${s.title}\n")
+    }
+    if !any { say("There are no sessions in $cwd yet.") }
+    0
+}
+
+priv fn show_skills(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let p = cheaphand.Place.find(config, cwd)
+    let skills = cheaphand.find_skills(config, cwd, p.root, p.trusted)
+    for s in skills { let _ = put("${s.name}: ${s.description}\n    ${cheaphand.text.tilde(s.path, config.user_home)}\n") }
+    if skills.is_empty() { say("There are no skills here.") }
+    if !p.trusted { say("This folder isn't trusted, so its own skills are left out (--trust).") }
+    0
+}
+
+priv fn show_mcp(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let p = cheaphand.Place.find(config, cwd)
+    let notes: Vec<str> = []
+    let servers = copilot.json.members(cheaphand.mcp_servers(config, if p.root == "" { cwd } else { p.root }, p.trusted, mut notes))
+    for s in servers {
+        let url = copilot.json.get_text(s.1, "url")
+        let how = if url != "" { url } else { "${copilot.json.get_text(s.1, "command")} ${std.text.join(copilot.json.get_texts(s.1, "args"), " ")}" }
+        let _ = put("${s.0}: $how\n")
+    }
+    for n in notes { say("note: $n") }
+    if servers.is_empty() { say("There are no MCP servers here. Add them under \"mcp_servers\" in ${config.path()}.") }
+    if !p.trusted { say("This folder isn't trusted, so its own servers are left out (--trust).") }
+    0
+}
+
+priv fn show_models(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let notes: Vec<str> = []
+    let e = cheaphand.Engine.start(cheaphand.Start { config: config.clone(), cwd: cwd.clone() }, mut notes) catch {
+        cheaphand.CantStart { why } => {
+            say("cheaphand: $why")
+            return 1
+        }
+    }
+    let out: Vec<cheaphand.Event> = []
+    e.command(.Models, mut out)
+    let status: u8 = 1
+    let open = true
+    while open {
+        open = e.tick(100_000_000, mut out)
+        for ev in std.mem.replace(mut out, []) {
+            match ev {
+                .Models { list } => {
+                    for m in list { let _ = put("${m.id}  ${cheaphand.text.count(m.context)} tokens${if m.efforts.is_empty() { "" } else { "  effort: ${std.text.join(m.efforts, ", ")}" }}\n") }
+                    status = 0
+                    open = false
+                },
+                .Error { text } | .Note { text } => {
+                    say(text)
+                    open = false
+                },
+                _ => {},
+            }
+        }
+    }
+    cheaphand.Engine.stop(move e)
+    status
+}
+
+priv fn show_prompt(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let p = cheaphand.Place.find(config, cwd)
+    let skills = cheaphand.find_skills(config, cwd, p.root, p.trusted)
+    put("${cheaphand.build_prompt(config, p, skills, "(today)", "(this system)")}\n")
+}

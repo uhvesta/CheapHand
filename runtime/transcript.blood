@@ -1,0 +1,154 @@
+/// The conversation as the model sees it, kept beside the runtime's own copy so that the model
+/// can edit it: folded from session events, written as one JSON item per line, read back, checked
+/// and turned into the events the runtime imports.
+namespace cheaphand
+
+@derive(Eq)
+pub struct ToolCall { pub id: str, pub name: str, pub arguments: std.json.Value }
+
+@derive(Eq)
+pub enum Item {
+    User { text: str },
+    Assistant { text: str, calls: Vec<ToolCall> },
+    Tool { call: str, text: str },
+}
+
+/// The edited conversation can't be used; `why` is for the model.
+@derive(Eq, Show)
+pub struct BadTranscript { pub why: str }
+
+/// Folds one session event into `items`; anything that isn't part of the conversation is ignored.
+pub fn fold_event(mut items: Vec<Item>, kind: str, data: std.json.Value) {
+    if kind == "user.message" {
+        let text = copilot.json.get_text(data, "content")
+        if text == "" { text = copilot.json.get_text(data, "transformedContent") }
+        items.push(.User { text })
+    } else if kind == "assistant.message" {
+        let calls: Vec<ToolCall> = []
+        for r in copilot.json.get_list(data, "toolRequests") {
+            calls.push(ToolCall { id: copilot.json.get_text(r, "toolCallId"), name: copilot.json.get_text(r, "name"), arguments: copilot.json.get(r, "arguments") })
+        }
+        let text = copilot.json.get_text(data, "content")
+        if text != "" || !calls.is_empty() { items.push(.Assistant { text, calls }) }
+    } else if kind == "tool.execution_complete" {
+        let r = copilot.json.get(data, "result")
+        let text = copilot.json.get_text(r, "content")
+        if text == "" { text = copilot.json.get_text(copilot.json.get(data, "error"), "message") }
+        items.push(.Tool { call: copilot.json.get_text(data, "toolCallId"), text })
+    } else if kind == "session.compaction_complete" && copilot.json.get_flag(data, "success") {
+        let summary = copilot.json.get_text(data, "summaryContent")
+        if summary != "" {
+            items.clear()
+            items.push(.User { text: "Summary of the conversation so far:\n\n$summary" })
+        }
+    }
+}
+
+pub fn encode_items(items: Vec<Item>) -> str {
+    let out: str = ""
+    for it in items {
+        let o = copilot.json.Obj.new()
+        let line = match it {
+            .User { text } => (move o).text("role", "user").text("content", text).done(),
+            .Tool { call, text } => (move o).text("role", "tool").text("tool_call_id", call).text("content", text).done(),
+            .Assistant { text, calls } => {
+                o = (move o).text("role", "assistant").text("content", text)
+                if !calls.is_empty() {
+                    let list: Vec<std.json.Value> = []
+                    for c in calls { list.push(copilot.json.Obj.new().text("id", c.id).text("name", c.name).put("arguments", c.arguments.clone()).done()) }
+                    o = (move o).put("tool_calls", copilot.json.list(move list))
+                }
+                (move o).done()
+            },
+        }
+        out.push(line.encode())
+        out.push("\n")
+    }
+    out
+}
+
+pub fn decode_items(text: str) -> Vec<Item> fails { BadTranscript } {
+    let out: Vec<Item> = []
+    let n: u64 = 0
+    for line in text.lines() {
+        n += 1
+        if line.trim() == "" { continue }
+        let v = std.json.Value.parse(line) catch { e => fail BadTranscript { why: "line $n isn't valid JSON (${e.format()})" } }
+        let role = copilot.json.get_text(v, "role")
+        let content = copilot.json.get_text(v, "content")
+        if role == "user" { out.push(.User { text: content }) }
+        else if role == "tool" { out.push(.Tool { call: copilot.json.get_text(v, "tool_call_id"), text: content }) }
+        else if role == "assistant" {
+            let calls: Vec<ToolCall> = []
+            for c in copilot.json.get_list(v, "tool_calls") {
+                let call = ToolCall { id: copilot.json.get_text(c, "id"), name: copilot.json.get_text(c, "name"), arguments: copilot.json.get(c, "arguments") }
+                if call.id == "" || call.name == "" { fail BadTranscript { why: "line $n has a tool call without an id or a name" } }
+                calls.push(call)
+            }
+            out.push(.Assistant { text: content, calls })
+        } else {
+            fail BadTranscript { why: "line $n has the role \"$role\"; it has to be user, assistant or tool" }
+        }
+    }
+    out
+}
+
+/// Makes an edited conversation one a model accepts: every tool call is followed by its result,
+/// taken from the edit, or else from `results`; results without a call go; and it ends on
+/// something to answer. An edit that leaves no user message is refused.
+pub fn mend(edited: Vec<Item>, results: Vec<Item>) -> Vec<Item> fails { BadTranscript } {
+    let has_user = for it in edited { if it is .User { text } && text.trim() != "" { break true } } else { false }
+    if !has_user { fail BadTranscript { why: "it has no user message left, so there would be no task" } }
+    let out: Vec<Item> = []
+    for it in edited {
+        match it {
+            .User { text } => { if text.trim() != "" { out.push(.User { text: text.clone() }) } },
+            .Tool { .. } => {},
+            .Assistant { text, calls } => {
+                if text == "" && calls.is_empty() { continue }
+                out.push(.Assistant { text: text.clone(), calls: calls.clone() })
+                for c in calls {
+                    let r = result_of(edited, c.id) ?? (result_of(results, c.id) ?? "[removed]")
+                    out.push(.Tool { call: c.id.clone(), text: r })
+                }
+            },
+        }
+    }
+    if out[out.len() - 1] is .Assistant { .. } { out.push(.User { text: "Your context now holds your edited version. Go on." }) }
+    out
+}
+
+priv fn result_of(items: Vec<Item>, call: str) -> Option<str> {
+    for it in items { if it is .Tool { call: c, text } && c == call { return .Some(text.clone()) } }
+    .None
+}
+
+/// The records `session.history.importConversation` takes.
+pub fn import_events(items: Vec<Item>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    let none: Vec<std.json.Value> = []
+    let n: u64 = 0
+    for it in items {
+        n += 1
+        match it {
+            .User { text } => out.push(record("user.message", copilot.json.Obj.new().text("content", text).put("attachments", copilot.json.list(none.clone())).done())),
+            .Assistant { text, calls } => {
+                let reqs: Vec<std.json.Value> = []
+                for c in calls { reqs.push(copilot.json.Obj.new().text("toolCallId", c.id).text("name", c.name).put("arguments", c.arguments.clone()).done()) }
+                out.push(record("assistant.message", copilot.json.Obj.new().text("messageId", "cheaphand-$n").text("content", text).put("toolRequests", copilot.json.list(move reqs)).done()))
+                for c in calls {
+                    out.push(record("tool.execution_start", copilot.json.Obj.new().text("toolCallId", c.id).text("toolName", c.name).put("arguments", c.arguments.clone()).done()))
+                }
+            },
+            .Tool { call, text } => {
+                let r = copilot.json.Obj.new().text("content", text).done()
+                out.push(record("tool.execution_complete", copilot.json.Obj.new().text("toolCallId", call).flag("success", true).put("result", move r).done()))
+            },
+        }
+    }
+    copilot.json.list(move out)
+}
+
+priv fn record(kind: str, move data: std.json.Value) -> std.json.Value {
+    copilot.json.Obj.new().text("type", kind).put("data", move data).done()
+}

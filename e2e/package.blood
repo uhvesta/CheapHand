@@ -1,0 +1,8 @@
+/// End-to-end checks: the built `cheaphand` and the real Copilot runtime against a scripted
+/// model on this machine. No account and no network are needed.
+Package {
+    name: "cheaphand.e2e"
+    entry: "cheaphand.e2e.main"
+    deps: [Dep { name: "copilot", caps: [.Process] }]
+    ffi: Ffi {}
+}

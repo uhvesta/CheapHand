@@ -1,0 +1,43 @@
+/// cheaphand's own record of its sessions, one folder each under `sessions/`. The runtime keeps
+/// the conversations; this says which are cheaphand's, and where each ran.
+namespace cheaphand
+
+@derive(Eq, Show)
+pub struct SessionInfo {
+    pub id: str
+    pub cwd: str
+    pub title: str
+    pub model: str
+    /// When it was last used, in Unix seconds.
+    pub used: u64
+}
+
+pub fn session_dir(home: str, id: str) -> str { std.path.join(std.path.join(home, "sessions"), id) }
+
+pub fn save_session(home: str, s: SessionInfo) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = session_dir(home, s.id)
+    std.sys.Fs.make_dir_all(dir)?
+    let v = copilot.json.Obj.new().text("cwd", s.cwd).text("title", s.title).text("model", s.model).num("used", s.used).done()
+    std.sys.write_text(std.path.join(dir, "session.json"), v.encode())?
+}
+
+/// Every session, the latest first.
+pub fn list_sessions(home: str) -> Vec<SessionInfo> needs { std.sys.Fs } {
+    let out: Vec<SessionInfo> = []
+    for e in std.sys.Fs.list(std.path.join(home, "sessions")) ?? [] {
+        if load_session(home, e.name) is .Some(s) { out.push(s) }
+    }
+    out.sort_by { a, b => b.used.cmp(a.used) }
+    out
+}
+
+pub fn load_session(home: str, id: str) -> Option<SessionInfo> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(session_dir(home, id), "session.json")) ?? ""
+    if text == "" { return .None }
+    let v: std.json.Value = std.json.Value.parse(text) ?? .Null
+    if v.is_null() { return .None }
+    .Some(SessionInfo {
+        id: id.clone(), cwd: copilot.json.get_text(v, "cwd"), title: copilot.json.get_text(v, "title"),
+        model: copilot.json.get_text(v, "model"), used: copilot.json.get_num(v, "used"),
+    })
+}

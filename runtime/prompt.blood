@@ -1,0 +1,119 @@
+/// What the model is told before the conversation: a short description of the harness, the
+/// facts of the machine, the repository's own instructions and one line for each skill.
+namespace cheaphand
+
+/// The description of the harness. `{context}` becomes the path of the conversation's file. It
+/// states how things work and gives no rules on how to work.
+pub const PROMPT: str = "You are a coding agent. A small harness sends you this conversation, runs the tools you call and appends their results. Nothing else is decided for you: how you approach the task and how you use your context are up to you.
+
+Your context is the file {context}, one JSON item per line, written before each command you run. Edit it with bash to remove, shorten or reorganize items, and the next thing you see is your version. Clearing out what you no longer need keeps you focused and costs less.
+
+Each command's result ends with a meter: exit code, time, context size and model calls so far. When the task is done, reply without calling a tool; that ends your turn. Say what you did and where, and what you checked."
+
+pub const BASH_DESCRIPTION: str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. To leave something running, detach it and log to a file: nohup CMD > LOG 2>&1 &"
+
+/// Most bytes of one instructions file that go in the prompt.
+priv const INSTRUCTIONS_MAX: u64 = 32_768
+
+/// What a session knows of where it runs.
+pub struct Place {
+    pub cwd: str
+    /// The root of the Git repository around `cwd`, or empty.
+    pub root: str
+    pub trusted: bool
+}
+
+pub fn Place.find(c: Config, cwd: str) -> Place needs { std.sys.Fs } {
+    let root = git_root(cwd)
+    let trusted = c.trusts(if root == "" { cwd } else { root }) || c.trusts(cwd)
+    Place { cwd: cwd.clone(), root, trusted }
+}
+
+/// Whether this folder holds anything that trust would load.
+pub fn Place.has_project_files(p: Place) -> bool needs { std.sys.Fs } {
+    if !instruction_files(p).is_empty() { return true }
+    let base = if p.root == "" { p.cwd.clone() } else { p.root.clone() }
+    for f in [".mcp.json", ".github/mcp.json", ".vscode/mcp.json", ".agents/skills", ".github/skills", ".claude/skills", ".cheaphand/skills"] {
+        if std.sys.Fs.exists(std.path.join(base, f)) ?? false { return true }
+        if std.sys.Fs.exists(std.path.join(p.cwd, f)) ?? false { return true }
+    }
+    false
+}
+
+priv fn git_root(cwd: str) -> str needs { std.sys.Fs } {
+    let dir = cwd.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(dir, ".git")) ?? false { return dir }
+        let up = std.path.parent(dir) ?? ""
+        if up == "" || up == dir { return "" }
+        dir = up
+    }
+}
+
+/// The instruction files that apply in `cwd`, outermost first: `AGENTS.md` in each folder from
+/// the repository's root down, or `CLAUDE.md` where a folder has none.
+pub fn instruction_files(p: Place) -> Vec<str> needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    let dir = p.cwd.clone()
+    loop {
+        dirs.push(dir.clone())
+        if p.root == "" || dir == p.root { break }
+        let up = std.path.parent(dir) ?? ""
+        if up == "" || up == dir { break }
+        dir = up
+    }
+    dirs.reverse()
+    let out: Vec<str> = []
+    let from_copilot = std.path.join(if p.root == "" { p.cwd.clone() } else { p.root.clone() }, ".github/copilot-instructions.md")
+    if std.sys.Fs.exists(from_copilot) ?? false { out.push(from_copilot) }
+    for d in dirs {
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            let f = std.path.join(d, name)
+            if std.sys.Fs.exists(f) ?? false {
+                out.push(f)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// The whole system prompt, still with `{context}` in it.
+pub fn build_prompt(c: Config, p: Place, skills: Vec<Skill>, today: str, os: str) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    let own = if c.prompt_file == "" { "" } else { std.sys.Fs.read_text(c.prompt_file) ?? "" }
+    out.push(if own == "" { PROMPT } else { own.trim_end() })
+    out.push("\n\nWorking directory: ${p.cwd}")
+    if p.root != "" && p.root != p.cwd { out.push("\nGit repository: ${p.root}") }
+    out.push("\nSystem: $os\nDate: $today")
+    if !skills.is_empty() {
+        out.push("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.")
+        for s in skills { out.push("\n- ${s.name}: ${cheaphand.text.cut(s.description, 400)} (${s.path})") }
+    }
+    let files: Vec<str> = []
+    let own_file = std.path.join(c.home, "AGENTS.md")
+    if std.sys.Fs.exists(own_file) ?? false { files.push(own_file) }
+    if p.trusted { files.append_move(instruction_files(p)) }
+    for f in files {
+        let text = std.sys.Fs.read_text(f) ?? ""
+        if text.trim() == "" { continue }
+        if text.len() > INSTRUCTIONS_MAX {
+            text = text[..text.floor_char_boundary(INSTRUCTIONS_MAX)].clone()
+            text.push("\n[cut here; the file is longer]")
+        }
+        out.push("\n\nInstructions from $f:\n\n${text.trim()}")
+    }
+    out
+}
+
+/// The `bash` tool as the model sees it.
+pub fn bash_tool(timeout: u64) -> copilot.Tool {
+    let command = copilot.json.Obj.new().text("type", "string").done()
+    let limit = copilot.json.Obj.new().text("type", "integer").text("description", "seconds, default $timeout").done()
+    let props = copilot.json.Obj.new().put("command", move command).put("timeout", move limit).done()
+    copilot.Tool {
+        name: "bash",
+        description: BASH_DESCRIPTION,
+        parameters: copilot.json.Obj.new().text("type", "object").put("properties", move props).put("required", copilot.json.texts(["command"])).done(),
+    }
+}

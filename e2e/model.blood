@@ -1,0 +1,89 @@
+/// A model that says what it is told to: just enough of the OpenAI chat completions API.
+namespace cheaphand.e2e
+
+/// One reply: some text, and perhaps a tool call.
+pub struct Say { pub text: str, pub tool: str = "", pub args: std.json.Value = .Null }
+
+pub fn bash(text: str, command: str) -> Say {
+    Say { text: text.clone(), tool: "bash", args: copilot.json.Obj.new().text("command", command).done() }
+}
+
+pub fn done(text: str) -> Say { Say { text: text.clone() } }
+
+/// Reads one request from `fd` and answers it with `say`. Answers the request's body.
+pub fn serve_one(move fd: std.os.Fd, say: Say, n: u64) -> std.json.Value needs { std.sys.Net } fails { std.sys.IoError } {
+    let sock = move fd
+    defer std.sys.Net.close_quiet(move sock)
+    std.sys.Net.set_nonblocking(sock, false)?
+    let got = std.bytes.Bytes.new()
+    let body: str = ""
+    loop {
+        if std.sys.Net.recv_upto(sock, mut got, 65_536)? == 0 { break }
+        let text = std.text.from_utf8_lossy(got.view_of())
+        let .Some(end) = (try text.find("\r\n\r\n")).ok() else { continue }
+        let need: u64 = 0
+        let head = text[..end].clone()
+        for line in head.split("\r\n") {
+            let colon = line.find(":") ?? 0
+            if colon > 0 && std.text.eq_ignore_ascii_case(line[..colon], "content-length") { need = std.num.parse_u64(line[colon + 1..].trim()) ?? 0 }
+        }
+        if got.len() >= end + 4 + need {
+            body = std.text.from_utf8_lossy(got.view_of()[end + 4..end + 4 + need])
+            break
+        }
+    }
+    let out: str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    chunk(mut out, n, copilot.json.Obj.new().text("role", "assistant").text("content", "").done(), "")
+    for w in say.text.split(" ") { chunk(mut out, n, copilot.json.Obj.new().text("content", if w == "" { " " } else { "$w " }).done(), "") }
+    if say.tool != "" {
+        let f = copilot.json.Obj.new().text("name", say.tool).text("arguments", say.args.encode()).done()
+        let c = copilot.json.Obj.new().num("index", 0).text("id", "call_$n").text("type", "function").put("function", move f).done()
+        chunk(mut out, n, copilot.json.Obj.new().put("tool_calls", copilot.json.list([move c])).done(), "")
+    }
+    chunk(mut out, n, copilot.json.Obj.new().done(), if say.tool == "" { "stop" } else { "tool_calls" })
+    out.push("data: {\"id\":\"c$n\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"scripted\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\ndata: [DONE]\n\n")
+    std.sys.Net.send(sock, out)?
+    std.json.Value.parse(body) ?? .Null
+}
+
+priv fn chunk(mut out: str, n: u64, move delta: std.json.Value, finish: str) {
+    let choice = copilot.json.Obj.new().num("index", 0).put("delta", move delta).put("finish_reason", if finish == "" { .Null } else { copilot.json.text(finish) }).done()
+    let v = copilot.json.Obj.new().text("id", "c$n").text("object", "chat.completion.chunk").num("created", 1).text("model", "scripted").put("choices", copilot.json.list([move choice])).done()
+    out.push("data: ${v.encode()}\n\n")
+}
+
+/// An MCP server over standard streams with one tool, `add`.
+pub fn mcp_server() needs { std.sys.Stdio } {
+    let held = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut held) ?? 0
+        if n == 0 { return }
+        while next_line(mut held) is .Some(line) {
+            let m: std.json.Value = std.json.Value.parse(line) ?? .Null
+            let id = copilot.json.get(m, "id")
+            if id.is_null() { continue }
+            let method = copilot.json.get_text(m, "method")
+            let params = copilot.json.get(m, "params")
+            let result: str = if method == "initialize" {
+                "{\"protocolVersion\":\"${copilot.json.get_text(params, "protocolVersion")}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"sums\",\"version\":\"1\"}}"
+            } else if method == "tools/list" {
+                r#"{"tools":[{"name":"add","description":"Add two numbers","inputSchema":{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"]}}]}"#
+            } else if method == "tools/call" {
+                let a = copilot.json.get(params, "arguments")
+                "{\"content\":[{\"type\":\"text\",\"text\":\"sum=${copilot.json.get_num(a, "a") + copilot.json.get_num(a, "b")}\"}]}"
+            } else { "{}" }
+            let _ = try std.sys.Stdio.write_out("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}\n")
+        }
+    }
+}
+
+pub fn next_line(mut held: std.bytes.Bytes) -> Option<str> {
+    let bytes: [u8] = held.view_of()
+    let nl = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
+    if nl >= bytes.len() { return .None }
+    let line = std.text.from_utf8_lossy(bytes[..nl])
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(bytes[nl + 1..])
+    held = rest
+    .Some(line)
+}

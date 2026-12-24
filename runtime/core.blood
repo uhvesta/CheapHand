@@ -1,0 +1,726 @@
+/// The agent's logic without its machinery: messages from the runtime and commands from a front
+/// end go in, and what to do about them comes out as [[Fx]]. It starts no process and waits for
+/// nothing, so tests drive it with plain data.
+namespace cheaphand
+
+/// What a call to the runtime was for, so its reply finds its way.
+@derive(Eq)
+pub enum Ask {
+    Connect,
+    Auth,
+    Open,
+    Lean,
+    History,
+    Send,
+    Models,
+    Model { id: str, effort: str },
+    Compact,
+    LoginBegin,
+    LoginStep { flow: str },
+    /// The four steps that put an edited context in place.
+    EditAbort,
+    EditTruncate,
+    EditImport,
+    EditGo,
+    /// Nothing depends on the reply.
+    Other,
+}
+
+pub struct Outgoing { pub method: str, pub params: std.json.Value, pub ask: Ask }
+
+/// A command to run. `key` is the runtime's request, or names the user's own command.
+@derive(Eq)
+pub struct JobSpec { pub key: str, pub call: str, pub command: str, pub timeout: u64, pub mine: bool, pub share: bool = false }
+
+/// How it went: `text` is its output, cut to size, and `status` says how it ended.
+pub struct JobDone { pub job: JobSpec, pub text: str, pub status: str, pub ok: bool, pub ms: u64 }
+
+/// What the core wants done.
+pub struct Fx {
+    pub calls: Vec<Outgoing> = []
+    pub jobs: Vec<JobSpec> = []
+    pub events: Vec<Event> = []
+    /// End every running command.
+    pub kill: bool = false
+}
+
+pub struct CoreOptions {
+    pub home: str
+    pub cwd: str
+    /// The system prompt, still with `{context}` in it.
+    pub system: str
+    pub model: str = ""
+    pub effort: str = ""
+    pub yolo: bool = false
+    pub bash_timeout: u64 = 120
+    pub compact: bool = true
+    pub builtins: Vec<str> = []
+    pub mcp: std.json.Value = .Null
+    pub provider: std.json.Value = .Null
+}
+
+/// The id a consent to store a sign-in in a plain file is asked under.
+priv const PLAINTEXT: str = "login-plaintext"
+
+priv struct Pending { id: str, call: str, tool: str, must_ask: bool }
+
+priv struct Withheld { key: str, call: str, text: str }
+
+@derive(Eq, Copy)
+priv enum Stage { None, Aborting, Placing }
+
+pub struct Core {
+    pub opts: CoreOptions
+    /// The open session's id, and the one the next new session takes.
+    pub session: str = ""
+    pub next_id: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub title: str = ""
+    pub ready: bool = false
+    pub busy: bool = false
+    pub yolo: bool = false
+    /// The conversation as the model sees it.
+    pub items: Vec<Item> = []
+    pub context: u64 = 0
+    pub limit: u64 = 0
+    priv resuming: bool = false
+    priv asks: Map<u64, Ask> = Map.new()
+    /// The first event of the conversation: truncating there empties it.
+    priv first: str = ""
+    /// The context file as it was last written.
+    priv written: str = ""
+    priv edited: Option<Vec<Item>> = .None
+    priv withheld: Vec<Withheld> = []
+    priv stage: Stage = .None
+    /// Tool calls that have started and not ended.
+    priv open_calls: Vec<str> = []
+    priv ended: Vec<str> = []
+    priv pending: Vec<Pending> = []
+    priv always: Vec<str> = []
+    priv waiting: Vec<str> = []
+    /// Output of the user's own commands, for the next message.
+    priv shared: str = ""
+    priv stopping: bool = false
+    /// The organization requires that a person approves.
+    priv locked: bool = false
+    priv login_flow: str = ""
+    priv calls_made: u64 = 0
+    priv turn_from: u64 = 0
+    priv own_jobs: u64 = 0
+    priv input: u64 = 0
+    priv output: u64 = 0
+    priv cached: u64 = 0
+}
+
+pub fn Core.new(move opts: CoreOptions, move first_id: str) -> Core {
+    let model = opts.model.clone()
+    let effort = opts.effort.clone()
+    let yolo = opts.yolo
+    Core { opts, next_id: first_id, model, effort, yolo }
+}
+
+pub fn Core.context_path(c: Core) -> str { std.path.join(session_dir(c.opts.home, c.session), "context.jsonl") }
+
+/// Remembers what the call `id` was for.
+pub fn Core.sent(mut c: Core, id: u64, move ask: Ask) { c.asks.insert(id, move ask) }
+
+/// The first thing to do: greet the runtime, then open a new session or `resume`.
+pub fn Core.start(mut c: Core, resume: str, mut fx: Fx) {
+    c.resuming = resume != ""
+    c.session = if c.resuming { resume.clone() } else { c.next_id.clone() }
+    call(mut fx, "connect", copilot.json.Obj.new().done(), .Connect)
+}
+
+priv fn call(mut fx: Fx, method: str, move params: std.json.Value, move ask: Ask) {
+    fx.calls.push(Outgoing { method: method.clone(), params: move params, ask: move ask })
+}
+
+priv fn open_session(mut c: Core, mut fx: Fx) {
+    c.ready = false
+    let o = copilot.SessionOptions {
+        id: c.session.clone(), cwd: c.opts.cwd.clone(),
+        system: c.opts.system.replace("{context}", c.context_path()),
+        model: c.model.clone(), effort: c.effort.clone(),
+        tools: [bash_tool(c.opts.bash_timeout)], builtins: c.opts.builtins.clone(),
+        mcp: c.opts.mcp.clone(), provider: c.opts.provider.clone(), compact: c.opts.compact,
+    }
+    call(mut fx, if c.resuming { "session.resume" } else { "session.create" }, copilot.session_params(o, c.resuming), .Open)
+}
+
+/// Forgets the conversation, before another session opens.
+priv fn forget(mut c: Core) {
+    c.items = []
+    c.first = ""
+    c.written = ""
+    c.edited = .None
+    c.withheld = []
+    c.stage = .None
+    c.open_calls = []
+    c.ended = []
+    c.pending = []
+    c.always = []
+    c.shared = ""
+    c.title = ""
+    c.busy = false
+    c.stopping = false
+    c.context = 0
+    c.input = 0
+    c.output = 0
+    c.cached = 0
+}
+
+// ---------------------------------------------------------------- commands
+
+pub fn Core.command(mut c: Core, cmd: Command, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+    match cmd {
+        .Prompt { text } => {
+            if text.trim() == "" { return }
+            fx.events.push(.User { text: text.clone() })
+            if !c.ready || c.stage != Stage.None { c.waiting.push(text.clone()) } else { send(mut c, text, now, mut fx) }
+        },
+        .Shell { command, share } => {
+            if command.trim() == "" { return }
+            c.own_jobs += 1
+            let key = "own-${c.own_jobs}"
+            fx.events.push(.ToolStart { id: key.clone(), tool: "!", args: command.clone() })
+            fx.jobs.push(JobSpec { key: key.clone(), call: key, command: command.clone(), timeout: c.opts.bash_timeout, mine: true, share })
+        },
+        .Answer { id, decision, feedback } => answer(mut c, id, decision, feedback, mut fx),
+        .Abort => {
+            fx.kill = true
+            if c.stage != Stage.None { c.stopping = true }
+            else if c.busy {
+                c.stopping = true
+                call(mut fx, "session.abort", copilot.of(c.session).done(), .Other)
+            }
+        },
+        .Model { id, effort } => {
+            if !c.ready { return }
+            let p = copilot.of(c.session).text("modelId", id)
+            if effort != "" { p = (move p).text("reasoningEffort", effort) }
+            call(mut fx, "session.model.switchTo", (move p).done(), .Model { id: id.clone(), effort: effort.clone() })
+        },
+        .Models => {
+            if c.opts.provider.is_null() { call(mut fx, "models.list", copilot.json.Obj.new().done(), .Models) }
+            else { fx.events.push(.Note { text: "Models come from your own provider here: use /model NAME." }) }
+        },
+        .Compact => {
+            if c.busy { fx.events.push(.Note { text: "The model is working; compact once it is done." }) }
+            else if c.ready && !c.items.is_empty() {
+                fx.events.push(.Note { text: "Compacting the conversation…" })
+                call(mut fx, "session.history.compact", copilot.of(c.session).text("trigger", "manual").done(), .Compact)
+            }
+        },
+        .New => switch_session(mut c, "", mut fx),
+        .Resume { id } => switch_session(mut c, id, mut fx),
+        .Yolo { on } => set_yolo(mut c, on, mut fx),
+        .Login => call(mut fx, "account.authenticate.begin", copilot.json.Obj.new().text("kind", "gitHub").text("method", "device-code").done(), .LoginBegin),
+        .Quit => { fx.kill = true },
+    }
+}
+
+/// Leaves the open session as it is on disk and opens `id`, or a new one when it is empty.
+priv fn switch_session(mut c: Core, id: str, mut fx: Fx) {
+    if c.busy {
+        fx.events.push(.Note { text: "The model is working; stop it first." })
+        return
+    }
+    if c.ready { call(mut fx, "session.detach", copilot.of(c.session).done(), .Other) }
+    forget(mut c)
+    c.resuming = id != ""
+    c.session = if c.resuming { id.clone() } else { c.next_id.clone() }
+    open_session(mut c, mut fx)
+}
+
+priv fn send(mut c: Core, text: str, now: u64, mut fx: Fx) {
+    let steer = c.busy
+    let prompt = if c.shared == "" { text.clone() } else { "${c.shared}\n$text" }
+    c.shared = ""
+    if !steer {
+        c.busy = true
+        c.calls_made = 0
+        c.turn_from = now
+        c.ended = []
+        fx.events.push(.Busy)
+        if c.title == "" { c.title = cheaphand.text.first_line(text, 60) }
+    }
+    call(mut fx, "session.send", copilot.send_params(c.session, prompt, steer), .Send)
+}
+
+priv fn flush_waiting(mut c: Core, now: u64, mut fx: Fx) {
+    let texts = std.mem.replace(mut c.waiting, [])
+    for t in texts { send(mut c, t, now, mut fx) }
+}
+
+priv fn set_yolo(mut c: Core, on: bool, mut fx: Fx) {
+    if on && c.locked {
+        fx.events.push(.Note { text: "Your organization requires approval of tool calls, so this can't be turned on." })
+        return
+    }
+    c.yolo = on
+    fx.events.push(.Yolo { on })
+    if !on { return }
+    let kept: Vec<Pending> = []
+    for p in std.mem.replace(mut c.pending, []) {
+        if p.must_ask { kept.push(p.clone()) } else { settle(mut c, p, true, "", mut fx) }
+    }
+    c.pending = kept
+}
+
+priv fn settle(mut c: Core, p: Pending, allow: bool, feedback: str, mut fx: Fx) {
+    call(mut fx, "session.permissions.handlePendingPermissionRequest", copilot.permission_params(c.session, p.id, allow, feedback), .Other)
+    fx.events.push(.Settled { id: p.id.clone(), allowed: allow })
+}
+
+priv fn answer(mut c: Core, id: str, decision: Decision, feedback: str, mut fx: Fx) {
+    let allow = decision != Decision.Deny
+    if id == PLAINTEXT {
+        fx.events.push(.Settled { id: id.clone(), allowed: allow })
+        let p = copilot.json.Obj.new().text("flowId", c.login_flow).flag("allowPlaintext", allow).done()
+        call(mut fx, "account.authenticate.advance", move p, .LoginStep { flow: c.login_flow.clone() })
+        return
+    }
+    let tool = for p in c.pending { if p.id == id { break p.tool.clone() } } else { return }
+    if decision == Decision.Always && !c.always.contains(tool) { c.always.push(tool.clone()) }
+    let kept: Vec<Pending> = []
+    for p in std.mem.replace(mut c.pending, []) {
+        if p.id == id || (decision == Decision.Always && p.tool == tool && !p.must_ask) { settle(mut c, p, allow, feedback, mut fx) }
+        else { kept.push(p.clone()) }
+    }
+    c.pending = kept
+}
+
+// ---------------------------------------------------------------- the runtime
+
+pub fn Core.message(mut c: Core, m: copilot.Message, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+    match m {
+        .Reply { id, result } => { if c.asks.remove(id) is .Some(ask) { reply(mut c, ask, result, now, mut fx) } },
+        .Fault { id, message } => { if c.asks.remove(id) is .Some(ask) { fault(mut c, ask, message, mut fx) } },
+        .Event { session, kind, id, data } => { if session == c.session { event(mut c, kind, id, data, now, mut fx) } },
+        .Request { .. } | .Notice { .. } => {},
+    }
+}
+
+priv fn reply(mut c: Core, ask: Ask, r: std.json.Value, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+    match ask {
+        .Connect => {
+            let v = copilot.json.get_num(r, "protocolVersion")
+            if v != copilot.PROTOCOL {
+                fx.events.push(.Error { text: "This Copilot runtime speaks protocol $v and cheaphand speaks ${copilot.PROTOCOL}. Run `cheaphand setup` to install the matching one." })
+                fx.events.push(.Stopped)
+                return
+            }
+            if c.opts.provider.is_null() { call(mut fx, "auth.getStatus", copilot.json.Obj.new().done(), .Auth) }
+            open_session(mut c, mut fx)
+        },
+        .Auth => {
+            if !copilot.json.get_flag(r, "isAuthenticated") {
+                fx.events.push(.Note { text: "You're not signed in to GitHub Copilot. Sign in with /login, or `cheaphand login` in a shell." })
+            }
+        },
+        .Open => {
+            let model = copilot.json.get_text(copilot.json.get(r, "modelState"), "modelId")
+            if model != "" { c.model = plain_model(model) }
+            call(mut fx, "session.options.update", copilot.lean_params(c.session), .Lean)
+        },
+        .Lean => {
+            if c.resuming { call(mut fx, "session.getMessages", copilot.of(c.session).done(), .History) }
+            else { open_done(mut c, now, mut fx) }
+        },
+        .History => {
+            for e in copilot.json.get_list(r, "events") { replay(mut c, copilot.json.get_text(e, "type"), copilot.json.get_text(e, "id"), copilot.json.get(e, "data"), mut fx) }
+            open_done(mut c, now, mut fx)
+        },
+        .Models => {
+            let list: Vec<ModelInfo> = []
+            for m in copilot.json.get_list(r, "models") {
+                let caps = copilot.json.get(m, "capabilities")
+                list.push(ModelInfo {
+                    id: copilot.json.get_text(m, "id"), name: copilot.json.get_text(m, "name"),
+                    context: copilot.json.get_num(copilot.json.get(caps, "limits"), "max_context_window_tokens"),
+                    efforts: copilot.json.get_texts(m, "supportedReasoningEfforts"),
+                })
+            }
+            fx.events.push(.Models { list })
+        },
+        .Model { id, effort } => {
+            c.model = id.clone()
+            c.effort = effort.clone()
+            fx.events.push(.ModelChanged { id: id.clone(), effort: effort.clone() })
+        },
+        .LoginBegin => {
+            c.login_flow = copilot.json.get_text(r, "flowId")
+            login_step(mut c, mut fx)
+        },
+        .LoginStep { .. } => login_result(mut c, r, mut fx),
+        .EditTruncate => {
+            c.first = ""
+            call(mut fx, "session.history.importConversation", copilot.of(c.session).put("events", import_events(c.items)).done(), .EditImport)
+        },
+        .EditImport => {
+            c.stage = .None
+            if c.stopping {
+                turn_over(mut c, true, mut fx)
+            } else {
+                let none: Vec<std.json.Value> = []
+                call(mut fx, "session.sendMessages", copilot.of(c.session).put("messages", copilot.json.list(move none)).done(), .EditGo)
+            }
+            flush_waiting(mut c, now, mut fx)
+        },
+        .Send | .Compact | .EditAbort | .EditGo | .Other => {},
+    }
+}
+
+priv fn fault(mut c: Core, ask: Ask, why: str, mut fx: Fx) {
+    match ask {
+        .Other | .Auth => {},
+        .Connect | .Open | .Lean | .History => {
+            fx.events.push(.Error { text: if c.resuming { "The session can't be resumed: $why" } else { "The session can't be opened: $why" } })
+        },
+        .Send => {
+            fx.events.push(.Error { text: why.clone() })
+            turn_over(mut c, false, mut fx)
+        },
+        .EditAbort | .EditTruncate | .EditImport | .EditGo => {
+            c.stage = .None
+            fx.events.push(.Error { text: "The edited context can't be put in place: $why" })
+            turn_over(mut c, true, mut fx)
+        },
+        .Models | .Model { .. } | .Compact | .LoginBegin | .LoginStep { .. } => fx.events.push(.Error { text: why.clone() }),
+    }
+}
+
+/// `byok/gpt-x` is `gpt-x` to the user.
+priv fn plain_model(id: str) -> str {
+    let prefix = "${copilot.PROVIDER_NAME}/"
+    if id.starts_with(prefix) { return id[prefix.len()..].clone() }
+    id.clone()
+}
+
+priv fn open_done(mut c: Core, now: u64, mut fx: Fx) {
+    c.ready = true
+    fx.events.push(.Ready { session: c.session.clone(), model: c.model.clone(), cwd: c.opts.cwd.clone(), resumed: c.resuming })
+    flush_waiting(mut c, now, mut fx)
+}
+
+/// One event of a resumed session: into the conversation, and shown.
+priv fn replay(mut c: Core, kind: str, id: str, data: std.json.Value, mut fx: Fx) {
+    if copilot.json.get_text(data, "parentToolCallId") != "" { return }
+    fold_event(mut c.items, kind, data)
+    if kind == "user.message" {
+        if c.first == "" { c.first = id.clone() }
+        let text = copilot.json.get_text(data, "content")
+        if text != "" { fx.events.push(.User { text }) }
+    } else if kind == "assistant.message" {
+        let text = copilot.json.get_text(data, "content")
+        if text != "" { fx.events.push(.Answer { text }) }
+    } else if kind == "tool.execution_start" {
+        fx.events.push(tool_start(data))
+    } else if kind == "tool.execution_complete" {
+        fx.events.push(tool_end(data))
+    } else if kind == "session.title_changed" {
+        c.title = copilot.json.get_text(data, "title")
+    }
+}
+
+priv fn tool_start(data: std.json.Value) -> Event {
+    let tool = copilot.json.get_text(data, "toolName")
+    let args = copilot.json.get(data, "arguments")
+    let command = copilot.json.get_text(args, "command")
+    let shown = if tool == "bash" && command != "" { command } else if args.is_null() { "" } else { args.encode() }
+    .ToolStart { id: copilot.json.get_text(data, "toolCallId"), tool, args: shown }
+}
+
+priv fn tool_end(data: std.json.Value) -> Event {
+    let ok = copilot.json.get_flag(data, "success")
+    let out = copilot.json.get_text(copilot.json.get(data, "result"), "content")
+    if out == "" { out = copilot.json.get_text(copilot.json.get(data, "error"), "message") }
+    .ToolEnd { id: copilot.json.get_text(data, "toolCallId"), ok, output: out, ms: 0 }
+}
+
+priv fn event(mut c: Core, kind: str, id: str, data: std.json.Value, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+    // While an edited context goes in, the session replays itself; only its milestones matter.
+    if c.stage != Stage.None {
+        if kind == "session.idle" && c.stage == Stage.Aborting {
+            c.stage = .Placing
+            call(mut fx, "session.history.truncate", copilot.of(c.session).text("eventId", c.first).done(), .EditTruncate)
+        } else if kind == "user.message" && c.first == "" { c.first = id.clone() }
+        return
+    }
+    if copilot.json.get_text(data, "parentToolCallId") != "" { return }
+    fold_event(mut c.items, kind, data)
+    if kind == "user.message" {
+        if c.first == "" { c.first = id.clone() }
+    } else if kind == "assistant.turn_start" {
+        c.calls_made += 1
+        if !c.busy {
+            c.busy = true
+            fx.events.push(.Busy)
+        }
+    } else if kind == "assistant.message_delta" {
+        fx.events.push(.Delta { text: copilot.json.get_text(data, "deltaContent") })
+    } else if kind == "assistant.reasoning_delta" {
+        fx.events.push(.Thinking { text: copilot.json.get_text(data, "deltaContent") })
+    } else if kind == "assistant.message" {
+        let text = copilot.json.get_text(data, "content")
+        if text != "" { fx.events.push(.Answer { text }) }
+    } else if kind == "tool.execution_start" {
+        c.open_calls.push(copilot.json.get_text(data, "toolCallId"))
+        fx.events.push(tool_start(data))
+    } else if kind == "tool.execution_complete" {
+        let call_id = copilot.json.get_text(data, "toolCallId")
+        drop_text(mut c.open_calls, call_id)
+        if !c.ended.contains(call_id) { fx.events.push(tool_end(data)) }
+        begin_edit(mut c, mut fx)
+    } else if kind == "external_tool.requested" {
+        run_tool(mut c, data, mut fx)
+    } else if kind == "permission.requested" {
+        ask_permission(mut c, data, mut fx)
+    } else if kind == "permission.completed" {
+        let rid = copilot.json.get_text(data, "requestId")
+        let known = for p in c.pending { if p.id == rid { break true } } else { false }
+        if known {
+            let how = copilot.json.get_text(copilot.json.get(data, "result"), "kind")
+            let kept: Vec<Pending> = []
+            for p in std.mem.replace(mut c.pending, []) { if p.id != rid { kept.push(p.clone()) } }
+            c.pending = kept
+            fx.events.push(.Settled { id: rid, allowed: how.starts_with("approved") })
+        }
+    } else if kind == "assistant.usage" {
+        c.input += copilot.json.get_num(data, "inputTokens")
+        c.output += copilot.json.get_num(data, "outputTokens")
+        c.cached += copilot.json.get_num(data, "cacheReadTokens")
+        push_usage(c, mut fx)
+    } else if kind == "session.usage_info" {
+        c.context = copilot.json.get_num(data, "currentTokens")
+        c.limit = copilot.json.get_num(data, "tokenLimit")
+        push_usage(c, mut fx)
+    } else if kind == "session.idle" {
+        turn_over(mut c, copilot.json.get_flag(data, "aborted"), mut fx)
+    } else if kind == "session.title_changed" {
+        c.title = copilot.json.get_text(data, "title")
+        fx.events.push(.Title { text: c.title.clone() })
+    } else if kind == "session.error" {
+        fx.events.push(.Error { text: copilot.json.get_text(data, "message") })
+    } else if kind == "session.warning" {
+        fx.events.push(.Note { text: copilot.json.get_text(data, "message") })
+    } else if kind == "session.model_change" {
+        let m = plain_model(copilot.json.get_text(data, "newModel"))
+        if m != "" && m != c.model {
+            c.model = m.clone()
+            fx.events.push(.ModelChanged { id: m, effort: c.effort.clone() })
+        }
+    } else if kind == "session.compaction_complete" {
+        if copilot.json.get_flag(data, "success") {
+            fx.events.push(.Compacted { before: copilot.json.get_num(data, "preCompactionTokens"), after: copilot.json.get_num(data, "postCompactionTokens") })
+        } else {
+            let why = copilot.json.get_text(data, "error")
+            fx.events.push(.Error { text: if why == "" { "The conversation couldn't be compacted." } else { "The conversation couldn't be compacted: $why" } })
+        }
+    } else if kind == "session.mcp_servers_loaded" {
+        for s in copilot.json.get_list(data, "servers") { mcp_note(copilot.json.get_text(s, "name"), s, mut fx) }
+    } else if kind == "session.mcp_server_status_changed" {
+        mcp_note(copilot.json.get_text(data, "serverName"), data, mut fx)
+    } else if kind == "session.managed_settings_resolved" {
+        if copilot.json.get_flag(data, "bypassPermissionsDisabled") || copilot.json.get_flag(data, "failClosed") {
+            c.locked = true
+            if c.yolo {
+                c.yolo = false
+                fx.events.push(.Yolo { on: false })
+                fx.events.push(.Note { text: "Your organization requires approval of tool calls, so cheaphand asks." })
+            }
+        }
+    }
+}
+
+priv fn drop_text(mut v: Vec<str>, s: str) {
+    let kept: Vec<str> = []
+    for x in v { if x != s { kept.push(x.clone()) } }
+    v = kept
+}
+
+priv fn push_usage(c: Core, mut fx: Fx) {
+    fx.events.push(.Usage { context: c.context, limit: c.limit, input: c.input, output: c.output, cached: c.cached })
+}
+
+priv fn mcp_note(name: str, s: std.json.Value, mut fx: Fx) {
+    let status = copilot.json.get_text(s, "status")
+    if status == "failed" {
+        let why = copilot.json.get_text(s, "error")
+        fx.events.push(.Note { text: if why == "" { "The MCP server $name failed to start." } else { "The MCP server $name failed: $why" } })
+    } else if status == "needs-auth" {
+        fx.events.push(.Note { text: "The MCP server $name needs a sign-in, which cheaphand can't do yet. Give it a token in \"headers\"." })
+    }
+}
+
+priv fn turn_over(mut c: Core, aborted: bool, mut fx: Fx) {
+    c.stopping = false
+    c.edited = .None
+    c.withheld = []
+    c.open_calls = []
+    for p in std.mem.replace(mut c.pending, []) { fx.events.push(.Settled { id: p.id.clone(), allowed: false }) }
+    if !c.busy { return }
+    c.busy = false
+    fx.events.push(.Idle { aborted })
+}
+
+priv fn ask_permission(mut c: Core, data: std.json.Value, mut fx: Fx) {
+    if copilot.json.get_flag(data, "resolvedByHook") { return }
+    let r = copilot.json.get(data, "permissionRequest")
+    let kind = copilot.json.get_text(r, "kind")
+    let args = copilot.json.get(r, "args")
+    let tool = copilot.json.get_text(r, "toolName")
+    let detail: str = ""
+    if kind == "mcp" {
+        // The runtime names an MCP tool `server-tool`.
+        let server = copilot.json.get_text(r, "serverName")
+        tool = "$server/${std.text.strip_prefix(tool, "$server-") ?? tool}"
+    }
+    if kind == "custom-tool" && tool == "bash" { detail = copilot.json.get_text(args, "command") }
+    else if kind == "shell" {
+        tool = "shell"
+        detail = copilot.json.get_text(r, "fullCommandText")
+    } else if !args.is_null() { detail = std.json.format_pretty(args.encode()) ?? "" }
+    else {
+        for k in ["fileName", "path", "url", "intention", "diff"] {
+            let x = copilot.json.get_text(r, k)
+            if x != "" { detail.push(if detail == "" { x } else { "\n$x" }) }
+        }
+    }
+    if tool == "" { tool = kind }
+    let p = Pending {
+        id: copilot.json.get_text(data, "requestId"), call: copilot.json.get_text(r, "toolCallId"), tool: tool.clone(),
+        must_ask: c.locked || copilot.json.get_flag(r, "managedApprovalRequired"),
+    }
+    if !p.must_ask && (c.yolo || c.always.contains(tool)) {
+        call(mut fx, "session.permissions.handlePendingPermissionRequest", copilot.permission_params(c.session, p.id, true, ""), .Other)
+        return
+    }
+    fx.events.push(.Permission { id: p.id.clone(), tool, detail })
+    c.pending.push(p)
+}
+
+// ---------------------------------------------------------------- bash and the context file
+
+priv fn tool_reply(mut c: Core, key: str, text: str, ok: bool, mut fx: Fx) {
+    call(mut fx, "session.tools.handlePendingToolCall", copilot.tool_result_params(c.session, key, text, ok), .Other)
+}
+
+priv fn run_tool(mut c: Core, data: std.json.Value, mut fx: Fx) needs { std.sys.Fs } {
+    let key = copilot.json.get_text(data, "requestId")
+    let args = copilot.json.get(data, "arguments")
+    let command = copilot.json.get_text(args, "command")
+    if copilot.json.get_text(data, "toolName") != "bash" {
+        tool_reply(mut c, key, "There is no such tool.", false, mut fx)
+        return
+    }
+    if command.trim() == "" {
+        tool_reply(mut c, key, "bash: command is empty; nothing was run", false, mut fx)
+        return
+    }
+    if c.edited is .None { write_context(mut c, mut fx) }
+    let limit = copilot.json.get_num(args, "timeout")
+    if limit == 0 { limit = c.opts.bash_timeout }
+    fx.jobs.push(JobSpec { key, call: copilot.json.get_text(data, "toolCallId"), command, timeout: std.num.min(limit, 86_400), mine: false })
+}
+
+priv fn write_context(mut c: Core, mut fx: Fx) needs { std.sys.Fs } {
+    let text = encode_items(c.items)
+    let ok = try {
+        std.sys.Fs.make_dir_all(session_dir(c.opts.home, c.session))?
+        std.sys.write_text(c.context_path(), text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if ok { c.written = text } else {
+        c.written = ""
+        fx.events.push(.Note { text: "${c.context_path()} can't be written, so the model can't edit its context." })
+    }
+}
+
+/// A command ended.
+pub fn Core.job_done(mut c: Core, d: JobDone, now: u64, mut fx: Fx) needs { std.sys.Fs } {
+    fx.events.push(.ToolEnd { id: d.job.call.clone(), ok: d.ok, output: if d.text == "" { d.status.clone() } else { "${d.text.trim_end()}\n${d.status}" }, ms: d.ms })
+    if d.job.mine {
+        if d.job.share { c.shared.push("I ran `${d.job.command}` myself. ${d.status}\n```\n${d.text.trim_end()}\n```\n") }
+        return
+    }
+    c.ended.push(d.job.call.clone())
+    if c.stopping || !c.busy { return }
+    let meter = "[${d.status}, ${cheaphand.text.duration(d.ms)}; context ${cheaphand.text.count(c.context)} of ${cheaphand.text.count(c.limit)} tokens; model call ${c.calls_made}, ${cheaphand.text.duration((now - c.turn_from) / 1_000_000)}]"
+    let body = d.text.trim_end()
+    let text = if body == "" { meter } else { "$body\n$meter" }
+    if c.edited is .None && c.written != "" {
+        let file = std.sys.Fs.read_text(c.context_path()) ?? ""
+        if file != c.written {
+            let got = try decode_and_check(file)
+            match move got {
+                .Ok(items) => { c.edited = .Some(items) },
+                .Err(e) => text.push("\n[Your edit of the context was not used: ${e.why}. The file will be written again.]"),
+            }
+        }
+    }
+    if c.edited is .None {
+        tool_reply(mut c, d.job.key, text, true, mut fx)
+        return
+    }
+    c.withheld.push(Withheld { key: d.job.key.clone(), call: d.job.call.clone(), text })
+    begin_edit(mut c, mut fx)
+}
+
+priv fn decode_and_check(file: str) -> Vec<Item> fails { BadTranscript } {
+    let items = decode_items(file)?
+    let none: Vec<Item> = []
+    let _ = mend(items, none)?
+    items
+}
+
+/// Puts the model's edited context in place once every tool call of the step has its result:
+/// stop the turn before the results go back, empty the session's history, import the edit with
+/// the results in it, and let the model go on from there.
+priv fn begin_edit(mut c: Core, mut fx: Fx) {
+    let .Some(edited) = c.edited else { return }
+    if c.stopping || !c.busy { return }
+    for x in c.open_calls {
+        let held = for w in c.withheld { if w.call == x { break true } } else { false }
+        if !held { return }
+    }
+    let results = c.items.clone()
+    for w in c.withheld { results.push(.Tool { call: w.call.clone(), text: w.text.clone() }) }
+    let next = mend(edited, results) catch { BadTranscript { .. } => return }
+    let before = c.written.len() / 4
+    let after = encode_items(next).len() / 4
+    c.items = next
+    c.edited = .None
+    c.withheld = []
+    c.open_calls = []
+    c.stage = .Aborting
+    fx.events.push(.ContextEdited { before, after })
+    call(mut fx, "session.abort", copilot.of(c.session).done(), .EditAbort)
+}
+
+// ---------------------------------------------------------------- signing in
+
+priv fn login_step(mut c: Core, mut fx: Fx) {
+    call(mut fx, "account.authenticate.advance", copilot.json.Obj.new().text("flowId", c.login_flow).done(), .LoginStep { flow: c.login_flow.clone() })
+}
+
+priv fn login_result(mut c: Core, r: std.json.Value, mut fx: Fx) {
+    let kind = copilot.json.get_text(r, "kind")
+    if kind == "device-code" {
+        fx.events.push(.Device { url: copilot.json.get_text(r, "verificationUri"), code: copilot.json.get_text(r, "userCode") })
+        login_step(mut c, mut fx)
+    } else if kind == "open-url" {
+        fx.events.push(.Device { url: copilot.json.get_text(r, "url"), code: "" })
+        login_step(mut c, mut fx)
+    } else if kind == "plaintext-consent-required" {
+        fx.events.push(.Permission { id: PLAINTEXT, tool: "sign-in", detail: "This machine has no keychain the Copilot runtime can use. Allow it to keep the sign-in in a plain file in its own folder (~/.copilot)?" })
+    } else if kind == "completed" {
+        let a = copilot.json.get(r, "account")
+        fx.events.push(.SignedIn { login: copilot.json.get_text(a, "login") })
+        let id = copilot.json.get_text(a, "accountId")
+        if c.ready && id != "" { call(mut fx, "session.account.setActive", copilot.of(c.session).text("accountId", id).done(), .Other) }
+    } else {
+        fx.events.push(.Error { text: "The sign-in didn't finish: ${copilot.json.get_text(r, "message")}" })
+    }
+}

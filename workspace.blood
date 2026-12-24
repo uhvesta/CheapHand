@@ -1,0 +1,6 @@
+/// cheaphand: a lean coding agent. `copilot` speaks the Copilot SDK protocol, `runtime` is the
+/// agent with no user interface, `tui` and `cli` are front ends over it.
+Workspace {
+    toolchain: "0.0.22"
+    members: ["copilot", "runtime", "tui", "cli", "e2e"]
+}

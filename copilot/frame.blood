@@ -1,0 +1,78 @@
+/// `Content-Length` framing, as the language server protocol does it.
+namespace copilot
+
+/// The largest frame accepted. A session's whole history can come back in one reply.
+pub const MAX_FRAME: u64 = 268_435_456
+
+/// The stream broke the framing or held invalid JSON; nothing after it can be trusted.
+@derive(Eq, Show)
+pub struct BadFrame { pub why: str }
+
+/// Splits a byte stream into JSON values, however the bytes are cut.
+pub struct Decoder {
+    priv held: std.bytes.Bytes
+    priv at: u64 = 0
+}
+
+pub fn Decoder.new() -> Decoder { Decoder { held: std.bytes.Bytes.new() } }
+
+pub fn Decoder.feed(mut d: Decoder, bytes: [u8]) { d.held.push_bytes(bytes) }
+
+/// The next whole message, or `None` until more bytes come.
+pub fn Decoder.next(mut d: Decoder) -> Option<std.json.Value> fails { BadFrame } {
+    let bytes: [u8] = d.held.view_of()
+    let head = header_end(bytes, d.at)
+    let .Some(body) = head else {
+        if bytes.len() - d.at > 8192 { fail BadFrame { why: "no header in 8 KiB" } }
+        return .None
+    }
+    let .Some(n) = content_length(bytes[d.at..body]) else { fail BadFrame { why: "no Content-Length" } }
+    if n > MAX_FRAME { fail BadFrame { why: "a frame of $n bytes" } }
+    if bytes.len() - body < n { return .None }
+    let value = std.json.decode_value_bytes(bytes[body..body + n], 512) catch {
+        e => fail BadFrame { why: "bad JSON: ${e.format()}" }
+    }
+    d.at = body + n
+    if d.at == d.held.len() {
+        d.held.clear()
+        d.at = 0
+    } else if d.at > 1_048_576 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(d.held.view_of()[d.at..])
+        d.held = rest
+        d.at = 0
+    }
+    .Some(value)
+}
+
+/// `value` as one frame.
+pub fn encode_frame(value: std.json.Value) -> std.bytes.Bytes {
+    let body = value.encode()
+    let out = std.bytes.Bytes.with_capacity(body.len() + 32)
+    out.push_str("Content-Length: ${body.len()}\r\n\r\n")
+    out.push_str(body)
+    out
+}
+
+/// The offset just past the blank line that ends the header, from `from`.
+priv fn header_end(b: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 3 < b.len() {
+        if b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n' { return .Some(i + 4) }
+        i += 1
+        if i - from > 8192 { return .None }
+    }
+    .None
+}
+
+priv fn content_length(head: [u8]) -> Option<u64> {
+    let text = std.text.from_utf8_lossy(head)
+    for line in text.split("\r\n") {
+        let colon = line.find(":") ?? line.len()
+        if colon == line.len() { continue }
+        if std.text.eq_ignore_ascii_case(line[..colon].trim(), "content-length") {
+            return (try std.num.parse_u64(line[colon + 1..].trim())).ok()
+        }
+    }
+    .None
+}

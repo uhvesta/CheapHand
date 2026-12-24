@@ -1,0 +1,110 @@
+/// The parameters of the runtime methods an agent needs, as the official SDKs send them in their
+/// "empty" mode: no built-in tool, prompt section, memory, hook or plugin unless it is asked for.
+namespace copilot
+
+/// A tool this program runs when the model calls it.
+pub struct Tool {
+    pub name: str
+    pub description: str
+    /// JSON Schema of the arguments.
+    pub parameters: std.json.Value
+}
+
+/// What a session is made of. The same options create a session and resume one.
+pub struct SessionOptions {
+    pub id: str
+    pub cwd: str
+    /// The whole system prompt: it replaces the runtime's own.
+    pub system: str
+    /// Empty leaves the choice to the runtime.
+    pub model: str = ""
+    pub effort: str = ""
+    pub tools: Vec<Tool> = []
+    /// Built-in tools of the runtime to offer as well, by name.
+    pub builtins: Vec<str> = []
+    /// MCP servers by name, each as the runtime takes it.
+    pub mcp: std.json.Value = .Null
+    /// A model provider to use with its own key in place of GitHub Copilot, or null.
+    pub provider: std.json.Value = .Null
+    /// Whether the runtime summarizes the conversation when it nears the model's limit.
+    pub compact: bool = true
+}
+
+pub const PROVIDER_NAME: str = "byok"
+
+pub fn session_params(o: SessionOptions, resume: bool) -> std.json.Value {
+    let j = copilot.json.Obj.new().text("sessionId", o.id).text("workingDirectory", o.cwd).text("clientName", "cheaphand")
+    if o.model != "" { j = (move j).text("model", o.model) }
+    let defs: Vec<std.json.Value> = []
+    for t in o.tools {
+        defs.push(copilot.json.Obj.new()
+            .text("name", t.name).text("description", t.description).put("parameters", t.parameters.clone())
+            .flag("overridesBuiltInTool", true).flag("hasHandler", true).text("defer", "never").done())
+    }
+    let allowed: Vec<str> = ["custom:*", "mcp:*"]
+    for b in o.builtins { allowed.push("builtin:$b") }
+    let inference = copilot.json.Obj.new()
+    if o.effort != "" { inference = (move inference).text("reasoningEffort", o.effort) }
+    let github = copilot.json.Obj.new().flag("telemetryEnabled", false)
+    if !o.provider.is_null() {
+        inference = (move inference).text("defaultProvider", PROVIDER_NAME).put("providers", copilot.json.list([o.provider.clone()]))
+        github = (move github).put("capi", copilot.json.Obj.new().flag("enabled", false).done())
+    }
+    let mcp = copilot.json.Obj.new().text("oauthTokenStorage", "in-memory").text("envValueMode", "direct")
+    if !o.mcp.is_null() { mcp = (move mcp).put("servers", o.mcp.clone()) }
+    let state = copilot.json.Obj.new().flag("skipEmbeddingRetrieval", true).text("embeddingCacheStorage", "in-memory")
+        .flag("enableCrossSessionStore", false)
+        .put("memory", copilot.json.Obj.new().flag("enabled", false).done())
+        .put("infiniteSessions", copilot.json.Obj.new().flag("enabled", o.compact).done())
+    if resume { j = (move j).flag("continuePendingWork", false) }
+    (move j)
+        .put("inference", (move inference).done())
+        .put("github", (move github).done())
+        .put("systemMessage", copilot.json.Obj.new().text("mode", "replace").text("content", o.system).done())
+        .put("tools", copilot.json.Obj.new().put("definitions", copilot.json.list(move defs)).put("availableTools", copilot.json.texts(allowed)).done())
+        .put("mcp", (move mcp).done())
+        .put("permissions", copilot.json.Obj.new().flag("request", true).done())
+        .put("interaction", copilot.json.Obj.new().flag("requestUserInput", false).flag("requestElicitation", false).flag("requestExitPlanMode", false).flag("requestAutoModeSwitch", false).done())
+        .put("experiments", copilot.json.Obj.new().flag("enableExperimentalMode", false).done())
+        .put("agents", copilot.json.Obj.new().flag("localDiscoveryOnly", true).done())
+        .put("hooks", copilot.json.Obj.new().flag("hasHandlers", false).flag("enableRepositoryHooks", false).done())
+        .put("events", copilot.json.Obj.new().flag("streaming", true).flag("includeSubAgentStreamingEvents", false).done())
+        .put("instructions", copilot.json.Obj.new().flag("onDemandDiscovery", false).done())
+        .put("state", (move state).done())
+        .put("git", copilot.json.Obj.new().flag("enableHostGitOperations", false).done())
+        .put("skills", copilot.json.Obj.new().flag("enabled", false).done())
+        .done()
+}
+
+/// What the SDKs send right after a session opens in "empty" mode.
+pub fn lean_params(session: str) -> std.json.Value {
+    let none: Vec<str> = []
+    of(session)
+        .put("instructions", copilot.json.Obj.new().flag("skipCustomInstructions", true).done())
+        .put("agents", copilot.json.Obj.new().flag("localDiscoveryOnly", true).done())
+        .put("git", copilot.json.Obj.new().flag("coauthorEnabled", false).done())
+        .put("tools", copilot.json.Obj.new().flag("manageScheduleEnabled", false).done())
+        .put("plugins", copilot.json.Obj.new().put("installed", copilot.json.texts(none)).done())
+        .put("skills", copilot.json.Obj.new().put("includedBuiltinSkills", copilot.json.texts(none)).done())
+        .done()
+}
+
+/// Parameters that start with the session's id.
+pub fn of(session: str) -> copilot.json.Obj { copilot.json.Obj.new().text("sessionId", session) }
+
+/// A user message; `steer` hands it to a turn that is running instead of queueing it.
+pub fn send_params(session: str, prompt: str, steer: bool) -> std.json.Value {
+    of(session).text("prompt", prompt).text("mode", if steer { "immediate" } else { "enqueue" }).done()
+}
+
+pub fn permission_params(session: str, request: str, allow: bool, feedback: str) -> std.json.Value {
+    let r = if allow { copilot.json.Obj.new().text("kind", "approve-once") } else { copilot.json.Obj.new().text("kind", "reject") }
+    if !allow && feedback != "" { r = (move r).text("feedback", feedback) }
+    of(session).text("requestId", request).put("result", (move r).done()).done()
+}
+
+pub fn tool_result_params(session: str, request: str, text: str, ok: bool) -> std.json.Value {
+    let r = copilot.json.Obj.new().text("textResultForLlm", text).text("resultType", if ok { "success" } else { "failure" })
+        .flag("skipLargeOutputProcessing", true)
+    of(session).text("requestId", request).put("result", (move r).done()).done()
+}

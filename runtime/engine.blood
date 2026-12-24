@@ -1,0 +1,217 @@
+/// The running agent: the Copilot runtime, the commands in flight and the [[Core]] that decides.
+/// A front end gives it commands ([[Engine.command]]) and calls [[Engine.tick]] in a loop, which
+/// waits briefly for something to happen and appends the events that came of it.
+namespace cheaphand
+
+pub struct Engine {
+    pub core: Core
+    priv client: copilot.Client
+    priv jobs: Vec<Job>
+    priv output_limit: u64
+    priv logs: u64 = 0
+    priv alive: bool = true
+}
+
+/// The agent can't start; `why` says what to do about it.
+@derive(Eq, Show)
+pub struct CantStart { pub why: str }
+
+pub struct Start {
+    pub config: Config
+    pub cwd: str
+    /// The session to resume, or empty for a new one.
+    pub resume: str = ""
+}
+
+/// Starts the runtime and opens a session. `notes` gets what the user should know, such as an
+/// MCP server that was left out.
+pub fn Engine.start(s: Start, mut notes: Vec<str>) -> Engine
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { CantStart } {
+    let c = s.config
+    let program = find_runtime(c)
+    if program == "" {
+        fail CantStart { why: "The Copilot runtime isn't installed. Run `cheaphand setup` to fetch it, or set \"runtime\" in ${c.path()} to its path." }
+    }
+    let provider = c.provider_params() catch { e => fail CantStart { why: "${e.path}: ${e.why}" } }
+    if !provider.is_null() && c.model == "" { fail CantStart { why: "With a \"provider\" of your own, name the \"model\" too, in ${c.path()} or with --model." } }
+    let place = Place.find(c, s.cwd)
+    let skills = find_skills(c, s.cwd, place.root, place.trusted)
+    let base = if place.root == "" { s.cwd.clone() } else { place.root.clone() }
+    let mcp = mcp_servers(c, base, place.trusted, mut notes)
+    if !place.trusted && place.has_project_files() {
+        notes.push("This folder's instructions, skills and MCP servers are not loaded, because it isn't trusted. Use /trust, or start with --trust.")
+    }
+    let opts = CoreOptions {
+        home: c.home.clone(), cwd: s.cwd.clone(), system: build_prompt(c, place, skills, today(), os_name()),
+        model: c.model.clone(), effort: c.effort.clone(), yolo: c.yolo, bash_timeout: c.bash_timeout,
+        compact: c.compact, builtins: c.tools.clone(), mcp, provider,
+    }
+    let core = Core.new(move opts, new_id())
+    let client = copilot.Client.start(copilot.Launch { program: program.clone() }) catch {
+        std.sys.IoError { .. } => fail CantStart { why: "The Copilot runtime at $program can't be started." }
+    }
+    let e = Engine { core, client, jobs: Vec.new_linear<Job>(), output_limit: c.output_limit }
+    let fx = Fx {}
+    e.core.start(s.resume, mut fx)
+    e.core.next_id = new_id()
+    let out: Vec<Event> = []
+    e.apply(move fx, mut out)
+    e
+}
+
+/// Where the runtime is: the setting, `$CHEAPHAND_RUNTIME`, what `cheaphand setup` installed, or
+/// the `PATH`. Empty when it is nowhere.
+pub fn find_runtime(c: Config) -> str needs { std.sys.Env, std.sys.Fs } {
+    if c.runtime != "" { return c.runtime.clone() }
+    if std.sys.Env.var("CHEAPHAND_RUNTIME") is .Some(p) && p != "" { return p }
+    let at = installed_runtime(c.home)
+    if std.sys.Fs.exists(at) ?? false { return at }
+    std.sys.which("copilot-runtime", std.sys.WhichMode.AllowScripts) ?? ""
+}
+
+/// The version of the SDK's runtime package that `cheaphand setup` installs.
+pub const RUNTIME_VERSION: str = "2.0.16"
+
+/// `linux-x64` and the like: how the SDK names this machine.
+pub fn platform() -> str {
+    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+    if std.os.target() is .MacOs { "darwin-$arch" } else { "linux-$arch" }
+}
+
+pub fn installed_runtime(home: str) -> str {
+    let p = platform()
+    "$home/runtime/node_modules/@microsoft/copilot-sdk-$p/prebuilds/$p/copilot-runtime"
+}
+
+priv fn os_name() -> str { if std.os.target() is .MacOs { "macOS" } else { "Linux" } }
+
+priv fn today() -> str needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let d = std.time.local(t) ?? std.time.utc(t)
+    std.time.format_date(d.date)
+}
+
+priv fn new_id() -> str needs { std.sys.Random, std.sys.Clock } {
+    let id = std.Uuid.v4() catch { _ => std.Uuid.v7_from(std.sys.Clock.now() / 1_000_000 % 0x1000000000000, 0, 0) }
+    id.text()
+}
+
+pub fn Engine.command(mut e: Engine, cmd: Command, mut out: Vec<Event>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if cmd is .Resume { id } {
+        let known = load_session(e.core.opts.home, id)
+        if known is .Some(s) && s.cwd != e.core.opts.cwd {
+            out.push(.Error { text: "That session belongs to ${s.cwd}. Start cheaphand there to go on with it." })
+            return
+        }
+    }
+    let fx = Fx {}
+    e.core.command(cmd, std.sys.Clock.now(), mut fx)
+    if cmd is .New { e.core.next_id = new_id() }
+    e.apply(move fx, mut out)
+}
+
+/// Waits up to `wait_ns` for the runtime, moves every running command along, and appends what
+/// happened to `out`. Answers `false` once the runtime is gone.
+pub fn Engine.tick(mut e: Engine, wait_ns: u64, mut out: Vec<Event>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !e.alive { return false }
+    let got: Vec<copilot.Message> = []
+    let wait = if e.jobs.is_empty() { wait_ns } else { std.num.min(wait_ns, 10_000_000) }
+    let why: str = ""
+    let open = try { e.client.poll(wait, mut got)? } catch {
+        copilot.BadFrame { why: w } => {
+            why = w
+            false
+        },
+        std.sys.IoError { .. } => false,
+    }
+    for m in got {
+        if m is copilot.Message.Request { id, method } { let _ = try e.client.refuse(id.clone(), method) }
+        let fx = Fx {}
+        e.core.message(m, std.sys.Clock.now(), mut fx)
+        e.apply(move fx, mut out)
+    }
+    e.move_jobs(false, mut out)
+    if !open {
+        e.alive = false
+        e.move_jobs(true, mut out)
+        out.push(.Error { text: if why == "" { "The Copilot runtime ended." } else { "The Copilot runtime sent something unreadable: $why" } })
+        out.push(.Stopped)
+    }
+    open
+}
+
+/// Whether anything is under way, so a front end can wait longer when nothing is.
+pub fn Engine.active(e: Engine) -> bool { e.core.busy || !e.jobs.is_empty() || !e.core.ready }
+
+priv fn Engine.move_jobs(mut e: Engine, kill: bool, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if e.jobs.is_empty() { return }
+    let running = std.mem.replace(mut e.jobs, Vec.new_linear<Job>())
+    let done: Vec<JobDone> = []
+    let now = std.sys.Clock.now()
+    let limit = e.output_limit
+    let still = Vec.new_linear<Job>()
+    running.drain_with { move j =>
+        let job = move j
+        let text = job.news(now)
+        if text != "" { out.push(.ToolOutput { id: job.spec.call.clone(), text }) }
+        match move Job.check(move job, now, kill, limit) {
+            .Running(k) => still.push_linear(move k),
+            .Done(d) => done.push(d),
+        }
+    }
+    still.drain_with { move j => e.jobs.push_linear(move j) }
+    for d in done {
+        let fx = Fx {}
+        e.core.job_done(d, now, mut fx)
+        e.apply(move fx, mut out)
+    }
+}
+
+/// Does what the core asked for.
+priv fn Engine.apply(mut e: Engine, move fx: Fx, mut out: Vec<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let save = false
+    for ev in fx.events {
+        if ev is .Ready { .. } | .Title { .. } | .Idle { .. } | .ModelChanged { .. } { save = true }
+        out.push(ev.clone())
+    }
+    for c in fx.calls {
+        let id = e.client.call(c.method, c.params.clone()) catch { std.sys.IoError { .. } => continue }
+        e.core.sent(id, c.ask.clone())
+    }
+    if fx.kill { e.move_jobs(true, mut out) }
+    for spec in fx.jobs {
+        e.logs += 1
+        let dir = session_dir(e.core.opts.home, e.core.session)
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let now = std.sys.Clock.now()
+        let started = try Job.start(spec, e.core.opts.cwd, std.path.join(dir, "output-$now.txt"), now)
+        match move started {
+            .Ok(j) => e.jobs.push_linear(move j),
+            .Err(_) => {
+                let next = Fx {}
+                e.core.job_done(JobDone { job: spec.clone(), text: "", status: "bash can't be started", ok: false, ms: 0 }, now, mut next)
+                e.apply(move next, mut out)
+            },
+        }
+    }
+    // A session with nothing in it isn't worth listing.
+    if save && !e.core.items.is_empty() {
+        let info = SessionInfo {
+            id: e.core.session.clone(), cwd: e.core.opts.cwd.clone(), title: e.core.title.clone(), model: e.core.model.clone(),
+            used: (std.sys.Clock.wall().ns / 1_000_000_000).to_u64(),
+        }
+        let _ = try save_session(e.core.opts.home, info)
+    }
+}
+
+/// Ends every command and the runtime.
+pub fn Engine.stop(move e: Engine) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let gone: Vec<Event> = []
+    let own = move e
+    own.move_jobs(true, mut gone)
+    let Engine { client, jobs, .. } = move own
+    jobs.drain_with { move j => { std.sys.IoChild.abort(move j.child) } }
+    copilot.Client.stop(move client)
+}

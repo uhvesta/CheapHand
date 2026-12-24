@@ -1,0 +1,10 @@
+/// The `cheaphand` program.
+Package {
+    name: "cheaphand.cli"
+    entry: "cheaphand.cli.main"
+    deps: [
+        Dep { name: "cheaphand", caps: [.Fs, .Process, .Env, .Clock] }
+        Dep { name: "cheaphand.tui", caps: [.Env, .Fs, .Process, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

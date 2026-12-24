@@ -1,0 +1,136 @@
+/// Settings: `config.json` in cheaphand's own folder (`$CHEAPHAND_HOME`, or `~/.cheaphand`).
+namespace cheaphand
+
+pub struct Config {
+    /// cheaphand's folder, and the user's.
+    pub home: str
+    pub user_home: str = ""
+    /// The model to use; empty takes the account's default.
+    pub model: str = ""
+    pub effort: str = ""
+    /// Run every tool call without asking.
+    pub yolo: bool = false
+    /// Seconds a command may run when the model names no limit.
+    pub bash_timeout: u64 = 120
+    /// Most bytes of a command's output the model is given.
+    pub output_limit: u64 = 30_000
+    /// Let the runtime summarize a conversation that nears the model's limit.
+    pub compact: bool = true
+    /// Built-in Copilot tools to offer besides `bash`, by name.
+    pub tools: Vec<str> = []
+    /// Further folders of skills.
+    pub skill_dirs: Vec<str> = []
+    /// Folders whose instructions, skills and MCP servers may be loaded.
+    pub trusted: Vec<str> = []
+    /// MCP servers by name.
+    pub mcp: std.json.Value = .Null
+    /// A model provider with its own key, in place of GitHub Copilot.
+    pub provider: std.json.Value = .Null
+    /// The path of the `copilot-runtime` program; empty looks for it.
+    pub runtime: str = ""
+    /// A file whose text replaces the built-in system prompt.
+    pub prompt_file: str = ""
+}
+
+/// The settings could not be read; `why` says what to fix.
+@derive(Eq, Show)
+pub struct BadConfig { pub path: str, pub why: str }
+
+priv const KEYS: [str; 13] = [
+    "model", "effort", "yolo", "bash_timeout", "output_limit", "compact", "tools", "skill_dirs",
+    "trusted", "mcp_servers", "provider", "runtime", "prompt_file",
+]
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("CHEAPHAND_HOME") is .Some(h) && h != "" { return h }
+    std.path.join(std.sys.Env.var("HOME") ?? "/", ".cheaphand")
+}
+
+pub fn Config.path(c: Config) -> str { std.path.join(c.home, "config.json") }
+
+pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } fails { BadConfig } {
+    let c = Config { home: home_dir(), user_home: std.sys.Env.var("HOME") ?? "" }
+    let path = c.path()
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } if kind is std.sys.IoKind.NotFound => return c,
+        std.sys.IoError { .. } => fail BadConfig { path, why: "it can't be read" },
+        std.Malformed { .. } => fail BadConfig { path, why: "it isn't UTF-8 text" },
+    }
+    let v = std.json.Value.parse(text) catch { e => fail BadConfig { path, why: e.format_in(text) } }
+    if !v.is_object() { fail BadConfig { path, why: "it has to be a JSON object" } }
+    for m in copilot.json.members(v) {
+        let known = for k in KEYS { if k == m.0 { break true } } else { false }
+        if !known { fail BadConfig { path, why: "it has an unknown setting, \"${m.0}\"" } }
+    }
+    c.model = copilot.json.get_text(v, "model")
+    c.effort = copilot.json.get_text(v, "effort")
+    c.yolo = copilot.json.get_flag(v, "yolo")
+    if copilot.json.has(v, "bash_timeout") { c.bash_timeout = std.num.clamp(copilot.json.get_num(v, "bash_timeout"), 1, 86_400) }
+    if copilot.json.has(v, "output_limit") { c.output_limit = std.num.clamp(copilot.json.get_num(v, "output_limit"), 1000, 1_000_000) }
+    if copilot.json.has(v, "compact") { c.compact = copilot.json.get_flag(v, "compact") }
+    c.tools = copilot.json.get_texts(v, "tools")
+    for d in copilot.json.get_texts(v, "skill_dirs") { c.skill_dirs.push(expand_home(d, c.user_home)) }
+    c.trusted = copilot.json.get_texts(v, "trusted")
+    c.mcp = copilot.json.get(v, "mcp_servers")
+    c.provider = copilot.json.get(v, "provider")
+    c.runtime = expand_home(copilot.json.get_text(v, "runtime"), c.user_home)
+    c.prompt_file = expand_home(copilot.json.get_text(v, "prompt_file"), c.user_home)
+    c
+}
+
+priv fn expand_home(p: str, home: str) -> str {
+    if p == "~" { return home.clone() }
+    if p.starts_with("~/") { return std.path.join(home, p[2..].clone()).clone() }
+    p.clone()
+}
+
+/// Whether `dir`, or a folder above it, is trusted.
+pub fn Config.trusts(c: Config, dir: str) -> bool {
+    for t in c.trusted { if t == dir || t == "/" || dir.starts_with("$t/") { return true } }
+    false
+}
+
+/// Trusts `dir` from now on, keeping everything else in the file.
+pub fn Config.trust(mut c: Config, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if c.trusts(dir) { return }
+    c.trusted.push(dir.clone())
+    c.save_key("trusted", copilot.json.texts(c.trusted))?
+}
+
+/// Writes one setting into the file, leaving the others as they are.
+pub fn Config.save_key(c: Config, key: str, move value: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old: std.json.Value = std.json.Value.parse(std.sys.Fs.read_text(c.path()) ?? "{}") ?? .Null
+    let o = copilot.json.Obj.new()
+    let put = false
+    for m in copilot.json.members(old) {
+        if m.0 == key {
+            o = (move o).put(key, value.clone())
+            put = true
+        } else {
+            o = (move o).put(m.0, m.1.clone())
+        }
+    }
+    if !put { o = (move o).put(key, move value) }
+    std.sys.Fs.make_dir_all(c.home)?
+    let text = std.json.format_pretty((move o).done().encode()) ?? "{}"
+    text.push("\n")
+    std.sys.write_text(c.path(), text)?
+}
+
+/// The provider as the runtime takes it, with its key read from the environment variable that
+/// `api_key_env` names. Null without a provider.
+pub fn Config.provider_params(c: Config) -> std.json.Value needs { std.sys.Env } fails { BadConfig } {
+    if c.provider.is_null() { return .Null }
+    let base = copilot.json.get_text(c.provider, "base_url")
+    if base == "" { fail BadConfig { path: c.path(), why: "\"provider\" needs a \"base_url\"" } }
+    let kind = copilot.json.get_text(c.provider, "type")
+    let o = copilot.json.Obj.new().text("name", copilot.PROVIDER_NAME).text("type", if kind == "" { "openai" } else { kind }).text("baseUrl", base)
+    let wire = copilot.json.get_text(c.provider, "wire_api")
+    if wire != "" { o = (move o).text("wireApi", wire) }
+    let name = copilot.json.get_text(c.provider, "api_key_env")
+    if name != "" {
+        let .Some(key) = std.sys.Env.var(name) else { fail BadConfig { path: c.path(), why: "the environment variable $name, which holds the provider's key, isn't set" } }
+        o = (move o).text("apiKey", key)
+    }
+    (move o).done()
+}
