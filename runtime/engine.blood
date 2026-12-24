@@ -126,7 +126,7 @@ priv fn own_env() -> Vec<str> needs { std.sys.Env } {
 }
 
 priv fn new_id() -> str needs { std.sys.Random, std.sys.Clock } {
-    let id = std.Uuid.v4() catch { _ => std.Uuid.v7_from(std.sys.Clock.now() / 1_000_000 % 0x1000000000000, 0, 0) }
+    let id = std.Uuid.v4() catch { std.os.Errno { .. } => std.Uuid.v7_from(std.sys.Clock.now() / 1_000_000 % 0x1000000000000, 0, 0) }
     id.text()
 }
 

@@ -1,0 +1,90 @@
+/// What the user waits for, measured: `blood bench tui`. docs/performance.md has the budgets.
+namespace cheaphand.tui.bench
+
+/// About 100 KB of Markdown, as a long answer is.
+fn long_text(paragraphs: u64) -> str {
+    let out: str = ""
+    for i in 0..paragraphs { out.push("Paragraph $i has **bold** words, `code` and a list:\n\n- one\n- two\n\n```py\nprint($i)\n```\n\n") }
+    out
+}
+
+fn screen() -> cheaphand.tui.Screen {
+    let s = cheaphand.tui.Screen.new("/h/w", "/h", .Null)
+    s.session = "s1"
+    s.happened(.Ready { session: "s1", model: "m1", effort: "", yolo: true, cwd: "/h/w", resumed: false })
+    s
+}
+
+/// A session of `turns` turns, each a message, a command with output and an answer.
+fn worked(turns: u64) -> cheaphand.tui.Screen {
+    let s = screen()
+    for i in 0..turns {
+        s.happened(.User { text: "do $i" })
+        s.happened(.ToolStart { id: "c$i", tool: "bash", args: "seq 200" })
+        s.happened(.ToolEnd { id: "c$i", ok: true, output: "1\n2\n3\n4\n5\n6\n7\n8\n9\nexit 0", ms: 5 })
+        s.happened(.Answer { text: "Done with **$i**." })
+    }
+    s
+}
+
+fn frame(mut app: tui.TestApp<()>, mut s: cheaphand.tui.Screen) -> u64 { app.draw { mut v => s.draw(mut v) } }
+
+/// One key in a session of 500 turns, to the finished picture.
+pub fn bench_key(mut b: std.perf.Bencher) -> u64 {
+    let s = worked(500)
+    let app = tui.TestApp.new<()>(100, 40)
+    let n = frame(mut app, mut s)
+    while b.step() {
+        s.key(tui.KeyEvent { code: 'x' })
+        n = n.wrapping_add(frame(mut app, mut s))
+        s.input.clear()
+    }
+    n
+}
+
+/// One more piece of an answer that is 100 KB long already.
+pub fn bench_stream(mut b: std.perf.Bencher) -> u64 {
+    let s = screen()
+    s.happened(.Busy)
+    s.happened(.Delta { text: long_text(1000) })
+    let app = tui.TestApp.new<()>(100, 40)
+    let n = frame(mut app, mut s)
+    while b.step() {
+        s.happened(.Delta { text: "word " })
+        n = n.wrapping_add(frame(mut app, mut s))
+    }
+    n
+}
+
+/// The first picture of a session of 500 turns, as after resuming it.
+pub fn bench_resume(mut b: std.perf.Bencher) -> u64 {
+    let n: u64 = 0
+    while b.step() {
+        let s = worked(500)
+        let app = tui.TestApp.new<()>(100, 40)
+        n = n.wrapping_add(frame(mut app, mut s))
+    }
+    n
+}
+
+/// How much memory work one more piece takes after `paragraphs` of them.
+fn piece_cost(paragraphs: u64) -> u64 {
+    let s = screen()
+    s.happened(.Busy)
+    s.happened(.Delta { text: long_text(paragraphs) })
+    let app = tui.TestApp.new<()>(100, 40)
+    let _ = frame(mut app, mut s)
+    let _ = frame(mut app, mut s)
+    let from = std.perf.heap_bytes()
+    for _ in 0..20 {
+        s.happened(.Delta { text: "word " })
+        let _ = frame(mut app, mut s)
+    }
+    std.perf.heap_bytes() - from
+}
+
+test "a piece of a long answer costs what a piece of a short one does" {
+    let short = piece_cost(10)
+    let long = piece_cost(1000)
+    assert long < short * 4
+}

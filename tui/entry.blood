@@ -29,27 +29,84 @@ pub struct Entry {
     priv lines: Vec<Line> = []
     priv width: u64 = 0
     priv whole: bool = false
+    /// Of an answer that is being written: the text before `done_at` made the first `done` lines,
+    /// which what follows won't change.
+    priv done_at: u64 = 0
+    priv done: u64 = 0
+    priv stale: bool = false
 }
 
 /// How much of a tool call shows until the user asks for all of it.
 priv const FEW_ARGS: u64 = 6
 priv const FEW_OUTPUT: u64 = 5
 priv const FEW_STEPS: u64 = 4
+/// How much of the output those few lines are looked for in.
+priv const FEW_BYTES: u64 = 16_384
 /// Lines of output worth laying out at all; the rest is in the session.
 priv const MOST_OUTPUT: u64 = 2000
 
 /// Has to be called after any change.
-pub fn Entry.touch(mut e: Entry) { e.width = 0 }
+pub fn Entry.touch(mut e: Entry) { e.stale = true }
 
 /// The entry's lines at `width` columns, laid out again only when something changed.
 pub fn Entry.layout(mut e: Entry, width: u64, all: bool) -> u64 {
     let whole = e.open ?? all
-    if e.width != width || e.whole != whole {
-        e.lines = e.draw(width, whole)
-        e.width = width
-        e.whole = whole
-    }
+    let same = e.width == width && e.whole == whole
+    if same && !e.stale { return e.lines.len() }
+    if e.kind == Kind.Answer && e.live {
+        if !same {
+            e.done_at = 0
+            e.done = 0
+        }
+        e.grow(width)
+    } else { e.lines = e.draw(width, whole) }
+    e.width = width
+    e.whole = whole
+    e.stale = false
     e.lines.len()
+}
+
+/// Lays out what is new of an answer that is being written. The blocks that are finished are kept
+/// as they are, so a long answer costs no more for each piece than a short one.
+priv fn Entry.grow(mut e: Entry, width: u64) {
+    let w = if width > 4 { width - 2 } else { 2 }
+    e.lines.truncate(e.done)
+    let rest = e.text[e.done_at..].clone()
+    let cut = finished(rest)
+    if cut > 0 {
+        e.put_block(rest[..cut], w)
+        e.done_at += cut
+        e.done = e.lines.len()
+    }
+    e.put_block(rest[cut..], w)
+}
+
+priv fn Entry.put_block(mut e: Entry, text: str, w: u64) {
+    let ls = marked(" ", Look {}, markdown(text, w))
+    if ls.is_empty() { return }
+    if !e.lines.is_empty() { e.lines.push(Line { spans: [Span { text: "  ", look: Look {} }], margin: 2 }) }
+    e.lines.append_move(move ls)
+}
+
+/// How much of `text`, which may go on, is blocks that nothing after them changes: up to the last
+/// empty line outside code after which plain text begins at the margin.
+priv fn finished(text: str) -> u64 {
+    let last: u64 = 0
+    let at: u64 = 0
+    let fence = false
+    let blank = false
+    for line in text.split("\n") {
+        let l = line.trim()
+        if blank && !fence && l != "" {
+            let c = line.byte(0)
+            let plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '#' || c >= 0x80 || line.starts_with("```") || line.starts_with("**")
+            if plain { last = at }
+        }
+        if l.starts_with("```") || l.starts_with("~~~") { fence = !fence }
+        blank = l == ""
+        at += line.len() + 1
+    }
+    std.num.min(last, text.len())
 }
 
 /// How many lines it took when it was last laid out.
@@ -118,8 +175,10 @@ priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
     let quiet = Look { ink: .Quiet }
     if body.trim() != "" {
         // The end is what matters while a command runs and mostly afterwards.
-        let rows = clean(body.trim_end())
+        let from = if whole || body.len() <= FEW_BYTES { 0 } else { body.floor_char_boundary(body.len() - FEW_BYTES) }
+        let rows = clean(body[from..].trim_end())
         let all = tail_lines(rows, MOST_OUTPUT)
+        if from > 0 { for i in 0..from { if body.byte(i) == '\n' { all.1 += 1 } } }
         let out = wrap(all.0, w, quiet)
         let hidden = all.1
         if !whole && out.len() > FEW_OUTPUT {
@@ -192,4 +251,23 @@ priv fn tail_lines(s: str, max: u64) -> (str, u64) {
         }
     }
     (s.clone(), 0)
+}
+
+test "an answer drawn piece by piece looks as it does at once" {
+    let text = "# Title\n\nSome **bold** text.\n\n- one\n- two\n\n  more of two\n\n1. first\n\n2. second\n\n```sh\nls\n\nThe end\n```\n\nLast words\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nBye"
+    let whole = Entry { kind: .Answer, text: text.clone() }
+    let n = whole.layout(40, false)
+    let e = Entry { kind: .Answer, live: true }
+    for i in 0..text.len() {
+        e.text.push(text[i..i + 1])
+        e.touch()
+        let _ = e.layout(40, false)
+    }
+    assert e.done > 10
+    let got: Vec<str> = []
+    let want: Vec<str> = []
+    for i in 0..e.height() { got.push(e.line(i).text()) }
+    for i in 0..n { want.push(whole.line(i).text()) }
+    for i in 0..std.num.min(got.len(), want.len()) { assert got[i] == want[i] }
+    assert got == want
 }

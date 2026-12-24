@@ -167,7 +167,9 @@ fn close_world(move w: World) needs { std.sys.Net, std.sys.Process } {
 }
 
 fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
+    let from = std.sys.Clock.now()
     let ready = w.until("ready")?
+    want(std.sys.Clock.now() - from < 3_000_000_000, "the session takes longer than 3 s to start")?
     want(copilot.json.get_text(ready, "model") == "scripted", "the model has the wrong name")?
     w.tell(.Yolo { on: true })?
     w.prompt("say hi")?
@@ -177,6 +179,9 @@ fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.I
     want(w.asked.len() == 2, "the model was called ${w.asked.len()} times, not 2")?
     want(w.last("tool").contains("hi there\n[exit 0"), "the model didn't get the output and its meter")?
     let tools = copilot.json.get_list(w.asked[0], "tools")
+    // The point of cheaphand: about 450 tokens, at four bytes each.
+    let size = w.last_of(0, "system").len() + copilot.json.get(w.asked[0], "tools").encode().len()
+    want(size < 2300, "the first request carries $size bytes of prompt and tools")?
     want(tools.len() == 3, "the model was offered ${tools.len()} tools, not bash, agent and the MCP server's one")?
     let usage = for e in w.events { if copilot.json.get_text(e, "event") == "usage" { break copilot.json.get_num(e, "context") } } else { 0 }
     want(usage > 0 && usage < 600, "the first request took $usage tokens")?

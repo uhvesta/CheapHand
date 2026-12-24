@@ -17,11 +17,19 @@ pub struct Start {
 
 enum Msg { Frames { list: Vec<cheaphand.server.Frame> }, Gone }
 
+priv const FRAME_NS: u64 = 16_000_000
+
 /// The task that waits on the socket and hands on what comes.
-priv fn listen(fd: std.os.Fd, inbox: std.sync.Channel<Msg>, waker: terminal.Waker) needs { std.sys.Net, terminal.TermWakeSys } {
+priv fn listen(fd: std.os.Fd, inbox: std.sync.Channel<Msg>, waker: terminal.Waker) needs { std.sys.Net, std.sys.Clock, terminal.TermWakeSys } {
     let held = cheaphand.server.Lines.new()
+    let last: u64 = 0
     while cheaphand.server.receive(fd, mut held) is .Some(list) {
         if list.is_empty() { continue }
+        // Much comes at once while an answer is written, and the eye needs no more than 60 pictures
+        // a second: what comes within that time is handed on together.
+        let now = std.sys.Clock.now()
+        if now - last < FRAME_NS { std.sys.Clock.sleep(std.time.Duration { ns: (FRAME_NS - (now - last)).to_i64() }) }
+        last = std.sys.Clock.now()
         if inbox.send(Msg.Frames { list }) is .Err(_) { return }
         let _ = waker.wake()
     }

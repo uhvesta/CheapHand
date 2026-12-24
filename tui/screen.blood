@@ -31,6 +31,9 @@ pub struct Choice { pub label: str, pub hint: str, pub value: str }
 @derive(Eq, Show, Copy)
 pub enum List { None, Commands, Models, Efforts, Sessions, Copies }
 
+/// How much output of a running command is kept.
+priv const MOST_RUNNING: u64 = 262_144
+
 /// How the user left: the session ends with them, or goes on in the server.
 @derive(Eq, Show, Copy)
 pub enum Leaving { No, Close, Detach }
@@ -390,6 +393,9 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
         },
         .ToolOutput { id, text } => if s.find(id) is .Some(i) {
             s.entries[i].text.push(text)
+            // While it runs its latest output is enough: all of it comes at the end.
+            let n = s.entries[i].text.len()
+            if n > MOST_RUNNING { s.entries[i].text = s.entries[i].text[s.entries[i].text.floor_char_boundary(n - MOST_RUNNING / 2)..].clone() }
             s.entries[i].touch()
         },
         .ToolEnd { id, ok, output, ms } => if s.find(id) is .Some(i) {
