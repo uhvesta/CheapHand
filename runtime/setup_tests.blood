@@ -68,9 +68,9 @@ test "MCP servers from the settings and the project" {
         let c = conf()
         c.mcp = std.json.Value.parse(r#"{"db": {"command": "mine", "args": ["${PORT:-80}"]}, "off": {"command": "x", "disabled": true}}"#)?
         let notes: Vec<str> = []
-        let some = cheaphand.mcp_servers(c, "/w", false, mut notes)
+        let some = cheaphand.mcp_servers(c, "/w", false, [], mut notes)
         assert copilot.json.members(some).len() == 1 && notes.is_empty()
-        let all = cheaphand.mcp_servers(c, "/w", true, mut notes)
+        let all = cheaphand.mcp_servers(c, "/w", true, [], mut notes)
         assert copilot.json.members(all).len() == 2
         assert copilot.json.get_text(copilot.json.get(all, "db"), "command") == "mine"
         assert copilot.json.get_texts(copilot.json.get(all, "db"), "args") == ["80"]
@@ -80,17 +80,67 @@ test "MCP servers from the settings and the project" {
 }
 
 test "the prompt is short and holds the project's instructions once trusted" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
         std.sys.Fs.make_dir_all("/w/.git")?
         write("/w/AGENTS.md", "Root rule.")?
         write("/w/sub/CLAUDE.md", "Sub rule.")?
         let c = conf()
-        let bare = cheaphand.build_prompt(c, cheaphand.Place.find(c, "/w/sub"), [], "today", "Linux")
+        let bare = cheaphand.build_prompt(c, cheaphand.Kit.gather(c, "/w/sub"), "today", "Linux")
         assert !bare.contains("Root rule.") && bare.len() < 1400
         c.trusted = ["/w"]
-        let full = cheaphand.build_prompt(c, cheaphand.Place.find(c, "/w/sub"), [], "today", "Linux")
+        let full = cheaphand.build_prompt(c, cheaphand.Kit.gather(c, "/w/sub"), "today", "Linux")
         assert (full.find("Root rule.")?) < (full.find("Sub rule.")?)
     }
+}
+
+/// A plugin with one of everything.
+fn write_plugin(at: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write("$at/plugin.json", r#"{"name": "kit", "description": "One of each", "version": "1.2.0"}"#)?
+    write("$at/skills/lint/SKILL.md", "---\nname: lint\ndescription: How we lint\n---\n")?
+    write("$at/agents/reviewer.agent.md", "---\ndescription: Reviews a diff\nmodel: inherit\n---\nBe strict.\n")?
+    write("$at/commands/ship.md", "---\ndescription: Ship it\n---\nShip $$1 to $$2. All: $$ARGUMENTS. It costs $$10.")?
+    write("$at/.mcp.json", r#"{"mcpServers": {"db": {"command": "./bin/db", "args": ["${CLAUDE_PLUGIN_ROOT}/x"]}}}"#)?
+    write("$at/hooks/hooks.json", r#"{"hooks": {"preToolUse": [{"type": "command", "bash": "${CLAUDE_PLUGIN_ROOT}/check", "env": {"A": "1"}}]}}"#)?
+}
+
+test "a plugin brings each of its parts" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        write_plugin("/h/.cheaphand/plugins/kit")?
+        let k = cheaphand.Kit.gather(conf(), "/w")
+        assert k.plugins.len() == 1 && k.plugins[0].brings() == "1 skill, 1 agent, 1 command, 1 MCP server, 1 hook file"
+        assert k.skills[0].name == "lint"
+        assert k.agents[0].name == "reviewer" && k.agents[0].prompt == "Be strict." && k.agents[0].model == ""
+        assert k.prompts[0].fill("app prod") == "Ship app to prod. All: app prod. It costs $$10."
+        let db = copilot.json.get(k.mcp, "db")
+        assert copilot.json.get_text(db, "command") == "/h/.cheaphand/plugins/kit/bin/db"
+        assert copilot.json.get_texts(db, "args") == ["/h/.cheaphand/plugins/kit/x"]
+        let dirs = k.hooks("/cache")?
+        assert dirs.len() == 1
+        let text = std.sys.Fs.read_text("${dirs[0]}/hooks.json")?
+        assert text.contains("\"version\":1") && text.contains("/kit/check") && text.contains("\"COPILOT_PLUGIN_ROOT\":\"/h/.cheaphand/plugins/kit\"") && text.contains("\"A\":\"1\"")
+    }
+}
+
+test "a project's plugins, agents, commands and hooks need trust" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        std.sys.Fs.make_dir_all("/w/.git")?
+        write_plugin("/w/.cheaphand/plugins/kit")?
+        write("/w/.github/agents/a.agent.md", "---\nname: a\n---\nx")?
+        write("/w/.claude/commands/c.md", "do c")?
+        write("/w/.github/hooks/h.json", "{}")?
+        let c = conf()
+        let bare = cheaphand.Kit.gather(c, "/w")
+        assert bare.plugins.is_empty() && bare.agents.is_empty() && bare.prompts.is_empty() && bare.mcp.is_null() && bare.hooks("/cache")?.is_empty()
+        assert bare.place.has_project_files()
+        c.trusted = ["/w"]
+        let all = cheaphand.Kit.gather(c, "/w")
+        assert all.plugins[0].project && all.agents.len() == 2 && all.prompts.len() == 2 && all.hooks("/cache")?.len() == 2
+    }
+}
+
+test "a command without a place for them gets its words at the end" {
+    let p = cheaphand.Prompt { name: "p", description: "", text: "Fix it.", path: "" }
+    assert p.fill("") == "Fix it." && p.fill("now") == "Fix it.\n\nnow"
 }
 
 test "sessions are listed latest first" {

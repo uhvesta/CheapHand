@@ -32,7 +32,7 @@ pub fn find_skills(c: Config, cwd: str, root: str, trusted: bool) -> Vec<Skill> 
 }
 
 /// Adds the skills under `dir`: a folder that holds a `SKILL.md` is one, any other is searched.
-priv fn collect(dir: str, depth: u64, mut out: Vec<Skill>) needs { std.sys.Fs } {
+fn collect(dir: str, depth: u64, mut out: Vec<Skill>) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(dir) ?? []
     for e in entries {
         if e.name.starts_with(".") { continue }
@@ -51,20 +51,29 @@ priv fn collect(dir: str, depth: u64, mut out: Vec<Skill>) needs { std.sys.Fs } 
 
 /// The skill in `text`, or `None` when it has no front matter. `dir` names it if nothing else does.
 pub fn read_skill(text: str, dir: str, path: str) -> Option<Skill> {
+    let .Some(parts) = split_front(text) else { return .None }
+    let head = parts.0.clone()
+    let name = front(head, "name")
+    // One line is what the model gets, so a folded description is unfolded.
+    let description = one_line(front(head, "description"))
+    .Some(Skill { name: if name == "" { dir.clone() } else { name }, description, path: path.clone() })
+}
+
+/// The front matter of a Markdown file and what comes after it; `None` without front matter.
+fn split_front(text: str) -> Option<(str, str)> {
     let body = text.replace("\r\n", "\n")
     if !body.starts_with("---\n") { return .None }
     let end = body.find_from("\n---", 3) ?? 0
     if end == 0 { return .None }
-    let head = body[4..std.num.max(end, 4)].clone()
-    let name = front(head, "name")
-    // One line is what the model gets, so a folded description is unfolded.
-    let description = std.text.join(words(front(head, "description")), " ")
-    .Some(Skill { name: if name == "" { dir.clone() } else { name }, description, path: path.clone() })
+    let after = body.find_from("\n", end + 1) ?? body.len()
+    .Some((body[4..std.num.max(end, 4)].clone(), body[after..].trim().clone()))
 }
+
+fn one_line(s: str) -> str { std.text.join(words(s), " ") }
 
 /// The value of `key` in YAML front matter. Text that isn't valid YAML, such as a description
 /// with a bare colon, is read line by line instead.
-priv fn front(head: str, key: str) -> str {
+fn front(head: str, key: str) -> str {
     let doc = try yaml.parse(head)
     if doc is .Ok(d) && d.root_id() is .Some(root) && d.get(root, key) is .Some(id) {
         return d.as_str(id) ?? ""

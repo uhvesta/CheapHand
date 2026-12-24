@@ -155,6 +155,11 @@ priv fn Screen.greeting(s: Screen, width: u64) -> Vec<Line> {
     out
 }
 
+/// The start of a sub-agent's task.
+priv fn Screen.task_of(s: Screen, call: str) -> str {
+    match s.find(call) { .Some(i) => cheaphand.text.first_line(s.entries[i].args, 40), .None => "" }
+}
+
 /// The list to pick from, or else the question that waits.
 priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
@@ -182,7 +187,8 @@ priv fn Screen.below(s: Screen, width: u64) -> Vec<Line> {
     }
     if s.questions.is_empty() { return out }
     let q = s.questions[0].clone()
-    out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}${if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }}", Look { ink: .Warn, bold: true }))
+    let who = if q.agent == "" { "" } else { "  sub-agent: ${s.task_of(q.agent)}" }
+    out.push(Line.of("${if q.tool == "sign-in" { "Allow this?" } else { "Run ${q.tool}?" }}$who${if s.questions.len() > 1 { "  (${s.questions.len()} waiting)" } else { "" }}", Look { ink: .Warn, bold: true }))
     let body = wrap(q.detail, width - 2, Look {})
     let hidden = if body.len() > QUESTION_ROWS { body.len() - QUESTION_ROWS } else { 0 }
     // What is approved has to be visible, so the end shows too when the middle doesn't fit.
@@ -213,8 +219,10 @@ priv fn Screen.footer(s: Screen, now: u64) -> (str, str) {
         else if s.gone { "The server is gone" }
         else if !s.questions.is_empty() { "Waiting for you" }
         else if s.busy {
+            let n = s.agents_at_work()
+            let agents = if n == 0 { "" } else if n == 1 { ", 1 agent" } else { ", $n agents" }
             let secs = if now > s.since { (now - s.since) / 1_000_000_000 } else { 0 }
-            "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}, Esc stops"
+            "${tui.kit.spinner_glyph(now / 120_000_000)} Working ${cheaphand.text.duration(secs * 1000)}$agents, Esc stops"
         }
         else if s.up > 0 { "${s.up} lines below" }
         else if s.session != "" && !s.ready { "${tui.kit.spinner_glyph(now / 120_000_000)} Starting the Copilot runtime" }

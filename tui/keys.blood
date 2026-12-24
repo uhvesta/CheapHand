@@ -2,13 +2,15 @@
 namespace cheaphand.tui
 
 /// Slash commands: name, arguments and what each does.
-priv const COMMANDS: [(str, str, str); 14] = [
+priv const COMMANDS: [(str, str, str); 16] = [
     ("help", "", "keys and commands"),
     ("model", "[NAME [EFFORT]]", "pick or name a model"),
     ("new", "", "start a new session"),
     ("resume", "", "go on with an earlier session"),
     ("compact", "", "summarize to free up context"),
     ("skills", "", "list the skills (/NAME runs one)"),
+    ("plugins", "", "list the plugins"),
+    ("agents", "", "list the named sub-agents"),
     ("mcp", "", "list the MCP servers"),
     ("trust", "", "load this project's skills and rules"),
     ("yolo", "", "stop asking before commands"),
@@ -47,6 +49,7 @@ priv fn Screen.offer(mut s: Screen) {
     let word = t[1..].clone()
     let now: Vec<Choice> = []
     for c in COMMANDS { if c.0.starts_with(word) && c.0 != "exit" { now.push(Choice { label: "/${c.0}", hint: c.2.clone(), value: c.0.clone() }) } }
+    for k in s.prompts { if k.name.starts_with(word) { now.push(Choice { label: "/${k.name}", hint: cheaphand.text.first_line(k.description, 100), value: k.name.clone() }) } }
     for k in s.skills { if k.name.starts_with(word) { now.push(Choice { label: "/${k.name}", hint: cheaphand.text.first_line(k.description, 100), value: k.name.clone() }) } }
     if now.is_empty() { s.hide() } else {
         let at = std.num.min(s.at, now.len() - 1)
@@ -199,11 +202,9 @@ priv fn Screen.question_key(mut s: Screen, k: tui.KeyEvent) -> bool {
 
 priv fn Screen.decide(mut s: Screen, decision: cheaphand.Decision, why: str) {
     let q = s.questions[0].clone()
-    if s.find(q.call) is .Some(i) {
-        s.entries[i].state = if decision == cheaphand.Decision.Deny { .Denied } else { .Running }
-        if why != "" { s.entries[i].text = why.clone() }
-        s.entries[i].touch()
-    }
+    let to: State = if decision == cheaphand.Decision.Deny { .Denied } else { .Running }
+    s.mark(q.agent, q.call, .Asking, to)
+    if why != "" && q.agent == "" && s.find(q.call) is .Some(i) { s.entries[i].text = why.clone() }
     s.tell(.Answer { id: q.id.clone(), decision, feedback: why.clone() })
     let left: Vec<Question> = []
     for x in s.questions { if x.id != q.id { left.push(x.clone()) } }
@@ -249,6 +250,8 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
     else if name == "resume" { s.ask("session.list", obj().text("cwd", s.cwd).done(), .Sessions) }
     else if name == "compact" { s.tell(.Compact) }
     else if name == "skills" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Skills }) }
+    else if name == "plugins" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Plugins }) }
+    else if name == "agents" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Agents }) }
     else if name == "mcp" { s.ask("folder.info", obj().text("cwd", s.cwd).done(), .Folder { say: .Servers }) }
     else if name == "trust" {
         if s.busy { s.note("The model is working; stop it first.") }
@@ -263,6 +266,12 @@ priv fn Screen.command(mut s: Screen, line: str) -> bool {
     else if name == "detach" { s.leaving = .Detach }
     else if name == "quit" || name == "exit" { s.leaving = .Close }
     else {
+        for k in s.prompts {
+            if k.name == name {
+                s.tell(.Run { name: name.clone(), args: rest })
+                return true
+            }
+        }
         for k in s.skills {
             if k.name == name {
                 s.tell(.Prompt { text: "Use the ${k.name} skill (${k.path}).${if rest == "" { "" } else { " $rest" }}" })

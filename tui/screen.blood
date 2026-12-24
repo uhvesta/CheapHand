@@ -14,11 +14,12 @@ pub enum Ask {
 
 /// What to tell once the answer about the folder is in.
 @derive(Eq, Show, Copy)
-pub enum Say { Nothing, Skills, Servers }
+pub enum Say { Nothing, Skills, Servers, Plugins, Agents }
 
 pub struct Request { pub method: str, pub params: std.json.Value, pub ask: Ask }
 
-pub struct Question { pub id: str, pub call: str, pub tool: str, pub detail: str }
+/// `agent` is the call that started the sub-agent which asks, or empty.
+pub struct Question { pub id: str, pub agent: str = "", pub call: str, pub tool: str, pub detail: str }
 
 @derive(Eq, Show)
 pub struct Skill { pub name: str, pub description: str, pub path: str }
@@ -79,6 +80,10 @@ pub struct Screen {
 
     pub skills: Vec<Skill> = []
     pub servers: Vec<str> = []
+    /// The kept messages that go as slash commands.
+    pub prompts: Vec<Skill> = []
+    pub agents: Vec<Skill> = []
+    pub plugins: Vec<str> = []
     pub trusted: bool = true
     /// A first Ctrl-C was pressed.
     pub warned: bool = false
@@ -144,6 +149,8 @@ pub fn Screen.answered(mut s: Screen, ask: Ask, r: std.json.Value) {
             match say {
                 .Nothing => {},
                 .Skills => s.show_skills(),
+                .Agents => s.note(if s.agents.is_empty() { "There are no named agents here. The model can still hand tasks to plain sub-agents." } else { named("Agents the model can hand tasks to:", s.agents) }),
+                .Plugins => s.note(if s.plugins.is_empty() { "There are no plugins here. Add one in a shell with cheaphand plugin add SOURCE." } else { "Plugins:\n  ${std.text.join(s.plugins, "\n  ")}" }),
                 .Servers => s.note(if s.servers.is_empty() { "No MCP servers are set up here. See the README on \"mcp_servers\"." } else { "MCP servers: ${std.text.join(s.servers, ", ")}" }),
             }
         },
@@ -174,12 +181,29 @@ pub fn Screen.refused(mut s: Screen, ask: Ask, why: str) {
 }
 
 priv fn Screen.folder(mut s: Screen, r: std.json.Value) {
-    s.skills = []
-    for x in copilot.json.get_list(r, "skills") {
-        s.skills.push(Skill { name: copilot.json.get_text(x, "name"), description: copilot.json.get_text(x, "description"), path: copilot.json.get_text(x, "path") })
+    s.skills = read_skills(r, "skills")
+    s.prompts = read_skills(r, "commands")
+    s.agents = read_skills(r, "agents")
+    s.plugins = []
+    for x in copilot.json.get_list(r, "plugins") {
+        s.plugins.push("${copilot.json.get_text(x, "name")} ${copilot.json.get_text(x, "version")}  ${copilot.json.get_text(x, "brings")}${if copilot.json.get_flag(x, "project") { ", from this project" } else { "" }}")
     }
     s.servers = copilot.json.get_texts(r, "mcp_servers")
     s.trusted = copilot.json.get_flag(r, "trusted")
+}
+
+priv fn read_skills(r: std.json.Value, key: str) -> Vec<Skill> {
+    let out: Vec<Skill> = []
+    for x in copilot.json.get_list(r, key) {
+        out.push(Skill { name: copilot.json.get_text(x, "name"), description: copilot.json.get_text(x, "description"), path: copilot.json.get_text(x, "path") })
+    }
+    out
+}
+
+priv fn named(head: str, list: Vec<Skill>) -> str {
+    let text = head.clone()
+    for k in list { text.push("\n  ${k.name}  ${cheaphand.text.cut(k.description, 100)}") }
+    text
 }
 
 priv fn Screen.show_skills(mut s: Screen) {
@@ -202,7 +226,53 @@ fn Screen.find(s: Screen, id: str) -> Option<u64> {
     .None
 }
 
-priv fn Screen.mark(mut s: Screen, call: str, from: State, to: State) {
+priv fn Screen.settled(mut s: Screen, id: str, allowed: bool) {
+    let left: Vec<Question> = []
+    for q in std.mem.replace(mut s.questions, []) {
+        if q.id != id { left.push(q.clone()) } else { s.mark(q.agent, q.call, .Asking, if allowed { .Running } else { .Denied }) }
+    }
+    s.questions = left
+}
+
+/// Something a sub-agent did, kept under the call that started it.
+priv fn Screen.agent_did(mut s: Screen, id: str, e: cheaphand.Event) {
+    let .Some(i) = s.find(id) else { return }
+    match e {
+        .ToolStart { id: call, tool, args } => s.entries[i].steps.push(Step { id: call.clone(), tool: tool.clone(), args: args.clone() }),
+        .ToolEnd { id: call, ok, output, .. } => for st in mut s.entries[i].steps {
+            if st.id == call && st.state != State.Denied {
+                st.state = if ok { .Ok } else { .Failed }
+                st.output = output.clone()
+            }
+        },
+        .Permission { id: q, call, tool, detail } => {
+            s.questions.push(Question { id: q.clone(), agent: id.clone(), call: call.clone(), tool: tool.clone(), detail: detail.clone() })
+            s.up = 0
+            s.mark(id, call, .Running, .Asking)
+        },
+        .Settled { id: q, allowed } => s.settled(q, allowed),
+        .Answer { text } => { s.entries[i].text = text.clone() },
+        .Note { text } => s.note("Sub-agent: $text"),
+        .Error { text } => s.wrong("Sub-agent: $text"),
+        _ => return,
+    }
+    s.entries[i].touch()
+}
+
+/// How many sub-agents are at work.
+pub fn Screen.agents_at_work(s: Screen) -> u64 {
+    let n: u64 = 0
+    for e in s.entries { if e.kind == Kind.Tool && e.tool == "agent" && e.state == State.Running { n += 1 } }
+    n
+}
+
+fn Screen.mark(mut s: Screen, agent: str, call: str, from: State, to: State) {
+    if agent != "" {
+        let .Some(i) = s.find(agent) else { return }
+        for st in mut s.entries[i].steps { if st.id == call && st.state == from { st.state = to } }
+        s.entries[i].touch()
+        return
+    }
     let .Some(i) = s.find(call) else { return }
     if s.entries[i].state != from { return }
     s.entries[i].state = to
@@ -282,15 +352,10 @@ pub fn Screen.happened(mut s: Screen, e: cheaphand.Event) {
         .Permission { id, call, tool, detail } => {
             s.questions.push(Question { id: id.clone(), call: call.clone(), tool: tool.clone(), detail: detail.clone() })
             s.up = 0
-            s.mark(call, .Running, .Asking)
+            s.mark("", call, .Running, .Asking)
         },
-        .Settled { id, allowed } => {
-            let left: Vec<Question> = []
-            for q in std.mem.replace(mut s.questions, []) {
-                if q.id != id { left.push(q.clone()) } else if allowed { s.mark(q.call, .Asking, .Running) } else { s.mark(q.call, .Asking, .Denied) }
-            }
-            s.questions = left
-        },
+        .Settled { id, allowed } => s.settled(id, allowed),
+        .Agent { id, inner } => { for x in inner { s.agent_did(id, x) } },
         .Usage { context, limit, input, output, cached } => {
             s.context = context
             s.limit = limit

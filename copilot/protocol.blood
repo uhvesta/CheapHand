@@ -24,6 +24,8 @@ pub struct SessionOptions {
     pub builtins: Vec<str> = []
     /// MCP servers by name, each as the runtime takes it.
     pub mcp: std.json.Value = .Null
+    /// Folders of hook files the runtime runs, in Copilot's format.
+    pub hook_dirs: Vec<str> = []
     /// A model provider to use with its own key in place of GitHub Copilot, or null.
     pub provider: std.json.Value = .Null
     /// Whether the runtime summarizes the conversation when it nears the model's limit.
@@ -67,7 +69,7 @@ pub fn session_params(o: SessionOptions, resume: bool) -> std.json.Value {
         .put("interaction", copilot.json.Obj.new().flag("requestUserInput", false).flag("requestElicitation", false).flag("requestExitPlanMode", false).flag("requestAutoModeSwitch", false).done())
         .put("experiments", copilot.json.Obj.new().flag("enableExperimentalMode", false).done())
         .put("agents", copilot.json.Obj.new().flag("localDiscoveryOnly", true).done())
-        .put("hooks", copilot.json.Obj.new().flag("hasHandlers", false).flag("enableRepositoryHooks", false).done())
+        .put("hooks", copilot.json.Obj.new().flag("hasHandlers", false).flag("enableRepositoryHooks", false).flag("enableHostHooks", false).put("directories", copilot.json.texts(o.hook_dirs)).done())
         .put("events", copilot.json.Obj.new().flag("streaming", true).flag("includeSubAgentStreamingEvents", false).done())
         .put("instructions", copilot.json.Obj.new().flag("onDemandDiscovery", false).done())
         .put("state", (move state).done())

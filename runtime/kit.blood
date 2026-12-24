@@ -1,0 +1,88 @@
+/// Everything a session in one folder is equipped with, from the user's own setup, the plugins
+/// and, once trusted, the project.
+namespace cheaphand
+
+pub struct Kit {
+    pub place: Place
+    pub plugins: Vec<Plugin>
+    pub skills: Vec<Skill>
+    pub agents: Vec<AgentKind>
+    pub prompts: Vec<Prompt>
+    /// MCP servers by name as the runtime takes them, or null.
+    pub mcp: std.json.Value
+    /// Folders with the user's and the project's hook files. A plugin's come from [[Kit.hooks]].
+    pub hook_dirs: Vec<str>
+    /// What the user should know, such as a server that was left out.
+    pub notes: Vec<str>
+}
+
+pub fn Kit.gather(c: Config, cwd: str) -> Kit needs { std.sys.Env, std.sys.Fs } {
+    let place = Place.find(c, cwd)
+    let base = if place.root == "" { cwd.clone() } else { place.root.clone() }
+    let notes: Vec<str> = []
+    let plugins = find_plugins(c, base, place.trusted, mut notes)
+    let skills = find_skills(c, cwd, place.root, place.trusted)
+    let agents: Vec<AgentKind> = []
+    let prompts: Vec<Prompt> = []
+    let hook_dirs: Vec<str> = [std.path.join(c.home, "hooks")]
+    collect_agents(std.path.join(c.home, "agents"), mut agents)
+    collect_prompts(std.path.join(c.home, "commands"), mut prompts)
+    if c.user_home != "" { collect_agents(std.path.join(c.user_home, ".copilot/agents"), mut agents) }
+    if place.trusted {
+        for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] { collect_agents(std.path.join(base, d), mut agents) }
+        for d in [".cheaphand/commands", ".github/prompts", ".claude/commands"] { collect_prompts(std.path.join(base, d), mut prompts) }
+        for d in [".cheaphand/hooks", ".github/hooks"] { hook_dirs.push(std.path.join(base, d)) }
+    }
+    for p in plugins {
+        for s in p.skills { if !(for x in skills { if x.name == s.name { break true } } else { false }) { skills.push(s.clone()) } }
+        for a in p.agents { if !(for x in agents { if x.name == a.name { break true } } else { false }) { agents.push(a.clone()) } }
+        for q in p.prompts { if !(for x in prompts { if x.name == q.name { break true } } else { false }) { prompts.push(q.clone()) } }
+        if !p.unused.is_empty() { notes.push("The plugin ${p.name} also brings ${std.text.join(p.unused, " and ")}, which cheaphand doesn't use.") }
+    }
+    let mcp = mcp_servers(c, base, place.trusted, plugins, mut notes)
+    let there: Vec<str> = []
+    for d in hook_dirs { if std.sys.Fs.exists(d) ?? false { there.push(d.clone()) } }
+    Kit { place, plugins, skills, agents, prompts, mcp, hook_dirs: there, notes }
+}
+
+/// The hook folders for the runtime. It reads folders of files and tells a hook nothing of its
+/// plugin, so each plugin's hooks are written out under `dir` with the plugin's folder named.
+pub fn Kit.hooks(k: Kit, dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = k.hook_dirs.clone()
+    for p in k.plugins {
+        let n: u64 = 0
+        for h in p.hooks {
+            let at = std.path.join(dir, "${p.name.replace("/", "-")}-$n")
+            n += 1
+            std.sys.Fs.make_dir_all(at)?
+            std.sys.write_text(std.path.join(at, "hooks.json"), hook_file(h, p.root).encode())?
+            out.push(at)
+        }
+    }
+    out
+}
+
+/// Some plugins leave out the version, or the outer `hooks`.
+priv fn hook_file(h: std.json.Value, root: str) -> std.json.Value {
+    let inner = if copilot.json.get(h, "hooks").is_object() { copilot.json.get(h, "hooks") } else { h.clone() }
+    copilot.json.Obj.new().num("version", 1).put("hooks", with_root(inner, root)).done()
+}
+
+/// Gives every command the plugin's folder in its environment.
+priv fn with_root(v: std.json.Value, root: str) -> std.json.Value {
+    if v.is_array() {
+        let list: Vec<std.json.Value> = []
+        for x in copilot.json.items(v) { list.push(with_root(x, root)) }
+        return copilot.json.list(move list)
+    }
+    if !v.is_object() { return v.clone() }
+    let runs = copilot.json.has(v, "command") || copilot.json.has(v, "bash") || copilot.json.has(v, "exec")
+    let o = copilot.json.Obj.new()
+    for m in copilot.json.members(v) { if !(runs && m.0 == "env") { o = (move o).put(m.0, with_root(m.1, root)) } }
+    if runs {
+        let env = copilot.json.Obj.new().text("COPILOT_PLUGIN_ROOT", root).text("CLAUDE_PLUGIN_ROOT", root).text("PLUGIN_ROOT", root)
+        for m in copilot.json.members(copilot.json.get(v, "env")) { env = (move env).put(m.0, m.1.clone()) }
+        o = (move o).put("env", (move env).done())
+    }
+    (move o).done()
+}

@@ -2,12 +2,12 @@
 namespace cheaphand.cli
 
 @derive(Eq, Show, Copy)
-pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Models, Prompt, Help, Version }
+pub enum Verb { Tui, Print, Serve, Stop, Login, Setup, Sessions, Skills, Mcp, Plugins, PluginAdd, PluginRemove, Models, Prompt, Help, Version }
 
 @derive(Eq, Show)
 pub struct Args {
     pub verb: Verb = .Tui
-    /// The message of `-p`, or the first one of an interactive session.
+    /// The message of `-p`, the first one of an interactive session, or the plugin to add or remove.
     pub prompt: str = ""
     pub json: bool = false
     pub model: str = ""
@@ -24,9 +24,9 @@ pub struct Args {
 @derive(Eq, Show)
 pub struct BadArgs { pub why: str }
 
-priv const VERBS: [(str, Verb); 9] = [
+priv const VERBS: [(str, Verb); 10] = [
     ("serve", .Serve), ("stop", .Stop), ("login", .Login), ("setup", .Setup), ("sessions", .Sessions),
-    ("skills", .Skills), ("mcp", .Mcp), ("models", .Models), ("prompt", .Prompt),
+    ("skills", .Skills), ("mcp", .Mcp), ("plugins", .Plugins), ("models", .Models), ("prompt", .Prompt),
 ]
 
 pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
@@ -66,6 +66,11 @@ pub fn parse_args(argv: Vec<str>) -> Args fails { BadArgs } {
             }
         }
     }
+    if a.verb == Verb.Tui && words[0] == "plugin" && words.len() == 3 && (words[1] == "add" || words[1] == "remove") {
+        a.verb = if words[1] == "add" { .PluginAdd } else { .PluginRemove }
+        a.prompt = words[2].clone()
+        return a
+    }
     if a.verb == Verb.Print { fail BadArgs { why: "-p takes one message; put it in quotes" } }
     a.prompt = std.text.join(words, " ")
     a
@@ -82,6 +87,9 @@ pub const HELP: str = "cheaphand: a lean coding agent on the Copilot runtime
   cheaphand sessions        this folder's sessions
   cheaphand skills          the skills a session here is told about
   cheaphand mcp             the MCP servers a session here starts
+  cheaphand plugins         the plugins a session here loads
+  cheaphand plugin add SOURCE     a folder, a Git address, or OWNER/REPO[:PATH] on GitHub
+  cheaphand plugin remove NAME
   cheaphand models          the models your account can use
   cheaphand prompt          the system prompt of a session here
 

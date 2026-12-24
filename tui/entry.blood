@@ -7,6 +7,10 @@ pub enum Kind { User, Answer, Thinking, Tool, Note, Error }
 @derive(Eq, Show, Copy)
 pub enum State { Asking, Running, Ok, Failed, Denied }
 
+/// One command of a sub-agent.
+@derive(Eq, Show)
+pub struct Step { pub id: str, pub tool: str, pub args: str, pub state: State = .Running, pub output: str = "" }
+
 pub struct Entry {
     pub kind: Kind
     /// A tool call's id, name and arguments.
@@ -16,6 +20,8 @@ pub struct Entry {
     pub text: str = ""
     pub state: State = .Ok
     pub ms: u64 = 0
+    /// What the sub-agent did, when this is the call that started it.
+    pub steps: Vec<Step> = []
     /// Pieces are still coming.
     pub live: bool = false
     priv lines: Vec<Line> = []
@@ -26,6 +32,7 @@ pub struct Entry {
 /// How much of a tool call shows until the user asks for all of it.
 priv const FEW_ARGS: u64 = 6
 priv const FEW_OUTPUT: u64 = 5
+priv const FEW_STEPS: u64 = 4
 /// Lines of output worth laying out at all; the rest is in the session.
 priv const MOST_OUTPUT: u64 = 2000
 
@@ -80,15 +87,18 @@ priv fn Entry.draw(e: Entry, width: u64, whole: bool) -> Vec<Line> {
 
 priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
     let shell = e.tool == "bash" || e.tool == "!"
-    let ink: Ink = match e.state { .Asking => .Warn, .Running => .Accent, .Ok => .Ok, .Failed | .Denied => .Danger }
-    let head = if shell { e.args.trim_end() } else if e.args == "" { e.tool.clone() } else { "${e.tool} ${e.args}" }
+    let ink = ink_of(e.state)
+    let head = if shell { e.args.trim_end() } else if e.tool == "agent" && e.args != "" { e.args.clone() } else if e.args == "" { e.tool.clone() } else { "${e.tool} ${e.args}" }
     let ls = wrap(head, w, Look {})
     if !whole && ls.len() > FEW_ARGS {
         let more = ls.len() - FEW_ARGS
         ls.truncate(FEW_ARGS)
         ls.push(Line.of("… $more more lines", Look { ink: .Faint }))
     }
-    let (body, status) = split_status(e, shell)
+    let agent = e.tool == "agent"
+    if agent { e.draw_steps(w, whole, mut ls) }
+    // An agent's answer ends with its status like a command's output.
+    let (body, status) = split_status(e, shell || agent)
     let quiet = Look { ink: .Quiet }
     if body.trim() != "" {
         // The end is what matters while a command runs and mostly afterwards.
@@ -106,7 +116,29 @@ priv fn Entry.draw_tool(e: Entry, w: u64, whole: bool) -> Vec<Line> {
         for l in out { ls.push(l.clone()) }
     }
     if status != "" { ls.push(Line.of(status, Look { ink: if e.state == State.Ok { .Faint } else { .Danger } })) }
-    marked(if e.tool == "!" { "!" } else if shell { "$$" } else { "*" }, Look { ink, bold: true }, move ls)
+    marked(if e.tool == "!" { "!" } else if shell { "$$" } else if agent { "@" } else { "*" }, Look { ink, bold: true }, move ls)
+}
+
+priv fn ink_of(s: State) -> Ink { match s { .Asking => .Warn, .Running => .Accent, .Ok => .Ok, .Failed | .Denied => .Danger } }
+
+/// The sub-agent's commands, the last ones unless all are asked for, each on one line.
+priv fn Entry.draw_steps(e: Entry, w: u64, whole: bool, mut ls: Vec<Line>) {
+    let from = if !whole && e.steps.len() > FEW_STEPS { e.steps.len() - FEW_STEPS } else { 0 }
+    if from > 0 { ls.push(Line.of("… $from commands before", Look { ink: .Faint })) }
+    for i in from..e.steps.len() {
+        let st = e.steps[i].clone()
+        let mark = if st.tool == "bash" { "$$" } else { "*" }
+        let text = if st.tool == "bash" { st.args.clone() } else { "${st.tool} ${st.args}" }
+        let l = Line.of("  $mark ", Look { ink: ink_of(st.state), bold: true })
+        l.add(cheaphand.text.first_line(clean(text), if w > 6 { w - 6 } else { 1 }), Look { ink: .Quiet })
+        ls.push(l)
+        if whole {
+            for o in tail_lines(clean(st.output.trim_end()), MOST_OUTPUT).0.split("\n") {
+                if st.output.trim() == "" { break }
+                ls.push(Line.of("    ${cheaphand.text.cut(o, if w > 6 { w - 6 } else { 1 })}", Look { ink: .Faint }))
+            }
+        }
+    }
 }
 
 /// The output and a line on how it ended, which a command that went well and quickly doesn't get.

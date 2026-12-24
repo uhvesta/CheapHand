@@ -12,6 +12,11 @@ Each command's result ends with a meter: exit code, time, context size and model
 
 pub const BASH_DESCRIPTION: str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. To leave something running, detach it and log to a file: nohup CMD > LOG 2>&1 &"
 
+pub const AGENT_DESCRIPTION: str = "Hand a task to a sub-agent that starts with an empty context and the same bash. It sees only the task text, and you get its last reply. Several calls in one step run at the same time."
+
+/// What a sub-agent is told after the same description of the harness.
+const CHILD: str = "You are a sub-agent. The message you get is your whole task, and your last reply is all that goes back to the agent that gave it to you."
+
 /// Most bytes of one instructions file that go in the prompt.
 priv const INSTRUCTIONS_MAX: u64 = 32_768
 
@@ -33,7 +38,7 @@ pub fn Place.find(c: Config, cwd: str) -> Place needs { std.sys.Fs } {
 pub fn Place.has_project_files(p: Place) -> bool needs { std.sys.Fs } {
     if !instruction_files(p).is_empty() { return true }
     let base = if p.root == "" { p.cwd.clone() } else { p.root.clone() }
-    for f in [".mcp.json", ".github/mcp.json", ".vscode/mcp.json", ".agents/skills", ".github/skills", ".claude/skills", ".cheaphand/skills"] {
+    for f in [".mcp.json", ".github/mcp.json", ".vscode/mcp.json", ".agents/skills", ".github/skills", ".claude/skills", ".cheaphand", ".github/agents", ".claude/agents", ".github/prompts", ".claude/commands", ".github/hooks"] {
         if std.sys.Fs.exists(std.path.join(base, f)) ?? false { return true }
         if std.sys.Fs.exists(std.path.join(p.cwd, f)) ?? false { return true }
     }
@@ -78,17 +83,29 @@ pub fn instruction_files(p: Place) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
+/// The prompt of a sub-agent, with the instructions of its kind if it has one.
+pub fn build_child_prompt(system: str, kind: Option<AgentKind>) -> str {
+    let out = "$system\n\n$CHILD"
+    if kind is .Some(k) && k.prompt != "" { out.push("\n\n${k.prompt}") }
+    out
+}
+
 /// The whole system prompt, still with `{context}` in it.
-pub fn build_prompt(c: Config, p: Place, skills: Vec<Skill>, today: str, os: str) -> str needs { std.sys.Fs } {
+pub fn build_prompt(c: Config, k: Kit, today: str, os: str, child: bool = false) -> str needs { std.sys.Fs } {
+    let p = k.place
     let out: str = ""
     let own = if c.prompt_file == "" { "" } else { std.sys.Fs.read_text(c.prompt_file) ?? "" }
     out.push(if own == "" { PROMPT } else { own.trim_end() })
     out.push("\n\nWorking directory: ${p.cwd}")
     if p.root != "" && p.root != p.cwd { out.push("\nGit repository: ${p.root}") }
     out.push("\nSystem: $os\nDate: $today")
-    if !skills.is_empty() {
+    if !k.skills.is_empty() {
         out.push("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.")
-        for s in skills { out.push("\n- ${s.name}: ${cheaphand.text.cut(s.description, 400)} (${s.path})") }
+        for s in k.skills { out.push("\n- ${s.name}: ${cheaphand.text.cut(s.description, 400)} (${s.path})") }
+    }
+    if c.agents && !child && !k.agents.is_empty() {
+        out.push("\n\nNamed sub-agents, for the agent tool:")
+        for a in k.agents { out.push("\n- ${a.name}: ${cheaphand.text.cut(a.description, 400)}") }
     }
     let files: Vec<str> = []
     let own_file = std.path.join(c.home, "AGENTS.md")
@@ -104,6 +121,18 @@ pub fn build_prompt(c: Config, p: Place, skills: Vec<Skill>, today: str, os: str
         out.push("\n\nInstructions from $f:\n\n${text.trim()}")
     }
     out
+}
+
+/// The `agent` tool as the model sees it.
+pub fn agent_tool() -> copilot.Tool {
+    let task = copilot.json.Obj.new().text("type", "string").done()
+    let kind = copilot.json.Obj.new().text("type", "string").text("description", "a named sub-agent, if one fits").done()
+    copilot.Tool {
+        name: "agent",
+        description: AGENT_DESCRIPTION,
+        parameters: copilot.json.Obj.new().text("type", "object").put("properties", copilot.json.Obj.new().put("task", move task).put("agent", move kind).done())
+            .put("required", copilot.json.texts(["task"])).done(),
+    }
 }
 
 /// The `bash` tool as the model sees it.

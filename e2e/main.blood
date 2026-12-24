@@ -95,10 +95,11 @@ fn World.until(mut w: World, name: str) -> std.json.Value needs { std.sys.Net, s
 }
 
 /// The content of the last message the model was sent with this role.
-fn World.last(w: World, role: str) -> str {
-    if w.asked.is_empty() { return "" }
+fn World.last(w: World, role: str) -> str { if w.asked.is_empty() { "" } else { w.last_of(w.asked.len() - 1, role) } }
+
+fn World.last_of(w: World, request: u64, role: str) -> str {
     let found: str = ""
-    for m in copilot.json.get_list(w.asked[w.asked.len() - 1], "messages") {
+    for m in copilot.json.get_list(w.asked[request], "messages") {
         if copilot.json.get_text(m, "role") == role { found = copilot.json.get_text(m, "content") }
     }
     found
@@ -176,7 +177,7 @@ fn one_task(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.I
     want(w.asked.len() == 2, "the model was called ${w.asked.len()} times, not 2")?
     want(w.last("tool").contains("hi there\n[exit 0"), "the model didn't get the output and its meter")?
     let tools = copilot.json.get_list(w.asked[0], "tools")
-    want(tools.len() == 2, "the model was offered ${tools.len()} tools, not bash and the MCP server's one")?
+    want(tools.len() == 3, "the model was offered ${tools.len()} tools, not bash, agent and the MCP server's one")?
     let usage = for e in w.events { if copilot.json.get_text(e, "event") == "usage" { break copilot.json.get_num(e, "context") } } else { 0 }
     want(usage > 0 && usage < 600, "the first request took $usage tokens")?
 }
@@ -307,6 +308,50 @@ fn join(mut w: World) needs { std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.
     let _ = w.until("idle")?
 }
 
+/// A task handed to a named sub-agent of a plugin: its command is asked about, a hook of the
+/// plugin sees it, and its answer comes back.
+fn sub_agent(mut w: World) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    w.tell(.Run { name: "check", args: "it all" })?
+    let user = w.until("user")?
+    want(copilot.json.get_text(user, "text") == "/check it all", "the user doesn't see what they typed")?
+    let p = w.until("permission")?
+    let call = copilot.json.get_text(p, "agent")
+    want(call != "" && copilot.json.get_text(p, "detail") == "echo from the child", "the question isn't the sub-agent's")?
+    w.tell(.Answer { id: copilot.json.get_text(p, "id"), decision: .Once, feedback: "" })?
+    let step = w.until("tool_end")?
+    want(copilot.json.get_text(step, "agent") == call, "the sub-agent's command isn't marked as its own")?
+    let _ = w.until("answer")?
+    let end = w.until("tool_end")?
+    want(copilot.json.get_text(end, "id") == call && copilot.json.get_text(end, "output").contains("child's report"), "the sub-agent's answer didn't end the call")?
+    let _ = w.until("idle")?
+    want(w.asked.len() == 4, "the model was called ${w.asked.len()} times, not 4")?
+    want(w.asked[0].encode().contains("Look at it all."), "the kept message wasn't filled in")?
+    let main = w.last_of(0, "system")
+    want(main.contains("- helper: Helps out") && !main.contains("Be brief."), "the main prompt should name the agent and not hold its instructions")?
+    let child = w.last_of(1, "system")
+    want(child.contains("Be brief.") && child.contains("You are a sub-agent."), "the sub-agent lacks its instructions")?
+    want(copilot.json.get_list(w.asked[1], "tools").len() == 1, "the sub-agent has more than bash")?
+    want(w.last("tool").contains("child's report\n[agent done, 1 command"), "the model didn't get the report: ${w.last("tool")}")?
+    let seen = std.sys.Fs.read_text("${w.dir}/home/plugins/kit/seen") ?? ""
+    want(seen.contains("echo from the child"), "the plugin's hook didn't run")?
+}
+
+/// Two sub-agents at once, stopped halfway.
+fn two_agents(mut w: World) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, Failed } {
+    let _ = w.until("ready")?
+    w.tell(.Yolo { on: true })?
+    w.prompt("split up")?
+    let a = w.until("tool_output")?
+    let b = w.until("tool_output")?
+    want(copilot.json.get_text(a, "agent") != copilot.json.get_text(b, "agent"), "the two don't run side by side")?
+    w.tell(.Abort)?
+    let idle = w.until("idle")?
+    want(copilot.json.get_flag(idle, "aborted"), "the turn didn't end as stopped")?
+    w.prompt("still there?")?
+    let _ = w.until("answer")?
+}
+
 /// Requests that can't be done say why, and don't disturb the server.
 fn refusals(mut w: World) needs { std.sys.Net } fails { std.sys.IoError, Failed } {
     for x in [("server.dance", "no method"), ("session.prompt", "\"session\" is missing"), ("session.open", "full path")] {
@@ -340,6 +385,7 @@ pub fn main() -> u8 {
             return 2
         }
         let only = if argv.len() > 2 { argv[2].clone() } else { "" }
+        let both = Say { text: "splitting", more: 1, ..agent("", "", "half of it") }
         let slow = Say { text: "slow", tool: "bash", args: copilot.json.Obj.new().text("command", "echo early; sleep 30").num("timeout", 1).done() }
         let sum = Say { text: "summing", tool: "sums-add", args: copilot.json.Obj.new().num("a", 2).num("b", 3).done() }
         let cases: Vec<Case> = [
@@ -355,9 +401,11 @@ pub fn main() -> u8 {
             Case { name: "two sessions", dir: "h", script: [done("1"), done("2"), done("3")] },
             Case { name: "join", dir: "i", script: [bash("j", "echo joined"), done("ok")] },
             Case { name: "refusals", dir: "j" },
+            Case { name: "sub-agent", dir: "k", script: [agent("handing over", "helper", "say it"), bash("x", "echo from the child"), done("child's report"), done("ok")] },
+            Case { name: "two agents", dir: "l", script: [both, bash("x", "echo one; sleep 20"), bash("y", "echo two; sleep 20"), done("yes")] },
         ]
         let base = std.sys.Fs.resolve("/tmp") ?? "/tmp"
-        let root = "$base/cheaphand-e2e-${std.sys.Process.pid()}"
+        let root = "$base/cheaphand-e2e-${std.sys.Clock.now()}"
         let me = std.sys.Process.self_path() ?? ""
         let bad: u64 = 0
         for c in cases {
@@ -389,6 +437,14 @@ fn run_case(s: Setup, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.Fs, st
         std.sys.write_text("${s.dir}/work/.agents/skills/greet/SKILL.md", "---\nname: greet\ndescription: How to greet\n---\nBe kind.\n")?
         std.sys.write_text("${s.dir}/work/AGENTS.md", "Always say please.\n")?
     }
+    if c.dir == "k" {
+        let at = "${s.dir}/home/plugins/kit"
+        for f in ["agents", "commands", "hooks"] { std.sys.Fs.make_dir_all("$at/$f")? }
+        std.sys.write_text("$at/plugin.json", "{\"name\": \"kit\"}")?
+        std.sys.write_text("$at/agents/helper.md", "---\nname: helper\ndescription: Helps out\n---\nBe brief.\n")?
+        std.sys.write_text("$at/commands/check.md", "Look at $$ARGUMENTS.\n")?
+        std.sys.write_text("$at/hooks/hooks.json", r#"{"hooks": {"preToolUse": [{"type": "command", "bash": "cat >> $COPILOT_PLUGIN_ROOT/seen; echo '{}'"}]}}"#)?
+    }
     let w = open_world(s, c.script)?
     let r = try check_case(mut w, c)
     close_world(move w)
@@ -416,6 +472,8 @@ fn check_case(mut w: World, c: Case) needs { std.sys.Net, std.sys.Unix, std.sys.
         else if name == "untrusted folder" { skills(mut w, false)? }
         else if name == "trusted folder" { skills(mut w, true)? }
         else if name == "two sessions" { two_sessions(mut w)? }
+        else if name == "sub-agent" { sub_agent(mut w)? }
+        else if name == "two agents" { two_agents(mut w)? }
         else if name == "join" { join(mut w)? }
         else { refusals(mut w)? }
     } catch {

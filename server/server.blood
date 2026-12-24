@@ -114,7 +114,7 @@ priv fn Server.expecting(v: Server) -> bool {
 }
 
 /// Lets every session go on, and tells its watchers. Answers whether anything happened.
-priv fn Server.move_sessions(mut v: Server) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn Server.move_sessions(mut v: Server) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let moved = false
     for i in 0..v.live.len() {
         if v.live[i].ended { continue }
@@ -166,6 +166,8 @@ fn remember(mut log: Vec<cheaphand.Event>, e: cheaphand.Event) {
             log[n - 1] = e.clone()
             return
         },
+        // A sub-agent's output comes whole with its end.
+        .Agent { inner, .. } => if !inner.is_empty() && inner[0] is .ToolOutput { .. } { return },
         // An offer of models or a sign-in code is for the moment.
         .Models { .. } | .Device { .. } => return,
         _ => {},
@@ -175,7 +177,7 @@ fn remember(mut log: Vec<cheaphand.Event>, e: cheaphand.Event) {
 
 /// Sends what waits, and lets go of clients that left, sessions that ended and sessions nobody
 /// watches that have nothing left to do.
-priv fn Server.sweep(mut v: Server, mut poller: std.sys.Poller) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+priv fn Server.sweep(mut v: Server, mut poller: std.sys.Poller) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
     std.mem.replace(mut v.peers, Vec.new_linear<Peer>()).drain_with { move p =>
         let peer = move p
         peer.flush()
@@ -333,16 +335,23 @@ priv fn folder(cwd: str, trust: bool) -> std.json.Value needs { std.sys.Env, std
         let at = cheaphand.Place.find(c, cwd)
         c.trust(if at.root == "" { cwd } else { at.root }) catch { _ => fail RpcError { code: 1, message: "${c.path()} can't be written." } }
     }
-    let place = cheaphand.Place.find(c, cwd)
+    let k = cheaphand.Kit.gather(c, cwd)
     let skills: Vec<std.json.Value> = []
-    for s in cheaphand.find_skills(c, cwd, place.root, place.trusted) {
-        skills.push(copilot.json.Obj.new().text("name", s.name).text("description", s.description).text("path", s.path).done())
+    for x in k.skills { skills.push(copilot.json.Obj.new().text("name", x.name).text("description", x.description).text("path", x.path).done()) }
+    let agents: Vec<std.json.Value> = []
+    for x in k.agents { agents.push(copilot.json.Obj.new().text("name", x.name).text("description", x.description).text("path", x.path).done()) }
+    let commands: Vec<std.json.Value> = []
+    for x in k.prompts { commands.push(copilot.json.Obj.new().text("name", x.name).text("description", x.description).text("path", x.path).done()) }
+    let plugins: Vec<std.json.Value> = []
+    for x in k.plugins {
+        plugins.push(copilot.json.Obj.new().text("name", x.name).text("description", x.description).text("version", x.version).text("root", x.root).flag("project", x.project)
+            .text("brings", x.brings()).done())
     }
-    let notes: Vec<str> = []
     let servers: Vec<str> = []
-    for m in copilot.json.members(cheaphand.mcp_servers(c, if place.root == "" { cwd } else { place.root }, place.trusted, mut notes)) { servers.push(m.0.clone()) }
-    copilot.json.Obj.new().text("cwd", cwd).text("root", place.root).flag("trusted", place.trusted).flag("has_files", place.has_project_files())
-        .put("skills", copilot.json.list(move skills)).put("mcp_servers", copilot.json.texts(servers)).done()
+    for m in copilot.json.members(k.mcp) { servers.push(m.0.clone()) }
+    copilot.json.Obj.new().text("cwd", cwd).text("root", k.place.root).flag("trusted", k.place.trusted).flag("has_files", k.place.has_project_files())
+        .put("skills", copilot.json.list(move skills)).put("agents", copilot.json.list(move agents)).put("commands", copilot.json.list(move commands))
+        .put("plugins", copilot.json.list(move plugins)).put("mcp_servers", copilot.json.texts(servers)).put("notes", copilot.json.texts(k.notes)).done()
 }
 
 /// Opens a session, or joins the client to one that is open already.

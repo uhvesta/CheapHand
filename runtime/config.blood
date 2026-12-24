@@ -16,10 +16,14 @@ pub struct Config {
     pub output_limit: u64 = 30_000
     /// Let the runtime summarize a conversation that nears the model's limit.
     pub compact: bool = true
+    /// Offer the model the `agent` tool, with which it hands tasks to sub-agents.
+    pub agents: bool = true
     /// Built-in Copilot tools to offer besides `bash`, by name.
     pub tools: Vec<str> = []
     /// Further folders of skills.
     pub skill_dirs: Vec<str> = []
+    /// Plugins, or folders of them, besides those in `plugins/` of cheaphand's own folder.
+    pub plugins: Vec<str> = []
     /// Folders whose instructions, skills and MCP servers may be loaded.
     pub trusted: Vec<str> = []
     /// MCP servers by name.
@@ -36,8 +40,8 @@ pub struct Config {
 @derive(Eq, Show)
 pub struct BadConfig { pub path: str, pub why: str }
 
-priv const KEYS: [str; 13] = [
-    "model", "effort", "yolo", "bash_timeout", "output_limit", "compact", "tools", "skill_dirs",
+priv const KEYS: [str; 15] = [
+    "model", "effort", "yolo", "bash_timeout", "output_limit", "compact", "agents", "tools", "skill_dirs", "plugins",
     "trusted", "mcp_servers", "provider", "runtime", "prompt_file",
 ]
 
@@ -68,8 +72,10 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } fails { BadConf
     if copilot.json.has(v, "bash_timeout") { c.bash_timeout = std.num.clamp(copilot.json.get_num(v, "bash_timeout"), 1, 86_400) }
     if copilot.json.has(v, "output_limit") { c.output_limit = std.num.clamp(copilot.json.get_num(v, "output_limit"), 1000, 1_000_000) }
     if copilot.json.has(v, "compact") { c.compact = copilot.json.get_flag(v, "compact") }
+    if copilot.json.has(v, "agents") { c.agents = copilot.json.get_flag(v, "agents") }
     c.tools = copilot.json.get_texts(v, "tools")
     for d in copilot.json.get_texts(v, "skill_dirs") { c.skill_dirs.push(expand_home(d, c.user_home)) }
+    for d in copilot.json.get_texts(v, "plugins") { c.plugins.push(expand_home(d, c.user_home)) }
     c.trusted = copilot.json.get_texts(v, "trusted")
     c.mcp = copilot.json.get(v, "mcp_servers")
     c.provider = copilot.json.get(v, "provider")

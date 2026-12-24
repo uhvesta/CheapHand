@@ -7,8 +7,8 @@ priv const PROJECT_FILES: [(str, str); 3] = [(".mcp.json", "mcpServers"), (".git
 
 /// Every configured server by name as the runtime takes it, or null without one. A setting in
 /// `config.json` wins over a repository's of the same name. `notes` gets a line for each server
-/// that is left out.
-pub fn mcp_servers(c: Config, root: str, trusted: bool, mut notes: Vec<str>) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+/// that is left out. Those of plugins come last.
+pub fn mcp_servers(c: Config, root: str, trusted: bool, plugins: Vec<Plugin>, mut notes: Vec<str>) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
     let names: Vec<str> = []
     let out = copilot.json.Obj.new()
     for m in copilot.json.members(c.mcp) { add_server(m.0, m.1, mut names, mut out, mut notes) }
@@ -23,6 +23,7 @@ pub fn mcp_servers(c: Config, root: str, trusted: bool, mut notes: Vec<str>) -> 
             for m in copilot.json.members(copilot.json.get(v, f.1)) { add_server(m.0, m.1, mut names, mut out, mut notes) }
         }
     }
+    for p in plugins { for m in copilot.json.members(p.mcp) { add_server(m.0, m.1, mut names, mut out, mut notes) } }
     if names.is_empty() { .Null } else { (move out).done() }
 }
 

@@ -2,10 +2,15 @@
 namespace cheaphand.e2e
 
 /// One reply: some text, and perhaps a tool call.
-pub struct Say { pub text: str, pub tool: str = "", pub args: std.json.Value = .Null }
+/// `more` further calls of the same tool go in the same step.
+pub struct Say { pub text: str, pub tool: str = "", pub args: std.json.Value = .Null, pub more: u64 = 0 }
 
 pub fn bash(text: str, command: str) -> Say {
     Say { text: text.clone(), tool: "bash", args: copilot.json.Obj.new().text("command", command).done() }
+}
+
+pub fn agent(text: str, kind: str, task: str) -> Say {
+    Say { text: text.clone(), tool: "agent", args: copilot.json.Obj.new().text("task", task).text("agent", kind).done() }
 }
 
 pub fn done(text: str) -> Say { Say { text: text.clone() } }
@@ -36,9 +41,11 @@ pub fn serve_one(move fd: std.os.Fd, say: Say, n: u64) -> std.json.Value needs {
     chunk(mut out, n, copilot.json.Obj.new().text("role", "assistant").text("content", "").done(), "")
     for w in say.text.split(" ") { chunk(mut out, n, copilot.json.Obj.new().text("content", if w == "" { " " } else { "$w " }).done(), "") }
     if say.tool != "" {
-        let f = copilot.json.Obj.new().text("name", say.tool).text("arguments", say.args.encode()).done()
-        let c = copilot.json.Obj.new().num("index", 0).text("id", "call_$n").text("type", "function").put("function", move f).done()
-        chunk(mut out, n, copilot.json.Obj.new().put("tool_calls", copilot.json.list([move c])).done(), "")
+        for i in 0..say.more + 1 {
+            let f = copilot.json.Obj.new().text("name", say.tool).text("arguments", say.args.encode()).done()
+            let c = copilot.json.Obj.new().num("index", i).text("id", if i == 0 { "call_$n" } else { "call_${n}_$i" }).text("type", "function").put("function", move f).done()
+            chunk(mut out, n, copilot.json.Obj.new().put("tool_calls", copilot.json.list([move c])).done(), "")
+        }
     }
     chunk(mut out, n, copilot.json.Obj.new().done(), if say.tool == "" { "stop" } else { "tool_calls" })
     out.push("data: {\"id\":\"c$n\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"scripted\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\ndata: [DONE]\n\n")

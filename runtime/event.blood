@@ -15,6 +15,8 @@ pub enum Decision {
 pub enum Command {
     /// A message from the user. While the model works it is delivered at its next step.
     Prompt { text: str },
+    /// Sends the message kept as the slash command `name`.
+    Run { name: str, args: str },
     /// A command the user runs; with `share` the model sees it and its output with the next message.
     Shell { command: str, share: bool },
     Answer { id: str, decision: Decision, feedback: str },
@@ -63,6 +65,9 @@ pub enum Event {
     SignedIn { login: str },
     Note { text: str },
     Error { text: str },
+    /// Something a sub-agent did. `id` is the `agent` tool call that started it, and `inner` holds
+    /// the one event, which can be any about tools, questions, answers, notes and errors.
+    Agent { id: str, inner: Vec<Event> },
     /// The runtime is gone; nothing more comes.
     Stopped,
 }
@@ -76,6 +81,7 @@ pub fn Event.name(e: Event) -> str {
         .Models { .. } => "models", .ModelChanged { .. } => "model_changed", .Yolo { .. } => "yolo",
         .ContextEdited { .. } => "context_edited", .Compacted { .. } => "compacted", .Device { .. } => "device",
         .SignedIn { .. } => "signed_in", .Note { .. } => "note", .Error { .. } => "error", .Stopped => "stopped",
+        .Agent { inner, .. } => if inner.is_empty() { "note" } else { inner[0].name() },
     }
 }
 
@@ -101,12 +107,27 @@ pub fn Event.to_json(e: Event) -> std.json.Value {
         .ContextEdited { before, after } | .Compacted { before, after } => (move o).num("before", before).num("after", after).done(),
         .Device { url, code } => (move o).text("url", url).text("code", code).done(),
         .SignedIn { login } => (move o).text("login", login).done(),
+        .Agent { id, inner } => {
+            // On the wire it is the event itself with the agent named.
+            let own = copilot.json.Obj.new().text("agent", id)
+            if !inner.is_empty() { for m in copilot.json.members(inner[0].to_json()) { own = (move own).put(m.0, m.1.clone()) } }
+            (move own).done()
+        },
         .Busy | .Stopped => (move o).done(),
     }
 }
 
 /// The same event read back from [[Event.to_json]]; `None` for one this version doesn't know.
 pub fn Event.from_json(v: std.json.Value) -> Option<Event> {
+    let agent = copilot.json.get_text(v, "agent")
+    if agent != "" {
+        let .Some(e) = plain_event(v) else { return .None }
+        return .Some(.Agent { id: agent, inner: [e] })
+    }
+    plain_event(v)
+}
+
+priv fn plain_event(v: std.json.Value) -> Option<Event> {
     let name = copilot.json.get_text(v, "event")
     let id = copilot.json.get_text(v, "id")
     let text = copilot.json.get_text(v, "text")
@@ -155,6 +176,7 @@ pub fn Command.to_json(c: Command) -> (str, std.json.Value) {
     let o = copilot.json.Obj.new()
     match c {
         .Prompt { text } => ("prompt", (move o).text("text", text).done()),
+        .Run { name, args } => ("run", (move o).text("name", name).text("args", args).done()),
         .Shell { command, share } => ("shell", (move o).text("command", command).flag("share", share).done()),
         .Answer { id, decision, feedback } => {
             let d = match decision { .Once => "once", .Always => "always", .Deny => "deny" }
@@ -172,6 +194,7 @@ pub fn Command.to_json(c: Command) -> (str, std.json.Value) {
 /// Reads what [[Command.to_json]] wrote.
 pub fn Command.from_json(name: str, v: std.json.Value) -> Command fails { BadCommand } {
     if name == "prompt" { return .Prompt(needed(v, "text")?) }
+    if name == "run" { return .Run { name: needed(v, "name")?, args: copilot.json.get_text(v, "args") } }
     if name == "shell" { return .Shell { command: needed(v, "command")?, share: copilot.json.get_flag(v, "share") } }
     if name == "answer" {
         let d = copilot.json.get_text(v, "decision")

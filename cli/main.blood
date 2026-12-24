@@ -38,6 +38,9 @@ pub fn main() -> u8 {
             .Sessions => show_sessions(config, cwd),
             .Skills => show_skills(config, cwd),
             .Mcp => show_mcp(config, cwd),
+            .Plugins => show_plugins(config, cwd),
+            .PluginAdd => add_plugin(config, args.prompt),
+            .PluginRemove => remove_plugin(config, args.prompt),
             .Models => show_models(config, cwd),
             .Prompt => show_prompt(config, cwd),
             .Help | .Version => 0,
@@ -93,6 +96,8 @@ priv fn run_tui(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> 
     0
 }
 
+priv const NOBODY: str = "Nobody is here to approve this. cheaphand -p runs tools only with --yolo."
+
 /// One task from start to end: the answer on standard output, everything else on standard error.
 priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -> u8 needs { std.sys.Host } {
     let prompt = args.prompt.clone()
@@ -128,7 +133,8 @@ priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -
                     ready = true
                     e.command(.Prompt(prompt.clone()), mut out)
                 },
-                .Permission { id, .. } => e.command(.Answer { id: id.clone(), decision: .Deny, feedback: "Nobody is here to approve this. cheaphand -p runs tools only with --yolo." }, mut out),
+                .Permission { id, .. } => e.command(.Answer { id: id.clone(), decision: .Deny, feedback: NOBODY }, mut out),
+                .Agent { inner, .. } => for x in inner { if x is .Permission { id, .. } { e.command(.Answer { id: id.clone(), decision: .Deny, feedback: NOBODY }, mut out) } },
                 .Answer { text } => if ready { answer = text.clone() },
                 .Error { .. } => if !ready { open = false } else { status = 1 },
                 .Idle { aborted } => {
@@ -147,11 +153,12 @@ priv fn run_print(config: cheaphand.Config, cwd: str, resume: str, args: Args) -
 /// What happens, for a person watching standard error.
 priv fn narrate(ev: cheaphand.Event) needs { std.sys.Stdio } {
     match ev {
-        .ToolStart { tool, args, .. } => say("> ${if tool == "bash" { "$$" } else { tool }} ${cheaphand.text.first_line(args, 160)}"),
+        .ToolStart { tool, args, .. } => say("> ${if tool == "bash" { "$$" } else if tool == "agent" { "@" } else { tool }} ${cheaphand.text.first_line(args, 160)}"),
         .ToolEnd { ok, output, .. } => if !ok { say("  failed: ${cheaphand.text.first_line(last_line(output), 160)}") },
         .Permission { tool, .. } => say("  $tool was not approved: use --yolo to run tools without asking"),
         .Note { text } => say("note: $text"),
         .Error { text } => say("error: $text"),
+        .Agent { inner, .. } => for x in inner { if x is .ToolStart { args, .. } { say("  @ $$ ${cheaphand.text.first_line(args, 150)}") } },
         .ContextEdited { before, after } => say("  the model edited its context: about ${cheaphand.text.count(before)} to ${cheaphand.text.count(after)} tokens"),
         _ => {},
     }
@@ -282,8 +289,9 @@ priv fn show_sessions(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.
 }
 
 priv fn show_skills(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
-    let p = cheaphand.Place.find(config, cwd)
-    let skills = cheaphand.find_skills(config, cwd, p.root, p.trusted)
+    let k = cheaphand.Kit.gather(config, cwd)
+    let p = k.place.clone()
+    let skills = k.skills.clone()
     for s in skills { let _ = put("${s.name}: ${s.description}\n    ${cheaphand.text.tilde(s.path, config.user_home)}\n") }
     if skills.is_empty() { say("There are no skills here.") }
     if !p.trusted { say("This folder isn't trusted, so its own skills are left out (--trust).") }
@@ -291,9 +299,10 @@ priv fn show_skills(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Ho
 }
 
 priv fn show_mcp(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
-    let p = cheaphand.Place.find(config, cwd)
-    let notes: Vec<str> = []
-    let servers = copilot.json.members(cheaphand.mcp_servers(config, if p.root == "" { cwd } else { p.root }, p.trusted, mut notes))
+    let k = cheaphand.Kit.gather(config, cwd)
+    let p = k.place.clone()
+    let notes = k.notes.clone()
+    let servers = copilot.json.members(k.mcp)
     for s in servers {
         let url = copilot.json.get_text(s.1, "url")
         let how = if url != "" { url } else { "${copilot.json.get_text(s.1, "command")} ${std.text.join(copilot.json.get_texts(s.1, "args"), " ")}" }
@@ -303,6 +312,80 @@ priv fn show_mcp(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host 
     if servers.is_empty() { say("There are no MCP servers here. Add them under \"mcp_servers\" in ${config.path()}.") }
     if !p.trusted { say("This folder isn't trusted, so its own servers are left out (--trust).") }
     0
+}
+
+priv fn show_plugins(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
+    let k = cheaphand.Kit.gather(config, cwd)
+    for p in k.plugins { let _ = put("${p.name}${if p.version == "" { "" } else { " ${p.version}" }}: ${p.brings()}\n    ${cheaphand.text.tilde(p.root, config.user_home)}\n") }
+    if k.plugins.is_empty() { say("There are no plugins here. Add one with cheaphand plugin add SOURCE.") }
+    if !k.place.trusted { say("This folder isn't trusted, so its own plugins are left out (--trust).") }
+    0
+}
+
+/// Copies a plugin into cheaphand's folder: from a folder here, a Git address, or `owner/repo` on
+/// GitHub, where `:path` after it names a folder in the repository.
+priv fn add_plugin(config: cheaphand.Config, source: str) -> u8 needs { std.sys.Host } {
+    let dir = cheaphand.plugins_dir(config.home)
+    let work = std.path.join(dir, ".new")
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    if std.sys.Fs.exists(work) ?? false { let _ = try std.sys.Fs.remove_tree(work) }
+    let within: str = ""
+    let ok = if std.sys.Fs.exists(source) ?? false { run_quiet("cp", ["-R", std.sys.Fs.resolve(source) ?? source.clone(), work.clone()]) } else {
+        let address = source.clone()
+        if !source.contains("://") && !source.starts_with("git@") {
+            let cut = (try source.find(":")).ok() ?? source.len()
+            if cut < source.len() { within = source[cut + 1..].clone() }
+            address = "https://github.com/${source[..cut]}"
+        }
+        run_quiet("git", ["clone", "--quiet", "--depth", "1", "--", address, work.clone()])
+    }
+    defer { let _ = try std.sys.Fs.remove_tree(work) }
+    if !ok {
+        say("cheaphand: $source can't be fetched.")
+        return 1
+    }
+    let from = if within == "" { work.clone() } else { std.path.join(work, within) }
+    let .Some(p) = cheaphand.read_plugin(from) else {
+        say("cheaphand: $source has no plugin.json or SKILL.md${if within == "" { ". Name the folder that does, as in OWNER/REPO:path" } else { "" }}.")
+        return 1
+    }
+    // A plugin without a name has that of the folder it was in.
+    let name = if p.name == ".new" { std.path.file_name(source) ?? "plugin" } else { p.name.replace("/", "-") }
+    let at = std.path.join(dir, name)
+    if std.sys.Fs.exists(at) ?? false {
+        say("cheaphand: there is a plugin $name already. Remove it first: cheaphand plugin remove $name.")
+        return 1
+    }
+    if !run_quiet("mv", [from, at.clone()]) {
+        say("cheaphand: $at can't be written.")
+        return 1
+    }
+    say("Added $name: ${p.brings()}. It is in $at, and new sessions load it.")
+    if !p.hooks.is_empty() || !p.mcp.is_null() { say("Its hooks and MCP servers are programs that run as you, without asking.") }
+    0
+}
+
+priv fn remove_plugin(config: cheaphand.Config, name: str) -> u8 needs { std.sys.Host } {
+    let at = std.path.join(cheaphand.plugins_dir(config.home), name)
+    if name.contains("/") || name.starts_with(".") || cheaphand.read_plugin(at) is .None {
+        say("cheaphand: there is no plugin $name in ${cheaphand.plugins_dir(config.home)}.")
+        return 1
+    }
+    let gone = try std.sys.Fs.remove_tree(at)
+    if gone is .Err(_) {
+        say("cheaphand: $at can't be removed.")
+        return 1
+    }
+    say("Removed $name.")
+    0
+}
+
+priv fn run_quiet(program: str, args: Vec<str>) -> bool needs { std.sys.Host } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Inherit
+    try { std.sys.Process.run_status(cmd)?.status is std.sys.Exit.Code { code } && code == 0 } catch { std.sys.IoError { .. } => false }
 }
 
 priv fn show_models(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
@@ -339,7 +422,5 @@ priv fn show_models(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Ho
 }
 
 priv fn show_prompt(config: cheaphand.Config, cwd: str) -> u8 needs { std.sys.Host } {
-    let p = cheaphand.Place.find(config, cwd)
-    let skills = cheaphand.find_skills(config, cwd, p.root, p.trusted)
-    put("${cheaphand.build_prompt(config, p, skills, "(today)", "(this system)")}\n")
+    put("${cheaphand.build_prompt(config, cheaphand.Kit.gather(config, cwd), "(today)", "(this system)")}\n")
 }
