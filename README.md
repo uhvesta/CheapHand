@@ -24,6 +24,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 Then, in this repository:
 
 ```sh
+blood pkg fetch     # Blood's own packages, once
 blood build cheaphand.cli.main -o cheaphand
 ./cheaphand setup     # fetches the Copilot runtime (about 250 MB) into ~/.cheaphand
 ./cheaphand login     # signs in to GitHub Copilot with a code
