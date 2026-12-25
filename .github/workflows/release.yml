@@ -10,6 +10,9 @@ on:
         description: Publish it. Otherwise it is only packed and tried.
         type: boolean
         default: false
+      run:
+        description: Pack nothing, and only try the files of this earlier run again.
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -28,11 +31,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ inputs.publish }}
+          RUN: ${{ inputs.run }}
         run: |
           version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' crates/protocol/src/lib.rs)
           echo "$version" | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$PUBLISH" = true ]; then
+            [ -z "$RUN" ] || { echo "Files of another run aren't published." >&2; exit 1; }
             [ "$GITHUB_REF" = refs/heads/main ] || { echo "Only main is published." >&2; exit 1; }
             if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
               echo "v$version is out already." >&2
@@ -41,6 +46,7 @@ jobs:
           fi
   pack:
     needs: version
+    if: inputs.run == ''
     strategy:
       matrix:
         system: [linux_x86_64, linux_arm64, macos_arm64, macos_x86_64]
@@ -66,6 +72,7 @@ jobs:
           if-no-files-found: error
   window:
     needs: version
+    if: inputs.run == ''
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -91,6 +98,7 @@ jobs:
           if-no-files-found: error
   mac-app:
     needs: version
+    if: inputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -121,8 +129,12 @@ jobs:
           if-no-files-found: error
   gather:
     needs: [version, pack, window, mac-app]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -130,6 +142,8 @@ jobs:
           pattern: dist-*
           path: release
           merge-multiple: true
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Checksums, and the files for the tap
         run: |
           (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
@@ -147,6 +161,7 @@ jobs:
   # release doesn't wait for one.
   try:
     needs: [version, gather]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -173,7 +188,8 @@ jobs:
           python3 tools/tap.py "$VERSION" release "$(brew --repository cheaphand/try)" "file://$PWD/release"
           brew trust cheaphand/try 2>/dev/null || true
       - name: Check how they are written
-        run: brew style cheaphand/try
+        # Only the older way to run something after an install can take the mark of a download off.
+        run: brew style --except-cops Cask/InstallSteps cheaphand/try
       - name: Install the program
         run: |
           brew install cheaphand/try/cheaphand
@@ -221,7 +237,7 @@ jobs:
           path: pictures/*.png
           if-no-files-found: ignore
   publish:
-    if: inputs.publish
+    if: ${{ inputs.publish && !failure() && !cancelled() }}
     needs: [version, gather]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
