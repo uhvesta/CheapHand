@@ -1,6 +1,6 @@
 //! What the keys do.
 
-use cheaphand_view::{Chat, Leaving};
+use cheaphand_view::{Chat, Leaving, Pick};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::screen::Screen;
@@ -214,6 +214,13 @@ impl Screen {
                 }
             }
             _ if m.typed => return false,
+            KeyCode::Left | KeyCode::Right => {
+                let of_model = m.chosen().filter(|i| matches!(i.pick, Pick::Model(_)));
+                if let Some(i) = of_model {
+                    let text = format!("{} has no effort levels to pick from.", i.label);
+                    self.chat.flash(text);
+                }
+            }
             // Typing goes back to the message.
             _ => {
                 self.chat.menu = None;

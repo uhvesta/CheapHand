@@ -97,8 +97,31 @@ impl Both {
         for p in self.panes() {
             p.screen.chat.happened(session, h.clone());
         }
+        if session == self.main.chat.session {
+            self.tell_intent(&h.event);
+        }
         self.main.chat.happened(session, h);
         self.mind();
+    }
+
+    /// What becomes of the session's intent shows over there, so the chat about it says it too.
+    fn tell_intent(&mut self, e: &Event) {
+        let had = &self.main.chat.intent;
+        let text = match e {
+            Event::Intent { text, state, .. } if (*state, text) != (had.state, &had.text) => {
+                match state {
+                    IntentState::Pinned => "Pinned. The session goes by it from now on.",
+                    IntentState::Held => "It isn't pinned any more.",
+                    IntentState::Cleared | IntentState::None => "The session has no intent now.",
+                }
+            }
+            // It couldn't be done.
+            Event::Note { text } if self.at_side && text.contains("intent") => text,
+            _ => return,
+        };
+        if let Some(p) = self.pane.as_mut().filter(|p| p.side == Side::Intent) {
+            p.screen.chat.note(text);
+        }
     }
 
     pub fn answered(&mut self, who: Who, ask: Ask, answer: Result<Value, String>) {
@@ -574,6 +597,17 @@ mod tests {
         b.happened("main", intent.into());
         let first = window(&mut b, 70);
         assert!(first.starts_with(" Intent  bills  3 tokens"), "{first}");
+        b.main.editor.set("");
+        write(&mut b, "/intent bills");
+        serve(&mut b);
+        let intent = Event::Intent {
+            text: "What: bills".into(),
+            state: IntentState::Held,
+            draft: String::new(),
+        };
+        b.happened("main", intent.into());
+        let both = window(&mut b, 120);
+        assert!(both.contains("It isn't pinned any more."), "{both}");
     }
 
     #[test]

@@ -654,6 +654,18 @@ fn settings_and_models() {
         ],
     });
     t.check("models");
+    // One without levels says so, and the list stays.
+    t.write("tiny");
+    t.press(KeyCode::Right);
+    assert!(t.s.chat.menu.is_some());
+    assert_eq!(
+        t.s.chat.flashed(),
+        Some("Tiny has no effort levels to pick from.")
+    );
+    t.s.chat.now += 10_000;
+    for _ in 0..4 {
+        t.press(KeyCode::Backspace);
+    }
     t.write("deep");
     t.press(KeyCode::Right);
     t.press(KeyCode::Tab);
