@@ -347,6 +347,8 @@ pub(crate) struct Core {
     pub points: Vec<Point>,
     /// Files that earlier turns changed, by the message each began with, to show on a resume.
     pub known_files: HashMap<String, Vec<FileChange>>,
+    /// What was told of each MCP server that isn't there.
+    servers: HashMap<String, String>,
     pub goal: Option<Goal>,
     pub context: u64,
     pub limit: u64,

@@ -1072,3 +1072,23 @@ fn changes_to_files_are_asked_about_with_what_they_change() {
         [("5".into(), "There is no such tool.".into(), false)]
     );
 }
+
+#[test]
+fn a_server_that_fails_is_told_of_once() {
+    let mut p = Play::new(|_| {});
+    let is = |status: &str| json!({"serverName": "kb", "status": status, "error": "gone"});
+    let told = |p: &Play| {
+        let kb = |e: &&Event| matches!(e, Event::Note { text } if text.contains("server kb"));
+        p.events.iter().filter(kb).count()
+    };
+    p.event(
+        "session.mcp_servers_loaded",
+        json!({"servers": [{"name": "kb", "status": "failed", "error": "gone"}]}),
+    );
+    p.event("session.mcp_server_status_changed", is("pending"));
+    p.event("session.mcp_server_status_changed", is("failed"));
+    assert_eq!(told(&p), 1);
+    p.event("session.mcp_server_status_changed", is("connected"));
+    p.event("session.mcp_server_status_changed", is("failed"));
+    assert_eq!(told(&p), 2);
+}

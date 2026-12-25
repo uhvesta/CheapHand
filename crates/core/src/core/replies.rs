@@ -3,7 +3,7 @@
 use cheaphand_protocol::{Event, LONG, McpServer, ModelInfo, Quota};
 use serde_json::{Value, json};
 
-use super::events::{mcp_note, mcp_server, plain_model};
+use super::events::{mcp_server, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
@@ -299,7 +299,7 @@ impl Core {
                 let list: Vec<McpServer> = r.list("servers").iter().map(mcp_server).collect();
                 fx.events.push(Event::Mcp { list });
             }
-            Ask::Mcp { show: false } => r.list("servers").iter().for_each(|s| mcp_note(s, fx)),
+            Ask::Mcp { show: false } => r.list("servers").iter().for_each(|s| self.mcp_note(s, fx)),
             Ask::McpLogin { name } => match r.text("authorizationUrl") {
                 "" => fx.note(format!("The MCP server {name} is signed in.")),
                 url => fx.events.push(Event::Device {

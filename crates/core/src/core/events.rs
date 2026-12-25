@@ -124,24 +124,27 @@ pub(super) fn mcp_server(s: &Value) -> McpServer {
     }
 }
 
-pub(super) fn mcp_note(s: &Value, fx: &mut Fx) {
-    let McpServer {
-        name,
-        status,
-        error,
-        ..
-    } = mcp_server(s);
-    match status.as_str() {
-        "failed" if error.is_empty() => fx.note(format!("The MCP server {name} failed to start.")),
-        "failed" => fx.note(format!("The MCP server {name} failed: {error}")),
-        "needs-auth" => fx.note(format!(
-            "The MCP server {name} needs a sign-in: /mcp login {name}"
-        )),
-        _ => {}
-    }
-}
-
 impl Core {
+    /// Tells of a server that isn't there, once and not each time it is said.
+    pub(super) fn mcp_note(&mut self, s: &Value, fx: &mut Fx) {
+        let McpServer {
+            name,
+            status,
+            error,
+            ..
+        } = mcp_server(s);
+        let text = match status.as_str() {
+            "failed" if error.is_empty() => format!("The MCP server {name} failed to start."),
+            "failed" => format!("The MCP server {name} failed: {error}"),
+            "needs-auth" => format!("The MCP server {name} needs a sign-in: /mcp login {name}"),
+            "connected" => return drop(self.servers.remove(&name)),
+            _ => return,
+        };
+        if self.servers.insert(name, text.clone()).as_ref() != Some(&text) {
+            fx.note(text);
+        }
+    }
+
     /// Takes an event into the conversation. Answers `false` for one that is in it already.
     pub(super) fn known(&mut self, kind: &str, id: &str, data: &Value) -> bool {
         let lasts = matches!(
@@ -323,10 +326,11 @@ impl Core {
             }
             "session.compaction_start" if !self.compacting => fx.events.push(Event::Compacting),
             "session.compaction_complete" => self.compaction(data, now, fx),
-            "session.mcp_servers_loaded" => {
-                data.list("servers").iter().for_each(|s| mcp_note(s, fx))
-            }
-            "session.mcp_server_status_changed" => mcp_note(data, fx),
+            "session.mcp_servers_loaded" => data
+                .list("servers")
+                .iter()
+                .for_each(|s| self.mcp_note(s, fx)),
+            "session.mcp_server_status_changed" => self.mcp_note(data, fx),
             "session.managed_settings_resolved"
                 if data.flag("bypassPermissionsDisabled") || data.flag("failClosed") =>
             {
