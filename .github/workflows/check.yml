@@ -151,6 +151,9 @@ jobs:
       - name: Pack the window
         if: ${{ !cancelled() }}
         run: tools/desktop.sh linux
+      - name: Check the speed
+        if: ${{ !cancelled() && matrix.test }}
+        run: cargo test --locked --release -p cheaphand-desktop --test speed -- --nocapture --test-threads=1
       - name: Open it
         if: ${{ !cancelled() }}
         run: |

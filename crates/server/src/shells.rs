@@ -154,6 +154,12 @@ fn spawn(cwd: &Path, env: &Env, size: Winsize) -> io::Result<(OwnedFd, Child)> {
         .stdin(Stdio::from(end.try_clone()?))
         .stdout(Stdio::from(end.try_clone()?))
         .stderr(Stdio::from(end));
+    // A terminal says that it takes more than ASCII, which nobody else may have.
+    let said = |k: &&str| env.get(*k).is_some_and(|v| !v.is_empty());
+    if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(said) {
+        let mac = cfg!(target_os = "macos");
+        c.env("LANG", if mac { "en_US.UTF-8" } else { "C.UTF-8" });
+    }
     // SAFETY: only two system calls are made between the fork and the program's start.
     unsafe {
         c.pre_exec(|| {

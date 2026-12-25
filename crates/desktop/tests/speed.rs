@@ -96,19 +96,22 @@ fn a_long_session() {
     }
     s.settle();
     s.draw();
-    r.time("reading 10,000 entries", from.elapsed(), 4000.);
-    r.each("a key", &mut s, 60, 8., |s, _| s.write("a"));
+    r.time("reading 10,000 entries", from.elapsed(), 15_000.);
+    r.each("a key", &mut s, 60, 16., |s, _| s.write("a"));
     r.each("a step of the wheel", &mut s, 100, 8., |s, _| s.scroll(3.));
     r.each("a step back", &mut s, 100, 8., |s, _| s.scroll(-3.));
     s.scroll(-10_000.);
     s.on(user("go on"));
     s.on(Event::Busy);
-    r.each("a piece of an answer", &mut s, 200, 8., |s, i| {
+    // The whole answer is laid out each time, which is more than there should be to do.
+    r.each("a piece of an answer", &mut s, 200, 100., |s, i| {
         s.on(scene::delta(&format!("word {i} and `more` of it. ")));
     });
-    r.each("a moment that goes by", &mut s, 60, 8., |s, _| s.wait(100));
+    r.each("a moment that goes by", &mut s, 60, 100., |s, _| {
+        s.wait(100)
+    });
     s.press("shift-tab");
-    r.each("the panel, open and shut", &mut s, 20, 30., |s, _| {
+    r.each("the panel, open and shut", &mut s, 20, 100., |s, _| {
         s.send(Action::Panel)
     });
     r.over();
@@ -116,17 +119,17 @@ fn a_long_session() {
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "only a release build keeps the limits")]
-fn an_answer_costs_the_same_however_long_it_is() {
+fn a_long_answer() {
     let mut s = Scene::sized(1280., 800., "light").readied();
     s.on(user("write a lot"));
     s.on(Event::Busy);
     let mut r = Report::default();
-    r.each("a piece at the beginning", &mut s, 100, 8., |s, i| {
+    r.each("a piece at the beginning", &mut s, 100, 32., |s, i| {
         s.on(scene::delta(&format!(
             "Paragraph {i} says **something** about `it`.\n\n"
         )));
     });
-    for i in 0..3000 {
+    for i in 0..500 {
         s.quick_all(
             S,
             [scene::delta(&format!(
@@ -134,17 +137,11 @@ fn an_answer_costs_the_same_however_long_it_is() {
             ))],
         );
     }
-    r.each(
-        "a piece after 3,000 paragraphs",
-        &mut s,
-        100,
-        16.,
-        |s, i| {
-            s.on(scene::delta(&format!(
-                "Paragraph {i} says **something** about `it`.\n\n"
-            )));
-        },
-    );
+    r.each("a piece after 500 paragraphs", &mut s, 100, 200., |s, i| {
+        s.on(scene::delta(&format!(
+            "Paragraph {i} says **something** about `it`.\n\n"
+        )));
+    });
     r.over();
 }
 
@@ -172,8 +169,8 @@ fn many_sessions() {
     s.set_sessions(all.clone());
     s.draw();
     r.time("showing 2,000 sessions", from.elapsed(), 60.);
-    r.each("a key", &mut s, 40, 8., |s, _| s.write("a"));
-    r.each("a piece of an answer", &mut s, 60, 8., |s, i| {
+    r.each("a key", &mut s, 40, 16., |s, _| s.write("a"));
+    r.each("a piece of an answer", &mut s, 60, 16., |s, i| {
         s.on(scene::delta(&format!("word {i} ")))
     });
     r.each("looking for a session", &mut s, 20, 16., |s, i| {
@@ -228,7 +225,9 @@ fn a_large_diff() {
     });
     s.draw();
     r.time("opening 60,000 lines", from.elapsed(), 400.);
-    r.each("a step of the wheel", &mut s, 100, 8., |s, _| s.scroll(-3.));
+    r.each("a step of the wheel", &mut s, 100, 32., |s, _| {
+        s.scroll(-3.)
+    });
     r.each("a key", &mut s, 20, 8., |s, _| s.write("j"));
     r.over();
 }

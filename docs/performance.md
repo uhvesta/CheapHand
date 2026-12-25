@@ -37,3 +37,24 @@ cargo test --release -p cheaphand --test speed -- --nocapture
 ```
 
 The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime checks the sign-in over the network while a session opens, which adds what the network takes. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
+
+## The desktop app
+
+What it takes to lay the window out and paint it, up to the graphics card, measured on the same machine while it had other work. The limits are in [its tests](../crates/desktop/tests/speed.rs), and hold for a release build on Linux.
+
+| | At most | Measured |
+|---|---|---|
+| A key, in a session of 10,000 entries | 16 ms | 6 ms |
+| A step of the wheel there | 8 ms | 3 ms |
+| A piece of an answer that is a page long | 100 ms | 41 ms |
+| A piece of one of 500 paragraphs | 200 ms | 113 ms |
+| Showing 2,000 sessions | 60 ms | 22 ms |
+| A key, with 2,000 sessions | 16 ms | 6 ms |
+| Opening a diff of 60,000 lines | 400 ms | 75 ms |
+| A step of the wheel in it | 32 ms | 13 ms |
+
+The whole of a long answer is laid out again for every picture while it is written, which is more than it should be. While a question waits for the user, nothing is drawn, and a window that isn't in front is drawn once a second at most.
+
+```sh
+cargo test --release -p cheaphand-desktop --test speed -- --nocapture --test-threads=1
+```

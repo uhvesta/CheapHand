@@ -74,9 +74,16 @@ pub fn token_path(home: &Path) -> PathBuf {
 
 /// Whoever is on this machine can reach a port, so only one who knows the token gets in.
 async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, n))
-        .await
-        .map_err(|source| ServeError::Port { port: n, source })?;
+    // Connections of a server that just left may hold it for a moment, on a Mac above all.
+    let mut tries = 0;
+    let listener = loop {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, n)).await {
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse && tries < 30 => tries += 1,
+            r => break r,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let listener = listener.map_err(|source| ServeError::Port { port: n, source })?;
     let path = token_path(home);
     let kept = fs::read_to_string(&path).unwrap_or_default();
     let mut token = kept.trim().to_owned();

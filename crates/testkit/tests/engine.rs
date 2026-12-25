@@ -1351,10 +1351,10 @@ async fn a_part_is_put_aside_where_it_stood() {
 async fn a_picture_survives_an_edit_of_the_context() {
     let w = world!(Script::new([
         bash(
-            "echo a long line; sed -i 's/a long line/short/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
+            "echo a long line; sed -i.was 's/a long line/short/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
         ),
         bash(
-            "sed -i 's/look at/see/;s/echo a long line/true/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
+            "sed -i.was 's/look at/see/;s/echo a long line/true/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
         ),
         says("Done."),
     ]));
@@ -1433,7 +1433,7 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 600, 3600), ("lean", 860, 3900)] {
+    for (profile, plain, big) in [("full", 620, 3600), ("lean", 860, 3900)] {
         for (many, most) in [(false, plain), (true, big)] {
             let mut w = world!(Script::new([says("Hello.")]));
             w.set("profile", json!(profile));

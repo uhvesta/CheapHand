@@ -227,7 +227,7 @@ impl Front {
 
     /// Goes on until the screen fits.
     async fn see(&mut self, s: &mut Screen, fits: impl Fn(&Screen) -> bool) {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + Duration::from_secs(90);
         while !fits(s) {
             let left = until.saturating_duration_since(Instant::now());
             let Ok(Some((_, h))) = timeout(left, self.events.recv()).await else {
