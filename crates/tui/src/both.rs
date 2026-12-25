@@ -131,8 +131,15 @@ impl Both {
         match who {
             None => self.main.chat.answered(ask, answer),
             Some(s) => {
+                let sets = matches!(ask, Ask::Set { .. });
+                let mut now = None;
                 if let Some(p) = self.panes().find(|p| p.side == s) {
                     p.screen.chat.answered(ask, answer);
+                    now = Some(p.screen.chat.settings.clone());
+                }
+                // The session goes by the same settings.
+                if let Some(now) = now.filter(|_| sets) {
+                    self.main.chat.settings = now;
                 }
             }
         }
@@ -404,8 +411,13 @@ impl Both {
             Side::Intent => ("Intent", "/intent pin holds the session to it"),
         };
         let mut l = Line::of(format!(" {name}"), Look::of(Ink::Accent).bold());
-        let room = (area.width as usize).saturating_sub(name.len() + 24);
+        let earlier = match p.screen.chat.earlier().count() {
+            0 => String::new(),
+            n => format!("  {n} earlier, /resume"),
+        };
+        let room = (area.width as usize).saturating_sub(name.len() + 24 + earlier.len());
         l.add(format!("  {}", fit(about, room)), QUIET);
+        l.add(earlier, QUIET);
         l.add("  Ctrl-X O, Esc", FAINT);
         put(buf, area, &l, &p.screen.theme);
         area.y += 1;
@@ -557,12 +569,14 @@ mod tests {
         let mut b = Both::new(Screen::new(c, Theme::plain()));
         serve(&mut b);
         write(&mut b, "/btw why?");
-        let open = &serve(&mut b)[0];
+        let asks = serve(&mut b);
+        let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
         assert_eq!(
             (&open.1["beside"], &open.1["side"]),
             (&json!("main"), &json!("side"))
         );
-        let said = &serve(&mut b)[0];
+        let asks = serve(&mut b);
+        let said = asks.iter().find(|a| a.0 == "session.prompt").unwrap();
         assert_eq!(
             (said.0.as_str(), &said.1["session"]),
             ("session.prompt", &json!("side"))
@@ -610,6 +624,65 @@ mod tests {
         b.happened("main", intent.into());
         let both = window(&mut b, 120);
         assert!(both.contains("It isn't pinned any more."), "{both}");
+    }
+
+    #[test]
+    fn earlier_chats_show_once_there_are_any() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        write(&mut b, "/side");
+        serve(&mut b);
+        assert!(!window(&mut b, 120).contains("earlier"));
+        // What is done there is done to that chat alone.
+        for (line, method) in [
+            ("/model quick", "session.model"),
+            ("/compact with it was twice", "session.compact"),
+        ] {
+            write(&mut b, line);
+            let asks = serve(&mut b);
+            let of = asks.iter().find(|a| a.0 == method).unwrap();
+            assert_eq!(of.1["session"], "side", "{asks:?}");
+            let main = |a: &&(String, Value)| a.1["session"] == "main" && a.0 != "session.look";
+            assert_eq!(asks.iter().find(main), None);
+        }
+        write(&mut b, "/clear");
+        let asks = b.effects();
+        let mut opens = 0;
+        for (who, e) in asks {
+            let Effect::Ask(a) = e else { continue };
+            assert_eq!(who, Some(Side::Chat));
+            let (method, params) = a.request();
+            let answer = match method.as_str() {
+                "session.open" => {
+                    opens += 1;
+                    assert_eq!(params["anew"], true);
+                    json!({"session": "side2"})
+                }
+                "session.list" => json!({"sessions": [
+                    {"id": "side", "title": "why twice?", "how": "side", "ago": 60_000},
+                ]}),
+                _ => json!({}),
+            };
+            b.answered(who, a, Ok(answer));
+        }
+        assert_eq!(opens, 1);
+        let seen = window(&mut b, 120);
+        assert!(seen.contains("1 earlier, /resume"), "{seen}");
+        assert_eq!(b.main.chat.session, "main");
+        // In a narrow window it is still said.
+        assert!(window(&mut b, 60).contains("1 earlier"));
+        // The model for new ones is known to the session at once.
+        let set = Ask::Set {
+            key: "side_model".into(),
+            value: "quick".into(),
+            show: false,
+        };
+        let now = json!({"path": "", "settings": [{"key": "side_model", "kind": "text",
+            "value": "quick", "default": "", "set": true, "choices": [], "about": ""}]});
+        b.answered(Some(Side::Chat), set, Ok(now));
+        assert_eq!(b.main.chat.setting("side_model"), "quick");
     }
 
     #[test]

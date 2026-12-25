@@ -2,6 +2,7 @@
 //! user is about to do.
 
 pub(crate) mod ask;
+mod beside;
 mod events;
 mod extras;
 mod lists;
@@ -18,8 +19,8 @@ use std::collections::BTreeMap;
 
 use cheaphand_protocol::{
     AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo,
-    OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SettingsView,
-    SkillEntry, TaskInfo, Thread, Way,
+    OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
+    SettingsView, SkillEntry, TaskInfo, Thread, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
@@ -31,7 +32,7 @@ use crate::brief::Brief;
 use crate::entry::{Body, Call, CallState, Entry, Part, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
-use crate::intent::{Intent, Wanted};
+use crate::intent::{Intent, Side, Wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
 
 /// What a front end has to do.
@@ -197,6 +198,8 @@ pub struct Chat {
     pub menu: Option<Menu>,
     pub folder: FolderInfo,
     pub settings: SettingsView,
+    /// The chats beside the session that this one is beside, with this one.
+    others: Vec<SessionEntry>,
     /// The plugins and skills, as they were last listed.
     pub plugins: Vec<PluginEntry>,
     pub skills: Vec<SkillEntry>,
@@ -322,6 +325,7 @@ impl Chat {
                 trusted: true,
                 ..FolderInfo::default()
             },
+            others: Vec::new(),
             settings: SettingsView {
                 path: String::new(),
                 settings: Vec::new(),
@@ -478,7 +482,9 @@ impl Chat {
     /// Whether the session is worth going on with: the user has said something, or it was opened
     /// for a pull request.
     pub fn has_talk(&self) -> bool {
-        self.pull.is_some() || self.entries.iter().any(|e| matches!(e.body, Body::User(_)))
+        // All that was said may be put aside by now.
+        let said = |e: &Entry| matches!(e.body, Body::User(_) | Body::Pill(_));
+        self.pull.is_some() || self.entries.iter().any(said)
     }
 
     fn notify(&mut self, kind: NoticeKind, body: &str) {
@@ -520,8 +526,23 @@ impl Chat {
         &self.opening.env
     }
 
-    /// Begins the chat beside a session over.
+    /// Whether this is one for questions.
+    pub(crate) fn is_side_chat(&self) -> bool {
+        self.is_beside() && self.opening.side == Side::Chat.name()
+    }
+
+    /// The other chats beside the same session and for the same, the latest first.
+    pub fn earlier(&self) -> impl Iterator<Item = &SessionEntry> {
+        self.others.iter().filter(|s| s.id != self.session)
+    }
+
+    /// Begins the chat beside a session over, with the model that it has. What was said stays among
+    /// the earlier ones.
     pub(crate) fn begin_anew(&mut self, text: &str) {
+        if !self.model.is_empty() {
+            self.opening.model.clone_from(&self.model);
+            self.opening.effort.clone_from(&self.effort);
+        }
         self.opening.anew = true;
         self.first = None;
         self.open("");
@@ -562,6 +583,11 @@ impl Chat {
             resume.clone_into(&mut o.resume);
             // For one that nobody knows the folder of.
             o.cwd.clone_from(&self.cwd);
+            if self.is_beside() {
+                // It keeps the model that it had.
+                o.model.clear();
+                o.effort.clear();
+            }
         }
         self.look_around();
         self.ask(Ask::Open(Box::new(o)));
@@ -602,7 +628,7 @@ impl Chat {
     fn look_around(&mut self) {
         if self.is_beside() {
             // It has them from the session.
-            return;
+            return self.ask_beside(false);
         }
         // One that is to be made is looked at once it is there.
         if !self.cwd.is_empty() {

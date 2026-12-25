@@ -61,6 +61,9 @@ impl Side {
     }
 }
 
+/// The setting with the model that new side chats begin with, and its effort if it has one.
+pub(crate) const SIDE_MODEL: &str = "side_model";
+
 /// A chat beside the session, as somebody asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
@@ -100,18 +103,30 @@ fn does_something(first: &str, more: &str) -> bool {
 }
 
 impl Chat {
-    /// A chat beside this session. It opens the one there is, unless it is to be `anew`.
+    /// A chat beside this session. It opens the one there is, unless it is to be `anew`. Side chats
+    /// may have a model of their own to begin with.
     pub fn beside(&self, side: Side, anew: bool) -> Self {
+        let own = match side {
+            Side::Chat => self.setting(SIDE_MODEL).split_whitespace().collect(),
+            Side::Intent => Vec::new(),
+        };
+        let (model, effort) = match own[..] {
+            [] => (self.model.as_str(), self.effort.as_str()),
+            [model] => (model, ""),
+            [model, effort, ..] => (model, effort),
+        };
         let o = OpenSession {
             beside: self.session.clone(),
             side: side.name().to_owned(),
             anew,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
             env: self.env().clone(),
             ..OpenSession::default()
         };
+        let (model, effort) = (o.model.clone(), o.effort.clone());
         let mut c = self.like(o);
+        (c.model, c.effort) = (model, effort);
         c.open("");
         c
     }

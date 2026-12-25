@@ -139,6 +139,9 @@ impl Chat {
         if !self.has_talk() {
             return self.flash("There is nothing in this session to delete.");
         }
+        if self.is_beside() {
+            return self.offer_delete(self.session.clone(), "this chat", &Losses::default());
+        }
         self.ask(Ask::Losses {
             session: self.session.clone(),
             title: self.own_title(),
@@ -169,6 +172,12 @@ impl Chat {
     pub(super) fn deleted(&mut self, session: &str) {
         if session != self.session {
             return self.flash("The session is deleted.");
+        }
+        // There is nothing left to close.
+        self.others.retain(|s| s.id != session);
+        self.session.clear();
+        if self.is_beside() {
+            return self.chat_deleted();
         }
         self.open_new();
         self.later = Some("The session is deleted.".to_owned());

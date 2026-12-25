@@ -1,0 +1,199 @@
+//! A chat beside a session: its model, the earlier ones, another one, and what it has no use for.
+
+use cheaphand_protocol::SessionEntry;
+
+use super::*;
+use crate::intent::Side;
+
+/// A side chat of the session, once it is open, with the asks since.
+fn side(t: &T) -> T {
+    let mut c = T(t.0.beside(Side::Chat, false));
+    c.serve();
+    c.on(ready(&c.0.model.clone()));
+    c
+}
+
+fn ready(model: &str) -> Event {
+    Event::Ready {
+        model: model.into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    }
+}
+
+fn entry(id: &str, title: &str, how: &str) -> SessionEntry {
+    SessionEntry {
+        id: id.into(),
+        title: title.into(),
+        how: how.into(),
+        model: "m2".into(),
+        ago: 60_000,
+        ..SessionEntry::default()
+    }
+}
+
+fn know(t: &mut T, list: &[SessionEntry], show: bool) {
+    let ask = Ask::Beside {
+        session: S.into(),
+        show,
+    };
+    t.0.answered(ask, Ok(json!({"sessions": list})));
+}
+
+#[test]
+fn a_side_chat_has_a_model_of_its_own() {
+    let main = T::new();
+    let mut t = side(&main);
+    t.0.models = vec![ModelInfo {
+        id: "m2".into(),
+        ..ModelInfo::default()
+    }];
+    t.0.command("model");
+    let m = t.0.menu.clone().unwrap();
+    assert_eq!(
+        (m.title.as_str(), m.whom, m.others.as_str()),
+        ("Model of this chat", "side chats", "now the session's")
+    );
+    assert_eq!(t.labels(), ["m2"], "nothing about sessions");
+    // For all new ones it goes into a setting of its own.
+    t.asks();
+    t.0.menu.as_mut().unwrap().turn_both();
+    t.0.choose();
+    t.on(Event::ModelChanged {
+        id: "m2".into(),
+        effort: "high".into(),
+    });
+    let set = json!({"key": "side_model", "value": "m2 high"});
+    let asks = t.asks();
+    assert!(asks.contains(&("settings.set".to_owned(), set)), "{asks:?}");
+    assert!(!asks.iter().any(|a| a.1["key"] == "model"));
+    // The next one has it from there.
+    let mut main = T::new();
+    main.0
+        .settings
+        .settings
+        .push(setting("side_model", "m2 high"));
+    let next = main.0.beside(Side::Chat, false);
+    assert_eq!((next.model.as_str(), next.effort.as_str()), ("m2", "high"));
+    let intent = main.0.beside(Side::Intent, false);
+    assert_eq!(intent.model, "m1");
+}
+
+#[test]
+fn another_side_chat_keeps_the_model_and_the_one_before() {
+    let mut t = side(&T::new());
+    t.on(Event::ModelChanged {
+        id: "m2".into(),
+        effort: String::new(),
+    });
+    t.on(Event::User {
+        text: "why?".into(),
+    });
+    t.asks();
+    let asks = t.say("/clear");
+    let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
+    assert_eq!(open.1["model"], "m2");
+    assert_eq!(
+        (&open.1["beside"], &open.1["anew"]),
+        (&json!(S), &json!(true))
+    );
+    assert!(t.0.entries.is_empty());
+    // Which there are is asked for each time, and those for something else don't count.
+    assert!(asks.contains(&("session.list".to_owned(), json!({"beside": S}))));
+    let all = [
+        entry("a", "why?", "side"),
+        entry("b", "bills", "intent"),
+        entry("c", "older", "side"),
+    ];
+    know(&mut t, &all, false);
+    assert!(t.0.menu.is_none());
+    assert_eq!(t.0.earlier().count(), 2);
+    t.asks();
+    let asks = t.say("/side");
+    assert_eq!(asks, [("session.list".to_owned(), json!({"beside": S}))]);
+    know(&mut t, &all, true);
+    assert_eq!(t.labels(), ["why?", "older"]);
+    // An earlier one opens with the model that it had.
+    t.0.choose();
+    let asks = t.asks();
+    let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
+    assert_eq!(
+        (&open.1["resume"], &open.1["model"]),
+        (&json!("a"), &json!(null))
+    );
+}
+
+#[test]
+fn a_side_chat_is_deleted_by_itself() {
+    let mut t = side(&T::new());
+    t.on(Event::User {
+        text: "why?".into(),
+    });
+    know(
+        &mut t,
+        &[entry(S, "why?", "side"), entry("c", "older", "side")],
+        false,
+    );
+    t.asks();
+    // Nothing of the session is looked at for it, and the first choice keeps it.
+    assert!(t.say("/delete").is_empty());
+    t.0.choose();
+    assert!(t.asks().is_empty());
+    t.say("/delete");
+    t.0.menu.as_mut().unwrap().step(false);
+    t.0.choose();
+    let ask = Ask::Delete { session: S.into() };
+    assert!(t.0.effects().contains(&Effect::Ask(ask.clone())));
+    t.0.answered(ask, Ok(json!({})));
+    let asks = t.asks();
+    let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
+    assert_eq!(open.1["resume"], "c");
+    // It is gone, so there is nothing to close.
+    assert!(!asks.iter().any(|a| a.0 == "session.close"), "{asks:?}");
+}
+
+#[test]
+fn a_side_chat_offers_only_what_it_can_do() {
+    let mut t = side(&T::new());
+    let offers = |t: &mut T, line: &str| {
+        t.0.typed(line, line.len());
+        t.0.menu.as_ref().map_or(Vec::new(), |_| t.labels())
+    };
+    assert_eq!(offers(&mut t, "/cl"), ["/clear"]);
+    assert_eq!(offers(&mut t, "/clear"), ["/clear"]);
+    assert_eq!(offers(&mut t, "/new"), ["/clear"]);
+    let all = offers(&mut t, "/");
+    for gone in ["/fork", "/cd", "/archive", "/goal", "/pr", "/btw"] {
+        assert!(!all.contains(&gone.to_owned()), "{gone}");
+    }
+    assert!(all.contains(&"/compact".to_owned()));
+    // Its context is its own.
+    let asks = t.say("/compact with it was twice");
+    assert_eq!(asks[0].0, "session.compact");
+    // In the session all of them are there.
+    let mut main = T::new();
+    assert!(offers(&mut main, "/").contains(&"/fork".to_owned()));
+}
+
+/// All of it may be put aside, and it is still the conversation that is taken up again.
+#[test]
+fn a_conversation_that_is_only_a_pill_is_one() {
+    let mut t = T::new();
+    assert!(!t.0.has_talk());
+    t.on(Event::Pill {
+        id: "p".into(),
+        label: "before".into(),
+        before: 10,
+        after: 1,
+        text: "short".into(),
+        place: None,
+    });
+    assert!(t.0.has_talk());
+    t.0.reconnect();
+    let asks = t.asks();
+    let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
+    assert_eq!(open.1["resume"], S);
+}

@@ -290,7 +290,10 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
             if on { "  [x] " } else { "  [ ] " },
             if on { ACCENT } else { QUIET },
         );
-        l.add("Use for all new sessions", if on { TEXT } else { QUIET });
+        l.add(
+            format!("Use for all new {}", m.whom),
+            if on { TEXT } else { QUIET },
+        );
         let about = format!("  {}  Tab", m.others);
         l.add(fit(&about, width.saturating_sub(30)), FAINT);
         l

@@ -65,6 +65,8 @@ impl Chat {
     /// The session was opened: `past` events follow of what was, and of that so many turns are
     /// new.
     pub(super) fn opened_with(&mut self, past: u64, turns: u64) {
+        // Nobody is told of what is new in a chat beside a session.
+        let turns = if self.is_beside() { 0 } else { turns };
         let u = &mut self.unread;
         (u.past, u.turns, u.told) = (past, turns, false);
     }

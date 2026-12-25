@@ -29,6 +29,8 @@ pub enum Pick {
     Pull(String),
     /// A change that the agent sent for review.
     Review(u64),
+    /// An earlier chat beside the same session.
+    Chat(String),
     /// The sessions of every folder.
     AllSessions,
     Copy(String),
@@ -151,6 +153,8 @@ pub struct Menu {
     /// Whether what is picked holds for all new sessions too, where that can be said, and what
     /// those have now.
     pub both: Option<bool>,
+    /// What those are called.
+    pub whom: &'static str,
     pub others: String,
 }
 
@@ -219,7 +223,14 @@ impl Menu {
     /// One whose choice can be for all new sessions too.
     pub(crate) fn for_all(mut self, others: impl Into<String>) -> Self {
         self.both = Some(false);
+        self.whom = "sessions";
         self.others = others.into();
+        self
+    }
+
+    /// Not for all new sessions, but for all new side chats.
+    pub(crate) fn of_side_chats(mut self) -> Self {
+        self.whom = "side chats";
         self
     }
 

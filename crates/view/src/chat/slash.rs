@@ -4,6 +4,7 @@ use cheaphand_protocol::{AgentMode, Command, IntentTo, Permissions, Quota, Verdi
 use cheaphand_text::{count, credits, first_line, image_word, match_files};
 
 use super::ask::Says;
+use super::beside::OF_A_SESSION;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, review, setting_of};
@@ -14,13 +15,6 @@ use crate::show::code_blocks;
 
 /// How long the list of files is good for, in milliseconds.
 const FILES: u64 = 10_000;
-
-/// Commands that a chat beside a session has no use for.
-const OF_A_SESSION: &[&str] = &[
-    "sub", "cd", "resume", "fork", "rewind", "undo", "archive", "archived", "links", "delete",
-    "detach", "quit", "machine", "intent", "side", "btw", "agents", "profile", "trust", "goal",
-    "pr", "pair",
-];
 
 impl Chat {
     // ------------------------------------------------------------ completing what is typed
@@ -87,7 +81,8 @@ impl Chat {
                 Pick::Command(name.to_owned()),
             )
         };
-        let own = builtins().iter().map(|b| (b.name, b.about));
+        let own = builtins().iter();
+        let own = own.filter_map(|b| Some((self.name_command(b), self.about_command(b)?)));
         let kept = self.folder.commands.iter().chain(&self.folder.skills);
         let kept = kept.map(|k| (k.name.as_str(), k.description.as_str()));
         let mut first = Vec::new();
@@ -100,9 +95,12 @@ impl Chat {
             }
         }
         // `/clear` is what some look for, and finds what it is called here.
-        if let Some(name) = known(word).filter(|n| !n.starts_with(word)) {
-            let about = builtins().iter().find(|b| b.name == name);
-            first.insert(0, item(name, about.map_or("", |b| b.about)));
+        let named = known(word).and_then(|n| builtins().iter().find(|b| b.name == n));
+        let named = named.map(|b| (self.name_command(b), self.about_command(b)));
+        if let Some((name, Some(about))) = named
+            && !name.starts_with(word)
+        {
+            first.insert(0, item(name, about));
         }
         first.extend(rest);
         first
@@ -154,7 +152,7 @@ impl Chat {
                     cwd,
                 });
             }
-            Pick::Session { id, .. } => self.open(&id),
+            Pick::Session { id, .. } | Pick::Chat(id) => self.open(&id),
             Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
             Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
             Pick::Review(id) => self.effects.push(Effect::Review(id)),
@@ -266,12 +264,7 @@ impl Chat {
             return self.kept(name, rest);
         };
         if self.is_beside() {
-            if command == "new" {
-                self.begin_anew(rest);
-                return true;
-            }
-            if command == "intent" && side_wanted(&format!("/{line}")).is_none() {
-                self.name_intent(rest);
+            if self.does_beside(command, rest) {
                 return true;
             }
             if OF_A_SESSION.contains(&command) {
@@ -599,7 +592,7 @@ impl Chat {
     }
 
     /// `/intent` with what is to be done with it.
-    fn name_intent(&mut self, rest: &str) {
+    pub(super) fn name_intent(&mut self, rest: &str) {
         let (word, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         let to = match word {
             "pin" => IntentTo::Pin,

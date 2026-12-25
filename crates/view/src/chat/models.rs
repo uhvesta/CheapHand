@@ -4,6 +4,7 @@ use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind};
 use cheaphand_text::count;
 
 use super::{Ask, Chat};
+use crate::intent::SIDE_MODEL;
 use crate::menu::{Item, Menu, Pick};
 
 /// What a model that is being picked is for.
@@ -77,7 +78,9 @@ impl Chat {
                 "/model NAME",
                 Pick::Say("/model ".into()),
             )];
-            items.extend(self.beside_models());
+            if !self.is_beside() {
+                items.extend(self.beside_models());
+            }
             self.menu = Some(Menu::new("Model", items).about(vec![failed.to_owned()]));
             return;
         }
@@ -110,7 +113,7 @@ impl Chat {
             );
             return;
         }
-        let default = self.setting("model").to_owned();
+        let (default, own_effort) = self.default_model();
         let mut items: Vec<_> = list
             .iter()
             .flat_map(|m| {
@@ -135,15 +138,22 @@ impl Chat {
         let mut menu = if self.choosing.aim == Aim::Default {
             Menu::new("The model of new sessions", items)
         } else {
-            items.extend(self.beside_models());
             let others = match default.as_str() {
+                "" if self.is_side_chat() => "now the session's".to_owned(),
                 "" => "now Copilot's own choice".to_owned(),
-                m => format!(
-                    "now {}",
-                    with_effort(&self.short_name(m), self.setting("effort"))
-                ),
+                m => format!("now {}", with_effort(&self.short_name(m), &own_effort)),
             };
-            Menu::new("Model", items).for_all(others + &self.whose())
+            let others = others + &self.whose();
+            if self.is_side_chat() {
+                Menu::new("Model of this chat", items)
+                    .for_all(others)
+                    .of_side_chats()
+            } else if self.is_beside() {
+                Menu::new("Model of this chat", items)
+            } else {
+                items.extend(self.beside_models());
+                Menu::new("Model", items).for_all(others)
+            }
         };
         if gone {
             menu.about.push(format!(
@@ -156,6 +166,17 @@ impl Chat {
             menu.about.push("Another model reads the whole conversation anew once, which costs more. The prompt style stays as it is.".to_owned());
         }
         self.menu = Some(menu.searched().starting(|p| *p == now));
+    }
+
+    /// What new ones of its kind begin with, and how hard that thinks.
+    fn default_model(&self) -> (String, String) {
+        if self.is_side_chat() {
+            let set = self.setting(SIDE_MODEL).trim();
+            let (model, effort) = set.split_once(' ').unwrap_or((set, ""));
+            return (model.to_owned(), effort.trim().to_owned());
+        }
+        let of = |key| self.setting(key).to_owned();
+        (of("model"), of("effort"))
     }
 
     /// What else decides how a model works, which the settings hold.
@@ -323,6 +344,10 @@ impl Chat {
     }
 
     fn save_model(&mut self, id: &str, effort: &str) {
+        if self.is_side_chat() {
+            let both = format!("{id} {effort}");
+            return self.change(SIDE_MODEL, both.trim(), false);
+        }
         self.change("model", id, false);
         self.change("effort", effort, false);
     }
@@ -335,11 +360,15 @@ impl Chat {
         if std::mem::take(&mut self.choosing).aim == Aim::Both {
             let (id, effort) = (self.model.clone(), self.effort.clone());
             self.save_model(&id, &effort);
-            self.note(format!(
-                "The model is now {name}, here and in new sessions."
-            ));
+            let whom = if self.is_side_chat() {
+                "side chats"
+            } else {
+                "sessions"
+            };
+            self.note(format!("The model is now {name}, here and in new {whom}."));
         } else {
-            self.note(format!("The model is now {name}, in this session."));
+            let whom = if self.is_beside() { "chat" } else { "session" };
+            self.note(format!("The model is now {name}, in this {whom}."));
         }
     }
 

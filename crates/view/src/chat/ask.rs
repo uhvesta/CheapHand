@@ -45,6 +45,11 @@ pub enum Ask {
     Sessions {
         cwd: String,
     },
+    /// The chats beside a session, to show them as a list or only to know them.
+    Beside {
+        session: String,
+        show: bool,
+    },
     /// The sessions that were put away.
     Archived,
     /// What is kept about this session.
@@ -181,6 +186,7 @@ impl Ask {
             Self::Trust { cwd } => ("folder.trust", json!({"cwd": cwd})),
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
+            Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
             Self::Archived | Self::Links | Self::Reviews => ("session.list", json!({"cwd": ""})),
             Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
             Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
@@ -268,6 +274,10 @@ impl Chat {
         {
             return;
         }
+        // A list that nobody asked for is no news.
+        if answer.is_err() && matches!(ask, Ask::Beside { show: false, .. }) {
+            return;
+        }
         // A page that shows the settings hides the conversation.
         let quiet = matches!(&ask, Ask::Set { show: false, .. }) && self.setting.is_empty();
         if let Err(why) = answer.and_then(|v| self.take_answer(ask, v)) {
@@ -337,6 +347,10 @@ impl Chat {
             Ask::Sessions { cwd } => {
                 let list: SessionList = read(v)?;
                 self.offer_sessions(&list.sessions, &cwd);
+            }
+            Ask::Beside { show, .. } => {
+                let list: SessionList = read(v)?;
+                self.beside_are(list.sessions, show);
             }
             Ask::Archived => {
                 let list: SessionList = read(v)?;
@@ -524,7 +538,7 @@ impl Chat {
 }
 
 /// When a session was used and how it came from another, to tell sessions of one title apart.
-fn origin_of(s: &SessionEntry) -> String {
+pub(super) fn origin_of(s: &SessionEntry) -> String {
     let ago = format!("{} ago", duration(s.ago));
     let before = if s.at.is_empty() {
         String::new()
