@@ -157,12 +157,12 @@ The model can hand a task to a sub-agent, which has a context of its own and rep
 
 A sub-agent starts none itself unless you let it: `"agent_depth": 2` in the settings allows one more level below the first, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 
-Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
+Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, `~/.claude/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
 
 ## Skills, commands, hooks, MCP and instructions
 
-- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`.
-- **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
+- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
+- **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands` and `~/.claude/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
 - **Hooks** run a program at certain moments, such as before each command, which they can refuse. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
 - **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code.
 - **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. `/init` has the model write one.
@@ -171,15 +171,19 @@ What a project brings is loaded only once you trust it, with `/trust` or `--trus
 
 ## Plugins
 
-A plugin is a folder with any of the above, in the format of Copilot CLI and Claude Code: a `plugin.json`, and `skills/`, `agents/`, `commands/`, `hooks.json` and `.mcp.json` beside it.
+A plugin is a folder with any of the above, in the format of Copilot CLI and Claude Code: a `plugin.json`, and `skills/`, `agents/`, `commands/`, `hooks/hooks.json` and `.mcp.json` beside it. For CheapHand it may bring `profiles/` and `tools/` as well, as [docs/profiles.md](docs/profiles.md) has them. A repository with nothing but skills will do too. All of it works whatever the profile, one of your own included, as long as that one has a tool to read a skill with and names `custom` and `mcp`.
 
 ```sh
 cheaphand plugin add ./my-plugin      # or OWNER/REPO, or a git address
 cheaphand plugin                      # what is there, and what each brings
 cheaphand plugin add kit@OWNER/REPO   # one that a marketplace offers
+cheaphand plugin add OWNER/REPO:some/folder   # or OWNER/REPO#BRANCH
 cheaphand plugin update               # fetch them again from where they came
+cheaphand plugin off my-plugin        # keep it and don't load it; on brings it back
 cheaphand plugin remove my-plugin
 ```
+
+`/plugins` does the same in a session: pick a plugin to see what it brings, to switch, update or remove it, and with `/plugins add OWNER/REPO` pick from what a marketplace offers. New sessions have what you changed, and the one you are in after `/plugins reload`. `awesome-copilot` and `claude-plugins-official` are known by name, as in `cheaphand plugin add NAME@awesome-copilot`. [docs/parity.md](docs/parity.md#plugins-of-the-other-two) says what of a plugin isn't used here.
 
 They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folders, and a trusted project's `.cheaphand/plugins` count too. A plugin's hooks and MCP servers run programs as you, so add only what you trust.
 

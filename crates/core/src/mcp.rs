@@ -49,12 +49,16 @@ pub(crate) fn mcp_servers(
         }
     }
     found.extend(plugins.iter().flat_map(|p| p.mcp.clone()));
+    // The names by which the servers of plugins know the project.
+    let mut env = env.clone();
+    env.entry("CLAUDE_PROJECT_DIR".to_owned())
+        .or_insert_with(|| root.display().to_string());
     let mut out = Map::new();
     for (name, v) in found {
         if out.contains_key(&name) || v.flag("disabled") {
             continue;
         }
-        match server(&v, env) {
+        match server(&v, &env) {
             Ok(s) => {
                 out.insert(name, s);
             }

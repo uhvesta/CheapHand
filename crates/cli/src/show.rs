@@ -59,10 +59,16 @@ fn untrusted(h: &Here, k: &Kit, what: &str) {
 
 pub(crate) fn skills(h: &Here) {
     let k = h.kit();
-    for s in &k.skills {
-        println!("{}: {}\n    {}", s.name, s.description, h.short(&s.path));
+    let on = k.skills.iter().map(|s| (s, ""));
+    for (s, off) in on.chain(k.skills_off.iter().map(|s| (s, " (off)"))) {
+        println!(
+            "{}{off}: {}\n    {}",
+            s.name,
+            s.description,
+            h.short(&s.path)
+        );
     }
-    if k.skills.is_empty() {
+    if k.skills.is_empty() && k.skills_off.is_empty() {
         say("There are no skills here.");
     }
     untrusted(h, &k, "skills");
@@ -95,20 +101,21 @@ pub(crate) fn mcp(h: &Here) {
 
 pub(crate) fn plugins(h: &Here) {
     let k = h.kit();
-    for p in &k.plugins {
+    let on = k.plugins.iter().map(|p| (p, ""));
+    for (p, off) in on.chain(k.plugins_off.iter().map(|p| (p, " (off)"))) {
         let version = if p.version.is_empty() {
             String::new()
         } else {
             format!(" {}", p.version)
         };
         println!(
-            "{}{version}: {}\n    {}",
+            "{}{version}{off}: {}\n    {}",
             p.name,
             p.brings(),
             h.short(&p.root)
         );
     }
-    if k.plugins.is_empty() {
+    if k.plugins.is_empty() && k.plugins_off.is_empty() {
         say("There are no plugins here. Add one with cheaphand plugin add SOURCE.");
     }
     untrusted(h, &k, "plugins");
@@ -128,13 +135,13 @@ pub(crate) fn profiles(h: &Here, name: Option<&str>) -> Result<(), Stop> {
         print!("{}", p.source);
         return Ok(());
     }
-    for p in &k.profiles.list {
+    for p in &k.profiles.ways.profiles {
         let from = p.path.as_deref().map(|f| h.short(f));
         println!("{}: {}", p.name, p.description);
         println!("    for {}", p.models.join(", "));
         println!("    {}", from.as_deref().unwrap_or("built in"));
     }
-    for t in &k.profiles.tools {
+    for t in &k.profiles.ways.tools {
         println!("tool {}: {}", t.name, first_line(&t.description, 160));
         println!("    {}", h.short(&t.path));
     }

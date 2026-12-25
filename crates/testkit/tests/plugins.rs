@@ -1,0 +1,211 @@
+//! What plugins bring, with the real Copilot runtime and a scripted model.
+
+use std::os::unix::fs::PermissionsExt;
+
+use cheaphand_core::{Config, Start, add_plugin, switch_plugin, switch_skill};
+use cheaphand_protocol::{Command, Event};
+use cheaphand_testkit::{Script, World, bash, call, says};
+use serde_json::json;
+
+macro_rules! world {
+    ($script:expr) => {
+        match World::new($script).await {
+            Some(w) => w,
+            None => return,
+        }
+    };
+}
+
+/// A plugin as Claude Code has them, with a profile and a tool for cheaphand beside the rest.
+fn kit(w: &World, at: &str) {
+    let put = |f: &str, text: &str| w.write(&format!("{at}/{f}"), text);
+    put(
+        ".claude-plugin/plugin.json",
+        r#"{"name": "kit", "skills": ["./more/ship"], "commands": {"go": {"content": "Go $ARGUMENTS in ${CLAUDE_PLUGIN_ROOT}."}}}"#,
+    );
+    put(
+        "skills/tidy/SKILL.md",
+        "---\nname: tidy\ndescription: Tidies up\n---\nRun ${CLAUDE_PLUGIN_ROOT}/scripts/tidy.\n",
+    );
+    put(
+        "more/ship/SKILL.md",
+        "---\nname: ship\ndescription: Ships it\ndisable-model-invocation: true\n---\nShip.\n",
+    );
+    put(
+        "hooks/hooks.json",
+        r#"{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "cat >> \"${CLAUDE_PLUGIN_ROOT}/seen\""}]}]}}"#,
+    );
+    let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
+    put(
+        ".mcp.json",
+        &json!({"mcpServers": {"sums": {"command": sums}}}).to_string(),
+    );
+    put(
+        "tools/greet.json",
+        r#"{"description": "Greets someone.", "parameters": {"properties": {"name": {"type": "string"}}}, "command": "echo \"hi $arg_name\""}"#,
+    );
+    put("tools/tsconfig.json", r#"{"compilerOptions": {}}"#);
+    put("profiles/notes.md", "# Not a profile\n");
+    put(
+        "profiles/theirs.md",
+        "---\nmodels: their-*\ntools: [bash, custom, mcp]\n---\nTheir way.\n{tools}\n",
+    );
+    put("bin/kit-says", "#!/bin/sh\necho from the kit\n");
+    let bin = w.path(&format!("{at}/bin/kit-says"));
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn names(w: &World, n: usize) -> Vec<String> {
+    let asked = w.model.asked();
+    let tools = asked[n]["tools"].as_array().cloned().unwrap_or_default();
+    let name = |t: &serde_json::Value| t["function"]["name"].as_str().map(str::to_owned);
+    tools.iter().filter_map(name).collect()
+}
+
+/// Skills, hooks, servers, tools and programs of a plugin work whatever the profile: those that
+/// are built in, the plugin's own, and one of the user's.
+#[tokio::test]
+async fn a_plugin_works_in_every_profile() {
+    for (model, begins) in [
+        ("large", "You are"),
+        ("wee-mini", "You are"),
+        ("their-1", "Their way."),
+        ("mine-1", "My way."),
+    ] {
+        let w = world!(Script::new([
+            bash("kit-says"),
+            call("sums-add", json!({"a": 2, "b": 3})),
+            call("greet", json!({"name": "you"})),
+            says("ok"),
+            says("went"),
+        ]));
+        kit(&w, "home/plugins/kit");
+        w.write(
+            "home/profiles/mine.md",
+            "---\nmodels: mine-*\ntools: [bash, greet, sums/*]\n---\nMy way.\n{tools}\n",
+        );
+        let mut s = w
+            .open_with(Start {
+                model: model.into(),
+                ..w.begin()
+            })
+            .await;
+        s.turn("do it all").await;
+        let root = w.path("home/plugins/kit").display().to_string();
+        let system = w.model.last("system", Some(0));
+        assert!(system.starts_with(begins), "{model}: {system}");
+        let skill = format!(
+            "- tidy: Tidies up ({root}/skills/tidy/SKILL.md; $CLAUDE_PLUGIN_ROOT in it is {root})"
+        );
+        assert!(system.contains(&skill), "{model}: {system}");
+        assert!(!system.contains("Ships it"), "{model}: it is for the user");
+        let has = names(&w, 0);
+        for t in ["bash", "greet", "sums-add"] {
+            assert!(has.iter().any(|h| h == t), "{model}: {has:?}");
+        }
+        for (n, want) in [(1, "from the kit"), (2, "sum=5"), (3, "hi you")] {
+            let got = w.model.last("tool", Some(n));
+            assert!(got.contains(want), "{model}: {got}");
+        }
+        assert!(
+            w.read("home/plugins/kit/seen").contains("kit-says"),
+            "{model}"
+        );
+        s.tell(Command::Run {
+            name: "go".into(),
+            args: "on".into(),
+        });
+        s.idle().await;
+        assert!(
+            w.model
+                .last("user", None)
+                .contains(&format!("Go on in {root}.")),
+            "{model}"
+        );
+        assert!(!s.told().contains("can't be used"), "{}", s.told());
+    }
+}
+
+/// A plugin of a project waits for trust, and one that is off is as if it weren't there.
+#[tokio::test]
+async fn a_plugin_is_loaded_only_when_it_may_be() {
+    let mut w = world!(Script::new([says("1"), says("2"), says("3"), says("4")]));
+    kit(&w, "work/.cheaphand/plugins/kit");
+    let config = |w: &World| Config::load(&w.env()).unwrap();
+    for (n, has) in [(0, false), (1, true), (2, true), (3, false)] {
+        let c = config(&w);
+        match n {
+            1 => w.set("trusted", json!([w.path("work").canonicalize().unwrap()])),
+            2 => switch_skill(&c, "tidy", false).unwrap(),
+            3 => switch_plugin(&c, "kit", false).unwrap(),
+            _ => {}
+        }
+        let mut s = w.open().await;
+        s.turn("go").await;
+        assert_eq!(names(&w, n).contains(&"greet".to_owned()), has, "{n}");
+        let told = w.model.last("system", Some(n)).contains("- tidy: ");
+        assert_eq!(told, n == 1, "{n}");
+        s.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_is_added_from_a_marketplace_and_used() {
+    let w = world!(Script::new([says("ok")]));
+    kit(&w, "market/plugins/kit");
+    w.write(
+        "market/.claude-plugin/marketplace.json",
+        r#"{"name": "m", "metadata": {"pluginRoot": "./plugins"}, "plugins": [{"name": "kit", "source": "kit"}]}"#,
+    );
+    let from = format!("kit@{}", w.path("market").display());
+    let added = add_plugin(&w.path("home"), &from).unwrap();
+    assert_eq!(
+        added.plugin.brings(),
+        "2 skills, 1 command, 1 profile, 1 tool, 1 MCP server, 1 hook file, 1 folder of programs"
+    );
+    let mut s = w.open().await;
+    s.turn("go").await;
+    assert!(names(&w, 0).contains(&"greet".to_owned()));
+    let failed = |e: &Event| matches!(e, Event::Error { .. });
+    assert!(!s.seen.iter().any(|h| failed(&h.event)), "{}", s.told());
+}
+
+/// Hooks of Claude Code name its tools, and hold for the ones here that do the same.
+#[tokio::test]
+async fn hooks_find_the_tools_they_mean() {
+    let w = world!(Script::new([
+        call("write", json!({"path": "a", "content": "one\n"})),
+        call("edit", json!({"path": "a", "old": "one", "new": "two"})),
+        call("read", json!({"path": "a"})),
+        says("ok"),
+    ]));
+    w.write("home/plugins/h/plugin.json", r#"{"name": "h"}"#);
+    let hook = |to: &str| json!([{"type": "command", "command": format!("cat >> $CLAUDE_PLUGIN_ROOT/{to}")}]);
+    let hooks = json!({"PreToolUse": [
+        {"matcher": "Edit|Write", "hooks": hook("changes")},
+        {"matcher": "Read", "hooks": hook("reads")},
+        {"matcher": "Bash", "hooks": hook("runs")},
+    ]});
+    w.write(
+        "home/plugins/h/hooks/hooks.json",
+        &json!({"hooks": hooks}).to_string(),
+    );
+    let mut s = w
+        .open_with(Start {
+            model: "wee-mini".into(),
+            ..w.begin()
+        })
+        .await;
+    s.turn("go").await;
+    let count = |f: &str| {
+        let at = w.path(&format!("home/plugins/h/{f}"));
+        let text = std::fs::read_to_string(at).unwrap_or_default();
+        text.matches("hook_event_name").count()
+    };
+    assert_eq!(
+        (count("changes"), count("reads"), count("runs")),
+        (2, 1, 0),
+        "{}",
+        s.told()
+    );
+}

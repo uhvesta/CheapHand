@@ -13,10 +13,12 @@ use cheaphand_core::{
     project_files, set_setting,
 };
 use cheaphand_protocol::{
-    FolderFiles, FolderInfo, Happened, Kept, PluginEntry, RpcError, SessionEntry, SessionList,
+    FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+
+use crate::plugins;
 
 /// The folder in cheaphand's own for files that clients send.
 pub(crate) const RECEIVED: &str = "received";
@@ -43,6 +45,28 @@ pub(crate) enum Task {
     Worktree {
         cwd: String,
         name: String,
+    },
+    Plugins {
+        cwd: String,
+    },
+    Skills {
+        cwd: String,
+    },
+    Add {
+        cwd: String,
+        source: String,
+    },
+    /// One plugin, or with an empty name all.
+    Update {
+        name: String,
+    },
+    Remove {
+        name: String,
+    },
+    Switch {
+        skill: bool,
+        name: String,
+        on: bool,
     },
     Export {
         cwd: String,
@@ -89,6 +113,27 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             let w = open_worktree(&folder_of(&cwd)?, &name)
                 .map_err(|e| RpcError::failed(format!("{e}.")))?;
             json!({"cwd": w.at.display().to_string(), "known": w.known})
+        }
+        Task::Plugins { cwd } => {
+            let k = Kit::gather(&load(env)?, env, &folder_of(&cwd)?);
+            json_of(plugins::plugins(home, &k))
+        }
+        Task::Skills { cwd } => {
+            let k = Kit::gather(&load(env)?, env, &folder_of(&cwd)?);
+            json_of(plugins::skills(&k))
+        }
+        Task::Add { cwd, source } => {
+            let user = env.get("HOME").map(String::as_str).unwrap_or_default();
+            json_of(plugins::add(home, &plugins::placed(&source, user, &cwd))?)
+        }
+        Task::Update { name } => json_of(plugins::update(home, &name)?),
+        Task::Remove { name } => {
+            plugins::remove(&load(env)?, &name)?;
+            json!({})
+        }
+        Task::Switch { skill, name, on } => {
+            plugins::switch(&load(env)?, skill, &name, on)?;
+            json!({})
         }
         Task::Export {
             cwd,
@@ -158,9 +203,11 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
         root: k.place.root().display().to_string(),
         trusted: k.place.trusted,
         has_files: k.place.has_project_files(),
+        // The rest is for the model alone.
         skills: k
             .skills
             .iter()
+            .filter(|s| s.named)
             .map(|s| kept(&s.name, &s.description, &s.path))
             .collect(),
         agents: k
@@ -170,7 +217,8 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
             .collect(),
         profiles: k
             .profiles
-            .list
+            .ways
+            .profiles
             .iter()
             .map(|p| {
                 kept(
@@ -188,14 +236,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
         plugins: k
             .plugins
             .iter()
-            .map(|p| PluginEntry {
-                name: p.name.clone(),
-                description: p.description.clone(),
-                version: p.version.clone(),
-                root: p.root.display().to_string(),
-                project: p.project,
-                brings: p.brings(),
-            })
+            .map(|p| plugins::entry(&c.home, p, true))
             .collect(),
         mcp_servers: k.mcp.keys().cloned().collect(),
         notes: broken.chain(k.notes).collect(),

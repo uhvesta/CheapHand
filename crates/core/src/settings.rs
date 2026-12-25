@@ -110,6 +110,8 @@ pub static SETTINGS: &[Setting] = &[
     setting("tools", List, "", &[], "Tools of the Copilot runtime to offer with every profile, such as web_fetch."),
     setting("skill_dirs", List, "", &[], "More folders of skills."),
     setting("plugins", List, "", &[], "More plugins, or folders of them."),
+    setting("plugins_off", List, "", &[], "Plugins that are switched off, by name. /plugins does the same."),
+    setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
     setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program."),

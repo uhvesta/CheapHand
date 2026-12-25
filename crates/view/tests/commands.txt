@@ -51,7 +51,7 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 42 lines, model]
+    always: [Settings: 44 lines, model]
 /settings compact_at 60%
     always: (compact_at is 60% from now on.)
 /settings compact_at much
@@ -61,7 +61,7 @@
 /settings theme
     always: [theme: 3 lines, auto]
 /settings sandbox
-    always: [Settings: 42 lines, sandbox]
+    always: [Settings: 44 lines, sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]
@@ -144,15 +144,31 @@
 /add-dir /nowhere
     always: ! There is no folder /nowhere.
 /skills
-    always: · There are no skills here. Put them in ~/.agents/skills/NAME/SKILL.md or this project's .agents/skills.
+    always: [1 skill. The model uses them by itself, or run one with /NAME: 2 lines, /tidy]
 /agents
     always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
 /profile
     always: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
 /profile none
     always: ! There is no profile none here. /profile lists them.
+/skills tidy
+    always: [/tidy: 3 lines, Run it]
+/skills off nothing
+    always: ! There is no skill nothing here. /skills lists them, and /skills add SOURCE adds some.
 /plugins
-    always: · There are no plugins here. Add one in a shell with cheaphand plugin add SOURCE.
+    always: [1 plugin: 2 lines, kit]
+/plugins kit
+    always: [kit: 2 lines, Turn it off]
+/plugins on kit
+    always: (kit is on already.)
+/plugins on
+    always: ! Say which one: /plugins on NAME.
+/plugins add
+    always: ! Say what: /plugins add SOURCE, which is a folder, OWNER/REPO on GitHub, a Git address, or NAME@ and a marketplace.
+/plugins add /nowhere
+    always: ! There is no folder /nowhere.
+/plugins frobnicate it
+    always: ! /plugins takes add SOURCE, update, remove NAME, on NAME, off NAME or reload, and nothing for the list.
 /mcp
     always: · No MCP servers are set up here. Add one in a shell with cheaphand mcp add NAME COMMAND.
 /trust

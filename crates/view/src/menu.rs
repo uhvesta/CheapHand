@@ -2,6 +2,8 @@
 
 use cheaphand_protocol::{AgentMode, Permissions, Rule, Schedule};
 
+use crate::Ask;
+
 /// What picking a line does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
@@ -55,6 +57,13 @@ pub enum Pick {
     Schedule(Schedule),
     Unschedule(u64),
     Unqueue(u64),
+    /// What can be done with a plugin or a skill.
+    Plugin(String),
+    Skill(String),
+    /// Opens the session again with the plugins and skills as they are.
+    Reload,
+    /// Asks the server for this.
+    Act(Box<Ask>),
     /// Leaves things as they are.
     Nothing,
 }

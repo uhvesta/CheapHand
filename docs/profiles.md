@@ -82,6 +82,10 @@ The built-in profiles offer it right away. One with the name of a built-in tool 
 
 A tool of your own goes through the same as any other: CheapHand asks before it runs unless a rule (`/allow deploy`) or the mode lets it, hooks see it, and it runs in the sandbox if that is on.
 
+## In a plugin
+
+A [plugin](../README.md#plugins) may have the folders `profiles/` and `tools/`, with the same files. Your own come before those of a project, those before a plugin's, and the built-in profiles come last; the first of a name wins, and so does the first profile that is for a model. `/plugins` says what each brings before a session loads it, and switches it off. A file in there that isn't meant for CheapHand, such as a `tools/package.json`, is passed over.
+
 ## When something is wrong
 
 A profile that you picked and that can't be used stops the session with the reason: a mistake in the file, a tool that isn't there, an MCP server that isn't set up. Nothing else takes its place. A mistake in a file that wasn't picked is shown when a session starts. `cheaphand profiles` lists what there is, and `cheaphand prompt --profile NAME` shows the whole prompt that comes of it.

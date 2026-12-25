@@ -42,10 +42,10 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/schedules` | Messages that are sent later |
 | `/queue` | Messages that wait for the turn to end |
 | `/add-dir FOLDER` | Another folder that belongs to the work |
-| `/skills` | List the skills (/NAME runs one) |
+| `/skills [add SOURCE\|on NAME\|off NAME]` | The skills: run, add, switch, update, remove (/NAME runs one) |
 | `/agents [NAME]` | List the named agents, or start a new session as one |
 | `/profile [NAME]` | List the [profiles](profiles.md), or start a new session with one |
-| `/plugins` | List the plugins |
+| `/plugins [add SOURCE\|remove NAME\|on NAME\|off NAME]` | The plugins: see, add, update, switch, remove |
 | `/mcp` | The MCP servers: sign in, turn on and off |
 | `/trust` | Load this project's instructions, skills and servers |
 | `/login` | Sign in to GitHub Copilot |

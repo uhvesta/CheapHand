@@ -80,6 +80,9 @@ pub struct Config {
     pub skill_dirs: Vec<PathBuf>,
     /// Plugins, or folders of them, besides those in `plugins/` of cheaphand's own folder.
     pub plugins: Vec<PathBuf>,
+    /// The names of plugins and skills that are switched off.
+    pub plugins_off: Vec<String>,
+    pub skills_off: Vec<String>,
     /// Folders whose instructions, skills and MCP servers may be loaded.
     pub trusted: Vec<PathBuf>,
     /// MCP servers by name.
@@ -280,6 +283,8 @@ impl Config {
             tools: v.texts("tools"),
             skill_dirs: v.texts("skill_dirs").iter().map(|d| expand(d)).collect(),
             plugins: v.texts("plugins").iter().map(|d| expand(d)).collect(),
+            plugins_off: v.texts("plugins_off"),
+            skills_off: v.texts("skills_off"),
             trusted: v.texts("trusted").iter().map(PathBuf::from).collect(),
             mcp: v.at("mcp_servers").clone(),
             provider: v.at("provider").clone(),

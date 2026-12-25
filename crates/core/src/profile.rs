@@ -239,13 +239,91 @@ fn text_of(path: &Path) -> Result<String, String> {
 /// Which models are small, by name, as Copilot's list last said.
 pub(crate) type Sizes = BTreeMap<String, bool>;
 
-/// The profiles and tools there are, and how a new session comes to its profile.
-#[derive(Debug, Clone)]
-pub struct Profiles {
-    pub list: Vec<Profile>,
+/// Profiles and tools from files, the first of a name winning, also where it can't be used.
+#[derive(Debug, Clone, Default)]
+pub struct Ways {
+    pub profiles: Vec<Profile>,
     pub tools: Vec<Arc<CustomTool>>,
     pub broken: Vec<Broken>,
     pub(crate) broken_tools: Vec<Broken>,
+}
+
+impl Ways {
+    /// Adds the profiles in a folder. With `others`, it is one that other programs may have files
+    /// in, and what doesn't look like a profile is none.
+    pub(crate) fn add_profiles(&mut self, dir: &Path, others: bool) {
+        for (name, path) in files_in(dir, ".md") {
+            let text = text_of(&path);
+            let meant = |t: &String| {
+                split_front(t)
+                    .is_some_and(|(h, _)| h.text().lines().any(|l| l.starts_with("tools:")))
+            };
+            if self.knows(&name) || (others && !text.as_ref().is_ok_and(meant)) {
+                continue;
+            }
+            match text.and_then(|t| Profile::read(&name, &t, Some(path.clone()))) {
+                Ok(x) => self.profiles.push(x),
+                Err(why) => self.broken.push(Broken { name, path, why }),
+            }
+        }
+    }
+
+    /// Adds the tools in a folder, in the same way.
+    pub(crate) fn add_tools(&mut self, dir: &Path, others: bool) {
+        for (name, path) in files_in(dir, ".json") {
+            let text = text_of(&path);
+            let meant = |t: &String| {
+                let v: Value = serde_json::from_str(t).unwrap_or_default();
+                !v.text("command").is_empty() && !v.text("description").is_empty()
+            };
+            if self.knows_tool(&name) || (others && !text.as_ref().is_ok_and(meant)) {
+                continue;
+            }
+            match text.and_then(|t| CustomTool::read(&name, &t, &path)) {
+                Ok(x) => self.tools.push(Arc::new(x)),
+                Err(why) => self.broken_tools.push(Broken { name, path, why }),
+            }
+        }
+    }
+
+    fn knows(&self, name: &str) -> bool {
+        self.profiles.iter().any(|x| x.name == name) || self.broken.iter().any(|b| b.name == name)
+    }
+
+    fn knows_tool(&self, name: &str) -> bool {
+        self.tools.iter().any(|t| t.name == name)
+            || self.broken_tools.iter().any(|b| b.name == name)
+    }
+
+    /// Adds those of `more` whose name isn't taken.
+    fn add(&mut self, more: &Self) {
+        for p in &more.profiles {
+            if !self.knows(&p.name) {
+                self.profiles.push(p.clone());
+            }
+        }
+        for b in &more.broken {
+            if !self.knows(&b.name) {
+                self.broken.push(b.clone());
+            }
+        }
+        for t in &more.tools {
+            if !self.knows_tool(&t.name) {
+                self.tools.push(t.clone());
+            }
+        }
+        for b in &more.broken_tools {
+            if !self.knows_tool(&b.name) {
+                self.broken_tools.push(b.clone());
+            }
+        }
+    }
+}
+
+/// The profiles and tools there are, and how a new session comes to its profile.
+#[derive(Debug, Clone)]
+pub struct Profiles {
+    pub ways: Ways,
     /// The one for every model that no rule names; empty goes by the model.
     fixed: String,
     rules: Vec<(String, String)>,
@@ -253,15 +331,15 @@ pub struct Profiles {
 
 impl Default for Profiles {
     fn default() -> Self {
-        let read = |(name, text): (&str, &str)| Profile::read(name, text, None).ok();
-        Self {
-            list: BUILT_IN.into_iter().filter_map(read).collect(),
-            tools: Vec::new(),
-            broken: Vec::new(),
-            broken_tools: Vec::new(),
-            fixed: String::new(),
-            rules: Vec::new(),
-        }
+        Self::gather(&[], std::iter::empty(), "", Vec::new())
+    }
+}
+
+fn built_in() -> Ways {
+    let read = |(name, text): (&str, &str)| Profile::read(name, text, None).ok();
+    Ways {
+        profiles: BUILT_IN.into_iter().filter_map(read).collect(),
+        ..Ways::default()
     }
 }
 
@@ -287,66 +365,52 @@ pub(crate) fn read_rules(rules: &[String]) -> Result<Vec<(String, String)>, Stri
 }
 
 impl Profiles {
-    /// The profiles in `profiles/` and the tools in `tools/` of each folder, the first of a name
-    /// winning, and after them the built-in ones.
-    pub(crate) fn gather(dirs: &[PathBuf], fixed: &str, rules: Vec<(String, String)>) -> Self {
-        let mut p = Self::default();
-        let built_in = std::mem::take(&mut p.list);
+    /// The profiles in `profiles/` and the tools in `tools/` of each folder, then those of
+    /// plugins, and after them the built-in ones. The first of a name wins.
+    pub(crate) fn gather<'a>(
+        dirs: &[PathBuf],
+        plugins: impl Iterator<Item = &'a Ways>,
+        fixed: &str,
+        rules: Vec<(String, String)>,
+    ) -> Self {
+        let mut ways = Ways::default();
         for d in dirs {
-            for (name, path) in files_in(&d.join("profiles"), ".md") {
-                if p.knows(&name) {
-                    continue;
-                }
-                match text_of(&path).and_then(|t| Profile::read(&name, &t, Some(path.clone()))) {
-                    Ok(x) => p.list.push(x),
-                    Err(why) => p.broken.push(Broken { name, path, why }),
-                }
-            }
-            for (name, path) in files_in(&d.join("tools"), ".json") {
-                if p.tools.iter().any(|t| t.name == name)
-                    || p.broken_tools.iter().any(|b| b.name == name)
-                {
-                    continue;
-                }
-                match text_of(&path).and_then(|t| CustomTool::read(&name, &t, &path)) {
-                    Ok(x) => p.tools.push(Arc::new(x)),
-                    Err(why) => p.broken_tools.push(Broken { name, path, why }),
-                }
-            }
+            ways.add_profiles(&d.join("profiles"), false);
+            ways.add_tools(&d.join("tools"), false);
         }
-        for b in built_in {
-            if !p.knows(&b.name) {
-                p.list.push(b);
-            }
+        plugins.for_each(|w| ways.add(w));
+        ways.add(&built_in());
+        Self {
+            ways,
+            fixed: Some(fixed)
+                .filter(|f| *f != "auto")
+                .unwrap_or_default()
+                .to_owned(),
+            rules,
         }
-        if fixed != "auto" {
-            fixed.clone_into(&mut p.fixed);
-        }
-        p.rules = rules;
-        p
-    }
-
-    fn knows(&self, name: &str) -> bool {
-        self.list.iter().any(|x| x.name == name) || self.broken.iter().any(|b| b.name == name)
     }
 
     /// The files that can't be used, tools too.
     pub fn all_broken(&self) -> impl Iterator<Item = &Broken> {
-        self.broken.iter().chain(&self.broken_tools)
+        self.ways.broken.iter().chain(&self.ways.broken_tools)
     }
 
     /// The profile of this name, or what is wrong with it.
     pub fn get(&self, name: &str) -> Result<&Profile, String> {
-        if let Some(b) = self.broken.iter().find(|b| b.name == name) {
+        if let Some(b) = self.ways.broken.iter().find(|b| b.name == name) {
             return Err(format!("The profile {name} can't be used. {b}."));
         }
-        self.list.iter().find(|p| p.name == name).ok_or_else(|| {
-            let names: Vec<_> = self.list.iter().map(|p| p.name.as_str()).collect();
-            format!(
-                "There is no profile {name} here. There are: {}.",
-                names.join(", ")
-            )
-        })
+        self.ways
+            .profiles
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| {
+                let names: Vec<_> = self.ways.profiles.iter().map(|p| p.name.as_str()).collect();
+                format!(
+                    "There is no profile {name} here. There are: {}.",
+                    names.join(", ")
+                )
+            })
     }
 
     /// Lets every session and sub-agent go by this one, whatever the settings say.
@@ -373,7 +437,7 @@ impl Profiles {
         if let Some(name) = rule.or(Some(&self.fixed)).filter(|n| !n.is_empty()) {
             return self.get(name).map_err(Unpicked::Bad);
         }
-        for p in &self.list {
+        for p in &self.ways.profiles {
             for m in &p.models {
                 if m != SMALL {
                     if fits(m) {
@@ -483,7 +547,7 @@ mod tests {
     #[test]
     fn without_a_setting_the_model_picks_one_that_is_built_in() {
         let p = Profiles::default();
-        assert_eq!(p.list.len(), 2, "both can be read");
+        assert_eq!(p.ways.profiles.len(), 2, "both can be read");
         for m in [
             "x-5-mini",
             "Y-Flash-2",
@@ -545,12 +609,17 @@ mod tests {
         );
         let gather = |fixed: &str, rules: &[&str]| {
             let rules: Vec<_> = rules.iter().map(|r| (*r).to_owned()).collect();
-            Profiles::gather(&[a.clone(), b.clone()], fixed, read_rules(&rules).unwrap())
+            Profiles::gather(
+                &[a.clone(), b.clone()],
+                std::iter::empty(),
+                fixed,
+                read_rules(&rules).unwrap(),
+            )
         };
         let p = gather("auto", &["local/z:30b: named"]);
         assert_eq!(p.get("mine").unwrap().prompt, "Mine.");
         assert_eq!(p.get("full").unwrap().prompt, "Full.");
-        assert_eq!(p.list.len(), 4);
+        assert_eq!(p.ways.profiles.len(), 4);
         for (m, name) in [
             ("big-1", "mine"),
             ("x-nano", "mine"),
@@ -597,7 +666,12 @@ mod tests {
             ),
         ] {
             put(t.path(), &[("profiles/lean.md", text)]);
-            let p = Profiles::gather(&[t.path().to_owned()], "lean", Vec::new());
+            let p = Profiles::gather(
+                &[t.path().to_owned()],
+                std::iter::empty(),
+                "lean",
+                Vec::new(),
+            );
             let e = p.check().unwrap_err();
             assert!(
                 e.starts_with("The profile lean can't be used. ") && e.contains(why),

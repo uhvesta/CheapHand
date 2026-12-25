@@ -251,3 +251,39 @@ async fn a_profile_is_copied_changed_and_used() {
     let o = cheaphand(&w, &["-p", "ahoy", "--profile", "none"]).await;
     assert!(!o.status.success() && text(&o.stderr).contains("There is no profile none here."));
 }
+
+#[tokio::test]
+async fn plugins_and_skills_come_and_go() {
+    let Some(w) = World::new(Script::new([])).await else {
+        return;
+    };
+    w.write(
+        "kit/skills/tidy/SKILL.md",
+        "---\ndescription: Tidies up\n---\nTidy.\n",
+    );
+    w.write("kit/skills/polish/SKILL.md", "---\nname: polish\n---\nP.\n");
+    let kit = w.path("kit").display().to_string();
+    for (args, code, says) in [
+        (vec!["plugin", "install", &kit], 0, "Added kit: 2 skills."),
+        (vec!["plugin", "list"], 0, "kit: 2 skills"),
+        (vec!["skills", "off", "tidy"], 0, "tidy is off."),
+        (vec!["skills"], 0, "tidy (off): Tidies up"),
+        (vec!["skills", "off", "none"], 2, "no skill none"),
+        (
+            vec!["skills", "remove", "polish"],
+            2,
+            "part of the plugin kit",
+        ),
+        (vec!["skills", "update", "polish"], 0, "kit is up to date."),
+        (vec!["plugin", "disable", "kit"], 0, "kit is off."),
+        (vec!["plugin"], 0, "kit (off): 2 skills"),
+        (vec!["plugin", "on", "kit"], 0, "kit is on."),
+        (vec!["plugin", "remove", "kit"], 0, "Removed kit."),
+        (vec!["skills"], 0, "There are no skills here."),
+    ] {
+        let o = cheaphand(&w, &args).await;
+        let said = text(&o.stdout) + &text(&o.stderr);
+        assert_eq!(o.status.code(), Some(code), "{args:?}: {said}");
+        assert!(said.contains(says), "{args:?}: {said}");
+    }
+}

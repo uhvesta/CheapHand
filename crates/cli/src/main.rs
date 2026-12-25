@@ -21,7 +21,7 @@ use cheaphand_core::{
 };
 use clap::{CommandFactory, Parser};
 
-use crate::args::{Cli, McpChange, PluginChange, SessionsChange, Task, Verb, words};
+use crate::args::{Cli, McpChange, SessionsChange, Task, Verb, words};
 
 /// Why the program ends without having done its job. The text is for the user.
 pub(crate) struct Stop {
@@ -132,10 +132,6 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Mcp {
             change: Some(McpChange::Import),
         }) => plugin::import_servers(&h)?,
-        Some(Verb::Plugin {
-            change: Some(PluginChange::Update { name }),
-        }) => plugin::update(&h, name)?,
-        Some(Verb::Skills) => show::skills(&h),
         Some(Verb::Mcp { change: None }) => show::mcp(&h),
         Some(Verb::Mcp {
             change:
@@ -153,18 +149,8 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         }) => {
             plugin::remove_server(&h, &name)?;
         }
-        Some(Verb::Plugin { change: None }) => show::plugins(&h),
-        Some(Verb::Plugin {
-            change: Some(PluginChange::Add { source }),
-        }) => {
-            plugin::add(&h, &source)?;
-        }
-        Some(Verb::Plugin {
-            change: Some(PluginChange::Remove { name }),
-        }) => {
-            cheaphand_core::remove_plugin(&h.config.home, &name)?;
-            say(format!("Removed {name}."));
-        }
+        Some(Verb::Skills { change }) => plugin::change(&h, change, true)?,
+        Some(Verb::Plugin { change }) => plugin::change(&h, change, false)?,
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,

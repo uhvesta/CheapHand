@@ -496,7 +496,13 @@ impl Core {
     /// Goes by this profile from now on.
     pub fn wear(&mut self, p: Profile) {
         let o = &self.opts;
-        self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
+        self.tools = Toolset::of(
+            &p,
+            &o.profiles.ways.tools,
+            o.agents,
+            o.questions,
+            &o.builtins,
+        );
         self.profile = Some(p);
     }
 

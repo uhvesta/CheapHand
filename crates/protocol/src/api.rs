@@ -121,6 +121,84 @@ pub struct PluginEntry {
     pub project: bool,
     /// What is in it, such as `2 skills, 1 hook file`.
     pub brings: String,
+    /// New sessions load it.
+    pub on: bool,
+    /// It is in cheaphand's own folder, and can be removed.
+    pub own: bool,
+    /// Where it came from, if that is known. Only then can it be updated.
+    pub source: String,
+    /// The names of its parts.
+    pub skills: Vec<String>,
+    pub agents: Vec<String>,
+    pub commands: Vec<String>,
+    pub profiles: Vec<String>,
+    pub tools: Vec<String>,
+    pub mcp_servers: Vec<String>,
+    /// How many files of hooks it has.
+    pub hooks: usize,
+    /// Parts that cheaphand has no use for.
+    pub unused: Vec<String>,
+}
+
+/// The answer to `plugin.list`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginList {
+    pub plugins: Vec<PluginEntry>,
+}
+
+/// The answer to `plugin.add`: the plugin, or what a marketplace offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginAdded {
+    pub plugin: Option<PluginEntry>,
+    /// To pick from, as `NAME@SOURCE`.
+    pub offers: Vec<PluginOffer>,
+    /// What the user should know of it.
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginOffer {
+    pub name: String,
+    pub description: String,
+}
+
+/// The answer to `plugin.update`, with the names of the plugins.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginsUpdated {
+    pub updated: Vec<String>,
+    /// There was nothing new.
+    pub same: Vec<String>,
+    /// These are as they were, and why.
+    pub failed: BTreeMap<String, String>,
+}
+
+/// A skill, whether a session is told of it or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillEntry {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+    /// New sessions have it.
+    pub on: bool,
+    /// The model is told of it, and may use it by itself.
+    pub told: bool,
+    /// The user can run it by its name.
+    pub named: bool,
+    /// `user`, `project` or `plugin`, and the name of that.
+    pub from: String,
+    pub plugin: String,
+}
+
+/// The answer to `skill.list`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillList {
+    pub skills: Vec<SkillEntry>,
 }
 
 /// What a session in a folder would load.

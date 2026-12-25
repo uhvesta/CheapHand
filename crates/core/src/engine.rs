@@ -214,7 +214,7 @@ struct Engine {
 
 /// Starts a session. What can't be known at once, such as a runtime that doesn't start, comes as
 /// an event.
-pub fn start(s: Start) -> Result<Agent, CantStart> {
+pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let mut user = Config::load(&s.env).map_err(|e| CantStart(format!("{e}.")))?;
     if s.copilot {
         user.provider = Value::Null;
@@ -285,6 +285,12 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
     } else {
         String::new()
     };
+    // After everything else, so that a plugin's program never stands in for another.
+    if let Some(path) = s.env.get_mut("PATH") {
+        for d in kit.bins() {
+            path.push_str(&format!(":{}", d.display()));
+        }
+    }
     let hook_dirs = kit
         .hooks(&c.home.join("cache/hooks"))
         .map_err(|e| CantStart(format!("The plugins' hooks can't be prepared: {e}.")))?;

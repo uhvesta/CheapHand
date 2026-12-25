@@ -194,6 +194,10 @@ impl Chat {
                     self.write(&text);
                 }
             }
+            Pick::Plugin(name) => self.offer_plugin(&name),
+            Pick::Skill(name) => self.offer_skill(&name),
+            Pick::Reload => self.reload(),
+            Pick::Act(ask) => self.act_on(*ask),
             Pick::Nothing => {}
         }
     }
@@ -228,6 +232,10 @@ impl Chat {
     pub(super) fn slash(&mut self, line: &str) -> bool {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
+        if matches!(name, "reload-plugins" | "reload-skills") {
+            self.reload();
+            return true;
+        }
         let Some(command) = known(name) else {
             // What the user keeps under a name comes before what others call something.
             if let Some(key) = setting_of(name).filter(|_| !self.keeps(name)) {
@@ -330,7 +338,7 @@ impl Chat {
             "add-dir" => self.tell_open(Command::AddDir {
                 path: rest.to_owned(),
             }),
-            "skills" => self.ask_folder(Says::Skills),
+            "skills" => self.manage(true, rest),
             "agents" if rest.is_empty() => self.ask_folder(Says::Agents),
             "agents" if !self.folder.agents.iter().any(|a| a.name == rest) => self.error(format!(
                 "There is no agent {rest} here. /agents lists them."
@@ -351,7 +359,7 @@ impl Chat {
                 self.first = Some(o);
                 self.open("");
             }
-            "plugins" => self.ask_folder(Says::Plugins),
+            "plugins" => self.manage(false, rest),
             "mcp" => self.show_when_told(Shows::Servers, Command::Mcp),
             "trust" if self.busy => self.note("The model is working; stop it first."),
             "trust" if self.folder.trusted => self.note("This folder is trusted already."),
@@ -438,6 +446,9 @@ impl Chat {
 
     /// Runs a kept message or a skill.
     fn kept(&mut self, name: &str, rest: &str) -> bool {
+        // Elsewhere what a plugin brings goes by `/PLUGIN:NAME`.
+        let own = name.split_once(':').map_or(name, |(_, own)| own);
+        let name = if self.keeps(name) { name } else { own };
         if self.folder.commands.iter().any(|c| c.name == name) {
             self.send(Command::Run {
                 name: name.to_owned(),

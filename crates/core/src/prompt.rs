@@ -74,7 +74,7 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
         Err(Unpicked::Bad(why)) => return Err(why),
         Err(Unpicked::Unsure) => return Err("The profile depends on the model.".to_owned()),
     };
-    let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
+    let tools = Toolset::of(p, &all.ways.tools, c.agents, c.questions, &c.tools);
     Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools))
 }
 
@@ -103,15 +103,20 @@ impl Prompts {
             facts.push_str(&format!("\nGit repository: {}", p.root().display()));
         }
         facts.push_str(&format!("\nSystem: {}\nDate: {}", now.system, now.today));
-        if !k.skills.is_empty() {
+        let told = || k.skills.iter().filter(|s| s.told);
+        if told().next().is_some() {
             facts.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
-            for s in &k.skills {
+            for s in told() {
                 facts.push_str(&format!(
-                    "\n- {}: {} ({})",
+                    "\n- {}: {} ({}",
                     s.name,
                     cut(&s.description, 400),
                     s.path.display()
                 ));
+                for (name, at) in &s.knows {
+                    facts.push_str(&format!("; ${name} in it is {}", at.display()));
+                }
+                facts.push(')');
             }
         }
         let mut agents = String::new();

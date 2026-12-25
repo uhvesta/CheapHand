@@ -3,6 +3,7 @@
 
 pub(crate) mod ask;
 mod events;
+mod extras;
 mod lists;
 mod models;
 pub(crate) mod questions;
@@ -11,7 +12,7 @@ mod travel;
 
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
-    Permissions, Queued, Rule, Schedule, SettingsView, TaskInfo,
+    Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
 };
 use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
 
@@ -149,6 +150,11 @@ pub struct Chat {
     pub menu: Option<Menu>,
     pub folder: FolderInfo,
     pub settings: SettingsView,
+    /// The plugins and skills, as they were last listed.
+    pub plugins: Vec<PluginEntry>,
+    pub skills: Vec<SkillEntry>,
+    /// They were changed since this session loaded them.
+    stale: bool,
     pub history: History,
     models: Vec<ModelInfo>,
     files: Vec<String>,
@@ -249,6 +255,9 @@ impl Chat {
                 path: String::new(),
                 settings: Vec::new(),
             },
+            plugins: Vec::new(),
+            skills: Vec::new(),
+            stale: false,
             history: History::default(),
             models: Vec::new(),
             files: Vec::new(),
@@ -420,6 +429,7 @@ impl Chat {
         self.servers.clear();
         self.rules.clear();
         self.moving = false;
+        self.stale = false;
         self.trip = None;
         self.shows = None;
         self.sought = None;

@@ -5,6 +5,7 @@ mod folder;
 mod hub;
 mod live;
 mod peer;
+mod plugins;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -13,7 +14,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cheaphand_core::{make_home, sweep_output};
+use cheaphand_core::{Env, make_home, own_env, sweep_output};
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
 use rustix::process::{setsid, umask};
@@ -119,6 +120,11 @@ fn sweep_received(home: &Path) {
 /// Serves until told to stop. The lock, not the socket file, says whether a server runs, so a file
 /// that a crash left behind is no obstacle.
 pub async fn serve(s: Serving) -> Result<(), ServeError> {
+    serve_in(s, own_env()).await
+}
+
+/// The same with another environment than this program's, in which the user's folders are found.
+pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     make_home(&s.home);
     if s.leave {
         // The terminal of the front end that started it isn't its own.
@@ -161,7 +167,7 @@ pub async fn serve(s: Serving) -> Result<(), ServeError> {
     ] {
         signals.push(signal(kind).map_err(at(&path))?);
     }
-    hub::run(s, listener, port, signals).await;
+    hub::run(s, env, listener, port, signals).await;
     drop(lock);
     Ok(())
 }

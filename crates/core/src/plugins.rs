@@ -1,6 +1,7 @@
 //! Plugins: folders in the format of Copilot CLI, Claude Code and the Agent Plugins specification,
-//! which bundle skills, sub-agents, slash commands, MCP servers and hooks. This file only reads
-//! them; each part then goes the way of the user's own.
+//! which bundle skills, sub-agents, slash commands, MCP servers and hooks, and may bring profiles
+//! and tools for cheaphand as well. This file only reads them; each part then goes the way of the
+//! user's own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::Config;
 use crate::json::Json;
+use crate::profile::Ways;
 use crate::skills::{Skill, collect_skills, names_in, read_skill, split_front};
 use crate::text::{first_line, one_line, plural};
 
@@ -46,6 +48,14 @@ pub struct Plugin {
     pub mcp: Map<String, Value>,
     /// Its hook settings, each a whole file.
     pub hooks: Vec<Value>,
+    /// Its profiles and tools.
+    pub ways: Ways,
+    /// It has programs of its own in `bin/`, which commands find by name.
+    pub bin: bool,
+    /// Where its programs may keep things, if they ask for such a folder.
+    pub data: Option<PathBuf>,
+    /// The plugins it says it can't do without.
+    pub needs: Vec<String>,
     /// Parts that cheaphand has no use for, by name.
     pub unused: Vec<&'static str>,
 }
@@ -57,8 +67,11 @@ impl Plugin {
             (self.skills.len(), "skill"),
             (self.agents.len(), "agent"),
             (self.prompts.len(), "command"),
+            (self.ways.profiles.len(), "profile"),
+            (self.ways.tools.len(), "tool"),
             (self.mcp.len(), "MCP server"),
             (self.hooks.len(), "hook file"),
+            (usize::from(self.bin), "folder of programs"),
         ];
         let out: Vec<_> = parts
             .iter()
@@ -71,10 +84,15 @@ impl Plugin {
             out.join(", ")
         }
     }
+
+    /// Whether it holds programs that run as the user without asking.
+    pub fn runs(&self) -> bool {
+        !self.hooks.is_empty() || !self.mcp.is_empty()
+    }
 }
 
 /// Where a plugin may keep its manifest, the first that is there wins.
-const MANIFESTS: [&str; 4] = [
+pub(crate) const MANIFESTS: [&str; 4] = [
     ".plugin/plugin.json",
     "plugin.json",
     ".github/plugin/plugin.json",
@@ -85,8 +103,13 @@ const COPILOT: &str = "com.github.copilot";
 /// The names under which plugins know their own folder.
 pub(crate) const ROOT_VARS: [&str; 3] =
     ["COPILOT_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"];
+/// The names under which they know the folder for what they keep.
+pub(crate) const DATA_VARS: [&str; 3] =
+    ["COPILOT_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA", "PLUGIN_DATA"];
+/// In a manifest that cheaphand wrote: what isn't named in it is left out.
+pub(crate) const ONLY_NAMED: &str = "only_named";
 
-/// The user's plugins, then a trusted project's. The first of a name wins.
+/// The user's plugins, then a trusted project's, on or off. The first of a name wins.
 pub(crate) fn find_plugins(
     c: &Config,
     base: &Path,
@@ -96,14 +119,14 @@ pub(crate) fn find_plugins(
     let mut out = Vec::new();
     for d in &c.plugins {
         let before = out.len();
-        add_plugins(d, false, &mut out);
+        add_plugins(&c.home, d, false, &mut out);
         if out.len() == before {
             notes.push(format!("There is no plugin in {}.", d.display()));
         }
     }
-    add_plugins(&plugins_dir(&c.home), false, &mut out);
+    add_plugins(&c.home, &plugins_dir(&c.home), false, &mut out);
     if trusted {
-        add_plugins(&base.join(".cheaphand/plugins"), true, &mut out);
+        add_plugins(&c.home, &base.join(".cheaphand/plugins"), true, &mut out);
     }
     out
 }
@@ -113,12 +136,12 @@ pub fn plugins_dir(home: &Path) -> PathBuf {
 }
 
 /// Adds the plugin at `dir`, or else those in the folders under it.
-fn add_plugins(dir: &Path, project: bool, out: &mut Vec<Plugin>) {
-    let found = match read_plugin(dir) {
+fn add_plugins(home: &Path, dir: &Path, project: bool, out: &mut Vec<Plugin>) {
+    let found = match read_plugin(home, dir) {
         Some(p) => vec![p],
         None => names_in(dir)
             .iter()
-            .filter_map(|n| read_plugin(&dir.join(n)))
+            .filter_map(|n| read_plugin(home, &dir.join(n)))
             .collect(),
     };
     for p in found {
@@ -128,28 +151,114 @@ fn add_plugins(dir: &Path, project: bool, out: &mut Vec<Plugin>) {
     }
 }
 
-pub fn read_plugin(root: &Path) -> Option<Plugin> {
-    let manifest = MANIFESTS
+/// What the names in a plugin's files stand for.
+struct Vars {
+    root: String,
+    data: String,
+    /// The options that the manifest asks the user for.
+    options: Value,
+}
+
+impl Vars {
+    /// `text` with the plugin's folders written out. Its options are looked for in the environment,
+    /// where Claude Code has them for hooks. In JSON a path stands inside a text, so it is escaped
+    /// as one.
+    fn fill(&self, text: &str, json: bool) -> String {
+        let mut out = text.to_owned();
+        for (names, to) in [(ROOT_VARS, &self.root), (DATA_VARS, &self.data)] {
+            let to = if json {
+                json!(to).to_string().trim_matches('"').to_owned()
+            } else {
+                to.clone()
+            };
+            for name in names {
+                out = out.replace(&format!("${{{name}}}"), &to);
+            }
+        }
+        const OPTION: &str = "${user_config.";
+        while let Some(at) = out.find(OPTION) {
+            let Some(len) = out[at..].find('}') else {
+                break;
+            };
+            let key = out[at + OPTION.len()..at + len].to_owned();
+            let given = self.options.at(&key).at("default");
+            let given = given.as_str().map_or_else(
+                || (given.is_number() || given.is_boolean()).then(|| given.to_string()),
+                |s| Some(s.to_owned()),
+            );
+            let given = given.filter(|g| !g.contains(['}', '"', '\\', '$']));
+            let given = given.map(|g| format!(":-{g}")).unwrap_or_default();
+            let name = key.to_uppercase();
+            out.replace_range(
+                at..=at + len,
+                &format!("${{CLAUDE_PLUGIN_OPTION_{name}{given}}}"),
+            );
+        }
+        out
+    }
+
+    fn read(&self, path: &Path) -> Value {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        serde_json::from_str(&self.fill(&text, true)).unwrap_or(Value::Null)
+    }
+}
+
+/// The path that a plugin names in itself, unless it leads out of it.
+fn within(root: &Path, name: &str) -> Option<PathBuf> {
+    let at = root.join(name.trim_start_matches("./"));
+    let real = fs::canonicalize(&at).ok()?;
+    real.starts_with(fs::canonicalize(root).ok()?).then_some(at)
+}
+
+/// One path or a list of them.
+fn paths(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(l) => l
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Reads the plugin at `root`. `home` is cheaphand's own folder, where plugins may keep things.
+pub fn read_plugin(home: &Path, root: &Path) -> Option<Plugin> {
+    let plain = |f: &&str| {
+        let v: Value =
+            serde_json::from_str(&fs::read_to_string(root.join(f)).ok()?).unwrap_or(Value::Null);
+        v.is_object().then_some(v)
+    };
+    let found = MANIFESTS
         .iter()
-        .map(|f| read_json(&root.join(f), root))
-        .find(Value::is_object);
+        .find_map(|f| Some((root.join(f), plain(f)?)));
     let lone = root.join("SKILL.md");
-    if manifest.is_none() && !lone.exists() {
+    if found.is_none() && !lone.exists() {
         return None;
     }
-    let m = manifest.unwrap_or(Value::Null);
-    let name = match m.text("name") {
+    let (manifest, first) = found.unwrap_or_default();
+    let name = match first.text("name") {
         "" => root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        n => n.to_owned(),
+        n => n.replace('/', "-"),
     };
+    let data = home.join("plugin-data").join(&name);
+    let vars = Vars {
+        root: root.display().to_string(),
+        data: data.display().to_string(),
+        options: first.at("userConfig").clone(),
+    };
+    let m = vars.read(&manifest);
+    let files = |key: &str, more: bool| part_paths(&m, key, more, root);
     let mut p = Plugin {
         description: one_line(m.text("description")),
         version: m.text("version").to_owned(),
         root: root.to_owned(),
-        mcp: plugin_servers(&m, root),
+        needs: needs(&m),
+        mcp: plugin_servers(&m, root, &vars),
+        hooks: plugin_hooks(&m, root, &vars),
         name,
         ..Plugin::default()
     };
@@ -158,94 +267,179 @@ pub fn read_plugin(root: &Path) -> Option<Plugin> {
             .ok()
             .and_then(|t| read_skill(&t, &p.name, &lone)),
     );
-    for d in part_dirs(&m, "skills", root) {
+    for d in files("skills", true) {
         collect_skills(&d, 0, &mut p.skills);
     }
-    for d in part_dirs(&m, "agents", root) {
+    for d in files("agents", false) {
         collect_agents(&d, &mut p.agents);
     }
-    for d in part_dirs(&m, "commands", root) {
+    for d in files("commands", false) {
         collect_prompts(&d, &mut p.prompts);
     }
-    let hooks = m.at("hooks");
-    if hooks.is_object() {
-        p.hooks.push(hooks.clone());
-    } else {
-        let usual = [
-            "hooks.json".to_owned(),
-            "hooks/hooks.json".to_owned(),
-            format!("{COPILOT}/hooks/hooks.json"),
-        ];
-        let files = hooks
-            .as_str()
-            .map_or(usual.to_vec(), |f| vec![f.to_owned()]);
-        p.hooks.extend(
-            files
-                .iter()
-                .map(|f| read_json(&root.join(f), root))
-                .filter(Value::is_object),
-        );
+    named_prompts(m.at("commands"), root, &mut p.prompts);
+    for s in &mut p.skills {
+        s.know(&ROOT_VARS, root);
+        s.know(&DATA_VARS, &data);
     }
-    for (key, file, what) in [
-        ("lspServers", "lsp.json", "language servers"),
-        ("extensions", "extensions", "extensions"),
-    ] {
-        // `extensions` in an Agent Plugins manifest is a client's data, not a part.
-        let named = !m.at(key).is_null() && !m.at(key).is_object();
-        if named || root.join(COPILOT).join(file).exists() {
-            p.unused.push(what);
-        }
+    p.agents
+        .iter_mut()
+        .for_each(|a| a.prompt = vars.fill(&a.prompt, false));
+    p.prompts
+        .iter_mut()
+        .for_each(|c| c.text = vars.fill(&c.text, false));
+    for d in files("profiles", false) {
+        p.ways.add_profiles(&d, true);
     }
+    for d in files("tools", false) {
+        p.ways.add_tools(&d, true);
+    }
+    p.bin = root.join("bin").is_dir();
+    let asks = |v: &Value| DATA_VARS.iter().any(|n| v.to_string().contains(n));
+    let kept = p.hooks.iter().any(asks)
+        || Value::Object(p.mcp.clone())
+            .to_string()
+            .contains(&vars.data)
+        || p.hooks.iter().any(|h| h.to_string().contains(&vars.data))
+        || p.skills.iter().any(|s| s.knows.iter().any(|k| k.1 == data))
+        || p.prompts.iter().any(|c| c.text.contains(&vars.data))
+        || p.agents.iter().any(|a| a.prompt.contains(&vars.data));
+    p.data = kept.then_some(data);
+    p.unused = unused(&m, root);
     Some(p)
 }
 
-/// The folders of one kind of part: those the manifest names, or the usual ones.
-fn part_dirs(m: &Value, key: &str, root: &Path) -> Vec<PathBuf> {
-    let mut names = m
-        .at(key)
-        .as_str()
-        .map_or_else(|| m.texts(key), |s| vec![s.to_owned()]);
-    if names.is_empty() {
-        names = vec![key.to_owned(), format!("{COPILOT}/{key}")];
-    }
-    names
+fn needs(m: &Value) -> Vec<String> {
+    let name = |v: &Value| {
+        let n = v.as_str().unwrap_or(v.text("name"));
+        (!n.is_empty()).then(|| n.to_owned())
+    };
+    m.list("dependencies").iter().filter_map(name).collect()
+}
+
+/// What it brings that cheaphand doesn't use.
+fn unused(m: &Value, root: &Path) -> Vec<&'static str> {
+    const PARTS: [(&str, &[&str], &str); 7] = [
+        (
+            "lspServers",
+            &[".lsp.json", "com.github.copilot/lsp.json"],
+            "language servers",
+        ),
+        (
+            "extensions",
+            &["com.github.copilot/extensions"],
+            "extensions",
+        ),
+        ("outputStyles", &["output-styles"], "output styles"),
+        ("workflows", &["workflows"], "workflows"),
+        ("themes", &["themes"], "themes"),
+        ("monitors", &["monitors/monitors.json"], "monitors"),
+        ("channels", &[], "channels"),
+    ];
+    let mut out: Vec<_> = PARTS
         .iter()
-        .map(|n| root.join(n.strip_prefix("./").unwrap_or(n)))
+        .filter(|(key, files, _)| {
+            let v = m.at(key);
+            // `extensions` in an Agent Plugins manifest is a client's data, not a part.
+            let named = !v.is_null() && !(*key == "extensions" && v.is_object());
+            let tried = !m.at("experimental").at(key).is_null();
+            named || tried || files.iter().any(|f| root.join(f).exists())
+        })
+        .map(|p| p.2)
+        .collect();
+    let bundle = |f: &String| f.ends_with(".mcpb") || f.ends_with(".dxt");
+    if paths(m.at("mcpServers")).iter().any(bundle) {
+        out.push("MCP bundles");
+    }
+    out
+}
+
+/// The files and folders of one kind of part: those the manifest names, or the usual folder. With
+/// `more`, the usual one counts in any case.
+fn part_paths(m: &Value, key: &str, more: bool, root: &Path) -> Vec<PathBuf> {
+    let v = m.at(key);
+    let mut names = paths(v);
+    let usual = if m.flag(ONLY_NAMED) {
+        false
+    } else {
+        v.is_null() || more
+    };
+    if usual {
+        names.extend([key.to_owned(), format!("{COPILOT}/{key}")]);
+    }
+    names.iter().filter_map(|n| within(root, n)).collect()
+}
+
+/// The commands that a manifest lists by name, each a file or its text.
+fn named_prompts(v: &Value, root: &Path, out: &mut Vec<Prompt>) {
+    for (name, c) in v.as_object().into_iter().flatten() {
+        let path = within(root, c.text("source")).filter(|p| p.is_file());
+        let text = path.as_ref().and_then(|p| fs::read_to_string(p).ok());
+        let text = text.unwrap_or_else(|| c.text("content").to_owned());
+        let Some(mut p) = Prompt::read(name, &text, path.as_deref().unwrap_or(root)) else {
+            continue;
+        };
+        if !c.text("description").is_empty() {
+            p.description = one_line(c.text("description"));
+        }
+        if !out.iter().any(|x| x.name == p.name) {
+            out.push(p);
+        }
+    }
+}
+
+/// The usual hook files, and what the manifest names or holds itself.
+fn plugin_hooks(m: &Value, root: &Path, vars: &Vars) -> Vec<Value> {
+    let own = m.at("hooks");
+    let mut files = vec![
+        "hooks.json".to_owned(),
+        "hooks/hooks.json".to_owned(),
+        format!("{COPILOT}/hooks/hooks.json"),
+    ];
+    if m.flag(ONLY_NAMED) {
+        files.clear();
+    }
+    let clean = |f: &String| f.trim_start_matches("./").to_owned();
+    for f in paths(own).iter().map(clean) {
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    let read = files
+        .iter()
+        .filter_map(|f| within(root, f))
+        .map(|f| vars.read(&f));
+    let inline = own
+        .as_array()
+        .map_or(std::slice::from_ref(own), Vec::as_slice);
+    read.chain(inline.iter().cloned())
+        .filter(|h| h.as_object().is_some_and(|o| !o.is_empty()))
         .collect()
 }
 
-/// Reads JSON in which the plugin names its own folder.
-fn read_json(path: &Path, root: &Path) -> Value {
-    let Ok(mut text) = fs::read_to_string(path) else {
-        return Value::Null;
-    };
-    // The path goes inside JSON strings, so it is escaped the way they are.
-    let quoted = json!(root.to_string_lossy()).to_string();
-    for name in ROOT_VARS {
-        text = text.replace(&format!("${{{name}}}"), quoted.trim_matches('"'));
+fn plugin_servers(m: &Value, root: &Path, vars: &Vars) -> Map<String, Value> {
+    let own = m.at("mcpServers");
+    let mut files = vec![".mcp.json".to_owned(), "mcp.json".to_owned()];
+    if m.flag(ONLY_NAMED) {
+        files.clear();
     }
-    serde_json::from_str(&text).unwrap_or(Value::Null)
-}
-
-fn plugin_servers(m: &Value, root: &Path) -> Map<String, Value> {
-    let mut v = m.at("mcpServers").clone();
-    if !v.is_object() {
-        let files = v
-            .as_str()
-            .map_or(vec![".mcp.json", "mcp.json"], |f| vec![f]);
-        let file = files
-            .iter()
-            .map(|f| read_json(&root.join(f), root))
-            .find(Value::is_object)
-            .unwrap_or(Value::Null);
-        v = if file.at("mcpServers").is_null() {
-            file
+    files.extend(paths(own));
+    let read = files
+        .iter()
+        .filter_map(|f| within(root, f))
+        .map(|f| vars.read(&f));
+    let inline = own
+        .as_array()
+        .map_or(std::slice::from_ref(own), Vec::as_slice);
+    let mut out = Map::new();
+    for v in read.chain(inline.iter().cloned()) {
+        let list = if v.at("mcpServers").is_object() {
+            v.at("mcpServers")
         } else {
-            file["mcpServers"].clone()
+            &v
         };
+        let list = list.as_object().cloned().unwrap_or_default();
+        out.extend(list.into_iter().filter(|(_, s)| s.is_object()));
     }
-    let mut out = v.as_object().cloned().unwrap_or_default();
-    out.retain(|_, s| s.is_object());
     for s in out.values_mut() {
         // A program in the plugin's own folder.
         if let Some(own) = s.text("command").strip_prefix("./") {
@@ -255,21 +449,55 @@ fn plugin_servers(m: &Value, root: &Path) -> Map<String, Value> {
     out
 }
 
-/// The Markdown files of a folder with their names, without what ends them, and their texts.
-fn markdown_in(dir: &Path) -> impl Iterator<Item = (String, String, PathBuf)> {
-    names_in(dir).into_iter().filter_map(move |n| {
-        let stem = [".agent.md", ".prompt.md", ".md"]
-            .iter()
-            .find_map(|end| n.strip_suffix(end))?
-            .to_owned();
-        let path = dir.join(&n);
-        Some((stem, fs::read_to_string(&path).ok()?, path))
-    })
+/// Folders of commands and agents may have folders in them, this deep.
+const MOST_DEPTH: usize = 3;
+
+/// The Markdown files of a folder, or `at` if it is one itself, with their names, without what
+/// ends them, and their texts.
+fn markdown_in(at: &Path) -> Vec<(String, String, PathBuf)> {
+    let mut out = Vec::new();
+    if at.is_file() {
+        out.extend(markdown(at));
+    } else {
+        markdown_under(at, 0, &mut out);
+    }
+    out
 }
 
-/// Adds the sub-agents in the Markdown files of `dir`; the first of a name wins.
-pub(crate) fn collect_agents(dir: &Path, out: &mut Vec<AgentKind>) {
-    for (stem, text, path) in markdown_in(dir) {
+fn markdown_under(dir: &Path, depth: usize, out: &mut Vec<(String, String, PathBuf)>) {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for at in names_in(dir).iter().map(|n| dir.join(n)) {
+        if at.is_dir() {
+            dirs.push(at);
+        } else {
+            files.push(at);
+        }
+    }
+    out.extend(files.iter().filter_map(|f| markdown(f)));
+    if depth < MOST_DEPTH {
+        dirs.iter().for_each(|d| markdown_under(d, depth + 1, out));
+    }
+}
+
+fn markdown(path: &Path) -> Option<(String, String, PathBuf)> {
+    let name = path.file_name()?.to_string_lossy();
+    let stem = [".agent.md", ".prompt.md", ".md"]
+        .iter()
+        .find_map(|end| name.strip_suffix(end))?;
+    // It tells people what is in the folder.
+    if stem.eq_ignore_ascii_case("readme") {
+        return None;
+    }
+    Some((
+        stem.to_owned(),
+        fs::read_to_string(path).ok()?,
+        path.to_owned(),
+    ))
+}
+
+/// Adds the sub-agents in the Markdown files of `at`; the first of a name wins.
+pub(crate) fn collect_agents(at: &Path, out: &mut Vec<AgentKind>) {
+    for (stem, text, path) in markdown_in(at) {
         let Some((head, prompt)) = split_front(&text) else {
             continue;
         };
@@ -292,31 +520,34 @@ pub(crate) fn collect_agents(dir: &Path, out: &mut Vec<AgentKind>) {
     }
 }
 
-/// Adds the slash commands in the Markdown files of `dir`; the first of a name wins.
-pub(crate) fn collect_prompts(dir: &Path, out: &mut Vec<Prompt>) {
-    for (name, text, path) in markdown_in(dir) {
-        let (description, body) = match split_front(&text) {
-            Some((head, body)) => (one_line(&head.get("description")), body),
-            None => (String::new(), text.trim().to_owned()),
-        };
-        if body.is_empty() || out.iter().any(|p| p.name == name) {
-            continue;
+/// Adds the slash commands in the Markdown files of `at`; the first of a name wins.
+pub(crate) fn collect_prompts(at: &Path, out: &mut Vec<Prompt>) {
+    for (name, text, path) in markdown_in(at) {
+        if !out.iter().any(|p| p.name == name) {
+            out.extend(Prompt::read(&name, &text, &path));
         }
-        let description = if description.is_empty() {
-            first_line(&body, 80)
-        } else {
-            description
-        };
-        out.push(Prompt {
-            name,
-            description,
-            text: body,
-            path,
-        });
     }
 }
 
 impl Prompt {
+    /// The command in a Markdown file, unless nothing is in there to send.
+    fn read(name: &str, text: &str, path: &Path) -> Option<Self> {
+        let (description, body) = match split_front(text) {
+            Some((head, body)) => (one_line(&head.get("description")), body),
+            None => (String::new(), text.trim().to_owned()),
+        };
+        (!body.is_empty()).then(|| Self {
+            name: name.to_owned(),
+            description: if description.is_empty() {
+                first_line(&body, 80)
+            } else {
+                description
+            },
+            text: body,
+            path: path.to_owned(),
+        })
+    }
+
     /// The message it sends: `$ARGUMENTS` stands for what follows its name, and `$1` to `$9` for
     /// its words. Without either, what follows is added at the end.
     pub fn fill(&self, args: &str) -> String {
@@ -383,7 +614,7 @@ mod tests {
                 ("hooks/hooks.json", r#"{"hooks": {}}"#),
             ],
         );
-        let p = read_plugin(t.path()).unwrap();
+        let p = read_plugin(t.path(), t.path()).unwrap();
         assert_eq!(
             (p.name.as_str(), p.description.as_str(), p.unused.as_slice()),
             ("tools", "a b", ["language servers"].as_slice())
@@ -409,12 +640,107 @@ mod tests {
         );
     }
 
+    /// Every way in which a manifest may name its parts.
+    #[test]
+    fn a_manifest_names_its_parts_in_many_ways() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, root) = (t.path().join("home"), t.path().join("kit"));
+        put(
+            &root,
+            &[
+                (
+                    ".claude-plugin/plugin.json",
+                    r#"{"name": "a/kit",
+                        "skills": ["./one", "./more/", "../out", "./gone"],
+                        "agents": ["./extra/deep/checker.md"],
+                        "commands": {"say": {"source": "./extra/say.md", "description": "Says it"}, "tell": {"content": "Tell ${CLAUDE_PLUGIN_ROOT}"}, "none": {}},
+                        "hooks": ["./extra/hooks.json", {"PostToolUse": []}],
+                        "mcpServers": ["./extra/servers.json", "./x.mcpb", {"c": {"command": "c", "env": {"T": "${user_config.token}", "U": "${user_config.url}"}}}],
+                        "userConfig": {"token": {"type": "string"}, "url": {"default": "https://x"}},
+                        "dependencies": ["base", {"name": "other"}],
+                        "experimental": {"themes": "./t"}}"#,
+                ),
+                ("skills/usual/SKILL.md", "---\ndescription: d\n---\n"),
+                (
+                    "one/SKILL.md",
+                    "---\nname: one\n---\nSee ${CLAUDE_SKILL_DIR}/x and $CLAUDE_PLUGIN_DATA.",
+                ),
+                (
+                    "more/two/SKILL.md",
+                    "---\nname: two\nuser-invocable: false\nwhen_to_use: always\ndescription: d\n---\n",
+                ),
+                ("../out/x/SKILL.md", "---\nname: out\n---\n"),
+                ("agents/usual.md", "---\nname: usual\n---\nX"),
+                (
+                    "extra/deep/checker.md",
+                    "---\nname: checker\n---\nIn ${CLAUDE_PLUGIN_ROOT}.",
+                ),
+                ("extra/say.md", "Say it."),
+                ("extra/hooks.json", r#"{"hooks": {"PreToolUse": []}}"#),
+                ("hooks/hooks.json", r#"{"hooks": {"Stop": []}}"#),
+                (
+                    "extra/servers.json",
+                    r#"{"mcpServers": {"a": {"command": "new"}, "b": {"command": "b"}}}"#,
+                ),
+                (".mcp.json", r#"{"mcpServers": {"a": {"command": "old"}}}"#),
+                ("profiles/way.md", "---\ntools: bash\n---\nWay."),
+                ("profiles/README.md", "Words."),
+                ("tools/t.json", r#"{"description": "d", "command": "c"}"#),
+                ("tools/package.json", r#"{"name": "x"}"#),
+                ("bin/x", ""),
+            ],
+        );
+        let p = read_plugin(&home, &root).unwrap();
+        assert_eq!(p.name, "a-kit");
+        let skills: Vec<_> = p.skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(skills, ["one", "two", "usual"]);
+        let data = home.join("plugin-data/a-kit");
+        assert_eq!(
+            p.skills[0].knows,
+            [
+                ("CLAUDE_SKILL_DIR", root.join("one")),
+                ("CLAUDE_PLUGIN_DATA", data.clone())
+            ]
+        );
+        assert_eq!(p.data, Some(data));
+        assert_eq!(
+            (p.skills[1].named, p.skills[1].description.as_str()),
+            (false, "d always")
+        );
+        assert_eq!(p.agents.len(), 1);
+        assert_eq!(p.agents[0].prompt, format!("In {}.", root.display()));
+        let commands: Vec<_> = p
+            .prompts
+            .iter()
+            .map(|c| (c.name.as_str(), c.description.as_str()))
+            .collect();
+        assert_eq!(commands[0], ("say", "Says it"));
+        assert_eq!(p.prompts[1].text, format!("Tell {}", root.display()));
+        assert_eq!((commands.len(), p.hooks.len()), (2, 3));
+        assert_eq!(p.mcp["a"]["command"], "new");
+        assert_eq!(p.mcp.len(), 3);
+        assert_eq!(
+            p.mcp["c"]["env"],
+            json!({"T": "${CLAUDE_PLUGIN_OPTION_TOKEN}", "U": "${CLAUDE_PLUGIN_OPTION_URL:-https://x}"})
+        );
+        assert_eq!(
+            (p.ways.profiles.len(), p.ways.tools.len(), p.bin),
+            (1, 1, true)
+        );
+        assert_eq!(p.ways.broken.len() + p.ways.broken_tools.len(), 0);
+        assert_eq!(p.needs, ["base", "other"]);
+        assert_eq!(p.unused, ["themes", "MCP bundles"]);
+    }
+
     #[test]
     fn a_folder_that_is_a_skill_is_a_plugin() {
         let t = tempfile::tempdir().unwrap();
-        assert!(read_plugin(t.path()).is_none());
+        assert!(read_plugin(t.path(), t.path()).is_none());
         put(t.path(), &[("SKILL.md", "---\nname: solo\n---\n")]);
-        assert_eq!(read_plugin(t.path()).unwrap().skills[0].name, "solo");
+        assert_eq!(
+            read_plugin(t.path(), t.path()).unwrap().skills[0].name,
+            "solo"
+        );
     }
 
     #[test]

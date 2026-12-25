@@ -12,16 +12,19 @@ use crate::json::Json;
 use crate::mcp::mcp_servers;
 use crate::place::Place;
 use crate::plugins::{
-    AgentKind, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
+    AgentKind, DATA_VARS, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
 };
 use crate::profile::Profiles;
-use crate::skills::{Skill, find_skills};
+use crate::skills::{Skill, SkillFrom, find_skills};
 
 #[derive(Debug, Clone)]
 pub struct Kit {
     pub place: Place,
     pub plugins: Vec<Plugin>,
     pub skills: Vec<Skill>,
+    /// Plugins that are there and switched off, and skills.
+    pub plugins_off: Vec<Plugin>,
+    pub skills_off: Vec<Skill>,
     pub agents: Vec<AgentKind>,
     pub prompts: Vec<Prompt>,
     pub profiles: Profiles,
@@ -38,14 +41,21 @@ impl Kit {
         let place = Place::find(c, cwd);
         let base = place.root();
         let mut notes = c.notes.clone();
-        let plugins = find_plugins(c, base, place.trusted, &mut notes);
+        let off = |list: &[String], name: &String| list.contains(name);
+        let (plugins, plugins_off): (Vec<_>, Vec<_>) =
+            find_plugins(c, base, place.trusted, &mut notes)
+                .into_iter()
+                .partition(|p| !off(&c.plugins_off, &p.name));
         let mut skills = find_skills(c, cwd, base, place.trusted);
         let (mut agents, mut prompts) = (Vec::new(), Vec::new());
         let mut own = vec![c.home.clone()];
         let mut hook_dirs = vec![c.home.join("hooks")];
         collect_agents(&c.home.join("agents"), &mut agents);
         collect_prompts(&c.home.join("commands"), &mut prompts);
-        collect_agents(&c.user_home.join(".copilot/agents"), &mut agents);
+        for d in [".copilot/agents", ".claude/agents"] {
+            collect_agents(&c.user_home.join(d), &mut agents);
+        }
+        collect_prompts(&c.user_home.join(".claude/commands"), &mut prompts);
         if place.trusted {
             own.push(base.join(".cheaphand"));
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
@@ -57,25 +67,33 @@ impl Kit {
             hook_dirs.extend([".cheaphand/hooks", ".github/hooks"].map(|d| base.join(d)));
         }
         for p in &plugins {
-            add_new(&mut skills, &p.skills, |s| &s.name);
+            let theirs = p.skills.iter().cloned();
+            let theirs = theirs.map(|s| Skill {
+                from: SkillFrom::Plugin(p.name.clone()),
+                ..s
+            });
+            add_new(&mut skills, &theirs.collect::<Vec<_>>(), |s| &s.name);
             add_new(&mut agents, &p.agents, |a| &a.name);
             add_new(&mut prompts, &p.prompts, |q| &q.name);
-            if !p.unused.is_empty() {
-                notes.push(format!(
-                    "The plugin {} also brings {}, which cheaphand doesn't use.",
-                    p.name,
-                    p.unused.join(" and ")
-                ));
-            }
         }
+        let (skills, skills_off) = skills
+            .into_iter()
+            .partition(|s| !off(&c.skills_off, &s.name));
         let mcp = mcp_servers(c, env, base, place.trusted, &plugins, &mut notes);
+        let ways = plugins.iter().map(|p| &p.ways);
+        // A project may say which profile it wants.
+        let theirs = place.trusted.then(|| c.in_project(base));
+        let said = theirs.as_ref().unwrap_or(c);
+        let profiles = Profiles::gather(&own, ways, &said.profile, said.profile_rules.clone());
         hook_dirs.retain(|d| d.exists());
         Self {
             plugins,
+            plugins_off,
             skills,
+            skills_off,
             agents,
             prompts,
-            profiles: Profiles::gather(&own, &c.profile, c.profile_rules.clone()),
+            profiles,
             mcp,
             hook_dirs,
             notes,
@@ -87,15 +105,25 @@ impl Kit {
     /// plugin, so each plugin's hooks are written out under `dir` with the plugin's folder named.
     pub(crate) fn hooks(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
         let mut out = self.hook_dirs.clone();
+        let project = self.place.root().to_string_lossy();
         for p in &self.plugins {
+            if let Some(d) = &p.data {
+                fs::create_dir_all(d)?;
+            }
             for (n, h) in p.hooks.iter().enumerate() {
                 let at = dir.join(format!("{}-{n}", p.name.replace('/', "-")));
                 fs::create_dir_all(&at)?;
-                fs::write(at.join("hooks.json"), hook_file(h, &p.root).to_string())?;
+                fs::write(at.join("hooks.json"), hook_file(h, p, &project).to_string())?;
                 out.push(at);
             }
         }
         Ok(out)
+    }
+
+    /// The folders with the programs of plugins, for the `PATH` of commands.
+    pub(crate) fn bins(&self) -> impl Iterator<Item = PathBuf> {
+        let with = self.plugins.iter().filter(|p| p.bin);
+        with.map(|p| p.root.join("bin"))
     }
 }
 
@@ -109,29 +137,62 @@ fn add_new<T: Clone>(to: &mut Vec<T>, from: &[T], name: impl Fn(&T) -> &String) 
 }
 
 /// Some plugins leave out the version, or the outer `hooks`.
-fn hook_file(h: &Value, root: &Path) -> Value {
+fn hook_file(h: &Value, p: &Plugin, project: &str) -> Value {
     let mut inner = if h.at("hooks").is_object() {
         h["hooks"].clone()
     } else {
         h.clone()
     };
-    with_root(&mut inner, &root.to_string_lossy());
+    let mut vars: Map<_, _> = ROOT_VARS
+        .iter()
+        .map(|n| ((*n).to_owned(), json!(p.root)))
+        .collect();
+    vars.insert("CLAUDE_PROJECT_DIR".to_owned(), json!(project));
+    if let Some(d) = &p.data {
+        vars.extend(DATA_VARS.map(|n| (n.to_owned(), json!(d))));
+    }
+    with_vars(&mut inner, &vars);
+    for event in inner.as_object_mut().into_iter().flat_map(Map::values_mut) {
+        for h in event.as_array_mut().into_iter().flatten() {
+            if let Some(m) = matcher(h.text("matcher")) {
+                h["matcher"] = json!(m);
+            }
+        }
+    }
     json!({"version": 1, "hooks": inner})
 }
 
-/// Gives every command the plugin's folder in its environment.
-fn with_root(v: &mut Value, root: &str) {
+/// What Claude Code calls the tools that go by another name here. The runtime knows the rest.
+const TOOLS: [(&str, &str); 5] = [
+    ("Write", "write"),
+    ("Read", "read"),
+    ("Task", "agent"),
+    ("Agent", "agent"),
+    ("AskUserQuestion", "ask"),
+];
+
+/// A matcher that holds for the same tools here as well, if it names any.
+fn matcher(m: &str) -> Option<String> {
+    let mut parts: Vec<_> = m.split('|').map(str::trim).collect();
+    for (theirs, own) in TOOLS {
+        if parts.contains(&theirs) && !parts.contains(&own) {
+            parts.push(own);
+        }
+    }
+    let new = parts.join("|");
+    (new != m).then_some(new)
+}
+
+/// Gives every command `vars` in its environment.
+fn with_vars(v: &mut Value, vars: &Map<String, Value>) {
     match v {
-        Value::Array(list) => list.iter_mut().for_each(|x| with_root(x, root)),
+        Value::Array(list) => list.iter_mut().for_each(|x| with_vars(x, vars)),
         Value::Object(o) => {
             if ["command", "bash", "exec"]
                 .iter()
                 .any(|k| o.contains_key(*k))
             {
-                let mut env: Map<_, _> = ROOT_VARS
-                    .iter()
-                    .map(|n| ((*n).to_owned(), json!(root)))
-                    .collect();
+                let mut env = vars.clone();
                 env.extend(
                     o.get("env")
                         .and_then(Value::as_object)
@@ -140,7 +201,7 @@ fn with_root(v: &mut Value, root: &str) {
                 );
                 o.insert("env".to_owned(), Value::Object(env));
             } else {
-                o.values_mut().for_each(|x| with_root(x, root));
+                o.values_mut().for_each(|x| with_vars(x, vars));
             }
         }
         _ => {}
@@ -154,10 +215,15 @@ mod tests {
     #[test]
     fn a_plugins_hooks_know_its_folder() {
         let h = json!({"PreToolUse": [{"matcher": "x", "hooks": [{"type": "command", "command": "a", "env": {"K": "v"}}]}]});
-        let got = hook_file(&h, Path::new("/p"));
+        let p = Plugin {
+            root: "/p".into(),
+            ..Plugin::default()
+        };
+        let got = hook_file(&h, &p, "/w");
         assert_eq!(got["version"], 1);
         let env = &got["hooks"]["PreToolUse"][0]["hooks"][0]["env"];
         assert_eq!((env.text("CLAUDE_PLUGIN_ROOT"), env.text("K")), ("/p", "v"));
+        assert_eq!(env.text("CLAUDE_PROJECT_DIR"), "/w");
     }
 
     #[test]
@@ -193,10 +259,10 @@ mod tests {
         };
         let prompt_of = |c: &Config, k: &Kit| {
             let p = k.profiles.get("lean").unwrap().clone();
-            let tools = crate::toolset::Toolset::of(&p, &k.profiles.tools, true, true, &[]);
+            let tools = crate::toolset::Toolset::of(&p, &k.profiles.ways.tools, true, true, &[]);
             crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools)
         };
-        assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.tools.is_empty());
+        assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.ways.tools.is_empty());
 
         c.trust(&root).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));

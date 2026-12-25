@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cheaphand_client::{Client, Events, connect};
 use cheaphand_protocol::{Command, Event, OpenSession};
-use cheaphand_server::{Serving, serve};
+use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
 use cheaphand_view::{Ask, Body, Chat, Effect, builtins};
 use serde_json::{Value, json};
@@ -34,13 +34,19 @@ impl Front {
     async fn new(script: Script) -> Option<Self> {
         let mut w = World::new(script).await?;
         w.set("trusted", json!([w.path("work")]));
+        w.write("home/plugins/kit/plugin.json", r#"{"name": "kit"}"#);
+        w.write(
+            "home/plugins/kit/skills/tidy/SKILL.md",
+            "---\ndescription: Tidies up\n---\nTidy.\n",
+        );
         let s = Serving {
             home: w.path("home"),
             leave: false,
             port: None,
             build: "test".into(),
         };
-        tokio::spawn(async move { serve(s).await.expect("a server") });
+        let env = w.env();
+        tokio::spawn(async move { serve_in(s, env).await.expect("a server") });
         let from = Instant::now();
         let (client, events) = loop {
             match connect(&w.path("home")).await {
@@ -268,7 +274,15 @@ const TYPED: &[&str] = &[
     "/agents",
     "/profile",
     "/profile none",
+    "/skills tidy",
+    "/skills off nothing",
     "/plugins",
+    "/plugins kit",
+    "/plugins on kit",
+    "/plugins on",
+    "/plugins add",
+    "/plugins add /nowhere",
+    "/plugins frobnicate it",
     "/mcp",
     "/trust",
     "/resume",
@@ -406,6 +420,89 @@ async fn every_command_in_every_state() {
         lines.collect::<Vec<_>>().join("\n")
     };
     panic!("--- it was\n{}\n--- it is\n{}", near(was), near(&now));
+}
+
+/// Plugins and skills from `/plugins` and `/skills`, picked from the lists and typed, before and
+/// after something was said.
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_and_skills_are_looked_after() {
+    let Some(mut f) = Front::new(Script::new([says("Hello."), says("Hello again.")])).await else {
+        return;
+    };
+    f.w.write(
+        "market/marketplace.json",
+        r#"{"plugins": [{"name": "extra", "source": "./extra"}, {"name": "more", "source": "./more"}]}"#,
+    );
+    f.w.write(
+        "market/extra/skills/polish/SKILL.md",
+        "---\ndescription: Polishes\n---\nPolish.\n",
+    );
+    let system = |f: &Front| f.w.model.last("system", None);
+    let pick = |f: &mut Front, label: &str| {
+        let m = f.chat.menu.as_ref().expect("a list");
+        let item = m.shown().into_iter().find(|i| i.label == label);
+        let labels: Vec<_> = m.shown().iter().map(|i| i.label.clone()).collect();
+        let item = item.unwrap_or_else(|| panic!("no {label} in {labels:?}"));
+        let pick = item.pick.clone();
+        f.chat.pick(pick);
+    };
+    let last = |f: &Front| match f.chat.entries.last().map(|e| &e.body) {
+        Some(Body::Note(t) | Body::Error(t)) => t.clone(),
+        b => panic!("{b:?}"),
+    };
+
+    // Nothing was said yet, so the session begins anew with what is added.
+    let before = f.chat.session.clone();
+    f.submit("/plugins marketplace add ../market");
+    f.settle().await;
+    pick(&mut f, "extra");
+    f.until(|c| c.ready && matches!(c.entries.last().map(|e| &e.body), Some(Body::Note(_))))
+        .await;
+    assert_eq!(last(&f), "Added extra: 1 skill.");
+    assert_ne!(f.chat.session, before);
+    f.turn("hi").await;
+    assert!(system(&f).contains("- polish: ") && system(&f).contains("- tidy: "));
+
+    // Now it goes on as it is until it is told to load what there is.
+    let before = f.chat.session.clone();
+    f.submit("/skills");
+    f.settle().await;
+    pick(&mut f, "/tidy");
+    pick(&mut f, "Turn it off");
+    f.settle().await;
+    let m = f.chat.menu.clone().expect("the list again");
+    assert_eq!(m.chosen().unwrap().label, "/tidy");
+    assert!(m.chosen().unwrap().hint.starts_with("off, of kit"));
+    f.submit("/plugins remove extra");
+    f.settle().await;
+    assert_eq!(
+        last(&f),
+        "Removed extra. That holds for new sessions, and for this one after /plugins reload."
+    );
+    assert_eq!(f.chat.session, before);
+    f.submit("/plugins");
+    f.settle().await;
+    pick(&mut f, "Use the changes here too");
+    f.until(|c| c.ready).await;
+    f.settle().await;
+    assert_eq!(f.chat.session, before);
+    f.turn("hi again").await;
+    let now = system(&f);
+    assert!(
+        !now.contains("- polish: ") && !now.contains("- tidy: "),
+        "{now}"
+    );
+
+    for (line, says) in [
+        ("/skills on tidy", "tidy is on. That holds"),
+        ("/plugins disable kit", "kit is off. That holds"),
+        ("/plugins update", "There are no plugins to update."),
+        ("/plugins remove extra", "There is no plugin extra in "),
+    ] {
+        f.submit(line);
+        f.settle().await;
+        assert!(last(&f).starts_with(says), "{line}: {}", last(&f));
+    }
 }
 
 /// None is left out here without a reason.

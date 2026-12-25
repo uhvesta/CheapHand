@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_yaml_ng::Value as Yaml;
 
 use crate::config::Config;
+use crate::plugins::{DATA_VARS, ROOT_VARS};
 use crate::text::one_line;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,37 @@ pub struct Skill {
     pub description: String,
     /// The path of its `SKILL.md`.
     pub path: PathBuf,
+    /// The model is told of it. One that isn't waits for its user, who runs it as `/name`.
+    pub told: bool,
+    /// The user can run it by its name. One that can't is for the model alone.
+    pub named: bool,
+    /// Names in its text and what they stand for, since the model reads the file as it is.
+    pub knows: Vec<(&'static str, PathBuf)>,
+    pub from: SkillFrom,
+}
+
+/// Who brings a skill.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SkillFrom {
+    #[default]
+    User,
+    Project,
+    /// The plugin of this name.
+    Plugin(String),
+}
+
+/// How other tools name a skill's own folder in its text.
+const DIR_VAR: &str = "CLAUDE_SKILL_DIR";
+
+impl Skill {
+    /// Remembers what `names` stand for, if its text has them.
+    pub(crate) fn know(&mut self, names: &[&'static str], to: &Path) {
+        for (n, at) in &mut self.knows {
+            if at.as_os_str().is_empty() && names.contains(n) {
+                to.clone_into(at);
+            }
+        }
+    }
 }
 
 /// Where a repository keeps skills, relative to its root and to the working directory.
@@ -32,16 +64,24 @@ const MOST_DEPTH: usize = 3;
 pub(crate) fn find_skills(c: &Config, cwd: &Path, root: &Path, trusted: bool) -> Vec<Skill> {
     let mut dirs = vec![c.home.join("skills")];
     dirs.extend(c.skill_dirs.iter().cloned());
-    dirs.extend([".agents/skills", ".copilot/skills"].map(|d| c.user_home.join(d)));
-    if trusted {
-        dirs.extend(PROJECT_DIRS.map(|d| cwd.join(d)));
-        if root != cwd {
-            dirs.extend(PROJECT_DIRS.map(|d| root.join(d)));
-        }
-    }
+    dirs.extend(
+        [".agents/skills", ".copilot/skills", ".claude/skills"].map(|d| c.user_home.join(d)),
+    );
     let mut out = Vec::new();
     for d in dirs {
         collect_skills(&d, 0, &mut out);
+    }
+    if trusted {
+        let own = out.len();
+        // From the folder up to the repository's root, as others look for them.
+        for up in cwd.ancestors().take_while(|d| d.starts_with(root)) {
+            for d in PROJECT_DIRS {
+                collect_skills(&up.join(d), 0, &mut out);
+            }
+        }
+        for s in &mut out[own..] {
+            s.from = SkillFrom::Project;
+        }
     }
     out
 }
@@ -61,6 +101,15 @@ pub(crate) fn names_in(dir: &Path) -> Vec<String> {
 
 /// Adds the skills under `dir`: a folder that holds a `SKILL.md` is one, any other is searched.
 pub(crate) fn collect_skills(dir: &Path, depth: usize, out: &mut Vec<Skill>) {
+    let own = dir.join("SKILL.md");
+    if depth == 0
+        && let Ok(text) = fs::read_to_string(&own)
+    {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+        let skill = read_skill(&text, &name.unwrap_or_default(), &own);
+        out.extend(skill.filter(|s| !out.iter().any(|x| x.name == s.name)));
+        return;
+    }
     for name in names_in(dir) {
         let at = dir.join(&name);
         let file = at.join("SKILL.md");
@@ -82,14 +131,35 @@ pub(crate) fn collect_skills(dir: &Path, depth: usize, out: &mut Vec<Skill>) {
 pub(crate) fn read_skill(text: &str, dir: &str, path: &Path) -> Option<Skill> {
     let (head, _) = split_front(text)?;
     let name = head.get("name");
+    let folder = path.parent().unwrap_or(path);
+    let mut knows = Vec::new();
+    if text.contains(DIR_VAR) {
+        knows.push((DIR_VAR, folder.to_owned()));
+    }
+    let known = ROOT_VARS.iter().chain(&DATA_VARS);
+    // `PLUGIN_ROOT` is in the others too, so each is looked for as it is written.
+    let used = |n: &&&str| {
+        [format!("${{{n}}}"), format!("${n}")]
+            .iter()
+            .any(|w| text.contains(w))
+    };
+    knows.extend(known.filter(used).map(|n| (*n, PathBuf::new())));
     Some(Skill {
+        told: head.get("disable-model-invocation") != "true",
+        named: head.get("user-invocable") != "false",
+        knows,
+        from: SkillFrom::User,
         name: if name.is_empty() {
             dir.to_owned()
         } else {
             name
         },
         // One line is what the model gets, so a folded description is unfolded.
-        description: one_line(&head.get("description")),
+        description: one_line(&format!(
+            "{} {}",
+            head.get("description"),
+            head.get("when_to_use")
+        )),
         path: path.to_owned(),
     })
 }

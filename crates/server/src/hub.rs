@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_core::{
-    Agent, CantStart, Config, Env, Start, delete_sessions, find_runtime, own_env,
-};
+use cheaphand_core::{Agent, CantStart, Config, Env, Start, delete_sessions, find_runtime};
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
@@ -97,12 +95,12 @@ pub(crate) struct Port {
 
 pub(crate) async fn run(
     s: Serving,
+    mut env: Env,
     listener: UnixListener,
     port: Option<Port>,
     mut signals: Vec<Signal>,
 ) {
     let (notes, mut inbox) = mpsc::unbounded_channel();
-    let mut env = own_env();
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
     let mut h = Hub {
@@ -377,6 +375,21 @@ impl Hub {
             "folder.trust" => Task::Folder {
                 cwd: text("cwd"),
                 trust: true,
+            },
+            "plugin.list" => Task::Plugins { cwd: text("cwd") },
+            "plugin.add" => Task::Add {
+                cwd: text("cwd"),
+                source: text("source"),
+            },
+            "plugin.update" => Task::Update { name: text("name") },
+            "plugin.remove" => Task::Remove { name: text("name") },
+            "skill.list" => Task::Skills { cwd: text("cwd") },
+            "plugin.switch" | "skill.switch" => Task::Switch {
+                skill: method == "skill.switch",
+                name: text("name"),
+                on: p["on"]
+                    .as_bool()
+                    .ok_or_else(|| RpcError::bad(format!("{method}: \"on\" is true or false.")))?,
             },
             "session.open" => {
                 // An older way to say it.

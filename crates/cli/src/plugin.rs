@@ -2,25 +2,107 @@
 
 use std::fs;
 
-use cheaphand_core::{add_plugin, updatable_plugins, update_plugin};
+use cheaphand_core::{
+    Kit, Skill, SkillFrom, add_plugin, remove_plugin, switch_plugin, switch_skill,
+    updatable_plugins, update_plugin,
+};
 use serde_json::{Map, Value, json};
 
-use crate::{Here, Stop, say};
+use crate::args::PluginChange;
+use crate::{Here, Stop, say, show};
 
-pub(crate) fn add(h: &Here, source: &str) -> Result<(), Stop> {
+/// What is asked for of the plugins, or with `skill` of the skills. Those are added as plugins
+/// too, which a folder with nothing but skills is.
+pub(crate) fn change(h: &Here, c: Option<PluginChange>, skill: bool) -> Result<(), Stop> {
+    match c {
+        None | Some(PluginChange::List) if skill => show::skills(h),
+        None | Some(PluginChange::List) => show::plugins(h),
+        Some(PluginChange::Add { source }) => add(h, &source)?,
+        Some(PluginChange::Update { name: Some(n) }) if skill => {
+            let k = h.kit();
+            let SkillFrom::Plugin(of) = &find_skill(&k, &n)?.from else {
+                return Err(Stop::usage(format!("{n} wasn't added with cheaphand")));
+            };
+            update(h, Some(of.clone()))?;
+        }
+        Some(PluginChange::Update { name }) => update(h, name)?,
+        Some(PluginChange::Remove { name }) => remove(h, &name, skill)?,
+        Some(PluginChange::On { name }) => switch(h, &name, skill, true)?,
+        Some(PluginChange::Off { name }) => switch(h, &name, skill, false)?,
+    }
+    Ok(())
+}
+
+fn add(h: &Here, source: &str) -> Result<(), Stop> {
     let a = add_plugin(&h.config.home, source)?;
     let (name, brings) = (&a.plugin.name, a.plugin.brings());
     say(format!(
         "Added {name}: {brings}. It is in {}, and new sessions load it.",
         h.short(&a.at)
     ));
-    if a.runs {
-        say("Its hooks and MCP servers are programs that run as you, without asking.");
-    }
+    a.notes().iter().for_each(say);
     Ok(())
 }
 
-pub(crate) fn update(h: &Here, name: Option<String>) -> Result<(), Stop> {
+/// Takes a plugin out, or a skill that is one.
+fn remove(h: &Here, name: &str, skill: bool) -> Result<(), Stop> {
+    let name = if skill {
+        let k = h.kit();
+        let s = find_skill(&k, name)?;
+        let of = match &s.from {
+            SkillFrom::Plugin(p) => p.clone(),
+            _ => {
+                let at = h.short(&s.path);
+                return Err(Stop::usage(format!(
+                    "{name} is a file of yours or the project's: {at}. Delete it there, or keep it and switch it off with cheaphand skills off {name}"
+                )));
+            }
+        };
+        let mut all = k.plugins.iter().chain(&k.plugins_off);
+        if all.any(|p| p.name == of && p.brings() != "1 skill") {
+            return Err(Stop::usage(format!(
+                "{name} is part of the plugin {of}. Switch it off with cheaphand skills off {name}, or remove the plugin"
+            )));
+        }
+        of
+    } else {
+        name.to_owned()
+    };
+    remove_plugin(&h.config.home, &name)?;
+    if h.config.plugins_off.contains(&name) {
+        switch_plugin(&h.config, &name, true)?;
+    }
+    say(format!("Removed {name}."));
+    Ok(())
+}
+
+fn find_skill<'a>(k: &'a Kit, name: &str) -> Result<&'a Skill, Stop> {
+    let mut all = k.skills.iter().chain(&k.skills_off);
+    all.find(|s| s.name == name)
+        .ok_or_else(|| Stop::usage(format!("There is no skill {name} here")))
+}
+
+fn switch(h: &Here, name: &str, skill: bool, on: bool) -> Result<(), Stop> {
+    let k = h.kit();
+    if skill {
+        find_skill(&k, name)?;
+        switch_skill(&h.config, name, on)?;
+    } else {
+        let mut all = k.plugins.iter().chain(&k.plugins_off);
+        if !all.any(|p| p.name == name) {
+            return Err(Stop::usage(format!("There is no plugin {name} here")));
+        }
+        switch_plugin(&h.config, name, on)?;
+    }
+    say(if on {
+        format!("{name} is on. New sessions load it.")
+    } else {
+        format!("{name} is off. New sessions go without it.")
+    });
+    Ok(())
+}
+
+fn update(h: &Here, name: Option<String>) -> Result<(), Stop> {
     let home = &h.config.home;
     let names = name.map_or_else(|| updatable_plugins(home), |n| vec![n]);
     if names.is_empty() {

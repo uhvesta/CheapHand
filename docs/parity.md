@@ -69,13 +69,13 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 
 | | Here | How, or why not |
 |---|---|---|
-| Skills | Yes | The usual folders of Copilot CLI and the shared `.agents/skills`; the model gets one line for each |
+| Skills | Yes | The usual folders of both and the shared `.agents/skills`; the model gets one line for each. `/skills` adds and switches them |
 | Slash commands of your own | Yes | Markdown files with `$ARGUMENTS` and `$1` |
 | Sub-agents that start their own | Yes | `agent_depth`, off until you set it, up to 5 levels that share the six places |
 | Named agents | Yes | As sub-agents, or for the whole session with `--agent` or `/agents NAME` |
 | Hooks | Yes | Run by the Copilot runtime, in its format and in Claude Code's |
 | MCP servers | Yes | Local and over HTTP, sign-in, on and off; `cheaphand mcp import` copies yours from the other two |
-| Plugins and marketplaces | Yes | `cheaphand plugin add`, `NAME@MARKETPLACE`, `update`, `remove` |
+| Plugins and marketplaces | Yes | `/plugins` and `cheaphand plugin`: add, `NAME@MARKETPLACE`, update, on, off, remove. [What of them isn't used](#plugins-of-the-other-two) |
 | Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
 | Your own system prompt and tools | Yes | [Profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |
 | Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md` or a profile |
@@ -107,5 +107,19 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Updating itself, telemetry, feedback forms, release notes in the program | No | It sends nothing about you anywhere |
 | Web search and fetching | Partly | `curl` in `bash`, `"tools": ["web_fetch"]`, or an MCP server |
 | Driving a browser or the desktop | No | An MCP server does it for those who need it |
+
+## Plugins of the other two
+
+178 plugins were added and read as they are on December 25, 2026: those that the marketplaces `awesome-copilot`, `claude-plugins-official` and `anthropics/skills` keep themselves. Every skill, agent, command and hook file in them was found. These are the differences:
+
+- **Not used:** language servers, Copilot's extensions, output styles, themes, workflows, monitors, channels and MCP bundles (`.mcpb`). `/plugins` names what a plugin has of these. About one in three in `awesome-copilot` is an extension and nothing else.
+- **Names:** what a plugin brings goes by its own name, and the first of a name wins. `/PLUGIN:NAME` works too.
+- **Skills:** the model reads the file itself, so `$ARGUMENTS` in it isn't filled in; what you write after `/NAME` stands beside it. Of the front matter, `name`, `description`, `when_to_use`, `disable-model-invocation` and `user-invocable` count. Others, such as `allowed-tools`, `model` and `context: fork`, don't.
+- **Commands:** `$ARGUMENTS` and `$1` to `$9` are filled in. A line such as `` !`git status` `` isn't run, and the model sees it as it is.
+- **Agents:** `model` counts where it names one in full, and `tools` doesn't.
+- **Hooks:** they run in the runtime, and Claude Code's names for tools (`Bash`, `Edit`, `Write`, `Read`, `Task`) mean the ones here. The arguments have the names they have here, so a file is `path` and not `file_path`.
+- **Options:** what a plugin asks its user for (`userConfig`) is read from the environment, as `CLAUDE_PLUGIN_OPTION_NAME`. A server that lacks one is left out, with a note.
+- **Settings:** hooks and permissions in `.claude/settings.json` aren't read.
+- **Sources:** folders, Git with a branch or commit, and GitHub. Not npm, zip archives or commands.
 
 What it costs: a first request takes about 540 tokens here, with the prompt and all three tools, or about 790 with the five that a small model gets.

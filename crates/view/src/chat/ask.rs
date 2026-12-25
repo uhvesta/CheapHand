@@ -1,7 +1,8 @@
 //! What is asked of the server, and what its answers do.
 
 use cheaphand_protocol::{
-    Command, FolderFiles, OpenSession, Opened, SessionEntry, SessionList, SettingsView,
+    Command, FolderFiles, OpenSession, Opened, PluginList, SessionEntry, SessionList, SettingsView,
+    SkillList,
 };
 use cheaphand_text::{cut, duration, plural, tilde};
 use serde::de::DeserializeOwned;
@@ -13,8 +14,6 @@ use crate::menu::{Item, Menu, Pick};
 /// What to tell of the folder once it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Says {
-    Skills,
-    Plugins,
     Agents,
     Profiles,
 }
@@ -57,6 +56,34 @@ pub enum Ask {
         session: String,
         path: String,
     },
+    /// The plugins, or the skills, of a folder: to show them, or the one of this name, or to
+    /// switch that one if it isn't `to` yet.
+    Extras {
+        cwd: String,
+        skills: bool,
+        name: String,
+        to: Option<bool>,
+    },
+    /// Adds a plugin, or shows what a marketplace offers.
+    AddPlugin {
+        /// Where a folder that is named may be.
+        cwd: String,
+        source: String,
+    },
+    /// One plugin, or with an empty name all.
+    UpdatePlugins {
+        name: String,
+    },
+    RemovePlugin {
+        name: String,
+    },
+    Switch {
+        skill: bool,
+        name: String,
+        on: bool,
+        /// Shows the list once more.
+        again: bool,
+    },
 }
 
 impl Ask {
@@ -77,6 +104,25 @@ impl Ask {
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
             Self::Settings { .. } => ("settings.get", json!({})),
             Self::Set { key, value, .. } => ("settings.set", json!({"key": key, "value": value})),
+            Self::Extras { cwd, skills, .. } => (
+                if *skills { "skill.list" } else { "plugin.list" },
+                json!({"cwd": cwd}),
+            ),
+            Self::AddPlugin { cwd, source } => {
+                ("plugin.add", json!({"cwd": cwd, "source": source}))
+            }
+            Self::UpdatePlugins { name } => ("plugin.update", json!({"name": name})),
+            Self::RemovePlugin { name } => ("plugin.remove", json!({"name": name})),
+            Self::Switch {
+                skill, name, on, ..
+            } => (
+                if *skill {
+                    "skill.switch"
+                } else {
+                    "plugin.switch"
+                },
+                json!({"name": name, "on": on}),
+            ),
             Self::Export { session, path } => {
                 ("session.export", json!({"session": session, "path": path}))
             }
@@ -93,6 +139,10 @@ impl Chat {
     /// The server answered.
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
         let opens = matches!(ask, Ask::Open(_));
+        if matches!(ask, Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. }) {
+            // It says that this is being fetched.
+            self.flash = None;
+        }
         if let Err(why) = answer.and_then(|v| self.take_answer(ask, v)) {
             self.moving = false;
             self.error(why);
@@ -135,8 +185,6 @@ impl Chat {
                 self.folder = read(v)?;
                 match says {
                     None => {}
-                    Some(Says::Skills) => self.tell_skills(),
-                    Some(Says::Plugins) => self.tell_plugins(),
                     Some(Says::Agents) => self.tell_agents(),
                     Some(Says::Profiles) => self.tell_profiles(),
                 }
@@ -181,13 +229,31 @@ impl Chat {
                 };
                 self.note(format!("Wrote the conversation to {path}{here}."));
             }
+            Ask::Extras {
+                skills, name, to, ..
+            } => {
+                if skills {
+                    self.take_skills(read::<SkillList>(v)?.skills, &name, to);
+                } else {
+                    self.take_plugins(read::<PluginList>(v)?.plugins, &name, to);
+                }
+            }
+            Ask::AddPlugin { source, .. } => self.plugin_added(read(v)?, &source),
+            Ask::UpdatePlugins { .. } => self.plugins_updated(&read(v)?),
+            Ask::RemovePlugin { name } => self.plugin_removed(&name),
+            Ask::Switch {
+                skill,
+                name,
+                on,
+                again,
+            } => self.switched(skill, &name, on, again),
             Ask::Close(_) | Ask::Leave(_) | Ask::Command { .. } => {}
         }
         Ok(())
     }
 
     /// Opens the session again, so that it loads what is new, and says why. What was said stays.
-    fn start_over(&mut self, why: &str) {
+    pub(super) fn start_over(&mut self, why: &str) {
         if self.has_talk() {
             let id = self.session.clone();
             self.open(&id);
@@ -203,35 +269,7 @@ impl Chat {
             self.first = Some(o);
             self.open("");
         }
-        self.later = Some(why.to_owned());
-    }
-
-    fn tell_skills(&mut self) {
-        if self.folder.skills.is_empty() {
-            return self.note("There are no skills here. Put them in ~/.agents/skills/NAME/SKILL.md or this project's .agents/skills.");
-        }
-        let mut text = "Skills (the model uses them by itself, or run one with /NAME):".to_owned();
-        for k in &self.folder.skills {
-            text.push_str(&format!("\n  /{}  {}", k.name, cut(&k.description, 100)));
-        }
-        self.note(text);
-    }
-
-    fn tell_plugins(&mut self) {
-        if self.folder.plugins.is_empty() {
-            return self.note(
-                "There are no plugins here. Add one in a shell with cheaphand plugin add SOURCE.",
-            );
-        }
-        let mut text = "Plugins:".to_owned();
-        for p in &self.folder.plugins {
-            let whose = if p.project { ", from this project" } else { "" };
-            text.push_str(&format!(
-                "\n  {} {}  {}{whose}",
-                p.name, p.version, p.brings
-            ));
-        }
-        self.note(text);
+        self.later = Some(why.to_owned()).filter(|w| !w.is_empty());
     }
 
     fn tell_agents(&mut self) {

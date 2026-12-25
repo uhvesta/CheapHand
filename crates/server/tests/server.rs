@@ -7,9 +7,9 @@ use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
     Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, RpcError, socket_path,
 };
-use cheaphand_server::{Serving, serve};
+use cheaphand_server::{Serving, serve, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -40,7 +40,8 @@ impl Rig {
             port,
             build: "test".into(),
         };
-        let server = tokio::spawn(async move { serve(s).await.expect("a server") });
+        let env = w.env();
+        let server = tokio::spawn(async move { serve_in(s, env).await.expect("a server") });
         Some(Self { w, server })
     }
 
@@ -498,4 +499,122 @@ async fn nothing_is_lost_or_doubled_by_a_cut() {
     assert_eq!(of(&f), of(&g));
     r.end(&f).await;
     cuts.abort();
+}
+
+#[tokio::test]
+async fn plugins_are_managed_from_afar() {
+    let Some(r) = Rig::new(Script::new([says("hi"), says("hi")])).await else {
+        return;
+    };
+    let put = |f: &str, text: &str| r.w.write(f, text);
+    put(
+        "market/marketplace.json",
+        r#"{"plugins": [{"name": "kit", "description": "For work", "source": "./kit"}]}"#,
+    );
+    put(
+        "market/kit/plugin.json",
+        r#"{"name": "kit", "version": "1"}"#,
+    );
+    put(
+        "market/kit/skills/tidy/SKILL.md",
+        "---\ndescription: Tidies up\n---\nTidy.\n",
+    );
+    put(
+        "market/kit/tools/t.json",
+        r#"{"description": "d", "command": "c"}"#,
+    );
+    put(
+        "market/kit/hooks.json",
+        r#"{"hooks": {"stop": [{"type": "command", "bash": "true"}]}}"#,
+    );
+    let mut f = r.front().await;
+    let cwd = r.new_session().cwd;
+    let call = |method: &str, mut params: Value| {
+        params["cwd"] = json!(cwd);
+        f.client.call(method, params)
+    };
+    let got = call("plugin.add", json!({"source": "../market"})).await;
+    assert_eq!(
+        got.unwrap(),
+        json!({"plugin": null, "offers": [{"name": "kit", "description": "For work"}], "notes": []})
+    );
+    let added = call("plugin.add", json!({"source": "kit@../market"}))
+        .await
+        .unwrap();
+    assert_eq!(added["plugin"]["brings"], "1 skill, 1 tool, 1 hook file");
+    assert!(added["notes"][0].as_str().unwrap().contains("run as you"));
+    let e = call("plugin.add", json!({"source": "kit@../market"})).await;
+    assert!(e.unwrap_err().message.contains("already"));
+
+    let list = call("plugin.list", json!({})).await.unwrap();
+    let kit = &list["plugins"][0];
+    assert_eq!(
+        (
+            &kit["on"],
+            &kit["own"],
+            &kit["skills"],
+            &kit["tools"],
+            &kit["hooks"]
+        ),
+        (
+            &json!(true),
+            &json!(true),
+            &json!(["tidy"]),
+            &json!(["t"]),
+            &json!(1)
+        )
+    );
+    let skills = call("skill.list", json!({})).await.unwrap();
+    let tidy = skills["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "tidy");
+    let tidy = tidy.unwrap();
+    assert_eq!(
+        (&tidy["from"], &tidy["plugin"], &tidy["on"]),
+        (&json!("plugin"), &json!("kit"), &json!(true))
+    );
+
+    call("skill.switch", json!({"name": "tidy", "on": false}))
+        .await
+        .unwrap();
+    let has = |i: cheaphand_protocol::FolderInfo| {
+        (i.skills.iter().any(|s| s.name == "tidy"), i.plugins.len())
+    };
+    assert_eq!(has(f.client.folder(&cwd).await.unwrap()), (false, 1));
+    call("skill.switch", json!({"name": "tidy", "on": true}))
+        .await
+        .unwrap();
+    call("plugin.switch", json!({"name": "kit", "on": false}))
+        .await
+        .unwrap();
+    assert_eq!(has(f.client.folder(&cwd).await.unwrap()), (false, 0));
+    let list = call("plugin.list", json!({})).await.unwrap();
+    assert_eq!(list["plugins"][0]["on"], false);
+    call("plugin.switch", json!({"name": "kit", "on": true}))
+        .await
+        .unwrap();
+    assert!(call("plugin.switch", json!({"name": "kit"})).await.is_err());
+
+    let same = call("plugin.update", json!({})).await.unwrap();
+    assert_eq!(same, json!({"updated": [], "same": ["kit"], "failed": {}}));
+    put(
+        "market/kit/plugin.json",
+        r#"{"name": "kit", "version": "2"}"#,
+    );
+    let new = call("plugin.update", json!({"name": "kit"})).await.unwrap();
+    assert_eq!(new["updated"], json!(["kit"]));
+    call("plugin.remove", json!({"name": "kit"})).await.unwrap();
+    assert!(call("plugin.remove", json!({"name": "kit"})).await.is_err());
+    let list = call("plugin.list", json!({})).await.unwrap();
+    assert_eq!(list["plugins"], json!([]));
+
+    // What an open session began with it keeps, and one that is new goes by what there is.
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    f.say(&id, "hello").await;
+    f.idle().await;
+    assert!(!r.w.model.last("system", None).contains("- tidy: "));
+    r.end(&f).await;
 }

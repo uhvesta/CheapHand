@@ -10,8 +10,8 @@ mod setting;
 mod wire;
 
 pub use api::{
-    FolderFiles, FolderInfo, Kept, OpenSession, Opened, PluginEntry, ServerInfo, SessionEntry,
-    SessionList,
+    FolderFiles, FolderInfo, Kept, OpenSession, Opened, PluginAdded, PluginEntry, PluginList,
+    PluginOffer, PluginsUpdated, ServerInfo, SessionEntry, SessionList, SkillEntry, SkillList,
 };
 pub use command::{BadCommand, Command, Decision, Keep};
 pub use event::{

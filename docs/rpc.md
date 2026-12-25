@@ -32,12 +32,28 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
 | `file.put` | `name`, `data` in Base64 | `path`: where the file was put, `received/NAME` in cheaphand's folder. For a picture of another machine, to name it in a message. It stays for 30 days |
-| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles` and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (`name`, `description`, `version`, `root`, `project`, and what it `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
+| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles` and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (as in `plugin.list`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
 | `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
+
+## Plugins and skills
+
+What these change holds for the sessions that are opened from then on. An open one keeps what it began with, until it is closed and resumed.
+
+| Method | Parameters | Result |
+|---|---|---|
+| `plugin.list` | `cwd` | `plugins`, those that are switched off too: `name`, `description`, `version`, `root`, `project` (it comes with the project, which is trusted), `on`, `own` (it is in CheapHand's folder and can be removed), `source` (where it came from, if that is known; only then can it be updated), what it `brings` in words, the names of its `skills`, `agents`, `commands`, `profiles`, `tools` and `mcp_servers`, how many files of `hooks` it has, and what of it is `unused` here |
+| `plugin.add` | `source`: a folder, `OWNER/REPO` on GitHub with `:PATH` or `#BRANCH` after it, a Git address, or `NAME@` and any of these for one that a marketplace offers. `cwd` (optional) is where a folder is looked for | `plugin`, as in the list, and `notes`: what its user should know, such as that it runs programs. If `source` is a marketplace, nothing is added, and `offers` has the `name` and `description` of each plugin to pick from |
+| `plugin.update` | `name`, or nothing for all | the names of those that were `updated` and of those that are the `same`, and `failed`: why the others are as they were |
+| `plugin.remove` | `name` | |
+| `plugin.switch` | `name`, `on` | |
+| `skill.list` | `cwd` | `skills`, those that are switched off too: `name`, `description`, `path`, `on`, `told` (the model is told of it), `named` (the user can run it by name), `from` (`user`, `project` or `plugin`) and the name of that `plugin` |
+| `skill.switch` | `name`, `on` | |
+
+Skills are added with `plugin.add`, for a folder with skills and nothing else is a plugin, and removed with their plugin.
 
 ## From another machine
 

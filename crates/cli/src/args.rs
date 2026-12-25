@@ -203,14 +203,18 @@ pub(crate) enum Verb {
         #[arg(long)]
         all: bool,
     },
-    /// The skills a session here is told about
-    Skills,
+    /// The skills there are here, on and off
+    #[command(alias = "skill")]
+    Skills {
+        #[command(subcommand)]
+        change: Option<PluginChange>,
+    },
     /// The MCP servers a session here starts
     Mcp {
         #[command(subcommand)]
         change: Option<McpChange>,
     },
-    /// The plugins a session here loads
+    /// The plugins there are here, on and off
     #[command(alias = "plugins")]
     Plugin {
         #[command(subcommand)]
@@ -276,7 +280,9 @@ pub(crate) enum McpChange {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum PluginChange {
+    List,
     /// Add one: a folder, a Git address, OWNER/REPO[:PATH] on GitHub, or NAME@ and a marketplace
+    #[command(alias = "install")]
     Add {
         source: String,
     },
@@ -284,7 +290,18 @@ pub(crate) enum PluginChange {
     Update {
         name: Option<String>,
     },
+    #[command(alias = "uninstall")]
     Remove {
+        name: String,
+    },
+    /// Let new sessions load it again
+    #[command(alias = "enable")]
+    On {
+        name: String,
+    },
+    /// Keep it, and don't load it
+    #[command(alias = "disable")]
+    Off {
         name: String,
     },
 }
@@ -298,7 +315,12 @@ pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
     ];
     let mut out: Vec<_> = argv.into_iter().collect();
     let two = out.get(1).zip(out.get(2));
-    let own = |a: &str, b: &str| b.starts_with('-') || (a == "sessions" && b == "remove");
+    const OF_SKILLS: [&str; 6] = ["list", "add", "update", "remove", "on", "off"];
+    let own = |a: &str, b: &str| {
+        b.starts_with('-')
+            || (a == "sessions" && b == "remove")
+            || (a == "skills" && OF_SKILLS.contains(&b))
+    };
     if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !own(a, b)) {
         out.insert(1, "--".to_owned());
     }
