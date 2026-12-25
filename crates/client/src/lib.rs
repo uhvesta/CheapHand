@@ -58,6 +58,9 @@ pub enum NoServer {
     Spawn(#[from] io::Error),
     #[error("The server doesn't start. Run `cheaphand serve` to see why.")]
     Silent,
+    /// It said why it ended, more than once.
+    #[error("The server doesn't start: {0}")]
+    Refused(String),
     /// One on another machine; the text is for the user.
     #[error("{0}")]
     Far(String),
@@ -183,6 +186,16 @@ pub async fn server_pid(home: &Path) -> Option<i32> {
     s.peer_cred().ok()?.pid()
 }
 
+/// The last line that a server wrote into its log after `from`, without its own name before it.
+fn last_words(log: &std::fs::File, from: u64) -> Option<String> {
+    use std::os::unix::fs::FileExt;
+    let mut text = vec![0; 4096];
+    let n = log.read_at(&mut text, from).ok()?;
+    let text = String::from_utf8_lossy(&text[..n]);
+    let last = text.lines().rfind(|l| !l.trim().is_empty())?.trim();
+    Some(last.strip_prefix("cheaphand: ").unwrap_or(last).to_owned())
+}
+
 /// Tells one build of the program at `path` from another, also when the version is the same.
 pub fn build_of(path: &Path) -> String {
     let changed = |m: &std::fs::Metadata| {
@@ -229,7 +242,7 @@ async fn reach_as(
             return Err(NoServer::Busy);
         }
     }
-    let start = || -> io::Result<()> {
+    let start = || -> io::Result<(tokio::process::Child, u64)> {
         let mut c = tokio::process::Command::new(program);
         c.args(["serve", "--leave"]);
         // It runs for days and holds long conversations only for a moment. Without these the C
@@ -247,14 +260,19 @@ async fn reach_as(
             Some(f) => Stdio::from(f.try_clone()?),
             None => Stdio::null(),
         });
-        c.spawn().map(drop)
+        let said = log
+            .as_ref()
+            .map_or(0, |l| l.metadata().map_or(0, |m| m.len()));
+        Ok((c.spawn()?, said))
     };
     let from = Instant::now();
     let mut started: Option<Instant> = None;
+    let mut child = None;
+    let mut why = String::new();
     while from.elapsed() < START {
         // An old server may still be on its way out, holding the lock, so start again now and then.
         if started.is_none_or(|s| s.elapsed() > Duration::from_millis(500)) {
-            start()?;
+            child = Some(start()?);
             started = Some(Instant::now());
         }
         if let Ok((client, events)) = connect(home).await {
@@ -263,6 +281,19 @@ async fn reach_as(
                 Ok(i) if i.protocol == PROTOCOL => return Ok((client, events)),
                 Ok(_) => return Err(NoServer::Replaced),
                 Err(_) => {}
+            }
+        }
+        if let Some((c, said)) = &mut child
+            && let Ok(Some(end)) = c.try_wait()
+        {
+            let now = log.as_ref().and_then(|l| last_words(l, *said));
+            child = None;
+            // One that ends because another still runs is only too early.
+            if let Some(now) = now.filter(|w| !end.success() && !w.contains("running already")) {
+                if why == now {
+                    return Err(NoServer::Refused(why));
+                }
+                why = now;
             }
         }
         sleep(LOOK).await;
@@ -501,6 +532,32 @@ mod tests {
         // One that was there before goes on with it, if the two understand each other.
         assert_eq!(found(PROTOCOL, true).await, "taken");
         assert!(found(PROTOCOL + 1, true).await.contains("start it anew"));
+    }
+
+    /// A server that can't start is told of in its own words, and long before it is given up.
+    #[tokio::test]
+    async fn a_server_that_ends_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("cheaphand");
+        let text =
+            "#!/bin/sh\necho 'cheaphand: config.json: it is broken at line 3.' >&2\nexit 1\n";
+        std::fs::write(&program, text).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let open = || {
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true).append(true).create(true);
+            o.open(dir.path().join("log")).unwrap()
+        };
+        let from = Instant::now();
+        let Err(why) = reach(dir.path(), &program, Some(open())).await else {
+            panic!("there is no server");
+        };
+        assert!(from.elapsed() < START / 2);
+        assert_eq!(
+            why.to_string(),
+            "The server doesn't start: config.json: it is broken at line 3."
+        );
     }
 
     #[tokio::test]

@@ -252,7 +252,12 @@ impl Chat {
         {
             return;
         }
+        // A page that shows the settings hides the conversation.
+        let quiet = matches!(&ask, Ask::Set { show: false, .. }) && self.setting.is_empty();
         if let Err(why) = answer.and_then(|v| self.take_answer(ask, v)) {
+            if quiet {
+                return self.flash(why);
+            }
             self.moving = false;
             self.error(why);
             if opens {

@@ -440,6 +440,12 @@ impl Chat {
         }
     }
 
+    /// The folder that was made for the session, whose name [`Self::place`] leaves out.
+    pub fn own_folder(&self) -> Option<String> {
+        let made = self.folder.space && !self.cwd.is_empty();
+        made.then(|| tilde(&self.cwd, &self.home))
+    }
+
     /// The name of the session's folder, and of the machine that it is on.
     pub fn folder_name(&self) -> String {
         let folder = self.cwd.rsplit('/').next().unwrap_or_default();
@@ -709,6 +715,15 @@ impl Chat {
         if t.is_empty() {
             return;
         }
+        if !queue && let Some((at, _)) = self.typed_answer() {
+            if self.answer(at) {
+                self.emptied();
+                self.menu = None;
+            } else {
+                self.flash("That was only just asked. Enter again answers it.");
+            }
+            return;
+        }
         self.emptied();
         self.menu = None;
         if self.history.add(&t) {
@@ -738,6 +753,15 @@ impl Chat {
             return;
         }
         self.send(c);
+    }
+
+    /// The messages that go once the session is open.
+    pub fn waiting(&self) -> impl Iterator<Item = &str> {
+        self.after.iter().filter_map(|c| match c {
+            Command::Prompt { text, .. } => Some(text.as_str()),
+            Command::Shell { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
     }
 
     /// Gives the session a command that is worth opening one for.

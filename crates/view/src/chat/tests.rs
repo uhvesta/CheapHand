@@ -230,6 +230,28 @@ fn words_refuse_a_command_and_answer_a_question() {
     assert_eq!(a[0].1["feedback"], "use ninja");
     let c = t.0.entries.last().unwrap().call().unwrap();
     assert_eq!(c.result().1, "not run: use ninja");
+    // The words of the keys are those answers, and nothing else is.
+    for (word, decision) in [
+        ("yes", "once"),
+        ("Y", "once"),
+        ("a", "always"),
+        ("no", "deny"),
+    ] {
+        t.permission(word);
+        assert!(t.say(word).is_empty(), "it was only just asked");
+        assert_eq!(t.0.draft(), word);
+        t.0.now += 1000;
+        assert!(t.0.typed_answer().is_some());
+        let a = t.say(word);
+        assert_eq!(
+            (&a[0].1["decision"], &a[0].1["feedback"]),
+            (&json!(decision), &json!(""))
+        );
+        assert_eq!(t.0.draft(), "");
+    }
+    t.permission("q3");
+    t.0.now += 1000;
+    assert_eq!(t.say("yes, but in /tmp")[0].1["decision"], "deny");
     let offers = ["red", "blue"].map(|l| Offer {
         label: l.into(),
         about: String::new(),

@@ -452,7 +452,8 @@ impl Chat {
     /// Starts a new session in `folder`, named from the one there is.
     fn go_to_folder(&mut self, folder: &str) {
         if folder.is_empty() {
-            return self.note(format!("This session works in {}.", self.place()));
+            let place = self.told_place();
+            return self.note(format!("This session works in {place}."));
         }
         let to = match folder.strip_prefix('~') {
             Some(rest) => format!("{}{rest}", self.home),
@@ -474,6 +475,15 @@ impl Chat {
         self.open("");
     }
 
+    /// Its folder for who asks, also one that was made for it.
+    fn told_place(&self) -> String {
+        match (self.own_folder(), self.host.as_str()) {
+            (None, _) => self.place(),
+            (Some(f), "") => format!("{f}, a new folder of its own"),
+            (Some(f), host) => format!("{host}:{f}, a new folder of its own"),
+        }
+    }
+
     fn tell_status(&mut self) {
         let mut rows = vec![("Version", cheaphand_protocol::VERSION.to_owned())];
         let session = if self.title.is_empty() {
@@ -482,7 +492,7 @@ impl Chat {
             format!("{}, {}", self.title, self.session)
         };
         rows.push(("Session", session));
-        rows.push(("Folder", self.place()));
+        rows.push(("Folder", self.told_place()));
         rows.push(("Model", format!("{} {}", self.model, self.effort)));
         rows.push(("Works as", self.mode.name().to_owned()));
         rows.push(("Without asking", self.permissions.name().to_owned()));

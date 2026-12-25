@@ -406,6 +406,12 @@ impl Chat {
         });
     }
 
+    /// Changes a setting on a page that shows it, where nothing more has to be said of it.
+    pub fn set(&mut self, key: &str, value: &str) {
+        self.setting.clear();
+        self.change(key, value, false);
+    }
+
     pub(super) fn change_setting(&mut self, key: &str, value: &str) {
         key.clone_into(&mut self.setting);
         self.change(key, value, true);

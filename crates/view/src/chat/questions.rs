@@ -186,6 +186,25 @@ impl Chat {
         at.is_some_and(|at| self.answer(at))
     }
 
+    /// The answer to whether a tool may run that the message box holds as a word, by where it is and
+    /// what it says: `y` or `yes` and the other keys, where they are typed like a message.
+    pub fn typed_answer(&self) -> Option<(usize, String)> {
+        let q = self.questions.first()?;
+        if !matches!(q.subject, Subject::Permission { .. }) {
+            return None;
+        }
+        let word = self.draft.trim().trim_end_matches(['.', '!']);
+        let key = match word.to_lowercase().as_str() {
+            "yes" => 'y',
+            "no" => 'n',
+            w if w.len() == 1 => w.chars().next()?,
+            _ => return None,
+        };
+        let choices = q.choices("");
+        let at = choices.iter().position(|c| c.key == key)?;
+        Some((at, choices[at].label.clone()))
+    }
+
     /// Gives the answer at `at`. `false` when there is none, or it is too soon.
     pub fn answer(&mut self, at: usize) -> bool {
         if !self.takes_answers() {
