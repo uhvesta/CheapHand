@@ -1,0 +1,23 @@
+[package]
+name = "review-base-app"
+description = "The review of review-base, as crates/rb-app of knowledge-base has it, with a few changes: see README.md"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[lib]
+name = "rb_app"
+
+[dependencies]
+gpui-kit.workspace = true
+jiff.workspace = true
+knowledge-base-app.workspace = true
+review-query.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tca-rust.workspace = true
+tokio.workspace = true
+vt100.workspace = true

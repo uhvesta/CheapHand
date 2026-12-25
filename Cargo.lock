@@ -6723,8 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "review-base-app"
-version = "0.2.1"
-source = "git+https://github.com/uhvesta/knowledge-base?rev=92b8f04f8927f6744bc03c14fb777c86e5427594#92b8f04f8927f6744bc03c14fb777c86e5427594"
+version = "0.0.0"
 dependencies = [
  "gpui-kit",
  "jiff 0.2.46",
@@ -6733,7 +6732,7 @@ dependencies = [
  "serde",
  "serde_json",
  "similar 2.7.0",
- "tca-rust 0.1.0 (git+https://github.com/uhvesta/tca-rs?rev=555fa86)",
+ "tca-rust 0.1.0 (git+https://github.com/uhvesta/tca-rs?rev=555fa8622ec806aab4c21433f4c9c5165e3b1dc9)",
  "tokio",
  "vt100",
 ]

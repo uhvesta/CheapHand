@@ -11,6 +11,7 @@ MAC_ONLY = select({
 OURS = [
     "//crates/client",
     "//crates/protocol",
+    "//crates/review-base",
     "//crates/text",
     "//crates/view",
 ]
