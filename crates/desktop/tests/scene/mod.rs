@@ -574,6 +574,11 @@ impl Scene {
 
     /// Selects from one place to the other with the mouse.
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.drag_on(from, to, |_| {});
+    }
+
+    /// The same, with something else done before the button is let go of.
+    pub fn drag_on(&mut self, from: (f32, f32), to: (f32, f32), more: impl FnOnce(&mut Self)) {
         let at = |(x, y): (f32, f32)| point(px(x), px(y));
         self.input(PlatformInput::MouseDown(MouseDownEvent {
             position: at(from),
@@ -586,11 +591,21 @@ impl Scene {
             pressed_button: Some(MouseButton::Left),
             modifiers: Modifiers::default(),
         }));
+        more(self);
         self.input(PlatformInput::MouseUp(MouseUpEvent {
             position: at(to),
             button: MouseButton::Left,
             click_count: 1,
             ..MouseUpEvent::default()
+        }));
+    }
+
+    /// Moves the mouse with its button down.
+    pub fn pull(&mut self, x: f32, y: f32) {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
         }));
     }
 
@@ -613,6 +628,12 @@ impl Scene {
     }
 
     // ------------------------------------------------------------ eyes
+
+    /// What was copied last, by the window itself.
+    pub fn copied(&mut self) -> String {
+        let item = self.cx.update(|cx| cx.read_from_clipboard());
+        item.and_then(|i| i.text()).unwrap_or_default()
+    }
 
     pub fn asked(&self, method: &str) -> Vec<Value> {
         let all = whole(&self.outside.asked);
@@ -640,6 +661,22 @@ impl Scene {
                 }
             })
             .unwrap();
+    }
+
+    /// What a server says all at once, as when a session is opened that has gone on for long.
+    pub fn pour(&mut self, session: &str, es: Vec<Event>) {
+        let tell = whole(&self.outside.tell).clone().unwrap();
+        let session = session.to_owned();
+        let all = self.runtime.spawn(async move {
+            for e in es {
+                tell.ready().await;
+                tell.send(Action::Link(Link::Happened(session.clone(), e.into())));
+            }
+        });
+        while !all.is_finished() {
+            self.settle();
+        }
+        self.settle();
     }
 
     pub fn image(&mut self) -> RgbaImage {

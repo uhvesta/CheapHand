@@ -91,25 +91,21 @@ fn a_long_session() {
     let mut r = Report::default();
     let mut s = Scene::sized(1280., 800., "light").readied();
     let from = Instant::now();
-    for i in 0..1250 {
-        s.quick_all(S, turn(i));
-    }
-    s.settle();
+    // As from the server when the session is opened.
+    s.pour(S, (0..1250).flat_map(turn).collect());
     s.draw();
-    r.time("reading 10,000 entries", from.elapsed(), 15_000.);
+    r.time("opening 10,000 entries", from.elapsed(), 1000.);
     r.each("a key", &mut s, 60, 16., |s, _| s.write("a"));
     r.each("a step of the wheel", &mut s, 100, 8., |s, _| s.scroll(3.));
     r.each("a step back", &mut s, 100, 8., |s, _| s.scroll(-3.));
     s.scroll(-10_000.);
     s.on(user("go on"));
     s.on(Event::Busy);
-    // The whole answer is laid out each time, which is more than there should be to do.
-    r.each("a piece of an answer", &mut s, 200, 100., |s, i| {
-        s.on(scene::delta(&format!("word {i} and `more` of it. ")));
+    r.each("a piece of an answer", &mut s, 200, 60., |s, i| {
+        let end = if i % 8 == 7 { "\n\n" } else { " " };
+        s.on(scene::delta(&format!("Word {i} and `more` of it.{end}")));
     });
-    r.each("a moment that goes by", &mut s, 60, 100., |s, _| {
-        s.wait(100)
-    });
+    r.each("a moment that goes by", &mut s, 60, 60., |s, _| s.wait(100));
     s.press("shift-tab");
     r.each("the panel, open and shut", &mut s, 20, 100., |s, _| {
         s.send(Action::Panel)
@@ -124,24 +120,25 @@ fn a_long_answer() {
     s.on(user("write a lot"));
     s.on(Event::Busy);
     let mut r = Report::default();
-    r.each("a piece at the beginning", &mut s, 100, 32., |s, i| {
-        s.on(scene::delta(&format!(
-            "Paragraph {i} says **something** about `it`.\n\n"
-        )));
-    });
-    for i in 0..500 {
-        s.quick_all(
-            S,
-            [scene::delta(&format!(
-                "Paragraph {i} says **something** about `it`.\n\n"
-            ))],
-        );
+    let piece =
+        |i: usize| scene::delta(&format!("Paragraph {i} says **something** about `it`.\n\n"));
+    // What came before is over and done with, however much it is.
+    for (before, name) in [
+        (0, "a piece at the beginning"),
+        (500, "a piece after 500 paragraphs"),
+        (2500, "a piece after 3,000 paragraphs"),
+    ] {
+        s.pour(S, (0..before).map(piece).collect());
+        r.each(name, &mut s, 100, 32., |s, i| s.on(piece(i)));
     }
-    r.each("a piece after 500 paragraphs", &mut s, 100, 200., |s, i| {
-        s.on(scene::delta(&format!(
-            "Paragraph {i} says **something** about `it`.\n\n"
-        )));
+    let from = Instant::now();
+    s.on(Event::Answer {
+        text: (0..3300)
+            .map(|i| format!("Paragraph {i} says **something** about `it`.\n\n"))
+            .collect(),
     });
+    s.draw();
+    r.time("its end", from.elapsed(), 100.);
     r.over();
 }
 

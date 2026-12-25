@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use cheaphand_view::{Body, Chat, Shown};
+use cheaphand_view::{Body, Chat, Entry, Shown};
 use gpui::base::Scrollbar;
 use gpui::base::text::TextViewState;
 use gpui::prelude::*;
@@ -11,6 +11,7 @@ use gpui::{
     Window, div, list, px,
 };
 
+use super::cut::{LONG, Part, parts_of};
 use super::side::trouble;
 use super::{Shell, icon};
 
@@ -27,13 +28,27 @@ pub(super) struct Kept {
     used: u64,
 }
 
+/// One row of the list: an entry, or a part of one with a long answer, so that only the parts in
+/// view are laid out and only the last one grows.
+#[derive(Clone, Copy, PartialEq)]
+struct Item {
+    key: u64,
+    part: usize,
+    /// Changes whenever what it shows does.
+    rev: u64,
+    shown: Shown,
+    /// How many entries share its line, with 0 for one that is on another's.
+    n: usize,
+    at: usize,
+}
+
 /// What the window keeps for one session.
 pub(super) struct Pane {
     pub list: ListState,
-    /// The key and the revision of each entry that the list knows, how much of it shows, and how
-    /// many others share its line, with 0 for one that is on another's.
-    known: Vec<(u64, u64, Shown, usize)>,
-    pub texts: HashMap<u64, Kept>,
+    items: Vec<Item>,
+    /// The parts of long answers, and the revision that they are of.
+    parts: HashMap<u64, (u64, Vec<Part>)>,
+    pub texts: HashMap<(u64, usize), Kept>,
     drawn: u64,
     /// The entry that was looked for last.
     pub sought: Option<u64>,
@@ -47,7 +62,8 @@ impl Default for Pane {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
-            known: Vec::new(),
+            items: Vec::new(),
+            parts: HashMap::new(),
             texts: HashMap::new(),
             drawn: 0,
             sought: None,
@@ -57,36 +73,90 @@ impl Default for Pane {
 }
 
 impl Pane {
+    /// The parts of the entry's answer, if it is a long one.
+    fn split(&mut self, e: &Entry) -> &[Part] {
+        let Body::Answer(t) = &e.body else {
+            return &[];
+        };
+        if t.len() < LONG {
+            return &[];
+        }
+        let p = self.parts.entry(e.key).or_default();
+        if p.0 != e.rev || p.1.is_empty() {
+            *p = (e.rev, parts_of(t));
+        }
+        &p.1
+    }
+
     /// Tells the list what is new, gone or changed.
     pub fn keep_step(&mut self, c: &Chat) {
-        let mut now = Vec::with_capacity(c.entries.len());
-        while let Some(e) = c.entries.get(now.len()) {
-            let at = now.len();
-            let n = c.sharing(at, false);
-            now.push((e.key, e.rev, c.shown(at, false), n));
-            let others = c.entries[at + 1..at + n].iter();
-            now.extend(others.map(|e| (e.key, e.rev, Shown::Line, 0)));
+        let mut now: Vec<Item> = Vec::with_capacity(c.entries.len() + self.parts.len() * 8);
+        for (at, shown, n) in c.lines(false) {
+            let e = &c.entries[at];
+            let one = Item {
+                key: e.key,
+                part: 0,
+                rev: e.rev,
+                shown,
+                n,
+                at,
+            };
+            let parts = self.split(e);
+            if parts.len() < 2 {
+                now.push(one);
+            } else {
+                now.extend(parts.iter().enumerate().map(|(part, p)| Item {
+                    part,
+                    // The last has a button under it once the answer is whole.
+                    rev: p.is.wrapping_add(u64::from(e.live)),
+                    ..one
+                }));
+            }
+            let others = c.entries[at + 1..at + n].iter().enumerate();
+            now.extend(others.map(|(i, e)| Item {
+                key: e.key,
+                rev: e.rev,
+                shown: Shown::Line,
+                n: 0,
+                at: at + 1 + i,
+                ..one
+            }));
         }
         let same = self
-            .known
+            .items
             .iter()
             .zip(&now)
-            .take_while(|(a, b)| a.0 == b.0)
+            .take_while(|(a, b)| (a.key, a.part) == (b.key, b.part))
             .count();
-        let count = c.entries.len();
-        if same < self.known.len() || same < count {
-            self.list.splice(same..self.known.len(), count - same);
+        let (had, count) = (self.items.len(), now.len());
+        if same < had || same < count {
+            self.list.splice(same..had, count - same);
             if same == 0 {
                 self.texts.clear();
+                self.parts.clear();
                 self.list.set_follow_mode(FollowMode::Tail);
             }
         }
-        for (i, (was, is)) in self.known.iter().zip(&now).take(same).enumerate() {
+        for (i, (was, is)) in self.items.iter().zip(&now).take(same).enumerate() {
             if was != is {
                 self.list.remeasure_items(i..i + 1);
             }
         }
-        self.known = now;
+        self.items = now;
+    }
+
+    /// Which entry, and which part of it, the list has at `at`.
+    pub fn item(&self, at: usize) -> Option<(usize, usize)> {
+        self.items.get(at).map(|i| (i.at, i.part))
+    }
+
+    /// A part of the entry `key`, and how many it has, if that is more than one.
+    pub fn part(&self, key: u64, part: usize) -> Option<(Part, usize)> {
+        let all = &self.parts.get(&key)?.1;
+        if all.len() < 2 {
+            return None;
+        }
+        Some((all.get(part)?.clone(), all.len()))
     }
 
     /// The line over what is new came, or went, which changes how high its entry is.
@@ -94,7 +164,7 @@ impl Pane {
         let now = c.news();
         if self.news != now {
             for key in [self.news, now].into_iter().flatten() {
-                if let Some(at) = c.entries.iter().position(|e| e.key == key) {
+                if let Some(at) = self.items.iter().position(|i| i.key == key) {
                     self.list.remeasure_items(at..at + 1);
                 }
             }
@@ -110,16 +180,19 @@ impl Pane {
         };
         self.sought = c.found.map(|f| c.entries[f.entry].key);
         let news = c.news() == Some(c.entries[at].key);
+        let Some(item_ix) = self.items.iter().position(|i| i.at == at) else {
+            return;
+        };
         self.list.scroll_to(ListOffset {
-            item_ix: at,
+            item_ix,
             offset_in_item: px(if news { -8. } else { -40. }),
         });
     }
 
-    /// The formatted text of the entry `key`, made or changed if it has to be.
+    /// The formatted text of an entry, or of a part of one, made or changed if it has to be.
     pub fn text(
         &mut self,
-        key: u64,
+        key: (u64, usize),
         rev: u64,
         text: &str,
         cx: &mut Context<Shell>,

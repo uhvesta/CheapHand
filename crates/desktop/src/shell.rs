@@ -5,6 +5,7 @@ mod archive;
 mod bars;
 mod below;
 mod beside;
+mod cut;
 mod editor;
 mod entries;
 mod pair;

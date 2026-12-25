@@ -803,11 +803,19 @@ impl Chat {
     /// How much shows of the entry `at`. `turned` says that the user asked for the other of
     /// everything and nothing but lines.
     pub fn shown(&self, at: usize, turned: bool) -> Shown {
-        let usual = match self.setting("details") {
+        self.shown_by(self.usual(), at, turned)
+    }
+
+    /// How much shows of an entry that nobody opened or folded.
+    fn usual(&self) -> Shown {
+        match self.setting("details") {
             "all" => Shown::All,
             "some" => Shown::Some,
             _ => Shown::Line,
-        };
+        }
+    }
+
+    fn shown_by(&self, usual: Shown, at: usize, turned: bool) -> Shown {
         let e = &self.entries[at];
         let least = match &e.body {
             // What the user ran is there to be read, and what a sub-agent does to be followed.
@@ -826,12 +834,32 @@ impl Chat {
         if open { Shown::All } else { least }
     }
 
+    /// For each line of the conversation: its entry, how much of that shows, and how many entries
+    /// share it.
+    pub fn lines(&self, turned: bool) -> impl Iterator<Item = (usize, Shown, usize)> {
+        let usual = self.usual();
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let i = at;
+            self.entries.get(i)?;
+            let shown = self.shown_by(usual, i, turned);
+            let n = self.sharing_by(usual, i, turned);
+            at += n;
+            Some((i, shown, n))
+        })
+    }
+
     /// How many entries from `at` on share its line: files that were read one after another.
     pub fn sharing(&self, at: usize, turned: bool) -> usize {
+        self.sharing_by(self.usual(), at, turned)
+    }
+
+    fn sharing_by(&self, usual: Shown, at: usize, turned: bool) -> usize {
+        let line = |i| self.shown_by(usual, at + i, turned) == Shown::Line;
         let n = self.entries[at..]
             .iter()
             .enumerate()
-            .take_while(|(i, e)| e.reads && !e.apart && self.shown(at + i, turned) == Shown::Line)
+            .take_while(|(i, e)| e.reads && !e.apart && line(*i))
             .count();
         n.max(1)
     }

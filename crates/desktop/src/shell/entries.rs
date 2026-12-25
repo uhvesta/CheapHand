@@ -67,6 +67,21 @@ fn picture_of(tool: &str) -> &'static str {
     }
 }
 
+/// The room over a part of an answer that begins with a heading of this level, or with none. It is
+/// what the text view leaves between the two when they are one.
+fn gap_over(level: usize) -> f32 {
+    let (size, room): (f32, f32) = match level {
+        1 => (1.8, 1.1),
+        2 => (4. / 3., 1.6),
+        3 => (17. / 15., 1.4),
+        4 => (1., 1.4),
+        5 => (14. / 15., 1.4),
+        6 => (13. / 15., 1.4),
+        _ => return 12.,
+    };
+    (14. * size * room).max(12.)
+}
+
 impl Shell {
     /// The entry at `at`, with the room above it.
     pub(super) fn entry(
@@ -108,23 +123,40 @@ impl Shell {
                 None if beside => return div().into_any_element(),
                 _ => (t.id, &t.chat),
             };
+            let pane = self.panes.entry(front).or_default();
+            let (at, part) = pane.item(at).unwrap_or((usize::MAX, 0));
             let Some(e) = c.entries.get(at) else {
                 return div().into_any_element();
             };
+            let piece = pane.part(e.key, part);
+            let ends = piece.as_ref().is_none_or(|(_, of)| part + 1 == *of);
             if c.is_shared(at, false) {
                 return div().into_any_element();
             }
             let n = c.sharing(at, false);
-            let last = at + n == c.entries.len();
+            let last = ends && at + n == c.entries.len();
             let news = c.news();
-            let new = news.is_some() && c.entries[at..at + n].iter().any(|e| Some(e.key) == news);
+            let new = part == 0
+                && news.is_some()
+                && c.entries[at..at + n].iter().any(|e| Some(e.key) == news);
             let near = at > 0 && e.call().is_some() && c.entries[at - 1].call().is_some();
             let inner = match e.call() {
                 Some(call) if n > 1 => {
                     let b = c.shared_line(at, n);
                     self.brief(e.key, &b, call, false, cx).into_any_element()
                 }
-                _ => self.body(front, e, c.shown(at, false), cx),
+                _ => match (&e.body, &piece) {
+                    (Body::Answer(t), Some((p, _))) => {
+                        self.answer(front, e, &t[p.range.clone()], (part, p.is), ends, cx)
+                    }
+                    _ => self.body(front, e, c.shown(at, false), cx),
+                },
+            };
+            let above = match &piece {
+                // As much as between the paragraphs of one text.
+                Some((p, _)) if part > 0 => gap_over(p.level),
+                _ if near => 2.,
+                _ => 14.,
             };
             let sought = self.panes.get(&front).and_then(|p| p.sought) == Some(e.key);
             let l = self.look;
@@ -137,7 +169,7 @@ impl Shell {
                         .w_full()
                         .max_w(px(WIDE))
                         .px(px(24.))
-                        .pt(px(if near { 2. } else { 14. }))
+                        .pt(px(above))
                         .when(last, |e| e.pb(px(20.)))
                         .when(new, |e| {
                             e.child(div().mb(px(14.)).h(px(1.)).bg(l.accent.opacity(0.6)))
@@ -173,26 +205,7 @@ impl Shell {
                         .child(text(("said", key), clean(t).into_owned(), l.text)),
                 )
                 .into_any_element(),
-            Body::Answer(t) if self.at_side && !e.live => {
-                let said = self.formatted(talk, e, t, cx).into_any_element();
-                let over = self.sends(move || Action::SendOver(key), cx);
-                div()
-                    .child(said)
-                    .child(
-                        div().mt_1().flex().child(
-                            div()
-                                .id(("send-over", key))
-                                .text_size(px(12.))
-                                .text_color(l.faint)
-                                .cursor_pointer()
-                                .hover(move |s| s.text_color(l.accent))
-                                .on_click(over)
-                                .child("Send to the session"),
-                        ),
-                    )
-                    .into_any_element()
-            }
-            Body::Answer(t) => self.formatted(talk, e, t, cx).into_any_element(),
+            Body::Answer(t) => self.answer(talk, e, t, (0, e.rev), true, cx),
             Body::Thinking(t) => self.thinking(e, t, open, cx),
             Body::Call(c) => self.call(e, c, shown, cx),
             Body::Note(t) => self.remark(key, "note", l.faint, l.quiet, t),
@@ -239,6 +252,40 @@ impl Shell {
                 .context(parts, *limit, *compact_at, profile)
                 .into_any_element(),
         }
+    }
+
+    /// An answer, or a part of one. The last has what can be done with it under it.
+    fn answer(
+        &mut self,
+        talk: u64,
+        e: &Entry,
+        t: &str,
+        part: (usize, u64),
+        ends: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = self.look;
+        let key = e.key;
+        let said = self.markdown(talk, (key, part.0), part.1, t, cx);
+        if !self.at_side || e.live || !ends {
+            return said.into_any_element();
+        }
+        let over = self.sends(move || Action::SendOver(key), cx);
+        div()
+            .child(said)
+            .child(
+                div().mt_1().flex().child(
+                    div()
+                        .id(("send-over", key))
+                        .text_size(px(12.))
+                        .text_color(l.faint)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(l.accent))
+                        .on_click(over)
+                        .child("Send to the session"),
+                ),
+            )
+            .into_any_element()
     }
 
     /// The line that stands for what was put aside, what it holds once it is opened, and what
@@ -350,9 +397,21 @@ impl Shell {
         t: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.markdown(talk, (e.key, 0), e.rev, t, cx)
+    }
+
+    /// The same for what may be a part of an entry.
+    fn markdown(
+        &mut self,
+        talk: u64,
+        key: (u64, usize),
+        rev: u64,
+        t: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let l = self.look;
         let pane = self.panes.entry(talk).or_default();
-        let state = pane.text(e.key, e.rev, t, cx);
+        let state = pane.text(key, rev, t, cx);
         TextView::new(&state)
             .code_block_actions(move |block, _, _| {
                 let code = block.code();
