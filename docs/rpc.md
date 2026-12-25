@@ -254,4 +254,4 @@ title}` says which session a call started. In the session that is told something
 `told {from, title, text}`; that is no message of the user's, and in the turn it leads to, going on
 to a further session always asks. Nothing comes back by itself: no answer, no usage, no stop.
 
-Whoever asked for `session.list` gets the event `sessions`, with an empty `session`, whenever that list says something else.
+Whoever asked for `session.list` gets the event `sessions`, with an empty `session`, whenever that list says something else. The same people get `settings` when a setting was changed.

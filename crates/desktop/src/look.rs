@@ -2,14 +2,20 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::time::Duration;
 
 use cheaphand_view::{Token, highlight};
+use gpui::base::input::CursorBlink;
 use gpui::base::text::{CodeBlock, TextViewDefaults, TextViewStyle};
 use gpui::base::{ColorTokens, Theme, ThemeAppearance};
 use gpui::{App, AssetSource, HighlightStyle, Hsla, SharedString, rgb, rgba};
 
 pub const SANS: &str = "Inter";
 pub const MONO: &str = "JetBrains Mono";
+
+/// How fast the caret blinks, and how long after the last key.
+const BLINK: Duration = Duration::from_millis(500);
+const BLINKS: Duration = Duration::from_secs(8);
 
 /// The colors of the window, by what they are for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -185,6 +191,8 @@ impl Look {
         c.ring = self.accent;
         c.selection = self.selected;
         theme.tokens.colors = c;
+        // Each blink draws the whole window, which nobody looks at after a while.
+        theme.cursor_blink = CursorBlink::blinking(BLINK).with_idle_timeout(BLINKS);
         theme.tokens.typography.sans = SANS.into();
         theme.tokens.typography.mono = MONO.into();
         let style = TextViewStyle::from_theme(&Theme::global(cx))

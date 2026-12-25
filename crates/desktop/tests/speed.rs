@@ -274,6 +274,15 @@ fn nothing_is_drawn_while_nothing_moves() {
     assert!(moves(&mut s));
     s.on(scene::permission("1", "git push", &[]));
     assert!(!moves(&mut s), "it waits for the user");
+    // The caret rests after a while too, in either theme.
+    for theme in ["dark", "light"] {
+        s.send(cheaphand_desktop::desk::Action::SetSetting {
+            key: "theme".into(),
+            value: theme.into(),
+        });
+        let blinks = s.cx.update(|cx| gpui::base::Theme::global(cx).cursor_blink);
+        assert!(blinks.idle_timeout().is_some());
+    }
 }
 
 /// What the window holds for a session may not grow by more than what was said.
