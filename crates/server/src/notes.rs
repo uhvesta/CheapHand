@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use cheaphand_core::{Config, Place, change_near, load_session, session_dir};
 use cheaphand_protocol::{
-    Command, Event, Happened, NoteChange, RpcError, Said, Side, Spot, Stands, Thread, note_ids,
-    note_message, read_answers, read_notes,
+    Command, Event, Happened, NoteChange, PullNote, RpcError, Said, Side, Spot, Stands, Thread,
+    note_ids, note_message, read_answers, read_notes,
 };
 use serde_json::{Value, json};
 
@@ -466,6 +466,41 @@ impl Hub {
         }
         let threads = &self.notes_of(&session)?.threads;
         Ok(json!({"threads": threads}))
+    }
+
+    /// The comments with these numbers, each with the text that its writer agreed to show.
+    pub(crate) fn threads_for(
+        &mut self,
+        session: &str,
+        want: Vec<PullNote>,
+    ) -> Result<Vec<(Thread, String)>, RpcError> {
+        let n = self.notes_of(session)?;
+        n.follow();
+        let all = want.into_iter().map(|w| {
+            let t = n.find(w.id)?.clone();
+            if t.gone {
+                let at = format!("{}:{}", t.at.file, t.at.line);
+                return Err(RpcError::failed(format!(
+                    "The line that {at} was about is gone, so GitHub can't show it. Nothing was posted."
+                )));
+            }
+            Ok((t, w.text))
+        });
+        all.collect()
+    }
+
+    /// These are on GitHub now, where what is said about them goes on.
+    pub(crate) fn posted(&mut self, session: &str, ids: &[u64]) {
+        if ids.is_empty() {
+            return;
+        }
+        if let Ok(n) = self.notes_of(session) {
+            for t in n.threads.iter_mut().filter(|t| ids.contains(&t.id)) {
+                t.stands = Stands::Resolved;
+            }
+            let _ = self.save_notes(session);
+            self.tell_notes(session);
+        }
     }
 
     /// Keeps the comments in step with what the agent says and does.

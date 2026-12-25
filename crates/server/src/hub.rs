@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use cheaphand_core::{
     Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
-    list_sessions, load_about, losses, make_space, remove_space, save_about, space_of,
+    list_sessions, load_about, losses, make_space, now_ms, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL,
-    RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of, read_frame, reply_line,
+    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of, read_frame, reply_line,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -27,8 +27,9 @@ use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::notes::Notes;
 use crate::peer::{Peer, Sender};
+use crate::pulls::{self, Pull, Pulls};
 use crate::shells::Shells;
-use crate::tree::{self, lost_with, pull};
+use crate::tree::{self, lost_with};
 
 /// How long a server that may leave waits for a client.
 const LINGER: Duration = Duration::from_secs(5);
@@ -76,6 +77,12 @@ pub(crate) enum Note {
     },
     /// Sessions are deleted, and nobody else worked in their folders.
     Clear(Clear),
+    Pull(Pull),
+    /// These comments of a session are on GitHub.
+    Posted {
+        session: String,
+        ids: Vec<u64>,
+    },
     /// Work elsewhere changed what the list of sessions says.
     Changed,
     /// A shell of the user's wrote something, or is over.
@@ -98,6 +105,7 @@ pub(crate) struct Hub {
     /// Questions that wait, each with the session that asks.
     pub(crate) asks: HashMap<String, String>,
     pub(crate) shells: Shells,
+    pub(crate) pulls: Pulls,
     /// The comments of the sessions that were asked for them.
     pub(crate) reviews: HashMap<String, Notes>,
     last_peer: u64,
@@ -151,6 +159,7 @@ pub(crate) async fn run(
         held: Vec::new(),
         asks: HashMap::new(),
         shells: Shells::default(),
+        pulls: Pulls::default(),
         reviews: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
@@ -188,6 +197,7 @@ pub(crate) async fn run(
                 if h.peers.len() < before {
                     h.sweep();
                 }
+                h.look_at_pulls();
             }
             () = any(&mut signals) => break,
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
@@ -242,6 +252,8 @@ impl Hub {
             }
             Note::Changed => self.announce(),
             Note::Clear(c) => self.clear(c),
+            Note::Pull(p) => self.pulled(p),
+            Note::Posted { session, ids } => self.posted(&session, &ids),
             Note::Happened { session, h } => {
                 let shows = h.agent.is_none()
                     && matches!(
@@ -420,6 +432,9 @@ impl Hub {
                 for l in self.later.iter_mut().filter(|l| Some(l.0) == old) {
                     l.0 = peer;
                 }
+                for w in self.pulls.waiting.values_mut().filter(|w| Some(w.0) == old) {
+                    w.0 = peer;
+                }
                 if let Some(old) = old {
                     self.shells.moved(old, peer);
                 }
@@ -527,6 +542,10 @@ impl Hub {
                 url: text("url"),
                 again: p["again"] == true,
             },
+            "pull.list" => Task::Pulls,
+            "pull.look" | "pull.update" | "pull.post" => {
+                return self.with_pull(peer, id, &method["pull.".len()..], &p);
+            }
             "folder.worktree" => Task::Worktree {
                 cwd: text("cwd"),
                 name: text("name"),
@@ -756,7 +775,7 @@ impl Hub {
                 let _ = notes.send(Note::Changed);
             }
             if let Some(url) = attached.filter(|_| done) {
-                let _ = pull(&home, &env, &url, false);
+                let _ = pulls::read(&home, &env, &url, false);
                 let _ = notes.send(Note::Changed);
             }
         });
@@ -859,14 +878,44 @@ impl Hub {
             self.send_notes(peer, &o.resume);
             return self.watch(peer, o.resume);
         }
-        let started = self.start(&o).and_then(|s| self.launch(s));
+        if !o.pull.is_empty() && o.resume.is_empty() {
+            return self.open_pull(peer, id, o);
+        }
+        self.begin_with(peer, id, o, None);
+    }
+
+    /// Opens a session that isn't open. A new one may be about a pull request, which is checked out.
+    pub(crate) fn begin_with(
+        &mut self,
+        peer: u64,
+        id: Value,
+        o: OpenSession,
+        pull: Option<PullOf>,
+    ) {
+        let started = self.start(&o).and_then(|mut s| {
+            if let Some(p) = &pull {
+                s.title.clone_from(&p.title);
+                s.hears = pulls::line_of(p);
+            }
+            if pull.is_some() || pulls::pull_for(&self.s.home, &o.resume).is_some() {
+                s.ask.extend(pulls::asks());
+            }
+            self.launch(s)
+        });
         match started {
             Ok(session) => {
-                if !o.parent.is_empty() && o.resume.is_empty() {
-                    let about = About {
+                if o.resume.is_empty() && (pull.is_some() || !o.parent.is_empty()) {
+                    let mut about = About {
                         parent: o.parent.clone(),
                         ..About::default()
                     };
+                    if let Some(p) = pull {
+                        let _ = about.apply(pulls::attached(&p), now_ms(), |_| String::new());
+                        if let Some(a) = about.attachments.first_mut() {
+                            a.about = format!("{} · {}", p.state, p.title);
+                        }
+                        about.pull = Some(p);
+                    }
                     let _ = save_about(&self.s.home, &session, &about);
                 }
                 self.reply(peer, &id, Ok(self.opened(&session, None)));
@@ -915,6 +964,23 @@ impl Hub {
         if let Some(e) = self.notes_for(session) {
             self.send(peer, event_line(session, &e.into()));
         }
+        if let Some(pull) = pulls::pull_for(&self.s.home, session) {
+            self.send(peer, event_line(session, &Event::Pull { pull }.into()));
+            self.look_at_pull(session);
+        }
+    }
+
+    pub(crate) fn has_peer(&self, peer: u64) -> bool {
+        self.peers.contains_key(&peer)
+    }
+
+    pub(crate) fn sender_of(&self, peer: u64) -> Option<Sender> {
+        self.peers.get(&peer).map(Peer::sender)
+    }
+
+    pub(crate) fn is_watched(&self, session: &str) -> bool {
+        let watches = |p: &Peer| p.watching.iter().any(|w| w == session);
+        self.peers.values().any(watches)
     }
 
     fn watch(&mut self, peer: u64, session: String) {
@@ -986,6 +1052,8 @@ impl Hub {
             cwd: cwd.clone(),
             sessions: true,
             maker: o.beside.clone(),
+            title: String::new(),
+            hears: String::new(),
             side: o.side.clone(),
             resume: o.resume.clone(),
             model: o.model.clone(),
@@ -1008,7 +1076,7 @@ impl Hub {
     }
 }
 
-fn reply_of(id: &Value, r: Result<Value, RpcError>) -> String {
+pub(crate) fn reply_of(id: &Value, r: Result<Value, RpcError>) -> String {
     match r {
         Ok(v) => reply_line(id, v),
         Err(e) => fault_line(id, &e),

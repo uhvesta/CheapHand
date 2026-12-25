@@ -38,7 +38,7 @@ use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::profile::{Profile, Profiles, Sizes, Unpicked};
-use crate::prompt::Prompts;
+use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::store::session_dir;
@@ -386,6 +386,8 @@ pub(crate) struct Core {
     pub permissions: Permissions,
     pub rules: Rules,
     pub ground: Ground,
+    /// What the agent hears with the first message, while there was none.
+    pub hears: String,
     /// The user's messages with their ids, to go back to.
     pub points: Vec<Point>,
     /// Files that earlier turns changed, by the message each began with, to show on a resume.
@@ -611,6 +613,22 @@ impl Core {
         };
         let text = self.opts.prompts.text(p, &self.tools) + &self.opts.role;
         text.replace("{context}", &self.context_path().display().to_string())
+    }
+
+    /// What the model has in every request, piece by piece. `mcp` is the size of the MCP tools,
+    /// which the runtime knows.
+    fn loaded(&self, mcp: u64) -> Vec<ContextPart> {
+        let mut all = Vec::new();
+        if let Some(p) = &self.profile {
+            let timeout = self.opts.bash_timeout;
+            all = self.opts.prompts.sizes(p, &self.tools, timeout);
+            all[0].1 += tokens_of(&self.opts.role);
+        }
+        all.push(("the tools of MCP servers".to_owned(), mcp));
+        let intent = self.told_intent.as_deref().unwrap_or_default();
+        all.push(("the pinned intent".to_owned(), tokens_of(intent)));
+        let all: Vec<_> = all.iter().map(|(name, n)| (name.as_str(), *n)).collect();
+        parts_of(&all)
     }
 
     pub fn profile_name(&self) -> &str {
@@ -877,6 +895,15 @@ impl Core {
         }
     }
 
+    /// Something to tell the agent with the next message.
+    pub fn learn(&mut self, text: String) {
+        if self.hears.is_empty() {
+            self.notices.push(text);
+        } else {
+            self.hears = format!("{} {text}", self.hears);
+        }
+    }
+
     fn push_queue(&self, fx: &mut Fx) {
         fx.events.push(Event::Queue {
             list: self.queue.iter().cloned().collect(),
@@ -889,7 +916,10 @@ impl Core {
         if let Some(g) = &mut self.goal {
             g.idle_rounds = 0;
         }
-        let notices = std::mem::take(&mut self.notices);
+        let mut notices = std::mem::take(&mut self.notices);
+        if !self.hears.is_empty() {
+            notices.insert(0, std::mem::take(&mut self.hears));
+        }
         let prompt = if notices.is_empty() {
             text.to_owned()
         } else {

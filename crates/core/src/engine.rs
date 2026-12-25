@@ -101,6 +101,10 @@ pub struct Start {
     pub sessions: bool,
     /// The session whose agent started this one, or that it is a chat beside.
     pub maker: String,
+    /// What a new one is called, if that is known before its first message, and what its agent hears
+    /// with that. Such a session is worth keeping though nothing was said in it.
+    pub title: String,
+    pub hears: String,
     /// `side` or `intent` for a chat beside the session `maker`. One that is resumed knows.
     pub side: String,
 }
@@ -407,21 +411,25 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         s.resume.clone()
     };
-    let mut core = Core::new(opts, id.clone(), !s.resume.is_empty());
+    // One in which nothing was said yet has nothing to be resumed.
+    let begun = known.is_none() || old.hears.is_empty();
+    let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);
+    core.hears = [s.hears, old.hears.clone()].concat();
     core.model = model;
     core.effort = effort;
     core.sizes = load_sizes(&c.home);
     if let Some(p) = own_profile {
         core.wear(p);
     }
-    core.title = old.title.clone();
-    core.named = old.named;
+    core.title = [s.title, old.title.clone()].concat();
+    core.named = old.named || !core.hears.is_empty();
     core.ground = Ground {
         cwd: s.cwd.clone(),
         user_home: c.user_home.clone(),
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
         trusted: kit.place.trusted,
         home: c.home.clone(),
+        kept: session_dir(&c.home, &id),
         path: s.env.get("PATH").cloned().unwrap_or_default(),
     };
     if beside {
@@ -581,6 +589,9 @@ impl Engine {
         mut words: mpsc::UnboundedReceiver<Word>,
     ) {
         self.with_core(|c, _, fx| c.start(fx)).await;
+        if !self.core.hears.is_empty() {
+            self.save();
+        }
         self.begin_files();
         while !self.ended {
             let due = self
@@ -970,6 +981,7 @@ impl Engine {
             used: now_ms(),
             created: self.created,
             named: core.named,
+            hears: core.hears.clone(),
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),

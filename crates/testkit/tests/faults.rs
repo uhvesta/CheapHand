@@ -340,7 +340,7 @@ async fn a_server_that_ends_in_a_call_starts_again() {
     let mut w = world!(Script::new([
         sum(13),
         // As long as a model takes, in which it starts.
-        sum(2).after(Duration::from_millis(700)),
+        sum(2).after(Duration::from_secs(2)),
         says("5"),
         sum(14),
         says("fine")

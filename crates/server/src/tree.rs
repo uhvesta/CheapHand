@@ -2,18 +2,14 @@
 //! stand, and what goes with them. The model is never told of any of it.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    Env, SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
-    write_whole,
+    SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
 };
 use cheaphand_protocol::{
-    About, AboutChange, Archived, AttachmentKind, Losses, Pulled, RpcError, Standing, pull_of,
+    About, AboutChange, Archived, AttachmentKind, Losses, PullOf, RpcError, Standing, pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -203,89 +199,21 @@ pub(crate) fn lost_with(home: &Path, ids: &[String], open: &[PathBuf]) -> Losses
     }
 }
 
-// ------------------------------------------------------------ pull requests
-
-/// What GitHub answers to the sign-in that `gh` has.
-fn gh(env: &Env, path: &str, accept: &str) -> Result<Vec<u8>, RpcError> {
-    let mut c = Command::new("gh");
-    c.args(["api", "-H", &format!("Accept: {accept}"), path])
-        .env_clear()
-        .envs(env)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null());
-    let out = c.output().map_err(|_| {
-        RpcError::failed("GitHub's program gh isn't installed. It reads pull requests.")
-    })?;
-    if out.status.success() {
-        return Ok(out.stdout);
+/// Writes down what a session's pull request is like.
+pub(crate) fn set_pull(home: &Path, id: &str, pull: &PullOf) -> Result<(), RpcError> {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    a.pull = Some(pull.clone());
+    let about = format!("{} · {}", pull.state, pull.title);
+    let url = pull.url();
+    for p in a.attachments.iter_mut().filter(|p| p.target == url) {
+        about.clone_into(&mut p.about);
     }
-    let said = String::from_utf8_lossy(&out.stderr);
-    let why = said
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("it says nothing");
-    Err(RpcError::failed(format!(
-        "GitHub doesn't show it: {}.",
-        why.trim().trim_start_matches("gh: ").trim_end_matches('.')
-    )))
-}
-
-/// Largest diff that is passed on.
-const MOST_DIFF: usize = 4 << 20;
-
-/// Where a pull request is kept. No name on GitHub has a plus in it, so no two share a file.
-fn kept_pull(home: &Path, repo: &str, n: u64) -> PathBuf {
-    let name = format!("{}+{n}.json", repo.replace('/', "+"));
-    home.join("pulls").join(name)
-}
-
-/// Reads a pull request, from what is kept of it unless `again`.
-pub(crate) fn pull(home: &Path, env: &Env, url: &str, again: bool) -> Result<Pulled, RpcError> {
-    let (repo, n) = pull_of(url)
-        .ok_or_else(|| RpcError::bad(format!("\"{url}\" isn't a pull request on GitHub.")))?;
-    let kept = kept_pull(home, &repo, n);
-    if !again
-        && let Ok(t) = fs::read_to_string(&kept)
-        && let Ok(p) = serde_json::from_str(&t)
-    {
-        return Ok(p);
-    }
-    let at = format!("repos/{repo}/pulls/{n}");
-    let v = gh(env, &at, "application/vnd.github+json")?;
-    let v: serde_json::Value = serde_json::from_slice(&v)
-        .map_err(|e| RpcError::failed(format!("What GitHub says can't be read: {e}.")))?;
-    let diff = gh(env, &at, "application/vnd.github.v3.diff")?;
-    let mut diff = String::from_utf8_lossy(&diff).into_owned();
-    if diff.len() > MOST_DIFF {
-        diff.truncate(diff.floor_char_boundary(MOST_DIFF));
-    }
-    let title = v["title"].as_str().unwrap_or_default().to_owned();
-    let state = match v["state"].as_str() {
-        _ if v["merged"] == true => "Merged",
-        Some("closed") => "Closed",
-        _ if v["draft"] == true => "Draft",
-        _ => "Open",
-    };
-    let p = Pulled {
-        about: format!("{state} · {title}"),
-        title,
-        head: v["head"]["sha"].as_str().unwrap_or_default().to_owned(),
-        diff,
-    };
-    if let Some(dir) = kept.parent() {
-        let _ = fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir);
-    }
-    let _ = write_whole(&kept, &serde_json::to_string(&p).unwrap_or_default());
-    say_everywhere(home, url, &p.about);
-    Ok(p)
+    save(home, id, &a)
 }
 
 /// Writes how a pull request stands to every session that it is attached to.
-fn say_everywhere(home: &Path, url: &str, about: &str) {
+pub(crate) fn say_everywhere(home: &Path, url: &str, about: &str) {
     let _held = hold();
     let same = |t: &str| pull_of(t) == pull_of(url);
     for (s, mut a) in Tree::read(home).all {
@@ -299,17 +227,5 @@ fn say_everywhere(home: &Path, url: &str, about: &str) {
         if new {
             let _ = save_about(home, &s.id, &a);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_two_pull_requests_share_a_file() {
-        let of = |repo: &str| kept_pull(Path::new("/h"), repo, 1);
-        assert_eq!(of("a/b"), Path::new("/h/pulls/a+b+1.json"));
-        assert_ne!(of("a-b/c"), of("a/b-c"));
     }
 }

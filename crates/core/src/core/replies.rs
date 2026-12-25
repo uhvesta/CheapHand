@@ -272,6 +272,7 @@ impl Core {
                     ]);
                     fx.events.push(Event::Context {
                         parts,
+                        loaded: self.loaded(mcp),
                         limit: self.limit,
                         compact_at: self.compact_at(),
                         profile: self.profile_name().to_owned(),

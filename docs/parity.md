@@ -49,10 +49,10 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | | Here | How, or why not |
 |---|---|---|
 | Compaction, by hand and by itself | Yes | `/compact WHAT TO KEEP`, `/compact with TEXT` for your own words, `/compact show` to look over the summary first, `/compact part` for a part; what was there stays word for word, one click or `/uncompact` away; `compact_at` by share or tokens, `compact_rules` by the model's size or name, `compact_keep` |
-| What fills the context | Yes | `/context`, and the last line of the window |
+| What fills the context | Yes | `/context`, piece by piece, and the last line of the window |
 | The model edits its own context | Yes | Neither of the two has it |
 | Long output kept out | Yes | `output_limit`; the whole output stays in a file |
-| Tool search | No | There are three to five tools. With many MCP tools the runtime does it |
+| Tool search | Yes | With more than 20 tools in all, MCP tools come by their names and the model looks up the ones it needs; its own three to five are always there |
 | Automatic memory, server-side memory | No | Ask it to write into `AGENTS.md`, which you can read and change |
 
 ## Models

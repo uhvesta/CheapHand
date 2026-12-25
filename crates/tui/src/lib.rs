@@ -11,6 +11,7 @@ mod line;
 mod machines;
 mod markdown;
 mod notify;
+mod pair;
 mod screen;
 mod select;
 mod status;

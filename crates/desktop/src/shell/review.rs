@@ -43,6 +43,7 @@ impl Shell {
             let n = t.unsent();
             (n > 0).then(|| (n, t.unsent_why.clone()))
         });
+        let posts = unsent.is_some() && self.store.with_state(|d| d.in_view().chat.pull.is_some());
         let button = |id: &'static str, text: &'static str| {
             div()
                 .id(id)
@@ -138,6 +139,12 @@ impl Shell {
                     .text_color(l.bad)
                     .child(why.clone())
             }))
+            .when(posts, |e| {
+                e.child(
+                    button("post-notes", "Post on GitHub…")
+                        .on_click(self.sends(|| Action::PostNotes, cx)),
+                )
+            })
             .children(unsent.map(|(n, _)| {
                 div()
                     .id("send-notes")

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
 use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
-use crate::beside::{Beside, Kid, Pulled, What};
+use crate::beside::{Beside, Kid, What};
 use crate::changes::spot_of;
 use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
@@ -49,8 +49,7 @@ pub struct Talk {
     pub refill: u64,
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
-    /// The second conversation, while there is one, what is wanted here, and the pull request that
-    /// it is about.
+    /// The second conversation, while there is one.
     pub beside: Option<Beside>,
     /// The side chat and the one about the intent, while they are closed, and all sub-agents.
     pub aside: Option<Beside>,
@@ -58,7 +57,6 @@ pub struct Talk {
     pub kids: Vec<Kid>,
     /// Whether the intent shows whole.
     pub intent_open: bool,
-    pub pull: Option<Pulled>,
     /// Why comments couldn't be sent.
     pub unsent_why: String,
     /// When the user last looked, counted in switches.
@@ -379,8 +377,12 @@ pub enum Action {
     Intent(IntentTo),
     /// Shows the whole intent, or its line.
     ShowIntent,
-    /// The pull request that the session in view is about.
-    About(Pulled),
+    /// A new session about this pull request, which is checked out for it.
+    OpenPull(String),
+    /// Asks whether to put the comments on GitHub that the agent doesn't have, with their text.
+    PostNotes,
+    /// Shows the changes of the pull request that the session in view is about.
+    PullChanges,
 }
 
 impl Desk {
@@ -449,7 +451,6 @@ impl Desk {
             worked: None,
             kids: Vec::new(),
             intent_open: false,
-            pull: None,
             unsent_why: String::new(),
             shown: self.shows,
         });
@@ -642,6 +643,8 @@ impl Reducer for Desking {
             }
         }
         let more = self.act(d, action);
+        let wanted = d.in_view().chat.setting("pair").to_owned();
+        d.pair.mind_setting(&wanted);
         d.talks.iter_mut().for_each(Talk::mind_intent);
         for t in &mut d.talks {
             // Beside the changes only the answers to comments on them show.
@@ -1207,7 +1210,33 @@ impl Desking {
                 let t = d.in_view_mut();
                 t.intent_open = !t.intent_open;
             }
-            Action::About(pull) => d.in_view_mut().pull = Some(pull),
+            Action::OpenPull(url) => {
+                d.palette = None;
+                let host = d.host_in_view().to_owned();
+                let id = d.make("", &host);
+                if let Some(t) = d.talk_mut(id) {
+                    t.chat.history = History::new(self.world.desktop.said(""));
+                    t.chat.open_pull(&url);
+                }
+                d.show(id);
+                self.let_go(d);
+            }
+            Action::PostNotes => {
+                d.page = None;
+                d.in_view_mut().chat.command("pr post");
+            }
+            Action::PullChanges => {
+                if let Some(p) = &d.in_view().chat.pull {
+                    let url = p.url();
+                    let kept = &d.about(&d.in_view().chat.session).attachments;
+                    let kept = kept.iter().find(|a| a.target == url).cloned();
+                    let attachment = kept.or_else(|| Attachment::read(&url));
+                    let again = false;
+                    if let Some(attachment) = attachment {
+                        return self.act(d, Action::Pull { attachment, again });
+                    }
+                }
+            }
         }
         Effect::none()
     }
@@ -1256,6 +1285,14 @@ impl Desking {
                 if matches!(h.event, Event::Writing { .. } | Event::Wrote { .. }) {
                     return Effect::none();
                 }
+                // The checkout went on, and what shows of it with it.
+                let mut renew = false;
+                if let Event::Pull { pull } = &h.event {
+                    let had = &d.in_view().chat;
+                    let went = had.pull.as_ref().is_some_and(|p| p.head != pull.head);
+                    let shows = d.page.as_ref().is_some_and(|p| p.url == pull.url());
+                    renew = had.session == session && went && shows;
+                }
                 let mut last = d.last;
                 let mut ended = false;
                 for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
@@ -1265,6 +1302,9 @@ impl Desking {
                     ended |= busy && !t.chat.busy;
                 }
                 d.last = last;
+                if renew {
+                    return self.act(d, Action::PullChanges);
+                }
                 if ended {
                     return self.list(d, host);
                 }
@@ -1310,6 +1350,7 @@ impl Desking {
         let mut wanted = Vec::new();
         let mut machines = Vec::new();
         let mut goes = Vec::new();
+        let mut pulls = Vec::new();
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
@@ -1322,8 +1363,14 @@ impl Desking {
                     Wish::Beside(w) => wanted.push((t.id, w)),
                     Wish::Machine(w) => machines.push(w),
                     Wish::Elsewhere { session, cwd, .. } => goes.push((session, cwd)),
+                    Wish::Pull(url) => pulls.push(Action::OpenPull(url)),
+                    Wish::PullChanges => pulls.push(Action::PullChanges),
+                    Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
                 }
             }
+        }
+        for a in pulls {
+            out.push(self.act(d, a));
         }
         for (id, w) in wanted {
             self.opens_side(d, id, &w);
@@ -1727,10 +1774,7 @@ fn at_menu(c: &mut Chat, it: Do) {
         Do::Both => drop(m.turn_both()),
         Do::PickLevel { at, level } => m.set_level(at, level),
         Do::PickAt(at) => m.at = at,
-        Do::Seek(text) if m.sought.is_some() => {
-            m.sought = Some(text);
-            m.at = 0;
-        }
+        Do::Seek(text) => m.look_for(text),
         Do::CloseMenu | Do::Escape => c.menu = None,
         _ => {}
     }

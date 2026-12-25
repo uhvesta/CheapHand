@@ -55,6 +55,9 @@ pub struct SessionInfo {
     pub created: u64,
     /// The user gave it its title.
     pub named: bool,
+    /// What its agent is to hear with the first message, while none was sent.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hears: String,
     #[serde(flatten)]
     pub origin: Origin,
 }
@@ -65,6 +68,12 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+/// A time as the web writes it, in milliseconds of Unix time, or 0 for anything else.
+pub fn time_of(text: &str) -> u64 {
+    let t = text.parse::<jiff::Timestamp>();
+    t.map_or(0, |t| t.as_millisecond().max(0) as u64)
 }
 
 pub fn session_dir(home: &Path, id: &str) -> PathBuf {

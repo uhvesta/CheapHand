@@ -703,6 +703,12 @@ fn what_fills_the_context() {
             part("Tools", 1_200),
             part("Messages", 10_200),
         ],
+        loaded: vec![
+            part("the profile full", 610),
+            part("folder, system and date", 40),
+            part("AGENTS.md", 250),
+            part("the tool bash", 1_200),
+        ],
         limit: 200_000,
         compact_at: 160_000,
         profile: "full".into(),

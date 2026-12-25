@@ -2,14 +2,14 @@
 //! more of it, and the page with a diff.
 
 use cheaphand_protocol::{
-    About, AboutChange, Attachment, AttachmentKind, FileChange, SessionEntry, Standing,
+    About, AboutChange, Attachment, AttachmentKind, FileChange, SessionEntry, Standing, pull_of,
 };
 use cheaphand_text::{first_line, one_line};
 use cheaphand_view::{Body, Chat, Entry};
 
 use crate::beside::{Stands, What};
 use crate::changes::Changes;
-use crate::desk::{Action, Desk};
+use crate::desk::{Action, Desk, Do};
 use crate::machines::short;
 use crate::tree::{Group, name_of, parents};
 
@@ -42,7 +42,11 @@ impl Purpose {
     /// The word before what is typed, what the box says while it is empty, and at the bottom.
     pub const fn words(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Go => ("", "Search sessions", "Go to a session"),
+            Self::Go => (
+                "",
+                "Search sessions",
+                "Go to a session, or paste the link of a pull request",
+            ),
             Self::Stand => ("Status", "Pick one", "Where this session stands"),
             Self::Move => (
                 "Move under",
@@ -339,6 +343,43 @@ impl Desk {
                 };
                 let mut out = sessions(&go, &[]);
                 out.extend(self.machine_offers(Purpose::Go, &p.text));
+                let offer = |label: String, hint: &str, group, go| Offer {
+                    label,
+                    hint: hint.to_owned(),
+                    icon: "pull",
+                    group,
+                    go,
+                };
+                if let Some((repo, n)) = pull_of(p.text.trim()) {
+                    let name = format!("{repo}#{n}");
+                    let is = |s: &&SessionEntry| {
+                        let of = s.about.pull.as_ref();
+                        of.is_some_and(|p| p.name.eq_ignore_ascii_case(&name))
+                            && s.about.standing != Standing::Archived
+                    };
+                    for s in self.sessions.iter().filter(is) {
+                        let title = self.title_of(&s.id);
+                        out.push(offer(
+                            title,
+                            &format!("is about {name}"),
+                            Some(self.group_of(&s.id)),
+                            go(s),
+                        ));
+                    }
+                    out.push(offer(
+                        format!("New session about {name}"),
+                        "checks it out for the session",
+                        None,
+                        vec![Action::OpenPull(name)],
+                    ));
+                } else if want.len() > 1 && "pull requests".contains(&want) {
+                    out.push(offer(
+                        "Pull requests".to_owned(),
+                        "yours, and those that wait for your review",
+                        None,
+                        vec![Action::Do(Do::Slash("pr list".to_owned()))],
+                    ));
+                }
                 out
             }
             Purpose::Stand => Standing::ALL
@@ -556,7 +597,17 @@ impl Desk {
                     .collect()
             }
             Purpose::New | Purpose::Machines | Purpose::Machine | Purpose::OfMachine => {
-                self.machine_offers(p.purpose, &p.text)
+                let mut out = self.machine_offers(p.purpose, &p.text);
+                if p.purpose == Purpose::New && "a pull request".contains(&want) {
+                    out.push(Offer {
+                        label: "A pull request".to_owned(),
+                        hint: "yours, or one that waits for your review".to_owned(),
+                        icon: "pull",
+                        group: None,
+                        go: vec![Action::Do(Do::Slash("pr list".to_owned()))],
+                    });
+                }
+                out
             }
             Purpose::Attach => {
                 let read = Attachment::read(&p.text);

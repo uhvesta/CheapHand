@@ -94,6 +94,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Ctrl-O, Ctrl-T | Show all that was done in full, or fold it again; the same for thoughts |
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
+| Ctrl-X P, `/pair` | See what the agent writes beside the conversation, letter by letter, in a window that is 110 columns wide or more. A click on a file shows that one, the wheel leaves the agent, and Ctrl-X F goes along with it again. The setting `pair` opens it from the start |
 | Ctrl-S | Set the message aside for another one, and bring it back |
 | Alt-P | Pick the model |
 | `?` | With nothing typed: the keys at a glance |
@@ -115,7 +116,7 @@ A key or a click answers a question only once it has been there for a moment, so
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
 - **`/compact WHAT TO KEEP`** puts the conversation aside to free up context, with a summary in its place. `/compact with TEXT` puts your own words there, `/compact show` lets you look over the summary first, and `/compact part` takes only a part.
   - Nothing is lost: one line says where the conversation is, word for word. A click opens it, `/uncompact` puts it back, `/rewind` reaches the messages in it, and the model can look things up there.
-  - The same happens by itself when the context gets full. `/context` shows what fills it.
+  - The same happens by itself when the context gets full. `/context` shows what fills it, and the size of each piece that goes with every request: the prompt, the skills, each file of instructions, each tool, the pinned intent.
 - `/rename` names a session, and `/export` writes it to a Markdown file. `cheaphand sessions remove ID` deletes one, and `--older 30` what wasn't used for 30 days.
 
 A conversation is also summed up by itself before it gets too long. When, is up to you:
@@ -171,6 +172,12 @@ The model can hand a task to a sub-agent, which has a context of its own and rep
 
 A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in the settings changes that: 1 keeps them from starting their own, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 
+### Pull requests
+
+`/pr` lists the pull requests of yours that are open on GitHub and those that wait for your review, and `/pr LINK` or `/pr OWNER/REPO#12` opens any other; in the desktop app a link can also be pasted into Ctrl-K. It gets a session of its own, in a fresh checkout that is made for it. The agent hears in one line which one it is and where, and looks at the rest itself. Nothing that the pull request brings, such as an `AGENTS.md`, a hook or a server, is loaded before you say `/trust`.
+
+A line on top says when there are new commits, and `/pr update` gets them, unless that would lose something of yours. Nothing goes to GitHub by itself: `/pr comment TEXT` and `/pr post`, which takes your comments on lines, show you every word and ask, and in such a session the agent has to ask before each `git push` and each thing that `gh` changes, also with `/yolo`. All of it goes by the sign-in of GitHub's program `gh`.
+
 ### Other sessions
 
 Sessions are independent: where one stands in the tree is for you, and connects nothing. Ask for it, and the agent starts a session of its own for a task, tells another session something, or reads what was said there, by its title: "tell the docs session to use v2". You are asked each time, with the titles of both, unless your permission mode or a rule for `session` lets it happen. No answer, usage or stop passes between them by itself, a new session starts with the same permission mode, and what another session says never counts as your word: in the turn it leads to, going on to a third one always asks.
@@ -184,8 +191,8 @@ Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `m
 - **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
 - **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands` and `~/.claude/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
 - **Hooks** run a program at certain moments, such as before each command, which they can refuse. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
-- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code.
-- **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. `/init` has the model write one.
+- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code. With more than 20 tools in all, the model gets those of MCP servers by their names, and looks up how to call one when it needs it.
+- **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. Of a file longer than 16 KB the model gets about the first 8 KB, up to the end of a section, with the headings of the rest and the line it goes on from, so put what always holds first. `/init` has the model write one.
 
 What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do.
 

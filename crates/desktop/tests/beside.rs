@@ -5,9 +5,9 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
-use cheaphand_desktop::beside::{Pulled, What};
+use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
-use cheaphand_protocol::{Event, Happened, IntentState, IntentTo};
+use cheaphand_protocol::{Event, Happened, IntentState, IntentTo, PullOf};
 use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
 const INTENT: &str = "What: A card can be charged twice only on purpose
@@ -283,11 +283,14 @@ fn sub_agents() {
 #[test]
 fn a_pull_request() {
     let mut s = scene("Take the coupon off once");
-    s.send(Action::About(Pulled {
+    let pull = PullOf {
         name: "acme/shop#142".into(),
         title: "Take the coupon off once".into(),
+        state: "Open".into(),
         newer: 2,
-    }));
+        ..PullOf::default()
+    };
+    s.on(Event::Pull { pull });
     s.all([
         user("What does this change, and is it safe to take?"),
         Event::Busy,

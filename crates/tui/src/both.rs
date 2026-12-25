@@ -1,7 +1,8 @@
 //! The session, and the chat beside it while one is open: next to each other where the window is wide
 //! enough, and else one of them at a time.
 
-use cheaphand_protocol::{Happened, IntentState};
+use cheaphand_protocol::{Event, Happened, IntentState};
+use cheaphand_view::pair::Pairing;
 use cheaphand_view::{Ask, Body, Chat, Effect, Intent, Side, Wanted};
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use ratatui_core::buffer::{Buffer, Cell};
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 use crate::keys::Act;
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit};
+use crate::pair::Beside;
 use crate::screen::Screen;
 use crate::theme::Theme;
 
@@ -37,6 +39,11 @@ pub(crate) struct Both {
     split: u16,
     /// The session's window begins under the line with its intent.
     under: u16,
+    /// What the agent writes, and whether that shows. A chat beside the session comes before it.
+    pair: Beside,
+    paired: bool,
+    /// How wide the window was when it was drawn last.
+    width: u16,
 }
 
 impl Both {
@@ -48,6 +55,9 @@ impl Both {
             at_side: false,
             split: 0,
             under: 0,
+            pair: Beside::default(),
+            paired: false,
+            width: 0,
         }
     }
 
@@ -78,6 +88,12 @@ impl Both {
     }
 
     pub fn happened(&mut self, session: &str, h: Happened) {
+        if self.pair.pair.session == session {
+            self.pair.pair.happened(&h, &self.main.chat.cwd);
+        }
+        if matches!(h.event, Event::Writing { .. } | Event::Wrote { .. }) {
+            return;
+        }
         for p in self.panes() {
             p.screen.chat.happened(session, h.clone());
         }
@@ -86,6 +102,9 @@ impl Both {
     }
 
     pub fn answered(&mut self, who: Who, ask: Ask, answer: Result<Value, String>) {
+        if let Ask::PairFile { path, .. } = ask {
+            return self.pair.pair.act(Pairing::Read { path, answer });
+        }
         match who {
             None => self.main.chat.answered(ask, answer),
             Some(s) => {
@@ -100,6 +119,7 @@ impl Both {
     /// The connection is another one.
     pub fn renew(&mut self) {
         let talks = self.main.chat.has_talk();
+        self.pair.pair.session.clear();
         self.main.chat.lost();
         self.main.chat.reconnect();
         for p in self.panes().filter(|p| talks || p.screen.chat.has_talk()) {
@@ -124,12 +144,26 @@ impl Both {
     /// What is left to do for the program around this, and who wants it.
     pub fn effects(&mut self) -> Vec<(Who, Effect)> {
         let mut out = Vec::new();
+        let mut more = false;
         for e in self.main.effects() {
             match e {
                 Effect::Beside(w) => self.open(&w),
+                Effect::Pull(url) => {
+                    self.main.chat.open_pull(&url);
+                    more = true;
+                }
+                Effect::PullChanges => {
+                    self.main.chat.read_pull();
+                    more = true;
+                }
+                Effect::Pair => self.turn_pair(),
                 e => out.push((None, e)),
             }
         }
+        if more {
+            out.extend(self.main.effects().into_iter().map(|e| (None, e)));
+        }
+        self.mind_pair(&mut out);
         for p in self.panes() {
             let side = p.side;
             let own = p.screen.effects().into_iter();
@@ -138,6 +172,41 @@ impl Both {
             out.extend(own.map(|e| (Some(side), e)));
         }
         out
+    }
+
+    fn turn_pair(&mut self) {
+        self.pair.pair.act(Pairing::Toggle);
+        if self.pair.pair.open && self.width < WIDE {
+            let text = format!("It shows once the window is {WIDE} columns wide.");
+            self.main.chat.flash(text);
+        }
+    }
+
+    /// Asks for the agent's writing in the session in view, or no more, and for files to show.
+    fn mind_pair(&mut self, out: &mut Vec<(Who, Effect)>) {
+        let c = &self.main.chat;
+        let p = &mut self.pair.pair;
+        p.mind_setting(c.setting("pair"));
+        let want = if p.open && !c.ended {
+            c.session.clone()
+        } else {
+            String::new()
+        };
+        if p.session != want {
+            let was = std::mem::take(&mut p.session);
+            if p.open {
+                p.turn_to(&want);
+            }
+            for (session, on) in [(was, false), (want, true)] {
+                if !session.is_empty() {
+                    out.push((None, Effect::Ask(Ask::Pair { session, on })));
+                }
+            }
+        }
+        for path in std::mem::take(&mut p.wants) {
+            let cwd = c.cwd.clone();
+            out.push((None, Effect::Ask(Ask::PairFile { cwd, path })));
+        }
     }
 
     fn open(&mut self, w: &Wanted) {
@@ -201,6 +270,14 @@ impl Both {
                 }
                 Act::Nothing
             }
+            Act::Pair => {
+                self.turn_pair();
+                Act::Nothing
+            }
+            Act::Follow => {
+                self.pair.pair.act(Pairing::Follow(true));
+                Act::Nothing
+            }
             Act::Over => {
                 self.send_over();
                 Act::Nothing
@@ -229,6 +306,10 @@ impl Both {
     }
 
     pub fn mouse(&mut self, mut m: MouseEvent) {
+        if self.paired && m.column >= self.split {
+            m.column -= self.split;
+            return self.pair.mouse(m);
+        }
         if self.pane.is_some() && self.split > 0 {
             self.at_side = m.column >= self.split;
         }
@@ -245,7 +326,9 @@ impl Both {
         let area = buf.area;
         let wide = area.width >= WIDE;
         self.split = 0;
-        if self.pane.is_none() {
+        self.width = area.width;
+        self.paired = wide && self.pane.is_none() && self.pair.pair.open;
+        if self.pane.is_none() && !self.paired {
             return self.draw_main(buf, area);
         }
         if !wide {
@@ -260,7 +343,12 @@ impl Both {
         let side = Rect::new(area.x + left, area.y, area.width - left, area.height);
         self.split = left;
         let a = self.draw_main(buf, main);
-        let b = self.draw_side(buf, side);
+        let b = if self.paired {
+            self.pair.draw(buf, side, &self.main.theme);
+            None
+        } else {
+            self.draw_side(buf, side)
+        };
         let style = self.main.theme.style(FAINT);
         for y in area.top()..area.bottom() {
             buf.set_stringn(area.x + left - 1, y, "│", 1, style);
@@ -270,11 +358,14 @@ impl Both {
 
     fn draw_main(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
         self.under = 0;
-        if let Some(l) = intent_line(&self.main.chat, area.width as usize)
-            && area.height > 8
-        {
+        let (c, width) = (&self.main.chat, area.width as usize);
+        let lines = [pull_line(c, width), intent_line(c, width)];
+        for l in lines.into_iter().flatten() {
+            if area.height <= 8 {
+                break;
+            }
             put(buf, area, &l, &self.main.theme);
-            self.under = 1;
+            self.under += 1;
             area.y += 1;
             area.height -= 1;
         }
@@ -296,6 +387,25 @@ impl Both {
         area.height -= 1;
         within(&mut p.screen, buf, area)
     }
+}
+
+/// The line that says which pull request the session is about.
+fn pull_line(c: &Chat, width: usize) -> Option<Line> {
+    let p = c.pull.as_ref()?;
+    let mut l = Line::of(format!(" {}  ", p.name), Look::of(Ink::Accent));
+    let mut end = Line::default();
+    if !matches!(p.state.as_str(), "" | "Open") {
+        end.add(format!("  {}", p.state), QUIET);
+    }
+    let news = p.news();
+    if !news.is_empty() {
+        end.add(format!("  {news}"), Look::of(Ink::Warn));
+        end.add("  /pr update", FAINT);
+    }
+    let room = width.saturating_sub(l.width() + end.width() + 1);
+    l.add(fit(&p.title, room), TEXT);
+    l.spans.append(&mut end.spans);
+    Some(l)
 }
 
 /// The line that says what holds for the session.
@@ -351,7 +461,7 @@ fn within(s: &mut Screen, buf: &mut Buffer, area: Rect) -> Option<Position> {
 
 #[cfg(test)]
 mod tests {
-    use cheaphand_protocol::{AgentMode, Event, OpenSession, Permissions};
+    use cheaphand_protocol::{AgentMode, FileChange, OpenSession, Permissions};
     use crossterm::event::KeyModifiers;
     use serde_json::json;
 
@@ -464,5 +574,96 @@ mod tests {
         b.happened("main", intent.into());
         let first = window(&mut b, 70);
         assert!(first.starts_with(" Intent  bills  3 tokens"), "{first}");
+    }
+
+    #[test]
+    fn the_agents_writing_shows_beside_the_session() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        // Nobody asks for it unless it is wanted.
+        assert!(serve(&mut b).iter().all(|a| a.0 != "session.pair"));
+        window(&mut b, 120);
+        write(&mut b, "/pair");
+        let asks = serve(&mut b);
+        let on = json!({"session": "main", "on": true});
+        assert!(asks.contains(&("session.pair".to_owned(), on)), "{asks:?}");
+        assert!(window(&mut b, 120).contains("What the agent writes shows here."));
+        let piece = |piece: &str| Event::Writing {
+            call: "1".into(),
+            tool: "write".into(),
+            piece: piece.into(),
+        };
+        let begins = r#"{"path":"src/a.rs","content":"let a = 1;\nlet b"#;
+        b.happened("main", piece(begins).into());
+        let mut wants = Vec::new();
+        for (_, e) in b.effects() {
+            if let Effect::Ask(a @ Ask::PairFile { .. }) = e {
+                wants.push(a.request().1);
+                b.answered(None, a, Err("There is none.".into()));
+            }
+        }
+        assert_eq!(wants, [json!({"cwd": "/w", "path": "src/a.rs"})]);
+        let seen = window(&mut b, 120);
+        assert!(
+            seen.contains("a.rs •") && seen.contains("1 +let a = 1;"),
+            "{seen}"
+        );
+        assert!(
+            seen.contains("2 +let b") && seen.contains("Writing, not saved yet"),
+            "{seen}"
+        );
+        // There is no room for both in a narrow one.
+        assert!(!window(&mut b, 80).contains("let a = 1;"));
+        b.happened("main", piece(r#" = 2;"}"#).into());
+        let done = Event::ToolEnd {
+            id: "1".into(),
+            ok: true,
+            output: String::new(),
+            ms: 1,
+        };
+        b.happened("main", done.into());
+        let seen = window(&mut b, 120);
+        assert!(
+            seen.contains("▎let b = 2;") && !seen.contains("not saved"),
+            "{seen}"
+        );
+        // A command that changes a file shows it too.
+        let files = vec![FileChange {
+            path: "b.py".into(),
+            kind: "added".into(),
+            ..FileChange::default()
+        }];
+        let root = "/w".into();
+        b.happened("main", Event::Wrote { root, files }.into());
+        for (who, e) in b.effects() {
+            if let Effect::Ask(a @ Ask::PairFile { .. }) = e {
+                let text = (1..60).map(|n| format!("x = {n}\n")).collect::<String>();
+                b.answered(who, a, Ok(json!({"path": "/w/b.py", "text": text})));
+            }
+        }
+        assert!(window(&mut b, 120).contains("x = 1 "));
+        // The wheel leaves the agent, and Ctrl-X F goes back to it.
+        for _ in 0..4 {
+            b.mouse(MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 90,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            });
+        }
+        let seen = window(&mut b, 120);
+        assert!(
+            seen.contains("x = 14") && !seen.contains("Following"),
+            "{seen}"
+        );
+        press(&mut b, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut b, KeyCode::Char('f'), KeyModifiers::NONE);
+        assert!(window(&mut b, 120).contains("Following"));
+        press(&mut b, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut b, KeyCode::Char('p'), KeyModifiers::NONE);
+        let off = json!({"session": "main", "on": false});
+        assert!(serve(&mut b).contains(&("session.pair".to_owned(), off)));
+        assert!(!window(&mut b, 120).contains("x = 14"));
     }
 }

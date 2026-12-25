@@ -11,11 +11,13 @@ mod notes;
 mod setting;
 mod wire;
 
-pub use about::{About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, Standing, pull_of};
+pub use about::{
+    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, Standing, pull_of,
+};
 pub use api::{
     Archived, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened, PluginAdded,
-    PluginEntry, PluginList, PluginOffer, PluginsUpdated, Pulled, ServerInfo, SessionEntry,
-    SessionList, ShellInfo, SkillEntry, SkillList,
+    PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList, PullNote, Pulled,
+    ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry, SkillList,
 };
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{

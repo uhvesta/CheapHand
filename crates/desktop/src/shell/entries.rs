@@ -246,11 +246,12 @@ impl Shell {
             }
             Body::Context {
                 parts,
+                loaded,
                 limit,
                 compact_at,
                 profile,
             } => self
-                .context(parts, *limit, *compact_at, profile)
+                .context(parts, loaded, *limit, *compact_at, profile)
                 .into_any_element(),
         }
     }
@@ -774,6 +775,7 @@ impl Shell {
     fn context(
         &self,
         parts: &[ContextPart],
+        loaded: &[ContextPart],
         limit: u64,
         compact_at: u64,
         profile: &str,
@@ -833,6 +835,24 @@ impl Shell {
             .when(!profile.is_empty(), |e| {
                 let text = format!("This session goes by the profile {profile}.");
                 e.child(div().pt_1().text_color(l.faint).child(text))
+            })
+            .when(!loaded.is_empty(), |e| {
+                let row = |p: &ContextPart| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(div().w(px(260.)).truncate().child(p.name.clone()))
+                        .child(
+                            div()
+                                .w(px(56.))
+                                .text_right()
+                                .text_color(l.quiet)
+                                .child(count(p.tokens)),
+                        )
+                };
+                let head = "In every request, about:";
+                e.child(div().pt_2().pb_1().text_color(l.quiet).child(head))
+                    .children(loaded.iter().map(row))
             })
     }
 }

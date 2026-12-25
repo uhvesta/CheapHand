@@ -172,6 +172,41 @@ fn made(call: &str, session: &str, title: &str) -> Event {
 }
 
 #[test]
+fn what_fills_the_context() {
+    let mut s = wide();
+    let part = |name: &str, tokens| cheaphand_protocol::ContextPart {
+        name: name.into(),
+        tokens,
+    };
+    s.on(scene::ready());
+    s.on(user("How is the cart paid for?"));
+    s.on(answer("By card, in `src/cart.rs`."));
+    s.on(Event::Context {
+        parts: vec![
+            part("system prompt", 1_980),
+            part("tools", 540),
+            part("MCP tools", 260),
+            part("conversation", 9_400),
+        ],
+        loaded: vec![
+            part("the profile full", 180),
+            part("folder, system and date", 40),
+            part("6 skills", 310),
+            part("AGENTS.md", 1_450),
+            part("the tool bash", 210),
+            part("the tool agent", 170),
+            part("the tool ask", 90),
+            part("the tools of MCP servers", 260),
+            part("the pinned intent", 60),
+        ],
+        limit: 200_000,
+        compact_at: 160_000,
+        profile: "full".into(),
+    });
+    s.check("context");
+}
+
+#[test]
 fn nothing_is_open_yet() {
     let mut s = wide();
     s.check("opening");

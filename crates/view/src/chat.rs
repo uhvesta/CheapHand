@@ -6,6 +6,7 @@ mod events;
 mod extras;
 mod lists;
 mod models;
+mod pulls;
 pub(crate) mod questions;
 mod slash;
 mod travel;
@@ -16,8 +17,8 @@ use std::collections::BTreeMap;
 
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
-    Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo, Thread,
-    Way,
+    Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
+    Thread, Way,
 };
 use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
 
@@ -54,6 +55,12 @@ pub enum Effect {
         cwd: String,
     },
     Machine(MachineWish),
+    /// Open a session about this pull request.
+    Pull(String),
+    /// Show the changes of the pull request that the session is about.
+    PullChanges,
+    /// Open what goes along with the agent's writing, or close it.
+    Pair,
 }
 
 /// How the user leaves.
@@ -152,6 +159,10 @@ pub struct Chat {
     pub compacting: bool,
     pub goal: Option<Goal>,
     pub intent: Intent,
+    /// The pull request that the session is about.
+    pub pull: Option<PullOf>,
+    /// The entry that says that it is on its way.
+    getting: u64,
     pub queue: Vec<Queued>,
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
@@ -270,6 +281,8 @@ impl Chat {
             compacting: false,
             goal: None,
             intent: Intent::default(),
+            pull: None,
+            getting: 0,
             queue: Vec::new(),
             tasks: Vec::new(),
             schedules: Vec::new(),
@@ -431,9 +444,10 @@ impl Chat {
         }
     }
 
-    /// Whether the user has said anything, so that the session is worth going on with.
+    /// Whether the session is worth going on with: the user has said something, or it was opened
+    /// for a pull request.
     pub fn has_talk(&self) -> bool {
-        self.entries.iter().any(|e| matches!(e.body, Body::User(_)))
+        self.pull.is_some() || self.entries.iter().any(|e| matches!(e.body, Body::User(_)))
     }
 
     fn notify(&mut self, kind: NoticeKind, body: &str) {
@@ -515,6 +529,7 @@ impl Chat {
         self.usage = Usage::default();
         self.goal = None;
         self.intent = Intent::default();
+        self.pull = None;
         self.queue.clear();
         self.tasks.clear();
         self.schedules.clear();

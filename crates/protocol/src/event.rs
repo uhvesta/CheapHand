@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, Thread, Verdict};
+use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, PullOf, Thread, Verdict};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -337,11 +337,19 @@ pub enum Event {
     },
     Context {
         parts: Vec<ContextPart>,
+        /// What of that goes with every request, piece by piece: those of the prompt, each file
+        /// of instructions, each tool. The tokens are estimated.
+        #[serde(default)]
+        loaded: Vec<ContextPart>,
         limit: u64,
         compact_at: u64,
         /// The profile that the session goes by.
         #[serde(default)]
         profile: String,
+    },
+    /// The pull request that the session is about, and what is new there.
+    Pull {
+        pull: PullOf,
     },
     /// The model writes the arguments of a call that isn't made yet: the next `piece` of their
     /// JSON. Like [`Event::Wrote`] it only goes to a client that asked for it with `session.pair`.

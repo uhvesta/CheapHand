@@ -38,6 +38,8 @@ const BUILTINS: &[Builtin] = &[
     c("undo", "", "put back the files the last turn changed"),
     c("fork", "", "go on in a copy, from here or an earlier message"),
     c("diff", "", "what the last turn changed in the files"),
+    c("pr", "[LINK|diff|look|update|comment TEXT|post]", "a session about a pull request: open one, get what is new, comment on it"),
+    c("pair", "", "see what the agent writes beside the conversation, as it writes it"),
     c("review", "[WHAT]", "look for bugs in the changes here"),
     c("init", "", "write an AGENTS.md for this project"),
     c("side", "[new] [QUESTION]", "a chat beside this one, which reads it and which it doesn't see"),
@@ -108,6 +110,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("bg", "detach"),
     ("diagnose", "doctor"),
     ("version", "status"),
+    ("pull", "pr"),
+    ("pr-comments", "pr"),
 ];
 
 /// Commands from elsewhere that are a setting here, with its name.

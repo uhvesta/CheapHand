@@ -1,8 +1,8 @@
 //! What is asked of the server, and what its answers do.
 
 use cheaphand_protocol::{
-    Command, FolderFiles, OpenSession, Opened, PluginList, SessionEntry, SessionList, SettingsView,
-    SkillList, Standing,
+    Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry, SessionList,
+    SettingsView, SkillList, Standing,
 };
 use cheaphand_text::{cut, duration, plural, tilde};
 use serde::de::DeserializeOwned;
@@ -47,6 +47,34 @@ pub enum Ask {
     Archived,
     /// What is kept about this session.
     Links,
+    /// Whether this window wants the agent's writing as it goes, and a file that shows with it.
+    Pair {
+        session: String,
+        on: bool,
+    },
+    PairFile {
+        cwd: String,
+        path: String,
+    },
+    /// The user's open pull requests, and those that wait for their review.
+    Pulls,
+    /// The changes of a pull request.
+    PullRead {
+        url: String,
+    },
+    /// Whether that of a session has something new, and to get that.
+    PullLook {
+        session: String,
+    },
+    PullUpdate {
+        session: String,
+    },
+    /// Puts this on GitHub. Its writer has seen all of it, and agreed.
+    PullPost {
+        session: String,
+        text: String,
+        notes: Vec<PullNote>,
+    },
     /// The user has the end of this session before their eyes, or no more.
     Look {
         session: String,
@@ -144,6 +172,20 @@ impl Ask {
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
             Self::Archived | Self::Links => ("session.list", json!({"cwd": ""})),
+            Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
+            Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
+            Self::Pulls => ("pull.list", json!({})),
+            Self::PullRead { url } => ("pull.read", json!({"url": url, "again": true})),
+            Self::PullLook { session } => ("pull.look", json!({"session": session})),
+            Self::PullUpdate { session } => ("pull.update", json!({"session": session})),
+            Self::PullPost {
+                session,
+                text,
+                notes,
+            } => (
+                "pull.post",
+                json!({"session": session, "text": text, "notes": notes}),
+            ),
             Self::Look { session, on } => ("session.look", json!({"session": session, "on": on})),
             Self::Unread { session, on } => (
                 "about.change",
@@ -197,7 +239,11 @@ impl Chat {
     /// The server answered.
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
         let opens = matches!(ask, Ask::Open(_));
-        if matches!(ask, Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. }) {
+        let fetched = matches!(
+            ask,
+            Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. } | Ask::Pulls | Ask::PullUpdate { .. }
+        );
+        if fetched {
             // It says that this is being fetched.
             self.flash = None;
         }
@@ -234,6 +280,8 @@ impl Chat {
                 let o: Opened = read(v)?;
                 self.session = o.session;
                 self.opens = false;
+                let getting = std::mem::take(&mut self.getting);
+                self.entries.retain(|e| getting == 0 || e.key != getting);
                 self.first = None;
                 self.opened_with(o.past, o.turns);
                 for (session, h) in std::mem::take(&mut self.early) {
@@ -269,6 +317,20 @@ impl Chat {
             Ask::Links => {
                 let list: SessionList = read(v)?;
                 self.tell_links(&list.sessions);
+            }
+            Ask::Pulls => self.offer_pulls(&read(v)?),
+            Ask::PullRead { .. } => self.show_pull(read(v)?),
+            Ask::PullLook { .. } => {
+                self.pull_is(read(v["pull"].clone())?);
+                self.pull_looked_at();
+            }
+            Ask::PullUpdate { .. } => {
+                self.pull_is(read(v["pull"].clone())?);
+                self.flash("The checkout has all that is new. The agent hears of it with your next message.");
+            }
+            Ask::PullPost { .. } => {
+                let url = v["url"].as_str().unwrap_or_default();
+                self.note(format!("Posted on GitHub: {url}"));
             }
             Ask::Archive {
                 session, title, on, ..
@@ -322,6 +384,8 @@ impl Chat {
             Ask::Close(_)
             | Ask::Leave(_)
             | Ask::Look { .. }
+            | Ask::Pair { .. }
+            | Ask::PairFile { .. }
             | Ask::Unread { .. }
             | Ask::Command { .. } => {}
         }

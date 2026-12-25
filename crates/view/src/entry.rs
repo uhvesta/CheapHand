@@ -200,6 +200,8 @@ pub enum Body {
     /// What fills the context.
     Context {
         parts: Vec<ContextPart>,
+        /// What goes with every request, piece by piece.
+        loaded: Vec<ContextPart>,
         limit: u64,
         compact_at: u64,
         profile: String,
@@ -344,9 +346,10 @@ impl Entry {
             Body::Summary { text, .. } => (text.clone(), "the summary"),
             Body::Pill(p) => (p.source(), "what it holds"),
             Body::Hello => (String::new(), ""),
-            Body::Context { parts, .. } => {
+            Body::Context { parts, loaded, .. } => {
                 let rows: Vec<_> = parts
                     .iter()
+                    .chain(loaded)
                     .map(|p| format!("{} {}", p.name, p.tokens))
                     .collect();
                 (rows.join("\n"), "the block")

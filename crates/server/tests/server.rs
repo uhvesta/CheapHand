@@ -1261,7 +1261,7 @@ async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
         SIDE,
         [
             says("It counted."),
-            bash("grep -c 2999 ../home/sessions/*/said.md"),
+            bash("grep -c 2999 $SAID"),
             says("Looked."),
             says("Third."),
             says("Fourth."),

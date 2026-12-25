@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use cheaphand_core::Start;
-use cheaphand_protocol::{AgentMode, Command, Decision, Event, GoalState, Keep, Permissions};
+use cheaphand_protocol::{
+    AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions,
+};
 use cheaphand_testkit::{Say, Script, World, bash, call, says};
 use serde_json::json;
 
@@ -1014,6 +1016,45 @@ async fn an_mcp_server_offers_its_tools() {
     );
 }
 
+/// The tools of an MCP server with many of them come by their names, until they are looked up.
+#[tokio::test]
+async fn many_mcp_tools_are_looked_up_when_they_are_needed() {
+    let find = call("tool_search_tool", json!({"query": "add two numbers"}));
+    let sum = call("sums-add", json!({"a": 2, "b": 3}));
+    let mut w = world!(Script::new([find, sum, says("5"), says("Bye.")]));
+    w.set(
+        "mcp_servers",
+        json!({"sums": {
+            "command": std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap(),
+            "args": ["60"],
+        }}),
+    );
+    let mut s = w.open().await;
+    s.turn("add").await;
+    let tools = |n: usize| -> Vec<String> {
+        let asked = w.model.asked();
+        let list = asked[n]["tools"].as_array().unwrap().iter();
+        list.map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(tools(0), ["bash", "agent", "ask", "tool_search_tool"]);
+    let first = w.model.asked()[0].to_string();
+    assert!(first.contains("more_60") && !first.contains("in the way number 60"));
+    let found = tools(1);
+    assert!(found.contains(&"sums-add".to_owned()) && found.len() < 15);
+    assert!(w.model.last("tool", None).contains("sum=5"));
+    let id = s.close().await;
+    // What was looked up is still there in a session that goes on.
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    s.turn("thanks").await;
+    assert!(tools(3).contains(&"sums-add".to_owned()));
+}
+
 /// A task handed to a named sub-agent of a plugin: its command is asked about, a hook of the
 /// plugin sees it, and its answer comes back.
 #[tokio::test]
@@ -1150,12 +1191,18 @@ async fn a_question_on_the_side_leaves_no_trace() {
 #[tokio::test]
 async fn what_fills_the_context() {
     let w = world!(Script::new([says("Hello.")]));
+    w.write("home/AGENTS.md", "Be kind.");
     let mut s = w.open().await;
+    s.tell(Command::Intent {
+        to: IntentTo::Pin,
+        text: "A program that greets.".into(),
+    });
     s.turn("hello").await;
     s.tell(Command::Context);
     let context = s.until(|e| matches!(e, Event::Context { .. })).await.event;
     let Event::Context {
         parts,
+        loaded,
         limit,
         compact_at,
         profile: _,
@@ -1165,6 +1212,19 @@ async fn what_fills_the_context() {
     };
     let names: Vec<_> = parts.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["system prompt", "tools", "conversation"]);
+    let names: Vec<_> = loaded.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "the profile full",
+            "folder, system and date",
+            "~/home/AGENTS.md",
+            "the tool bash",
+            "the tool agent",
+            "the tool ask",
+            "the pinned intent"
+        ]
+    );
     assert_eq!((limit, compact_at), (128_000, 102_400));
 }
 

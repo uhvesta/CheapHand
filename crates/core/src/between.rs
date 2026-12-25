@@ -36,6 +36,8 @@ pub enum Word {
         ok: bool,
         new: Option<(String, String)>,
     },
+    /// Something about its work changed, which it is told with the next message.
+    Heard { text: String },
     /// A message that another session's agent sent.
     Told {
         session: String,

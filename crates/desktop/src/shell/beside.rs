@@ -1,7 +1,7 @@
 //! What stands beside the conversation, and the quiet lines over it.
 
 use cheaphand_protocol::{IntentState, IntentTo};
-use cheaphand_text::{count, plural};
+use cheaphand_text::count;
 use cheaphand_view::Intent;
 use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
@@ -444,7 +444,7 @@ impl Shell {
                     .on_click(self.sends(a, cx))
                     .child(text)
             };
-            if let Some(p) = &t.pull {
+            if let Some(p) = &t.chat.pull {
                 out.push(
                     line("pull-line")
                         .child(icon("pull", 14.).text_color(l.good))
@@ -462,13 +462,16 @@ impl Shell {
                                 .text_color(l.quiet)
                                 .child(p.title.clone()),
                         )
-                        .when(p.newer > 0, |e| {
-                            let n = plural(p.newer, "new commit");
-                            e.child(div().flex_none().text_color(l.warn).child(n))
-                                // TODO: fetch them, and open the review.
-                                .child(word("pull-update", "Get them", || Action::Relist))
+                        .when(!matches!(p.state.as_str(), "" | "Open"), |e| {
+                            let state = p.state.clone();
+                            e.child(div().flex_none().text_color(l.faint).child(state))
                         })
-                        .child(word("pull-review", "Review", || Action::Relist))
+                        .when(!p.news().is_empty(), |e| {
+                            let get = || Action::Do(Do::Slash("pr update".to_owned()));
+                            let n = div().flex_none().text_color(l.warn).child(p.news());
+                            e.child(n).child(word("pull-update", "Get them", get))
+                        })
+                        .child(word("pull-review", "Review", || Action::PullChanges))
                         .into_any_element(),
                 );
             }

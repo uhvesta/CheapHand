@@ -59,16 +59,6 @@ impl Beside {
     }
 }
 
-/// The remote pull request that a session is about.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Pulled {
-    /// `owner/repo#12`.
-    pub name: String,
-    pub title: String,
-    /// Commits that came since its checkout was made.
-    pub newer: usize,
-}
-
 /// A sub-agent, with all that it did, which can be opened while it works and afterwards.
 pub struct Kid {
     /// The session it works in: this one, or that of a chat beside it.

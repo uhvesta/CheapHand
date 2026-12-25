@@ -1,6 +1,6 @@
 //! Lists to pick from.
 
-use cheaphand_protocol::{AgentMode, Permissions, Rule, Schedule};
+use cheaphand_protocol::{AgentMode, Permissions, Rule, Schedule, pull_of};
 
 use crate::Ask;
 
@@ -25,6 +25,8 @@ pub enum Pick {
     },
     /// Something about the other machines.
     Machine(MachineWish),
+    /// A session about this pull request.
+    Pull(String),
     /// The sessions of every folder.
     AllSessions,
     Copy(String),
@@ -139,6 +141,9 @@ pub struct Menu {
     pub typed: bool,
     /// Typing looks for lines with these letters. Otherwise it leaves the list.
     pub sought: Option<String>,
+    /// A pull request can be named too, by its link.
+    links: bool,
+    linked: bool,
     /// Whether what is picked holds for all new sessions too, where that can be said, and what
     /// those have now.
     pub both: Option<bool>,
@@ -158,6 +163,39 @@ impl Menu {
     pub(crate) fn searched(mut self) -> Self {
         self.sought = Some(String::new());
         self
+    }
+
+    /// One in which the link of a pull request is a choice as well.
+    pub(crate) fn with_links(mut self) -> Self {
+        self.links = true;
+        self
+    }
+
+    /// Looks for this from now on, where the list is one to look through.
+    pub fn look_for(&mut self, text: String) {
+        if self.sought.is_none() {
+            return;
+        }
+        self.at = 0;
+        if std::mem::take(&mut self.linked) {
+            self.items.remove(0);
+        }
+        if self.links
+            && let Some((repo, n)) = pull_of(text.trim())
+        {
+            let name = format!("{repo}#{n}");
+            if !self
+                .items
+                .iter()
+                .any(|i| i.pick == Pick::Pull(name.clone()))
+            {
+                let hint = format!("open {}", text.trim());
+                self.items
+                    .insert(0, Item::new(name.clone(), hint, Pick::Pull(name)));
+                self.linked = true;
+            }
+        }
+        self.sought = Some(text);
     }
 
     pub(crate) fn completing(items: Vec<Item>, at: usize) -> Self {
@@ -189,7 +227,8 @@ impl Menu {
 
     /// The lines that go with what was typed.
     pub fn shown(&self) -> Vec<&Item> {
-        let want = self.sought.as_deref().unwrap_or_default().to_lowercase();
+        let want = self.sought.as_deref().unwrap_or_default();
+        let want = want.trim().to_lowercase();
         self.items
             .iter()
             .filter(|i| {
@@ -301,7 +340,7 @@ impl Menu {
     /// Adds to what is looked for, or takes the last letter of it away. `false` where the list
     /// isn't one to look through, or there is no letter left.
     pub fn seek(&mut self, c: Option<char>) -> bool {
-        let Some(s) = &mut self.sought else {
+        let Some(mut s) = self.sought.clone() else {
             return false;
         };
         match c {
@@ -309,7 +348,7 @@ impl Menu {
             None if s.pop().is_none() => return false,
             None => {}
         }
-        self.at = 0;
+        self.look_for(s);
         true
     }
 }

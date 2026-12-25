@@ -14,6 +14,7 @@ use gpui::{
 use super::cut::{LONG, Part, parts_of};
 use super::side::trouble;
 use super::{Shell, icon};
+use crate::desk::{Action, Do};
 
 /// How wide the text gets, with the room beside it.
 pub(super) const WIDE: f32 = 780.;
@@ -274,7 +275,7 @@ impl Shell {
                     .min_h_0()
                     .child(entries)
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
-                    .when(bare, |e| e.child(self.hello(&place)))
+                    .when(bare, |e| e.child(self.hello(&place, cx)))
                     .when(!following && !bare, |e| {
                         e.child(self.to_the_end(cx, state.clone()))
                     }),
@@ -284,7 +285,7 @@ impl Shell {
     }
 
     /// What an empty session shows.
-    fn hello(&self, place: &str) -> impl IntoElement + use<> {
+    fn hello(&self, place: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
         let hint = |keys: &'static str, about: &'static str| {
             div()
@@ -337,6 +338,21 @@ impl Shell {
                     .child(hint("/", "for commands"))
                     .child(hint("@", "to name a file"))
                     .child(hint("!", "to run a command yourself")),
+            )
+            .child(
+                div()
+                    .id("hello-pull")
+                    .mt_4()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .text_color(l.quiet)
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(l.accent))
+                    .on_click(self.sends(|| Action::Do(Do::Slash("pr".to_owned())), cx))
+                    .child(icon("pull", 14.).text_color(l.faint))
+                    .child("Open a pull request"),
             )
     }
 

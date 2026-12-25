@@ -179,6 +179,8 @@ pub struct Ground {
     pub trusted: bool,
     /// Cheaphand's own folder.
     pub home: PathBuf,
+    /// Where the session keeps its own things, in that folder.
+    pub kept: PathBuf,
     /// Where commands look for programs: what `PATH` holds.
     pub path: String,
 }
@@ -324,7 +326,8 @@ impl Rules {
         }
         // A tool for files may do what a command could with the same file.
         if let Some((path, writes)) = call.file {
-            let secret = shell::opens_secret(path, ground.here());
+            let page = !writes && shell::is_page(path, &ground.kept);
+            let secret = !page && shell::opens_secret(path, ground.here());
             if !writes {
                 return if secret {
                     ask("It reads where keys or passwords are kept.".to_owned())
@@ -452,6 +455,12 @@ impl Rules {
         }
         let open = !shell::names_secrets(s, whole);
         if open && shell::only_reads(s, ground.here()) {
+            return true;
+        }
+        if let Some((s, whole)) = shell::without_pages(s, whole, &ground.kept)
+            && !shell::names_secrets(&s, &whole)
+            && shell::only_reads(&s, ground.here())
+        {
             return true;
         }
         s.commands

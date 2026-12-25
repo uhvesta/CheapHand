@@ -36,6 +36,7 @@ impl Play {
             user_home: "/home/me".into(),
             roots: vec![dir.path().into()],
             trusted: true,
+            ..Ground::default()
         };
         let mut p = Self {
             core,

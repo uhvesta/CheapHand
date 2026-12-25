@@ -25,6 +25,9 @@ impl Chat {
     /// A new session at the top: in this folder, or in one of its own where this one has one.
     pub(super) fn open_new(&mut self) {
         self.under.clear();
+        if self.first.as_ref().is_some_and(|o| !o.pull.is_empty()) {
+            self.first = None;
+        }
         if self.folder.space {
             self.cwd.clear();
             self.folder = Default::default();

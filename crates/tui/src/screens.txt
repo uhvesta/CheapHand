@@ -508,11 +508,11 @@ cheaphand 0.2.0
   Messages        10.2k  ████████████████████████████████████████
   This session goes by the profile full.
 
-
-
-
-
-
+  In every request, about:
+  the profile full            610
+  folder, system and date      40
+  AGENTS.md                   250
+  the tool bash              1.2k
 
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands

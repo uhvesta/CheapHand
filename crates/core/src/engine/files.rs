@@ -543,6 +543,7 @@ impl Engine {
             used: now_ms(),
             created: now_ms(),
             named: !b.rewind || core.named,
+            hears: String::new(),
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: Origin {

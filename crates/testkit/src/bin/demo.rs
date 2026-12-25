@@ -6,7 +6,7 @@
 use std::io::stdin;
 use std::time::Duration;
 
-use cheaphand_testkit::{Say, Script, World, bash, call, says};
+use cheaphand_testkit::{Forge, Say, Script, World, bash, call, says};
 use serde_json::json;
 
 const CART: &str = "/// What the customer pays.\npub fn total(items: &[u32], coupon: u32) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon;\n    sum - coupon\n}\n";
@@ -53,6 +53,10 @@ fn script() -> Script {
     ])
     .when("Write a name for this conversation", [says("Coupon taken off twice")])
     .when("Find every place that uses the cart", [bash("grep -rn cart ."), bash("ls src"), says("Only src/cart.rs.")])
+    .when("this change safe", [
+        talk(bash("git diff origin/main...HEAD")),
+        talk(says("Yes. It takes the coupon off once instead of twice, and a coupon worth more than the cart makes it 0.")),
+    ])
     .when("look around", [
         call("agent", json!({"task": "Find every place that uses the cart"})),
         talk(says("The cart is used in two places.")),
@@ -95,7 +99,9 @@ async fn main() {
     git(&["add", "."]);
     git(&["commit", "-qm", "begin"]);
     println!("cd '{}'", work.display());
-    for (k, v) in w.env() {
+    // With a GitHub that has the pull request acme/shop#142.
+    let hub = Forge::new(&w);
+    for (k, v) in hub.env(&w) {
         println!("export {k}='{v}'");
     }
     println!();

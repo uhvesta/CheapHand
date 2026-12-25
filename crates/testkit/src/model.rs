@@ -290,6 +290,12 @@ async fn answer(
         if args["session"] == "$SESSION" {
             args["session"] = last.into();
         }
+        // The same for the file with what was said in the session that a chat is beside.
+        if let Some(c) = args["command"].as_str().filter(|c| c.contains("$SAID")) {
+            let words = body.split([' ', ',', '"', '\\']);
+            let said = words.into_iter().find(|w| w.ends_with("/said.md"));
+            args["command"] = c.replace("$SAID", said.unwrap_or_default()).into();
+        }
     }
     tokio::time::sleep(say.after).await;
     let response = say.response(n);

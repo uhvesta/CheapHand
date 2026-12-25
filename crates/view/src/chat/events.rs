@@ -570,12 +570,14 @@ impl Chat {
             Event::PillGone { id } => self.pill_gone(&id),
             Event::Context {
                 parts,
+                loaded,
                 limit,
                 compact_at,
                 profile,
             } => {
                 self.add(Body::Context {
                     parts,
+                    loaded,
                     limit,
                     compact_at,
                     profile,
@@ -589,6 +591,7 @@ impl Chat {
                 });
             }
             Event::Notes { threads } => self.notes_are(threads),
+            Event::Pull { pull } => self.pull_is(pull),
             Event::Diff {
                 turn,
                 since: true,

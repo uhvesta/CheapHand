@@ -6,11 +6,13 @@ mod brief;
 mod chat;
 mod code;
 mod commands;
+pub mod doc;
 mod entry;
 mod find;
 mod history;
 mod intent;
 mod menu;
+pub mod pair;
 mod show;
 
 pub use brief::Brief;

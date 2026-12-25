@@ -18,7 +18,7 @@ use cheaphand_protocol::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{files, plugins, tree};
+use crate::{files, plugins, pulls, tree};
 
 /// The folder in cheaphand's own for files that clients send.
 pub(crate) const RECEIVED: &str = "received";
@@ -50,6 +50,7 @@ pub(crate) enum Task {
         url: String,
         again: bool,
     },
+    Pulls,
     /// The checkouts at a folder, and what changed in one.
     Checkouts {
         cwd: String,
@@ -149,7 +150,8 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             busy,
         } => json_of(tree::archive(home, &session, on, force, &busy)?),
         Task::Losses { sessions, open } => json_of(tree::lost_with(home, &sessions, &open)),
-        Task::Pull { url, again } => json_of(tree::pull(home, env, &url, again)?),
+        Task::Pull { url, again } => json_of(pulls::read(home, env, &url, again)?),
+        Task::Pulls => json_of(pulls::list(env)?),
         Task::Settings => json_of(describe_settings(&load(env)?)),
         Task::Set { key, value } => {
             set_setting(&load(env)?, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;

@@ -17,7 +17,7 @@ use copilot_sdk::types::{
     NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
     SessionEventOptions, SessionHookOptions, SessionId, SessionInferenceOptions, SessionMcpOptions,
     SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig,
-    ToolBinaryResult, ToolInvocation, ToolResultExpanded,
+    ToolBinaryResult, ToolInvocation, ToolResultExpanded, ToolSearchConfig,
 };
 use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
 use serde_json::{Map, Value, json};
@@ -37,6 +37,9 @@ pub const RUNTIME_VERSION: &str = "2.0.16";
 /// How long the runtime may take to say hello, and to write its files at the end.
 const HELLO: Duration = Duration::from_secs(30);
 const GOODBYE: Duration = Duration::from_secs(3);
+/// With more tools than this the model gets those of MCP servers by their names only, and a tool
+/// to look their schemas up with. Below it the look-up would cost more than it spares.
+const MANY_TOOLS: u32 = 20;
 
 #[derive(Debug, Error)]
 pub(crate) enum RuntimeError {
@@ -360,6 +363,10 @@ impl SessionSetup {
             .collect();
         let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
         allowed.extend(self.tools.builtins().map(|b| format!("builtin:{b}")));
+        let search = !self.mcp.is_empty();
+        if search {
+            allowed.push("builtin:tool_search_tool".to_owned());
+        }
         let mut inference = SessionInferenceOptions::new();
         let (model, long) = tier_of(&self.model);
         if long {
@@ -393,7 +400,12 @@ impl SessionSetup {
             .with_content(self.system);
         let tools = SessionToolOptions::new()
             .with_definitions(tools)
-            .with_available_tools(allowed);
+            .with_available_tools(allowed)
+            .with_search(
+                ToolSearchConfig::new()
+                    .with_enabled(search)
+                    .with_defer_threshold(MANY_TOOLS),
+            );
         let mcp = SessionMcpOptions::new().with_servers(servers);
         let permissions = SessionPermissionOptions::new().with_on_request(asks);
         let hooks = SessionHookOptions::new()

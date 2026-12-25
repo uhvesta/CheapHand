@@ -6,7 +6,7 @@ use cheaphand_protocol::{Event, FileText, Happened};
 use cheaphand_text::Partial;
 use serde_json::Value;
 
-use crate::editor::Doc;
+use crate::doc::Doc;
 
 /// Files of one command that are opened.
 const MOST: usize = 12;
@@ -68,6 +68,8 @@ pub struct Pair {
     asked: HashSet<String>,
     /// Changes when the place that the agent is at is to be in view.
     pub moved: u64,
+    /// What the settings said last of whether it is open.
+    set: String,
 }
 
 impl Pair {
@@ -140,8 +142,22 @@ impl Pair {
             follow: true,
             session: session.to_owned(),
             moved: self.moved,
+            set: std::mem::take(&mut self.set),
             ..Self::default()
         };
+    }
+
+    /// Opens or closes it where the setting says something new.
+    pub fn mind_setting(&mut self, value: &str) {
+        if value.is_empty() || value == self.set {
+            return;
+        }
+        let first = self.set.is_empty();
+        value.clone_into(&mut self.set);
+        let on = value == "true";
+        if self.open != on && (on || !first) {
+            self.act(Pairing::Toggle);
+        }
     }
 
     pub fn act(&mut self, it: Pairing) {
@@ -316,6 +332,25 @@ mod tests {
         p.act(over("2", true));
         assert_eq!(p.doc().unwrap().row(0).unwrap().text, "yy");
         assert!(!p.doc().unwrap().pending());
+    }
+
+    #[test]
+    fn the_setting_opens_it_once() {
+        let mut p = Pair::default();
+        for (value, open) in [("", false), ("false", false), ("true", true)] {
+            p.mind_setting(value);
+            assert_eq!(p.open, open);
+        }
+        // Closed by hand it stays closed, also in the next session.
+        p.act(Pairing::Toggle);
+        p.turn_to("s");
+        p.mind_setting("true");
+        assert!(!p.open);
+        // It was open before the setting was known.
+        let mut p = Pair::default();
+        p.act(Pairing::Toggle);
+        p.mind_setting("false");
+        assert!(p.open);
     }
 
     #[test]

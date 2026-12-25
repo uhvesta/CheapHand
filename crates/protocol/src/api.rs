@@ -94,6 +94,10 @@ pub struct OpenSession {
     pub cwd: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub resume: String,
+    /// The pull request that a new session is about, by its address or as `owner/repo#142`. It is
+    /// checked out in a folder made for the session, which works there.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pull: String,
     /// The session that a new one is to stand under. Without `cwd` it works where that one does.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub parent: String,
@@ -321,4 +325,34 @@ pub struct Pulled {
     /// The commit that it was read at.
     pub head: String,
     pub diff: String,
+}
+
+/// A pull request that is open, for a list to pick from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullEntry {
+    /// `owner/repo#142`.
+    pub name: String,
+    pub title: String,
+    pub by: String,
+    pub draft: bool,
+    /// How long ago something happened in it, in milliseconds.
+    pub ago: u64,
+}
+
+/// The answer to `pull.list`: the user's own that are open, and those that wait for their review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullList {
+    pub mine: Vec<PullEntry>,
+    pub reviews: Vec<PullEntry>,
+}
+
+/// A comment on a line that `pull.post` puts on GitHub: which one it is, and the text that its
+/// writer saw and agreed to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullNote {
+    pub id: u64,
+    pub text: String,
 }

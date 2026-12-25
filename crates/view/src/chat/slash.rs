@@ -19,6 +19,7 @@ const FILES: u64 = 10_000;
 const OF_A_SESSION: &[&str] = &[
     "sub", "cd", "resume", "fork", "rewind", "undo", "archive", "archived", "links", "delete",
     "detach", "quit", "machine", "intent", "side", "btw", "agents", "profile", "trust", "goal",
+    "pr", "pair",
 ];
 
 impl Chat {
@@ -155,6 +156,7 @@ impl Chat {
             }
             Pick::Session { id, .. } => self.open(&id),
             Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
+            Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
             Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
             Pick::Copy(text) => self.copy(text, "the code block"),
             Pick::Setting(key) => self.pick_setting(&key),
@@ -386,6 +388,8 @@ impl Chat {
                 session: self.session.clone(),
                 path: rest.to_owned(),
             }),
+            "pr" => self.name_pull(rest),
+            "pair" => self.effects.push(Effect::Pair),
             "links" => self.ask(Ask::Links),
             "archive" => self.archive(),
             "unread" => self.mark_unread(),

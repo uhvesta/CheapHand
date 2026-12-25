@@ -95,12 +95,24 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
 pub(crate) struct Prompts {
     /// The user's text in place of every profile's.
     own: Option<String>,
-    /// The facts of the machine, and the skills.
+    /// The facts of the machine.
     facts: String,
+    /// How many skills are told, and their lines.
+    skills: (usize, String),
     /// The named sub-agents, for those that can start some.
-    agents: String,
-    /// The repository's and the user's own instructions.
-    rules: String,
+    agents: (usize, String),
+    /// The repository's and the user's own instructions, each file by a short name.
+    rules: Vec<(String, String)>,
+}
+
+/// About how many tokens a text is.
+pub(crate) fn tokens_of(text: &str) -> u64 {
+    text.len().div_ceil(4) as u64
+}
+
+/// How many of a thing there are, in words.
+fn many(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 impl Prompts {
@@ -116,20 +128,21 @@ impl Prompts {
         }
         facts.push_str(&format!("\nSystem: {}\nDate: {}", now.system, now.today));
         let told = || k.skills.iter().filter(|s| s.told);
+        let mut skills = String::new();
         if told().next().is_some() {
-            facts.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
+            skills.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
             let most = width(told().map(|s| s.description.as_str()));
             for s in told() {
-                facts.push_str(&format!(
+                skills.push_str(&format!(
                     "\n- {}: {} ({}",
                     s.name,
                     cut(&s.description, most),
                     s.path.display()
                 ));
                 for (name, at) in &s.knows {
-                    facts.push_str(&format!("; ${name} in it is {}", at.display()));
+                    skills.push_str(&format!("; ${name} in it is {}", at.display()));
                 }
-                facts.push(')');
+                skills.push(')');
             }
         }
         let mut agents = String::new();
@@ -141,35 +154,69 @@ impl Prompts {
             }
         }
         let found = find_instructions(c, p);
-        let mut rules = String::new();
+        let mut rules = Vec::new();
         if !found.scoped.is_empty() {
-            rules.push_str(
-                "\n\nInstructions for some files. Read them before you work on what they are for.",
-            );
+            let mut text =
+                "\n\nInstructions for some files. Read them before you work on what they are for."
+                    .to_owned();
             for (f, scope) in &found.scoped {
-                rules.push_str(&format!("\n- {scope}: {}", f.display()));
+                text.push_str(&format!("\n- {scope}: {}", f.display()));
             }
+            let name = many(found.scoped.len(), "path");
+            rules.push((format!("{name} of rules for some files"), text));
         }
         for (f, text) in &found.always {
-            rules.push_str(&format!("\n\nInstructions from {}:\n\n{text}", f.display()));
+            let name = match (f.strip_prefix(p.root()), f.strip_prefix(&c.user_home)) {
+                (Ok(f), _) => f.display().to_string(),
+                (_, Ok(f)) => format!("~/{}", f.display()),
+                _ => f.display().to_string(),
+            };
+            let text = format!("\n\nInstructions from {}:\n\n{text}", f.display());
+            rules.push((name, text));
         }
         Self {
             own,
             facts,
-            agents,
+            skills: (told().count(), skills),
+            agents: (k.agents.len(), agents),
             rules,
         }
     }
 
+    /// What the system prompt is made of, in its order: a name for each piece, and its text, with
+    /// `{context}` still in the first.
+    fn pieces(&self, p: &Profile, tools: &Toolset) -> Vec<(String, String)> {
+        let (name, head) = match &self.own {
+            Some(own) => ("your prompt file".to_owned(), own),
+            None => (format!("the profile {}", p.name), &p.prompt),
+        };
+        let mut out = vec![
+            (name, head.replace("{tools}", &tools.lines())),
+            ("folder, system and date".to_owned(), self.facts.clone()),
+            (many(self.skills.0, "skill"), self.skills.1.clone()),
+        ];
+        if tools.has_agent() {
+            let name = many(self.agents.0, "named sub-agent");
+            out.push((name, self.agents.1.clone()));
+        }
+        out.extend(self.rules.iter().cloned());
+        out
+    }
+
     /// The whole system prompt, still with `{context}` in it.
     pub fn text(&self, p: &Profile, tools: &Toolset) -> String {
-        let head = self.own.as_deref().unwrap_or(&p.prompt);
-        let mut out = head.replace("{tools}", &tools.lines());
-        out.push_str(&self.facts);
-        if tools.has_agent() {
-            out.push_str(&self.agents);
+        self.pieces(p, tools).into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// About how many tokens each piece of it is, and each tool that is told with it.
+    pub fn sizes(&self, p: &Profile, tools: &Toolset, timeout: u64) -> Vec<(String, u64)> {
+        let pieces = self.pieces(p, tools).into_iter();
+        let mut out: Vec<_> = pieces.map(|(name, t)| (name, tokens_of(&t))).collect();
+        for t in tools.declared(timeout) {
+            let schema = serde_json::to_string(&t.parameters).unwrap_or_default();
+            let size = tokens_of(&(t.name.clone() + &t.description + &schema));
+            out.push((format!("the tool {}", t.name), size));
         }
-        out.push_str(&self.rules);
         out
     }
 }

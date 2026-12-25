@@ -133,6 +133,47 @@ pub fn pull_of(target: &str) -> Option<(String, u64)> {
     fits.then(|| Some((format!("{owner}/{repo}"), n.parse().ok()?)))?
 }
 
+/// The pull request that a session was opened for, whose code is checked out where it works.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullOf {
+    /// `owner/repo#142`.
+    pub name: String,
+    pub title: String,
+    /// The branch that it is to go into.
+    pub base: String,
+    /// `Open`, `Draft`, `Merged` or `Closed`.
+    pub state: String,
+    /// The commit that the checkout was made from, and the latest that GitHub has.
+    pub head: String,
+    pub latest: String,
+    /// How many commits came since then.
+    pub newer: u64,
+    /// The commits that were there are no longer part of it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rewritten: bool,
+}
+
+impl PullOf {
+    /// The address of its page.
+    pub fn url(&self) -> String {
+        match pull_of(&self.name) {
+            Some((repo, n)) => format!("https://github.com/{repo}/pull/{n}"),
+            None => String::new(),
+        }
+    }
+
+    /// What is new on GitHub, in a few words, or nothing.
+    pub fn news(&self) -> String {
+        match self.newer {
+            _ if self.rewritten => "rewritten since".to_owned(),
+            0 => String::new(),
+            1 => "1 new commit".to_owned(),
+            n => format!("{n} new commits"),
+        }
+    }
+}
+
 /// A line from one session to another.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -170,6 +211,8 @@ pub struct About {
     pub links: Vec<LinkTo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullOf>,
     /// Since when something in it is unread, in milliseconds of Unix time, or 0; and how many turns
     /// that is.
     #[serde(skip_serializing_if = "is_none")]

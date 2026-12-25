@@ -16,6 +16,7 @@ Two clicks take a word and three a line. ? with nothing typed shows the keys.
 Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
 Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
+Ctrl-X P shows what the agent writes beside the conversation, as it writes it. The wheel there leaves the agent, and Ctrl-X F goes along with it again.
 Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
 
 /// What a key wants of the program around the screen.
@@ -34,10 +35,19 @@ pub(crate) enum Act {
     Other,
     /// Put the last answer of that chat into the session's message.
     Over,
+    /// Open what goes along with the agent's writing, or close it.
+    Pair,
+    /// Go along with the agent again.
+    Follow,
 }
 
 impl Screen {
     pub fn paste(&mut self, text: &str) {
+        if let Some(m) = &mut self.chat.menu
+            && let Some(s) = m.sought.clone()
+        {
+            return m.look_for(s + text.trim());
+        }
         self.editor.insert(&Chat::pasted(text));
         self.typed();
     }
@@ -141,6 +151,8 @@ impl Screen {
             KeyCode::Char('b') => self.chat.to_background(),
             KeyCode::Char('o') => return Act::Other,
             KeyCode::Char('s') => return Act::Over,
+            KeyCode::Char('p') => return Act::Pair,
+            KeyCode::Char('f') => return Act::Follow,
             _ => {}
         }
         Act::Nothing

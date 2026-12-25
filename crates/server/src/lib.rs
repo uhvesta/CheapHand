@@ -10,6 +10,7 @@ mod live;
 mod notes;
 mod peer;
 mod plugins;
+mod pulls;
 mod shells;
 mod tree;
 

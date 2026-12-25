@@ -175,6 +175,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         }
         Body::Context {
             parts,
+            loaded,
             limit,
             compact_at,
             profile,
@@ -184,6 +185,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
                 let text = format!("This session goes by the profile {profile}.");
                 ls.extend(wrap(&text, w, FAINT));
             }
+            ls.extend(pieces(loaded, w));
             marked("· ", QUIET, ls)
         }
     }
@@ -505,6 +507,24 @@ pub(crate) fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
             }
         }
     }
+}
+
+/// What goes with every request, piece by piece.
+fn pieces(loaded: &[ContextPart], w: usize) -> Vec<Line> {
+    if loaded.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![Line::default(), Line::of("In every request, about:", QUIET)];
+    let most = w.saturating_sub(10);
+    let names: Vec<_> = loaded.iter().map(|p| fit(&p.name, most)).collect();
+    let name = names.iter().map(|n| width_of(n)).max().unwrap_or(0);
+    for (p, n) in loaded.iter().zip(names) {
+        let pad = " ".repeat(name - width_of(&n));
+        let mut l = Line::of(format!("{n}{pad} "), TEXT);
+        l.add(format!("{:>7}", count(p.tokens)), QUIET);
+        out.push(l);
+    }
+    out
 }
 
 /// What fills the context, each kind with a bar as long as its share.

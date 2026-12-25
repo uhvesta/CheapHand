@@ -176,6 +176,17 @@ impl Outside {
             }
             "review.list" => json!({"checkouts": *whole(&self.checkouts)}),
             "review.diff" => json!({"diff": self.diff()}),
+            "pull.list" => json!({
+                "mine": [
+                    {"name": "acme/shop#142", "title": "Take the coupon off once", "ago": 2 * HOUR},
+                    {"name": "acme/shop#139", "title": "Round prices the same everywhere", "ago": 80 * HOUR, "draft": true},
+                ],
+                "reviews": [{"name": "acme/api#77", "title": "Send the invoice as a PDF", "by": "ada", "ago": 20 * HOUR}],
+            }),
+            "pull.look" | "pull.update" => json!({"pull": {
+                "name": "acme/shop#142", "title": "Take the coupon off once", "state": "Open",
+                "base": "main", "head": "a", "latest": "a",
+            }}),
             "pull.read" => json!({"about": "Open · Take the coupon off once", "diff": self.diff()}),
             _ => json!({}),
         }

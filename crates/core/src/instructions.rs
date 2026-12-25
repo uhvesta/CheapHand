@@ -8,8 +8,12 @@ use crate::config::Config;
 use crate::place::Place;
 use crate::skills::split_front;
 
-/// Most bytes of one instructions file that go in the prompt.
-const MOST: usize = 32_768;
+/// Most bytes of one instructions file that go in the prompt whole.
+const MOST: usize = 16_384;
+/// How much of a longer one does; the model is told what the rest is about and where it begins.
+const HEAD: usize = 8_192;
+/// How many headings of the rest are told.
+const TOPICS: usize = 20;
 /// How deep a file may name others.
 const DEEPEST: usize = 5;
 /// Folders of instructions, the end of their files' names, and what their files say they are for.
@@ -57,7 +61,7 @@ pub fn find_instructions(c: &Config, p: &Place) -> Instructions {
             if !scope.is_empty() && !["**", "**/*", "*"].contains(&scope.as_str()) {
                 out.scoped.push((f, scope));
             } else if !body.trim().is_empty() {
-                out.always.push((f, cut(body.trim())));
+                out.always.push((f, cut(body.trim(), None)));
             }
         }
     }
@@ -77,19 +81,62 @@ fn collect(dir: &Path, end: &str, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn cut(text: &str) -> String {
+/// A text that is too long to give whole ends where a section in its first part does, with a word
+/// on what the rest is about. `first` is the line of the file that the text begins on, when it
+/// stands there as it is.
+fn cut(text: &str, first: Option<usize>) -> String {
     if text.len() <= MOST {
         return text.to_owned();
     }
-    let text = text[..text.floor_char_boundary(MOST)].trim_end();
-    format!("{text}\n[cut here; the file is longer]")
+    let mut fenced = false;
+    // Where each line begins, and the heading that it is.
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for l in text.split_inclusive('\n') {
+        fenced ^= l.trim_start().starts_with("```");
+        let title = l.trim_start_matches('#').trim();
+        let heading = !fenced && l.starts_with('#') && !title.is_empty();
+        lines.push((at, heading.then_some(title)));
+        at += l.len();
+    }
+    let within = |l: &(usize, Option<&str>)| (HEAD / 2..=HEAD).contains(&l.0);
+    let section = lines.iter().rposition(|l| within(l) && l.1.is_some());
+    let Some(end) = section.or_else(|| lines.iter().rposition(within)) else {
+        // Lines as long as that are no text to go on in by the line.
+        let head = text[..text.floor_char_boundary(HEAD)].trim_end();
+        return format!(
+            "{head}\n\n[This is only the start of the file. Read the rest of it when it may bear on your task.]"
+        );
+    };
+    let rest = &lines[end..];
+    let topics: Vec<_> = rest.iter().filter_map(|l| l.1).collect();
+    let told = topics.iter().take(TOPICS);
+    let mut about = told
+        .map(|t| crate::text::cut(t, 60))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if topics.len() > TOPICS {
+        about.push_str(&format!("; and {} more", topics.len() - TOPICS));
+    }
+    if !about.is_empty() {
+        about.insert_str(0, ", on: ");
+    }
+    let from = first.map_or_else(String::new, |f| format!(" from line {}", f + end));
+    format!(
+        "{}\n\n[This is only the start of the file. {} more lines follow{about}. Read them in the file{from} when they may bear on your task.]",
+        text[..lines[end].0].trim_end(),
+        rest.len(),
+    )
 }
 
 /// A file's text with that of the files it names, or nothing for an empty one.
 fn read(file: &Path, within: &Path) -> Option<String> {
     let mut open = Vec::new();
     let text = with_named(file, within, &mut open)?;
-    Some(cut(text.trim())).filter(|t| !t.is_empty())
+    let whole = fs::read_to_string(file).is_ok_and(|t| t == text);
+    let blank = text.len() - text.trim_start().len();
+    let first = whole.then(|| 1 + text[..blank].matches('\n').count());
+    Some(cut(text.trim(), first)).filter(|t| !t.is_empty())
 }
 
 /// A line that is only `@PATH` stands for the text of that file, which has to be inside `within`.
@@ -129,6 +176,49 @@ fn with_named(file: &Path, within: &Path, open: &mut Vec<PathBuf>) -> Option<Str
 mod tests {
     use super::*;
     use crate::config::Env;
+
+    #[test]
+    fn of_a_long_file_the_start_is_told_and_what_the_rest_is_about() {
+        let part = |t: &str, n: usize| format!("## {t}\n\n{}", "- One of the rules.\n".repeat(n));
+        let text = format!(
+            "\n# All\n\n{}{}```sh\n# no heading\n```\n{}{}",
+            part("Tests", 250),
+            part("Style", 200),
+            part("Releases", 500),
+            part("Names", 10)
+        );
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("AGENTS.md");
+        fs::write(&file, &text).unwrap();
+        let told = read(&file, t.path()).unwrap();
+        let (head, word) = told.rsplit_once("\n\n").unwrap();
+        assert!(head.starts_with("# All\n\n## Tests"), "{head}");
+        assert!(head.ends_with("- One of the rules."), "{head}");
+        assert!(told.len() < HEAD + 200, "{}", told.len());
+        let from = 1 + text.lines().position(|l| l == "## Style").unwrap();
+        let more = text.lines().count() + 1 - from;
+        assert_eq!(
+            word,
+            format!(
+                "[This is only the start of the file. {more} more lines follow, on: Style; Releases; Names. Read them in the file from line {from} when they may bear on your task.]"
+            )
+        );
+        // With another file's text in it the numbers of its lines are others.
+        fs::write(t.path().join("more.md"), "More.").unwrap();
+        fs::write(&file, format!("@more.md\n{text}")).unwrap();
+        let told = read(&file, t.path()).unwrap();
+        assert!(told.contains("Read them in the file when"), "{told}");
+        // Lines without an end, with letters of more than a byte, and text without headings.
+        assert!(cut(&"é".repeat(MOST), Some(1)).ends_with("bear on your task.]"));
+        let told = cut(&"word\n".repeat(MOST / 4), Some(1));
+        assert!(
+            told.contains("more lines follow. Read them in the file from line"),
+            "{}",
+            &told[HEAD - 200..]
+        );
+        let short = "word\n".repeat(100);
+        assert_eq!(cut(&short, Some(1)), short);
+    }
 
     #[test]
     fn files_name_others_and_some_are_for_some_files_only() {

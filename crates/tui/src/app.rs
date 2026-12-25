@@ -662,7 +662,11 @@ impl App {
                 Effect::Leave(how) => self.leaving = Some(how),
                 Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),
                 Effect::Machine(w) => self.with_machines(w),
-                Effect::Draft(_) | Effect::Beside(_) => {}
+                Effect::Draft(_)
+                | Effect::Beside(_)
+                | Effect::Pull(_)
+                | Effect::PullChanges
+                | Effect::Pair => {}
             }
         }
         Ok(())

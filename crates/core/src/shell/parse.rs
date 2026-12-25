@@ -85,7 +85,7 @@ impl Simple {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Script {
     /// Every command in it, those in substitutions included.
     pub commands: Vec<Simple>,

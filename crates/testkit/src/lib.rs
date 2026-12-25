@@ -4,8 +4,10 @@
 //! Tests that need the Copilot runtime take it from `$CHEAPHAND_TEST_RUNTIME`, and pass without
 //! having done anything where that isn't set. The build on every push sets it.
 
+mod forge;
 mod model;
 mod world;
 
+pub use forge::{Forge, PULL};
 pub use model::{Model, Say, Script, bash, call, says};
 pub use world::{Session, World, runtime};
