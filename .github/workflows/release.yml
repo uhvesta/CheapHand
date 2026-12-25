@@ -202,7 +202,7 @@ jobs:
       - name: Install the app
         if: runner.os == 'macOS'
         run: |
-          brew install --cask cheaphand/try/cheaphand-desktop
+          brew install --cask --verbose cheaphand/try/cheaphand-desktop
           app=/Applications/cheaphand.app
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1
@@ -229,8 +229,7 @@ jobs:
           done
       - name: Check how they are written
         if: ${{ !cancelled() }}
-        # Only the older way to run something after an install can take the mark of a download off.
-        run: brew style --except-cops Cask/InstallSteps cheaphand/try
+        run: brew style cheaphand/try
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'macOS'
         with:

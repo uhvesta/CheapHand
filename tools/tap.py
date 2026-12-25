@@ -88,9 +88,8 @@ cask "cheaphand-desktop" do
 
   # The app is signed by no developer that Apple knows, so macOS would refuse to open it from a
   # download until the quarantine mark comes off.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/cheaphand.app"]
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/cheaphand.app"]
   end
 
   caveats <<~EOS
