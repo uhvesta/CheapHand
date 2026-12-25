@@ -97,6 +97,16 @@ pub struct OpenSession {
     /// The session that a new one is to stand under. Without `cwd` it works where that one does.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub parent: String,
+    /// The session that it is a chat beside, which is in no list and hears nothing of it. The one
+    /// there is opens again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub beside: String,
+    /// What for: `side` for questions, `intent` to work out what the user wants of that session.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub side: String,
+    /// Not the chat there is, but another in its place.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anew: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
     #[serde(skip_serializing_if = "String::is_empty")]

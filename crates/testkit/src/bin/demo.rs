@@ -16,6 +16,8 @@ const TESTS: &str = "for i in $(seq 1 24); do echo \"test cart::case_$i ... ok\"
 
 const FIXED: &str = "The coupon was taken off **twice**: once when `sum` was made again, and once more in the last line. It is fixed in `src/cart.rs`:\n\n```rust\n/// What the customer pays.\npub fn total(items: &[u32], coupon: u32) -> u32 {\n    let sum: u32 = items.iter().sum();\n    sum.saturating_sub(coupon)\n}\n```\n\n- A coupon worth more than the cart now makes it **0** and no longer wraps around\n- The check passes with and without a coupon\n\n| Cart | Coupon | Before | Now |\n|---|--:|--:|--:|\n| 20 | 5 | 10 | 15 |\n| 3 | 5 | overflow | 0 |";
 
+const INTENT: &str = "```intent\nWhat: A coupon comes off exactly once\nWhy: Two customers paid too little last week\nDone when: 20 and 5 make 15, 3 and 5 make 0, and a check shows it\nLeave alone: How coupons are kept\n```";
+
 fn talk(s: Say) -> Say {
     s.paced(Duration::from_millis(20))
 }
@@ -38,6 +40,19 @@ fn script() -> Script {
         talk(call("edit", edit)),
         talk(bash(tests)),
         talk(says(FIXED)),
+    ])
+    // The chats beside a session.
+    .when("they really want of that session", [
+        talk(bash("grep -rn coupon src | head -5")),
+        talk(says("So a coupon may never come off twice. What should happen with one that is worth more than the cart?")),
+        talk(says(&format!("Then this is it. Say what doesn't fit, or change it below.\n\n{INTENT}"))),
+        talk(says(&format!("I put the test in.\n\n{}", INTENT.replace("a check shows it", "`test.sh` shows it for 20 and 5, and for 3 and 5")))),
+    ])
+    .when("This is a chat beside", [
+        talk(says("It took the coupon off once when `sum` was made again, and once more in the last line.")),
+        talk(call("agent", json!({"task": "Find every place that uses the cart"}))),
+        talk(says("Only `src/cart.rs` uses it, so nothing else had to change.")),
+        Say::fails(500, "The model is overloaded"),
     ])
     .when("Write a name for this conversation", [says("Coupon taken off twice")])
     .when("Find every place that uses the cart", [bash("grep -rn cart ."), bash("ls src"), says("Only src/cart.rs.")])

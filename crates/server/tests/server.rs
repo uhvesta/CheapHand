@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
-    Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, Permissions, RpcError,
-    socket_path,
+    Command, Decision, Event, Happened, IntentState, IntentTo, Keep, OpenSession, PROTOCOL,
+    Permissions, RpcError, socket_path,
 };
 use cheaphand_server::{Serving, serve, serve_in};
 use cheaphand_testkit::{Script, World, bash, call, says};
@@ -429,11 +429,12 @@ async fn a_port_wants_the_token() {
         port: Some(port),
         build: "test".into(),
     };
-    let again = tokio::spawn(serve(s));
+    let mut again = tokio::spawn(serve(s));
     let over = async { while g.events.recv().await.is_some() {} };
-    timeout(Duration::from_secs(20), over)
-        .await
-        .expect("its events end");
+    tokio::select! {
+        r = timeout(Duration::from_secs(20), over) => r.expect("its events end"),
+        r = &mut again => panic!("the server doesn't start again: {r:?}"),
+    }
     assert!(g.client.info().await.is_err());
     // The token is the same one, so the way in still is.
     let (client, _events) = join(&to(&token), None, false, None).await.unwrap();
@@ -1208,5 +1209,243 @@ async fn a_session_is_unread_until_it_was_looked_at() {
         .unwrap();
     f.say(&a, "four").await;
     f.idle().await;
+    r.end(&f).await;
+}
+
+/// The chat beside a session, as a front end asks for it.
+fn beside(r: &Rig, main: &str, side: &str) -> OpenSession {
+    OpenSession {
+        beside: main.into(),
+        side: side.into(),
+        env: r.w.env(),
+        ..OpenSession::default()
+    }
+}
+
+fn pinned(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::Intent {
+            state: IntentState::Pinned,
+            ..
+        }
+    )
+}
+
+fn requests(r: &Rig, with: &str) -> Vec<String> {
+    let all = r.w.model.asked().into_iter().map(|v| v.to_string());
+    all.filter(|t| t.contains(with)).collect()
+}
+
+const SIDE: &str = "This is a chat beside";
+
+#[tokio::test]
+async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
+    let script = Script::new([
+        bash("seq 1 6000"),
+        says("Counted to 6000."),
+        says("Main again."),
+    ])
+    .when(
+        SIDE,
+        [
+            says("It counted."),
+            bash("grep -c 2999 ../home/sessions/*/said.md"),
+            says("Looked."),
+            says("Third."),
+            says("Fourth."),
+        ],
+    );
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = talked(&r, &mut f, &r.new_session(), "count, please").await;
+    let whole = r.w.model.asked().pop().unwrap().to_string().len();
+
+    let o = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    assert!(!o.joined && o.session != main);
+    f.ready().await;
+    f.say(&o.session, "what did it do?").await;
+    assert_eq!(f.idle().await, o.session);
+    let first = requests(&r, SIDE).pop().unwrap();
+    assert!(
+        first.contains("Counted to 6000.") && !first.contains("2999") && first.len() < 4_500,
+        "{first}"
+    );
+    let main_tools = r.w.model.asked()[0]["tools"].clone();
+    let side_tools = r.w.model.asked().last().unwrap()["tools"].clone();
+    println!("whole {whole}, side {}", first.len());
+    assert!(first.len() < whole, "{} of {whole}", first.len());
+    assert_eq!(
+        main_tools.as_array().map(Vec::len),
+        side_tools.as_array().map(Vec::len)
+    );
+
+    // It can look up the rest without a question.
+    f.say(&o.session, "was 2999 there?").await;
+    assert_eq!(f.idle().await, o.session);
+    assert!(!f.seen.iter().any(|(_, h)| asks(&h.event)));
+    assert!(
+        r.w.model.last("tool", None).starts_with('1'),
+        "{}",
+        r.w.model.last("tool", None)
+    );
+
+    // Nobody lists it, and the session heard nothing.
+    let list = f.client.sessions("").await.unwrap();
+    assert_eq!(list.sessions.len(), 1);
+    f.say(&main, "go on").await;
+    assert_eq!(f.idle().await, main);
+    let last = r.w.model.asked().pop().unwrap().to_string();
+    assert!(!last.contains("It counted.") && !last.contains(SIDE));
+
+    // Closed and opened again it is the same, with all that was said, also by another window and
+    // after a restart.
+    f.client.leave(&o.session).await.unwrap();
+    let mut g = r.front().await;
+    let again = g.client.open(&beside(&r, &main, "side")).await.unwrap();
+    g.until(|e| matches!(e, Event::Answer { text } if text == "Looked."))
+        .await;
+    if !again.joined {
+        g.ready().await;
+    }
+    assert_eq!(again.session, o.session);
+    g.say(&o.session, "and now?").await;
+    g.idle().await;
+    let last = r.w.model.asked().pop().unwrap().to_string();
+    assert_eq!(last.matches(SIDE).count(), 1, "it is told once where it is");
+    assert!(last.contains(" lines now."), "{last}");
+
+    // Another one is begun only when it is asked for, and an intent has a chat of its own.
+    let new = OpenSession {
+        anew: true,
+        ..beside(&r, &main, "side")
+    };
+    let new = g.client.open(&new).await.unwrap();
+    assert_ne!(new.session, o.session);
+    let i = g.client.open(&beside(&r, &main, "intent")).await.unwrap();
+    assert!(i.session != new.session && i.session != o.session);
+    assert!(
+        g.client
+            .open(&beside(&r, &i.session, "side"))
+            .await
+            .is_err()
+    );
+    assert!(g.client.open(&beside(&r, "nobody", "side")).await.is_err());
+
+    // They go with it.
+    drop(g);
+    f.client.leave(&main).await.unwrap();
+    let ids = [main.clone()];
+    for _ in 0..100 {
+        if f.client
+            .call("session.delete", json!({"sessions": ids, "force": true}))
+            .await
+            .is_ok()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let left = std::fs::read_dir(r.w.path("home/sessions"))
+        .unwrap()
+        .count();
+    assert_eq!(left, 0);
+    r.end(&f).await;
+}
+
+#[tokio::test]
+async fn an_intent_is_worked_out_beside_and_pinned() {
+    let one = "Is this it?\n\n```intent\nWhat: bills for shops\nDone when: they print\n```";
+    let two = "Then so:\n\n```intent\nWhat: bills for all\nDone when: they print\n```";
+    let script = Script::new([says("Hello."), says("On it."), says("More.")]).when(
+        SIDE,
+        [
+            says("What is it for?"),
+            says(one),
+            says("Fine."),
+            says(two),
+            cheaphand_testkit::Say::fails(400, "no such thing"),
+        ],
+    );
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = talked(&r, &mut f, &r.new_session(), "hello").await;
+    let i = f
+        .client
+        .open(&beside(&r, &main, "intent"))
+        .await
+        .unwrap()
+        .session;
+    f.ready().await;
+    f.say(&i, "bills, I think").await;
+    f.idle().await;
+    f.say(&i, "for shops").await;
+    let of_main = |f: &Front| f.seen.last().is_some_and(|(s, _)| *s == main);
+    // The session keeps the draft, and its agent hears nothing of it. The chat may be done before
+    // or after that.
+    let (mut kept, mut done) = (false, false);
+    while !(kept && done) {
+        let (_, e) = f
+            .until(|e| matches!(e, Event::Intent { .. } | Event::Idle { .. }))
+            .await;
+        match e {
+            Event::Intent { state, draft, .. } if of_main(&f) => {
+                assert_eq!(state, IntentState::None);
+                assert_eq!(draft, "What: bills for shops\nDone when: they print");
+                kept = true;
+            }
+            Event::Idle { .. } => done |= f.seen.last().is_some_and(|(s, _)| *s == i),
+            _ => {}
+        }
+    }
+    let intent = |to, text: &str| Command::Intent {
+        to,
+        text: text.into(),
+    };
+    // By hand something else, which the chat goes on from.
+    let mine = "What: bills for MY shops\nDone when: they print";
+    f.client
+        .command(&main, &intent(IntentTo::Draft, mine))
+        .await
+        .unwrap();
+    f.until(|e| matches!(e, Event::Intent { draft, .. } if draft == mine))
+        .await;
+    f.say(&i, "I changed it").await;
+    while f.idle().await != i {}
+    let last = requests(&r, SIDE).pop().unwrap();
+    assert!(
+        last.contains("bills for MY shops") && last.contains("by the user's hand"),
+        "{last}"
+    );
+    f.client
+        .command(&main, &intent(IntentTo::Pin, ""))
+        .await
+        .unwrap();
+    f.until(pinned).await;
+    f.say(&main, "begin").await;
+    while f.idle().await != main {}
+    let last = r.w.model.asked().pop().unwrap().to_string();
+    assert_eq!(last.matches("bills for MY shops").count(), 1);
+    assert!(
+        !last.contains("What is it for?"),
+        "only the intent gets there"
+    );
+
+    // Another version is a draft until it is pinned.
+    f.say(&i, "for all, then").await;
+    f.until(|e| matches!(e, Event::Intent { state: IntentState::Pinned, draft, .. } if draft.contains("for all"))).await;
+    // When the model fails it says so there, and the draft stays.
+    f.say(&i, "and?").await;
+    f.until(|e| matches!(e, Event::Error { .. })).await;
+    assert_eq!(f.seen.last().unwrap().0, i);
+    f.client
+        .command(&main, &intent(IntentTo::Pin, ""))
+        .await
+        .unwrap();
+    f.until(|e| matches!(e, Event::Intent { text, state: IntentState::Pinned, .. } if text.contains("for all"))).await;
     r.end(&f).await;
 }

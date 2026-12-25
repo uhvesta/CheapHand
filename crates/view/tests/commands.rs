@@ -247,6 +247,10 @@ const TYPED: &[&str] = &[
     "/undo",
     "/fork",
     "/diff",
+    "/intent",
+    "/intent pin",
+    "/intent pin What: a shop",
+    "/goal intent",
     "/btw what is this?",
     "/context",
     "/usage",
@@ -525,6 +529,8 @@ fn every_builtin_is_typed() {
         "delete",
         "detach",
         "quit",
+        // It opens a chat beside the session.
+        "side",
         // It runs the program in a shell.
         "doctor",
         // It asks GitHub for a code.

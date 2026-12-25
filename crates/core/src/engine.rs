@@ -32,7 +32,7 @@ use self::writes::Writes;
 use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, rules_of, tier_of,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, rules_of, tier_of,
 };
 use crate::job::News;
 use crate::json::Json;
@@ -49,7 +49,8 @@ use crate::runtime::{
 use crate::sandbox;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::store::{
-    Origin, SessionInfo, forget_session, load_session, now_ms, open_log, save_session,
+    Origin, SessionInfo, forget_session, load_session, now_ms, open_log, save_session, session_dir,
+    sessions_beside,
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
@@ -96,8 +97,10 @@ pub struct Start {
     /// Somebody is there to open other sessions for the agent, and to pass on what it says to them.
     /// A chat beside another session has nobody.
     pub sessions: bool,
-    /// The session whose agent started this one.
+    /// The session whose agent started this one, or that it is a chat beside.
     pub maker: String,
+    /// `side` or `intent` for a chat beside the session `maker`. One that is resumed knows.
+    pub side: String,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -272,6 +275,17 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         sandbox::available().map_err(|why| CantStart(format!("Commands can't be kept in a sandbox: {why}. Set \"sandbox\" to false in {config} to go without one.")))?;
     }
     let old = known.clone().unwrap_or_default();
+    if old.origin.is_beside() {
+        s.side.clone_from(&old.origin.how);
+        s.maker.clone_from(&old.origin.from);
+    }
+    // It has nobody to pass anything on to, and asks before it changes anything.
+    let beside = !s.side.is_empty();
+    s.sessions &= !beside;
+    if beside && known.is_none() {
+        s.permissions = s.permissions.or(Some(Permissions::Ask));
+        s.mode = s.mode.or(Some(AgentMode::Chat));
+    }
     let agent = [&s.agent, &old.agent].into_iter().find(|a| !a.is_empty());
     let agent = agent.cloned().unwrap_or_default();
     let kind = kit.agents.iter().find(|k| k.name == agent).cloned();
@@ -404,6 +418,17 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
         trusted: kit.place.trusted,
     };
+    if beside {
+        core.ground.roots.push(session_dir(&c.home, &id));
+        let main = load_session(&c.home, &s.maker).unwrap_or_default();
+        core.beside = Some(Beside {
+            main: s.maker.clone(),
+            title: main.title,
+            intent: s.side == "intent",
+        });
+    } else if known.is_some() {
+        core.recall_intent();
+    }
     core.permissions = s.permissions.or(old.permissions).unwrap_or(c.permissions);
     if let Some(most) = s.at_most
         && core.permissions.looser_than(most)
@@ -465,11 +490,12 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         Origin {
             from: s.maker,
-            how: "agent".to_owned(),
+            how: if beside { s.side } else { "agent".to_owned() },
             at: String::new(),
         }
     };
-    for text in &kit.notes {
+    // The session it is beside said these.
+    for text in kit.notes.iter().filter(|_| !beside) {
         let _ = out.send(Event::Note { text: text.clone() }.into());
     }
     for b in kit.profiles.all_broken() {
@@ -751,6 +777,7 @@ impl Engine {
                     .await;
             }
             Command::Permissions { .. }
+            | Command::Intent { .. }
             | Command::Yolo { .. }
             | Command::Mode { .. }
             | Command::Rule { .. }
@@ -773,6 +800,7 @@ impl Engine {
                 return;
             };
             s.core.follow(&self.core, &mut fx);
+            s.core.heed(&self.core, &mut fx);
             let who = s.core.session.clone();
             Box::pin(self.apply(&who, fx)).await;
         }
@@ -1120,7 +1148,14 @@ pub async fn delete_sessions(
         .await
         .map_err(|e| CantStart(e.to_string()))?;
     let mut left = Vec::new();
-    for id in ids {
+    let mut ids = ids.to_vec();
+    // What stands beside them goes with them.
+    for b in sessions_beside(&c.home) {
+        if ids.contains(&b.origin.from) && !ids.contains(&b.id) {
+            ids.push(b.id);
+        }
+    }
+    for id in &ids {
         let known = load_session(&c.home, id).is_some();
         let gone = if known {
             runtime.client.delete_session(&id.as_str().into()).await

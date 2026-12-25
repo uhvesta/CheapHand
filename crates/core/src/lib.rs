@@ -35,6 +35,7 @@ mod transcript;
 mod turns;
 mod worktree;
 
+pub use crate::core::{keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use config::{Config, ConfigError, Env, home_dir, make_home, own_env};
@@ -59,6 +60,6 @@ pub use skills::{Skill, SkillFrom};
 pub use spaces::{drop_empty_space, losses, make_space, remove_space, space_of, spaces_left};
 pub use store::{
     Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
-    save_about, sweep_output,
+    save_about, sessions_beside, sweep_output,
 };
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

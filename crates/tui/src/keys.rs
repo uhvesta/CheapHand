@@ -15,6 +15,7 @@ Click a command or a thought to open or fold it, and drag over text to copy it. 
 Two clicks take a word and three a line. ? with nothing typed shows the keys.
 Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
+Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
 Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
 
 /// What a key wants of the program around the screen.
@@ -29,6 +30,10 @@ pub(crate) enum Act {
     Edit,
     /// Take a picture from the clipboard.
     Picture,
+    /// Go to the chat beside the session, or back.
+    Other,
+    /// Put the last answer of that chat into the session's message.
+    Over,
 }
 
 impl Screen {
@@ -134,6 +139,8 @@ impl Screen {
         match k.code {
             KeyCode::Char('e') => return Act::Edit,
             KeyCode::Char('b') => self.chat.to_background(),
+            KeyCode::Char('o') => return Act::Other,
+            KeyCode::Char('s') => return Act::Over,
             _ => {}
         }
         Act::Nothing

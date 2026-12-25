@@ -9,6 +9,7 @@ mod commands;
 mod entry;
 mod find;
 mod history;
+mod intent;
 mod menu;
 mod show;
 
@@ -19,6 +20,7 @@ pub use commands::{Builtin, builtins};
 pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step};
 pub use find::Found;
 pub use history::History;
+pub use intent::{Intent, Side, Wanted, side_wanted};
 pub use menu::{Item, Menu, Pick};
 pub use show::{clean, code_blocks, plain_command, plain_text, tail_lines};
 

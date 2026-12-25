@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{AgentMode, GoalState, Keep, Permissions, Verdict};
+use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, Verdict};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -241,6 +241,13 @@ pub enum Event {
         state: GoalState,
         turns: u64,
         why: String,
+    },
+    /// What the user wants of the session, in their words, and one that isn't pinned yet.
+    Intent {
+        text: String,
+        state: IntentState,
+        #[serde(default)]
+        draft: String,
     },
     /// Why autopilot ended: `done`, `blocked`, `limit` or `failed`.
     Landed {

@@ -12,6 +12,8 @@ mod travel;
 mod tree;
 mod unread;
 
+use std::collections::BTreeMap;
+
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
     Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
@@ -26,6 +28,7 @@ use crate::brief::Brief;
 use crate::entry::{Body, Call, CallState, Entry, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
+use crate::intent::{Intent, Wanted};
 use crate::menu::{Item, Menu, Pick};
 
 /// What a front end has to do.
@@ -41,6 +44,8 @@ pub enum Effect {
     /// Add this to the folder's message history.
     Remember(String),
     Leave(Leaving),
+    /// Open a chat beside this one. One that has no place for it gives the words back.
+    Beside(Wanted),
 }
 
 /// How the user leaves.
@@ -138,6 +143,7 @@ pub struct Chat {
     pub since: u64,
     pub compacting: bool,
     pub goal: Option<Goal>,
+    pub intent: Intent,
     pub queue: Vec<Queued>,
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
@@ -245,6 +251,7 @@ impl Chat {
             since: 0,
             compacting: false,
             goal: None,
+            intent: Intent::default(),
             queue: Vec::new(),
             tasks: Vec::new(),
             schedules: Vec::new(),
@@ -277,10 +284,18 @@ impl Chat {
             last_break: None,
             under: String::new(),
             first: Some(opening.clone()),
-            opening: OpenSession {
-                env: opening.env,
-                dirs: opening.dirs,
-                ..OpenSession::default()
+            opening: if opening.beside.is_empty() {
+                OpenSession {
+                    env: opening.env,
+                    dirs: opening.dirs,
+                    ..OpenSession::default()
+                }
+            } else {
+                // It stays beside that session, whatever becomes of the connection.
+                OpenSession {
+                    anew: false,
+                    ..opening
+                }
             },
             after: Vec::new(),
             later: None,
@@ -427,6 +442,40 @@ impl Chat {
 
     // ------------------------------------------------------------ sessions
 
+    /// Whether this is a chat beside another session.
+    pub fn is_beside(&self) -> bool {
+        !self.opening.beside.is_empty()
+    }
+
+    pub(crate) fn env(&self) -> &BTreeMap<String, String> {
+        &self.opening.env
+    }
+
+    /// Begins the chat beside a session over.
+    pub(crate) fn begin_anew(&mut self, text: &str) {
+        self.opening.anew = true;
+        self.first = None;
+        self.open("");
+        self.opening.anew = false;
+        if !text.is_empty() {
+            self.send(Command::Prompt {
+                text: text.to_owned(),
+                queue: false,
+            });
+        }
+    }
+
+    /// Another in the same folder, with the same settings.
+    pub(crate) fn like(&self, opening: OpenSession) -> Self {
+        let mut c = Self::new(&self.cwd, &self.home, opening);
+        c.now = self.now;
+        c.folder = self.folder.clone();
+        c.settings = self.settings.clone();
+        c.host = self.host.clone();
+        (c.model, c.effort) = (self.model.clone(), self.effort.clone());
+        c
+    }
+
     /// Opens a session, new or `resume`, in place of the one there is.
     pub fn open(&mut self, resume: &str) {
         self.close();
@@ -441,6 +490,7 @@ impl Chat {
         self.compacting = false;
         self.usage = Usage::default();
         self.goal = None;
+        self.intent = Intent::default();
         self.queue.clear();
         self.tasks.clear();
         self.schedules.clear();
@@ -454,7 +504,7 @@ impl Chat {
         self.sought = None;
         self.early.clear();
         self.opens = true;
-        if resume.is_empty() {
+        if resume.is_empty() && !self.is_beside() {
             self.add(Body::Hello);
         }
         // What the command line names is for the first session.
@@ -471,6 +521,10 @@ impl Chat {
 
     /// Asks for the folder and the settings again.
     fn look_around(&mut self) {
+        if self.is_beside() {
+            // It has them from the session.
+            return;
+        }
         // One that is to be made is looked at once it is there.
         if !self.cwd.is_empty() {
             let cwd = self.cwd.clone();

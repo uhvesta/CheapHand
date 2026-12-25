@@ -26,6 +26,22 @@ pub enum Keep {
     User,
 }
 
+/// What is to be done with the intent of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentTo {
+    /// The text holds from now on; without one the draft does, or the one there was.
+    Pin,
+    /// It stays in the conversation, and isn't put back or given on any more.
+    Unpin,
+    /// The agent hears that it no longer holds. With only a draft, that goes.
+    Clear,
+    /// The way back from the last change.
+    Back,
+    /// The text is kept to be pinned later. The agent hears nothing of it.
+    Draft,
+}
+
 /// What a front end asks of a session. Each is the method `session.NAME` on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
@@ -168,6 +184,13 @@ pub enum Command {
     },
     /// Goes on with a goal that is paused.
     Resume,
+    /// Pins, changes or takes away what the user wants of the session, answered by
+    /// [`crate::Event::Intent`].
+    Intent {
+        to: IntentTo,
+        #[serde(default)]
+        text: String,
+    },
     /// A question on the side: the model sees the conversation, and the conversation not the question.
     Btw {
         text: String,

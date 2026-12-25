@@ -32,6 +32,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::both::{Both, Who};
 use crate::keys::{Act, HELP};
 use crate::screen::Screen;
 use crate::status::Status;
@@ -175,14 +176,14 @@ fn theme_of(name: &str, colorblind: bool, background: Option<bool>) -> Theme {
 /// What the window needs besides its screen.
 struct App {
     st: Start,
-    screen: Screen,
+    both: Both,
     window: Window,
     said: Said,
     from: Instant,
     client: Option<Client>,
     /// Requests that wait for the connection.
-    held: Vec<Ask>,
-    answers: mpsc::UnboundedSender<(Ask, Result<Value, String>)>,
+    held: Vec<(Who, Ask)>,
+    answers: mpsc::UnboundedSender<(Who, Ask, Result<Value, String>)>,
     notices: u64,
     pictures: u64,
     titled: String,
@@ -219,7 +220,7 @@ pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
     let (answers, answered) = mpsc::unbounded_channel();
     let mut app = App {
         st,
-        screen: Screen::new(chat, theme),
+        both: Both::new(Screen::new(chat, theme)),
         window,
         said,
         from: Instant::now(),
@@ -236,7 +237,7 @@ pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
     let done = app.turn(link, answered).await;
     drop(held);
     done?;
-    let c = &app.screen.chat;
+    let c = &app.both.main.chat;
     Ok((c.has_talk() && !c.session.is_empty()).then(|| c.session.clone()))
 }
 
@@ -277,7 +278,7 @@ impl App {
     async fn turn(
         &mut self,
         first: Option<(Client, Events)>,
-        mut answered: mpsc::UnboundedReceiver<(Ask, Result<Value, String>)>,
+        mut answered: mpsc::UnboundedReceiver<(Who, Ask, Result<Value, String>)>,
     ) -> Result<(), CantShow> {
         let mut input = Some(EventStream::new());
         let mut events: Option<Events> = None;
@@ -294,9 +295,9 @@ impl App {
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
         loop {
-            self.screen.chat.now = self.from.elapsed().as_millis() as u64;
+            self.both.set_now(self.from.elapsed().as_millis() as u64);
             self.carry_out()?;
-            self.status.look(&self.screen.chat, &told);
+            self.status.look(&self.both.main.chat, &told);
             self.recolor();
             if self.leaving.is_some() {
                 break;
@@ -327,7 +328,7 @@ impl App {
             tokio::select! {
                 biased;
                 e = keys => {
-                    self.screen.chat.now = self.from.elapsed().as_millis() as u64;
+                    self.both.set_now(self.from.elapsed().as_millis() as u64);
                     let Some(e) = e else { break };
                     let act = self.input(e?);
                     // An answer to a key shows at once.
@@ -345,10 +346,10 @@ impl App {
                 }
                 e = event_of(&mut events) => {
                     if let Some((session, h)) = e {
-                        self.screen.chat.happened(&session, h);
+                        self.both.happened(&session, h);
                         // Much comes at once while an answer is written.
                         while let Some((s, h)) = events.as_mut().and_then(|e| e.try_recv().ok()) {
-                            self.screen.chat.happened(&s, h);
+                            self.both.happened(&s, h);
                         }
                     } else {
                         ends.retain(|t| t.elapsed() < Duration::from_mins(1));
@@ -359,21 +360,20 @@ impl App {
                         events = None;
                         self.client = None;
                         self.held.clear();
-                        self.screen.chat.lost();
-                        self.screen.chat.reconnect();
+                        self.both.renew();
                         link = Some(reaching(&self.st, Duration::ZERO));
                     }
                 }
-                Some((ask, answer)) = answered.recv() => {
+                Some((who, ask, answer)) = answered.recv() => {
                     // What an old connection didn't answer was asked again.
                     if self.client.is_some() {
-                        self.screen.chat.answered(ask, answer);
+                        self.both.answered(who, ask, answer);
                     }
                 }
                 l = link_of(&mut link) => {
                     let (client, e) = match l {
-                        Err(why) if was_there && !self.screen.chat.host.is_empty() => {
-                            self.screen.chat.cut = Some(why.to_string());
+                        Err(why) if was_there && !self.both.main.chat.host.is_empty() => {
+                            self.both.main.chat.cut = Some(why.to_string());
                             link = Some(reaching(&self.st, AGAIN));
                             dirty = true;
                             continue;
@@ -382,16 +382,16 @@ impl App {
                     };
                     link = None;
                     was_there = true;
-                    self.screen.chat.cut = None;
+                    self.both.main.chat.cut = None;
                     cut = client.far().is_some().then(|| client.cut());
                     events = Some(e);
                     self.client = Some(client);
-                    for a in std::mem::take(&mut self.held) {
-                        self.send(a);
+                    for (who, a) in std::mem::take(&mut self.held) {
+                        self.send(who, a);
                     }
                 }
-                why = cut_of(&mut cut) => self.screen.chat.cut = why,
-                Some(line) = tells.recv() => self.screen.status = self.status.done(line),
+                why = cut_of(&mut cut) => self.both.main.chat.cut = why,
+                Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
                 () = clock => {}
@@ -399,7 +399,7 @@ impl App {
             dirty = true;
         }
         if self.leaving == Some(Leaving::Close) {
-            let session = self.screen.chat.session.clone();
+            let session = self.both.main.chat.session.clone();
             if let Some(c) = self.client.as_ref().filter(|_| !session.is_empty()) {
                 // The server ends it whether or not this waits, but it has to hear of it.
                 let most = Duration::from_millis(if c.far().is_some() { 2000 } else { 500 });
@@ -414,7 +414,7 @@ impl App {
 
     /// Takes on the colors that the settings name by now.
     fn recolor(&mut self) {
-        let c = &self.screen.chat;
+        let c = &self.both.main.chat;
         let (name, colorblind) = (c.setting("theme"), c.setting("colorblind") == "true");
         if name.is_empty() || (name == self.st.theme && colorblind == self.st.colorblind) {
             return;
@@ -425,34 +425,35 @@ impl App {
         }
         name.clone_into(&mut self.st.theme);
         self.st.colorblind = colorblind;
-        self.screen.theme = theme_of(&self.st.theme, colorblind, self.background);
+        let theme = theme_of(&self.st.theme, colorblind, self.background);
+        self.both.recolor(&theme);
     }
 
     /// How soon the window changes by itself, if it does.
     fn next_tick(&self) -> Option<Duration> {
-        let c = &self.screen.chat;
-        if self.screen.creeping() {
+        let c = &self.both.main.chat;
+        if self.both.main.creeping() {
             return Some(Duration::from_millis(60));
         }
         let starts = !c.ready && !c.ended && !c.session.is_empty();
-        let moves = c.busy || starts || c.compacting;
+        let moves = self.both.is_moving() || c.busy || starts || c.compacting;
         (moves || c.flashed().is_some() || c.warned()).then_some(TICK)
     }
 
     fn input(&mut self, e: Event) -> Act {
         match e {
-            Event::Key(k) => return self.screen.key(k),
-            Event::Mouse(m) => self.screen.mouse(m),
-            Event::Paste(t) => self.screen.paste(&t),
-            Event::FocusGained => self.screen.chat.look(true),
-            Event::FocusLost => self.screen.chat.look(false),
+            Event::Key(k) => return self.both.key(k),
+            Event::Mouse(m) => self.both.mouse(m),
+            Event::Paste(t) => self.both.front().paste(&t),
+            Event::FocusGained => self.both.main.chat.look(true),
+            Event::FocusLost => self.both.main.chat.look(false),
             Event::Resize(..) => {}
         }
         Act::Nothing
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let c = &self.screen.chat;
+        let c = &self.both.main.chat;
         let folder = c.folder_name();
         let title = if c.title.is_empty() {
             format!("cheaphand: {folder}")
@@ -465,7 +466,7 @@ impl App {
             queue!(self.window.backend_mut(), SetTitle(shown))?;
             self.titled = title;
         }
-        let screen = &mut self.screen;
+        let screen = &mut self.both;
         self.window.draw(|f| {
             if let Some(at) = screen.draw(f.buffer_mut()) {
                 f.set_cursor_position(at);
@@ -477,40 +478,40 @@ impl App {
 
     /// Does what the screen wants done.
     fn carry_out(&mut self) -> io::Result<()> {
-        for e in self.screen.effects() {
+        for (who, e) in self.both.effects() {
             match e {
-                Effect::Ask(a) => self.send(a),
+                Effect::Ask(a) => self.send(who, a),
                 Effect::Copy(text) => {
                     if !clipboard::put(&text)? {
                         let text = "Sent to the terminal, which may not allow copying.";
-                        self.screen.chat.flash(text);
+                        self.both.main.chat.flash(text);
                     }
                 }
                 Effect::Notify(n) => {
                     self.notices += 1;
-                    notify::send(&self.screen.chat, &n, self.notices)?;
+                    notify::send(&self.both.main.chat, &n, self.notices)?;
                 }
                 Effect::Remember(text) => {
                     // A history that can't be written is no reason to stop.
                     let _ = self.said.add(&text);
                 }
                 Effect::Leave(how) => self.leaving = Some(how),
-                Effect::Draft(_) => {}
+                Effect::Draft(_) | Effect::Beside(_) => {}
             }
         }
         Ok(())
     }
 
-    fn send(&mut self, a: Ask) {
+    fn send(&mut self, who: Who, a: Ask) {
         let Some(c) = &self.client else {
-            return self.held.push(a);
+            return self.held.push((who, a));
         };
         let (method, params) = a.request();
         let answer = c.call(&method, params);
         let back = self.answers.clone();
         tokio::spawn(async move {
             let r = answer.await.map_err(|e| e.message);
-            let _ = back.send((a, r));
+            let _ = back.send((who, a, r));
         });
     }
 
@@ -523,14 +524,15 @@ impl App {
             // The signal may take a moment to arrive.
             sleep(Duration::from_millis(50)).await;
         } else {
-            let text = self.screen.editor.text().to_owned();
+            let text = self.both.front().editor.text().to_owned();
             match edited(&self.st.home, &text).await {
                 Ok(new) => {
-                    self.screen.editor.set(new.trim_end_matches('\n'));
-                    self.screen.typed();
+                    self.both.front().editor.set(new.trim_end_matches('\n'));
+                    self.both.front().typed();
                 }
                 Err(e) => self
-                    .screen
+                    .both
+                    .front()
                     .chat
                     .error(format!("Your editor can't be opened: {e}.")),
             }
@@ -550,9 +552,10 @@ impl App {
     fn picture(&mut self) {
         self.pictures += 1;
         match clipboard::picture(self.pictures) {
-            Some(path) => self.screen.paste(&path.display().to_string()),
+            Some(path) => self.both.front().paste(&path.display().to_string()),
             None => self
-                .screen
+                .both
+                .front()
                 .chat
                 .flash("There is no picture on the clipboard."),
         }

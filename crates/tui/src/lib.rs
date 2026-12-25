@@ -3,6 +3,7 @@
 mod app;
 mod below;
 mod blocks;
+mod both;
 mod clipboard;
 mod editor;
 mod keys;

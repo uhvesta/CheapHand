@@ -149,6 +149,21 @@ pub enum Verdict {
     Deny,
 }
 
+/// Where what the user wants of a session stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentState {
+    /// There is none.
+    #[default]
+    None,
+    /// The agent has it, it is put back word for word after a summary, and sub-agents get it.
+    Pinned,
+    /// It stays where it stands in the conversation, and nothing more is done with it.
+    Held,
+    /// The agent was told that it no longer holds. It can be had back.
+    Cleared,
+}
+
 /// Where a goal stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

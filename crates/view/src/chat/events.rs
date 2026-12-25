@@ -6,6 +6,7 @@ use cheaphand_text::{count, first_line, plural};
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
 use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
+use crate::intent::Intent;
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
 
@@ -473,6 +474,7 @@ impl Chat {
                 turns,
                 why,
             }),
+            Event::Intent { text, state, draft } => self.intent = Intent { text, state, draft },
             Event::Landed { how, why } => self.landed(&how, &why),
             Event::Aside { question, answer } => self.got_aside(question, answer),
             Event::Schedules { list } => self.schedules = list,

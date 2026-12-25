@@ -1,0 +1,151 @@
+//! Chats beside a session: they are in no list, and are kept, so that whoever opens one again finds
+//! what was said in it.
+
+use std::fs;
+use std::path::Path;
+
+use cheaphand_core::{
+    Start, conversation_path, keep_draft, load_session, said_path, sessions_beside, told_in,
+};
+use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
+
+use crate::hub::Hub;
+
+/// The session that this one is a chat beside, and what for.
+pub(crate) fn beside_of(home: &Path, s: &Start) -> Option<(String, String)> {
+    if !s.side.is_empty() {
+        return Some((s.maker.clone(), s.side.clone()));
+    }
+    let o = load_session(home, &s.resume)?.origin;
+    o.is_beside().then_some((o.from, o.how))
+}
+
+impl Hub {
+    pub(crate) fn is_beside(&self, id: &str, main: &str) -> bool {
+        let of = self.live.get(id).and_then(|l| l.beside.as_ref());
+        of.is_some_and(|b| b.0 == main)
+    }
+
+    /// Whoever asks for the chat beside a session gets the one there is, or a new one that goes
+    /// by what holds there.
+    pub(crate) fn beside(&self, mut o: OpenSession) -> Result<OpenSession, RpcError> {
+        if o.beside.is_empty() || !o.resume.is_empty() {
+            return Ok(o);
+        }
+        if o.side.is_empty() {
+            "side".clone_into(&mut o.side);
+        }
+        if !matches!(o.side.as_str(), "side" | "intent") {
+            return Err(RpcError::bad("\"side\" has to be \"side\" or \"intent\"."));
+        }
+        let home = &self.s.home;
+        let main = self.live.get(&o.beside);
+        let saved = load_session(home, &o.beside);
+        if main.is_none() && saved.is_none() {
+            return Err(RpcError::failed(format!(
+                "There is no session {}.",
+                o.beside
+            )));
+        }
+        if self.is_side(&o.beside) {
+            return Err(RpcError::failed(
+                "This is a chat beside a session already, and there is none beside it.",
+            ));
+        }
+        if !o.anew {
+            let fits = |b: &(String, String)| b.0 == o.beside && b.1 == o.side;
+            let known = sessions_beside(home);
+            // One in which nothing was said yet is known only here.
+            let new = self.live.iter().find(|(id, l)| {
+                l.open()
+                    && l.beside.as_ref().is_some_and(fits)
+                    && !known.iter().any(|k| k.id == **id)
+            });
+            let last = || {
+                let mut of = known
+                    .iter()
+                    .filter(|k| k.origin.from == o.beside && k.origin.how == o.side);
+                of.next().map(|k| k.id.clone())
+            };
+            if let Some(id) = new.map(|n| n.0.clone()).or_else(last) {
+                // It keeps the model that it had.
+                o.model.clear();
+                o.effort.clear();
+                o.resume = id;
+                return Ok(o);
+            }
+        }
+        if o.model.is_empty()
+            && let Some(s) = saved
+        {
+            (o.model, o.effort) = (s.model, s.effort);
+        }
+        if o.cwd.is_empty() {
+            o.parent.clone_from(&o.beside);
+            let cwd = self.folder_for(&o)?;
+            o.cwd = cwd.display().to_string();
+            o.parent.clear();
+        }
+        if o.env.is_empty()
+            && let Some(l) = main
+        {
+            o.env.clone_from(&l.env);
+        }
+        Ok(o)
+    }
+
+    fn is_side(&self, id: &str) -> bool {
+        match self.live.get(id) {
+            Some(l) => l.beside.is_some(),
+            None => load_session(&self.s.home, id).is_some_and(|s| s.origin.is_beside()),
+        }
+    }
+
+    /// Those, and the chats beside them.
+    pub(crate) fn with_beside(&self, mut ids: Vec<String>) -> Vec<String> {
+        let live = self.live.iter().filter_map(|(id, l)| {
+            let b = l.beside.as_ref()?;
+            Some((id.clone(), b.0.clone()))
+        });
+        let known = sessions_beside(&self.s.home);
+        let known = known.into_iter().map(|s| (s.id, s.origin.from));
+        for (id, main) in live.chain(known).collect::<Vec<_>>() {
+            if ids.contains(&main) && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// Writes down what was said in the session for the chat `id` beside it, which is about to be
+    /// asked something.
+    pub(crate) fn write_said(&self, id: &str) {
+        let Some((main, _)) = self.live.get(id).and_then(|l| l.beside.as_ref()) else {
+            return;
+        };
+        let at = said_path(&self.s.home, id);
+        if let Some(dir) = at.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        // Without it the chat only knows less.
+        let _ = match self.live.get(main) {
+            Some(l) => fs::write(at, told_in(l.log())),
+            None => fs::copy(conversation_path(&self.s.home, main), at).map(|_| ()),
+        };
+    }
+
+    /// What a chat worked out belongs to the session it is beside.
+    pub(crate) fn pass_draft(&self, id: &str, draft: &str) {
+        let Some((main, _)) = self.live.get(id).and_then(|l| l.beside.as_ref()) else {
+            return;
+        };
+        let c = Command::Intent {
+            to: IntentTo::Draft,
+            text: draft.to_owned(),
+        };
+        let to = self.live.get(main).and_then(|l| l.commands.as_ref());
+        if to.is_none_or(|t| t.send(c).is_err()) {
+            let _ = keep_draft(&self.s.home, main, draft);
+        }
+    }
+}

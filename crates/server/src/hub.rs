@@ -22,6 +22,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, sleep_until, timeout_at};
 
 use crate::Serving;
+use crate::beside::beside_of;
 use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::peer::Peer;
@@ -586,6 +587,7 @@ impl Hub {
         ids: Vec<String>,
         force: bool,
     ) -> Result<(), RpcError> {
+        let ids = self.with_beside(ids);
         let closing = |h: &Self| ids.iter().any(|s| h.live.contains_key(s));
         for s in &ids {
             let watched = |p: &(&u64, &Peer)| *p.0 != peer && p.1.watching.contains(s);
@@ -750,7 +752,11 @@ impl Hub {
                     },
                     message: e.to_string(),
                 })?;
-                if l.commands.as_ref().is_none_or(|t| t.send(c).is_err()) {
+                let to = l.commands.clone();
+                if matches!(c, Command::Prompt { .. } | Command::Run { .. }) {
+                    self.write_said(&session);
+                }
+                if to.is_none_or(|t| t.send(c).is_err()) {
                     return Err(closed());
                 }
             }
@@ -772,6 +778,10 @@ impl Hub {
 
     /// Opens a session, or joins the client to one that is open already.
     fn open(&mut self, peer: u64, id: Value, o: OpenSession) {
+        let o = match self.beside(o) {
+            Ok(o) => o,
+            Err(e) => return self.reply(peer, &id, Err(e)),
+        };
         if let Some(l) = self.live.get(&o.resume) {
             if !l.open() {
                 // It is on its way out, and still writes its files.
@@ -803,6 +813,7 @@ impl Hub {
     /// Starts a session and passes on what comes from it.
     pub(crate) fn launch(&mut self, s: Start) -> Result<String, RpcError> {
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
+        let beside = beside_of(&self.s.home, &s);
         let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
         let Agent {
             id: session,
@@ -811,7 +822,8 @@ impl Hub {
             mut wants,
             words,
         } = agent;
-        let l = Live::new(cwd, commands, words, env);
+        let mut l = Live::new(cwd, commands, words, env);
+        l.beside = beside;
         self.live.insert(session.clone(), l);
         let (notes, id) = (self.notes.clone(), session.clone());
         tokio::spawn(async move {
@@ -843,7 +855,7 @@ impl Hub {
 
     /// Where a new session works: in the folder that is named, where the session over it does, or
     /// in one that is made for it.
-    fn folder_for(&self, o: &OpenSession) -> Result<PathBuf, RpcError> {
+    pub(crate) fn folder_for(&self, o: &OpenSession) -> Result<PathBuf, RpcError> {
         let gone = || RpcError::failed(format!("There is no session {}.", o.parent));
         if !o.cwd.is_empty() {
             if !o.parent.is_empty()
@@ -899,7 +911,8 @@ impl Hub {
             env,
             cwd: cwd.clone(),
             sessions: true,
-            maker: String::new(),
+            maker: o.beside.clone(),
+            side: o.side.clone(),
             resume: o.resume.clone(),
             model: o.model.clone(),
             effort: o.effort.clone(),

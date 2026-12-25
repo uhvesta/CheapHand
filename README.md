@@ -53,7 +53,7 @@ Shift-Tab or `/mode` switches between three ways of working, and the last line o
 
 **`/goal all tests pass`** works toward something that can be checked. After each turn the model is asked, outside the conversation, whether the goal is met, going by what the commands showed. It pauses when you press Esc, and `/goal resume` goes on. `goal_turns` limits how many turns it may take, and `most_credits` how many AI credits it or autopilot may use before it wraps up.
 
-Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something on the side that the conversation never sees. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
+Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something in a chat beside the session, which the conversation never sees and `/side` opens again. `/intent` opens one to work out what you want: pin the result, and it holds through every summary until you change it. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
 
 ## What runs without asking
 

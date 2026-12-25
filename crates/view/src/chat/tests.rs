@@ -690,7 +690,17 @@ fn words_are_found_from_the_end_on() {
 #[test]
 fn a_side_question_stands_where_it_was_asked() {
     let mut t = T::new();
-    assert_eq!(method(&t.say("/btw why?")), ["session.btw"]);
+    let c = &mut t.0;
+    c.typed("/btw why?", 9);
+    c.submit(false);
+    let wants = |e: &Effect| matches!(e, Effect::Beside(w) if w.text == "why?");
+    assert!(c.effects().iter().any(wants));
+    // /intent is for the session where it says what to do with it.
+    let intent = &t.say("/intent pin What: a")[0];
+    assert_eq!(
+        (intent.0.as_str(), &intent.1["text"]),
+        ("session.intent", &"What: a".into())
+    );
     t.on(Event::Delta {
         text: "work".into(),
     });
@@ -698,8 +708,9 @@ fn a_side_question_stands_where_it_was_asked() {
         question: "why?".into(),
         answer: "because".into(),
     });
-    assert!(matches!(&t.0.entries[1].body, Body::Aside { answer, .. } if answer == "because"));
-    assert!(t.0.entries[2].live && !t.0.entries[1].live);
+    // One that another front end asked for shows here too.
+    let because = |e: &Entry| matches!(&e.body, Body::Aside { answer, .. } if answer == "because");
+    assert!(t.0.entries.iter().any(because));
 }
 
 #[test]

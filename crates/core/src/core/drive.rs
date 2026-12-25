@@ -216,6 +216,7 @@ impl Core {
     pub(super) fn answered(&mut self, text: &str, fx: &mut Fx) {
         self.held = None;
         self.last_answer = text.to_owned();
+        self.find_intent(text, fx);
         if !text.is_empty() && !(self.landing.asked && word_of(text).is_some()) {
             fx.events.push(Event::Answer {
                 text: text.to_owned(),

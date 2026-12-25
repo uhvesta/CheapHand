@@ -4,7 +4,6 @@ use cheaphand_protocol::{AgentMode, Command, Keep, Permissions, Rule, Verdict};
 use cheaphand_text::{duration, first_line, plural, span, tilde};
 
 use super::Chat;
-use crate::entry::Body;
 use crate::menu::{Item, Menu, Pick};
 
 fn verdict(v: Verdict) -> &'static str {
@@ -295,24 +294,6 @@ impl Chat {
             .map(|q| Item::new(first_line(&q.text, 100), "", Pick::Unqueue(q.id)))
             .collect();
         self.menu = Some(Menu::new("Pick a message to take it back", items));
-    }
-
-    /// `/btw`.
-    pub(super) fn ask_aside(&mut self, text: &str) {
-        if text.is_empty() {
-            return self.error("Ask something: /btw QUESTION. The conversation doesn't see it.");
-        }
-        if !self.ready {
-            return self.flash("The session isn't open yet.");
-        }
-        let body = Body::Aside {
-            question: text.to_owned(),
-            answer: String::new(),
-        };
-        self.add(body).live = true;
-        self.tell(Command::Btw {
-            text: text.to_owned(),
-        });
     }
 }
 

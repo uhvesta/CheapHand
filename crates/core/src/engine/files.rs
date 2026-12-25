@@ -552,6 +552,8 @@ impl Engine {
             let _ = std::fs::create_dir_all(&to);
             let _ = std::fs::copy(f.path(), to.join(f.file_name()));
         }
+        let intent = |id: &str| session_dir(&core.opts.home, id).join("intent.json");
+        let _ = std::fs::copy(intent(&core.session), intent(&b.id));
         if let Some(start) = &b.start {
             let _ = std::fs::create_dir_all(&to);
             let _ = std::fs::write(to.join(START), serde_json::json!(start).to_string());

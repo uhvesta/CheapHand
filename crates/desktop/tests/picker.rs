@@ -106,16 +106,13 @@ fn a_pane_has_its_own() {
     let mut s = wide();
     s.on(scene::ready());
     s.send(Action::Beside(Some(What::Side)));
-    s.happened(&format!("{}/beside", scene::S), scene::ready().into());
+    s.happened("s2", scene::ready().into());
     s.send(Action::DoBeside(Do::Slash("permissions".into())));
-    s.happened(
-        &format!("{}/beside", scene::S),
-        Event::Rules { list: Vec::new() }.into(),
-    );
+    s.happened("s2", Event::Rules { list: Vec::new() }.into());
     s.press("down enter");
     let last = s.asked("session.permissions").last().cloned().unwrap();
     assert_eq!(last["mode"], json!(Permissions::Edits));
-    assert_eq!(last["session"], format!("{}/beside", scene::S));
+    assert_eq!(last["session"], "s2");
 }
 
 #[test]

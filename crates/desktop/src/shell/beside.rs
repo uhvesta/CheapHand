@@ -1,6 +1,8 @@
 //! What stands beside the conversation, and the quiet lines over it.
 
+use cheaphand_protocol::{IntentState, IntentTo};
 use cheaphand_text::{count, plural};
+use cheaphand_view::Intent;
 use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
@@ -140,7 +142,7 @@ impl Shell {
                 What::Agent(call) => {
                     let k = t.kid(call)?;
                     let above = k.above.as_deref();
-                    let all: Vec<_> = t.beneath(above).collect();
+                    let all: Vec<_> = t.beside_it(k).collect();
                     let at = all.iter().position(|a| a.call == *call).unwrap_or(0);
                     if let Some(up) = above.and_then(|a| t.kid(a)) {
                         path = Some(self.way_up(&up.call, &up.task, cx));
@@ -187,9 +189,10 @@ impl Shell {
                 .min_h_0()
                 .child(list(state, entries).size_full())
                 .child(bar);
-            let intent = (b.what == What::Intent && !b.intent.trim().is_empty())
-                .then(|| self.draft_of_intent(b, cx));
+            let intent = (b.what == What::Intent).then(|| self.draft_of_intent(b, cx));
             let inner = div()
+                // Its entries have the same numbers as those of the session.
+                .id("inside-beside")
                 .flex_1()
                 .min_h_0()
                 .flex()
@@ -257,7 +260,11 @@ impl Shell {
     /// The intent as it stands, which can be written in.
     fn draft_of_intent(&self, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
-        let tokens = b.intent.trim().len().div_ceil(4) as u64;
+        let empty = b.intent.trim().is_empty();
+        let about = match Intent::tokens_of(&b.intent) {
+            0 => "It comes from the chat, or write it here".to_owned(),
+            n => format!("{} tokens, sent once", count(n)),
+        };
         div()
             .mx(px(24.))
             .mb_3()
@@ -284,12 +291,8 @@ impl Shell {
                     .gap_3()
                     .text_size(px(12.))
                     .text_color(l.faint)
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(format!("{} tokens, sent once", count(tokens))),
-                    )
-                    .child(
+                    .child(div().flex_1().child(about))
+                    .children((!empty).then(|| {
                         div()
                             .id("pin-intent")
                             .h(px(26.))
@@ -303,8 +306,8 @@ impl Shell {
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(self.sends(|| Action::PinIntent, cx))
-                            .child("Pin to this session"),
-                    ),
+                            .child("Pin to this session")
+                    })),
             )
     }
 
@@ -471,14 +474,7 @@ impl Shell {
             }
             let quiet = |what: &'static str| div().flex_none().text_color(l.faint).child(what);
             if t.intent_waits() && t.beside.is_none() {
-                let text = t
-                    .worked
-                    .as_ref()
-                    .map(|b| b.intent.lines().next().unwrap_or_default());
-                let text = text
-                    .unwrap_or_default()
-                    .trim_start_matches("What: ")
-                    .to_owned();
+                let text = Intent::line_of(&t.chat.intent.draft);
                 out.push(
                     line("intent-draft")
                         .cursor_pointer()
@@ -498,25 +494,33 @@ impl Shell {
                         .into_any_element(),
                 );
             }
-            let Some(i) = &t.intent else { return out };
-            if i.cleared {
+            let i = &t.chat.intent;
+            if i.state == IntentState::Cleared {
                 out.push(
                     line("intent-cleared")
                         .child(quiet("The intent no longer holds."))
-                        .child(word("intent-undo", "Undo", || Action::UnclearIntent))
+                        .child(word("intent-undo", "Undo", || {
+                            Action::Intent(IntentTo::Back)
+                        }))
                         .child(div().flex_1())
-                        .child(self.button("intent-gone", "x", false, cx, || Action::DropIntent))
+                        .child(self.button("intent-gone", "x", false, cx, || {
+                            Action::Intent(IntentTo::Clear)
+                        }))
                         .into_any_element(),
                 );
                 return out;
             }
+            if !i.holds() {
+                return out;
+            }
+            let (pinned, open) = (i.state == IntentState::Pinned, t.intent_open);
             let row = line("intent-line")
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.raised))
                 .on_click(self.sends(|| Action::ShowIntent, cx))
-                .when(i.open, |e| e.border_color(gpui::transparent_black()))
-                .child(icon("pin", 14.).text_color(if i.pinned { l.accent } else { l.faint }))
-                .child(quiet(if i.pinned {
+                .when(open, |e| e.border_color(gpui::transparent_black()))
+                .child(icon("pin", 14.).text_color(if pinned { l.accent } else { l.faint }))
+                .child(quiet(if pinned {
                     "Intent"
                 } else {
                     "Intent, not pinned"
@@ -526,18 +530,19 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .when(!i.open, |e| e.child(i.line())),
+                        .when(!open, |e| e.child(Intent::line_of(&i.text))),
                 )
-                .child(self.arrow(i.open));
+                .children((!i.draft.is_empty()).then(|| quiet("a newer one isn't pinned")))
+                .child(self.arrow(open));
             out.push(row.into_any_element());
-            if i.open {
+            if open {
                 out.push(self.intent_open(i, cx));
             }
             out
         })
     }
 
-    fn intent_open(&self, i: &crate::beside::Intent, cx: &Context<Self>) -> AnyElement {
+    fn intent_open(&self, i: &Intent, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let act = |id: &'static str, word: &'static str, about: &'static str, a: Action| {
             let click = self.sends(move || a.clone(), cx);
@@ -568,19 +573,19 @@ impl Shell {
                         .child(about),
                 )
         };
-        let keep = if i.pinned {
+        let keep = if i.state == IntentState::Pinned {
             act(
                 "unpin",
                 "Unpin",
                 "It still holds here, but isn't put back after compacting or given to sub-agents",
-                Action::KeepIntent(false),
+                Action::Intent(IntentTo::Unpin),
             )
         } else {
             act(
                 "pin-again",
                 "Pin",
                 "Put it back after compacting, and give it to sub-agents",
-                Action::KeepIntent(true),
+                Action::Intent(IntentTo::Pin),
             )
         };
         let lines = i.text.lines().map(|t| {
@@ -621,7 +626,10 @@ impl Shell {
                     .gap_2()
                     .text_size(px(12.))
                     .text_color(l.faint)
-                    .child(format!("{} tokens, sent once", count(i.tokens()))),
+                    .child(format!(
+                        "{} tokens, sent once",
+                        count(Intent::tokens_of(&i.text))
+                    )),
             )
             .child(
                 div()
@@ -638,7 +646,7 @@ impl Shell {
                         "clear-intent",
                         "Clear",
                         "Tell the agent that it no longer holds",
-                        Action::ClearIntent,
+                        Action::Intent(IntentTo::Clear),
                     )),
             )
             .into_any_element()

@@ -130,11 +130,15 @@ impl Core {
         if self.stage == Stage::Squeezing {
             return self.swapped(now, fx);
         }
+        self.mind_intent();
         if std::mem::take(&mut self.compacting) {
             for p in std::mem::take(&mut self.parked) {
                 self.deliver(p, fx);
             }
             self.flush_waiting(now, fx);
+        } else {
+            // The runtime made room in the middle of a turn.
+            self.say_intent(fx);
         }
     }
 
@@ -263,6 +267,7 @@ impl Core {
         self.stage = Stage::None;
         fx.events.append(&mut self.placed);
         self.begun();
+        self.mind_intent();
         if std::mem::take(&mut self.compacting) {
             if self.stopping {
                 self.turn_over(true, now, fx);
@@ -274,9 +279,14 @@ impl Core {
         } else if self.stopping {
             self.turn_over(true, now, fx);
         } else {
+            let word = self.intent_word();
+            let messages: Vec<_> = word
+                .iter()
+                .map(|w| json!({"prompt": super::aside(w)}))
+                .collect();
             fx.call(
                 "session.sendMessages",
-                self.of(json!({"messages": []})),
+                self.of(json!({"messages": messages})),
                 Ask::SwapGo,
             );
         }

@@ -1,18 +1,25 @@
 //! What a list's lines and the slash commands do.
 
-use cheaphand_protocol::{AgentMode, Command, Permissions, Quota, Verdict};
+use cheaphand_protocol::{AgentMode, Command, IntentTo, Permissions, Quota, Verdict};
 use cheaphand_text::{count, credits, first_line, image_word, match_files};
 
 use super::ask::Says;
 use super::travel::Trip;
-use super::{Ask, Chat, Leaving, Shows};
+use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, review, setting_of};
 use crate::entry::Body;
+use crate::intent::side_wanted;
 use crate::menu::{Item, Menu, Pick};
 use crate::show::code_blocks;
 
 /// How long the list of files is good for, in milliseconds.
 const FILES: u64 = 10_000;
+
+/// Commands that a chat beside a session has no use for.
+const OF_A_SESSION: &[&str] = &[
+    "sub", "cd", "resume", "fork", "rewind", "undo", "archive", "archived", "links", "delete",
+    "detach", "quit", "intent", "side", "btw", "agents", "profile", "trust", "goal",
+];
 
 impl Chat {
     // ------------------------------------------------------------ completing what is typed
@@ -247,6 +254,22 @@ impl Chat {
             }
             return self.kept(name, rest);
         };
+        if self.is_beside() {
+            if command == "new" {
+                self.begin_anew(rest);
+                return true;
+            }
+            if command == "intent" && side_wanted(&format!("/{line}")).is_none() {
+                self.name_intent(rest);
+                return true;
+            }
+            if OF_A_SESSION.contains(&command) {
+                self.flash(format!(
+                    "/{name} is for a session, and this is a chat beside one."
+                ));
+                return true;
+            }
+        }
         match command {
             "help" => self.help(),
             "model" => self.name_model(rest),
@@ -259,6 +282,11 @@ impl Chat {
             "plan" => self.work(AgentMode::Plan, rest),
             "autopilot" => self.work(AgentMode::Autopilot, rest),
             "goal" => self.name_goal(rest),
+            "intent" if side_wanted(&format!("/{line}")).is_none() => self.name_intent(rest),
+            "side" | "btw" | "intent" => {
+                self.effects
+                    .extend(side_wanted(&format!("/{line}")).map(Effect::Beside));
+            }
             "permissions" if rest.is_empty() => self.show_when_told(Shows::Rules, Command::Rules),
             "permissions" => match rest.parse::<Permissions>() {
                 Ok(mode) => self.send(Command::Permissions { mode }),
@@ -319,7 +347,6 @@ impl Chat {
                 text: INIT.to_owned(),
                 queue: false,
             }),
-            "btw" => self.ask_aside(rest),
             "compact" => self.compact(rest),
             "uncompact" => self.tell_open(Command::Uncompact { id: String::new() }),
             "context" => self.tell_open(Command::Context),
@@ -525,7 +552,40 @@ impl Chat {
             }
             ("off" | "clear" | "stop", _) => self.tell_open(Command::Goal { text: String::new() }),
             ("resume" | "continue", _) => self.tell_open(Command::Resume),
+            ("intent", _) if self.intent.latest().is_empty() => {
+                self.error("There is no intent to make a goal of. /intent works one out.");
+            }
+            ("intent", _) => self.send(Command::Goal {
+                text: self.intent.latest().to_owned(),
+            }),
             _ => self.send(Command::Goal { text: rest.to_owned() }),
+        }
+    }
+
+    /// `/intent` with what is to be done with it.
+    fn name_intent(&mut self, rest: &str) {
+        let (word, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let to = match word {
+            "pin" => IntentTo::Pin,
+            "unpin" => IntentTo::Unpin,
+            "clear" => IntentTo::Clear,
+            "undo" | "back" => IntentTo::Back,
+            _ => return,
+        };
+        let text = text.trim().to_owned();
+        let c = Command::Intent { to, text };
+        if self.is_beside() {
+            // It is the session's, which this chat works it out for.
+            let session = self.opening.beside.clone();
+            return self.ask(Ask::Command {
+                session,
+                command: c,
+            });
+        }
+        if to == IntentTo::Pin {
+            self.send(c);
+        } else {
+            self.tell_open(c);
         }
     }
 

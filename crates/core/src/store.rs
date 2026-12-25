@@ -18,10 +18,18 @@ use crate::config::write_whole;
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork`, `rewind`, or `agent` for one that the agent of that session started.
+    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or `side` or
+    /// `intent` for a chat beside it.
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
+}
+
+impl Origin {
+    /// Whether it is a chat beside a session, which is in no list of them.
+    pub fn is_beside(&self) -> bool {
+        matches!(self.how.as_str(), "side" | "intent")
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,8 +106,21 @@ pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
     write_whole(&dir.join("about.json"), &serde_json::to_string(about)?)
 }
 
-/// Every session, the latest first.
+/// Every session, the latest first, without the chats beside them.
 pub fn list_sessions(home: &Path) -> Vec<SessionInfo> {
+    let mut all = all_sessions(home);
+    all.retain(|s| !s.origin.is_beside());
+    all
+}
+
+/// The chats beside sessions, the latest first.
+pub fn sessions_beside(home: &Path) -> Vec<SessionInfo> {
+    let mut all = all_sessions(home);
+    all.retain(|s| s.origin.is_beside());
+    all
+}
+
+fn all_sessions(home: &Path) -> Vec<SessionInfo> {
     let names = fs::read_dir(home.join("sessions"))
         .into_iter()
         .flatten()

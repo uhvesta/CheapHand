@@ -99,6 +99,10 @@ impl Core {
         if self.goal.is_some() {
             self.push_goal(fx);
         }
+        self.mind_intent();
+        if self.has_intent() {
+            self.push_intent(fx);
+        }
         if !self.opts.child {
             fx.call(
                 "session.mcp.list",
@@ -379,6 +383,7 @@ impl Core {
             }
             Ask::Send => {
                 fx.error(why);
+                self.mind_intent();
                 self.failed = true;
                 self.turn_over(false, now, fx);
             }

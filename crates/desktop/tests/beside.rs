@@ -7,13 +7,24 @@ mod scene;
 
 use cheaphand_desktop::beside::{Pulled, What};
 use cheaphand_desktop::desk::{Action, Do};
-use cheaphand_protocol::Event;
+use cheaphand_protocol::{Event, Happened, IntentState, IntentTo};
 use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
 const INTENT: &str = "What: A card can be charged twice only on purpose
 Why: Three customers paid twice last week after a slow answer
 Done when: The same order never charges again by itself, and a test shows it
 Leave alone: The refund flow, and how invoices look";
+
+/// The first chat beside the session.
+const SIDE: &str = "s2";
+
+fn intent(text: &str, state: IntentState, draft: &str) -> Event {
+    Event::Intent {
+        text: text.into(),
+        state,
+        draft: draft.into(),
+    }
+}
 
 fn scene(title: &str) -> Scene {
     let mut s = Scene::sized(1280., 800., "light").readied();
@@ -51,9 +62,13 @@ fn an_intent() {
     let mut s = scene("Rework the payment API");
     at_work(&mut s);
     s.send(Action::Beside(Some(What::Intent)));
-    let beside = format!("{S}/beside");
+    let open = s.asked("session.open").pop().unwrap();
+    assert_eq!(
+        (&open["beside"], &open["side"]),
+        (&S.into(), &"intent".into())
+    );
     s.on_all(
-        &beside,
+        SIDE,
         [
             user("People got charged twice. I want that to be impossible unless somebody means it."),
             answer("So a retry must not charge again, but an admin may still do it by hand. Should refunds change too?"),
@@ -61,10 +76,7 @@ fn an_intent() {
             answer("Then this is it. Change what doesn't fit, or tell me."),
         ],
     );
-    s.send(Action::Intend {
-        text: INTENT.into(),
-        typed: false,
-    });
+    s.on(intent("", IntentState::None, INTENT));
     s.check("intent-split");
 
     // Closed before it is pinned, it leaves a way back.
@@ -74,6 +86,12 @@ fn an_intent() {
     s.check("intent-split");
 
     s.send(Action::PinIntent);
+    let told = s.asked("session.intent").pop().unwrap();
+    assert_eq!(
+        (&told["to"], &told["text"]),
+        (&"pin".into(), &INTENT.into())
+    );
+    s.on(intent(INTENT, IntentState::Pinned, ""));
     s.check("intent-line");
     s.click(600., 67.);
     s.check("intent-pinned");
@@ -81,23 +99,69 @@ fn an_intent() {
     s.click(300., 219.);
     s.check("intent-edit");
     s.send(Action::Beside(None));
-    s.send(Action::KeepIntent(false));
+    s.send(Action::Intent(IntentTo::Unpin));
+    s.on(intent(INTENT, IntentState::Held, ""));
     s.send(Action::ShowIntent);
     s.check("intent-unpinned");
     s.write("/intent clear");
     s.press("enter");
+    assert_eq!(s.asked("session.intent").pop().unwrap()["to"], "clear");
+    s.on(intent(INTENT, IntentState::Cleared, ""));
     s.check("intent-cleared");
+}
+
+/// What is written by hand isn't lost to an answer, nor when the pane is closed.
+#[test]
+fn an_intent_written_by_hand() {
+    let mut s = scene("Rework the payment API");
+    s.send(Action::Beside(Some(What::Intent)));
+    let mine = |text: &str| Action::Intend {
+        text: text.into(),
+        typed: true,
+    };
+    let sent = |s: &Scene| s.asked("session.intent");
+    s.send(mine("What: mine"));
+    s.on(intent("", IntentState::None, "What: the model's"));
+    assert_eq!(s.intent(), "What: mine");
+    assert!(sent(&s).is_empty());
+    // The chat goes on from it.
+    s.write("Look at it");
+    s.press("enter");
+    let told = sent(&s).pop().unwrap();
+    assert_eq!(
+        (&told["to"], &told["text"]),
+        (&"draft".into(), &"What: mine".into())
+    );
+    s.on(intent("", IntentState::None, "What: mine"));
+    s.on(intent("", IntentState::None, "What: both"));
+    assert_eq!(s.intent(), "What: both");
+    s.send(mine("What: both, and more"));
+    s.send(Action::Beside(None));
+    assert_eq!(sent(&s).pop().unwrap()["text"], "What: both, and more");
+    // Nothing can't be pinned.
+    s.send(Action::Beside(Some(What::Intent)));
+    s.send(mine("  "));
+    let n = sent(&s).len();
+    s.send(Action::PinIntent);
+    assert_eq!(sent(&s).len(), n);
 }
 
 #[test]
 fn a_side_chat() {
     let mut s = scene("Rework the payment API");
     at_work(&mut s);
-    s.write("/side");
+    s.write("/btw How do other shops tell orders apart when they charge a card?");
     s.press("enter");
-    let beside = format!("{S}/beside");
+    let open = s.asked("session.open").pop().unwrap();
+    assert_eq!(
+        (&open["beside"], &open["side"]),
+        (&S.into(), &"side".into())
+    );
+    s.on_all(SIDE, [scene::ready()]);
+    let said = s.asked("session.prompt").pop().unwrap();
+    assert_eq!(said["session"], SIDE);
     s.on_all(
-        &beside,
+        SIDE,
         [
             user("How do other shops tell orders apart when they charge a card?"),
             Event::Busy,
@@ -242,4 +306,42 @@ fn a_pull_request() {
         usage(16_900),
     ]);
     s.check("pull-session");
+}
+
+/// The sub-agents of a chat beside the session open there too, and lead back to it.
+#[test]
+fn a_sub_agent_of_a_side_chat() {
+    let mut s = scene("Rework the payment API");
+    at_work(&mut s);
+    s.write("/side");
+    s.press("enter");
+    let task = "Find every place that charges a card";
+    s.on_all(
+        SIDE,
+        [
+            scene::ready(),
+            user("Who else charges?"),
+            Event::Busy,
+            start("a", "agent", task),
+        ],
+    );
+    let by = |event| Happened {
+        agent: Some("a".into()),
+        event,
+    };
+    s.happened(SIDE, by(user(task)));
+    s.happened(SIDE, by(answer("Two callers and a test.")));
+    s.click(1000., 170.);
+    s.check("side-agent");
+    s.write("And the tests?");
+    s.press("enter");
+    let said = &s.asked("session.say")[0];
+    assert_eq!(
+        (&said["agent"], &said["session"]),
+        (&"a".into(), &SIDE.into())
+    );
+    s.press("escape");
+    s.write("Good");
+    s.press("enter");
+    assert_eq!(s.asked("session.prompt").pop().unwrap()["session"], SIDE);
 }

@@ -41,7 +41,7 @@ impl Hub {
         Here {
             id: id.to_owned(),
             working: l.working(),
-            asks: self.asks.values().any(|s| s == id),
+            asks: self.asks.values().any(|s| s == id || self.is_beside(s, id)),
             failed: l.wrong && !l.working(),
         }
     }
@@ -58,6 +58,9 @@ impl Hub {
             Event::Idle { .. } if h.agent.is_none() => {
                 self.asks.retain(|_, s| s != session);
                 self.write_down(session);
+            }
+            Event::Intent { draft, .. } if h.agent.is_none() && !draft.is_empty() => {
+                self.pass_draft(session, draft);
             }
             _ => {}
         }

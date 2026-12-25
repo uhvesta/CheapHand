@@ -16,12 +16,12 @@ pub use api::{
     PluginEntry, PluginList, PluginOffer, PluginsUpdated, Pulled, ServerInfo, SessionEntry,
     SessionList, ShellInfo, SkillEntry, SkillList,
 };
-pub use command::{BadCommand, Command, Decision, Keep};
+pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
     Rule, Schedule, TaskInfo,
 };
-pub use modes::{AgentMode, GoalState, NoSuchMode, Permissions, Verdict};
+pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use wire::{
     Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,

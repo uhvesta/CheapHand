@@ -10,7 +10,8 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
-| `/goal [GOAL\|resume\|off]` | Work until a check finds this met |
+| `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Work out what you want in a chat beside this one, and pin it to the session |
+| `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
 | `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the rules; Ctrl-P switches |
 | `/allow [project\|everywhere] RULE` | Let this run without asking |
 | `/ask [project\|everywhere] RULE` | Always ask about this |
@@ -26,7 +27,8 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/diff` | What the last turn changed in the files |
 | `/review [WHAT]` | Look for bugs in the changes here |
 | `/init` | Write an AGENTS.md for this project |
-| `/btw QUESTION` | Ask on the side, outside the conversation |
+| `/side [new] [QUESTION]` | A chat beside this one, which reads it and which it doesn't see |
+| `/btw QUESTION` | Ask something there right away |
 | `/compact [WHAT TO KEEP]` | Summarize to free up context |
 | `/context` | What fills the context |
 | `/usage` | Tokens of this session |

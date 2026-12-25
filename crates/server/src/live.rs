@@ -14,6 +14,8 @@ const NEAR: usize = 64;
 
 pub(crate) struct Live {
     pub cwd: String,
+    /// The session that it is a chat beside, and what for.
+    pub beside: Option<(String, String)>,
     /// Without it the session ends.
     pub commands: Option<mpsc::UnboundedSender<Command>>,
     log: Vec<Happened>,
@@ -45,6 +47,7 @@ fn state_of(e: &Event) -> Option<&'static str> {
         Event::Schedules { .. } => "schedules",
         Event::Tasks { .. } => "tasks",
         Event::Goal { .. } => "goal",
+        Event::Intent { .. } => "intent",
         Event::Title { .. } => "title",
         _ => return None,
     })
@@ -76,6 +79,7 @@ impl Live {
     ) -> Self {
         Self {
             cwd,
+            beside: None,
             words,
             paired: false,
             env,

@@ -110,7 +110,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | `session.look` | `session`, `on` | Says that the user has the end of this session before their eyes, or no more. That makes it a read one. A turn that ends while no client has said so makes it unread: `about` has `unread`, since when, and `turns`, how many are over since |
 | `pull.read` | `url`, `again` | A pull request on GitHub, read with the sign-in that `gh` has: `about`, `title`, `head`, `diff`. What was read before is kept unless `again` |
 | `session.export` | `session`, `path` or `inline` (both optional) | `path`: the Markdown file that was written. A file that is there already is never replaced. With `inline` no file is written, and the answer has its `text` and a `name` for it |
-| `session.open` | `cwd`, or `resume` with a session's id. With neither, a new session works where its `parent` does, or in an empty folder that is made for it. Optional: `parent` (the session it stands under), `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
+| `session.open` | `cwd`, or `resume` with a session's id. With neither, a new session works where its `parent` does, or in an empty folder that is made for it. Optional: `parent` (the session it stands under), `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `beside` (the session that it is a chat beside: such a one is in no list, reads what is said there from a file, and is not heard of there; the one there is opens again), `side` (`side` for questions, `intent` to work out the intent), `anew` (another such chat in place of the one there is), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
@@ -137,6 +137,7 @@ Commands all take `session`:
 | `session.rule` | `verdict` (`allow`, `ask`, `deny`), `rule`, `keep`, `remove` | Adds a rule, or takes one away |
 | `session.rules` | | Asks for a `rules` event |
 | `session.goal` | `text` | Works toward it until a check finds it met. Without `text`, gives the goal up |
+| `session.intent` | `to` (`pin`, `unpin`, `clear`, `back`, `draft`), `text` | What the user wants of the session. `pin`: the agent hears it once, has it put back word for word after a summary, and gives it to sub-agents; without `text` the draft is pinned. `unpin`: it stays where it stands, and nothing more is done with it. `clear`: the agent hears that it no longer holds. `back` takes the last change back. `draft` keeps `text` to be pinned later |
 | `session.resume` | | Goes on with a goal that is paused |
 | `session.btw` | `text` | Asks on the side: the model sees the conversation, and the conversation not the question. An `aside` event has the answer |
 | `session.schedule` | `text`, `seconds`, `once` | Sends `text` every so many seconds, or once after them |
@@ -191,6 +192,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `model_changed` | `id`, `effort` | |
 | `mode` | `mode`, `permissions` | Either has changed |
 | `rules` | `list` of `verdict`, `rule`, `keep` | The rules in force |
+| `intent` | `text`, `state` (`none`, `pinned`, `held`, `cleared`), `draft` | |
 | `goal` | `text`, `state` (`on`, `paused`, `met`, `impossible`, `off`), `turns`, `why` | |
 | `landed` | `how` (`done`, `blocked`, `limit`, `failed`), `why` | Autopilot stopped going on by itself |
 | `aside` | `question`, `answer` | |

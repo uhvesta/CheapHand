@@ -601,6 +601,12 @@ impl Scene {
         self.cx.update(|cx| shell.read(cx).last_changed()).unwrap()
     }
 
+    /// The intent in the box of the pane beside the session.
+    pub fn intent(&mut self) -> String {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).intent())
+    }
+
     pub fn terminals(&mut self) -> Vec<u64> {
         let shell = self.shell.clone();
         self.cx.update(|cx| shell.read(cx).terminals())

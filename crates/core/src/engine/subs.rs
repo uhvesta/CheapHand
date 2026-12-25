@@ -96,6 +96,7 @@ impl Engine {
         }
         let mut fx = Fx::default();
         core.follow(&self.core, &mut fx);
+        core.heed(&self.core, &mut fx);
         core.start(&mut fx);
         core.command(
             Command::Prompt {

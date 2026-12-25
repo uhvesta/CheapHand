@@ -4,6 +4,7 @@
 
 mod drive;
 mod events;
+mod intent;
 mod login;
 mod permit;
 mod pills;
@@ -23,6 +24,8 @@ use serde_json::{Value, json};
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::PROVIDER_NAME;
+pub(crate) use intent::Beside;
+pub use intent::{keep_draft, said_path};
 use login::Login;
 use permit::Pending;
 use pills::Put;
@@ -380,6 +383,14 @@ pub(crate) struct Core {
     /// What was told of each MCP server that isn't there.
     servers: HashMap<String, String>,
     pub goal: Option<Goal>,
+    /// The session that this is a chat beside.
+    pub beside: Option<Beside>,
+    intent: intent::Intent,
+    /// The intent that the agent has in its conversation.
+    told_intent: Option<String>,
+    /// A chat beside a session was told so, and how long the other conversation was.
+    oriented: bool,
+    said_lines: usize,
     pub context: u64,
     pub limit: u64,
     /// Pictures that messages may name, with their full paths.
@@ -461,6 +472,7 @@ const OPEN: &str = "<harness>";
 const CLOSE: &str = "</harness>";
 
 fn aside(text: &str) -> String {
+    let text = text.replace(CLOSE, "</ harness>");
     format!("{OPEN}{text}{CLOSE}")
 }
 
@@ -721,6 +733,7 @@ impl Core {
             }),
             Command::Goal { text } => self.set_goal(&text, now, fx),
             Command::Resume => self.resume_goal(now, fx),
+            Command::Intent { to, text } => self.change_intent(to, &text, fx),
             Command::Btw { text } if self.ready => {
                 fx.call(
                     "session.ui.ephemeralQuery",
@@ -890,6 +903,10 @@ impl Core {
             self.parked.push(prompt);
             return self.begin_pill(Want::default(), fx);
         }
+        let prompt = match self.intent_word() {
+            Some(word) => format!("{prompt}\n\n{}", aside(&word)).trim().to_owned(),
+            None => prompt,
+        };
         let named = images_in(&said(&prompt));
         let files: Vec<_> = named
             .iter()

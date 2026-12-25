@@ -293,7 +293,7 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
         let ask = cx.new(|cx| InputState::new(window, cx));
         let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
-        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14));
+        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 14));
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 12)
@@ -473,6 +473,15 @@ impl Shell {
     #[doc(hidden)]
     pub fn moves(&self) -> bool {
         self.store.with_state(Desk::moves)
+    }
+
+    /// The intent in the box beside the conversation, for a test.
+    #[doc(hidden)]
+    pub fn intent(&self) -> String {
+        self.store.with_state(|d| {
+            let b = d.in_view().beside.as_ref();
+            b.map(|b| b.intent.clone()).unwrap_or_default()
+        })
     }
 
     /// Which line of the tree has this title, for a test.
