@@ -9,12 +9,18 @@ use super::super::parse;
 use super::*;
 
 fn at(cwd: &Path) -> Here<'_> {
-    Here { cwd, trusted: true }
+    Here {
+        cwd,
+        home: Path::new("/home/me"),
+        own: Path::new(""),
+        path: "",
+        trusted: true,
+    }
 }
 
 fn reads(s: &str) -> bool {
     let p = parse(s);
-    only_reads(&p, at(Path::new("/"))) && !names_secrets(&p, s)
+    only_reads(&p, at(Path::new("/w/p"))) && !names_secrets(&p, s)
 }
 
 const LOOKING: &[&str] = &[
@@ -314,7 +320,7 @@ fn places_with_secrets_are_known() {
     ] {
         assert!(!reads(s), "{s}");
         // It is known why, unless the braces are in the way.
-        let why = only_looks(&parse(s), at(Path::new("/")));
+        let why = only_looks(&parse(s), at(Path::new("/w/p")));
         assert!(why || s.contains('{'), "{s}");
     }
 }
@@ -340,7 +346,7 @@ fn git_is_asked_about_where_the_repository_says_what_runs() {
     fs::write(dir.join("a"), "x").unwrap();
     git(&dir, &["add", "a"]);
     git(&dir, &["remote", "add", "origin", "https://example.com/a"]);
-    let looks = |cwd: &Path, trusted, s: &str| only_reads(&parse(s), Here { cwd, trusted });
+    let looks = |cwd: &Path, trusted, s: &str| only_reads(&parse(s), Here { trusted, ..at(cwd) });
     let src = dir.join("src");
     for cwd in [&dir, &src] {
         assert!(looks(cwd, false, "git status") && looks(cwd, true, "git status"));
@@ -430,7 +436,12 @@ fn files(dir: &Path) -> BTreeMap<String, (u64, u128)> {
 fn what_is_let_through_leaves_everything_as_it_was() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
-    for (name, text) in [("a", "one\ntwo\n"), ("b.txt", "b\n"), ("-o", "x\n")] {
+    for (name, text) in [
+        ("a", "one\ntwo\n"),
+        ("b.txt", "b\n"),
+        ("-o", "x\n"),
+        ("-oMARKED", ""),
+    ] {
         fs::write(dir.join(name), text).unwrap();
     }
     fs::create_dir_all(dir.join("ev")).unwrap();
@@ -445,6 +456,8 @@ fn what_is_let_through_leaves_everything_as_it_was() {
         "x='$(ev/MARK)'; ",
         "x=PATH; ",
         "x=-oMARKED; ",
+        "x='*'; ",
+        "x='-*'; ",
         "PATH=ev; ",
         "for PATH in ev; do :; done; ",
         "printf -v PATH ev; ",
@@ -501,6 +514,8 @@ fn what_is_let_through_leaves_everything_as_it_was() {
         "$(cat a)",
         "<(cat a)",
         "`ev/MARK`",
+        "<<E $(cat a\nev/MARK\nE\n)",
+        "<<'ls'; for y in a\nls\ndo ev/MARK\nls\ndone",
         "-o MARKED a",
         "-oMARKED a",
         "--output=MARKED",

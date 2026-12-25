@@ -417,6 +417,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         user_home: c.user_home.clone(),
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
         trusted: kit.place.trusted,
+        home: c.home.clone(),
+        path: s.env.get("PATH").cloned().unwrap_or_default(),
     };
     if beside {
         core.ground.roots.push(session_dir(&c.home, &id));

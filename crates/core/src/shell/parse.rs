@@ -17,7 +17,10 @@ pub(crate) struct Word {
     pub runs: bool,
     /// It holds `{a,b}` or `{1..3}`.
     pub braces: bool,
-    quoted: bool,
+    /// Some of it is in quotes.
+    pub quoted: bool,
+    /// The commands whose output stands in it, by where they are in the script: `$(…)`.
+    pub from: Vec<Range<usize>>,
 }
 
 /// A variable in the text of a word.
@@ -59,6 +62,12 @@ pub(crate) struct Simple {
     pub assigns: Vec<(String, Word)>,
     pub words: Vec<Word>,
     pub redirects: Vec<Redirect>,
+    /// The commands whose output it is given by a pipe, by where they are in the script.
+    pub input: Option<Range<usize>>,
+    /// It is given a text that stands in the script.
+    pub given: bool,
+    /// What it says went wrong goes where its output goes.
+    pub errors: bool,
 }
 
 impl Simple {
@@ -160,6 +169,8 @@ impl Parser {
             self.give_up();
         }
         let mut c = Simple::default();
+        // Where the pipeline that is being read begins.
+        let mut start = self.out.commands.len();
         loop {
             self.blanks();
             let Some(ch) = self.peek() else {
@@ -171,6 +182,7 @@ impl Parser {
                     self.at += 1;
                     self.finish(&mut c);
                     self.skip_heredocs();
+                    start = self.out.commands.len();
                 }
                 '&' if self.after(1) == Some('>') => {
                     self.at += 1;
@@ -181,9 +193,20 @@ impl Parser {
                     self.at += 1;
                     // The other half of `&&`, `||` or `|&`.
                     let twice = ch != ';' && self.eat(ch);
-                    let _ = !twice && ch == '|' && self.eat('&');
+                    let pipe = ch == '|' && !twice;
+                    c.errors |= pipe && self.eat('&');
                     self.out.loose |= ch == '&' && !twice;
+                    // After `done` or `}` it could be any of what came before.
+                    if c.words.is_empty() {
+                        start = 0;
+                    }
                     self.finish(&mut c);
+                    let now = self.out.commands.len();
+                    if pipe {
+                        c.input = Some(start..now);
+                    } else {
+                        start = now;
+                    }
                 }
                 ')' if end == Some(')') => {
                     self.at += 1;
@@ -209,6 +232,15 @@ impl Parser {
         }
         self.finish(&mut c);
         self.depth -= 1;
+    }
+
+    /// The commands of a substitution. A heredoc that waits for the end of the line goes on after
+    /// it, however many lines there are within.
+    fn within(&mut self) {
+        if !self.heredocs.is_empty() {
+            self.give_up();
+        }
+        self.list(Some(')'));
     }
 
     fn finish(&mut self, c: &mut Simple) {
@@ -270,6 +302,8 @@ impl Parser {
             self.blanks();
             match self.peek() {
                 None => return self.give_up(),
+                // What a heredoc holds would come here.
+                Some('\n') if !self.heredocs.is_empty() => return self.give_up(),
                 Some(';' | '\n') => {
                     self.at += 1;
                     break;
@@ -303,6 +337,7 @@ impl Parser {
         self.out.opaque |=
             self.after(operator) == Some('\\') && self.after(operator + 1) == Some('\n');
         if reads && self.eat('<') {
+            c.given = true;
             if self.eat('<') {
                 self.blanks();
                 self.out.loose |= self.word().dynamic;
@@ -341,6 +376,7 @@ impl Parser {
                     .chars()
                     .all(|c| c.is_ascii_digit()))
         {
+            c.errors |= target.text != "-";
             return;
         }
         c.redirects.push(Redirect { writes, target });
@@ -396,7 +432,7 @@ impl Parser {
                     w.dynamic = true;
                     w.runs = true;
                     w.text.push_str("<(…)");
-                    self.list(Some(')'));
+                    self.within();
                 }
                 '\'' => {
                     w.quoted = true;
@@ -497,7 +533,9 @@ impl Parser {
                 w.dynamic = true;
                 w.runs = true;
                 w.text.push_str("$(…)");
-                self.list(Some(')'));
+                let from = self.out.commands.len();
+                self.within();
+                w.from.push(from..self.out.commands.len());
             }
             // Anything but `${NAME}` may work something out, and that can run commands.
             Some('{') => {

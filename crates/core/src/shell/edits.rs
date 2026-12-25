@@ -7,7 +7,8 @@ use super::reads::{Here, Reader};
 use super::{Script, Simple, Word, unwrapped};
 
 /// Files that something else runs or goes by, so that a change to one is asked about.
-const GUARDED: [&str; 14] = [
+const GUARDED: [&str; 21] = [
+    ".bash_login",
     ".bash_profile",
     ".bashrc",
     ".cheaphand",
@@ -20,21 +21,36 @@ const GUARDED: [&str; 14] = [
     ".husky",
     ".mcp.json",
     ".profile",
+    ".tool-versions",
     ".vscode",
+    ".zprofile",
+    ".zshenv",
     ".zshrc",
+    // With this one a folder may be a repository, and its `config` name programs for Git.
+    "HEAD",
+    "rust-toolchain",
+    "rust-toolchain.toml",
 ];
 
 /// Whether the script only reads and changes files inside `roots`. Paths count from `cwd`.
 pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool {
     let cwd = here.cwd;
     let reader = Reader::of(s, here);
-    if !reader.understood() || s.commands.is_empty() {
+    if !reader.finds_its_way() || s.commands.is_empty() {
         return false;
     }
     let mut at = cwd.to_owned();
     // Places that now hold something from elsewhere, where a link may lead anywhere.
     let mut moved: Vec<PathBuf> = Vec::new();
-    for c in &s.commands {
+    let mut changed = false;
+    // Where some of it runs again, or at the same time, the last comes before the first too.
+    let again = !s.loops.is_empty() || s.loose || s.commands.iter().any(|c| c.input.is_some());
+    for c in s
+        .commands
+        .iter()
+        .cycle()
+        .take(s.commands.len() << usize::from(again))
+    {
         if c.words.first().is_some_and(|w| w.text == "cd") {
             // From here on paths count from there.
             let to = c
@@ -49,9 +65,18 @@ pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool 
         }
         // Git runs what a repository's settings name, and there may be one there.
         let git = at != cwd && unwrapped(&c.words).first().is_some_and(|w| w.text == "git");
-        if git || !(edits(&reader, c, &at, roots, &mut moved) || reader.command(c)) {
+        if git {
             return false;
         }
+        // What is there now was looked at, and not what the script puts there first.
+        let after = !changed || reader.holds_after(c, !moved.is_empty());
+        if after && reader.command(c) {
+            continue;
+        }
+        if !edits(&reader, c, &at, roots, &mut moved) || !after && !changes(c) {
+            return false;
+        }
+        changed = true;
     }
     true
 }
@@ -59,6 +84,13 @@ pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool 
 /// Whether `path` is inside `roots` and may be changed without a question.
 pub(crate) fn changes_inside(path: &str, cwd: &Path, roots: &[PathBuf]) -> bool {
     inside(&Word::literal(path), cwd, roots).is_some()
+}
+
+/// Programs that this looks at itself, and that say nothing of what is in a file.
+fn changes(c: &Simple) -> bool {
+    let own = ["cp", "mkdir", "mv", "rm", "rmdir", "sed", "tee", "touch"];
+    let name = unwrapped(&c.words).first().map(|w| w.text.as_str());
+    c.redirects.iter().all(|r| r.writes) && name.is_none_or(|n| own.contains(&n))
 }
 
 fn edits(
@@ -81,6 +113,7 @@ fn edits(
         .redirects
         .iter()
         .all(|r| !r.writes || null(&r.target) || within(&r.target))
+        || !reader.takes(c)
         || !reader.variables(c)
     {
         return false;
@@ -91,7 +124,7 @@ fn edits(
     };
     if !first.plain() || args.iter().any(|a| a.dynamic) {
         // What only reads may still print what it likes into a file of the project.
-        return reader.words(&c.words);
+        return reader.words(c);
     }
     let files = || {
         args.iter()
@@ -114,6 +147,10 @@ fn edits(
             let names: Vec<&Word> = files().collect();
             options("rRapvfn")
                 && within(names.last().unwrap_or(&first))
+                && !names.iter().any(|n| reader.gives_away(n, deep))
+                && names.iter().all(|n| {
+                    resolve(&cwd.join(&n.text)).is_none_or(|n| !leads_through(&n, &before))
+                })
                 && copies(&names, cwd, roots, deep, moved)
         }
         "mv" => {
@@ -124,7 +161,7 @@ fn edits(
         }
         "tee" => options("a") && files().all(within),
         "sed" => sed_in_place(args, within),
-        _ => reader.words(&c.words),
+        _ => reader.words(c),
     }
 }
 
@@ -295,6 +332,23 @@ fn sed_in_place(args: &[Word], within: impl Fn(&Word) -> bool) -> bool {
         && files.iter().all(|f| within(f))
 }
 
+/// How long the brackets are that `s` begins with: `[]a]` and `[[:alpha:]]` are one each.
+fn bracket(s: &[char]) -> Option<usize> {
+    let mut i = 1 + usize::from(s.get(1) == Some(&'^'));
+    i += usize::from(s.get(i) == Some(&']'));
+    loop {
+        match s.get(i)? {
+            ']' => return Some(i + 1),
+            '[' if matches!(s.get(i + 1), Some(':' | '.' | '=')) => {
+                let kind = s[i + 1];
+                let end = s[i + 2..].windows(2).position(|w| w == [kind, ']'])?;
+                i += end + 4;
+            }
+            _ => i += 1,
+        }
+    }
+}
+
 /// Whether a sed script holds only `s`, `d`, `p`, `q` and `=` commands, whose flags can't run or write anything.
 pub(super) fn sed_script(script: &str) -> bool {
     let s: Vec<char> = script.chars().collect();
@@ -305,9 +359,16 @@ pub(super) fn sed_script(script: &str) -> bool {
             match c {
                 '\\' => i += 2,
                 '\n' => return None,
-                // Some versions of sed don't end the pattern within brackets.
-                '[' if s[i..].iter().take_while(|c| **c != ']').any(|c| *c == end) => return None,
                 c if *c == end => return Some(i + 1),
+                // Some versions of sed don't end the pattern within brackets.
+                '[' => {
+                    let to = i + bracket(&s[i..])?;
+                    // Nor do they agree on `[\]`.
+                    if s[i..to].contains(&end) || s[i..to].ends_with(&['\\', ']']) {
+                        return None;
+                    }
+                    i = to;
+                }
                 _ => i += 1,
             }
         }
@@ -366,6 +427,8 @@ mod tests {
         fs::create_dir(t.path().join("other")).unwrap();
         symlink(t.path().join("other"), root.join("out")).unwrap();
         symlink(t.path().join("nowhere"), root.join("dangling")).unwrap();
+        fs::write(t.path().join("id_rsa"), "").unwrap();
+        symlink(t.path().join("id_rsa"), root.join("key")).unwrap();
         for d in ["d", "d2", "t/deep/.vscode", "src/in"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
@@ -376,9 +439,20 @@ mod tests {
         }
         let here = Here {
             cwd: &root,
+            home: t.path(),
+            own: Path::new(""),
+            path: "",
             trusted: true,
         };
-        let ok = |s: &str| only_edits(&parse(s), here, std::slice::from_ref(&root));
+        // With a `PATH` like `./bin:…` a file may be a program that a later command finds.
+        let loose = Here {
+            path: "./bin:/usr/bin",
+            ..here
+        };
+        let roots = std::slice::from_ref(&root);
+        assert!(only_edits(&parse("cp a.txt bin/ls"), loose, roots));
+        assert!(!only_edits(&parse("cp a.txt bin/ls; ls"), loose, roots));
+        let ok = |s: &str| only_edits(&parse(s), here, roots);
         for s in [
             "mkdir -p a/b && touch a/b/c",
             "cat > src/x.rs <<'EOF'\nfn main() {}\nEOF",
@@ -401,6 +475,10 @@ mod tests {
             "touch src/*.rs",
             "rm -f src/*.o",
             "cp src/*.rs src/in",
+            "echo x > a.txt && git diff --stat && cat a.txt",
+            "mv a.txt b.txt; cat b.txt | tee c.txt",
+            "sed -i 's/[a-z]*\\.x/[&]/; s/[[:space:]]*$//' src/x.rs",
+            "for f in a.txt; do echo x >> log; cat log; done",
         ] {
             assert!(ok(s), "{s}");
         }
@@ -456,6 +534,28 @@ mod tests {
             "cp -r src d",
             "cp -r src/in in2 && touch in2/x",
             "mv t/.envrc .",
+            // What comes later in the text may come first.
+            "for i in a b; do echo x > l/x; cp -P d/link l; done",
+            "(sleep 1; echo x > l/x) & cp -P d/link l",
+            "for i in a b; do cat l; cp -P d/link l; done",
+            "cp -P d/link l; cat l",
+            "cp -P d/link l; cp l x",
+            "cp -P d/link l; tee x < l",
+            "cp -P d/link l; cat l > x",
+            // A repository without `.git`, and what else says which program runs.
+            "mkdir objects refs; echo 'ref: refs/heads/x' > HEAD",
+            "echo 'nodejs path:./x' > .tool-versions",
+            "echo 'path = \"/x\"' > rust-toolchain.toml",
+            // The shell opens these before the command runs.
+            "touch a < /dev/tcp/example.com/80",
+            "tee a < /dev/tcp/example.com/80",
+            "tee a < key",
+            "cp key a",
+            "cp -r .. x",
+            "cat key > a",
+            // A bracket hides a delimiter from some versions of sed.
+            "sed -i 's/[]/]/p;s/w x/y/' f",
+            "sed -i 's/[[:alpha:]/]/p;s/w x/y/' f",
         ] {
             assert!(!ok(s), "{s}");
         }

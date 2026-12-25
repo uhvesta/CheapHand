@@ -4,7 +4,7 @@
 //! mode. A bash command is taken apart first, and runs without a question only if each part may.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use cheaphand_protocol::{AgentMode, Keep, Permissions, Rule, Verdict};
@@ -177,14 +177,33 @@ pub struct Ground {
     pub roots: Vec<PathBuf>,
     /// The user has said that what is in the project may run.
     pub trusted: bool,
+    /// Cheaphand's own folder.
+    pub home: PathBuf,
+    /// Where commands look for programs: what `PATH` holds.
+    pub path: String,
 }
 
 impl Ground {
     fn here(&self) -> Here<'_> {
         Here {
             cwd: &self.cwd,
+            home: &self.user_home,
+            own: &self.home,
+            path: &self.path,
             trusted: self.trusted,
         }
+    }
+
+    /// Whether `path`, counted from the folder of the session, is inside the project.
+    fn has(&self, path: &str) -> bool {
+        let to = |p: &Path| shell::resolve(p);
+        !path.starts_with(['~', '$'])
+            && to(&self.cwd.join(path)).is_some_and(|at| {
+                self.roots
+                    .iter()
+                    .filter_map(|r| to(r))
+                    .any(|r| at.starts_with(r))
+            })
     }
 }
 
@@ -305,7 +324,7 @@ impl Rules {
         }
         // A tool for files may do what a command could with the same file.
         if let Some((path, writes)) = call.file {
-            let secret = shell::sensitive(path);
+            let secret = shell::opens_secret(path, ground.here());
             if !writes {
                 return if secret {
                     ask("It reads where keys or passwords are kept.".to_owned())
@@ -402,9 +421,11 @@ impl Rules {
             Permissions::Auto => Judgement::Judge {
                 suggest: self.suggest(s, whole, ground),
             },
-            _ if shell::only_looks(s, ground.here()) => {
-                ask("It reads where keys or passwords are kept.".to_owned())
-            }
+            _ if shell::only_looks(s, ground.here()) => ask(if secret {
+                "It reads where keys or passwords are kept.".to_owned()
+            } else {
+                "It may read where keys or passwords are kept.".to_owned()
+            }),
             _ => ask(String::new()),
         }
     }
@@ -435,7 +456,7 @@ impl Rules {
         }
         s.commands
             .iter()
-            .all(|c| part_allowed(&rules, &reader, c, open, ground))
+            .all(|c| part_allowed(&rules, &reader, s, c, open, ground))
     }
 
     /// The rules that would let this through: one for each part that isn't allowed yet, or the whole
@@ -462,10 +483,12 @@ impl Rules {
         for c in s
             .commands
             .iter()
-            .filter(|c| !part_allowed(&rules, &reader, c, open, ground))
+            .filter(|c| !part_allowed(&rules, &reader, s, c, open, ground))
         {
             let outside = c.redirects.iter().any(|r| r.writes);
-            let Some(stem) = shell::stem(c).filter(|_| !outside) else {
+            // A rule on the program would let through what this one is asked about for.
+            let special = shell::only_looks(s, ground.here()) || leaves(s, c, ground);
+            let Some(stem) = shell::stem(c).filter(|_| !outside && !special) else {
                 return exact();
             };
             let rule = format!("bash({stem}:*)");
@@ -482,17 +505,22 @@ impl Rules {
 fn part_allowed(
     rules: &[&RuleText],
     reader: &Reader<'_>,
+    script: &Script,
     c: &Simple,
     open: bool,
     ground: &Ground,
 ) -> bool {
-    let own = open && reader.settled() && reader.variables(c) && reader.words(&c.words);
-    if !(own
-        || c.assigns.is_empty()
-            && rules
-                .iter()
-                .any(|r| r.fits_line(&c.line()) || r.fits_line(&bare(c))))
-    {
+    let own = open && reader.settled() && reader.variables(c) && reader.words(c);
+    // `bash(a b:*)` is about what the project's own `a b` does.
+    let narrow = |r: &RuleText| {
+        let stem = r.command.as_deref().and_then(|c| c.strip_suffix(":*"));
+        stem.is_some_and(|s| s.contains(' ') && !s.contains('*'))
+    };
+    let fits = |r: &RuleText| {
+        (r.fits_line(&c.line()) || r.fits_line(&bare(c)))
+            && !(narrow(r) && leaves(script, c, ground))
+    };
+    if !(own || c.assigns.is_empty() && reader.takes(c) && rules.iter().any(|r| fits(r))) {
         return false;
     }
     // A rule is about the program, not about where the shell writes what it says.
@@ -506,6 +534,45 @@ fn part_allowed(
     c.redirects.iter().all(|r| !r.writes)
         || shell::only_reads(&writes, ground.here())
         || (!own && shell::only_edits(&writes, ground.here(), &ground.roots))
+}
+
+/// Options that take a command to another folder, or to settings from elsewhere.
+const LEAD_AWAY: [&str; 12] = [
+    "-C",
+    "--chdir",
+    "--config",
+    "--cwd",
+    "--dir",
+    "--directory",
+    "--exec-path",
+    "--git-dir",
+    "--manifest-path",
+    "--prefix",
+    "--project",
+    "--work-tree",
+];
+
+/// Whether `c`, a command of the script `s`, works outside of the project, as far as its words say:
+/// `cd /elsewhere && npm test`, `npm test --prefix /elsewhere`.
+fn leaves(s: &Script, c: &Simple, ground: &Ground) -> bool {
+    let out = |w: &str| !ground.has(w);
+    let gone = s.commands.iter().any(|c| {
+        let to = c.words.get(1).map(|w| w.text.as_str());
+        c.words.first().is_some_and(|w| w.text == "cd") && to.is_none_or(out)
+    });
+    // What comes after `--` is for a program within.
+    let words: Vec<&str> = c.words.iter().map(|w| w.text.as_str()).collect();
+    let own = words.split(|w| *w == "--").next().unwrap_or_default();
+    gone || own.iter().enumerate().any(|(i, w)| {
+        let (name, value) = match w.split_once('=') {
+            Some((n, v)) => (n, Some(v)),
+            None if w.starts_with("-C") && w.len() > 2 => (&w[..2], w.get(2..)),
+            None => (*w, own.get(i + 1).copied()),
+        };
+        // `cargo --config 'a.b = "c"'` is a setting itself.
+        LEAD_AWAY.contains(&name)
+            && value.is_none_or(|v| out(v) || (name == "--config" && v.contains('=')))
+    })
 }
 
 fn refused(r: &RuleText) -> Judgement {
@@ -552,6 +619,7 @@ mod tests {
             user_home: "/home/me".into(),
             roots: vec!["/w/p".into()],
             trusted: true,
+            ..Ground::default()
         }
     }
 
@@ -633,8 +701,67 @@ mod tests {
             "npm test > /etc/x",
             "PATH=. npm test",
             "npm test `x`",
+            "npm test | sh",
+            "npm test & rm x",
+            "npm test\nrm x",
+            "npm test || rm x",
+            "npm test <(rm x)",
+            "npm test --prefix /elsewhere",
+            "npm test --prefix=../other",
+            "npm test --prefix ~/other",
+            "npm --prefix /elsewhere test",
+            "npm test -C/elsewhere",
+            "npm test -C ../other",
+            "npm test < /dev/tcp/example.com/80",
+            "npm test < ~/.ssh/id_rsa",
+            "cd /elsewhere && npm test",
+            "cd .. && npm test",
+            "command cd .. && npm test",
+            "cd ../other; timeout 9 npm test",
+            "npm() { rm x; }; npm test",
+            "alias npm=rm; npm test",
+            "npm_config_prefix=/x npm test",
+            "./npm test",
+            "/tmp/npm test",
         ] {
             assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+        }
+        for s in [
+            "cd /w/p && npm test",
+            "cd sub && npm test",
+            "npm test --prefix sub",
+            "npm test --prefix /w/p/sub -t x",
+            "npm test -- --config=/x",
+        ] {
+            assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+        }
+        let r = rules(&[(Verdict::Allow, "bash(cargo test:*)")]);
+        for s in [
+            "cargo test --config 'target.x.runner=\"./x\"'",
+            "cargo test --config=build.rustc=\"./x\"",
+            "cargo test --manifest-path ../x/Cargo.toml",
+        ] {
+            assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+        }
+        assert_eq!(
+            bash(
+                &r,
+                Permissions::Ask,
+                "cargo test --manifest-path x/Cargo.toml -q"
+            ),
+            Judgement::Run
+        );
+    }
+
+    #[test]
+    fn a_yes_to_one_secret_is_none_to_all() {
+        let r = Rules::default();
+        for s in ["cat .env", "head ~/.ssh/config", "cat x | xargs cat"] {
+            let j = bash(&r, Permissions::Ask, s);
+            assert!(
+                matches!(&j, Judgement::Ask { suggest, .. } if suggest.iter().all(|t| *t == format!("bash({s})"))),
+                "{s}: {j:?}"
+            );
         }
     }
 
@@ -722,6 +849,7 @@ mod tests {
             user_home: "/home/me".into(),
             roots: vec![g.path().into()],
             trusted: true,
+            ..Ground::default()
         };
         let go = |m, p, s: &str| {
             r.judge(
@@ -782,6 +910,7 @@ mod tests {
             user_home: "/home/me".into(),
             roots: vec![g.path().into()],
             trusted: true,
+            ..Ground::default()
         };
         let inside = g.path().join("src/a.rs").display().to_string();
         let go = |r: &Rules, m, p, tool: &str, path: &str| {
@@ -821,6 +950,12 @@ mod tests {
                 "{m:?} {p:?} {tool} {path}: {j:?}"
             );
         }
+        // By another name it is the same file.
+        let keys = tempfile::tempdir().unwrap();
+        std::fs::write(keys.path().join("id_rsa"), "").unwrap();
+        std::os::unix::fs::symlink(keys.path().join("id_rsa"), g.path().join("notes")).unwrap();
+        let link = g.path().join("notes").display().to_string();
+        assert!(asks(&go(&none, chat, Permissions::Ask, "read", &link)));
         let hook = g.path().join(".git/hooks/x").display().to_string();
         assert!(asks(&go(&none, chat, Permissions::Edits, "write", &hook)));
         let j = go(&none, chat, Permissions::Auto, "write", "/etc/hosts");
@@ -921,6 +1056,8 @@ mod tests {
             "make x | tee /dev/null",
             "touch a",
             "FOO=1 make x",
+            "npm test --prefix /elsewhere",
+            "cat .env",
         ] {
             let mut r = Rules::default();
             let Judgement::Ask { suggest, .. } = bash(&r, Permissions::Ask, s) else {
