@@ -600,12 +600,12 @@ impl Shell {
     }
 
     /// A button that was pressed with the mouse doesn't keep the keys, so that Enter doesn't press it
-    /// again.
+    /// again. Nor does the tree: who clicks a session wants to write in it.
     fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(was) = window.focused(cx) else {
             return;
         };
-        let own = [&self.picker, &self.tree, &self.terminal.focus];
+        let own = [&self.picker, &self.terminal.focus];
         let takes = own.iter().any(|f| f.contains_focused(window, cx));
         if takes || window.is_action_available(&SelectAll, cx) {
             return;

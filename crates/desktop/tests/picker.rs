@@ -177,3 +177,18 @@ fn what_is_typed_after_a_click_is_written() {
     let said = s.asked("session.prompt").last().cloned();
     assert_eq!(said.unwrap()["text"], "hi");
 }
+
+/// Nor does the button for a new session keep them, or the tree around it.
+#[test]
+fn a_new_session_is_written_to_at_once() {
+    let mut s = Scene::ready();
+    s.click(234., 74.);
+    s.on_all("s2", [scene::ready()]);
+    s.write("hello");
+    s.press("enter");
+    let said = s.asked("session.prompt").last().cloned().unwrap();
+    assert_eq!(
+        (&said["session"], &said["text"]),
+        (&json!("s2"), &json!("hello"))
+    );
+}
