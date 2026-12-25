@@ -18,9 +18,9 @@ use cheaphand_protocol::{
     SettingsView, Standing, Stands, Thread,
 };
 use cheaphand_view::Notice;
-use gpui::base::Root;
+use gpui::base::{Root, ScrollbarMotion, Theme};
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
     PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point, px, size,
 };
@@ -35,6 +35,15 @@ pub const OWN: &str = "/home/me/.cheaphand/spaces/brave-otter";
 pub const HOUR: u64 = 3_600_000;
 /// When the list of sessions is asked for, in Unix time.
 pub const NOW: u64 = 1_800_000_000_000;
+
+/// Bars that are there at once and stay, so that no picture depends on how long it took.
+fn still(cx: &mut App) {
+    let motion = ScrollbarMotion::default().with_idle(std::time::Duration::from_secs(3600));
+    if Theme::global(cx).scrollbar.motion() != motion {
+        let theme = Theme::global_mut(cx);
+        theme.scrollbar = theme.scrollbar.clone().with_motion(motion);
+    }
+}
 
 fn whole<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -403,6 +412,7 @@ impl Scene {
 
     /// Lets everything that was started come to an end.
     pub fn settle(&mut self) {
+        self.cx.update(still);
         for _ in 0..4 {
             self.runtime.block_on(async {
                 for _ in 0..8 {
