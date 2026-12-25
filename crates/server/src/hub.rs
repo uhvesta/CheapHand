@@ -4,19 +4,23 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_core::{Agent, CantStart, Config, Env, Start, delete_sessions, own_env};
+use cheaphand_core::{
+    Agent, CantStart, Config, Env, Start, delete_sessions, find_runtime, own_env,
+};
+use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
     ServerInfo, VERSION, event_line, fault_line, read_frame, reply_line,
 };
 use serde_json::{Value, json};
-use tokio::net::UnixListener;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::signal::unix::Signal;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, interval, sleep_until, timeout_at};
 
 use crate::Serving;
-use crate::folder::{Task, folder_of, work};
+use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::peer::Peer;
 
@@ -24,6 +28,12 @@ use crate::peer::Peer;
 const LINGER: Duration = Duration::from_secs(5);
 /// How long sessions may take to end when the server does.
 const GOODBYE: Duration = Duration::from_secs(10);
+
+/// How often those are let go of who never came back.
+const ROUNDS: Duration = Duration::from_secs(5);
+
+/// How many may be at the port at once who haven't shown the token.
+const MOST_STRANGERS: usize = 16;
 
 /// How long clients may take to read what was sent to them.
 const LAST_WORDS: Duration = Duration::from_secs(1);
@@ -55,6 +65,8 @@ struct Hub {
     /// Requests to open a session that is just closing.
     later: Vec<(u64, Value, OpenSession)>,
     last_peer: u64,
+    /// What whoever comes by the port has to say.
+    token: String,
     notes: mpsc::UnboundedSender<Note>,
     stopping: bool,
 }
@@ -70,7 +82,25 @@ async fn any(signals: &mut [Signal]) {
     .await;
 }
 
-pub(crate) async fn run(s: Serving, listener: UnixListener, mut signals: Vec<Signal>) {
+async fn guest(port: Option<&TcpListener>) -> Option<TcpStream> {
+    match port {
+        Some(p) => p.accept().await.ok().map(|(s, _)| s),
+        None => std::future::pending().await,
+    }
+}
+
+/// A port of this machine, and the word that opens it.
+pub(crate) struct Port {
+    pub listener: TcpListener,
+    pub token: String,
+}
+
+pub(crate) async fn run(
+    s: Serving,
+    listener: UnixListener,
+    port: Option<Port>,
+    mut signals: Vec<Signal>,
+) {
     let (notes, mut inbox) = mpsc::unbounded_channel();
     let mut env = own_env();
     // The folder it serves stays its own.
@@ -82,9 +112,12 @@ pub(crate) async fn run(s: Serving, listener: UnixListener, mut signals: Vec<Sig
         live: HashMap::new(),
         later: Vec::new(),
         last_peer: 0,
+        token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
         stopping: false,
     };
+    let port = port.map(|p| p.listener);
+    let mut rounds = interval(ROUNDS);
     let mut alone = Instant::now();
     while !h.stopping {
         if !h.peers.is_empty() || !h.live.is_empty() {
@@ -100,8 +133,20 @@ pub(crate) async fn run(s: Serving, listener: UnixListener, mut signals: Vec<Sig
                 h.sweep();
             }
             Ok((socket, _)) = listener.accept() => {
-                h.last_peer += 1;
-                h.peers.insert(h.last_peer, Peer::new(h.last_peer, socket, h.notes.clone()));
+                let (from, to) = socket.into_split();
+                h.welcome(from, to, false);
+            }
+            Some(socket) = guest(port.as_ref()) => {
+                let _ = socket.set_nodelay(true);
+                let (from, to) = socket.into_split();
+                h.welcome(from, to, true);
+            }
+            _ = rounds.tick() => {
+                let before = h.peers.len();
+                h.peers.retain(|_, p| !p.overdue());
+                if h.peers.len() < before {
+                    h.sweep();
+                }
             }
             () = any(&mut signals) => break,
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
@@ -124,10 +169,30 @@ pub(crate) async fn run(s: Serving, listener: UnixListener, mut signals: Vec<Sig
 }
 
 impl Hub {
+    fn welcome(
+        &mut self,
+        from: impl AsyncRead + Send + Unpin + 'static,
+        to: impl AsyncWrite + Send + Unpin + 'static,
+        strange: bool,
+    ) {
+        let strangers = self.peers.values().filter(|p| p.is_strange()).count();
+        if strange && strangers >= MOST_STRANGERS {
+            return;
+        }
+        self.last_peer += 1;
+        let p = Peer::new(self.last_peer, from, to, strange, self.notes.clone());
+        self.peers.insert(self.last_peer, p);
+    }
+
     fn take(&mut self, n: Note) {
         match n {
             Note::Line { peer, text } => self.answer(peer, &text),
-            Note::Left { peer } => drop(self.peers.remove(&peer)),
+            Note::Left { peer } => {
+                // One whose connection outlives its wire may come back.
+                if self.peers.get_mut(&peer).is_some_and(|p| !p.cut()) {
+                    self.peers.remove(&peer);
+                }
+            }
             Note::Happened { session, h } => {
                 let Some(l) = self.live.get_mut(&session) else {
                     return;
@@ -179,13 +244,68 @@ impl Hub {
     }
 
     fn answer(&mut self, peer: u64, text: &str) {
-        let (id, method, params) = match read_frame(text) {
+        let frame = read_frame(text);
+        let Some(p) = self.peers.get_mut(&peer) else {
+            return;
+        };
+        if let Ok(Frame::Request { method, params, .. }) = &frame
+            && method.starts_with("link.")
+        {
+            return self.linked(peer, method, params);
+        }
+        if p.is_strange() {
+            // Such as a page in a browser that tries every port.
+            self.peers.remove(&peer);
+            return;
+        }
+        p.heard();
+        p.taken += 1;
+        let (id, method, params) = match frame {
             Ok(Frame::Request { id, method, params }) => (id, method, params),
             Ok(_) => return,
             Err(e) => return self.send(peer, fault_line(&Value::Null, &e)),
         };
         if let Err(e) = self.act(peer, &id, &method, params) {
             self.reply(peer, &id, Err(e));
+        }
+    }
+
+    /// A line of the connection itself.
+    fn linked(&mut self, peer: u64, method: &str, params: &Value) {
+        match method {
+            BEGIN => {
+                let begin: Begin = serde_json::from_value(params.clone()).unwrap_or_default();
+                let Some(mut p) = self.peers.remove(&peer) else {
+                    return;
+                };
+                if begin.link.is_empty() || p.is_strange() && !same(&begin.token, &self.token) {
+                    p.refuse(&fault_line(
+                        &Value::Null,
+                        &RpcError::failed("The token is wrong."),
+                    ));
+                    return;
+                }
+                let old = self.peers.iter().find(|(_, p)| p.is(&begin.link));
+                let old = old.map(|(id, _)| *id);
+                let before = old.and_then(|id| self.peers.remove(&id));
+                for l in self.later.iter_mut().filter(|l| Some(l.0) == old) {
+                    l.0 = peer;
+                }
+                let known = before.is_some();
+                let there = p.link(&begin, before, |got| made(&self.env, &self.s, got, known));
+                // Without all of its lines a client can't go on, and it is told by being let go.
+                if there {
+                    self.peers.insert(peer, p);
+                }
+            }
+            PING => {
+                let got: Got = serde_json::from_value(params.clone()).unwrap_or_default();
+                if let Some(p) = self.peers.get_mut(&peer) {
+                    p.ping(got.got);
+                }
+            }
+            END => drop(self.peers.remove(&peer)),
+            _ => {}
         }
     }
 
@@ -211,6 +331,12 @@ impl Hub {
                 };
                 let info = serde_json::to_value(info).unwrap_or_default();
                 self.reply(peer, id, Ok(info));
+                return Ok(());
+            }
+            "file.put" => {
+                let (name, data) = (text("name"), text("data"));
+                let at = put_file(&self.s.home, &name, &data)?;
+                self.reply(peer, id, Ok(json!({"path": at})));
                 return Ok(());
             }
             "server.stop" => {
@@ -352,6 +478,7 @@ impl Hub {
                         path,
                         title,
                         log,
+                        inline: p["inline"] == true,
                     },
                 );
                 return Ok(());
@@ -475,4 +602,30 @@ fn reply_of(id: &Value, r: Result<Value, RpcError>) -> String {
         Ok(v) => reply_line(id, v),
         Err(e) => fault_line(id, &e),
     }
+}
+
+/// Whether two words are the same, without telling by the time it takes how much of them is.
+fn same(a: &str, b: &str) -> bool {
+    let differ = a.bytes().zip(b.bytes()).fold(0, |d, (a, b)| d | (a ^ b));
+    !b.is_empty() && a.len() == b.len() && differ == 0
+}
+
+/// What the server says to a client that wants a connection which outlives its wire.
+fn made(env: &Env, s: &Serving, got: u64, known: bool) -> String {
+    let runtime = Config::load(env).map_or(true, |c| find_runtime(&c, env).is_some());
+    let uname = rustix::system::uname();
+    let host = uname.nodename().to_string_lossy();
+    link_line(
+        MADE,
+        Made {
+            got,
+            known,
+            version: VERSION.to_owned(),
+            protocol: PROTOCOL,
+            host: host.split('.').next().unwrap_or_default().to_owned(),
+            home: env.get("HOME").cloned().unwrap_or_default(),
+            folder: s.home.display().to_string(),
+            runtime,
+        },
+    )
 }

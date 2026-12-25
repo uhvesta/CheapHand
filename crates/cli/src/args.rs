@@ -131,6 +131,13 @@ pub(crate) struct Task {
     #[arg(long = "add-dir", value_name = "DIR")]
     pub dirs: Vec<PathBuf>,
 
+    /// Work on another machine: user@box, or user@box:FOLDER. ssh takes you there
+    #[arg(long, value_name = "HOST", conflicts_with = "connect")]
+    pub host: Option<String>,
+    /// Work through a port or socket that you forwarded to a server's own
+    #[arg(long, value_name = "PORT|PATH")]
+    pub connect: Option<String>,
+
     /// Load what this folder brings (instructions, skills, plugins, hooks, MCP) from now on
     #[arg(long, global = true)]
     pub trust: bool,
@@ -172,7 +179,14 @@ pub(crate) enum Verb {
         /// Exit once nobody needs the server
         #[arg(long)]
         leave: bool,
+        /// Listen on this port of this machine as well, for one that is forwarded by hand. It wants
+        /// the token in ~/.cheaphand/token
+        #[arg(long, value_name = "N")]
+        port: Option<u16>,
     },
+    /// Join the input and output to the server here, for a cheaphand on another machine
+    #[command(hide = true)]
+    Bridge,
     /// End the server and every session in it
     Stop,
     /// Sign in to GitHub Copilot, if no GitHub sign-in is found by itself
@@ -278,9 +292,9 @@ pub(crate) enum PluginChange {
 /// The words of the command line. One that begins like a command and goes on is a message, as in
 /// `cheaphand stop the timer when the page closes`.
 pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
-    const ALONE: [&str; 10] = [
-        "help", "serve", "stop", "login", "setup", "doctor", "sessions", "skills", "models",
-        "prompt",
+    const ALONE: [&str; 11] = [
+        "bridge", "help", "serve", "stop", "login", "setup", "doctor", "sessions", "skills",
+        "models", "prompt",
     ];
     let mut out: Vec<_> = argv.into_iter().collect();
     let two = out.get(1).zip(out.get(2));

@@ -42,6 +42,9 @@ jobs:
           at="$HOME/copilot-runtime"
           [ -d "$at" ] || npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-${{ matrix.platform }}@2.0.16
           echo "CHEAPHAND_TEST_RUNTIME=$at/node_modules/@microsoft/copilot-sdk-${{ matrix.platform }}/prebuilds/${{ matrix.platform }}/copilot-runtime" >> "$GITHUB_ENV"
+      - name: Have an SSH server to test with
+        if: runner.os == 'Linux'
+        run: command -v /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
       - name: Keep what Bazel makes
         run: |
           {

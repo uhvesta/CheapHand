@@ -30,6 +30,7 @@ fn state(c: &Chat) -> Value {
         "session": c.session,
         "title": c.title,
         "cwd": c.cwd,
+        "host": c.host,
         "model": c.model,
         "effort": c.effort,
         "mode": c.mode,
@@ -64,7 +65,12 @@ impl Status {
         }
         self.running = true;
         let (command, told, to) = (command.to_owned(), self.last.1.to_string(), to.clone());
-        let cwd = c.cwd.clone();
+        // It runs here, also when the session's folder is on another machine.
+        let cwd = if c.host.is_empty() {
+            c.cwd.clone()
+        } else {
+            ".".to_owned()
+        };
         tokio::spawn(async move {
             let line = timeout(PATIENCE, run(&command, &cwd, &told)).await;
             let _ = to.send(line.ok().flatten());

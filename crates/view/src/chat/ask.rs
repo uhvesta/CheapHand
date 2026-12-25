@@ -173,8 +173,13 @@ impl Chat {
             }
             Ask::Export { .. } => {
                 let path = v["path"].as_str().unwrap_or_default();
-                let path = tilde(path, &self.home);
-                self.note(format!("Wrote the conversation to {path}."));
+                // With the session elsewhere, the file is here all the same.
+                let (path, here) = if self.host.is_empty() {
+                    (tilde(path, &self.home), "")
+                } else {
+                    (path.to_owned(), " on this machine")
+                };
+                self.note(format!("Wrote the conversation to {path}{here}."));
             }
             Ask::Close(_) | Ask::Leave(_) | Ask::Command { .. } => {}
         }

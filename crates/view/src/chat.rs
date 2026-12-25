@@ -125,6 +125,10 @@ pub struct Chat {
     pub ended: bool,
     /// The connection to the server is lost.
     pub gone: bool,
+    /// The machine that the session is on, where that is another one.
+    pub host: String,
+    /// The wire to it is cut and is being mended; why, where that is known.
+    pub cut: Option<String>,
     pub busy: bool,
     /// When the turn began.
     pub since: u64,
@@ -221,6 +225,8 @@ impl Chat {
             ready: false,
             ended: false,
             gone: false,
+            host: String::new(),
+            cut: None,
             busy: false,
             since: 0,
             compacting: false,
@@ -341,7 +347,22 @@ impl Chat {
 
     /// The session's folder as a person writes it.
     pub fn place(&self) -> String {
-        tilde(&self.cwd, &self.home)
+        let folder = tilde(&self.cwd, &self.home);
+        if self.host.is_empty() {
+            folder
+        } else {
+            format!("{}:{folder}", self.host)
+        }
+    }
+
+    /// The name of the session's folder, and of the machine that it is on.
+    pub fn folder_name(&self) -> String {
+        let folder = self.cwd.rsplit('/').next().unwrap_or_default();
+        if self.host.is_empty() {
+            folder.to_owned()
+        } else {
+            format!("{folder} on {}", self.host)
+        }
     }
 
     /// Whether the user has said anything, so that the session is worth going on with.
@@ -361,10 +382,10 @@ impl Chat {
             let words = crate::clean(s);
             words.split_whitespace().collect::<Vec<_>>().join(" ")
         };
-        let folder = self.cwd.rsplit('/').next().unwrap_or_default();
+        let folder = self.folder_name();
         self.effects.push(Effect::Notify(Notice {
             kind,
-            title: format!("cheaphand: {}", cheaphand_text::cut(&one(folder), 60)),
+            title: format!("cheaphand: {}", cheaphand_text::cut(&one(&folder), 60)),
             body: cheaphand_text::cut(&one(body), 160),
         }));
     }
@@ -436,12 +457,15 @@ impl Chat {
         self.gone = false;
         self.session.clear();
         self.open(&id);
-        let text = if id.is_empty() {
-            "The server ended, so this is a new session."
-        } else {
-            "The server ended and was started again. What was running has stopped."
+        let text = match (id.is_empty(), self.host.as_str()) {
+            (true, "") => "The server ended, so this is a new session.".to_owned(),
+            (false, "") => {
+                "The server ended and was started again. What was running has stopped.".to_owned()
+            }
+            (true, host) => format!("The connection to {host} was made anew, with a new session."),
+            (false, host) => format!("The connection to {host} was made anew."),
         };
-        self.later = Some(text.to_owned());
+        self.later = Some(text);
     }
 
     /// The connection is lost.

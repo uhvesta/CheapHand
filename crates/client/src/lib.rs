@@ -1,30 +1,33 @@
-//! Talks to the server of a cheaphand folder, and starts it where none runs. Every front end is
-//! such a client.
+//! Talks to the server of a cheaphand folder, here or on another machine, and starts it where none
+//! runs. Every front end is such a client.
 
+mod far;
 mod said;
+mod wire;
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    Command, FolderFiles, FolderInfo, Frame, Happened, Lines, OpenSession, Opened, PROTOCOL,
-    RpcError, ServerInfo, SessionList, SettingsView, read_frame, request_line, socket_path,
+    Command, FolderFiles, FolderInfo, Happened, OpenSession, Opened, PROTOCOL, RpcError,
+    ServerInfo, SessionList, SettingsView, request_line, socket_path,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, sleep};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{Instant, sleep, timeout};
 
+use crate::far::{After, Lost};
+use crate::wire::{Link, Shared, Wire, run_far, run_here};
+
+pub use far::{BRIDGE, Far, Host, NoHost, OWN_SETTINGS, Own, Place};
 pub use said::Said;
 
 /// There is no server to talk to; the text says what to do about it.
@@ -38,27 +41,42 @@ pub enum NoServer {
     Spawn(#[from] io::Error),
     #[error("The server doesn't start. Run `cheaphand serve` to see why.")]
     Silent,
+    /// One on another machine; the text is for the user.
+    #[error("{0}")]
+    Far(String),
+    #[error(
+        "cheaphand isn't on {0}, or not on the PATH there. Put the program into ~/.local/bin of {0}."
+    )]
+    NoProgram(String),
+    #[error("The Copilot runtime isn't on {0} yet. Install it there with `cheaphand setup`.")]
+    NoRuntime(String),
 }
 
 /// What happens in the sessions that this client watches, each with its session's id. It ends when
 /// the server is gone.
 pub type Events = mpsc::UnboundedReceiver<(String, Happened)>;
 
-type Back = oneshot::Sender<Result<Value, RpcError>>;
+/// Lets the server go once the last copy of the client is.
+#[derive(Debug)]
+struct Hold {
+    shared: Arc<Shared>,
+    /// Open while the connection runs.
+    over: watch::Receiver<()>,
+}
 
-/// Who waits for the answer to which request, or nothing once the server is gone.
-type Waiting = Arc<Mutex<Option<HashMap<u64, Back>>>>;
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.shared.leave();
+    }
+}
 
 /// A connection to the server. Copies of it share the connection.
 #[derive(Debug, Clone)]
 pub struct Client {
-    lines: mpsc::UnboundedSender<String>,
-    waiting: Waiting,
+    hold: Arc<Hold>,
     last: Arc<AtomicU64>,
-}
-
-fn whole(w: &Waiting) -> MutexGuard<'_, Option<HashMap<u64, Back>>> {
-    w.lock().unwrap_or_else(PoisonError::into_inner)
+    far: Option<Arc<Far>>,
+    cut: watch::Receiver<Option<String>>,
 }
 
 fn gone() -> RpcError {
@@ -68,17 +86,44 @@ fn gone() -> RpcError {
 /// Connects if a server is there.
 pub async fn connect(home: &Path) -> io::Result<(Client, Events)> {
     let (from, to) = UnixStream::connect(socket_path(home)).await?.into_split();
-    let (lines, out) = mpsc::unbounded_channel();
     let (tell, events) = mpsc::unbounded_channel();
-    let waiting = Waiting::new(Mutex::new(Some(HashMap::new())));
-    tokio::spawn(write(to, out));
-    tokio::spawn(read(from, waiting.clone(), tell));
-    let client = Client {
-        lines,
-        waiting,
-        last: Arc::default(),
-    };
+    let shared = Arc::new(Shared::new(false));
+    let run = run_here(shared.clone(), Wire::new(from, to), tell);
+    let client = Client::new(shared, None, watch::channel(None).1, run);
     Ok((client, events))
+}
+
+/// How long one that leaves may take to say the last things to another machine.
+const LAST_WORDS: Duration = Duration::from_secs(4);
+
+/// Connects to the server at `place`. One on another machine is told apart by [`Client::far`]:
+/// what a session does happens there, while pictures that a message names, exported conversations
+/// and the settings of the window, which `own` has, are of this machine. When the wire to it is
+/// cut, the client connects again by itself and nothing is lost; see [`Client::cut`]. `asks` lets
+/// `ssh` ask the user on the terminal, for a password or about a machine it doesn't know.
+pub async fn join(
+    place: &Place,
+    own: Option<Arc<dyn Own>>,
+    asks: bool,
+    log: Option<std::fs::File>,
+) -> Result<(Client, Events), NoServer> {
+    if let Place::Here { home, program } = place {
+        return reach(home, program, log).await;
+    }
+    let link = Link::new(uuid::Uuid::new_v4().to_string());
+    let (wire, made) = place.wire(&link, asks).await.map_err(|l| match l {
+        Lost::Cut(why) | Lost::Refused(why) => NoServer::Far(why),
+        Lost::NoProgram => NoServer::NoProgram(place.name()),
+    })?;
+    if !made.runtime {
+        return Err(NoServer::NoRuntime(place.name()));
+    }
+    let (tell, events) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(true));
+    let (is_cut, cut) = watch::channel(None);
+    let far = Far::new(place.name(), made, own);
+    let run = run_far(shared.clone(), link, wire, place.clone(), is_cut, tell);
+    Ok((Client::new(shared, Some(Arc::new(far)), cut, run), events))
 }
 
 /// How long a server may take to start, and the pause between looks.
@@ -139,43 +184,45 @@ pub async fn reach(
     Err(NoServer::Silent)
 }
 
-async fn write(mut to: OwnedWriteHalf, mut lines: mpsc::UnboundedReceiver<String>) {
-    while let Some(line) = lines.recv().await {
-        if to.write_all(line.as_bytes()).await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn read(
-    mut from: OwnedReadHalf,
-    waiting: Waiting,
-    tell: mpsc::UnboundedSender<(String, Happened)>,
-) {
-    let mut lines = Lines::default();
-    let mut buf = vec![0; 65_536];
-    while let Ok(n @ 1..) = from.read(&mut buf).await {
-        lines.feed(&buf[..n]);
-        for frame in lines.take().iter().filter_map(|l| read_frame(l).ok()) {
-            let (id, answer) = match frame {
-                Frame::Event { session, happened } => {
-                    let _ = tell.send((session, happened));
-                    continue;
-                }
-                Frame::Reply { id, result } => (id, Ok(result)),
-                Frame::Fault { id, error } => (id, Err(error)),
-                Frame::Request { .. } | Frame::Other => continue,
-            };
-            let asked = whole(&waiting).as_mut().and_then(|w| w.remove(&id));
-            if let Some(back) = asked {
-                let _ = back.send(answer);
-            }
-        }
-    }
-    whole(&waiting).take();
-}
-
 impl Client {
+    fn new(
+        shared: Arc<Shared>,
+        far: Option<Arc<Far>>,
+        cut: watch::Receiver<Option<String>>,
+        run: impl Future<Output = ()> + Send + 'static,
+    ) -> Self {
+        let (running, over) = watch::channel(());
+        tokio::spawn(async move {
+            run.await;
+            drop(running);
+        });
+        Self {
+            hold: Arc::new(Hold { shared, over }),
+            last: Arc::default(),
+            far,
+            cut,
+        }
+    }
+
+    /// The machine that the server is on, if it isn't this one.
+    pub fn far(&self) -> Option<&Far> {
+        self.far.as_deref()
+    }
+
+    /// Whether the wire to another machine is cut at the moment, and why, as far as that is known.
+    /// Requests wait meanwhile, and what happens there comes later.
+    pub fn cut(&self) -> watch::Receiver<Option<String>> {
+        self.cut.clone()
+    }
+
+    /// Leaves, after all that was asked for is said. Dropping the client does the same, but a
+    /// program that ends right after that may be faster than the wire.
+    pub async fn end(self) {
+        let mut over = self.hold.over.clone();
+        drop(self);
+        let _ = timeout(LAST_WORDS, async { while over.changed().await.is_ok() {} }).await;
+    }
+
     /// Sends a request. It is on its way before this returns, so requests keep their order whether
     /// or not anyone waits for the answers.
     pub fn call(
@@ -183,19 +230,33 @@ impl Client {
         method: &str,
         params: Value,
     ) -> impl Future<Output = Result<Value, RpcError>> + Send + use<> {
-        let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
-        let (back, answer) = oneshot::channel();
-        if let Some(w) = whole(&self.waiting).as_mut() {
-            w.insert(id, back);
-        }
-        let sent = self.lines.send(request_line(id, method, params)).is_ok();
+        let far = self.far.clone();
+        let asked = match &far {
+            Some(f) => f.change(method, params).map(|c| {
+                for l in c.before {
+                    self.hold.shared.send(l, None);
+                }
+                (self.ask(&c.method, c.params), c.after)
+            }),
+            None => Ok((self.ask(method, params), After::Nothing)),
+        };
         async move {
-            if sent {
-                answer.await.unwrap_or_else(|_| Err(gone()))
-            } else {
-                Err(gone())
+            let (answer, after) = asked?;
+            let v = answer.await.unwrap_or_else(|_| Err(gone()))?;
+            match far {
+                Some(f) => f.finish(after, v),
+                None => Ok(v),
             }
         }
+    }
+
+    fn ask(&self, method: &str, params: Value) -> oneshot::Receiver<Result<Value, RpcError>> {
+        let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        let (back, answer) = oneshot::channel();
+        let line = request_line(id, method, params);
+        // Where the server is gone, nobody keeps the other end, which is an answer too.
+        self.hold.shared.send(line, Some((id, back)));
+        answer
     }
 
     async fn call_for<T: DeserializeOwned>(

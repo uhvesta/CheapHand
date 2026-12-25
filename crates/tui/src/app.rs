@@ -4,9 +4,10 @@ use std::future::pending;
 use std::io::{self, BufWriter, Stdout, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_client::{Client, Events, NoServer, Said, reach};
+use cheaphand_client::{Client, Events, NoServer, Own, Place, Said, join};
 use cheaphand_protocol::OpenSession;
 use cheaphand_view::{Ask, Chat, Effect, History, Leaving};
 use crossterm::cursor::Show;
@@ -28,7 +29,7 @@ use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
 use thiserror::Error;
 use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::keys::{Act, HELP};
@@ -42,8 +43,11 @@ pub struct Start {
     /// The folder of cheaphand's settings and sessions, and the user's home directory.
     pub home: PathBuf,
     pub user_home: String,
-    /// The path of this program, which also is the server.
-    pub program: PathBuf,
+    /// Where the server is, and the connection to it if there is one already.
+    pub place: Place,
+    pub link: Option<(Client, Events)>,
+    /// The settings of this machine, for a session on another one.
+    pub own: Option<Arc<dyn Own>>,
     /// Where the server's complaints go.
     pub log: Option<std::fs::File>,
     pub cwd: String,
@@ -76,6 +80,8 @@ type Reaching = Pin<Box<dyn Future<Output = Result<(Client, Events), NoServer>> 
 const FRAME: Duration = Duration::from_millis(16);
 /// How often what moves is drawn while nothing happens.
 const TICK: Duration = Duration::from_millis(120);
+/// How long to wait before another machine is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
 /// How often the server may end within a minute before it isn't started again.
 const TRIES: usize = 3;
 
@@ -187,13 +193,19 @@ struct App {
 }
 
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
-pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
+pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
     let plain = clipboard::set("NO_COLOR");
     let known = plain || matches!(st.theme.as_str(), "dark" | "light");
     let background = (!known).then(is_light);
     let theme = theme_of(&st.theme, st.colorblind, background);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
-    let (said, history) = Said::open(&st.home, &st.cwd);
+    chat.host = st.place.name();
+    // Each folder has its own history, also one of the same path on another machine.
+    let whose = match chat.host.as_str() {
+        "" => st.cwd.clone(),
+        host => format!("{host}:{}", st.cwd),
+    };
+    let (said, history) = Said::open(&st.home, &whose);
     chat.history = History::new(history);
     chat.keys_help = HELP;
     chat.open(&st.resume);
@@ -201,6 +213,7 @@ pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
         chat.typed(&st.message, st.message.len());
         chat.submit(false);
     }
+    let link = st.link.take();
     let held = Held::new()?;
     let window = window()?;
     let (answers, answered) = mpsc::unbounded_channel();
@@ -220,17 +233,30 @@ pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
         status: Status::default(),
         background,
     };
-    let done = app.turn(answered).await;
+    let done = app.turn(link, answered).await;
     drop(held);
     done?;
     let c = &app.screen.chat;
     Ok((c.has_talk() && !c.session.is_empty()).then(|| c.session.clone()))
 }
 
-fn reaching(st: &Start) -> Reaching {
-    let (home, program) = (st.home.clone(), st.program.clone());
+fn reaching(st: &Start, pause: Duration) -> Reaching {
+    let (place, own) = (st.place.clone(), st.own.clone());
     let log = st.log.as_ref().and_then(|l| l.try_clone().ok());
-    Box::pin(async move { reach(&home, &program, log).await })
+    Box::pin(async move {
+        sleep(pause).await;
+        join(&place, own, false, log).await
+    })
+}
+
+/// The wire to another machine was cut, or is there again.
+async fn cut_of(cut: &mut Option<watch::Receiver<Option<String>>>) -> Option<String> {
+    if let Some(c) = cut
+        && c.changed().await.is_ok()
+    {
+        return c.borrow_and_update().clone();
+    }
+    pending().await
 }
 
 async fn event_of(events: &mut Option<Events>) -> Option<(String, cheaphand_protocol::Happened)> {
@@ -250,11 +276,17 @@ async fn link_of(r: &mut Option<Reaching>) -> Result<(Client, Events), NoServer>
 impl App {
     async fn turn(
         &mut self,
+        first: Option<(Client, Events)>,
         mut answered: mpsc::UnboundedReceiver<(Ask, Result<Value, String>)>,
     ) -> Result<(), CantShow> {
         let mut input = Some(EventStream::new());
         let mut events: Option<Events> = None;
-        let mut link = Some(reaching(&self.st));
+        let mut link: Option<Reaching> = Some(match first {
+            Some(l) => Box::pin(async { Ok(l) }),
+            None => reaching(&self.st, Duration::ZERO),
+        });
+        let mut cut = None;
+        let mut was_there = false;
         let mut ends: Vec<Instant> = Vec::new();
         let mut hup = signal(SignalKind::hangup())?;
         let mut term = signal(SignalKind::terminate())?;
@@ -295,7 +327,7 @@ impl App {
                 biased;
                 e = keys => {
                     self.screen.chat.now = self.from.elapsed().as_millis() as u64;
-                    let Some(e) = e else { return Ok(()) };
+                    let Some(e) = e else { break };
                     let act = self.input(e?);
                     // An answer to a key shows at once.
                     drawn = drawn.min(Instant::now() - FRAME);
@@ -328,7 +360,7 @@ impl App {
                         self.held.clear();
                         self.screen.chat.lost();
                         self.screen.chat.reconnect();
-                        link = Some(reaching(&self.st));
+                        link = Some(reaching(&self.st, Duration::ZERO));
                     }
                 }
                 Some((ask, answer)) = answered.recv() => {
@@ -338,16 +370,28 @@ impl App {
                     }
                 }
                 l = link_of(&mut link) => {
-                    let (client, e) = l?;
+                    let (client, e) = match l {
+                        Err(why) if was_there && !self.screen.chat.host.is_empty() => {
+                            self.screen.chat.cut = Some(why.to_string());
+                            link = Some(reaching(&self.st, AGAIN));
+                            dirty = true;
+                            continue;
+                        }
+                        l => l?,
+                    };
                     link = None;
+                    was_there = true;
+                    self.screen.chat.cut = None;
+                    cut = client.far().is_some().then(|| client.cut());
                     events = Some(e);
                     self.client = Some(client);
                     for a in std::mem::take(&mut self.held) {
                         self.send(a);
                     }
                 }
+                why = cut_of(&mut cut) => self.screen.chat.cut = why,
                 Some(line) = tells.recv() => self.screen.status = self.status.done(line),
-                _ = hup.recv() => return Ok(()),
+                _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
                 () = clock => {}
             }
@@ -357,8 +401,12 @@ impl App {
             let session = self.screen.chat.session.clone();
             if let Some(c) = self.client.as_ref().filter(|_| !session.is_empty()) {
                 // The server ends it whether or not this waits, but it has to hear of it.
-                let _ = tokio::time::timeout(Duration::from_millis(500), c.close(&session)).await;
+                let most = Duration::from_millis(if c.far().is_some() { 2000 } else { 500 });
+                let _ = tokio::time::timeout(most, c.close(&session)).await;
             }
+        }
+        if let Some(c) = self.client.take().filter(|c| c.far().is_some()) {
+            c.end().await;
         }
         Ok(())
     }
@@ -404,7 +452,7 @@ impl App {
 
     fn draw(&mut self) -> io::Result<()> {
         let c = &self.screen.chat;
-        let folder = c.cwd.rsplit('/').next().unwrap_or_default();
+        let folder = c.folder_name();
         let title = if c.title.is_empty() {
             format!("cheaphand: {folder}")
         } else {

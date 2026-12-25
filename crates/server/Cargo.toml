@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 cheaphand-core.workspace = true
 cheaphand-protocol.workspace = true
 rustix.workspace = true
@@ -14,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 cheaphand-client.workspace = true

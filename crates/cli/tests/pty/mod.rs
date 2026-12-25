@@ -33,6 +33,16 @@ pub struct Window {
 
 impl Window {
     pub fn open(w: &World, args: &[&str]) -> Self {
+        let mut c = Command::new(program());
+        c.args(args)
+            .current_dir(w.path("work"))
+            .env_clear()
+            .envs(w.env());
+        Self::of(c)
+    }
+
+    /// Runs a program in a new terminal.
+    pub fn of(mut c: Command) -> Self {
         let at = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&at).unwrap();
         unlockpt(&at).unwrap();
@@ -50,11 +60,7 @@ impl Window {
         };
         let terminal = there();
         tcsetwinsize(&terminal, size).unwrap();
-        let child = Command::new(program())
-            .args(args)
-            .current_dir(w.path("work"))
-            .env_clear()
-            .envs(w.env())
+        let child = c
             .env("TERM", "xterm-256color")
             .env("NO_COLOR", "1")
             .stdin(Stdio::from(terminal))

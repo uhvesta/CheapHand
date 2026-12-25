@@ -130,9 +130,26 @@ A rewind doesn't cover files Git ignores, repositories inside the project, files
 
 ## Notifications
 
-When a turn is done, a question waits or something fails while the terminal isn't in front, CheapHand tells you which project and what. Inside [cmux](https://cmux.com) it runs `cmux notify`; elsewhere it sends the terminal's own sequence: OSC 99 for kitty, OSC 777 for Ghostty, Warp, foot, urxvt and cmux without its command, OSC 9 for iTerm2 and others. tmux passes it on only with `set -g allow-passthrough on`. `notify` in the settings is `away`, `always` or `off`, `notify_on` picks from `done`, `question` and `error`, and `notify_command` runs a command of yours, with `CHEAPHAND_EVENT`, `_TITLE`, `_BODY`, `_CWD` and `_SESSION` in its environment.
+When a turn is done, a question waits or something fails while the terminal isn't in front, CheapHand tells you which project and what. Inside [cmux](https://cmux.com) it runs `cmux notify`; elsewhere it sends the terminal's own sequence: OSC 99 for kitty, OSC 777 for Ghostty, Warp, foot, urxvt and cmux without its command, OSC 9 for iTerm2 and others. tmux passes it on only with `set -g allow-passthrough on`. `notify` in the settings is `away`, `always` or `off`, `notify_on` picks from `done`, `question` and `error`, and `notify_command` runs a command of yours, with `CHEAPHAND_EVENT`, `_TITLE`, `_BODY`, `_CWD`, `_HOST` and `_SESSION` in its environment.
 
 This was checked by the bytes that are sent, not in cmux itself.
+
+## On another machine
+
+```sh
+cheaphand --host me@box            # where the latest session there was, or your home directory
+cheaphand --host me@box:work/shop  # a folder there
+cheaphand --host me@box -c         # go on with the last session there; -r ID takes any
+```
+
+The window is here, and the session is on `box`: the files, the commands (`!` too), the model's sign-in, the skills, plugins, MCP servers and all settings but those of the window are the ones there. `ssh` makes the connection, so names, keys and jumps from your `~/.ssh/config` work, and nothing has to listen on the network. cheaphand starts its server on `box` when none runs. If the program or the Copilot runtime isn't there yet, it offers to put it there.
+
+- **A cut wire loses nothing.** When the network changes or your laptop sleeps, the turn on `box` goes on. The window says that it is connecting again, tries until it is, and then shows what it missed. What you send meanwhile waits. `ssh` can't ask you anything at that point, so use a key and not a password. A session whose window doesn't come back within 30 minutes is closed once its turn is over, and `-c` takes it up again.
+- **What stays on this machine:** the theme and the other settings of the window, notifications, your status line, copying, your editor for Ctrl-G, and the file that `/export` writes. A picture of this machine that you drop on the terminal or paste is sent along.
+- **One task without the window** is best done there: `ssh me@box 'cd work/shop && cheaphand -p MESSAGE'`.
+- **A connection of your own**, where `ssh` alone doesn't do: run `cheaphand serve` there and forward its socket, `ssh -L ~/box.sock:/home/me/.cheaphand/server.sock me@box`, then `cheaphand --connect ~/box.sock` here. Or run `cheaphand serve --port 7777`, forward that port, and give what is in `~/.cheaphand/token` there as `CHEAPHAND_TOKEN` to `cheaphand --connect 7777`. The port is only open to `box` itself, and only to those who have the token: whoever gets in can run commands as you. The sessions get the environment that the server was started in.
+
+`CHEAPHAND_SSH` names another `ssh`, or gives it options, as in `CHEAPHAND_SSH="ssh -i ~/.ssh/work"`. On a machine that ends all you started when you sign out, `loginctl enable-linger` lets a turn go on without you.
 
 ## Sub-agents
 

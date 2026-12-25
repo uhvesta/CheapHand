@@ -1,5 +1,5 @@
 {
-  "checksum": "6b532943cfebeeb87d93891877fec0ab113ce2332e531a1be4db71ce5e045404",
+  "checksum": "c69601a306f1680dda06c872536643ccd9b53584e7b2167deafbd1450fd1b1fd",
   "crates": {
     "adler2 2.0.1": {
       "common_attrs": {"edition": "2021"},
@@ -394,10 +394,12 @@
     "cheaphand-client 0.0.0": {
       "common_attrs": {
         "deps": [
+          {"id": "base64 0.22.1", "target": "base64"},
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
-          {"id": "tokio 1.55.0", "target": "tokio"}
+          {"id": "tokio 1.55.0", "target": "tokio"},
+          {"id": "uuid 1.30.0", "target": "uuid"}
         ],
         "deps_dev": [
           {"id": "tempfile 3.27.0", "target": "tempfile"}
@@ -463,11 +465,13 @@
     "cheaphand-server 0.0.0": {
       "common_attrs": {
         "deps": [
+          {"id": "base64 0.22.1", "target": "base64"},
           {"id": "rustix 1.1.7", "target": "rustix"},
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
-          {"id": "tokio 1.55.0", "target": "tokio"}
+          {"id": "tokio 1.55.0", "target": "tokio"},
+          {"id": "uuid 1.30.0", "target": "uuid"}
         ],
         "deps_dev": [
           {"id": "tempfile 3.27.0", "target": "tempfile"}
@@ -1899,7 +1903,7 @@
     },
     "linux-raw-sys 0.12.1": {
       "common_attrs": {
-        "crate_features": ["auxvec", "elf", "errno", "general", "ioctl", "no_std", "prctl"],
+        "crate_features": ["auxvec", "elf", "errno", "general", "ioctl", "no_std", "prctl", "system"],
         "edition": "2021"
       },
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
@@ -2563,7 +2567,7 @@
     "rustix 1.1.7": {
       "build_script_attrs": {},
       "common_attrs": {
-        "crate_features": ["alloc", "default", "fs", "process", "pty", "std", "stdio", "termios"],
+        "crate_features": ["alloc", "default", "fs", "process", "pty", "std", "stdio", "system", "termios"],
         "deps": {
           "common": [
             {"id": "bitflags 2.13.2", "target": "bitflags"}
@@ -3373,6 +3377,7 @@
           "bytes",
           "default",
           "fs",
+          "io-std",
           "io-util",
           "libc",
           "macros",
@@ -4240,8 +4245,8 @@
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
     "cargo_lock": "sha256:f6cda1460fa6c949f16b3e7d0c05ae9836e5b254c4311cb4358dea8a021c83ca",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:94ce53a76e349976d30c84e579260feff997cb7c0844d8121f2253d2ed39e22e",
-    "resolution": "sha256:f3c1169dacc68201cb99dd58663df54888a3da0c7eaf4fcc04f55f8d5005a000",
+    "manifests": "sha256:1e81c485807f52bd513590bb6e65e0b06cc1f69a5475d2752014ff02d8b87948",
+    "resolution": "sha256:2a3ce209eb434f5803cc8779efcd058a4cf28150e7dedb08df986e77c4dc53a1",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

@@ -4,6 +4,7 @@
 mod api;
 mod command;
 mod event;
+pub mod link;
 mod modes;
 mod setting;
 mod wire;

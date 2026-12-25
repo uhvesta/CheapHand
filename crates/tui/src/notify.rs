@@ -71,7 +71,8 @@ pub(crate) fn send(c: &Chat, n: &Notice, count: u64) -> io::Result<()> {
                 .env("CHEAPHAND_TITLE", &n.title)
                 .env("CHEAPHAND_BODY", &n.body)
                 .env("CHEAPHAND_SESSION", &c.session)
-                .env("CHEAPHAND_CWD", &c.cwd),
+                .env("CHEAPHAND_CWD", &c.cwd)
+                .env("CHEAPHAND_HOST", &c.host),
         );
     }
     let cmux = set("CMUX_SURFACE_ID") || set("CMUX_WORKSPACE_ID");

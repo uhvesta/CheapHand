@@ -8,6 +8,7 @@ rust_library(
     visibility = ["//crates:__subpackages__"],
     deps = all_crate_deps(normal = True) + [
         "//crates/protocol",
+        "//crates/text",
     ],
     proc_macro_deps = all_crate_deps(proc_macro = True),
 )

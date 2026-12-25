@@ -13,7 +13,7 @@ pub(crate) fn program() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("cheaphand").to_owned())
 }
 
-pub(crate) async fn serve(h: &Here, leave: bool) -> Result<(), Stop> {
+pub(crate) async fn serve(h: &Here, leave: bool, port: Option<u16>) -> Result<(), Stop> {
     let home = h.config.home.clone();
     if !leave {
         say(format!(
@@ -24,6 +24,7 @@ pub(crate) async fn serve(h: &Here, leave: bool) -> Result<(), Stop> {
     Ok(run(Serving {
         home,
         leave,
+        port,
         build: build_of(&program()),
     })
     .await?)

@@ -7,17 +7,23 @@ mod live;
 mod peer;
 
 use std::fs::{self, File, TryLockError};
-use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, Write};
+use std::net::Ipv4Addr;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use cheaphand_core::{make_home, sweep_output};
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
 use rustix::process::{setsid, umask};
 use thiserror::Error;
-use tokio::net::UnixListener;
+use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
+use uuid::Uuid;
+
+use crate::folder::RECEIVED;
+use crate::hub::Port;
 
 #[derive(Debug, Clone)]
 pub struct Serving {
@@ -25,6 +31,9 @@ pub struct Serving {
     /// Leave once nobody is connected and nothing is at work, as a server that a front end started
     /// for itself does.
     pub leave: bool,
+    /// Listen on this port of the machine's own address as well, for one that is forwarded by hand.
+    /// 0 takes any that is free.
+    pub port: Option<u16>,
     /// What `server.info` says of this program, for a front end to tell another build by.
     pub build: String,
 }
@@ -33,6 +42,8 @@ pub struct Serving {
 pub enum ServeError {
     #[error("A server is running already.")]
     Running,
+    #[error("The port {port} can't be opened: {source}.")]
+    Port { port: u16, source: io::Error },
     #[error("{}: {source}.", path.display())]
     Io { path: PathBuf, source: io::Error },
 }
@@ -48,6 +59,60 @@ struct Socket(PathBuf);
 impl Drop for Socket {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Where the token for the port is kept. It stays the same from one start to the next.
+pub fn token_path(home: &Path) -> PathBuf {
+    home.join("token")
+}
+
+/// Whoever is on this machine can reach a port, so only one who knows the token gets in.
+async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, n))
+        .await
+        .map_err(|source| ServeError::Port { port: n, source })?;
+    let path = token_path(home);
+    let kept = fs::read_to_string(&path).unwrap_or_default();
+    let mut token = kept.trim().to_owned();
+    if token.len() < 32 {
+        token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let _ = fs::remove_file(&path);
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut f| f.write_all(format!("{token}\n").as_bytes()))
+            .map_err(at(&path))?;
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
+    if let Ok(a) = listener.local_addr() {
+        eprintln!(
+            "Port {}, for whoever has the token in {}.",
+            a.port(),
+            path.display()
+        );
+    }
+    Ok(Port { listener, token })
+}
+
+/// Files that clients sent stay for this long.
+const RECEIVED_STAYS: Duration = Duration::from_secs(30 * 24 * 3600);
+
+fn sweep_received(home: &Path) {
+    let files = fs::read_dir(home.join(RECEIVED))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for f in files {
+        let old = f
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > RECEIVED_STAYS));
+        if old {
+            let _ = fs::remove_file(f.path());
+        }
     }
 }
 
@@ -79,8 +144,15 @@ pub async fn serve(s: Serving) -> Result<(), ServeError> {
     let listener = bound.map_err(at(&path))?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
     let _socket = Socket(path.clone());
+    let port = match s.port {
+        Some(n) => Some(open_port(&s.home, n).await?),
+        None => None,
+    };
     let home = s.home.clone();
-    tokio::task::spawn_blocking(move || sweep_output(&home));
+    tokio::task::spawn_blocking(move || {
+        sweep_output(&home);
+        sweep_received(&home);
+    });
     let mut signals = Vec::new();
     for kind in [
         SignalKind::interrupt(),
@@ -89,7 +161,7 @@ pub async fn serve(s: Serving) -> Result<(), ServeError> {
     ] {
         signals.push(signal(kind).map_err(at(&path))?);
     }
-    hub::run(s, listener, signals).await;
+    hub::run(s, listener, port, signals).await;
     drop(lock);
     Ok(())
 }

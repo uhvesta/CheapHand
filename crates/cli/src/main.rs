@@ -1,7 +1,9 @@
 //! The `cheaphand` program: reads the command line and picks a front end.
 
 mod args;
+mod bridge;
 mod doctor;
+mod far;
 mod plugin;
 mod print;
 mod secrets;
@@ -78,6 +80,12 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     let env = own_env();
+    if matches!(cli.verb, Some(Verb::Bridge)) {
+        return Ok(bridge::run(&env).await);
+    }
+    if cli.task.host.is_some() || cli.task.connect.is_some() {
+        return far::run(env, &cli.task).await;
+    }
     let dir = cli.task.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let cwd = std::fs::canonicalize(&dir).ok().filter(|d| d.is_dir());
     let cwd = cwd.ok_or_else(|| Stop::usage(format!("There is no folder {}", dir.display())))?;
@@ -112,7 +120,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     match cli.verb {
         None if cli.task.print.is_some() => return print::run(&h, &cli.task).await,
         None => return window::run(&h, &cli.task).await,
-        Some(Verb::Serve { leave }) => server::serve(&h, leave).await?,
+        Some(Verb::Serve { leave, port }) => server::serve(&h, leave, port).await?,
         Some(Verb::Stop) => server::stop(&h).await?,
         Some(Verb::Login) => return setup::login(&h).await,
         Some(Verb::Setup) => setup::install(&h).await?,
@@ -161,7 +169,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
         Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,
-        Some(Verb::Doctor | Verb::Completions { .. }) => {}
+        Some(Verb::Doctor | Verb::Bridge | Verb::Completions { .. }) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -69,6 +69,15 @@ impl Screen {
         if c.warned() {
             return Line::of("Ctrl-C again ends the session and leaves", WARN);
         }
+        if let Some(why) = &c.cut {
+            let why = why.trim_end_matches('.');
+            let text = if why.is_empty() {
+                format!("Connecting to {} again", c.host)
+            } else {
+                format!("Connecting to {} again: {why}", c.host)
+            };
+            return Line::of(text, WARN);
+        }
         if c.gone {
             return Line::of("The server is gone", WARN);
         }
@@ -140,6 +149,9 @@ impl Screen {
         }
         if self.vim.normal && c.setting("editor_mode") == "vim" {
             parts.push(("NORMAL".to_owned(), ACCENT.bold()));
+        }
+        if !c.host.is_empty() {
+            parts.push((format!("on {}", c.host), ACCENT));
         }
         let needed = parts.len();
         if !c.schedules.is_empty() {

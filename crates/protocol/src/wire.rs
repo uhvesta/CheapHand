@@ -172,6 +172,11 @@ impl Lines {
         self.held.is_empty()
     }
 
+    /// What isn't a whole line yet.
+    pub fn into_rest(self) -> Vec<u8> {
+        self.held
+    }
+
     /// Every whole line there is.
     pub fn take(&mut self) -> Vec<String> {
         let Some(last) = self.held[self.searched..].iter().rposition(|b| *b == b'\n') else {

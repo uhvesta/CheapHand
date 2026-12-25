@@ -37,6 +37,7 @@ impl Front {
         let s = Serving {
             home: w.path("home"),
             leave: false,
+            port: None,
             build: "test".into(),
         };
         tokio::spawn(async move { serve(s).await.expect("a server") });

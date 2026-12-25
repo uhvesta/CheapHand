@@ -3,13 +3,15 @@
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
-use cheaphand_client::{Client, Events, connect};
+use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
     Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, RpcError, socket_path,
 };
 use cheaphand_server::{Serving, serve};
 use cheaphand_testkit::{Script, World, bash, says};
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -27,10 +29,15 @@ struct Front {
 
 impl Rig {
     async fn new(script: Script) -> Option<Self> {
+        Self::with(script, None).await
+    }
+
+    async fn with(script: Script, port: Option<u16>) -> Option<Self> {
         let w = World::new(script).await?;
         let s = Serving {
             home: w.path("home"),
             leave: false,
+            port,
             build: "test".into(),
         };
         let server = tokio::spawn(async move { serve(s).await.expect("a server") });
@@ -267,6 +274,7 @@ async fn requests_that_cant_be_done_say_why() {
     let s = Serving {
         home: t.path().into(),
         leave: true,
+        port: None,
         build: "test".into(),
     };
     let server = tokio::spawn(serve(s.clone()));
@@ -346,4 +354,148 @@ async fn sessions_are_deleted_and_branches_get_a_folder() {
         e.message
     );
     r.end(&f).await;
+}
+
+/// A port that nobody has.
+async fn free_port() -> u16 {
+    let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    l.local_addr().unwrap().port()
+}
+
+/// Whoever finds the port gets nowhere without the token, a page in a browser included.
+#[tokio::test]
+async fn a_port_wants_the_token() {
+    let port = free_port().await;
+    let Some(r) = Rig::with(Script::new([says("Hi.")]), Some(port)).await else {
+        return;
+    };
+    let f = r.front().await;
+    let at = r.w.path("home/token");
+    let mode = std::fs::metadata(&at).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let token = r.w.read("home/token").trim().to_owned();
+    let to = |token: &str| Place::Port {
+        port,
+        token: token.to_owned(),
+    };
+    for wrong in ["x", &token[1..], &format!("{token}x")] {
+        let Err(NoServer::Far(why)) = join(&to(wrong), None, false, None).await else {
+            panic!("{wrong} got in")
+        };
+        assert_eq!(why, "The token is wrong.");
+    }
+    let begin = "{\"jsonrpc\":\"2.0\",\"method\":\"link.begin\",\"params\":{\"link\":\"x\"}}\n";
+    let ask = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server.info\"}\n";
+    for said in [
+        "POST / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        ask,
+        begin,
+        &format!("{{\"jsonrpc\":\"2.0\",\"method\":\"link.ping\"}}\n{ask}"),
+        &"x".repeat(100_000),
+    ] {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let _ = s.write_all(said.as_bytes()).await;
+        let mut got = Vec::new();
+        let _ = timeout(Duration::from_secs(5), s.read_to_end(&mut got))
+            .await
+            .expect("it is let go of");
+        assert!(
+            !String::from_utf8_lossy(&got).contains("version"),
+            "{said:.40}"
+        );
+    }
+    let (client, events) = join(&to(&token), None, false, None).await.unwrap();
+    assert_eq!(client.far().unwrap().name, format!("localhost:{port}"));
+    let mut g = Front {
+        client,
+        events,
+        seen: Vec::new(),
+    };
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    assert!(g.client.open(&r.again(&id)).await.unwrap().joined);
+    g.ready().await;
+    g.say(&id, "hello").await;
+    g.idle().await;
+    // The conversation comes as text, and is written where the client is.
+    let dir = tempfile::tempdir().unwrap();
+    let talk = dir.path().join("talk.md").display().to_string();
+    assert_eq!(g.client.export(&id, &talk).await.unwrap(), talk);
+    assert!(std::fs::read_to_string(&talk).unwrap().contains("Hi."));
+
+    // A new server knows nothing of the client, which is told by the end of its events.
+    let home = r.w.path("home");
+    let Rig { w, server } = r;
+    assert_eq!(f.client.stop(true).await, Ok(true));
+    server.await.unwrap();
+    let s = Serving {
+        home,
+        leave: false,
+        port: Some(port),
+        build: "test".into(),
+    };
+    let again = tokio::spawn(serve(s));
+    let over = async { while g.events.recv().await.is_some() {} };
+    timeout(Duration::from_secs(20), over)
+        .await
+        .expect("its events end");
+    assert!(g.client.info().await.is_err());
+    // The token is the same one, so the way in still is.
+    let (client, _events) = join(&to(&token), None, false, None).await.unwrap();
+    assert_eq!(client.stop(true).await, Ok(true));
+    again.await.unwrap().unwrap();
+    drop(w);
+}
+
+/// The wire is cut again and again, and the client sees all that one with a whole wire does.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_lost_or_doubled_by_a_cut() {
+    let talk = says(&"word ".repeat(400)).paced(Duration::from_millis(5));
+    let Some(r) = Rig::new(Script::new([bash("seq 200"), talk])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    // Somebody between the two who hangs up.
+    let there = tempfile::tempdir().unwrap();
+    let between = there.path().join("s");
+    let l = tokio::net::UnixListener::bind(&between).unwrap();
+    let to = socket_path(&r.w.path("home"));
+    let cuts = tokio::spawn(async move {
+        let mut n = 0;
+        loop {
+            let (mut near, _) = l.accept().await.unwrap();
+            let mut far = tokio::net::UnixStream::connect(&to).await.unwrap();
+            let both = tokio::io::copy_bidirectional_with_sizes(&mut near, &mut far, 700, 700);
+            if n < 6 {
+                n += 1;
+                let _ = timeout(Duration::from_millis(400), both).await;
+            } else {
+                let _ = both.await;
+            }
+        }
+    });
+    let (client, events) = join(&Place::Socket(between), None, false, None)
+        .await
+        .unwrap();
+    let cut = client.cut();
+    let mut g = Front {
+        client,
+        events,
+        seen: Vec::new(),
+    };
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    assert!(g.client.open(&r.again(&id)).await.unwrap().joined);
+    f.ready().await;
+    g.ready().await;
+    g.say(&id, "go").await;
+    f.idle().await;
+    g.idle().await;
+    assert!(cut.has_changed().unwrap());
+    let of = |f: &Front| {
+        let all = f.seen.iter().map(|(_, h)| h.clone());
+        let from = all.skip_while(|h| !matches!(h.event, Event::User { .. }));
+        from.collect::<Vec<_>>()
+    };
+    assert_eq!(of(&f), of(&g));
+    r.end(&f).await;
+    cuts.abort();
 }

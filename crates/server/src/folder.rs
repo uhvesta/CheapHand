@@ -3,8 +3,11 @@
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
     Config, Env, Kit, Place, describe_settings, list_sessions, markdown_of, now_ms, open_worktree,
     project_files, set_setting,
@@ -14,6 +17,9 @@ use cheaphand_protocol::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+
+/// The folder in cheaphand's own for files that clients send.
+pub(crate) const RECEIVED: &str = "received";
 
 /// Work that reads files, with what it needs of the open sessions.
 pub(crate) enum Task {
@@ -43,6 +49,8 @@ pub(crate) enum Task {
         path: String,
         title: String,
         log: Vec<Happened>,
+        /// Give the text, and write no file.
+        inline: bool,
     },
 }
 
@@ -87,7 +95,12 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             path,
             title,
             log,
+            inline,
         } => {
+            if inline {
+                let name = name_for(&title);
+                return Ok(json!({"name": name, "text": markdown_of(&title, &log)}));
+            }
             json!({"path": export(Path::new(&cwd), &path, &title, &log)?})
         }
     })
@@ -189,8 +202,8 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
     })
 }
 
-/// Writes a conversation as Markdown into a file that isn't there yet.
-fn export(cwd: &Path, path: &str, title: &str, log: &[Happened]) -> Result<PathBuf, RpcError> {
+/// The name of a file for a conversation.
+fn name_for(title: &str) -> String {
     let words = title
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty());
@@ -200,8 +213,39 @@ fn export(cwd: &Path, path: &str, title: &str, log: &[Happened]) -> Result<PathB
     } else {
         &name
     };
+    format!("{name}.md")
+}
+
+/// Keeps a file that a client on another machine sends, such as a picture for the model.
+pub(crate) fn put_file(home: &Path, name: &str, data: &str) -> Result<String, RpcError> {
+    let plain = |c: char| c.is_alphanumeric() || "-_. ".contains(c);
+    if name.is_empty() || name.starts_with('.') || name.len() > 200 || !name.chars().all(plain) {
+        return Err(RpcError::bad(
+            "\"name\" has to be the plain name of a file.",
+        ));
+    }
+    let data = BASE64_STANDARD
+        .decode(data)
+        .map_err(|e| RpcError::bad(format!("\"data\" has to be Base64: {e}.")))?;
+    let dir = home.join(RECEIVED);
+    let at = dir.join(name);
+    let wrote = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .and_then(|()| {
+            let mut o = File::options();
+            o.write(true).create(true).truncate(true).mode(0o600);
+            o.open(&at)?.write_all(&data)
+        });
+    wrote.map_err(|e| RpcError::failed(format!("{} can't be written: {e}.", at.display())))?;
+    Ok(at.display().to_string())
+}
+
+/// Writes a conversation as Markdown into a file that isn't there yet.
+fn export(cwd: &Path, path: &str, title: &str, log: &[Happened]) -> Result<PathBuf, RpcError> {
     let at = cwd.join(if path.is_empty() {
-        format!("{name}.md")
+        name_for(title)
     } else {
         path.to_owned()
     });

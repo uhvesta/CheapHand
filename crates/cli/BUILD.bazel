@@ -67,3 +67,21 @@ rust_test(
         "//crates/testkit",
     ],
 )
+
+rust_test(
+    name = "remote",
+    srcs = [
+        "tests/pty/mod.rs",
+        "tests/remote.rs",
+    ],
+    crate_root = "tests/remote.rs",
+    # In the sandbox root isn't root, and sshd gives up on finding that out.
+    tags = ["no-sandbox"],
+    data = [":cheaphand"],
+    rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        "//crates/testkit",
+    ],
+)

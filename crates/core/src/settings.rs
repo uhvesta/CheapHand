@@ -93,7 +93,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("judge_model", Text, "", &[], "The model that checks commands under auto. Empty takes the session's."),
     setting("notify", Text, "away", &["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
     setting("notify_on", List, "done, question, error", &[], "What to tell you of: done, question and error."),
-    setting("notify_command", Text, "", &[], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
+    setting("notify_command", Text, "", &[], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD, CHEAPHAND_HOST (empty on this machine) and CHEAPHAND_SESSION."),
     setting("theme", Text, "auto", &["auto", "dark", "light"], "The colors. auto goes by the terminal's background."),
     setting("colorblind", Flag, "false", &[], "Blue and orange in place of green and red."),
     setting("details", Text, "folded", &["folded", "some", "all"], "How much shows of what a tool did: folded (one line, and a click opens it), some (also a few lines of the output or the change), all."),

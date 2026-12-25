@@ -2,7 +2,7 @@
 
 `cheaphand serve` is the agent without a front end. The terminal UI is a client of it, and a desktop app or an editor can be one too: everything the UI does goes through the methods below.
 
-- **Address:** the Unix socket `~/.cheaphand/server.sock` (or `$CHEAPHAND_HOME/server.sock`). Only the user who started it can open it (mode `0600`); it never listens on the network. That matters, because whoever can open it can run commands as you.
+- **Address:** the Unix socket `~/.cheaphand/server.sock` (or `$CHEAPHAND_HOME/server.sock`). Only the user who started it can open it (mode `0600`), which matters, because whoever can open it can run commands as you. With `cheaphand serve --port N` it listens on that port of the machine's own address (`127.0.0.1`) as well, for a port that you forward yourself. That is off unless you ask for it, wants the [token](#from-another-machine), and is never on another address.
 - **Format:** [JSON-RPC 2.0](https://www.jsonrpc.org/specification), one UTF-8 JSON object per line in both directions, with no batches.
 - **Lifetime:** the UI starts a server by itself when none runs, with `cheaphand serve --leave`, which exits five seconds after the last client and session are gone. `cheaphand serve` stays until Ctrl-C or `cheaphand stop`. One folder has one server.
 - **Protocol:** version 2, in `server.info`. New events, fields and methods can appear within a version, so ignore what you don't know.
@@ -31,12 +31,34 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 |---|---|---|
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
+| `file.put` | `name`, `data` in Base64 | `path`: where the file was put, `received/NAME` in cheaphand's folder. For a picture of another machine, to name it in a message. It stays for 30 days |
 | `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles` and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (`name`, `description`, `version`, `root`, `project`, and what it `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
 | `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
+
+## From another machine
+
+`cheaphand --host me@box` runs `cheaphand bridge` there through `ssh`. It starts the server if none runs, writes one line with the method `bridge` (its `params` have an `error` if there is no server to be had), and from then on joins its input and output to the server's socket, so the protocol is the same. It gives a `session.open` without `env` the variables that signing in there sets. Skip whatever comes before that line, which may be from the user's profile.
+
+A wire between machines can be cut at any time, so a connection can be made to outlive it. The client's first line on each wire is then:
+
+```json
+{"jsonrpc":"2.0","method":"link.begin","params":{"link":"A NAME NOBODY ELSE HAS","got":0,"token":"…"}}
+```
+
+| Line | From | Fields | |
+|---|---|---|---|
+| `link.begin` | client | `link`, `got`, `token` | The connection's name, the same on each wire, how many lines came so far, and the token if this is the port |
+| `link.made` | server | `got`, `known`, `version`, `protocol`, `host`, `home`, `folder`, `runtime` | How many lines the server has. `known` is `false` for a name that is new to it. The rest is the server's version, the machine's name, the user's home directory, cheaphand's folder, and whether the Copilot runtime is there |
+| `link.ping`, `link.pong` | client, server | `got` | Asked every few seconds. What the other end has needn't be kept any more, and silence means that the wire is dead |
+| `link.end` | client | | It leaves for good |
+
+- Both ends count all lines but those of this table, and keep what they sent until the other end has it. After a cut, the client makes a new wire, says `link.begin` with the same name, and each end sends on from the line that the other wants next. Nothing is lost or comes twice.
+- The server keeps a client that is away for 30 minutes, with its sessions. If it answers a name that it should know with `known: false`, it has ended or given the client up: begin anew, and open the session with `resume`.
+- **The token** is in `~/.cheaphand/token` (mode `0600`), made by the first `serve --port`. Whoever comes by the port has 10 seconds to say `link.begin` with it, and is let go for saying anything else first. The socket wants none.
 
 ## Sessions
 
@@ -46,7 +68,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 |---|---|---|
 | `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
 | `session.delete` | `sessions`, a list of ids | Deletes them with all that was said in them. One that is open can't be |
-| `session.export` | `session`, `path` (optional) | `path`: the Markdown file that was written. A file that is there already is never replaced |
+| `session.export` | `session`, `path` or `inline` (both optional) | `path`: the Markdown file that was written. A file that is there already is never replaced. With `inline` no file is written, and the answer has its `text` and a `name` for it |
 | `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
