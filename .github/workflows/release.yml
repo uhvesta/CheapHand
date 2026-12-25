@@ -187,9 +187,6 @@ jobs:
           brew tap-new --no-git cheaphand/try
           python3 tools/tap.py "$VERSION" release "$(brew --repository cheaphand/try)" "file://$PWD/release"
           brew trust cheaphand/try 2>/dev/null || true
-      - name: Check how they are written
-        # Only the older way to run something after an install can take the mark of a download off.
-        run: brew style --except-cops Cask/InstallSteps cheaphand/try
       - name: Install the program
         run: |
           brew install cheaphand/try/cheaphand
@@ -230,6 +227,10 @@ jobs:
             sips -s format jpeg -s formatOptions 60 --resampleWidth 1200 "$f" --out "$f.jpg" >/dev/null
             echo "::group::$f"; base64 -b 60000 -i "$f.jpg" | sed "s|^|PICTURE $(basename "$f") |"; echo "::endgroup::"
           done
+      - name: Check how they are written
+        if: ${{ !cancelled() }}
+        # Only the older way to run something after an install can take the mark of a download off.
+        run: brew style --except-cops Cask/InstallSteps cheaphand/try
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'macOS'
         with:
