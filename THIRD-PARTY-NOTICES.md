@@ -34,7 +34,7 @@ The desktop window holds the fonts [Inter](https://github.com/rsms/inter) and [J
 
 ## review-base
 
-The page with a review in the desktop window is that of [review-base](https://github.com/uhvesta/knowledge-base), by the authors of knowledge-base, under the Apache License 2.0. `crates/review-base` is its crate `rb-app`, changed to stand in another app's window; the README there says how, and the license is beside it. Cargo fetches the crates `review-query` and `knowledge-base-app` from there, unchanged, and their license is in `LICENSES-OF-CRATES.txt` with those of the other crates.
+The page with a review in the desktop window is that of [review-base](https://github.com/uhvesta/knowledge-base), by the authors of knowledge-base, under the Apache License 2.0. Cargo fetches its crates `review-base-app`, `review-query` and `knowledge-base-app` from there, unchanged, and their license is in `LICENSES-OF-CRATES.txt` with those of the other crates.
 
 ## Bazel patches
 

@@ -1,5 +1,5 @@
 {
-  "checksum": "a7bd43532a729a4d540d98d8da1e69867e50314b84eeabf24cec75201a5dd557",
+  "checksum": "46cfd4d5bc65a924f7b630cf38101f3a2aa9bc38d05f517c048e022c674e6d34",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -376,7 +376,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "92b8f04f8927f6744bc03c14fb777c86e5427594"},
+          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/agent-setup"
         }
@@ -9775,7 +9775,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "92b8f04f8927f6744bc03c14fb777c86e5427594"},
+          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/kb-app"
         }
@@ -9826,7 +9826,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "92b8f04f8927f6744bc03c14fb777c86e5427594"},
+          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/kb-core"
         }
@@ -15498,7 +15498,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "92b8f04f8927f6744bc03c14fb777c86e5427594"},
+          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/rb-app"
         }
@@ -15519,7 +15519,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "92b8f04f8927f6744bc03c14fb777c86e5427594"},
+          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/rb-query"
         }
@@ -23802,10 +23802,10 @@
   "inputs": {
     "cargo_bazel_version": "0.18.0",
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-    "cargo_lock": "sha256:b36832637ea03ff7217c0fab014f42b9e967ae34e530c04d2cfbbea23c10c553",
+    "cargo_lock": "sha256:9ca02d39f02b4e35fdf6be0df40e6beb454188d89d7ef2f8f88484d3714d9815",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:318c1b77744d621c0d8f843ff6acd3cf7dc5e346f9e4a5a83284dccfbf139916",
-    "resolution": "sha256:d515de544640be8981786bf2f4a76cf1423271473811afb622622e05c20ad2a2",
+    "manifests": "sha256:271d4d51aa08bd52cf5eac043b67d9db07fb34da137e0607fa9394404c363a65",
+    "resolution": "sha256:79fbc534085523e82989e5a8d7628ffc2af8d16db8abd7009f64db6ceb03a06e",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

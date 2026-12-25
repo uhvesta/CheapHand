@@ -24,9 +24,8 @@ clap_complete = "4.6"
 copilot-sdk = { version = "=2.0.16", default-features = false }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 futures-util = { version = "0.3", default-features = false }
-knowledge-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "92b8f04f8927f6744bc03c14fb777c86e5427594" }
-review-base-app = { path = "crates/review-base" }
-review-query = { git = "https://github.com/uhvesta/knowledge-base", rev = "92b8f04f8927f6744bc03c14fb777c86e5427594" }
+knowledge-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "0b835d18e354d72e58f01fc71546408ef9cb8f68" }
+review-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "0b835d18e354d72e58f01fc71546408ef9cb8f68" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 gpui-fast-wgpu = "=0.1.22"
 vt100 = "0.18"
@@ -39,7 +38,6 @@ rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "system",
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
-similar = "2.7"
 tca-rust = { git = "https://github.com/uhvesta/tca-rs", rev = "555fa8622ec806aab4c21433f4c9c5165e3b1dc9" }
 tempfile = "3"
 terminal-colorsaurus = "1.0"

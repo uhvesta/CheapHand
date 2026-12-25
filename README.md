@@ -303,7 +303,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 | `server`, `client` | Offer the agent over a local socket, and talk to it |
 | `view` | What every front end shows and does, whatever it is drawn with |
 | `tui` | The terminal window |
-| `desktop`, `review-base` | The desktop window, and the components of review-base that it shows a review with |
+| `desktop` | The desktop window, which shows a review with the components of review-base |
 | `cli` | The `cheaphand` program |
 | `testkit` | A scripted model, and a project to test in |
 
