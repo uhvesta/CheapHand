@@ -22,6 +22,14 @@ rust_binary(
     deps = all_crate_deps(normal = True),
 )
 
+# The runtime for the tests, which dies when it is told to.
+rust_binary(
+    name = "cut",
+    testonly = True,
+    srcs = ["src/bin/cut.rs"],
+    deps = all_crate_deps(normal = True),
+)
+
 # A project and a scripted model to try a front end with.
 rust_binary(
     name = "demo",
@@ -33,8 +41,14 @@ rust_binary(
 rust_test(
     name = "engine",
     srcs = ["tests/engine.rs"],
-    data = [":sums"],
-    rustc_env = {"CARGO_BIN_EXE_sums": "$(rootpath :sums)"},
+    data = [
+        ":cut",
+        ":sums",
+    ],
+    rustc_env = {
+        "CARGO_BIN_EXE_cut": "$(rootpath :cut)",
+        "CARGO_BIN_EXE_sums": "$(rootpath :sums)",
+    },
     # The Copilot runtime that these tests need. Without it they pass and do nothing.
     env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
     deps = all_crate_deps(normal = True, normal_dev = True) + [

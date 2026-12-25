@@ -182,11 +182,12 @@ impl Core {
             }
             Ask::History => {
                 let start = self.begins_with();
-                for e in start.as_deref().unwrap_or_else(|| r.list("events")) {
+                let all = start.as_ref().map_or(r.list("events"), |m| &m.all);
+                for e in all {
                     self.replay(e, fx);
                 }
-                if let Some(all) = start {
-                    self.begin_with(&all, fx);
+                if let Some(m) = start {
+                    self.begin_with(m, r, fx);
                 }
                 self.open_done(now, fx);
             }
@@ -395,7 +396,7 @@ impl Core {
             Ask::Room { show: true } => fx.error(why),
             Ask::Room { show: false } => self.sized(now, fx),
             Ask::SwapAbort | Ask::SwapEmpty | Ask::SwapImport | Ask::SwapPoints | Ask::SwapGo => {
-                self.swap_failed(why, now, fx)
+                self.swap_failed(&ask, why, now, fx)
             }
             Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
             Ask::Model { id, .. } => {

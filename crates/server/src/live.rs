@@ -23,6 +23,8 @@ pub(crate) struct Live {
     state: BTreeMap<&'static str, Happened>,
     busy: bool,
     tasks: bool,
+    /// Its conversation is being summarized, which has no turn of its own.
+    compacting: bool,
     /// The user's own commands that run.
     own: Vec<String>,
     /// A message is on its way to it.
@@ -92,13 +94,14 @@ impl Live {
             state: BTreeMap::new(),
             busy: false,
             tasks: false,
+            compacting: false,
             own: Vec::new(),
         }
     }
 
     /// Whether the model or a command is at work.
     pub fn working(&self) -> bool {
-        self.busy || self.tasks || !self.own.is_empty() || self.coming
+        self.busy || self.tasks || self.compacting || !self.own.is_empty() || self.coming
     }
 
     /// Whether it still takes commands.
@@ -139,6 +142,16 @@ impl Live {
     /// Takes in what happened. Pieces grow together, and a whole replaces its pieces.
     pub fn remember(&mut self, h: &Happened) {
         let main = h.agent.is_none();
+        if main {
+            self.compacting = match &h.event {
+                Event::Compacting => true,
+                Event::Compacted { .. }
+                | Event::Pill { .. }
+                | Event::Error { .. }
+                | Event::Idle { .. } => false,
+                _ => self.compacting,
+            };
+        }
         match &h.event {
             Event::Busy if main => (self.busy, self.coming) = (true, false),
             Event::Idle { .. } if main => self.busy = false,
@@ -260,6 +273,13 @@ mod tests {
         );
         assert!(l.working());
         assert!(!live([Event::Busy, Event::Idle { aborted: false }]).working());
+        let done = Event::Compacted {
+            before: 9,
+            after: 1,
+            summary: "S".into(),
+        };
+        assert!(live([Event::Compacting]).working());
+        assert!(!live([Event::Compacting, done]).working());
     }
 
     #[test]

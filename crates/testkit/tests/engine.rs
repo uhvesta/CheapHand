@@ -1429,6 +1429,51 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     assert!(!back.to_string().contains("{{compacted:"));
 }
 
+#[tokio::test]
+async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
+    for (when, stays) in [
+        ("session.history.truncate", false),
+        ("session.history.importConversation", false),
+        ("session.getMessages", true),
+    ] {
+        let mut w = world!(Script::new([
+            says("Noted."),
+            says("Noted that."),
+            says("I know both."),
+            says("Still.")
+        ]));
+        let real = cheaphand_testkit::runtime().unwrap();
+        std::os::unix::fs::symlink(real, w.path("real")).unwrap();
+        w.set("runtime", json!(env!("CARGO_BIN_EXE_cut")));
+        let mut s = w.open().await;
+        s.turn("the first word is plum").await;
+        s.turn("the second word is quince").await;
+        // The conversation is read before anything goes, and again once it is in.
+        w.write("cut", &format!("{when} {}", u8::from(stays)));
+        s.tell(compact("Two words: plum, quince."));
+        s.until(|e| matches!(e, Event::Stopped)).await;
+        assert!(!w.path("cut").exists(), "{when}");
+        let id = s.agent.id.clone();
+        for _ in 0..2 {
+            let mut s = w
+                .open_with(Start {
+                    resume: id.clone(),
+                    ..w.begin()
+                })
+                .await;
+            s.turn("which words?").await;
+            let asked = w.model.asked().last().unwrap()["messages"].to_string();
+            assert_eq!(asked.matches("{{compacted:").count(), 1, "{when}: {asked}");
+            assert_eq!(asked.matches("Two words: plum").count(), 1, "{when}");
+            assert!(!asked.contains("Noted that."), "{when}: {asked}");
+            assert!(
+                !w.path(&format!("home/sessions/{id}/pills/start.json"))
+                    .exists()
+            );
+        }
+    }
+}
+
 /// What a session costs before anything is said, in the runtime's own count, plain and with a lot
 /// set up. New features don't get to add to it.
 #[tokio::test]

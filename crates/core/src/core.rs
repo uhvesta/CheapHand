@@ -30,7 +30,7 @@ use login::Login;
 use permit::Pending;
 use pills::Put;
 pub(crate) use pills::{START, Want};
-use swap::{Stage, Withheld};
+use swap::{Moving, Stage, Withheld};
 
 use crate::between::{find_session, from_other};
 use crate::config::expand_home;
@@ -405,11 +405,11 @@ pub(crate) struct Core {
     seen: HashSet<String>,
     /// The first event of the conversation: truncating there empties it.
     first: String,
-    /// The records to put in place, where they are known better than `items` has them.
-    raw: Option<Value>,
+    /// What goes in place of the conversation, until it is there.
+    moving: Option<Moving>,
     /// What to tell once it is in place.
     placed: Vec<Event>,
-    /// It begins with a conversation that another session had put aside.
+    /// It began with a conversation that wasn't in place yet.
     starting: bool,
     /// What a summary is being written of.
     put: Option<Put>,

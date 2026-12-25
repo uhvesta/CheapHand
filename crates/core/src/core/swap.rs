@@ -8,7 +8,8 @@
 use cheaphand_protocol::Event;
 use serde_json::{Value, json};
 
-use super::{Ask, Core, Fx};
+use super::pills::records;
+use super::{Ask, Core, Fx, said};
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::transcript::{
@@ -32,6 +33,26 @@ pub(super) enum Stage {
 pub(super) struct Withheld {
     call: String,
     text: String,
+}
+
+/// What goes in place of the conversation, as records of the runtime. It is in a file from before
+/// the old one goes until the new one is there: whoever opens the session next puts it in place.
+#[derive(Debug, Clone)]
+pub(super) struct Moving {
+    pub all: Vec<Value>,
+    /// What is there now, and goes back if the runtime doesn't take the other.
+    pub was: Vec<Value>,
+    pub context: u64,
+    /// It is going back.
+    pub back: bool,
+}
+
+pub(super) fn items_of(events: &[Value]) -> Vec<Item> {
+    let mut out = Vec::new();
+    for e in events {
+        fold(&mut out, e.text("type"), e.at("data"));
+    }
+    out
 }
 
 fn read_edit(file: &str, was: &[Item]) -> Result<Vec<Item>, BadTranscript> {
@@ -127,6 +148,7 @@ impl Core {
 
     /// Goes on after a summary, whatever came of it.
     pub(super) fn compacted(&mut self, now: u64, fx: &mut Fx) {
+        self.in_place();
         if self.stage == Stage::Squeezing {
             return self.swapped(now, fx);
         }
@@ -191,6 +213,22 @@ impl Core {
         let Ok(next) = mend(edited, &results) else {
             return;
         };
+        let moving = Moving {
+            all: self.named(&next),
+            was: self.named(&results),
+            context: self.context,
+            back: false,
+        };
+        if let Err(why) = self.keep(&moving) {
+            fx.error(why);
+            self.edited = None;
+            self.squeeze = false;
+            for w in std::mem::take(&mut self.withheld) {
+                fx.results.push((w.call, w.text, true));
+            }
+            return;
+        }
+        self.moving = Some(moving);
         if !self.squeeze {
             let (before, after) = (
                 self.written.len() as u64 / 4,
@@ -206,9 +244,29 @@ impl Core {
         fx.call("session.abort", self.of(json!({})), Ask::SwapAbort);
     }
 
+    /// The conversation as records, with the ids that its messages have now.
+    fn named(&self, items: &[Item]) -> Vec<Value> {
+        let mut all = import_events(items);
+        let mut points = self.points.iter();
+        for e in &mut all {
+            let text = said(e.at("data").text("content"));
+            if e.text("type") == "user.message"
+                && !text.is_empty()
+                && let Some(p) = points.clone().position(|p| p.text == text)
+                && let Some(p) = points.nth(p)
+            {
+                e["id"] = json!(p.id);
+            }
+        }
+        all
+    }
+
     /// The turn has stopped.
     pub(super) fn swap_stopped(&mut self, fx: &mut Fx) {
         self.stage = Stage::Placing;
+        if self.first.is_empty() {
+            return self.swap_emptied(fx);
+        }
         fx.call(
             "session.history.truncate",
             self.of(json!({"eventId": self.first})),
@@ -219,13 +277,14 @@ impl Core {
     pub(super) fn swap_emptied(&mut self, fx: &mut Fx) {
         self.first.clear();
         self.old_points = std::mem::take(&mut self.points);
-        let events = self
-            .raw
-            .take()
-            .unwrap_or_else(|| import_events(&self.items));
+        self.import(fx);
+    }
+
+    fn import(&self, fx: &mut Fx) {
+        let all = self.moving.as_ref().map_or(&[][..], |m| &m.all);
         fx.call(
             "session.history.importConversation",
-            self.of(json!({"events": events})),
+            self.of(json!({"events": records(all)})),
             Ask::SwapImport,
         );
     }
@@ -266,7 +325,7 @@ impl Core {
     fn swapped(&mut self, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
         fx.events.append(&mut self.placed);
-        self.begun();
+        self.in_place();
         self.mind_intent();
         if std::mem::take(&mut self.compacting) {
             if self.stopping {
@@ -293,12 +352,65 @@ impl Core {
         self.flush_waiting(now, fx);
     }
 
-    pub(super) fn swap_failed(&mut self, why: &str, now: u64, fx: &mut Fx) {
-        self.stage = Stage::None;
-        self.compacting = false;
+    /// A step on the way failed. The conversation that was there stays or goes back, and if not
+    /// even that can be, it is in the file.
+    pub(super) fn swap_failed(&mut self, ask: &Ask, why: &str, now: u64, fx: &mut Fx) {
         self.placed.clear();
         self.put = None;
-        fx.error(format!("The changed context can't be put in place: {why}"));
+        self.squeeze = false;
+        let Some(m) = &mut self.moving else {
+            // It is in place, only the model doesn't go on.
+            self.stage = Stage::None;
+            self.compacting = false;
+            fx.error(format!("The model can't go on: {why}"));
+            self.turn_over(true, now, fx);
+            return self.flush_waiting(now, fx);
+        };
+        let there = matches!(ask, Ask::SwapAbort | Ask::SwapEmpty);
+        if m.back || m.was.is_empty() || (there && self.starting) || *ask == Ask::SwapPoints {
+            return self.swap_lost(why, now, fx);
+        }
+        fx.error(format!(
+            "The changed context can't be put in place, so the conversation stays as it was: {why}"
+        ));
+        m.back = true;
+        m.all = std::mem::take(&mut m.was);
+        self.items = items_of(&m.all);
+        self.context = m.context;
+        // Not again until there is clearly more of it.
+        self.floor = self.context + self.context / 10;
+        if !there {
+            let m = m.clone();
+            // The other one in the file does no harm if this one can't be written.
+            let _ = self.keep(&m);
+            return self.import(fx);
+        }
+        self.stage = Stage::None;
+        self.in_place();
+        if self.compacting && !self.stopping {
+            return self.compacted(now, fx);
+        }
+        self.compacting = false;
+        self.turn_over(true, now, fx);
+        self.flush_waiting(now, fx);
+    }
+
+    /// The runtime takes neither, so the conversation is only in the file.
+    fn swap_lost(&mut self, why: &str, now: u64, fx: &mut Fx) {
+        self.stage = Stage::None;
+        self.compacting = false;
+        self.moving = None;
+        if !std::mem::take(&mut self.starting) {
+            fx.error(format!("The conversation can't be put in place: {why}. It is kept, and goes back in when the session is opened again."));
+            return fx.events.push(Event::Stopped);
+        }
+        // Opening it again didn't help.
+        let at = self.set_apart();
+        fx.error(format!(
+            "The conversation can't be put in place: {why}. It is kept in {}.",
+            at.display()
+        ));
+        self.items.clear();
         self.turn_over(true, now, fx);
         self.flush_waiting(now, fx);
     }

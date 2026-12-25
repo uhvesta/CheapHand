@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use cheaphand_protocol::{Event, Point};
 use serde_json::{Value, json};
 
-use super::swap::Stage;
+use super::swap::{Moving, Stage, items_of};
 use super::{Ask, Core, Fx, said};
+use crate::config::write_whole;
 use crate::json::Json;
 use crate::text::first_line;
 use crate::transcript::{Item, encode, fold, pictures};
@@ -54,7 +55,7 @@ fn readable(events: &[Value]) -> String {
 /// The runtime's records as it takes them back, which is with fewer fields than it gives them.
 /// Pictures and files stay with their messages. A call that was cut off gets a result, since a
 /// model accepts none without.
-fn records(events: &[Value]) -> Value {
+pub(super) fn records(events: &[Value]) -> Value {
     let done = |id: &str| {
         events.iter().any(|e| {
             e.text("type") == "tool.execution_complete" && e.at("data").text("toolCallId") == id
@@ -127,6 +128,18 @@ pub(super) struct Put {
     from: usize,
     to: usize,
     pub before: u64,
+}
+
+impl Moving {
+    /// What goes back in place if something else has taken it.
+    pub(super) fn back_to(now: &[Value], context: u64) -> Self {
+        Self {
+            all: now.to_vec(),
+            was: Vec::new(),
+            context,
+            back: false,
+        }
+    }
 }
 
 /// What the file of a pill holds.
@@ -257,14 +270,19 @@ impl Core {
                 .unwrap_or_default()
         };
         let part = (say(put.now.get(from)), say(put.now.get(to)));
-        self.put = Some(put);
         if whole {
+            // The runtime puts its summary in place of the conversation by itself.
+            if let Err(why) = self.keep(&Moving::back_to(&put.now, self.context)) {
+                return self.not_compacted(&why, now, fx);
+            }
+            self.put = Some(put);
             fx.call(
                 "session.history.compact",
                 self.summary_params(&want.focus),
                 Ask::Compact,
             );
         } else {
+            self.put = Some(put);
             let q = question(want, &self.opts.compact_keep, Some((&part.0, &part.1)));
             fx.call(
                 "session.ui.ephemeralQuery",
@@ -389,9 +407,9 @@ impl Core {
         let mut all = put.now[..put.from].to_vec();
         all.push(stands);
         all.extend_from_slice(&put.now[put.to..]);
-        self.context = after;
+        let context = std::mem::replace(&mut self.context, after);
         self.floor = after + after / 10;
-        self.place(&all, fx);
+        self.place(all, put.now, context, now, fx);
     }
 
     /// Puts back what the pill holds, in its place.
@@ -446,9 +464,11 @@ impl Core {
             },
             Event::PillGone { id: id.to_owned() },
         ];
+        let was = all.clone();
         all.splice(at..=at, kept.events);
+        let context = self.context;
         self.context += kept.before;
-        self.place(&all, fx);
+        self.place(all, was, context, now, fx);
     }
 
     /// Shows what a pill holds.
@@ -488,22 +508,52 @@ impl Core {
         })
     }
 
-    /// Between turns or in one: empties the session's history, and puts this in.
-    fn place(&mut self, all: &[Value], fx: &mut Fx) {
-        self.items.clear();
-        for e in all {
-            fold(&mut self.items, e.text("type"), e.at("data"));
+    /// Between turns or in one: empties the session's history, and puts this in place of what `was`
+    /// there, which held `context` tokens.
+    fn place(&mut self, all: Vec<Value>, was: Vec<Value>, context: u64, now: u64, fx: &mut Fx) {
+        let m = Moving {
+            all,
+            was,
+            context,
+            back: false,
+        };
+        let kept = self.keep(&m);
+        self.items = items_of(&m.all);
+        self.moving = Some(m);
+        if let Err(why) = kept {
+            return self.swap_failed(&Ask::SwapEmpty, &why, now, fx);
         }
-        self.raw = Some(records(all));
-        self.stage = Stage::Placing;
-        if self.first.is_empty() {
-            return self.swap_emptied(fx);
+        self.swap_stopped(fx);
+    }
+
+    /// Writes down what goes in place of the conversation, for whoever opens the session next.
+    pub(super) fn keep(&self, m: &Moving) -> Result<(), String> {
+        let path = self.pill_path(START);
+        let text = json!({"events": m.all, "was": m.was}).to_string();
+        std::fs::create_dir_all(self.pill_path(""))
+            .and_then(|()| write_whole(&path, &text))
+            .map_err(|e| format!("{} can't be written: {e}", path.display()))
+    }
+
+    /// What was to go in place is there, or never had to, so the next one who opens the session
+    /// finds the conversation with the runtime.
+    pub(super) fn in_place(&mut self) {
+        self.starting = false;
+        self.moving = None;
+        let path = self.pill_path(START);
+        if std::fs::remove_file(&path).is_err() && path.exists() {
+            // One that stays would take the place of all that is said from now on.
+            let _ = std::fs::write(&path, "");
         }
-        fx.call(
-            "session.history.truncate",
-            self.of(json!({"eventId": self.first})),
-            Ask::SwapEmpty,
-        );
+    }
+
+    /// Puts the file where nobody takes it for one that is to go in place.
+    pub(super) fn set_apart(&self) -> PathBuf {
+        let to = self.pill_path("conversation.json");
+        match std::fs::rename(self.pill_path(START), &to) {
+            Ok(()) => to,
+            Err(_) => self.pill_path(START),
+        }
     }
 
     // ------------------------------------------------------------ going back into one
@@ -550,29 +600,39 @@ impl Core {
         })
     }
 
-    /// The conversation that this session is to begin with, since it went back into a pill.
-    pub(super) fn begins_with(&self) -> Option<Vec<Value>> {
-        let path = self.pill_path(START);
-        let text = std::fs::read_to_string(&path).ok()?;
-        serde_json::from_str(&text).ok()
+    /// The conversation that this session is to begin with, since it went back into a pill, or was
+    /// cut off while another context went in.
+    pub(super) fn begins_with(&self) -> Option<Moving> {
+        let text = std::fs::read_to_string(self.pill_path(START)).ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        let all = v
+            .as_array()
+            .map_or(v.list("events"), Vec::as_slice)
+            .to_vec();
+        (!all.is_empty()).then(|| Moving {
+            all,
+            was: v.list("was").to_vec(),
+            context: 0,
+            back: false,
+        })
     }
 
-    pub(super) fn begin_with(&mut self, all: &[Value], fx: &mut Fx) {
-        self.first.clear();
+    /// Puts it in place of what the runtime `has`.
+    pub(super) fn begin_with(&mut self, m: Moving, has: &Value, fx: &mut Fx) {
+        let first = |e: &&Value| e.text("type") == "user.message";
+        let first = conversation(has)
+            .iter()
+            .find(first)
+            .map(|e| e.text("id").to_owned());
+        self.first = first.unwrap_or_default();
         self.compacting = true;
         self.starting = true;
-        self.place(all, fx);
-    }
-
-    /// It is in place, so the next one who opens the session finds it there.
-    pub(super) fn begun(&mut self) {
-        if std::mem::take(&mut self.starting) {
-            let _ = std::fs::remove_file(self.pill_path(START));
-        }
+        self.moving = Some(m);
+        self.swap_stopped(fx);
     }
 }
 
-/// The file with the conversation that a session begins with.
+/// The file with the conversation that is to go in place when the session is opened.
 pub(crate) const START: &str = "start.json";
 
 /// The id of the pill that a record is.

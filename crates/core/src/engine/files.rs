@@ -557,6 +557,10 @@ impl Engine {
         let pills = |id: &str| session_dir(&core.opts.home, id).join("pills");
         let (from, to) = (pills(&core.session), pills(&b.id));
         for f in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            // What this one still has to put in place is no beginning for the other.
+            if f.file_name() == START {
+                continue;
+            }
             let _ = std::fs::create_dir_all(&to);
             let _ = std::fs::copy(f.path(), to.join(f.file_name()));
         }
@@ -564,7 +568,8 @@ impl Engine {
         let _ = std::fs::copy(intent(&core.session), intent(&b.id));
         if let Some(start) = &b.start {
             let _ = std::fs::create_dir_all(&to);
-            let _ = std::fs::write(to.join(START), serde_json::json!(start).to_string());
+            let start = serde_json::json!(start).to_string();
+            let _ = crate::config::write_whole(&to.join(START), &start);
         }
         let back = b.rewind.then(|| Back {
             session: core.session.clone(),

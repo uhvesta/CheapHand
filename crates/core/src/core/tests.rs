@@ -497,6 +497,77 @@ fn put_in(p: &mut Play) {
     p.reply(|a| *a == Ask::SwapPoints, json!({"events": events}));
 }
 
+/// The runtime can't do the oldest call that fits.
+fn fails(p: &mut Play, ask: &Ask) -> Outgoing {
+    let at = p.calls.iter().position(|c| c.ask == *ask);
+    let call = p
+        .calls
+        .remove(at.unwrap_or_else(|| panic!("no {ask:?}: {:?}", p.calls)));
+    p.act(|c, now, fx| c.reply(ask.clone(), Err("no".into()), now, fx));
+    call
+}
+
+/// Begins to put the whole conversation aside, up to where the session's history is emptied.
+fn begin_pill(p: &mut Play) -> std::path::PathBuf {
+    p.say("one");
+    p.sent();
+    p.turn("one");
+    p.answer("ok");
+    p.tell(Command::Compact {
+        focus: String::new(),
+        with: "S".into(),
+        label: String::new(),
+        from: String::new(),
+        to: String::new(),
+        show: false,
+    });
+    kept(p);
+    p.core.context_path().with_file_name("pills/start.json")
+}
+
+#[test]
+fn a_context_that_doesnt_go_in_leaves_the_one_there_was() {
+    let mut p = Play::new(|_| {});
+    let file = begin_pill(&mut p);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("compacted")
+    );
+    p.say("two");
+    p.reply(|a| *a == Ask::SwapEmpty, json!({}));
+    let new = fails(&mut p, &Ask::SwapImport);
+    assert!(new.params.to_string().contains("{{compacted:"));
+    // What there was goes back, and only then does the next message go out.
+    assert!(p.nothing_sent() && file.exists());
+    let old = p.reply(|a| *a == Ask::SwapImport, json!({}));
+    assert_eq!(old.params["events"][0]["data"]["content"], "one");
+    let events = json!([{"type": "user.message", "id": "n", "data": {"content": "one"}}]);
+    p.reply(|a| *a == Ask::SwapPoints, json!({"events": events}));
+    assert_eq!(p.sent(), "two");
+    assert!(!file.exists());
+    assert!(!p.events.iter().any(|e| matches!(e, Event::Pill { .. })));
+    p.last(|e| matches!(e, Event::Error { text } if text.contains("stays as it was")));
+
+    // If nothing was taken away yet, nothing has to go back.
+    let mut p = Play::new(|_| {});
+    let file = begin_pill(&mut p);
+    p.say("two");
+    fails(&mut p, &Ask::SwapEmpty);
+    assert_eq!(p.sent(), "two");
+    assert!(!file.exists() && !p.calls.iter().any(|c| c.ask == Ask::SwapImport));
+
+    // If neither goes in, it is in the file, and the session ends so that nothing is said past it.
+    let mut p = Play::new(|_| {});
+    let file = begin_pill(&mut p);
+    p.reply(|a| *a == Ask::SwapEmpty, json!({}));
+    fails(&mut p, &Ask::SwapImport);
+    fails(&mut p, &Ask::SwapImport);
+    assert_eq!(p.events.last(), Some(&Event::Stopped));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"one\"") && !text.contains("compacted"));
+}
+
 #[test]
 fn a_long_turn_is_summarized_at_the_next_result() {
     let mut p = Play::new(|o| o.compact_rules = CompactRules::read("100k", &[]).unwrap());
@@ -544,7 +615,13 @@ fn the_models_edit_of_its_context_goes_in_once_every_result_is_there() {
     p.done("1", "edited");
     assert!(p.fx.results.is_empty() && !p.calls.iter().any(|c| c.ask == Ask::SwapAbort));
     p.done("2", "files");
+    // From here on it is in a file, with what it takes the place of.
+    let file = p.core.context_path().with_file_name("pills/start.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(v["events"][0]["data"]["content"], "just this");
+    assert!(v["was"].to_string().contains("files"));
     place(&mut p);
+    assert!(!file.exists());
     assert!(p.calls.iter().any(|c| c.ask == Ask::SwapGo));
     assert_eq!(
         p.core

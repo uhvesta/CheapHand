@@ -254,7 +254,7 @@ pub(crate) fn pictures(files: &[Value]) -> Vec<Value> {
 }
 
 /// The records that `session.history.importConversation` takes.
-pub(crate) fn import_events(items: &[Item]) -> Value {
+pub(crate) fn import_events(items: &[Item]) -> Vec<Value> {
     let record = |kind: &str, data: Value| json!({"type": kind, "data": data});
     let mut out = Vec::new();
     for (n, it) in items.iter().enumerate() {
@@ -284,7 +284,7 @@ pub(crate) fn import_events(items: &[Item]) -> Value {
             }
         }
     }
-    Value::Array(out)
+    out
 }
 
 #[cfg(test)]
