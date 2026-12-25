@@ -283,7 +283,7 @@ async fn fails(s: Start) -> String {
     let mut said = Vec::new();
     while let Some(h) = agent.events.recv().await {
         match h.event {
-            Event::Error { text } => said.push(text),
+            Event::Error { text, .. } => said.push(text),
             Event::Ready { .. } => panic!("it is open"),
             _ => {}
         }

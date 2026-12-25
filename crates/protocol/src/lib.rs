@@ -20,7 +20,7 @@ pub use api::{
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
-    Rule, Schedule, TaskInfo,
+    Rule, Schedule, TaskInfo, Way,
 };
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use notes::{

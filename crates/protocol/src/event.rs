@@ -112,6 +112,35 @@ pub struct ContextPart {
     pub tokens: u64,
 }
 
+/// What the user can do about an error of the model's. Each is a slash command too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    #[default]
+    None,
+    /// Only try again, with [`crate::Command::Retry`], which goes on after the others too.
+    Retry,
+    Login,
+    Model,
+    Compact,
+}
+
+impl Way {
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Retry => "retry",
+            Self::Login => "login",
+            Self::Model => "model",
+            Self::Compact => "compact",
+        }
+    }
+}
+
 /// An answer to choose for [`Event::Question`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -383,9 +412,14 @@ pub enum Event {
     Note {
         text: String,
     },
+    /// `way` is what helps, once the turn is over.
     Error {
         text: String,
+        #[serde(default, skip_serializing_if = "Way::is_none")]
+        way: Way,
     },
+    /// The model broke off and is asked again: what it had written of its answer is void.
+    Again,
     /// The call `call` of the `agent` tool started the session `child`, which goes its own way.
     Child {
         call: String,
@@ -408,6 +442,16 @@ pub enum Event {
     /// began or ended to work or to wait, or its owner changed what is kept about it. It comes to
     /// everybody who asked for the list, with no session.
     Sessions,
+}
+
+impl Event {
+    /// One that nothing helps against but to do something else.
+    pub fn error(text: impl Into<String>) -> Self {
+        Self::Error {
+            text: text.into(),
+            way: Way::None,
+        }
+    }
 }
 
 /// An event, and the sub-agent that it is about if it isn't about the session itself: `agent` is

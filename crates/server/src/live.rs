@@ -193,6 +193,13 @@ impl Live {
                     }
                     return;
                 }
+                (Event::Delta { .. }, Event::Again) => {
+                    let near = |l: &Happened| l.agent == h.agent;
+                    if let Some(at) = self.log.iter().rposition(near) {
+                        self.log.remove(at);
+                    }
+                    return;
+                }
                 (Event::Delta { .. }, Event::Answer { .. }) => {
                     *last = h.clone();
                     return;

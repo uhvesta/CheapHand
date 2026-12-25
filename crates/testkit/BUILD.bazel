@@ -39,6 +39,18 @@ rust_binary(
 )
 
 rust_test(
+    name = "faults",
+    srcs = ["tests/faults.rs"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":testkit",
+        "//crates/core",
+        "//crates/protocol",
+    ],
+)
+
+rust_test(
     name = "engine",
     srcs = ["tests/engine.rs"],
     data = [

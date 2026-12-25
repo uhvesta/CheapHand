@@ -36,7 +36,6 @@ impl Play {
             user_home: "/home/me".into(),
             roots: vec![dir.path().into()],
             trusted: true,
-            ..Ground::default()
         };
         let mut p = Self {
             core,
@@ -567,7 +566,7 @@ fn a_context_that_doesnt_go_in_leaves_the_one_there_was() {
     assert_eq!(p.sent(), "two");
     assert!(!file.exists());
     assert!(!p.events.iter().any(|e| matches!(e, Event::Pill { .. })));
-    p.last(|e| matches!(e, Event::Error { text } if text.contains("stays as it was")));
+    p.last(|e| matches!(e, Event::Error { text, .. } if text.contains("stays as it was")));
 
     // If nothing was taken away yet, nothing has to go back.
     let mut p = Play::new(|_| {});
@@ -1112,7 +1111,7 @@ fn a_profile_that_cant_be_used_stops_the_session() {
     });
     assert!(!p.fx.open);
     assert!(
-        matches!(p.events.as_slice(), [Event::Error { text }, Event::Stopped] if text.starts_with("No profile is for the model wee."))
+        matches!(p.events.as_slice(), [Event::Error { text, .. }, Event::Stopped] if text.starts_with("No profile is for the model wee."))
     );
     let mut p = with_copilot("wee", &[("wee", true)], |_| {});
     p.core.effort = "high".into();

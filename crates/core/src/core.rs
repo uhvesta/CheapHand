@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use cheaphand_protocol::{
     AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
-    Queued, Rule, Schedule, TaskInfo, Verdict,
+    Queued, Rule, Schedule, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
@@ -278,7 +278,15 @@ impl Fx {
     }
 
     fn error(&mut self, text: impl Into<String>) {
-        self.events.push(Event::Error { text: text.into() });
+        self.failed(text, Way::None);
+    }
+
+    /// An error that the user has a way out of.
+    fn failed(&mut self, text: impl Into<String>, way: Way) {
+        self.events.push(Event::Error {
+            text: text.into(),
+            way,
+        });
     }
 }
 
@@ -469,6 +477,13 @@ pub(crate) struct Core {
     landing: Landing,
     /// The start of an answer that may be a word to the harness.
     held: Option<String>,
+    /// The front ends have pieces of an answer that isn't whole yet.
+    writing: bool,
+    /// What the model was given last, and the same once it is known that it never got there.
+    sent: String,
+    unsent: Option<String>,
+    /// It goes on from an error as soon as it is open.
+    again: bool,
     last_answer: String,
 }
 
@@ -739,6 +754,7 @@ impl Core {
             }),
             Command::Goal { text } => self.set_goal(&text, now, fx),
             Command::Resume => self.resume_goal(now, fx),
+            Command::Retry => self.retry(now, fx),
             Command::Intent { to, text } => self.change_intent(to, &text, fx),
             Command::Btw { text } if self.ready => {
                 fx.call(
@@ -914,6 +930,7 @@ impl Core {
             Some(word) => format!("{prompt}\n\n{}", aside(&word)).trim().to_owned(),
             None => prompt,
         };
+        self.sent.clone_from(&prompt);
         let named = images_in(&said(&prompt));
         let files: Vec<_> = named
             .iter()
@@ -929,6 +946,10 @@ impl Core {
     }
 
     fn flush_waiting(&mut self, now: u64, fx: &mut Fx) {
+        // A message is a way on too.
+        if std::mem::take(&mut self.again) && self.waiting.is_empty() {
+            return self.retry(now, fx);
+        }
         for t in std::mem::take(&mut self.waiting) {
             self.send(&t, now, fx);
         }

@@ -187,6 +187,9 @@ pub enum Command {
     },
     /// Goes on with a goal that is paused.
     Resume,
+    /// Goes on from where the model failed. A message that never reached it is sent again, and
+    /// nothing that was done is done twice.
+    Retry,
     /// Pins, changes or takes away what the user wants of the session, answered by
     /// [`crate::Event::Intent`].
     Intent {

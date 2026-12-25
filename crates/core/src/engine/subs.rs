@@ -169,9 +169,9 @@ impl Engine {
     /// with its conversation.
     pub(super) async fn say_to_sub(&mut self, call: &str, text: String) {
         let Some(who) = self.sub_of(call) else {
-            return self.tell(Event::Error {
-                text: "That sub-agent can't be talked to any more.".to_owned(),
-            });
+            return self.tell(Event::error(
+                "That sub-agent can't be talked to any more.".to_owned(),
+            ));
         };
         let c = Command::Prompt { text, queue: false };
         self.with(&who, |core, now, fx| core.command(c, now, fx))
@@ -254,7 +254,7 @@ impl Engine {
                 let how = if *aborted { "stopped" } else { "done" };
                 s.ended.get_or_insert((how.to_owned(), !aborted));
             }
-            Event::Error { text } => {
+            Event::Error { text, .. } => {
                 // Its session didn't open, or the model failed.
                 if s.answer.is_empty() {
                     s.answer.clone_from(text);

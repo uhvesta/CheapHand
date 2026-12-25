@@ -121,7 +121,7 @@ pub(crate) async fn login(h: &Here) -> Result<ExitCode, Stop> {
                 say(format!("Signed in as {login}."));
                 return Ok(ExitCode::SUCCESS);
             }
-            Event::Error { text } => return Err(Stop { code: 1, why: text }),
+            Event::Error { text, .. } => return Err(Stop { code: 1, why: text }),
             _ => {}
         }
     }

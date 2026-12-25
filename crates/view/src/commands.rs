@@ -33,6 +33,7 @@ const BUILTINS: &[Builtin] = &[
     c("cd", "[FOLDER]", "start a new session in another folder"),
     c("resume", "[WORDS]", "go on with an earlier session"),
     c("rewind", "", "go back to an earlier message, with or without the files"),
+    c("retry", "", "go on from where the model failed"),
     c("undo", "", "put back the files the last turn changed"),
     c("fork", "", "go on in a copy, from here or an earlier message"),
     c("diff", "", "what the last turn changed in the files"),

@@ -3,7 +3,7 @@
 use cheaphand_protocol::{Event, LONG, McpServer, ModelInfo, Quota};
 use serde_json::{Value, json};
 
-use super::events::{mcp_server, plain_model};
+use super::events::{explain, mcp_server, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
@@ -387,7 +387,10 @@ impl Core {
                 fx.events.push(Event::Stopped);
             }
             Ask::Send => {
-                fx.error(why);
+                // It never got to the conversation, so it goes along with the next try.
+                self.unsent = Some(std::mem::take(&mut self.sent)).filter(|s| !s.is_empty());
+                let (text, way) = explain(&json!({"message": why}), &self.opts);
+                fx.failed(text, way);
                 self.mind_intent();
                 self.failed = true;
                 self.turn_over(false, now, fx);

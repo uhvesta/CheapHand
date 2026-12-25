@@ -4,7 +4,7 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
-use cheaphand_protocol::Event;
+use cheaphand_protocol::{Event, Way};
 use scene::{Scene, answer, delta, done, end, permission, start, user, wide};
 
 const DIFF: &str = "diff --git a/src/cart.rs b/src/cart.rs
@@ -40,6 +40,45 @@ fn a_task_that_is_done() {
     let mut s = Scene::ready();
     done(&mut s);
     s.check("done");
+}
+
+#[test]
+fn an_error_offers_a_way_on() {
+    let mut s = Scene::ready();
+    let fails = |text: &str, way| Event::Error {
+        text: text.into(),
+        way,
+    };
+    s.all([
+        user("run the checks and fix what fails"),
+        Event::Busy,
+        fails(
+            "The connection to the model broke off.\nCheck the network, then go on with /retry.",
+            Way::Retry,
+        ),
+        Event::Idle { aborted: false },
+        Event::Busy,
+        start("1", "bash", "cargo test -q"),
+        end("1", true, "ok. 24 passed", 900),
+        fails(
+            "The model's provider wants more credits: none are left.\nPick another model with /model, or look at your Copilot plan's allowance. Then go on with /retry.",
+            Way::Model,
+        ),
+    ]);
+    // Where the button comes to stand; there is none while the turn may go on.
+    let again = |s: &mut Scene| {
+        s.draw();
+        s.click(522., 289.);
+        s.settle();
+        s.asked("session.retry").len()
+    };
+    assert_eq!(again(&mut s), 0);
+    s.on(Event::Idle { aborted: false });
+    s.point(10., 500.);
+    s.check("failed");
+    assert_eq!(again(&mut s), 1);
+    s.on(Event::Busy);
+    assert_eq!(again(&mut s), 1);
 }
 
 #[test]

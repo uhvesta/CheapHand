@@ -1,10 +1,10 @@
 //! What the runtime says happens in the session.
 
-use cheaphand_protocol::{Event, McpServer, Point};
+use cheaphand_protocol::{Event, McpServer, Point, Way};
 use serde_json::Value;
 
 use super::swap::Stage;
-use super::{Core, Fx, said};
+use super::{Core, CoreOptions, Fx, said};
 use crate::json::Json;
 use crate::text::first_line;
 use crate::transcript::fold;
@@ -66,48 +66,96 @@ fn tool_end(data: &Value) -> Event {
     }
 }
 
-/// What went wrong with the model, and what the user can do about it. `own` says that the model
-/// comes from a provider in the settings and not from Copilot.
-pub(super) fn explain(data: &Value, own: bool) -> String {
+/// What the runtime tells of its own tries, before the error itself.
+const TRIED: &str = "Last error: ";
+
+/// The runtime's words without what only its makers can read.
+fn plain(message: &str, status: u64) -> String {
+    let last = message.rsplit_once(TRIED).map_or(message, |(_, e)| e);
+    let broke = [
+        "ECONNRESET",
+        "reading a body",
+        "error sending request",
+        "connection closed",
+    ];
+    if status == 0 && broke.iter().any(|b| last.contains(b)) {
+        return "The connection to the model broke off.".to_owned();
+    }
+    let lines: Vec<_> = last
+        .lines()
+        // Its advice names settings that cheaphand doesn't have.
+        .filter(|l| !l.trim_start().starts_with("Check "))
+        .collect();
+    let text = lines.join("\n");
+    let text = text.trim();
+    // `500 Overloaded` is for programs.
+    let code = text.split_once(' ').filter(|(c, _)| {
+        c.len() == 3 && c.starts_with(['4', '5']) && c.bytes().all(|b| b.is_ascii_digit())
+    });
+    match code {
+        Some((c, rest)) if !rest.trim().is_empty() => {
+            let who = match c {
+                "429" => "The model is over its rate limit",
+                "401" | "403" => "The model's provider doesn't let you in",
+                "402" => "The model's provider wants more credits",
+                _ if c.starts_with('5') => "The model's provider has trouble",
+                _ => "The model's provider refused",
+            };
+            format!("{who}: {}", rest.trim())
+        }
+        _ if text.is_empty() => "The model failed.".to_owned(),
+        _ => text.to_owned(),
+    }
+}
+
+/// What went wrong with the model, and what the user can do about it.
+pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
     let (kind, code, status) = (
         data.text("errorType"),
         data.text("errorCode"),
         data.num("statusCode"),
     );
-    // The runtime's own advice names settings that cheaphand doesn't have.
-    let kept: Vec<_> = data
-        .text("message")
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("Check "))
-        .collect();
-    let text = Some(kept.join("\n").trim().to_owned())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "The model failed.".to_owned());
-    let hint = if kind == "authentication"
+    let text = plain(data.text("message"), status);
+    let has = |words: &[&str]| words.iter().any(|w| text.to_lowercase().contains(w));
+    let (hint, way) = if kind == "authentication"
         || status == 401
         || code == "no_account"
         || data.text("remediation") == "sign_in"
+        || text.starts_with("Not authenticated")
     {
-        if own {
-            "Check the key in the environment variable that \"api_key_env\" of your provider names."
+        if opts.own_provider {
+            let hint = "Check the key in the environment variable that \"api_key_env\" of your provider names. Start cheaphand again after that, and go on with /retry.";
+            (hint, Way::Retry)
         } else {
-            "Sign in with /login."
+            ("Sign in with /login, then go on with /retry.", Way::Login)
         }
     } else if kind == "quota" || status == 402 {
-        "Pick another model with /model, or look at your Copilot plan's allowance."
+        let hint = "Pick another model with /model, or look at your Copilot plan's allowance. Then go on with /retry.";
+        (hint, Way::Model)
     } else if kind == "rate_limit" || status == 429 {
-        "Send the message again in a while, or pick another model with /model."
-    } else if status == 404 || code.contains("model") {
-        "Pick another model with /model."
-    } else if status == 0 && (kind == "connection" || kind == "network" || text.contains("onnect"))
+        let hint = "Go on with /retry in a while, or pick another model with /model.";
+        (hint, Way::Retry)
+    } else if code == "request_too_large"
+        || status == 413
+        || has(&["too long", "context length", "too large"])
     {
-        "Check the network, then send the message again."
-    } else if code == "request_too_large" {
-        "Make room with /compact, or go back with /rewind."
+        let hint = "Make room with /compact, then go on with /retry. Or go back with /rewind.";
+        (hint, Way::Compact)
+    } else if status == 404 || code.contains("model") {
+        let hint = "Pick another model with /model, then go on with /retry.";
+        (hint, Way::Model)
+    } else if status == 0
+        && (kind == "connection" || kind == "network" || has(&["connect", "network", "timed out"]))
+    {
+        ("Check the network, then go on with /retry.", Way::Retry)
     } else {
-        return text;
+        ("Go on with /retry.", Way::Retry)
     };
-    format!("{text}\n{hint}")
+    if opts.child {
+        // Whoever started it hears of it, and decides.
+        return (text, Way::None);
+    }
+    (format!("{text}\n{hint}"), way)
 }
 
 pub(super) fn mcp_server(s: &Value) -> McpServer {
@@ -237,7 +285,8 @@ impl Core {
                     self.compaction(data, now, fx)
                 }
                 "session.error" if self.stage != Stage::Aborting => {
-                    fx.error(explain(data, self.opts.own_provider))
+                    let (text, way) = explain(data, &self.opts);
+                    fx.failed(text, way);
                 }
                 _ => {}
             }
@@ -304,11 +353,19 @@ impl Core {
             }
             "session.error" => {
                 self.failed = true;
-                fx.error(explain(data, self.opts.own_provider));
+                self.writing = false;
+                let (text, way) = explain(data, &self.opts);
+                fx.failed(text, way);
             }
-            "assistant.turn_retry" if !self.retried => {
+            "assistant.turn_retry" => {
+                // What it wrote so far comes again, from the beginning.
+                if std::mem::take(&mut self.writing) {
+                    fx.events.push(Event::Again);
+                }
                 // Once a turn is enough: the runtime may try for a while.
-                self.retried = true;
+                if std::mem::replace(&mut self.retried, true) {
+                    return;
+                }
                 let why = if data.text("reason") == "rate_limit" {
                     "The model is over its rate limit for now."
                 } else {

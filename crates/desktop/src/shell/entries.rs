@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use cheaphand_protocol::{ContextPart, FileChange};
+use cheaphand_protocol::{ContextPart, FileChange, Way};
 use cheaphand_text::{count, first_line, plural};
 use cheaphand_view::{
     Body, Brief, Call, CallState, Entry, Pill, Shown, clean, plain_command, tail_lines,
@@ -152,6 +152,7 @@ impl Shell {
                     _ => self.body(front, e, c.shown(at, false), cx),
                 },
             };
+            let inner = div().child(inner).children(self.ways(c.way_on(e.key), cx));
             let above = match &piece {
                 // As much as between the paragraphs of one text.
                 Some((p, _)) if part > 0 => gap_over(p.level),
@@ -252,6 +253,45 @@ impl Shell {
                 .context(parts, *limit, *compact_at, profile)
                 .into_any_element(),
         }
+    }
+
+    /// What helps against an error, to press.
+    fn ways(&self, way: Way, cx: &Context<Self>) -> Option<gpui::Div> {
+        let l = self.look;
+        let one = |command: &'static str, name: &'static str, first: bool| {
+            div()
+                .id(SharedString::from(format!("way-{command}")))
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .map(|e| {
+                    if first {
+                        e.bg(l.accent).text_color(l.on_accent)
+                    } else {
+                        e.border_1()
+                            .border_color(l.line)
+                            .hover(move |s| s.bg(l.hover))
+                    }
+                })
+                .on_click(self.does(Do::Slash(command.to_owned()), cx))
+                .child(name)
+        };
+        let help = match way {
+            Way::None => return None,
+            Way::Retry => None,
+            Way::Login => Some("Sign in"),
+            Way::Model => Some("Pick a model"),
+            Way::Compact => Some("Make room"),
+        };
+        let row = div().pl(px(28.)).pt(px(8.)).flex().gap(px(8.));
+        Some(
+            row.children(help.map(|name| one(way.command(), name, true)))
+                .child(one("retry", "Try again", help.is_none())),
+        )
     }
 
     /// An answer, or a part of one. The last has what can be done with it under it.

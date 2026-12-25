@@ -4,6 +4,7 @@
 use cheaphand_protocol::{AgentMode, Choice, Event, GoalState};
 use serde_json::{Value, json};
 
+use super::swap::Stage;
 use super::{Ask, Core, Fx, Using, aside, schedule_of};
 use crate::json::Json;
 use crate::text::{first_line, span};
@@ -54,6 +55,8 @@ const AUTOPILOT: &str = "Autopilot: nobody is there to answer. Decide open quest
 const AUTOPILOT_OVER: &str = "Autopilot is off: the user is there again.";
 const LANDED: &str = "Is the task done and checked? If not, go on with it. If it is, reply with only DONE. If you can't go on without the user, reply with only BLOCKED: and what you need.";
 const SPENT: &str = "The credits for this are used up. Stop here and say where things stand.";
+const FAILED: &str = "The model failed.";
+const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
 const NOBODY: &str = "Nobody is there to answer. Decide it yourself, and say what you assumed.";
 
 /// What the model says to the harness when it is asked whether it is done.
@@ -209,12 +212,14 @@ impl Core {
             }
         }
         let text = self.held.take().unwrap_or_else(|| text.to_owned());
+        self.writing = true;
         fx.events.push(Event::Delta { text });
     }
 
     /// A whole message of the model's.
     pub(super) fn answered(&mut self, text: &str, fx: &mut Fx) {
         self.held = None;
+        self.writing = false;
         self.last_answer = text.to_owned();
         self.find_intent(text, fx);
         if !text.is_empty() && !(self.landing.asked && word_of(text).is_some()) {
@@ -248,8 +253,12 @@ impl Core {
         }
         self.busy = false;
         fx.events.push(Event::Idle { aborted });
-        // A queued message is the next thing to do, but not after a stop: the user is there.
-        if !aborted && let Some(next) = self.queue.pop_front() {
+        // A queued message is the next thing to do, but not after a stop: the user is there. And
+        // where the model just failed it would only fail as well.
+        if !aborted
+            && !self.failed
+            && let Some(next) = self.queue.pop_front()
+        {
             self.push_queue(fx);
             self.prompt(next.text, false, now, fx);
         }
@@ -262,10 +271,10 @@ impl Core {
         if self.failed {
             if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
                 g.state = GoalState::Paused;
-                g.why = "The model failed.".to_owned();
+                g.why = FAILED.to_owned();
                 self.push_goal(fx);
             } else if self.mode == AgentMode::Autopilot {
-                self.landed("failed", "The model failed.", fx);
+                self.landed("failed", FAILED, fx);
             }
             return false;
         }
@@ -453,6 +462,25 @@ impl Core {
         } else {
             fx.note("The session isn't open yet. Try again in a moment.");
         }
+    }
+
+    /// Goes on from where the model failed.
+    pub(super) fn retry(&mut self, now: u64, fx: &mut Fx) {
+        if self.busy {
+            return fx.note("The model is at work.");
+        }
+        if !self.ready || self.stage != Stage::None {
+            self.again = true;
+            return;
+        }
+        let paused = |g: &Goal| g.state == GoalState::Paused && g.why == FAILED;
+        if self.unsent.is_none() && self.goal.as_ref().is_some_and(paused) {
+            return self.resume_goal(now, fx);
+        }
+        let prompt = self.unsent.take().unwrap_or_else(|| aside(AGAIN));
+        self.land_anew();
+        self.begin(now, fx);
+        self.deliver(prompt, fx);
     }
 
     pub(super) fn goal_checked(&mut self, answer: Result<&str, &str>, now: u64, fx: &mut Fx) {

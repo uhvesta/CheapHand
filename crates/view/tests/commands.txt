@@ -73,6 +73,9 @@
     after two turns, forked, rewound: [Back to before: write numbers: 1 lines, Files only]
     while it works: · The model is working. Stop it first, with Esc.
     while it asks: [Back to before: touch it: 1 lines, Files only]
+/retry
+    new, after two turns, while it asks, forked, rewound: (Nothing went wrong. Say how to go on.)
+    while it works: (The model is at work.)
 /fork
     new: · There is nothing to fork yet.
     after two turns, forked: [Copy the conversation from where?: 3 lines, From here, with everything so far]

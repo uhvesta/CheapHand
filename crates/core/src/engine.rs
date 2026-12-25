@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Verdict,
+    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Verdict, Way,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -510,12 +510,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let runtime = match Runtime::start(&program, &s.env, log).await {
             Ok(r) => r,
             Err(e) => {
-                let _ = out.send(
-                    Event::Error {
-                        text: e.to_string(),
-                    }
-                    .into(),
-                );
+                let _ = out.send(Event::error(e.to_string()).into());
                 let _ = out.send(Event::Stopped.into());
                 return;
             }
@@ -604,7 +599,8 @@ impl Engine {
                 () = tokio::time::sleep_until(pieces.unwrap_or(self.from)), if pieces.is_some() => self.tell_pieces(),
                 () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
                 () = self.runtime.ended() => {
-                    self.tell(Event::Error { text: "The Copilot runtime ended.".to_owned() });
+                    let text = "The Copilot runtime stopped by itself. What was said is kept.\nGo on with /retry.";
+                    self.tell(Event::Error { text: text.to_owned(), way: Way::Retry });
                     break;
                 }
             }
@@ -691,9 +687,7 @@ impl Engine {
         match c {
             Command::Run { name, args } => {
                 let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
-                    return self.tell(Event::Error {
-                        text: format!("There is no command /{name}."),
-                    });
+                    return self.tell(Event::error(format!("There is no command /{name}.")));
                 };
                 let text = p.fill(&args);
                 self.know_images(&text);
@@ -914,9 +908,9 @@ impl Engine {
         }
         for (rule, remove) in fx.keep {
             if let Err(e) = keep_rule(&self.c, &self.kit.place.main, &rule, remove) {
-                self.tell(Event::Error {
-                    text: format!("The rule holds for this session only: {e}."),
-                });
+                self.tell(Event::error(format!(
+                    "The rule holds for this session only: {e}."
+                )));
             }
         }
         if mine {
@@ -1114,9 +1108,7 @@ impl Engine {
                 self.with_core(|c, _, fx| c.start(fx)).await;
             }
             Err(e) => {
-                self.tell(Event::Error {
-                    text: e.to_string(),
-                });
+                self.tell(Event::error(e.to_string()));
                 self.ended = true;
             }
         }

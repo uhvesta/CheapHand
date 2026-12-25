@@ -144,6 +144,7 @@ Commands all take `session`:
 | `session.goal` | `text` | Works toward it until a check finds it met. Without `text`, gives the goal up |
 | `session.intent` | `to` (`pin`, `unpin`, `clear`, `back`, `draft`), `text` | What the user wants of the session. `pin`: the agent hears it once, has it put back word for word after a summary, and gives it to sub-agents; without `text` the draft is pinned. `unpin`: it stays where it stands, and nothing more is done with it. `clear`: the agent hears that it no longer holds. `back` takes the last change back. `draft` keeps `text` to be pinned later |
 | `session.resume` | | Goes on with a goal that is paused |
+| `session.retry` | | Goes on from where the model failed. A message that never reached the model is sent again, and nothing that was done is done twice |
 | `session.btw` | `text` | Asks on the side: the model sees the conversation, and the conversation not the question. An `aside` event has the answer |
 | `session.schedule` | `text`, `seconds`, `once` | Sends `text` every so many seconds, or once after them |
 | `session.unschedule` | `id` | |
@@ -177,6 +178,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `busy`, `idle` | `aborted` (of `idle`) | The model's turn begins and ends |
 | `delta`, `thinking` | `text` | Pieces of the answer and of the model's reasoning |
 | `answer` | `text` | The whole message that the `delta`s before it made |
+| `again` | | The model broke off and is asked again: the `delta`s since the last `answer` are void |
 | `tool_start` | `id`, `tool`, `args` | A tool call; for `bash`, `args` is the command. The tool `!` is the user's own command |
 | `tool_output` | `id`, `text` | A piece of its output |
 | `tool_end` | `id`, `ok`, `output`, `ms` | Its result, whole, in place of the pieces |
@@ -215,7 +217,8 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `compacted` | `before`, `after`, `summary` | The runtime summarized by itself, because a single step ran far past the limit |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
-| `note`, `error` | `text` | For the user to read |
+| `note` | `text` | For the user to read |
+| `error` | `text`, `way` | The same. `way` is what the user can do about it: `retry`, `login`, `model` or `compact`. After each of them `session.retry` goes on |
 | `stopped` | | The session is closed |
 
 **Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. That `tool_start` may itself have an `agent`: a sub-agent that `agent_depth` lets start others, to any level, and each ends before the one that began it. Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.

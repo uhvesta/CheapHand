@@ -414,6 +414,32 @@ $ cargo test  4.2s · 30 lines
 › Ask for something, or / for commands
 Fix the cart total                               gpt-x high · 12.3k/160k
 
+=== an error
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+· The model didn't answer. Trying again…
+
+  I'll look
+
+! The connection to the model broke off.
+  Check the network, then go on with /retry.
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
 === autopilot with a goal
 cheaphand 0.2.0
 ~/shop

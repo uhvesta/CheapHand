@@ -209,7 +209,7 @@ pub(crate) async fn models(h: &Here) -> Result<ExitCode, Stop> {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            Event::Error { text } => return Err(Stop { code: 1, why: text }),
+            Event::Error { text, .. } => return Err(Stop { code: 1, why: text }),
             Event::Note { text } => say(text),
             _ => {}
         }

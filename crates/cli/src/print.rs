@@ -158,7 +158,7 @@ impl Outcome {
             } => {
                 self.usage = json!({"context": context, "limit": limit, "input": input, "output": output, "cached": cached, "millicredits": millicredits});
             }
-            Event::Error { text } => {
+            Event::Error { text, .. } => {
                 self.why.clone_from(text);
                 return !self.ready;
             }
@@ -201,7 +201,7 @@ fn narrate(e: &Happened) {
         }
         Event::Landed { how, why } if !why.is_empty() => say(format!("{how}: {why}")),
         Event::Note { text } => say(format!("{lead}note: {text}")),
-        Event::Error { text } => say(format!("{lead}error: {text}")),
+        Event::Error { text, .. } => say(format!("{lead}error: {text}")),
         Event::ContextEdited { before, after } => say(format!(
             "  the model edited its context: about {} to {} tokens",
             count(*before),

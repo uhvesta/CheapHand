@@ -62,7 +62,7 @@ pub fn told_in(log: &[Happened]) -> String {
                 "\n> On the side: {question}\n>\n> {}\n",
                 answer.trim().replace('\n', "\n> ")
             )),
-            Event::Error { text } => {
+            Event::Error { text, .. } => {
                 out.push_str(&format!("\n> Error: {}\n", text.replace('\n', "\n> ")))
             }
             _ => {}

@@ -245,6 +245,7 @@ const TYPED: &[&str] = &[
     "/settings sandbox",
     "/rewind",
     "/undo",
+    "/retry",
     "/fork",
     "/diff",
     "/intent",

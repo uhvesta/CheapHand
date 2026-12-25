@@ -391,7 +391,7 @@ fn commands_are_offered_while_one_is_typed() {
     t.0.typed("/re", 3);
     let l = t.labels();
     assert!(
-        l.starts_with(&["/resume".into(), "/rewind".into(), "/review".into()]),
+        l.starts_with(&["/resume".into(), "/rewind".into(), "/retry".into()]),
         "{l:?}"
     );
     assert!(l.contains(&"/release".into()));
@@ -657,14 +657,38 @@ fn the_user_hears_of_what_waits_while_they_are_away() {
     heard(None, Event::Busy);
     assert_eq!(heard(Some(true), Event::Idle { aborted: false }), None);
     heard(None, Event::Busy);
-    let e = heard(
-        None,
-        Event::Error {
-            text: "It\u{1b}[31m broke".into(),
-        },
-    );
+    let e = heard(None, Event::error("It\u{1b}[31m broke"));
     assert_eq!(e.unwrap().2, "It broke");
     assert_eq!(heard(None, Event::Idle { aborted: false }), None);
+}
+
+#[test]
+fn an_error_says_what_helps_until_it_goes_on() {
+    let mut t = T::new();
+    t.on(Event::User { text: "go".into() });
+    t.on(Event::Busy);
+    t.on(Event::Delta {
+        text: "half".into(),
+    });
+    t.on(Event::Again);
+    assert!(
+        !t.0.entries
+            .iter()
+            .any(|e| matches!(e.body, Body::Answer(_)))
+    );
+    t.on(Event::Error {
+        text: "No credits".into(),
+        way: Way::Model,
+    });
+    let key = t.0.entries.last().unwrap().key;
+    // Not while the turn may still go on.
+    assert_eq!(t.0.way_on(key), Way::None);
+    t.on(Event::Idle { aborted: false });
+    assert_eq!(t.0.way_on(key), Way::Model);
+    let asked = t.say("/retry");
+    assert!(asked.iter().any(|a| a.0 == "session.retry"), "{asked:?}");
+    t.on(Event::Busy);
+    assert_eq!(t.0.way_on(key), Way::None);
 }
 
 #[test]

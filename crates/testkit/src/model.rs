@@ -23,6 +23,8 @@ pub struct Say {
     pace: Duration,
     /// How many letters of a call's arguments come at once; all of them for 0.
     letters: usize,
+    /// The connection breaks after so many pieces.
+    cut: Option<usize>,
 }
 
 pub fn says(text: &str) -> Say {
@@ -75,6 +77,20 @@ impl Say {
         Self { letters, ..self }
     }
 
+    /// The connection breaks after so many of its words.
+    pub fn cut_after(self, words: usize) -> Self {
+        Self {
+            // The headers and the first piece have none.
+            cut: Some(words + 2),
+            ..self
+        }
+    }
+
+    /// Calls a tool with what isn't JSON.
+    pub fn garbled(self, tool: &str) -> Self {
+        self.and(tool, Value::Null)
+    }
+
     fn response(&self, n: usize) -> String {
         if self.status != 0 {
             let body = json!({"error": {"message": self.text, "type": "error"}}).to_string();
@@ -98,7 +114,12 @@ impl Say {
             out += &chunk(json!({"content": w}), Value::Null);
         }
         for (i, (tool, args)) in self.calls.iter().enumerate() {
-            let args: Vec<char> = args.to_string().chars().collect();
+            let args = if args.is_null() {
+                "{\"command\": \"ls".to_owned()
+            } else {
+                args.to_string()
+            };
+            let args: Vec<char> = args.chars().collect();
             let letters = if self.letters == 0 {
                 args.len()
             } else {
@@ -198,6 +219,11 @@ impl Model {
         Self { url, asked, server }
     }
 
+    /// Nobody answers at its address any more.
+    pub fn leave(&self) {
+        self.server.abort();
+    }
+
     /// Every request so far.
     pub fn asked(&self) -> Vec<Value> {
         whole(&self.asked).clone()
@@ -267,6 +293,15 @@ async fn answer(
     }
     tokio::time::sleep(say.after).await;
     let response = say.response(n);
+    if let Some(n) = say.cut {
+        for part in response.split_inclusive("\n\n").take(n) {
+            s.write_all(part.as_bytes()).await.ok()?;
+            tokio::time::sleep(say.pace).await;
+        }
+        // What was sent is there before the end is.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        return s.set_zero_linger().ok();
+    }
     if say.pace.is_zero() {
         s.write_all(response.as_bytes()).await.ok()?;
     } else {

@@ -724,7 +724,7 @@ async fn going_back_takes_the_files_along() {
         mine: false,
     };
     s.tell(rewind.clone());
-    s.until(|e| matches!(e, Event::Error { text } if text.contains("Look first")))
+    s.until(|e| matches!(e, Event::Error { text, .. } if text.contains("Look first")))
         .await;
     s.tell(Command::Plan { at });
     let Event::Plan { files, .. } = s.until(|e| matches!(e, Event::Plan { .. })).await.event else {
@@ -818,7 +818,7 @@ async fn a_model_that_fails_is_explained() {
     assert!(
         s.seen
             .iter()
-            .any(|h| matches!(&h.event, Event::Error { text } if text.contains("api_key_env"))),
+            .any(|h| matches!(&h.event, Event::Error { text, .. } if text.contains("api_key_env"))),
         "{}",
         s.told()
     );

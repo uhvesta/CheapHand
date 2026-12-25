@@ -258,7 +258,7 @@ impl Chat {
                 }
             }),
             Event::Note { text } => self.note(format!("Sub-agent: {text}")),
-            Event::Error { text } => self.error(format!("Sub-agent: {text}")),
+            Event::Error { text, .. } => self.error(format!("Sub-agent: {text}")),
             _ => {}
         }
     }
@@ -277,6 +277,14 @@ impl Chat {
         }
         self.written();
         self.add(body).live = true;
+    }
+
+    /// What helps against the last error shows from now on, or no more.
+    fn way_changes(&mut self) {
+        let key = self.way.map(|w| w.0);
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| Some(e.key) == key) {
+            e.rev += 1;
+        }
     }
 
     /// Nothing is being written any more.
@@ -466,6 +474,8 @@ impl Chat {
                 if !self.busy {
                     self.since = self.now;
                 }
+                self.way_changes();
+                self.way = None;
                 self.busy = true;
             }
             Event::Idle { aborted } => self.idle(aborted),
@@ -612,7 +622,13 @@ impl Chat {
             }),
             Event::SignedIn { login } => self.note(format!("Signed in as {login}.")),
             Event::Note { text } => self.note(text),
-            Event::Error { text } => {
+            Event::Again => {
+                let half = |e: &Entry| e.live && matches!(e.body, Body::Answer(_));
+                if self.entries.last().is_some_and(half) {
+                    self.entries.pop();
+                }
+            }
+            Event::Error { text, way } => {
                 self.choosing = super::Choosing::default();
                 self.shows = None;
                 self.compacting = false;
@@ -620,6 +636,8 @@ impl Chat {
                     self.notify(NoticeKind::Error, &text);
                 }
                 self.error(text);
+                let last = self.entries.last().map(|e| e.key);
+                self.way = last.filter(|_| !way.is_none()).map(|key| (key, way));
             }
             Event::Stopped => {
                 self.written();
@@ -628,11 +646,15 @@ impl Chat {
                 self.ready = false;
                 self.compacting = false;
                 self.questions.clear();
-                self.note(if self.has_talk() {
-                    "The session ended. Your next message goes on from here."
-                } else {
-                    "The session ended. Your next message starts a new one."
-                });
+                self.way_changes();
+                // An error may have said what to do.
+                if self.way.is_none() {
+                    self.note(if self.has_talk() {
+                        "The session ended. Your next message goes on from here."
+                    } else {
+                        "The session ended. Your next message starts a new one."
+                    });
+                }
             }
         }
     }
@@ -685,6 +707,7 @@ impl Chat {
     }
 
     fn idle(&mut self, aborted: bool) {
+        self.way_changes();
         self.written();
         self.noted.clear();
         if self.busy && !aborted {

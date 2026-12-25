@@ -22,6 +22,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/cd [FOLDER]` | Start a new session in another folder |
 | `/resume [WORDS]` | Go on with an earlier session |
 | `/rewind` | Go back to an earlier message, with or without the files |
+| `/retry` | Go on from where the model failed |
 | `/undo` | Put back the files the last turn changed |
 | `/fork` | Go on in a copy, from here or an earlier message |
 | `/diff` | What the last turn changed in the files |

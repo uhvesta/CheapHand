@@ -411,9 +411,10 @@ impl Engine {
                     ),
                 });
                 if !failed.is_empty() {
-                    self.tell(Event::Error {
-                        text: format!("These can't be put back: {}", failed.join(", ")),
-                    });
+                    self.tell(Event::error(format!(
+                        "These can't be put back: {}",
+                        failed.join(", ")
+                    )));
                 }
                 if talk {
                     return self.go_back(&at, Some(files)).await;
@@ -454,9 +455,7 @@ impl Engine {
             }),
             What::Restore { .. } => {
                 self.files.planned = None;
-                self.tell(Event::Error {
-                    text: format!("The files are as they were: {why}."),
-                });
+                self.tell(Event::error(format!("The files are as they were: {why}.")));
             }
         }
     }
@@ -627,9 +626,9 @@ impl Engine {
             _ => true,
         };
         if !known {
-            return self.tell(Event::Error {
-                text: "There is no such message to go back to.".to_owned(),
-            });
+            return self.tell(Event::error(
+                "There is no such message to go back to.".to_owned(),
+            ));
         }
         match c {
             Command::Fork { at } => self.branch(&at, false).await,
@@ -647,9 +646,9 @@ impl Engine {
                 mine,
             } => {
                 let Some(p) = self.files.planned.clone().filter(|p| p.at == at) else {
-                    return self.tell(Event::Error {
-                        text: "Look first at what would change in the files.".to_owned(),
-                    });
+                    return self.tell(Event::error(
+                        "Look first at what would change in the files.".to_owned(),
+                    ));
                 };
                 let paths: Vec<_> = p
                     .files

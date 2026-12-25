@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use cheaphand_protocol::{
     AgentMode, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo, OpenSession,
-    Permissions, Queued, SettingKind, SettingView, SettingsView,
+    Permissions, Queued, SettingKind, SettingView, SettingsView, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -318,6 +318,38 @@ fn a_task_from_begin_to_end() {
     t.check("a diff");
     t.size = (44, 20);
     t.check("a diff in a narrow window");
+}
+
+#[test]
+fn an_error_says_what_helps() {
+    let mut t = T::new();
+    t.all([
+        Event::Busy,
+        Event::User {
+            text: "Clean up".into(),
+        },
+        Event::Delta {
+            text: "I'll look at".into(),
+        },
+        Event::Again,
+        Event::Note {
+            text: "The model didn't answer. Trying again…".into(),
+        },
+        Event::Delta {
+            text: "I'll look".into(),
+        },
+        Event::Error {
+            text:
+                "The connection to the model broke off.\nCheck the network, then go on with /retry."
+                    .into(),
+            way: Way::Retry,
+        },
+        Event::Idle { aborted: false },
+    ]);
+    t.check("an error");
+    t.write("/retry");
+    t.press(KeyCode::Enter);
+    assert_eq!(t.asked.last().unwrap().0, "session.retry");
 }
 
 #[test]

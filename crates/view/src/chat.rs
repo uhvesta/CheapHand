@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
     Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo, Thread,
+    Way,
 };
 use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
 
@@ -218,6 +219,8 @@ pub struct Chat {
     pub(crate) sought: Option<(String, usize)>,
     /// A place or an entry that the front end is to bring into view. It takes them.
     pub found: Option<Found>,
+    /// The error that the last turn ended with, and what helps.
+    way: Option<(u64, Way)>,
     pub reveal: Option<usize>,
     /// What the help says of this front end's keys.
     pub keys_help: &'static str,
@@ -328,6 +331,7 @@ impl Chat {
             setting: String::new(),
             sought: None,
             found: None,
+            way: None,
             reveal: None,
             keys_help: "",
             effects: Vec::new(),
@@ -847,6 +851,12 @@ impl Chat {
             at += n;
             Some((i, shown, n))
         })
+    }
+
+    /// What helps against the error with this key, if that is still what stands in the way.
+    pub fn way_on(&self, key: u64) -> Way {
+        let is = self.way.filter(|(k, _)| *k == key && !self.busy);
+        is.map_or(Way::None, |(_, w)| w)
     }
 
     /// How many entries from `at` on share its line: files that were read one after another.
