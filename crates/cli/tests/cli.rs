@@ -279,7 +279,7 @@ async fn plugins_and_skills_come_and_go() {
         (vec!["plugin"], 0, "kit (off): 2 skills"),
         (vec!["plugin", "on", "kit"], 0, "kit is on."),
         (vec!["plugin", "remove", "kit"], 0, "Removed kit."),
-        (vec!["skills"], 0, "There are no skills here."),
+        (vec!["skills"], 0, "send-review: Send the user"),
     ] {
         let o = cheaphand(&w, &args).await;
         let said = text(&o.stdout) + &text(&o.stderr);

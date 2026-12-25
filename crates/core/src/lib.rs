@@ -24,6 +24,7 @@ mod prompt;
 mod rules;
 mod runtime;
 mod sandbox;
+mod sending;
 mod settings;
 mod shell;
 mod signin;
@@ -40,7 +41,7 @@ mod worktree;
 pub use crate::core::{keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
-pub use checkout::{checkout_diff, checkouts};
+pub use checkout::{checkouts, count_changes, review};
 pub use config::{
     Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
 };
@@ -60,6 +61,7 @@ pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};
 pub use prompt::system_prompt;
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;
+pub use sending::{SENDS, is_rb_submit, rb_reviews, send_review, sends_of, take_sends};
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};

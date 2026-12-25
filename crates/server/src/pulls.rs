@@ -16,8 +16,8 @@ use cheaphand_core::{
     write_whole,
 };
 use cheaphand_protocol::{
-    AboutChange, Event, OpenSession, PullEntry, PullList, PullNote, PullOf, Pulled, RpcError, Side,
-    Thread, pull_of,
+    AboutChange, Commit, Event, OpenSession, PullEntry, PullList, PullNote, PullOf, Pulled,
+    RpcError, Side, Thread, pull_of,
 };
 use serde_json::{Value, json};
 
@@ -161,7 +161,9 @@ fn kept_pull(home: &Path, repo: &str, n: u64) -> PathBuf {
 pub(crate) fn read(home: &Path, env: &Env, url: &str, again: bool) -> Result<Pulled, RpcError> {
     if let Some((repo, n)) = pull_of(url).filter(|_| !again)
         && let Ok(t) = fs::read_to_string(kept_pull(home, &repo, n))
-        && let Ok(p) = serde_json::from_str(&t)
+        && let Ok(p) = serde_json::from_str::<Pulled>(&t)
+        // One that was kept before the branches were.
+        && !p.base.is_empty()
     {
         return Ok(p);
     }
@@ -175,11 +177,34 @@ pub(crate) fn read(home: &Path, env: &Env, url: &str, again: bool) -> Result<Pul
         diff.truncate(diff.floor_char_boundary(MOST_DIFF));
     }
     let title = one_line(text(&v, "/title"));
+    // Without its commits it can be read as well.
+    let at = format!("repos/{repo}/pulls/{n}/commits?per_page=100");
+    let commits = gh_json(env, &[&at], None, "commits").unwrap_or_default();
+    let commit = |c: &Value| Commit {
+        sha: text(c, "/sha").to_owned(),
+        by: [text(c, "/author/login"), text(c, "/commit/author/name")]
+            .into_iter()
+            .find(|n| !n.is_empty())
+            .unwrap_or_default()
+            .to_owned(),
+        at: time_of(text(c, "/commit/author/date")),
+        subject: one_line(text(c, "/commit/message").lines().next().unwrap_or("")),
+    };
     let p = Pulled {
         about: format!("{} · {title}", state_of(&v)),
         title,
         head: text(&v, "/head/sha").to_owned(),
         diff,
+        body: text(&v, "/body").to_owned(),
+        by: text(&v, "/user/login").to_owned(),
+        branch: text(&v, "/head/ref").to_owned(),
+        base: text(&v, "/base/ref").to_owned(),
+        commits: commits
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(commit)
+            .collect(),
     };
     let kept = kept_pull(home, &repo, n);
     if let Some(dir) = kept.parent() {
@@ -446,11 +471,15 @@ pub(crate) fn post(
     notes: &[(Thread, String)],
 ) -> Result<String, RpcError> {
     let (repo, n) = pull_of(&p.name).ok_or_else(|| failed("It isn't a pull request."))?;
-    let words = words.trim();
+    let (whole, notes): (Vec<_>, Vec<_>) = notes.iter().partition(|n| n.0.at.file.is_empty());
+    let whole = whole.iter().map(|n| n.1.as_str());
+    let words: Vec<&str> = [words].into_iter().chain(whole).map(str::trim).collect();
+    let words = words.into_iter().filter(|w| !w.is_empty());
+    let words = &words.collect::<Vec<_>>().join("\n\n");
     if words.is_empty() && notes.is_empty() {
         return Err(RpcError::bad("There is nothing to post."));
     }
-    let on_line = |(t, text): &(Thread, String)| {
+    let on_line = |(t, text): &&(Thread, String)| {
         let side = match t.at.side {
             Side::Old => "LEFT",
             Side::New => "RIGHT",

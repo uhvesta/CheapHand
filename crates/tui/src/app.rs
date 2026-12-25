@@ -681,6 +681,7 @@ impl App {
                 | Effect::Beside(_)
                 | Effect::Pull(_)
                 | Effect::PullChanges
+                | Effect::Review(_)
                 | Effect::Pair => {}
             }
         }

@@ -1,6 +1,6 @@
 //! The middle of the server: one task that owns every connection and every open session.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,6 +108,8 @@ pub(crate) struct Hub {
     pub(crate) asks: HashMap<String, String>,
     pub(crate) shells: Shells,
     pub(crate) pulls: Pulls,
+    /// The commands at work that send a review with review-base.
+    pub(crate) submits: HashSet<String>,
     /// The comments of the sessions that were asked for them.
     pub(crate) reviews: HashMap<String, Notes>,
     last_peer: u64,
@@ -162,6 +164,7 @@ pub(crate) async fn run(
         asks: HashMap::new(),
         shells: Shells::default(),
         pulls: Pulls::default(),
+        submits: HashSet::new(),
         reviews: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
@@ -299,6 +302,7 @@ impl Hub {
                     self.over(&session);
                 }
                 self.mind_notes(&session, &h);
+                self.mind_reviews(&session, &h);
                 if shows {
                     self.announce();
                 }
@@ -621,6 +625,13 @@ impl Hub {
             "review.diff" => {
                 self.follow_notes();
                 Task::Checkout { root: text("root") }
+            }
+            "review.read" => {
+                self.follow_notes();
+                Task::Review {
+                    session: text("session"),
+                    id: p["id"].as_u64().unwrap_or(0),
+                }
             }
             _ if method.starts_with("notes.") => {
                 let r = self.note(peer, &method["notes.".len()..], p)?;

@@ -53,6 +53,7 @@ pub(crate) fn skills(k: &Kit) -> SkillList {
         let (from, plugin) = match &s.from {
             SkillFrom::User => ("user", ""),
             SkillFrom::Project => ("project", ""),
+            SkillFrom::Own => ("cheaphand", ""),
             SkillFrom::Plugin(name) => ("plugin", name.as_str()),
         };
         SkillEntry {

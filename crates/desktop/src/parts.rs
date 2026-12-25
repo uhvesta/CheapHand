@@ -1,11 +1,12 @@
-//! review-base's own pieces in this window: its diffs, its file tree and its comments, fed from
-//! what the session changed, in this window's colors.
+//! review-base's own page of a review in this window, with both of its looks: GitHub's and VS
+//! Code's. It is fed from what the session changed, in this window's colors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cheaphand_protocol::{Side, Spot, Stands, Thread};
+use cheaphand_protocol::{Commit, Side, Spot, Stands, Thread, pull_of};
+use cheaphand_view::clean;
 use gpui::{App, Hsla, Rgba, component};
 use kb_app::backend::Reply;
 use kb_app::remote::{Response, Transport};
@@ -13,8 +14,10 @@ use rb_app::skin::{Skin, wear};
 use rb_app::theme;
 use rb_app::ui::primer;
 use serde_json::{Value, json};
+use tca::BoxFuture;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::aside::Page;
 use crate::changes::{Changes, Kind};
 use crate::look::{Look, MONO, SANS};
 
@@ -23,9 +26,24 @@ pub const NAME: &str = "session";
 
 /// What was done in the pieces, for the window to take on.
 pub enum Post {
-    Comment { at: Spot, text: String },
-    Reply { id: u64, text: String },
-    Resolve { id: u64, on: bool },
+    Comment {
+        at: Spot,
+        text: String,
+    },
+    Reply {
+        id: u64,
+        text: String,
+    },
+    Resolve {
+        id: u64,
+        on: bool,
+    },
+    /// The agent is to get what waits.
+    Send,
+    /// What waits is to go on GitHub.
+    Finish,
+    /// More is known of a file, and its comments have other places.
+    Moved,
 }
 
 /// A post, and what to tell once the comments show it, or why they can't.
@@ -44,6 +62,53 @@ pub struct Sides {
     /// The lines that show: those of the new version, and those that are gone, with their text.
     pub here: Vec<u32>,
     pub gone: Vec<(u32, String)>,
+    /// Lines are left out, and nobody looked for them yet.
+    pub partly: bool,
+    /// Tells one state of its changes from another.
+    pub changes: u64,
+}
+
+/// What stands for a line that the diff leaves out.
+fn stand_in(n: u32) -> String {
+    format!("\u{b7} line {n}")
+}
+
+impl Sides {
+    /// Fills in what the diff leaves out, from the file as it is now. It stays as it is if that
+    /// isn't the file of the diff any more.
+    fn fill(&mut self, text: &str) {
+        self.partly = false;
+        // As the lines of the diff are written.
+        let text = clean(text).replace('\t', "    ");
+        let lines: Vec<&str> = text.lines().collect();
+        let mut new = String::new();
+        let mut last = 0;
+        for (i, l) in self.new.lines().enumerate() {
+            let Some(is) = lines.get(i) else { return };
+            if l != *is && l != stand_in(i as u32 + 1) {
+                return;
+            }
+            last = i + 1;
+            new.push_str(is);
+            new.push('\n');
+        }
+        // The lines between the parts are alike in both.
+        let mut old = String::new();
+        for l in self.old.lines() {
+            let n = l.strip_prefix("\u{b7} line ").and_then(|n| n.parse().ok());
+            let is = n.and_then(|n: usize| lines.get(n.checked_sub(1)?));
+            old.push_str(is.unwrap_or(&l));
+            old.push('\n');
+        }
+        for l in &lines[last..] {
+            for side in [&mut old, &mut new] {
+                side.push_str(l);
+                side.push('\n');
+            }
+        }
+        self.here = (1..=lines.len() as u32).collect();
+        (self.old, self.new) = (old, new);
+    }
 }
 
 /// The two versions of each file. Lines that the diff leaves out are stand-ins, alike on both sides
@@ -57,6 +122,7 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
             status: "modified",
             add: f.add,
             del: f.del,
+            partly: true,
             ..Sides::default()
         })
         .collect();
@@ -66,8 +132,12 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
             continue;
         };
         match l.kind {
-            Kind::Said if l.text.starts_with("new file") => f.status = "added",
-            Kind::Said if l.text.starts_with("deleted file") => f.status = "deleted",
+            Kind::Said if l.text.starts_with("new file") => {
+                (f.status, f.partly) = ("added", false);
+            }
+            Kind::Said if l.text.starts_with("deleted file") => {
+                (f.status, f.partly) = ("deleted", false);
+            }
             Kind::Said => {
                 if let Some(from) = l.text.strip_prefix("rename from ") {
                     f.status = "renamed";
@@ -85,9 +155,9 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
                 for _ in 0..skipped {
                     *old += 1;
                     *new += 1;
-                    let stand_in = format!("\u{b7} line {new}\n");
-                    f.old.push_str(&stand_in);
-                    f.new.push_str(&stand_in);
+                    let it = stand_in(*new) + "\n";
+                    f.old.push_str(&it);
+                    f.new.push_str(&it);
                 }
                 if l.kind != Kind::Added {
                     *old += 1;
@@ -105,8 +175,16 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
             }
         }
     }
+    for f in &mut out {
+        let mut h = DefaultHasher::new();
+        (f.status, &f.old, &f.new).hash(&mut h);
+        f.changes = h.finish();
+    }
     out
 }
+
+/// A time that is none: it is after all others, and isn't shown.
+const LATER: u64 = 1 << 62;
 
 /// Where a comment is drawn, and whether that isn't its own line.
 fn drawn(f: &Sides, t: &Thread) -> (Side, u32, bool) {
@@ -126,68 +204,58 @@ fn drawn(f: &Sides, t: &Thread) -> (Side, u32, bool) {
     (Side::Old, old.unwrap_or(1), true)
 }
 
+/// A file of the checkout as it is now, by its path in it.
+pub type Reader = Arc<dyn Fn(&str) -> BoxFuture<Result<String, String>> + Send + Sync>;
+
+/// The files that were looked at, each with what it held then.
+pub type Seen = HashMap<String, String>;
+
 #[derive(Default)]
 struct Known {
     files: Vec<Sides>,
-    comments: Vec<Value>,
-    seen: HashSet<String>,
+    threads: Vec<Thread>,
+    seen: Seen,
+    /// What is said of the review itself, its commits and its description.
+    row: Value,
+    commits: Value,
+    context: Value,
+    /// The other files of the checkout.
+    tree: Vec<String>,
 }
 
-/// Answers the pieces as `rb web` would, from memory.
-#[derive(Clone)]
-pub struct Feed {
-    known: Arc<Mutex<Known>>,
-    posts: mpsc::UnboundedSender<Posted>,
+impl Sides {
+    /// Another one whenever its changes are.
+    fn hash(&self) -> String {
+        format!("{:x}", self.changes)
+    }
 }
 
-impl Feed {
-    pub fn new(c: &Changes) -> (Self, mpsc::UnboundedReceiver<Posted>) {
-        let (posts, rx) = mpsc::unbounded_channel();
-        let known = Known {
-            files: sides(c),
-            ..Known::default()
-        };
-        let known = Arc::new(Mutex::new(known));
-        (Self { known, posts }, rx)
-    }
-
-    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes on another reading of the same changes.
-    pub fn renew(&self, c: &Changes) {
-        self.known().files = sides(c);
-    }
-
-    /// Takes on the comments as they are now.
-    pub fn tell(&self, threads: &[&Thread]) {
-        let mut k = self.known();
-        // A file that is as it was again has only its comments to show.
-        k.files.retain(|f| f.status != "as it was");
-        for t in threads {
-            if !k.files.iter().any(|f| f.name == t.at.file) {
-                k.files.push(Sides {
-                    name: t.at.file.clone(),
-                    status: "as it was",
-                    new: format!("{}\n", t.code),
-                    here: vec![1],
-                    ..Sides::default()
-                });
-            }
-        }
-        let show = |t: &&Thread| {
-            let f = k.files.iter().find(|f| f.name == t.at.file)?;
-            let (side, line, away) = drawn(f, t);
+impl Known {
+    /// The comments as they are told, each where its line is now.
+    fn comments(&self) -> Vec<Value> {
+        let show = |t: &Thread| {
+            // One on the whole change stands on no line.
+            let whole = t.at.file.is_empty();
+            let f = self.files.iter().find(|f| f.name == t.at.file);
+            let (side, line, away) = match f {
+                Some(f) => drawn(f, t),
+                None if whole => (Side::New, 0, false),
+                None => return None,
+            };
             let said = |s: &cheaphand_protocol::Said| {
                 json!({
                     "author": if s.agent { "cheaphand" } else { "You" },
                     "body": s.text,
                     "changed": s.changed.as_ref().map(|c| json!({"path": c.file, "line": c.line})),
+                    "at": s.at / 1000,
                 })
             };
             let (first, more) = t.said.split_first()?;
             let mut c = said(first);
+            if first.at == 0 {
+                // It comes after what is dated.
+                c["at"] = (LATER + t.id).into();
+            }
             if away {
                 let ticks = if t.code.contains('`') { "``" } else { "`" };
                 let was = format!("Line {}: {ticks} {} {ticks}", t.at.line, t.code.trim());
@@ -197,7 +265,7 @@ impl Feed {
             c["path"] = t.at.file.as_str().into();
             c["line"] = line.into();
             c["side"] = if side == Side::Old { "base" } else { "head" }.into();
-            c["outdated"] = (t.gone || f.status == "as it was").into();
+            c["outdated"] = (t.gone || f.is_some_and(|f| f.status == "as it was")).into();
             c["resolved"] = (t.stands == Stands::Resolved).into();
             c["draft"] = (t.stands == Stands::Unsent).into();
             c["awaits"] = (t.stands == Stands::Sent).into();
@@ -209,11 +277,107 @@ impl Feed {
             c["replies"] = replies.into();
             Some(c)
         };
-        let all = threads.iter().filter_map(show).collect();
-        k.comments = all;
+        self.threads.iter().filter_map(show).collect()
+    }
+}
+
+/// Answers the pieces as `rb web` would, from memory.
+#[derive(Clone)]
+pub struct Feed {
+    known: Arc<Mutex<Known>>,
+    reader: Option<Reader>,
+    posts: mpsc::UnboundedSender<Posted>,
+}
+
+impl Feed {
+    /// `reader` gives what the diff leaves out, where there is a checkout.
+    pub fn new(c: &Changes, reader: Option<Reader>) -> (Self, mpsc::UnboundedReceiver<Posted>) {
+        let (posts, rx) = mpsc::unbounded_channel();
+        let known = Known {
+            files: sides(c),
+            row: json!({"name": NAME, "status": "open"}),
+            ..Known::default()
+        };
+        let known = Arc::new(Mutex::new(known));
+        let feed = Self {
+            known,
+            reader,
+            posts,
+        };
+        (feed, rx)
     }
 
-    fn read(&self, path: &str) -> Response {
+    /// Takes on what is said of the review. Whether that is something new.
+    pub fn say(&self, p: &Page, of: &Around) -> bool {
+        let (row, commits, context) = told(p, of);
+        let mut k = self.known();
+        let was = (&k.row, &k.commits, &k.context);
+        let new = was != (&row, &commits, &context);
+        (k.row, k.commits, k.context) = (row, commits, context);
+        new
+    }
+
+    /// Takes on the names of the files that there are besides.
+    pub fn list(&self, tree: Vec<String>) {
+        self.known().tree = tree;
+    }
+
+    /// The files that were looked at, to know them again.
+    pub fn seen(&self) -> Seen {
+        self.known().seen.clone()
+    }
+
+    pub fn see(&self, seen: Seen) {
+        self.known().seen = seen;
+    }
+
+    /// The line of a file, as far as it was read.
+    pub fn code(&self, at: &Spot) -> String {
+        let k = self.known();
+        let f = k.files.iter().find(|f| f.name == at.file);
+        let text = f.map(|f| if at.side == Side::Old { &f.old } else { &f.new });
+        let line = text.and_then(|t| t.lines().nth((at.line as usize).checked_sub(1)?));
+        line.unwrap_or_default().to_owned()
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes on another reading of the same changes.
+    pub fn renew(&self, c: &Changes) {
+        let mut k = self.known();
+        let mut old = std::mem::take(&mut k.files);
+        k.files = sides(c);
+        for f in &mut k.files {
+            // What was filled in of one that is as it was stays.
+            let same = |o: &Sides| o.name == f.name && o.changes == f.changes;
+            if let Some(at) = old.iter().position(same) {
+                *f = old.swap_remove(at);
+            }
+        }
+    }
+
+    /// Takes on the comments as they are now.
+    pub fn tell(&self, threads: &[&Thread]) {
+        let mut k = self.known();
+        // A file that is as it was again has only its comments to show.
+        k.files.retain(|f| f.status != "as it was");
+        for t in threads {
+            if !t.at.file.is_empty() && !k.files.iter().any(|f| f.name == t.at.file) {
+                k.files.push(Sides {
+                    name: t.at.file.clone(),
+                    status: "as it was",
+                    new: format!("{}\n", t.code),
+                    here: vec![1],
+                    ..Sides::default()
+                });
+            }
+        }
+        k.threads = threads.iter().map(|t| (*t).clone()).collect();
+    }
+
+    fn read(&self, path: &str) -> Answer {
         let (what, query) = path.split_once('?').unwrap_or((path, ""));
         let ask: HashMap<_, _> = query
             .split('&')
@@ -221,36 +385,38 @@ impl Feed {
             .map(|(k, v)| (k, decoded(v)))
             .collect();
         let k = self.known();
-        let review = json!({"name": NAME, "number": 1, "title": "Changes", "status": "open"});
-        match what {
-            "/api/reviews" => ok(&json!({"reviews": [review]})),
+        Answer::Is(match what {
+            "/api/reviews" => ok(&json!({"reviews": [k.row]})),
             "/api/review" => {
                 let files = k.files.iter().map(|f| {
-                    let mut h = DefaultHasher::new();
-                    (&f.old, &f.new).hash(&mut h);
+                    let hash = f.hash();
                     json!({
                         "path": f.name, "from": f.from,
                         "status": if f.status == "as it was" { "added" } else { f.status },
                         "added": f.add, "removed": f.del,
-                        "seen": k.seen.contains(&f.name), "hash": format!("{:x}", h.finish()),
+                        "seen": k.seen.get(&f.name) == Some(&hash), "hash": hash,
                     })
                 });
                 let files: Vec<_> = files.collect();
-                ok(&json!({"review": review, "files": files, "comments": k.comments}))
+                ok(&json!({
+                    "review": k.row, "files": files, "comments": k.comments(), "commits": k.commits,
+                    "context": k.context, "tree": k.tree,
+                }))
             }
             "/api/file" => {
                 let name = ask.get("p").map_or("", String::as_str);
-                let Some(f) = k.files.iter().find(|f| f.name == name) else {
-                    return no("There is no such file in the diff.");
-                };
                 let base = ask.get("side").is_some_and(|s| s == "base");
-                Response {
-                    status: 200,
-                    body: if base { &f.old } else { &f.new }.clone().into_bytes(),
-                }
+                return match (k.files.iter().find(|f| f.name == name), &self.reader) {
+                    (Some(f), None) => Answer::Is(f.side(base)),
+                    (Some(f), _) if !f.partly => Answer::Is(f.side(base)),
+                    (_, Some(_)) => Answer::Asks(name.to_owned(), base),
+                    (None, None) => Answer::Is(no("There is no such file in the diff.")),
+                };
             }
+            // Nothing here looks names up.
+            "/api/names" => ok(&json!({})),
             _ => no("That isn't kept here."),
-        }
+        })
     }
 
     fn take(&self, path: &str, body: &[u8]) -> Result<Option<Post>, String> {
@@ -270,6 +436,12 @@ impl Feed {
                 },
                 text: text(),
             },
+            "/api/remark" => Post::Comment {
+                at: Spot::default(),
+                text: text(),
+            },
+            "/api/give" => Post::Send,
+            "/api/finish" => Post::Finish,
             "/api/reply" => Post::Reply { id, text: text() },
             "/api/resolve" => Post::Resolve {
                 id,
@@ -277,12 +449,17 @@ impl Feed {
             },
             "/api/clear" => {
                 let mut k = self.known();
-                for p in v["paths"].as_array().into_iter().flatten() {
-                    let p = p.as_str().unwrap_or_default().to_owned();
+                let paths = v["paths"].as_array().into_iter().flatten();
+                let some: Vec<&str> = paths.filter_map(Value::as_str).collect();
+                // None named is all.
+                let is = |f: &&Sides| some.is_empty() || some.contains(&f.name.as_str());
+                let these = k.files.iter().filter(is);
+                let these: Vec<_> = these.map(|f| (f.name.clone(), f.hash())).collect();
+                for (name, hash) in these {
                     if v["undo"] == true {
-                        k.seen.remove(&p);
+                        k.seen.remove(&name);
                     } else {
-                        k.seen.insert(p);
+                        k.seen.insert(name, hash);
                     }
                 }
                 return Ok(None);
@@ -294,8 +471,39 @@ impl Feed {
 
 impl Transport for Feed {
     fn get(&self, path: String) -> Reply<Response> {
-        let answer = self.read(&path);
-        Box::pin(async move { Ok(answer) })
+        let (name, base) = match self.read(&path) {
+            Answer::Is(r) => return Box::pin(async move { Ok(r) }),
+            Answer::Asks(name, base) => (name, base),
+        };
+        let (known, posts) = (self.known.clone(), self.posts.clone());
+        let text = self.reader.as_ref().map(|r| r(&name));
+        Box::pin(async move {
+            let text = match text {
+                Some(t) => t.await,
+                None => Err(String::new()),
+            };
+            let mut k = known.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(f) = k.files.iter_mut().find(|f| f.name == name) else {
+                // One that isn't changed, which is the same on both sides.
+                return Ok(match text {
+                    Ok(text) => Response {
+                        status: 200,
+                        body: clean(&text).into_owned().into_bytes(),
+                    },
+                    Err(why) => no(&why),
+                });
+            };
+            let filled = f.partly && {
+                f.fill(&text.unwrap_or_default());
+                true
+            };
+            let side = f.side(base);
+            // Now they can stand on their own lines.
+            if filled && k.threads.iter().any(|t| t.at.file == name) {
+                let _ = posts.send((Post::Moved, oneshot::channel().0));
+            }
+            Ok(side)
+        })
     }
 
     fn post(&self, path: String, body: Vec<u8>, _: &'static str) -> Reply<Response> {
@@ -312,6 +520,71 @@ impl Transport for Feed {
             Ok(ok(&json!({})))
         })
     }
+}
+
+/// What there is to say right away, or the file to ask for, and which side of it.
+enum Answer {
+    Is(Response),
+    Asks(String, bool),
+}
+
+impl Sides {
+    fn side(&self, base: bool) -> Response {
+        Response {
+            status: 200,
+            body: if base { &self.old } else { &self.new }
+                .clone()
+                .into_bytes(),
+        }
+    }
+}
+
+/// What a page says besides its diff.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Around {
+    /// How many comments wait to be sent.
+    pub waits: usize,
+    /// They can go on GitHub, since the session is about this pull request.
+    pub posts: bool,
+    /// Where the code is, as it is shown.
+    pub folder: String,
+}
+
+fn told(p: &Page, of: &Around) -> (Value, Value, Value) {
+    let h = &p.head;
+    let (repo, pr) = pull_of(&h.pull).unzip();
+    let row = json!({
+        "name": NAME,
+        "number": h.number,
+        "title": p.title,
+        "status": h.status,
+        "opened_by": h.by,
+        "opened_at": h.at / 1000,
+        "path": of.folder,
+        "repo": repo,
+        "pr": pr,
+        "local": pr.is_none(),
+        "kind": if of.posts { "external" } else { "self" },
+        "branch": Some(&h.branch).filter(|b| !b.is_empty()),
+        "base": h.base,
+        "pending": of.waits,
+        "link": Some(&p.url).filter(|u| !u.is_empty()),
+    });
+    let commit = |c: &Commit| {
+        json!({
+            "sha": c.sha, "author": c.by, "at": c.at / 1000, "subject": c.subject,
+        })
+    };
+    let commits = h.commits.iter().map(commit).collect();
+    let context = if h.body.trim().is_empty() {
+        json!([])
+    } else {
+        json!([{
+            "id": 0, "kind": "description", "body": clean(&h.body), "author": h.by,
+            "at": h.at / 1000,
+        }])
+    };
+    (row, commits, context)
 }
 
 fn ok(v: &Value) -> Response {
@@ -352,12 +625,17 @@ pub fn init(cx: &mut App) {
 
 /// Has the pieces draw in this window's colors and letters.
 pub fn dress(l: &Look, cx: &mut App) {
+    let ground = Rgba::from(l.ground);
     let hex = |c: Hsla| {
-        let c = Rgba::from(c);
+        // What can be seen through is what it looks like on this window's ground.
+        let c = ground.blend(Rgba::from(c));
         let byte = |x: f32| (x * 255.).round() as u32;
         byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
     };
     let raised = if l.dark { l.raised } else { l.panel };
+    // Theirs, since green is what says open and go there.
+    let green: Hsla = gpui::rgb(if l.dark { 0x0023_8636 } else { 0x001f_883d }).into();
+    let more: Hsla = gpui::rgb(if l.dark { 0x002e_a043 } else { 0x001a_7f37 }).into();
     let colors = [
         (primer::BG, l.ground),
         (primer::BG_MUTED, raised),
@@ -366,8 +644,8 @@ pub fn dress(l: &Look, cx: &mut App) {
         (primer::FG_MUTED, l.faint),
         (primer::ACCENT, l.accent),
         (primer::SUCCESS, l.good),
-        (primer::SUCCESS_EMPHASIS, l.picked),
-        (primer::SUCCESS_HOVER, l.accent),
+        (primer::SUCCESS_EMPHASIS, green),
+        (primer::SUCCESS_HOVER, more),
         (primer::SUCCESS_BORDER, l.good),
         (primer::DANGER, l.bad),
         (primer::ATTENTION, l.warn),
@@ -382,7 +660,7 @@ pub fn dress(l: &Look, cx: &mut App) {
         (primer::FOLDER, l.faint),
         (primer::VIEWED, l.accent),
         (primer::RESOLVED, l.good),
-        (primer::HUNK, l.faint),
+        (primer::HUNK, l.accent),
         (primer::PICKED, l.warn),
         (primer::KEYWORD, l.keyword),
         (primer::STRING, l.string),
@@ -398,6 +676,50 @@ pub fn dress(l: &Look, cx: &mut App) {
         (theme::CODE, l.text),
         (theme::CODE_BACK, l.text),
         (theme::CODE_BLOCK, l.raised),
+        (theme::EDITOR, l.ground),
+        (theme::SIDEBAR, l.panel),
+        (theme::TABS, raised),
+        (theme::CARD_BORDER, l.line),
+        (theme::ICON_DIM, l.faint),
+        (theme::FAINT, l.faint),
+        (theme::ACCENT, l.picked),
+        (theme::ON_ACCENT, l.on_accent),
+        (theme::HOVER, l.hover),
+        (theme::SELECTED, l.selected),
+        (theme::SELECTED_DIM, l.hover),
+        (theme::WIDGET, l.panel),
+        (theme::ADDED, l.good),
+        (theme::MODIFIED, l.warn),
+        (theme::DELETED, l.bad),
+        (theme::WAITING, l.warn),
+        (theme::BUBBLE, l.raised),
+        (theme::SEGMENTS, l.field),
+        (theme::SEGMENT_ON, if l.dark { l.line } else { l.ground }),
+        (theme::BUBBLE_MINE, l.selected),
+        // What it names no color for: fields and quiet buttons, lines, menus, a peek, and the
+        // names that are the same as the one under the pointer.
+        (0x31_3131, l.ground),
+        (0x3c_3c3c, l.line),
+        (0x45_4545, l.line),
+        (0x4b_4b4b, l.line),
+        (0x33_3333, l.line),
+        (0x58_5858, l.faint),
+        (0x6b_6b6b, l.faint),
+        (0x02_6ec1, l.accent),
+        (0x22_2222, l.panel),
+        (0x3a_3d41, l.hover),
+        (0x1b_2733, l.panel),
+        (0x22_3040, l.raised),
+        (0x00_4972, l.selected),
+        (0x57_5757, l.hover),
+        // Code in words, and in the peek.
+        (0x56_9cd6, l.keyword),
+        (0xce_9178, l.string),
+        (0x6a_9955, l.faint),
+        (0xb5_cea8, l.number),
+        (0x4e_c9b0, l.text),
+        (0xdc_dcaa, l.text),
+        (0x9c_dcfe, l.text),
     ];
     wear(Skin {
         colors: colors.into_iter().map(|(a, b)| (a, hex(b))).collect(),
@@ -435,9 +757,17 @@ mod tests {
         let c = Changes::read(
             "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,3 @@\n one\n-two\n+2\n three\n",
         );
-        let s = &sides(&c)[0];
+        let s = &mut sides(&c)[0];
         assert_eq!(s.old, "· line 1\n· line 2\none\ntwo\nthree\n");
         assert_eq!(s.new, "· line 1\n· line 2\none\n2\nthree\n");
+        // Another file than the one of the diff leaves it as it is.
+        let mut other = s.clone();
+        other.fill("a\nb\none\ntwo\nthree\n");
+        assert_eq!((&other.new, other.partly), (&s.new, false));
+        s.fill("a\n\tb\none\n2\nthree\nfour\n");
+        assert_eq!(s.old, "a\n    b\none\ntwo\nthree\nfour\n");
+        assert_eq!(s.new, "a\n    b\none\n2\nthree\nfour\n");
+        assert_eq!(s.here.len(), 6);
         assert_eq!(decoded("src%2Fa%20b.rs"), "src/a b.rs");
     }
 }

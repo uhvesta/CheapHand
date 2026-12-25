@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheaphand_core::{Config, Place, change_near, load_session, session_dir};
+use cheaphand_core::{Config, Place, change_near, load_session, now_ms, session_dir};
 use cheaphand_protocol::{
     Command, Event, Happened, NoteChange, PullNote, RpcError, Said, Side, Spot, Stands, Thread,
     note_ids, note_message, read_answers, read_notes,
@@ -67,7 +67,7 @@ impl Notes {
         let mut moved = false;
         for i in 0..self.threads.len() {
             let t = &self.threads[i];
-            if t.at.side == Side::Old || t.stands == Stands::Resolved {
+            if t.at.side == Side::Old || t.stands == Stands::Resolved || t.at.file.is_empty() {
                 continue;
             }
             let key = (t.root.clone(), t.at.file.clone());
@@ -113,6 +113,7 @@ impl Notes {
             }
             Ok(Said {
                 text,
+                at: now_ms(),
                 ..Said::default()
             })
         };
@@ -231,6 +232,7 @@ impl Notes {
             agent: true,
             text,
             changed,
+            at: now_ms(),
         };
         t.said.insert(*at, said);
         *at += 1;

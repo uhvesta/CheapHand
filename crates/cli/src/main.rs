@@ -12,11 +12,13 @@ mod setup;
 mod show;
 mod window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
-use cheaphand_core::{Config, Env, delete_sessions, list_sessions, now_ms, open_worktree, own_env};
+use cheaphand_core::{
+    Config, Env, SENDS, delete_sessions, list_sessions, now_ms, open_worktree, own_env, send_review,
+};
 use clap::{CommandFactory, Parser};
 
 use crate::args::{Cli, McpChange, SessionsChange, Task, Verb, words};
@@ -101,6 +103,10 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     // These have to work with settings that don't.
     match cli.verb {
         Some(Verb::Doctor) => return Ok(doctor::run(&env, &cwd).await),
+        Some(Verb::Review { title, body, base }) => {
+            println!("{}", review(&env, &cwd, &title, body, &base)?);
+            return Ok(ExitCode::SUCCESS);
+        }
         Some(Verb::Completions { shell }) => {
             let mut out = std::io::stdout();
             clap_complete::generate(shell, &mut Cli::command(), "cheaphand", &mut out);
@@ -163,9 +169,27 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
         Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,
-        Some(Verb::Doctor | Verb::Bridge | Verb::Completions { .. }) => {}
+        Some(Verb::Doctor | Verb::Bridge | Verb::Completions { .. } | Verb::Review { .. }) => {}
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Leaves the change here for the user of the session whose agent runs this.
+fn review(
+    env: &Env,
+    cwd: &Path,
+    title: &str,
+    body: Option<String>,
+    base: &str,
+) -> Result<String, Stop> {
+    let to = env.get(SENDS).ok_or_else(|| {
+        Stop::usage("This is for the agent of a session. Ask it to send you its change for review")
+    })?;
+    let body = match body {
+        Some(b) if b == "-" => Some(std::io::read_to_string(std::io::stdin())?),
+        b => b,
+    };
+    send_review(to.as_ref(), cwd, title, body, base).map_err(Stop::usage)
 }
 
 /// The session that `-c` or `-r` means, or empty for a new one. `-r` finds those of other folders

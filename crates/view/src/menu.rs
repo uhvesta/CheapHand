@@ -27,6 +27,8 @@ pub enum Pick {
     Machine(MachineWish),
     /// A session about this pull request.
     Pull(String),
+    /// A change that the agent sent for review.
+    Review(u64),
     /// The sessions of every folder.
     AllSessions,
     Copy(String),

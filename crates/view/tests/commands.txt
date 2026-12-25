@@ -158,7 +158,7 @@
 /add-dir /nowhere
     always: ! There is no folder /nowhere.
 /skills
-    always: [1 skill. The model uses them by itself, or run one with /NAME: 2 lines, /tidy]
+    always: [2 skills. The model uses them by itself, or run one with /NAME: 3 lines, /send-review]
 /agents
     always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
 /profile
@@ -196,6 +196,8 @@
     forked, rewound: [1 other session: 0 lines, ]
 /links
     always: · Status: Open
+/reviews
+    always: · The agent of this session has sent you nothing to review. /send-review asks it to.
 /archived
     always: · There is nothing in the archive.
 /machine

@@ -178,6 +178,12 @@ impl Outside {
             }
             "review.list" => json!({"checkouts": *whole(&self.checkouts)}),
             "review.diff" => json!({"diff": self.diff()}),
+            "review.read" => {
+                let mut v = commits();
+                v["diff"] = self.diff().into();
+                (v["branch"], v["base"]) = ("coupon-once".into(), "main".into());
+                v
+            }
             "pull.list" => json!({
                 "mine": [
                     {"name": "acme/shop#142", "title": "Take the coupon off once", "ago": 2 * HOUR},
@@ -189,7 +195,15 @@ impl Outside {
                 "name": "acme/shop#142", "title": "Take the coupon off once", "state": "Open",
                 "base": "main", "head": "a", "latest": "a",
             }}),
-            "pull.read" => json!({"about": "Open · Take the coupon off once", "diff": self.diff()}),
+            "pull.read" => {
+                let mut v = commits();
+                v["diff"] = self.diff().into();
+                v["about"] = "Open · Take the coupon off once".into();
+                v["title"] = "Take the coupon off once".into();
+                v["body"] = SAYS.into();
+                (v["by"], v["branch"], v["base"]) = ("ada".into(), "coupon".into(), "main".into());
+                v
+            }
             _ => json!({}),
         }
     }
@@ -205,6 +219,23 @@ impl Outside {
         };
         serde_json::to_value(v).unwrap()
     }
+}
+
+/// The description of a change, as its author wrote it.
+pub const SAYS: &str = "`total` took the coupon off **twice**, so two customers paid too little last week.\n\n- The coupon comes off once\n- One that is worth more than the cart makes it 0\n\n```rust\nassert_eq!(total(&[3], 5), 0);\n```\n\nTested with `sh test.sh`.";
+
+/// The time that the clock shows, since what is drawn of review-base says how long ago that was.
+pub fn clock() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_millis() as u64
+}
+
+fn commits() -> Value {
+    let at = clock();
+    json!({"commits": [
+        {"sha": "ca78db6e5d0f", "by": "ada", "at": at, "subject": "Take the coupon off once"},
+        {"sha": "4145eb4c0a11", "by": "ada", "at": at, "subject": "Test a coupon that is worth more than the cart"},
+    ]})
 }
 
 /// The same for the app to hold.

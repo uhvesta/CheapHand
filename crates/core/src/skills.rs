@@ -31,6 +31,8 @@ pub enum SkillFrom {
     #[default]
     User,
     Project,
+    /// Cheaphand itself.
+    Own,
     /// The plugin of this name.
     Plugin(String),
 }

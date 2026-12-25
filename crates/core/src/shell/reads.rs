@@ -512,6 +512,25 @@ pub(crate) fn only_looks(s: &Script, here: Here<'_>) -> bool {
     r.settled() && !s.commands.is_empty() && s.commands.iter().all(|c| r.command(c))
 }
 
+/// Whether the words after `cheaphand` send a change to the user to be reviewed, and no more.
+fn sends_review(words: &[&str]) -> bool {
+    let Some((&"review", mut rest)) = words.split_first() else {
+        return false;
+    };
+    while let Some((first, more)) = rest.split_first() {
+        let name = first.split_once('=').map_or(*first, |n| n.0);
+        if !matches!(name, "--title" | "--body" | "--base") {
+            return false;
+        }
+        rest = if first.contains('=') {
+            more
+        } else {
+            more.get(1..).unwrap_or_default()
+        };
+    }
+    true
+}
+
 /// The files with keys that the script would show or search though it names none.
 pub(crate) fn keys_shown(s: &Script, here: Here<'_>) -> Shown {
     let r = Reader::of(s, here);
@@ -1191,6 +1210,8 @@ impl<'a> Reader<'a> {
             "jq" => jq_reads(&texts),
             "xargs" => self.xargs_reads(args, c),
             "git" => self.may_ask_git() && git_reads(args),
+            // It only shows the user what is changed, and what they are told of it.
+            "cheaphand" => sends_review(&texts),
             "gh" => gh_reads(&texts),
             _ => false,
         }

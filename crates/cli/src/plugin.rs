@@ -51,6 +51,11 @@ fn remove(h: &Here, name: &str, skill: bool) -> Result<(), Stop> {
         let s = find_skill(&k, name)?;
         let of = match &s.from {
             SkillFrom::Plugin(p) => p.clone(),
+            SkillFrom::Own => {
+                return Err(Stop::usage(format!(
+                    "{name} comes with cheaphand. Switch it off with cheaphand skills off {name}"
+                )));
+            }
             _ => {
                 let at = h.short(&s.path);
                 return Err(Stop::usage(format!(

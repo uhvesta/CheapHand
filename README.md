@@ -3,9 +3,9 @@
 A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copilot SDK, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
 - **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus the tools of the MCP servers you add.
-- **A short prompt.** About 140 words. A first request takes about 540 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
+- **A short prompt.** About 140 words. A first request takes about 620 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
-- **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 790 tokens in all.
+- **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 865 tokens in all.
 - **Yours to change.** The prompt, the tools and the models they are for are a [profile](docs/profiles.md), a file you can copy and change. A tool of your own is a file with a command in it.
 - **The rest is there.** Goals, autopilot, plan mode, permission modes and rules, sessions you can resume, rewind and fork, sub-agents, skills, plugins, hooks, MCP, pictures, and a limit of your own for when a conversation is summed up.
 
@@ -209,6 +209,14 @@ The model can hand a task to a sub-agent, which has a context of its own and rep
 
 A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in the settings changes that: 1 keeps them from starting their own, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 
+### Reviews
+
+Ask the agent for a review of what it did, or run `/send-review`, and it sends you its change as a pull request that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. It has a description if you asked for one. `/reviews` lists what was sent, and shows one with its title, description, commits and changes.
+
+In the desktop app it stands in the panel on the right, with a dot until you have looked, and in the conversation. A click opens it as [review-base](https://github.com/uhvesta/knowledge-base) shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
+
+The model is told of this in a line, by a skill that comes with cheaphand. `/skills off send-review` takes it away. What the agent sends is all it can do with the panel: it sees nothing of it and changes nothing else there. A change that is sent with review-base's own `rb submit` comes to the same place.
+
 ### Pull requests
 
 `/pr` lists the pull requests of yours that are open on GitHub and those that wait for your review, and `/pr LINK` or `/pr OWNER/REPO#12` opens any other; in the desktop app a link can also be pasted into Ctrl-K. It gets a session of its own, in a fresh checkout that is made for it. The agent hears in one line which one it is and where, and looks at the rest itself. Nothing that the pull request brings, such as an `AGENTS.md`, a hook or a server, is loaded before you say `/trust`.
@@ -225,7 +233,7 @@ Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `m
 
 ## Skills, commands, hooks, MCP and instructions
 
-- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
+- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. One comes with cheaphand, [`send-review`](#reviews). `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
 - **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands` and `~/.claude/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
 - **Hooks** run a program at certain moments, such as before each command, which they can refuse. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
 - **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code. With more than 20 tools in all, the model gets those of MCP servers by their names, and looks up how to call one when it needs it.
@@ -295,6 +303,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 | `server`, `client` | Offer the agent over a local socket, and talk to it |
 | `view` | What every front end shows and does, whatever it is drawn with |
 | `tui` | The terminal window |
+| `desktop`, `review-base` | The desktop window, and the components of review-base that it shows a review with |
 | `cli` | The `cheaphand` program |
 | `testkit` | A scripted model, and a project to test in |
 

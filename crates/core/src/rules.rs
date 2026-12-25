@@ -708,6 +708,31 @@ mod tests {
     }
 
     #[test]
+    fn a_review_is_sent_without_a_question() {
+        let r = Rules::default();
+        for c in [
+            "cheaphand review",
+            "cheaphand review --title \"Take the coupon off once\"",
+            "cd api && cheaphand review --title='It`s' --base develop",
+            "cheaphand review --title x --body - <<'EOF'\nWhy `x` is $1.\n\n- one\nEOF",
+        ] {
+            assert_eq!(bash(&r, Permissions::Ask, c), Judgement::Run, "{c}");
+        }
+        for c in [
+            "cheaphand",
+            "cheaphand reviews",
+            "cheaphand -p review",
+            "cheaphand review the code",
+            "cheaphand review --title x --trust",
+            "cheaphand review --title x > /etc/x",
+            "cheaphand review --title x; rm -rf x",
+            "cheaphand config set permissions all",
+        ] {
+            assert!(asks(&bash(&r, Permissions::Ask, c)), "{c}");
+        }
+    }
+
+    #[test]
     fn an_allow_rule_covers_its_command_and_not_its_neighbours() {
         let r = rules(&[
             (Verdict::Allow, "bash(npm test:*)"),

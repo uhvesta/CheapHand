@@ -284,6 +284,9 @@ pub struct Shell {
     stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
+    /// The files that were looked at on the pages that were open, by page and session.
+    seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
+    server: Arc<dyn crate::world::Server>,
     tickets: u64,
     runtime: Handle,
     ticking: bool,
@@ -313,6 +316,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let server = world.server.clone();
         let store = LocalStore::on(runtime, desk, Desking { world });
         let changed = Arc::new(Notify::new());
         let tell = changed.clone();
@@ -464,6 +468,8 @@ impl Shell {
             terminal: terminal::Held::new(cx),
             stops: settings::Stops::default(),
             parts: None,
+            seen: HashMap::new(),
+            server,
             tickets: 0,
             runtime: runtime.clone(),
             ticking: false,

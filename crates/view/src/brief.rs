@@ -43,6 +43,9 @@ impl Deed {
 /// Longest text a line can have use for.
 const LONG: usize = 400;
 
+/// What a review is called that was sent again, since that says no title.
+const AGAIN: &str = "the review";
+
 impl Call {
     pub fn brief(&self) -> Brief {
         if let Some(m) = &self.session {
@@ -54,6 +57,18 @@ impl Call {
                     (_, false) => "Wrote to",
                 },
                 what: first_line(&m.title, LONG),
+                ..Brief::default()
+            };
+        }
+        if let Some((title, change)) = self.sent() {
+            return Brief {
+                verb: if title == AGAIN {
+                    "Updated"
+                } else {
+                    "Sent for review"
+                },
+                what: first_line(&title, LONG),
+                change: Some(change),
                 ..Brief::default()
             };
         }
@@ -69,6 +84,22 @@ impl Call {
             change,
             note: self.ending(!verb.is_empty()),
         }
+    }
+
+    /// The title of the change that it sent the user for review, and how many lines came and went.
+    pub fn sent(&self) -> Option<(String, (usize, usize))> {
+        const SAID: &str = "Sent to the user for review: ";
+        if self.tool != "bash" || self.state != CallState::Done {
+            return None;
+        }
+        let said = self.output.lines().find_map(|l| l.strip_prefix(SAID))?;
+        let count = |mark: char| {
+            let digits = said.split(mark).nth(1)?;
+            let end = digits.find(|c: char| !c.is_ascii_digit());
+            digits[..end.unwrap_or(digits.len())].parse().ok()
+        };
+        let title = title_in(&self.args).unwrap_or_else(|| AGAIN.to_owned());
+        Some((title, (count('+')?, count('\u{2212}')?)))
     }
 
     /// Whether all it did was to look at files.
@@ -114,6 +145,25 @@ impl Call {
             }
         }
     }
+}
+
+/// What a command gives after `--title`.
+fn title_in(command: &str) -> Option<String> {
+    let rest = command.split_once("--title")?.1;
+    let rest = rest.strip_prefix(['=', ' '])?.trim_start();
+    let mut cs = rest.chars();
+    let first = cs.next()?;
+    let mut out = String::new();
+    if !matches!(first, '"' | '\'') {
+        return rest.split_whitespace().next().map(str::to_owned);
+    }
+    while let Some(c) = cs.next().filter(|c| *c != first) {
+        match c {
+            '\\' if first == '"' => out.extend(cs.next()),
+            c => out.push(c),
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// What a step of a sub-agent did, in the same words.
@@ -539,6 +589,41 @@ mod tests {
             ..Call::default()
         }
         .brief()
+    }
+
+    #[test]
+    fn a_change_that_was_sent_for_review_is_named() {
+        let of = |args: &str, output: &str| {
+            let b = Call {
+                tool: "bash".into(),
+                args: args.into(),
+                state: CallState::Done,
+                output: output.into(),
+                ..Call::default()
+            }
+            .brief();
+            (b.verb, b.what, b.change)
+        };
+        let said =
+            "Sent to the user for review: 2 files, +14 \u{2212}3 against main.\nexit 0; 0.1s";
+        for (args, title) in [
+            (
+                r#"cd api && cheaphand review --title "Say \"no\" once" --body x"#,
+                "Say \"no\" once",
+            ),
+            ("cheaphand review --title='It is'", "It is"),
+            ("cheaphand review --title Once", "Once"),
+            ("cheaphand review", AGAIN),
+        ] {
+            let verb = if title == AGAIN {
+                "Updated"
+            } else {
+                "Sent for review"
+            };
+            let want = (verb, title.to_owned(), Some((14, 3)));
+            assert_eq!(of(args, said), want);
+        }
+        assert_eq!(of("cheaphand review", "Nothing is changed").0, "");
     }
 
     #[test]

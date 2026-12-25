@@ -73,6 +73,7 @@ fn a_comment_is_answered_in_its_thread() {
     press(&mut s, "composer-send");
     assert_eq!(s.notes(), [(1, Stands::Unsent)]);
 
+    s.scroll(-12.);
     comment(&mut s, "tests/cart.rs", 13);
     s.write("Also test a coupon of 0?");
     s.press("ctrl-enter");
@@ -148,6 +149,7 @@ impl Answers for Scene {
                     line,
                     ..Spot::default()
                 }),
+                at: 0,
             });
         }
         let threads = all.clone();

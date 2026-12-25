@@ -249,7 +249,7 @@ pub struct SkillEntry {
     pub told: bool,
     /// The user can run it by its name.
     pub named: bool,
-    /// `user`, `project` or `plugin`, and the name of that.
+    /// `user`, `project`, `cheaphand` for one that comes with it, or `plugin`, and the name of that.
     pub from: String,
     pub plugin: String,
 }
@@ -325,6 +325,37 @@ pub struct Pulled {
     /// The commit that it was read at.
     pub head: String,
     pub diff: String,
+    /// The description, by whom, and the branches.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    pub by: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Vec<Commit>,
+}
+
+/// A commit of a change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Commit {
+    pub sha: String,
+    pub by: String,
+    /// In milliseconds of Unix time.
+    pub at: u64,
+    pub subject: String,
+}
+
+/// The changes of a checkout, as `review.diff` and `review.read` give them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reviewed {
+    pub diff: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Vec<Commit>,
+    /// The checkout or the branch is gone, and this is how the change was when it was sent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// A pull request that is open, for a list to pick from.

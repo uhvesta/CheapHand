@@ -52,7 +52,7 @@ async fn a_task_from_start_to_end() {
     // The point of cheaphand: a prompt of a few hundred tokens, at about four bytes each.
     let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
     assert!(
-        size < 2600,
+        size < 2800,
         "the first request carries {size} bytes of prompt and tools"
     );
     let names: Vec<_> = asked[0]["tools"]
@@ -1367,6 +1367,7 @@ async fn what_fills_the_context() {
         [
             "the prompt of profile \"full\"",
             "folder, system and date",
+            "1 skill",
             "~/home/AGENTS.md",
             "the tool bash",
             "the tool agent",

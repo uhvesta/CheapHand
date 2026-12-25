@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cheaphand_protocol::{Commit, Reviewed};
+
 use crate::spaces::{git, git_in};
 
 /// How deep below a folder checkouts are looked for, and how many are told.
@@ -52,8 +54,9 @@ fn look(at: &Path, deep: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// What a checkout is compared with: where it left the main branch, or its last commit.
-fn base(at: &Path) -> String {
+/// What a change is compared with: the commit where it left the branch `base`, or else the main one,
+/// and the name of that. Without either it is the last commit.
+fn base_of(at: &Path, head: &str, base: &str) -> (String, String) {
     let main = [
         "origin/HEAD",
         "origin/main",
@@ -61,10 +64,118 @@ fn base(at: &Path) -> String {
         "main",
         "master",
     ];
-    main.iter()
-        .find_map(|b| git(at, &["merge-base", "HEAD", b]))
-        .or_else(|| git(at, &["rev-parse", "--verify", "-q", "HEAD"]))
-        .map_or_else(|| EMPTY.to_owned(), |s| s.trim().to_owned())
+    let all: &[&str] = if base.is_empty() { &main } else { &[base] };
+    let left = all.iter().find_map(|b| {
+        let commit = git(at, &["merge-base", head, b])?;
+        Some((commit.trim().to_owned(), (*b).to_owned()))
+    });
+    let (commit, name) = left.unwrap_or_else(|| {
+        let last = git(at, &["rev-parse", "--verify", "-q", head]);
+        let last = last.map_or_else(|| EMPTY.to_owned(), |s| s.trim().to_owned());
+        (last, String::new())
+    });
+    let name = if name == "origin/HEAD" {
+        git(at, &["rev-parse", "--abbrev-ref", &name]).map_or(name, |n| n.trim().to_owned())
+    } else {
+        name
+    };
+    let short = name.strip_prefix("origin/").unwrap_or(&name);
+    (commit, short.to_owned())
+}
+
+/// The branch that is checked out, if one is.
+pub fn branch_at(at: &Path) -> String {
+    let name = git(at, &["symbolic-ref", "--short", "-q", "HEAD"]);
+    name.map(|n| n.trim().to_owned()).unwrap_or_default()
+}
+
+/// Most commits that are told of a change.
+const COMMITS: &str = "-200";
+
+fn commits(at: &Path, from: &str, to: &str) -> Vec<Commit> {
+    let range = format!("{from}..{to}");
+    let form = "--format=%H%x1f%an%x1f%at%x1f%s";
+    let args = ["log", "--reverse", COMMITS, form, &range, "--"];
+    let all = git(at, &args).unwrap_or_default();
+    let one = |l: &str| {
+        let mut f = l.split('\u{1f}');
+        Some(Commit {
+            sha: f.next()?.to_owned(),
+            by: f.next()?.to_owned(),
+            at: f.next()?.parse::<u64>().ok()? * 1000,
+            subject: f.next()?.to_owned(),
+        })
+    };
+    all.lines().filter_map(one).collect()
+}
+
+/// The change of `branch` against `base`: with what isn't committed while the branch is checked out,
+/// and otherwise its commits. Without a branch it is what is checked out, and without a base the main
+/// branch counts.
+///
+/// # Errors
+/// If Git has no such branch, or can't show it.
+pub fn review(at: &Path, branch: &str, base: &str) -> Result<Reviewed, String> {
+    let now = branch_at(at);
+    let here = branch.is_empty() || branch == now;
+    let head = if here { "HEAD" } else { branch };
+    if !here
+        && git(
+            at,
+            &["rev-parse", "--verify", "-q", &format!("refs/heads/{head}")],
+        )
+        .is_none()
+    {
+        return Err(format!("There is no branch {branch} any more."));
+    }
+    let (from, name) = base_of(at, head, base);
+    let text = if here {
+        changes_since(at, &from)?
+    } else {
+        diff(at, &[&from, head, "--"])?
+    };
+    Ok(Reviewed {
+        diff: text,
+        commits: if from == EMPTY {
+            Vec::new()
+        } else {
+            commits(at, &from, head)
+        },
+        branch: if here { now } else { branch.to_owned() },
+        // On the main branch itself nothing is merged into anything.
+        base: name,
+        kept: false,
+    })
+}
+
+/// How many files a diff changes, and how many lines it adds and takes away.
+pub fn count_changes(diff: &str) -> (u64, u64, u64) {
+    let (mut files, mut add, mut del) = (0, 0, 0);
+    // How many lines of the old and the new file the part still has.
+    let mut left = (0u64, 0u64);
+    for l in diff.lines() {
+        if left == (0, 0) {
+            if l.starts_with("diff --git ") {
+                files += 1;
+            } else if let Some(rest) = l.strip_prefix("@@ -") {
+                let long = |s: &str| s.split_once(',').map_or(Some(1), |n| n.1.parse().ok());
+                let mut words = rest.split([' ', '+']).filter(|w| !w.is_empty());
+                let old = words.next().and_then(long).unwrap_or(0);
+                left = (old, words.next().and_then(long).unwrap_or(0));
+            }
+            continue;
+        }
+        let (old, new) = match l.as_bytes().first() {
+            Some(b'+') => (0, 1),
+            Some(b'-') => (1, 0),
+            Some(b'\\') => (0, 0),
+            _ => (1, 1),
+        };
+        add += u64::from(old == 0 && new == 1);
+        del += u64::from(old == 1 && new == 0);
+        left = (left.0.saturating_sub(old), left.1.saturating_sub(new));
+    }
+    (files, add, del)
 }
 
 /// Runs `git diff`, which says with 1 that there are differences where no repository is asked.
@@ -83,9 +194,9 @@ fn diff(at: &Path, args: &[&str]) -> Result<String, String> {
     Err(format!("Git can't show the changes: {said}"))
 }
 
-/// The changes of a checkout, new files among them.
-pub fn checkout_diff(at: &Path) -> Result<String, String> {
-    let mut out = diff(at, &[&base(at), "--"])?;
+/// The changes of a checkout since a commit, new files among them.
+fn changes_since(at: &Path, from: &str) -> Result<String, String> {
+    let mut out = diff(at, &[from, "--"])?;
     let new = git(at, &["ls-files", "-z", "--others", "--exclude-standard"]);
     let new = new.unwrap_or_default();
     let small = |f: &&str| {
@@ -137,7 +248,7 @@ mod tests {
         fs::write(at.join(".git/config"), config).unwrap();
         fs::write(at.join(".gitattributes"), "a filter=x\nb filter=a=b\n").unwrap();
         fs::write(at.join("a"), "two\n").unwrap();
-        assert!(checkout_diff(at).unwrap().contains("+two"));
+        assert!(review(at, "", "").unwrap().diff.contains("+two"));
         assert!(!mark.exists());
         let said: Vec<_> = git_in(at)
             .get_envs()
@@ -156,7 +267,7 @@ mod tests {
         run(&at, &["init", "-q", "-b", "main"]);
         fs::write(at.join("new é.txt"), "one\n").unwrap();
         // Nothing is committed yet.
-        assert!(checkout_diff(&at).unwrap().contains("+one"));
+        assert!(review(&at, "", "").unwrap().diff.contains("+one"));
         fs::write(at.join("a.txt"), "a\nb\n").unwrap();
         run(&at, &["add", "a.txt"]);
         run(&at, &["commit", "-qm", "1"]);
@@ -164,7 +275,7 @@ mod tests {
         fs::write(at.join("a.txt"), "a\nB\n").unwrap();
         run(&at, &["commit", "-qam", "2"]);
         fs::write(at.join("a.txt"), "a\nB\nc\n").unwrap();
-        let d = checkout_diff(&at).unwrap();
+        let d = review(&at, "", "").unwrap().diff;
         assert!(d.contains("-b\n+B\n+c\n"), "{d}");
         assert!(d.contains("new é.txt"), "{d}");
         assert_eq!(checkouts(t.path()), std::slice::from_ref(&at));
@@ -172,9 +283,46 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_told_with_its_commits_and_branches() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path();
+        run(at, &["init", "-q", "-b", "main"]);
+        fs::write(at.join("a"), "one\n").unwrap();
+        run(at, &["add", "a"]);
+        run(at, &["commit", "-qm", "first"]);
+        run(at, &["checkout", "-qb", "work"]);
+        fs::write(at.join("a"), "one\ntwo\n").unwrap();
+        run(at, &["commit", "-qam", "add two"]);
+        fs::write(at.join("a"), "one\ntwo\n-- three\n").unwrap();
+        let r = review(at, "", "").unwrap();
+        assert_eq!((&*r.branch, &*r.base), ("work", "main"));
+        assert_eq!(r.commits.len(), 1);
+        assert_eq!(
+            (&*r.commits[0].subject, &*r.commits[0].by),
+            ("add two", "a")
+        );
+        assert_eq!(count_changes(&r.diff), (1, 2, 0));
+        // Once something else is checked out, its commits are what there is of it.
+        run(at, &["stash", "-q"]);
+        run(at, &["checkout", "-q", "main"]);
+        let r = review(at, "work", "main").unwrap();
+        assert_eq!(count_changes(&r.diff), (1, 1, 0));
+        assert_eq!((&*r.branch, r.commits.len()), ("work", 1));
+        assert!(review(at, "gone", "main").is_err());
+        let r = review(at, "", "").unwrap();
+        assert_eq!((&*r.diff, r.commits.len()), ("", 0));
+    }
+
+    #[test]
+    fn lines_that_look_like_heads_are_counted_as_lines() {
+        let d = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n--- x\n+++ y\n z\n\\ No newline at end of file\ndiff --git a/b b/b\n";
+        assert_eq!(count_changes(d), (2, 1, 1));
+    }
+
+    #[test]
     fn a_folder_without_git_says_so() {
         let t = tempfile::tempdir().unwrap();
         assert!(checkouts(t.path()).is_empty());
-        assert!(checkout_diff(t.path()).is_err());
+        assert!(review(t.path(), "", "").is_err());
     }
 }

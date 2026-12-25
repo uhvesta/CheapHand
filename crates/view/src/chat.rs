@@ -17,9 +17,9 @@ mod unread;
 use std::collections::BTreeMap;
 
 use cheaphand_protocol::{
-    AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
-    Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
-    Thread, Way,
+    AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo,
+    OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SettingsView,
+    SkillEntry, TaskInfo, Thread, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
@@ -66,6 +66,8 @@ pub enum Effect {
     Pull(String),
     /// Show the changes of the pull request that the session is about.
     PullChanges,
+    /// Show the review of this number that the agent sent.
+    Review(u64),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
 }
@@ -168,6 +170,8 @@ pub struct Chat {
     pub intent: Intent,
     /// The pull request that the session is about.
     pub pull: Option<PullOf>,
+    /// What the agent sent for review, once it was asked for.
+    reviews: Vec<Attachment>,
     /// The entry that says that it is on its way.
     getting: u64,
     pub queue: Vec<Queued>,
@@ -297,6 +301,7 @@ impl Chat {
             goal: None,
             intent: Intent::default(),
             pull: None,
+            reviews: Vec::new(),
             getting: 0,
             queue: Vec::new(),
             tasks: Vec::new(),

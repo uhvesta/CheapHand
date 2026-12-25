@@ -41,6 +41,7 @@ const BUILTINS: &[Builtin] = &[
     c("pr", "[LINK|diff|look|update|comment TEXT|post]", "a session about a pull request: open one, get what is new, comment on it"),
     c("pair", "", "see what the agent writes beside the conversation, as it writes it"),
     c("review", "[WHAT]", "look for bugs in the changes here"),
+    c("reviews", "", "the changes the agent sent you to review; /send-review asks it for one"),
     c("init", "", "write an AGENTS.md for this project"),
     c("side", "[new] [QUESTION]", "a chat beside this one, which reads it and which it doesn't see"),
     c("btw", "QUESTION", "ask something there right away"),

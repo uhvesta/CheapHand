@@ -18,6 +18,29 @@ const FIXED: &str = "The coupon was taken off **twice**: once when `sum` was mad
 
 const INTENT: &str = "```intent\nWhat: A coupon comes off exactly once\nWhy: Two customers paid too little last week\nDone when: 20 and 5 make 15, 3 and 5 make 0, and a check shows it\nLeave alone: How coupons are kept\n```";
 
+/// Makes a change on a branch of its own, in two commits, and leaves a file that isn't committed.
+const CHANGE: &str = r#"git switch -qc coupon-once
+sed -i -e '/let sum = sum - coupon;/d' -e 's/sum - coupon$/sum.saturating_sub(coupon)/' src/cart.rs
+git -c user.name=demo -c user.email=demo@localhost commit -qam 'Take the coupon off once'
+printf '\n#[test]\nfn a_big_coupon_makes_it_free() {\n    assert_eq!(total(&[3], 5), 0);\n    assert_eq!(total(&[20], 5), 15);\n}\n' >> src/cart.rs
+sed -i 's/pub struct/\/\/\/ What a customer brings along, in cents.\n&/' src/coupon.rs
+git -c user.name=demo -c user.email=demo@localhost commit -qam 'Test a coupon that is worth more than the cart'
+printf '# Shop\n\nA coupon comes off once, and never below 0.\n' > README.md
+git log --oneline"#;
+
+const SEND: &str = r#"cheaphand review --title "Take the coupon off once" --body - <<'EOF'
+`total` took the coupon off **twice**, so two customers paid too little last week.
+
+- The coupon comes off once
+- One that is worth more than the cart makes it 0
+
+```rust
+assert_eq!(total(&[3], 5), 0);
+```
+
+Tested with `sh test.sh`.
+EOF"#;
+
 fn talk(s: Say) -> Say {
     s.paced(Duration::from_millis(20))
 }
@@ -61,11 +84,20 @@ fn script() -> Script {
         call("agent", json!({"task": "Find every place that uses the cart"})),
         talk(says("The cart is used in two places.")),
     ])
+    .when("send it again", [
+        talk(bash("sed -i 's/, in cents//' src/coupon.rs && cheaphand review")),
+        talk(says("The review is up to date.")),
+    ])
     .when("[Comments on the changes", [
         bash("sed -i 's|^    sum.saturating|    // A coupon worth more than the cart makes it free.\\n&|' src/cart.rs").after(Duration::from_secs(4)),
         talk(says("[#1] Added a line above it that says why.\n\n[#2] The coupon is taken off once now, so it isn't needed.")),
         talk(says("**#1**: It never goes below 0, and the comment says so in one line.")).after(Duration::from_secs(4)),
         talk(says("I looked at the code again.")),
+    ])
+    .when("send me a review", [
+        talk(bash(CHANGE)),
+        talk(bash(SEND)),
+        talk(says("It is there for you to review: `total` takes the coupon off once, with a test for it.")),
     ])
     .when("which database", [
         call("ask", json!({"question": "Which database should the shop use?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]})),
@@ -95,7 +127,7 @@ async fn main() {
             .output();
     };
     let _ = std::fs::remove_dir_all(work.join(".git"));
-    git(&["init", "-q"]);
+    git(&["init", "-qb", "main"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "begin"]);
     println!("cd '{}'", work.display());

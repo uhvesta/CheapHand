@@ -13,6 +13,8 @@ use crate::desk::{Action, Desk};
 const NARROW: f32 = 760.;
 /// Less than this isn't left of the conversation beside the panel.
 const LEAST: f32 = 420.;
+/// And of a page with a diff.
+const LEAST_PAGE: f32 = 860.;
 /// What two panes need side by side.
 const TWO: f32 = 700.;
 
@@ -25,10 +27,10 @@ pub(super) enum Drawer {
 
 /// What stands beside the conversation in a window this wide, of what is wanted there: the
 /// sessions, the panel, and how much is left.
-pub(super) fn split(width: f32, sessions: bool, panel: bool) -> (bool, bool, f32) {
+pub(super) fn split(width: f32, sessions: bool, panel: bool, page: bool) -> (bool, bool, f32) {
     let sessions = sessions && width >= NARROW;
     let left = width - if sessions { SIDE } else { 0. };
-    let panel = panel && left - PANEL >= LEAST;
+    let panel = panel && left - PANEL >= if page { LEAST_PAGE } else { LEAST };
     (sessions, panel, left - if panel { PANEL } else { 0. })
 }
 
@@ -40,8 +42,10 @@ impl Shell {
     pub(super) fn split(&self, window: &Window) -> (bool, bool, f32) {
         // What the panel holds is about the session in view, which those pages aren't.
         let of = |d: &Desk| d.panel && d.settings.is_none() && d.archive.is_none();
-        let (sessions, panel) = self.store.with_state(|d| (d.sidebar, of(d)));
-        split(width(window), sessions, panel)
+        let (sessions, panel, page) = self
+            .store
+            .with_state(|d| (d.sidebar, of(d), d.page.is_some()));
+        split(width(window), sessions, panel, page)
     }
 
     /// Whether the pane takes the place of the conversation, since both have no room.
@@ -53,10 +57,10 @@ impl Shell {
     /// it is for the store to keep.
     pub(super) fn takes_drawer(&mut self, a: &Action, window: &mut Window) -> bool {
         let w = width(window);
-        let sessions = self.store.with_state(|d| d.sidebar);
+        let (sessions, page) = self.store.with_state(|d| (d.sidebar, d.page.is_some()));
         let it = match a {
             Action::Sidebar if w < NARROW => Drawer::Sessions,
-            Action::Panel if !split(w, sessions, true).1 => Drawer::Panel,
+            Action::Panel if !split(w, sessions, true, page).1 => Drawer::Panel,
             _ => return false,
         };
         self.drawer = (self.drawer != Some(it)).then_some(it);
@@ -74,7 +78,7 @@ impl Shell {
         let now = self
             .store
             .with_state(|d| (d.front, d.page.is_some(), d.archive.is_some(), d.sidebar));
-        let there = split(width(window), now.3, true);
+        let there = split(width(window), now.3, true, now.1);
         let fits = match self.drawer {
             Some(Drawer::Sessions) => width(window) >= NARROW,
             Some(Drawer::Panel) => there.1,
@@ -128,10 +132,13 @@ mod tests {
 
     #[test]
     fn the_conversation_keeps_its_room() {
-        assert_eq!(split(1280., true, true), (true, true, 1280. - SIDE - PANEL));
-        assert_eq!(split(900., true, true), (true, false, 900. - SIDE));
-        assert_eq!(split(900., false, true), (false, true, 900. - PANEL));
-        assert_eq!(split(700., true, true), (false, true, 700. - PANEL));
-        assert_eq!(split(520., true, true), (false, false, 520.));
+        let split = |w: f32, sessions: bool| split(w, sessions, true, false);
+        assert_eq!(split(1280., true), (true, true, 1280. - SIDE - PANEL));
+        assert_eq!(split(900., true), (true, false, 900. - SIDE));
+        assert_eq!(split(900., false), (false, true, 900. - PANEL));
+        assert_eq!(split(700., true), (false, true, 700. - PANEL));
+        assert_eq!(split(520., true), (false, false, 520.));
+        let page = |w: f32| super::split(w, true, true, true).1;
+        assert!(!page(1280.) && page(1440.));
     }
 }

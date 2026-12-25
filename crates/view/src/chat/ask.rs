@@ -1,8 +1,8 @@
 //! What is asked of the server, and what its answers do.
 
 use cheaphand_protocol::{
-    Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry, SessionList,
-    SettingsView, SkillList, Standing,
+    Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry,
+    SessionList, SettingsView, SkillList, Standing,
 };
 use cheaphand_text::{cut, duration, plural, tilde};
 use serde::de::DeserializeOwned;
@@ -60,6 +60,12 @@ pub enum Ask {
     },
     /// The user's open pull requests, and those that wait for their review.
     Pulls,
+    /// What the agent of this session sent for review, and one of those.
+    Reviews,
+    ReviewRead {
+        session: String,
+        of: Box<Attachment>,
+    },
     /// The changes of a pull request.
     PullRead {
         url: String,
@@ -175,11 +181,14 @@ impl Ask {
             Self::Trust { cwd } => ("folder.trust", json!({"cwd": cwd})),
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
-            Self::Archived | Self::Links => ("session.list", json!({"cwd": ""})),
+            Self::Archived | Self::Links | Self::Reviews => ("session.list", json!({"cwd": ""})),
             Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
             Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
             Self::Pulls => ("pull.list", json!({})),
             Self::PullRead { url } => ("pull.read", json!({"url": url, "again": true})),
+            Self::ReviewRead { session, of } => {
+                ("review.read", json!({"session": session, "id": of.id}))
+            }
             Self::PullLook { session } => ("pull.look", json!({"session": session})),
             Self::PullUpdate { session } => ("pull.update", json!({"session": session})),
             Self::PullPost {
@@ -337,6 +346,11 @@ impl Chat {
                 let list: SessionList = read(v)?;
                 self.tell_links(&list.sessions);
             }
+            Ask::Reviews => {
+                let list: SessionList = read(v)?;
+                self.offer_reviews(&list.sessions);
+            }
+            Ask::ReviewRead { of, .. } => self.show_review(&of, read(v)?),
             Ask::Pulls => self.offer_pulls(&read(v)?),
             Ask::PullRead { .. } => self.show_pull(read(v)?),
             Ask::PullLook { .. } => {

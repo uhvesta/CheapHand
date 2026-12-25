@@ -2,7 +2,8 @@
 //! GitHub, which is only done once its text was seen and agreed to.
 
 use cheaphand_protocol::{
-    FileChange, Opened, PullEntry, PullList, PullNote, Pulled, Side, Stands, Thread, pull_of,
+    Attachment, Commit, FileChange, Opened, PullEntry, PullList, PullNote, Pulled, Reviewed,
+    SessionEntry, Side, Stands, Thread, pull_of,
 };
 use cheaphand_text::plural;
 
@@ -263,17 +264,85 @@ impl Chat {
     }
 
     pub(super) fn show_pull(&mut self, p: Pulled) {
-        let files = files_in(&p.diff);
-        if files.is_empty() {
+        if files_in(&p.diff).is_empty() {
             return self.note("The pull request changes nothing.");
         }
+        let at = self.entries.len();
+        self.show_changes(p.diff);
+        self.reveal = Some(at);
+    }
+
+    fn show_changes(&mut self, diff: String) {
         let e = self.add(Body::Changed {
             turn: String::new(),
-            files,
-            diff: p.diff,
+            files: files_in(&diff),
+            diff,
         });
         e.open = Some(true);
-        self.reveal = Some(self.entries.len() - 1);
+    }
+
+    /// The changes that the agent sent for review, to pick one from.
+    pub(super) fn offer_reviews(&mut self, all: &[SessionEntry]) {
+        let about = all.iter().find(|s| s.id == self.session).map(|s| &s.about);
+        let sent = about.into_iter().flat_map(|a| &a.attachments);
+        self.reviews = sent.filter(|a| a.review.is_some()).cloned().collect();
+        let item = |a: &Attachment| {
+            let r = a.review.as_deref()?;
+            let files = plural(r.files as usize, "file");
+            let new = if r.new { ", new" } else { "" };
+            let hint = format!("+{} \u{2212}{}, {files}{new}", r.add, r.del);
+            let name = format!("#{} {}", r.number, a.name);
+            Some(Item::new(name, hint, Pick::Review(a.id)))
+        };
+        let items: Vec<Item> = self.reviews.iter().filter_map(item).collect();
+        match &items[..] {
+            [] => self.note(
+                "The agent of this session has sent you nothing to review. /send-review asks it to.",
+            ),
+            [one] => self.pick(one.pick.clone()),
+            _ => self.menu = Some(Menu::new("Sent to you for review", items)),
+        }
+    }
+
+    /// Asks for a change that was sent for review, to show it in the conversation.
+    pub fn read_review(&mut self, id: u64) {
+        if let Some(of) = self.reviews.iter().find(|a| a.id == id) {
+            self.ask(Ask::ReviewRead {
+                session: self.session.clone(),
+                of: Box::new(of.clone()),
+            });
+        }
+    }
+
+    pub(super) fn show_review(&mut self, of: &Attachment, now: Reviewed) {
+        let Some(r) = of.review.as_deref() else {
+            return;
+        };
+        let mut head = format!("#{} {}", r.number, of.name);
+        if !now.base.is_empty() && !now.branch.is_empty() {
+            head.push_str(&format!(", {} into {}", now.branch, now.base));
+        }
+        let mut text = r.body.clone();
+        if now.kept {
+            text.push_str("\n\n*Its branch is gone. This is how it was when it was sent.*");
+        }
+        if !now.commits.is_empty() {
+            let one = |c: &Commit| {
+                let sha = c.sha.get(..7).unwrap_or(&c.sha);
+                format!("- `{sha}` {}", c.subject)
+            };
+            let all: Vec<_> = now.commits.iter().map(one).collect();
+            text.push_str(&format!("\n\n{}", all.join("\n")));
+        }
+        let at = self.entries.len();
+        let text = text.trim().to_owned();
+        self.add(Body::Summary { head, text }).open = Some(true);
+        if now.diff.is_empty() {
+            self.note("Nothing is changed any more.");
+        } else {
+            self.show_changes(now.diff);
+        }
+        self.reveal = Some(at);
     }
 }
 
@@ -319,7 +388,7 @@ fn files_in(diff: &str) -> Vec<FileChange> {
 
 #[cfg(test)]
 mod tests {
-    use cheaphand_protocol::{OpenSession, PullOf, Said, Spot};
+    use cheaphand_protocol::{Event, OpenSession, PullOf, Said, Sent, Spot, note_message};
     use serde_json::json;
 
     use super::*;
@@ -361,6 +430,7 @@ mod tests {
             agent,
             text: text.into(),
             changed: None,
+            at: 0,
         };
         let note = |id, stands| Thread {
             id,
@@ -432,6 +502,105 @@ mod tests {
         assert_eq!(c.session, "t");
         let left = json!({"session": "u"});
         assert!(asks(&mut c).contains(&("session.leave".to_owned(), left)));
+    }
+
+    #[test]
+    fn comments_that_were_sent_keep_code_and_words_apart() {
+        let mut c = chat();
+        let note = |id, root: &str, text: &str| Thread {
+            id,
+            root: root.into(),
+            at: Spot {
+                file: "a.rs".into(),
+                line: 3,
+                ..Spot::default()
+            },
+            code: "  sum - `c`".into(),
+            said: vec![Said {
+                text: text.into(),
+                ..Said::default()
+            }],
+            ..Thread::default()
+        };
+        let (a, b) = (
+            note(1, "/w", "Why?\n> quoted"),
+            note(2, "/other", "And here?"),
+        );
+        let text = note_message(&[&a, &b]);
+        c.happened("s", Event::User { text }.into());
+        let Body::Summary { text, .. } = &c.entries.last().unwrap().body else {
+            panic!("it isn't shown as comments")
+        };
+        assert_eq!(
+            text,
+            "#1 a.rs:3\n\n> `` sum - `c` ``\n\nWhy?\n> quoted\n\n#2 /other/a.rs:3\n\n> `` sum - `c` ``\n\nAnd here?"
+        );
+    }
+
+    #[test]
+    fn what_the_agent_sent_is_listed_and_shown() {
+        let mut c = chat();
+        let mut one = SessionEntry {
+            id: "s".into(),
+            ..SessionEntry::default()
+        };
+        c.offer_reviews(&[one.clone()]);
+        let Some(Body::Note(t)) = c.entries.last().map(|e| &e.body) else {
+            panic!("nothing is said")
+        };
+        assert!(t.contains("/send-review"), "{t}");
+        let sent = |branch: &str, title: &str| Sent {
+            root: "/w".into(),
+            branch: branch.into(),
+            base: "main".into(),
+            title: title.into(),
+            body: Some("It came off **twice**.".into()),
+            files: 1,
+            add: 2,
+            del: 1,
+        };
+        let id = one.about.sent(sent("a", "Take it off once"), 1);
+        c.effects();
+        // The only one is shown right away.
+        c.offer_reviews(&[one.clone()]);
+        assert_eq!(c.effects(), [Effect::Review(id)]);
+        c.read_review(id);
+        let want = json!({"session": "s", "id": id});
+        assert_eq!(asks(&mut c), [("review.read".to_owned(), want)]);
+        let now = Reviewed {
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-1\n+2\n+3\n".into(),
+            branch: "a".into(),
+            base: "main".into(),
+            commits: vec![Commit {
+                sha: "ca78db6e5d0f".into(),
+                subject: "Off once".into(),
+                ..Commit::default()
+            }],
+            kept: false,
+        };
+        let of = one.about.attachments[0].clone();
+        c.show_review(&of, now);
+        let last: Vec<_> = c.entries.iter().rev().take(2).collect();
+        assert!(matches!(&last[0].body, Body::Changed { files, .. } if files[0].add == 2));
+        let Body::Summary { head, text } = &last[1].body else {
+            panic!("{:?}", last[1].body)
+        };
+        assert_eq!(head, "#1 Take it off once, a into main");
+        assert_eq!(text, "It came off **twice**.\n\n- `ca78db6` Off once");
+
+        one.about.sent(sent("b", "Round it"), 2);
+        c.offer_reviews(&[one]);
+        let m = c.menu.as_ref().unwrap();
+        let hints: Vec<_> = m
+            .shown()
+            .into_iter()
+            .map(|i| (&*i.label, &*i.hint))
+            .collect();
+        let hint = "+2 \u{2212}1, 1 file, new";
+        assert_eq!(
+            hints,
+            [("#2 Round it", hint), ("#1 Take it off once", hint)]
+        );
     }
 
     #[test]

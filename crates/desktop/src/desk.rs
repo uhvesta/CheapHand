@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use cheaphand_client::{News, Question};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, Command, Event, IntentTo, NoteChange, OpenSession,
-    Permissions, SessionEntry, SettingView, SettingsView, Spot,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo,
+    NoteChange, OpenSession, Permissions, Pulled, Review, SessionEntry, SettingView, SettingsView,
+    Spot, Stands, pull_of,
 };
 use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Side, Wanted};
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
-use crate::aside::{Changed, Page, PageOf, Palette, Purpose, Reading};
+use crate::aside::{Changed, Head, Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, What};
 use crate::changes::spot_of;
 use crate::drafts::{Drafts, Place};
@@ -360,6 +361,16 @@ pub enum Action {
     Changes(u64),
     /// Shows all that the session in view changed.
     SessionChanges,
+    /// Opens what the agent sent for review, by its attachment, or the last of it with 0.
+    Review(u64),
+    ReviewRead {
+        id: u64,
+        answer: Result<Value, String>,
+    },
+    /// The one with this title, or else the last.
+    ReviewNamed(String),
+    /// Goes to the comments that wait.
+    Unsent,
     ClosePage,
     Pair(Pairing),
     /// Shows all that is changed in the checkout of the session, or asks in which one.
@@ -658,6 +669,26 @@ impl Desk {
         }
     }
 
+    /// What the agent of a session sent for review: the attachment with this id, or the last one
+    /// that was sent with 0.
+    pub fn review_of(&self, session: &str, id: u64) -> Option<(&Attachment, &Review)> {
+        let all = self.about(session).attachments.iter();
+        let all = all.filter_map(|a| Some((a, a.review.as_deref()?)));
+        if id == 0 {
+            return { all }.max_by_key(|(_, r)| r.sent);
+        }
+        { all }.find(|(a, _)| a.id == id)
+    }
+
+    /// Where the pull request of the page is checked out, if its files are there as it has them.
+    fn checkout_of_pull(&self, read: Option<&Value>) -> String {
+        let c = &self.in_view().chat;
+        let url = self.page.as_ref().map(|p| p.url.as_str());
+        let here = c.pull.as_ref().filter(|p| Some(&*p.url()) == url);
+        let same = here.is_some_and(|p| read.is_some_and(|v| v["head"] == p.head.as_str()));
+        if same { c.cwd.clone() } else { String::new() }
+    }
+
     /// The line of the page's diff that stands there.
     pub fn code_at(&self, at: &Spot) -> String {
         let Some(Page {
@@ -685,8 +716,13 @@ impl Desk {
 
     /// Gives the page its diff once the conversation has it, and has it read again when there is
     /// more. Gives the checkout to read.
-    fn mind_page(&mut self) -> Option<String> {
+    fn mind_page(&mut self) -> Option<PageOf> {
         let front = self.front;
+        let session = self.in_view().chat.session.clone();
+        let sent = self.page.as_ref().and_then(|p| match p.of {
+            PageOf::Review(id) => Some(self.review_of(&session, id)?.1.sent),
+            _ => None,
+        });
         let c = &mut self.talks.iter_mut().find(|t| t.id == front)?.chat;
         let p = self.page.as_mut()?;
         let last = c.entries.iter().rev().find(|e| e.changed());
@@ -694,9 +730,11 @@ impl Desk {
         let was = std::mem::replace(&mut p.seen, seen);
         match &p.of {
             PageOf::Pull(_) | PageOf::Session => None,
-            PageOf::Checkout(root) => {
-                let more = seen.0 != was.0 || (was.1 && !seen.1);
-                more.then(|| root.clone())
+            PageOf::Checkout(_) | PageOf::Review(_) => {
+                let again = sent.is_some_and(|at| at != p.head.at);
+                p.head.at = sent.unwrap_or(p.head.at);
+                let more = again || seen.0 != was.0 || (was.1 && !seen.1);
+                more.then(|| p.of.clone())
             }
             PageOf::Turn(key) => {
                 let at = c.entries.iter().position(|e| e.key == *key)?;
@@ -784,11 +822,12 @@ impl Reducer for Desking {
         let files = self.ask_changed(d);
         let page = d
             .mind_page()
-            .map_or_else(Effect::none, |r| self.read_checkout(d, r));
+            .map_or_else(Effect::none, |of| self.read_page(d, &of));
+        let looked = self.look_at_review(d);
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
         let jots = d.mind_drafts();
-        Effect::merge([more, page, files, wishes, looks, jots])
+        Effect::merge([more, page, looked, files, wishes, looks, jots])
     }
 }
 
@@ -1096,8 +1135,16 @@ impl Desking {
             Action::Pull { attachment, again } => {
                 let id = attachment.id;
                 let params = json!({"url": attachment.target, "again": again});
+                let is = pull_of(&attachment.target);
                 d.page = Some(Page {
-                    label: "PR",
+                    head: Head {
+                        number: is.as_ref().map_or(0, |p| p.1),
+                        pull: is
+                            .map(|(repo, n)| format!("{repo}#{n}"))
+                            .unwrap_or_default(),
+                        status: "open".to_owned(),
+                        ..Head::default()
+                    },
                     url: attachment.target,
                     ..Page::new(PageOf::Pull(id), &attachment.name, &attachment.about)
                 });
@@ -1110,6 +1157,7 @@ impl Desking {
                 });
             }
             Action::PullRead { id, answer } => {
+                let here = d.checkout_of_pull(answer.as_ref().ok());
                 if let Some(p) = &mut d.page
                     && p.of == PageOf::Pull(id)
                 {
@@ -1117,9 +1165,23 @@ impl Desking {
                         Ok(v) => {
                             let text = |k: &str| v[k].as_str().unwrap_or_default();
                             p.show(text("diff"));
-                            if !text("about").is_empty() {
-                                text("about").clone_into(&mut p.about);
+                            let r: Pulled = serde_json::from_value(v.clone()).unwrap_or_default();
+                            let state = r.about.split(" · ").next().unwrap_or_default();
+                            state.to_lowercase().clone_into(&mut p.head.status);
+                            if !r.title.is_empty() {
+                                p.title = r.title;
                             }
+                            p.head = Head {
+                                by: r.by,
+                                at: 0,
+                                body: r.body,
+                                branch: r.branch,
+                                base: r.base,
+                                commits: r.commits,
+                                commit: r.head,
+                                ..std::mem::take(&mut p.head)
+                            };
+                            p.root = here;
                         }
                         Err(why) => p.state = Reading::Failed(why),
                     }
@@ -1177,20 +1239,83 @@ impl Desking {
                     "All changes",
                     &about,
                 ));
+                if let Some(p) = &mut d.page {
+                    "You".clone_into(&mut p.head.by);
+                    "open".clone_into(&mut p.head.status);
+                }
                 let _ = d.mind_page();
-                return self.read_checkout(d, root);
+                return self.read_page(d, &PageOf::Checkout(root));
+            }
+            Action::Review(id) => {
+                let session = d.in_view().chat.session.clone();
+                let Some((a, r)) = d.review_of(&session, id) else {
+                    d.in_view_mut()
+                        .chat
+                        .flash("There is no review in this session.");
+                    return Effect::none();
+                };
+                let of = PageOf::Review(a.id);
+                d.page = Some(Page {
+                    root: a.target.clone(),
+                    head: Head {
+                        number: r.number,
+                        status: "open".to_owned(),
+                        by: "cheaphand".to_owned(),
+                        at: r.first,
+                        body: r.body.clone(),
+                        branch: r.branch.clone(),
+                        base: r.base.clone(),
+                        ..Head::default()
+                    },
+                    ..Page::new(of.clone(), &a.name, "")
+                });
+                let _ = d.mind_page();
+                return self.read_page(d, &of);
+            }
+            Action::ReviewNamed(title) => {
+                let all = &d.about(&d.in_view().chat.session).attachments;
+                let of = |a: &&Attachment| a.review.is_some() && a.name == title;
+                let id = all.iter().find(of).map_or(0, |a| a.id);
+                return self.act(d, Action::Review(id));
+            }
+            Action::ReviewRead { id, answer } => {
+                let session = d.in_view().chat.session.clone();
+                let now = d
+                    .review_of(&session, id)
+                    .map(|(a, r)| (a.name.clone(), r.body.clone()));
+                if let Some(p) = &mut d.page
+                    && p.of == PageOf::Review(id)
+                {
+                    if let Some((title, body)) = now {
+                        (p.title, p.head.body) = (title, body);
+                    }
+                    p.read_or(answer, &mut Vec::new());
+                }
+            }
+            Action::Unsent => {
+                let t = &d.in_view().chat;
+                let waits = t.notes.iter().find(|t| t.stands == Stands::Unsent);
+                let root = waits.map(|t| t.root.clone()).unwrap_or_default();
+                let about = d.about(&t.session);
+                let sent = about.attachments.iter().find(|a| {
+                    a.kind == AttachmentKind::Review && (root.is_empty() || a.target == root)
+                });
+                let go = match (sent.map(|a| a.id), &t.pull) {
+                    (Some(id), _) => Action::Review(id),
+                    (None, Some(_)) => Action::PullChanges,
+                    _ if root.is_empty() => Action::AllChanges,
+                    _ => Action::Checkout(root),
+                };
+                return self.act(d, go);
             }
             Action::CheckoutRead { root, answer } => {
                 if let Some(p) = &mut d.page
                     && p.of == PageOf::Checkout(root)
                 {
-                    match answer {
-                        Ok(v) => p.show(v["diff"].as_str().unwrap_or_default()),
-                        // What is there already is still good to read.
-                        Err(why) if matches!(p.state, Reading::There(_)) => {
-                            d.in_view_mut().chat.flash(why);
-                        }
-                        Err(why) => p.state = Reading::Failed(why),
+                    let mut said = Vec::new();
+                    p.read_or(answer, &mut said);
+                    for why in said {
+                        d.in_view_mut().chat.flash(why);
                     }
                 }
             }
@@ -1471,6 +1596,41 @@ impl Desking {
         Effect::none()
     }
 
+    fn read_page(&self, d: &Desk, of: &PageOf) -> Effect<Action> {
+        match of {
+            PageOf::Checkout(root) => self.read_checkout(d, root.clone()),
+            PageOf::Review(id) => {
+                let id = *id;
+                let params = json!({"session": d.in_view().chat.session, "id": id});
+                let answer = self.call(d.host_in_view(), "review.read", params);
+                Effect::future(async move {
+                    Action::ReviewRead {
+                        id,
+                        answer: answer.await,
+                    }
+                })
+            }
+            _ => Effect::none(),
+        }
+    }
+
+    /// A review counts as seen once its page is open.
+    fn look_at_review(&self, d: &mut Desk) -> Effect<Action> {
+        let Some(PageOf::Review(id)) = d.page.as_ref().map(|p| p.of.clone()) else {
+            return Effect::none();
+        };
+        let session = d.in_view().chat.session.clone();
+        let mut about = d.about(&session).clone();
+        let all = about.attachments.iter_mut().filter(|a| a.id == id);
+        let Some(r) = { all }.find_map(|a| a.review.as_mut().filter(|r| r.new)) else {
+            return Effect::none();
+        };
+        r.new = false;
+        d.keep(&session, about);
+        let change = AboutChange::Looked { id };
+        self.act(d, Action::Change { session, change })
+    }
+
     fn read_checkout(&self, d: &Desk, root: String) -> Effect<Action> {
         let answer = self.call(d.host_in_view(), "review.diff", json!({"root": root}));
         Effect::future(async move {
@@ -1610,6 +1770,7 @@ impl Desking {
                     Wish::Elsewhere { session, cwd, .. } => goes.push((session, cwd)),
                     Wish::Pull(url) => pulls.push(Action::OpenPull(url)),
                     Wish::PullChanges => pulls.push(Action::PullChanges),
+                    Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
                 }
             }

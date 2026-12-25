@@ -1,6 +1,8 @@
 //! What its owner keeps about the session in view. The model is given none of it.
 
-use cheaphand_protocol::{AboutChange, Attachment, AttachmentKind};
+use std::path::Path;
+
+use cheaphand_protocol::{AboutChange, Attachment, AttachmentKind, Stands, Thread};
 use cheaphand_text::plural;
 use gpui::prelude::*;
 use gpui::{
@@ -23,6 +25,7 @@ const FEW: usize = 8;
 fn label_color(a: &Attachment, l: &Look) -> Hsla {
     match a.label().as_str() {
         "PR" => gpui::rgb(0x001f_8b3d).into(),
+        "REVIEW" => gpui::rgb(0x0082_50df).into(),
         "DIFF" | "LINK" => gpui::rgb(0x000a_63ce).into(),
         "PNG" | "JPG" | "JPEG" | "GIF" | "WEBP" | "SVG" => gpui::rgb(0x008a_5bd0).into(),
         _ if l.dark => gpui::rgb(0x006a_6a72).into(),
@@ -257,7 +260,7 @@ impl Shell {
 
         let attachments = about.attachments.iter().enumerate();
         let mut inner: Vec<_> = attachments
-            .map(|(i, a)| self.attachment(i, a, change(AboutChange::Detach { id: a.id }), cx))
+            .map(|(i, a)| self.attachment(d, i, a, change(AboutChange::Detach { id: a.id }), cx))
             .collect();
         for (i, a) in pulls_said(c, about).into_iter().enumerate() {
             let add = change(AboutChange::Attach {
@@ -436,8 +439,25 @@ impl Shell {
         out
     }
 
-    fn attachment(&self, i: usize, a: &Attachment, gone: Action, cx: &Context<Self>) -> AnyElement {
+    fn attachment(
+        &self,
+        d: &Desk,
+        i: usize,
+        a: &Attachment,
+        gone: Action,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let l = self.look;
+        // What a review is about shows in numbers, with the comments that are still open.
+        let review = a.review.as_deref();
+        let left = review.map_or(0, |_| {
+            let c = &d.in_view().chat;
+            let of = |t: &&Thread| {
+                let own = t.root.is_empty() && Path::new(&c.cwd).starts_with(&a.target);
+                t.stands != Stands::Resolved && (t.root == a.target || own)
+            };
+            c.notes.iter().filter(of).count()
+        });
         let it = a.clone();
         let open = cx.listener(move |this, _: &ClickEvent, window, cx| match it.kind {
             AttachmentKind::Pull => {
@@ -451,6 +471,7 @@ impl Shell {
                     cx,
                 );
             }
+            AttachmentKind::Review => this.send(Action::Review(it.id), window, cx),
             AttachmentKind::Web => cx.open_url(&it.target),
             AttachmentKind::File => cx.open_with_system(std::path::Path::new(&it.target)),
         });
@@ -473,8 +494,25 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().line_height(px(18.)).child(a.name.clone()))
-                    .when(!a.about.is_empty(), |e| {
+                    .child(
+                        div()
+                            .truncate()
+                            .line_height(px(18.))
+                            .when(review.is_some_and(|r| r.new), |e| {
+                                e.font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .child(a.name.clone()),
+                    )
+                    .children(review.map(|r| {
+                        plus_minus(r.add, r.del, &l)
+                            .text_size(px(11.5))
+                            .line_height(px(15.))
+                            .when(left > 0, |e| {
+                                let open = format!("{left} open");
+                                e.child(div().truncate().text_color(l.faint).child(open))
+                            })
+                    }))
+                    .when(review.is_none() && !a.about.is_empty(), |e| {
                         e.child(
                             div()
                                 .truncate()
@@ -485,6 +523,10 @@ impl Shell {
                         )
                     }),
             )
+            // It is new, or was sent again, and nobody has looked.
+            .when(review.is_some_and(|r| r.new), |e| {
+                e.child(div().id(("review-new", i)).child(dot(Some(l.accent), 7.)))
+            })
             .child(self.away(("detach", i), gone, cx))
             .into_any_element()
     }

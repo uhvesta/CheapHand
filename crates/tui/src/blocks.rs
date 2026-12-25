@@ -141,7 +141,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             if whole {
                 ls.extend(markdown(text, w));
             } else {
-                let open = " Open this to read the summary.";
+                let open = " Open this to read it.";
                 ls = wrap(&format!("{head}{open}"), w, QUIET);
             }
             marked("· ", QUIET, ls)

@@ -241,6 +241,28 @@ pub(crate) enum Verb {
     /// The profiles, or the whole file of one, to copy and change
     #[command(alias = "profile")]
     Profiles { name: Option<String> },
+    /// For the agent of a session: send the change here to its user, to review it
+    Review {
+        /// As short as that of a pull request; without one the review keeps its own
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "",
+            hide_default_value = true
+        )]
+        title: String,
+        /// A description in Markdown (- reads it from standard input)
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        body: Option<String>,
+        /// The branch it is to go into, if that isn't the main one
+        #[arg(
+            long,
+            value_name = "BRANCH",
+            default_value = "",
+            hide_default_value = true
+        )]
+        base: String,
+    },
     /// Completions for a shell
     Completions { shell: Shell },
 }
@@ -309,9 +331,9 @@ pub(crate) enum PluginChange {
 /// The words of the command line. One that begins like a command and goes on is a message, as in
 /// `cheaphand stop the timer when the page closes`.
 pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
-    const ALONE: [&str; 11] = [
+    const ALONE: [&str; 12] = [
         "bridge", "help", "serve", "stop", "login", "setup", "doctor", "sessions", "skills",
-        "models", "prompt",
+        "models", "prompt", "review",
     ];
     let mut out: Vec<_> = argv.into_iter().collect();
     let two = out.get(1).zip(out.get(2));
@@ -350,6 +372,12 @@ mod tests {
         ));
         let c = parse("cheaphand stop the timer").unwrap();
         assert!(c.verb.is_none() && c.task.message == ["stop", "the", "timer"]);
+        let c = parse("cheaphand review the timer").unwrap();
+        assert!(c.verb.is_none() && c.task.message.len() == 3);
+        assert!(matches!(
+            parse("cheaphand review --title x --body -").unwrap().verb,
+            Some(Verb::Review { body: Some(b), .. }) if b == "-"
+        ));
         let c = parse("cheaphand -m x fix it").unwrap();
         assert_eq!((c.task.model.as_str(), c.task.message.len()), ("x", 2));
         assert!(matches!(

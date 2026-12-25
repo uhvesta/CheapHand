@@ -700,25 +700,30 @@ impl Shell {
     ) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
         let asks = c.is_agent() && self.asking.contains(&c.id);
+        let sent = c.sent();
         let color = match c.state {
             _ if asks => l.warn,
-            _ if c.session.is_some() => l.faint,
+            _ if c.session.is_some() || sent.is_some() => l.faint,
             CallState::Running => l.accent.opacity(self.pulse()),
             s => color_of(s, &l),
         };
         let picture = match b.verb {
             _ if c.session.is_some() => "session",
+            _ if sent.is_some() => "pull",
             "" => picture_of(&c.tool),
             "Read" | "Reading" => "file",
             _ => "pen",
         };
-        let opens = c.is_agent() || c.session.is_some();
+        let opens = c.is_agent() || c.session.is_some() || sent.is_some();
         let code = b.verb.is_empty() && !opens && c.tool != "ask";
         let bad = matches!(c.state, CallState::Failed | CallState::Denied);
         let shown = self.agent.as_ref() == Some(&c.id);
         let line = if let Some(m) = &c.session {
             let to = m.id.clone();
             let click = self.sends(move || Action::Visit(to.clone()), cx);
+            self.line_to(key, picture, color, false, click)
+        } else if let Some((title, _)) = sent {
+            let click = self.sends(move || Action::ReviewNamed(title.clone()), cx);
             self.line_to(key, picture, color, false, click)
         } else if c.is_agent() {
             // Its whole conversation opens beside this one, and closes again.

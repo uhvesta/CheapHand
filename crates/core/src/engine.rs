@@ -48,7 +48,9 @@ use crate::runtime::{
     provider_of, tool_result, with_pictures,
 };
 use crate::sandbox;
+use crate::sending::name_program;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
+use crate::skills::SkillFrom;
 use crate::snapshot::SnapError;
 use crate::store::{
     Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
@@ -259,6 +261,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         user.provider = Value::Null;
     }
     make_home(&user.home);
+    name_program(&user.home, &mut s.env);
     let mut kit = Kit::gather(&user, &s.env, &s.cwd);
     let root = kit.place.root().to_owned();
     let c = kit.settings.take().unwrap_or(user);
@@ -293,6 +296,9 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     // It has nobody to pass anything on to, and asks before it changes anything.
     let beside = !s.side.is_empty();
     s.sessions &= !beside;
+    if beside {
+        kit.skills.retain(|s| s.from != SkillFrom::Own);
+    }
     if beside && known.is_none() {
         s.permissions = s.permissions.or(Some(Permissions::Ask));
         s.mode = s.mode.or(Some(AgentMode::Chat));

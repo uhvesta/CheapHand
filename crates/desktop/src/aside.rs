@@ -2,10 +2,12 @@
 //! more of it, and the page with a diff.
 
 use cheaphand_protocol::{
-    About, AboutChange, Attachment, AttachmentKind, FileChange, SessionEntry, Standing, pull_of,
+    About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, Reviewed, SessionEntry,
+    Standing, pull_of,
 };
 use cheaphand_text::{first_line, one_line};
 use cheaphand_view::{Body, Chat, Entry};
+use serde_json::Value;
 
 use crate::beside::{Stands, What};
 use crate::changes::Changes;
@@ -126,6 +128,10 @@ pub struct Page {
     pub of: PageOf,
     pub url: String,
     pub state: Reading,
+    /// The checkout that it is of, if that is known.
+    pub root: String,
+    /// What a pull request's page says at its top.
+    pub head: Head,
     /// Which reading of it this is.
     pub read: u64,
     /// It goes on to show what came after its turn, and what it was read after.
@@ -133,9 +139,32 @@ pub struct Page {
     pub seen: (u64, bool),
 }
 
+/// Who wants to merge what into what.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Head {
+    pub number: u64,
+    /// `open`, `draft`, `merged` or `closed`, or nothing for what is no request.
+    pub status: String,
+    pub by: String,
+    /// When it was opened or sent last, in milliseconds of Unix time.
+    pub at: u64,
+    pub body: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Vec<Commit>,
+    /// `owner/repo#142` for one on GitHub, and the commit that it was read at.
+    pub pull: String,
+    pub commit: String,
+}
+
 impl Page {
     pub fn new(of: PageOf, title: &str, about: &str) -> Self {
         Self {
+            root: match &of {
+                PageOf::Checkout(root) => root.clone(),
+                _ => String::new(),
+            },
+            head: Head::default(),
             title: title.to_owned(),
             about: about.to_owned(),
             label: "DIFF",
@@ -160,12 +189,41 @@ impl Page {
         };
     }
 
+    /// Takes over what was read of a checkout.
+    pub fn show_checkout(&mut self, r: Reviewed) {
+        self.show(&r.diff);
+        (self.head.branch, self.head.base) = (r.branch, r.base);
+        self.head.commits = r.commits;
+        if r.kept {
+            "as it was sent: its branch isn't there any more".clone_into(&mut self.about);
+        }
+    }
+
     /// The checkout that it shows, or nothing for the folder of the session.
     pub fn root(&self) -> &str {
-        match &self.of {
-            PageOf::Checkout(root) => root,
-            _ => "",
+        match self.of {
+            PageOf::Pull(_) => "",
+            _ => &self.root,
         }
+    }
+
+    /// Takes over the answer to a reading of a checkout. What is there already is still good to read
+    /// when that fails, and why is `said`.
+    pub fn read_or(&mut self, answer: Result<Value, String>, said: &mut Vec<String>) {
+        let read = answer.and_then(|v| {
+            serde_json::from_value::<Reviewed>(v)
+                .map_err(|e| format!("The changes can't be read: {e}"))
+        });
+        match read {
+            Ok(r) => self.show_checkout(r),
+            Err(why) if matches!(self.state, Reading::There(_)) => said.push(why),
+            Err(why) => self.state = Reading::Failed(why),
+        }
+    }
+
+    /// Whether it is a request to look at, and not only what is changed.
+    pub fn asks(&self) -> bool {
+        matches!(self.of, PageOf::Pull(_) | PageOf::Review(_))
     }
 }
 
@@ -178,6 +236,8 @@ pub enum PageOf {
     Checkout(String),
     /// All that the session in view changed.
     Session,
+    /// The change that the agent sent, by its attachment.
+    Review(u64),
 }
 
 pub enum Reading {
@@ -721,6 +781,7 @@ impl Desk {
                             AttachmentKind::Pull => a.about,
                             AttachmentKind::Web => "Link".to_owned(),
                             AttachmentKind::File => "File".to_owned(),
+                            AttachmentKind::Review => String::new(),
                         },
                         icon: "",
                         group: None,

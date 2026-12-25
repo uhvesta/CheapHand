@@ -16,6 +16,7 @@ use crate::plugins::{
     AgentKind, DATA_VARS, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
 };
 use crate::profile::Profiles;
+use crate::sending::own_skills;
 use crate::skills::{Skill, SkillFrom, find_skills, names_in};
 
 #[derive(Debug, Clone)]
@@ -100,6 +101,7 @@ impl Kit {
             add_new(&mut agents, &p.agents, |a| &a.name);
             add_new(&mut prompts, &p.prompts, |q| &q.name);
         }
+        add_new(&mut skills, &own_skills(&c.home), |s| &s.name);
         let (skills, skills_off) = skills
             .into_iter()
             .partition(|s| !off(&c.skills_off, &s.name));
@@ -303,7 +305,7 @@ mod tests {
         let mut c = Config::load(&env).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));
         assert!(k.place.has_project_files() && !k.place.trusted);
-        assert!(k.skills.is_empty() && k.mcp.is_empty());
+        assert!(k.skills.len() == 1 && k.mcp.is_empty(), "only its own");
         let facts = crate::prompt::Facts {
             today: "2026-01-02".into(),
             system: "Linux",
@@ -317,7 +319,7 @@ mod tests {
 
         c.trust(&root).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));
-        assert_eq!((k.skills.len(), k.mcp.len()), (1, 1));
+        assert_eq!((k.skills.len(), k.mcp.len()), (2, 1));
         let prompt = prompt_of(&c, &k);
         let at = |s: &str| {
             prompt

@@ -157,6 +157,7 @@ impl Chat {
             Pick::Session { id, .. } => self.open(&id),
             Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
             Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
+            Pick::Review(id) => self.effects.push(Effect::Review(id)),
             Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
             Pick::Copy(text) => self.copy(text, "the code block"),
             Pick::Setting(key) => self.pick_setting(&key),
@@ -362,6 +363,7 @@ impl Chat {
                 text: review(rest),
                 queue: false,
             }),
+            "reviews" => self.ask(Ask::Reviews),
             "init" => self.send(Command::Prompt {
                 text: INIT.to_owned(),
                 queue: false,

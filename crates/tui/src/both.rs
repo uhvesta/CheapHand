@@ -175,6 +175,10 @@ impl Both {
                     self.main.chat.open_pull(&url);
                     more = true;
                 }
+                Effect::Review(id) => {
+                    self.main.chat.read_review(id);
+                    more = true;
+                }
                 Effect::PullChanges => {
                     self.main.chat.read_pull();
                     more = true;

@@ -15,7 +15,7 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Memory of the window and of the server | 50 MB each | 12 and 17 MB |
 | The same after 200 turns | 50 MB each | 12 and 19 MB |
 | Another window on that session, until its end shows | 0.5 s | 0.02 s |
-| Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,162 bytes, about 540 tokens |
+| Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,573 bytes, about 620 tokens |
 
 In a session of 1,000 turns:
 

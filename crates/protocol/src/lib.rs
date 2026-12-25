@@ -12,12 +12,14 @@ mod setting;
 mod wire;
 
 pub use about::{
-    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, Standing, pull_of,
+    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, Review, Sent, Standing,
+    pull_of,
 };
 pub use api::{
-    Archived, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened, PluginAdded,
-    PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList, PullNote, Pulled,
-    ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry, SkillList,
+    Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,
+    PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
+    PullNote, Pulled, Reviewed, ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry,
+    SkillList,
 };
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{

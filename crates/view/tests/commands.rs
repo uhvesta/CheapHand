@@ -299,6 +299,7 @@ const TYPED: &[&str] = &[
     "/resume",
     "/resume zebra",
     "/links",
+    "/reviews",
     "/archived",
     "/machine",
     "/machine me@box",

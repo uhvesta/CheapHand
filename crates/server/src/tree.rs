@@ -9,7 +9,8 @@ use cheaphand_core::{
     SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
 };
 use cheaphand_protocol::{
-    About, AboutChange, Archived, AttachmentKind, Losses, PullOf, RpcError, Standing, pull_of,
+    About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
+    pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -131,6 +132,22 @@ pub(crate) fn unread(home: &Path, id: &str) {
     }
     a.turns += 1;
     let _ = save_about(home, id, &a);
+}
+
+/// Takes in a change that the session's agent sent for review, and says which attachment it is.
+pub(crate) fn sent(home: &Path, id: &str, s: Sent, now: u64) -> Result<u64, RpcError> {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let which = a.sent(s, now);
+    save(home, id, &a)?;
+    Ok(which)
+}
+
+/// The checkout of a review, and what is known of it.
+pub(crate) fn review_of(home: &Path, session: &str, id: u64) -> Option<(String, Review)> {
+    let mut all = load_about(home, session).attachments.into_iter();
+    let a = all.find(|a| a.id == id)?;
+    Some((a.target, *a.review?))
 }
 
 /// Its user has seen it. `true` if there was something unread.

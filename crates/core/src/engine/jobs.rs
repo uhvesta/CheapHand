@@ -13,6 +13,7 @@ use crate::core::{JobDone, JobSpec, Runner, Started, Work};
 use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::sandbox::Sandbox;
+use crate::sending::{SENDS, sends_of};
 use crate::shell::resolve;
 use crate::store::{no_room, room_in, session_dir};
 
@@ -198,10 +199,14 @@ impl Engine {
             network: self.c.sandbox_network,
         });
         let (control, orders) = mpsc::unbounded_channel();
-        let (input, vars) = match &mut spec.work {
+        let (input, mut vars) = match &mut spec.work {
             Work::Custom { input, vars } => (std::mem::take(input), std::mem::take(vars)),
             _ => Default::default(),
         };
+        if matches!(spec.runner, Runner::Model) {
+            let to = sends_of(&self.c.home, &self.core.session);
+            vars.push((SENDS.to_owned(), to.display().to_string()));
+        }
         let work = Job {
             command: match spec.runner {
                 // Whatever program of that name there is, it is this one that is asked about.

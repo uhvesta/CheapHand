@@ -11,7 +11,7 @@ pub enum Side {
     New,
 }
 
-/// A line that can be spoken about.
+/// A line that can be spoken about, or without a file the whole change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spot {
@@ -45,6 +45,13 @@ pub struct Said {
     /// What the agent changed for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<Spot>,
+    /// When, in milliseconds since 1970, where that is known.
+    #[serde(skip_serializing_if = "is_none")]
+    pub at: u64,
+}
+
+fn is_none(at: &u64) -> bool {
+    *at == 0
 }
 
 /// A line of code and what was said about it.
@@ -100,6 +107,12 @@ pub fn note_message(threads: &[&Thread]) -> String {
         threads.first().map_or(1, |t| t.id),
     );
     for t in threads {
+        if t.at.file.is_empty() {
+            let root = if t.root.is_empty() { "" } else { " in " };
+            out.push_str(&format!("\n#{} the whole change{root}{}\n", t.id, t.root));
+            unsent(t, &mut out);
+            continue;
+        }
         let gone = match (t.gone, t.at.side) {
             (true, _) => " (no longer there)",
             (_, Side::Old) => " (removed)",
@@ -114,14 +127,18 @@ pub fn note_message(threads: &[&Thread]) -> String {
             t.at.line,
             t.code.trim(),
         ));
-        // All that wasn't sent, after what the agent said last.
-        let last = t.said.iter().rposition(|s| s.agent);
-        for s in &t.said[last.map_or(0, |i| i + 1)..] {
-            out.push_str(&s.text);
-            out.push('\n');
-        }
+        unsent(t, &mut out);
     }
     out
+}
+
+/// All that wasn't sent, after what the agent said last.
+fn unsent(t: &Thread, out: &mut String) {
+    let last = t.said.iter().rposition(|s| s.agent);
+    for s in &t.said[last.map_or(0, |i| i + 1)..] {
+        out.push_str(&s.text);
+        out.push('\n');
+    }
 }
 
 /// How many comments a message took to the agent, and the comments, if it is one that did.
@@ -209,6 +226,7 @@ mod tests {
             agent: true,
             text: "done".into(),
             changed: None,
+            at: 0,
         });
         b.said.push(Said {
             text: "even shorter".into(),
@@ -219,6 +237,9 @@ mod tests {
             text,
             "[Comments on the changes: 2]\nDo what each one asks for. Then answer each by itself, beginning with its number:\n[#3] what you did or found\n\n#3 a.rs:7\n> code();\nwhy?\n\n#12 a.rs:9\n> code();\neven shorter\n"
         );
+        let mut whole = thread(4, 0, "Split it.");
+        whole.at.file.clear();
+        assert!(note_message(&[&whole]).ends_with("\n\n#4 the whole change\nSplit it.\n"));
         let (n, comments) = read_notes(&text).unwrap();
         assert_eq!((n, note_ids(comments)), (2, vec![3, 12]));
         assert_eq!(read_notes("[Comments"), None);

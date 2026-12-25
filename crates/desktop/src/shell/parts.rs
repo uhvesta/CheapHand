@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use cheaphand_protocol::{NoteChange, Stands, Thread};
+use cheaphand_protocol::{FolderFiles, NoteChange, Stands, Thread};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, Keystroke, Subscription, Task, WeakEntity, Window, div, px,
@@ -11,14 +11,14 @@ use gpui::{
 use rb_app::api::{Api, Side};
 use rb_app::model;
 use rb_app::ui::Workbench;
+use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::Shell;
-use super::reach::Reach as _;
 use crate::aside::{PageOf, Reading};
 use crate::desk::{Action, Desk};
 use crate::drafts::Place;
-use crate::parts::{Feed, NAME, Post, Posted};
+use crate::parts::{Around, Feed, NAME, Post, Posted, Reader};
 
 /// The pieces that are open.
 pub(super) struct Parts {
@@ -65,6 +65,7 @@ fn fill(piece: WeakEntity<Workbench>, text: String, window: &Window) {
 impl Shell {
     /// Opens the pieces with the page, closes them with it, and keeps their comments in step.
     pub(super) fn mind_parts(&mut self, d: &Desk, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_seen();
         let there = d.page.as_ref().and_then(|p| match &p.state {
             Reading::There(c) => Some((p, c)),
             _ => None,
@@ -82,19 +83,65 @@ impl Shell {
             let on = chat.notes.iter().filter(on);
             on.collect::<Vec<_>>()
         };
-        if c.files.is_empty() && threads().is_empty() {
+        let says = !p.head.body.is_empty() || !p.head.commits.is_empty();
+        if c.files.is_empty() && threads().is_empty() && !says {
             self.parts = None;
             return;
         }
         let of = (p.of.clone(), chat.session.clone());
+        // Where the code is: for a turn, the checkout of the session.
+        let dir = match (&p.of, p.root.as_str()) {
+            (PageOf::Turn(_), "") => chat.folder.root.clone(),
+            (_, root) => root.to_owned(),
+        };
+        let around = Around {
+            waits: d.in_view().unsent(),
+            posts: chat.pull.as_ref().is_some_and(|i| i.url() == p.url),
+            folder: cheaphand_text::tilde(&dir, &chat.home),
+        };
         if self.parts.as_ref().is_none_or(|p| p.of != of) {
-            let (feed, mut posts) = Feed::new(c);
+            let reader = (!dir.is_empty()).then(|| {
+                let (server, host) = (self.server.clone(), chat.host.clone());
+                let dir = dir.clone();
+                let read = move |path: &str| -> tca::BoxFuture<Result<String, String>> {
+                    let ask = json!({"cwd": dir, "path": path});
+                    let answer = server.call(&host, "file.read", ask);
+                    Box::pin(async move {
+                        let v = answer.await?;
+                        match v["text"].as_str().filter(|_| v["gone"] != true) {
+                            Some(text) => Ok(text.to_owned()),
+                            None => Err("The file isn't there any more.".to_owned()),
+                        }
+                    })
+                };
+                Arc::new(read) as Reader
+            });
+            let whole = reader.is_some();
+            let (feed, mut posts) = Feed::new(c, reader);
             feed.tell(&threads());
+            feed.say(p, &around);
+            feed.see(self.seen.get(&of).cloned().unwrap_or_default());
+            if !dir.is_empty() {
+                self.list_files(&dir, &chat.host, cx);
+            }
             let runtime = self.runtime.clone();
             let spawn: rb_app::Spawner = Arc::new(move |f| drop(runtime.spawn(f)));
             let editor = model::Editor::new(Api::new(feed.clone()));
             let mac = cfg!(target_os = "macos");
-            let piece = cx.new(|cx| Workbench::piece(editor, NAME, mac, spawn, window, cx));
+            let view = if p.asks() {
+                model::View::Conversation
+            } else {
+                model::View::Files
+            };
+            let piece = cx.new(|cx| Workbench::piece(editor, NAME, view, mac, spawn, window, cx));
+            if !whole {
+                // The editor has nothing to show of the rest.
+                let only = model::DiffOptions {
+                    changes_only: true,
+                    ..Default::default()
+                };
+                piece.update(cx, |w, cx| w.send(model::Action::SetDiff(only), cx));
+            }
             let hear = cx.spawn_in(window, async move |this, cx| {
                 while let Some(post) = posts.recv().await {
                     let took = this.update_in(cx, |this, window, cx| this.posted(post, window, cx));
@@ -125,7 +172,8 @@ impl Shell {
         }
         let Some(parts) = &mut self.parts else { return };
         let news = (p.read, chat.notes_rev);
-        if (parts.read, parts.rev) != news {
+        let said = parts.feed.say(p, &around);
+        if said || (parts.read, parts.rev) != news {
             if parts.read != p.read {
                 parts.feed.renew(c);
             }
@@ -203,7 +251,9 @@ impl Shell {
                 return None;
             };
             let at = &d.drafts.last_comment(&parts.of.1, &parts.root)?.at;
-            let there = at.reply.is_some() || c.files.iter().any(|f| f.name == at.file);
+            let there = at.reply.is_some()
+                || at.file.is_empty()
+                || c.files.iter().any(|f| f.name == at.file);
             there.then(|| at.clone())
         })?;
         let piece = parts.piece.downgrade();
@@ -216,6 +266,7 @@ impl Shell {
             .on_click(move |_, _, cx| {
                 let go = match at.reply {
                     Some(id) => model::Action::StartReply(id),
+                    None if at.file.is_empty() => model::Action::StartPullComment,
                     None => model::Action::StartComment {
                         path: at.file.clone(),
                         side: if at.old { Side::Base } else { Side::Head },
@@ -254,17 +305,65 @@ impl Shell {
         self.store.with_state(|d| d.page.is_some())
     }
 
+    /// Keeps which files were looked at, for when the page is opened again.
+    fn keep_seen(&mut self) {
+        if let Some(p) = &self.parts {
+            self.seen.insert(p.of.clone(), p.feed.seen());
+        }
+    }
+
+    /// Gets the names of the files of a checkout for the tree beside the code.
+    fn list_files(&self, dir: &str, host: &str, cx: &mut Context<Self>) {
+        let answer = self.server.call(host, "folder.files", json!({"cwd": dir}));
+        cx.spawn(async move |this, cx| {
+            let Ok(v) = answer.await else { return };
+            let all: FolderFiles = serde_json::from_value(v).unwrap_or_default();
+            let told = this.update(cx, |this, cx| {
+                if let Some(p) = &this.parts {
+                    p.feed.list(all.files);
+                    p.piece.update(cx, |w, cx| {
+                        w.send(model::Action::Changed(NAME.to_owned()), cx);
+                    });
+                }
+            });
+            drop(told);
+        })
+        .detach();
+    }
+
     fn posted(&mut self, (post, tell): Posted, window: &mut Window, cx: &mut Context<Self>) {
+        let action = match post {
+            Post::Send => Some(Action::SendNotes),
+            Post::Finish => Some(Action::PostNotes),
+            _ => None,
+        };
+        if let Some(action) = action {
+            drop(tell.send(Ok(())));
+            return self.send(action, window, cx);
+        }
+        if matches!(post, Post::Moved) {
+            if let Some(p) = &self.parts {
+                p.piece.update(cx, |w, cx| {
+                    w.send(model::Action::Changed(NAME.to_owned()), cx);
+                });
+            }
+            return;
+        }
         self.tickets += 1;
         let ticket = self.tickets;
         if let Some(p) = &mut self.parts {
             p.wait.push((ticket, tell));
         }
         let send = matches!(post, Post::Reply { .. });
+        let known = self.parts.as_ref().map(|p| p.feed.clone());
         let change = self.store.with_state(|d| match post {
             Post::Comment { at, text } => NoteChange::Add {
                 root: d.page.as_ref().map_or("", |p| p.root()).to_owned(),
-                code: d.code_at(&at),
+                code: match d.code_at(&at) {
+                    // It is on a line that the diff leaves out.
+                    c if c.is_empty() => known.map(|k| k.code(&at)).unwrap_or_default(),
+                    c => c,
+                },
                 at,
                 text,
             },
@@ -280,6 +379,7 @@ impl Shell {
                     NoteChange::Resolve { id, on }
                 }
             }
+            Post::Send | Post::Finish | Post::Moved => unreachable!("they were dealt with"),
         });
         let action = Action::Note {
             ticket,
@@ -287,32 +387,6 @@ impl Shell {
             send,
         };
         self.send(action, window, cx);
-    }
-
-    /// The word that puts the two sides of the diff beside each other, or into one again.
-    pub(super) fn split_word(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let l = self.look;
-        let piece = &self.parts.as_ref()?.piece;
-        let diff = piece.read(cx).read(|s| s.diff);
-        let piece = piece.downgrade();
-        let word = div()
-            .id("split")
-            .text_size(px(12.5))
-            .text_color(l.faint)
-            .cursor_pointer()
-            .hover(move |s| s.text_color(l.text))
-            .on_click(move |_, _, cx| {
-                let to = model::DiffOptions {
-                    split: !diff.split,
-                    ..diff
-                };
-                piece
-                    .update(cx, |w, cx| w.send(model::Action::SetDiff(to), cx))
-                    .ok();
-            })
-            .reach(&l)
-            .child(if diff.split { "Unified" } else { "Split" });
-        Some(word.into_any_element())
     }
 
     /// Puts the list of files away where both have no room, and back where they do.
@@ -327,29 +401,6 @@ impl Shell {
                 }
             });
         }
-    }
-
-    /// The word that shows the files, or the diff again, where there is only room for one.
-    pub(super) fn files_word(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let l = self.look;
-        let p = self.parts.as_ref().filter(|p| p.narrow)?;
-        let open = p.piece.read(cx).read(|s| s.file_tree);
-        let piece = p.piece.downgrade();
-        let word = div()
-            .id("files-list")
-            .flex_none()
-            .text_size(px(12.5))
-            .text_color(if open { l.accent } else { l.faint })
-            .cursor_pointer()
-            .hover(move |s| s.text_color(l.text))
-            .on_click(move |_, _, cx| {
-                piece
-                    .update(cx, |w, cx| w.send(model::Action::ToggleFileTree, cx))
-                    .ok();
-            })
-            .reach(&l)
-            .child("Files");
-        Some(word.into_any_element())
     }
 
     pub(super) fn pieces(&self) -> AnyElement {

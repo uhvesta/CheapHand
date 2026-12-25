@@ -94,6 +94,10 @@ impl Shell {
                     )
             });
             let waits: Vec<_> = waits.collect();
+            let unsent = (!d.picks_beside())
+                .then(|| d.in_view().unsent())
+                .filter(|n| *n > 0);
+            let unsent = unsent.map(|n| self.unsent(n, cx));
             let more = c.queue.len().saturating_sub(QUEUE);
             let queue: Vec<_> = queue.collect();
             div()
@@ -123,10 +127,53 @@ impl Shell {
                                     .child(format!("and {more} more")),
                             )
                         })
+                        .children(unsent)
                         .child(self.message_box(c, cx)),
                 )
                 .into_any_element()
         })
+    }
+
+    /// Comments that were written on changes and that the agent doesn't have yet.
+    fn unsent(&self, n: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let l = self.look;
+        let word = |id: &'static str, name: &'static str| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .px_1()
+                .rounded(px(5.))
+                .text_color(l.accent)
+                .hover(move |s| s.bg(l.hover))
+                .child(name)
+        };
+        div()
+            .id("unsent")
+            .h(px(26.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .child(icon("comment", 13.).text_color(l.faint))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(l.quiet)
+                    .child(format!("{} not sent", plural(n, "comment"))),
+            )
+            .child(div().flex_1())
+            .child(
+                word("unsent-show", "Show")
+                    .on_click(self.sends(|| Action::Unsent, cx))
+                    .reach(&l),
+            )
+            .child(
+                word("unsent-send", "Send")
+                    .on_click(self.sends(|| Action::SendNotes, cx))
+                    .reach(&l),
+            )
     }
 
     /// What goes on, in one line that always is there.

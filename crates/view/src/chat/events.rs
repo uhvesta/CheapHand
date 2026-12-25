@@ -386,7 +386,7 @@ impl Chat {
                         "{n} comment{} on the changes",
                         if n == 1 { "" } else { "s" }
                     );
-                    let text = comments.trim().to_owned();
+                    let text = notes_text(&self.cwd, comments.trim());
                     self.noted_in = self.add(Body::Summary { head, text }).key;
                 } else {
                     self.add(Body::User(text));
@@ -917,4 +917,28 @@ impl Chat {
             self.ask(Ask::Leave(session));
         }
     }
+}
+
+/// Comments as they went to the agent, with each line of code apart from the words on it.
+fn notes_text(cwd: &str, comments: &str) -> String {
+    let mut out = String::new();
+    let mut nth = 0;
+    for line in comments.lines() {
+        // The place and the line of code come first in each.
+        let code = line.strip_prefix("> ").filter(|_| nth == 1);
+        match code {
+            Some(code) => {
+                let ticks = if code.contains('`') { "``" } else { "`" };
+                out.push_str(&format!("\n> {ticks} {code} {ticks}\n\n"));
+            }
+            // The folder of the session goes without saying.
+            None if nth == 0 => {
+                out.push_str(&line.replacen(&format!(" {cwd}/"), " ", 1));
+                out.push('\n');
+            }
+            None => out.push_str(&format!("{line}\n")),
+        }
+        nth = if line.is_empty() { 0 } else { nth + 1 };
+    }
+    out.trim_end().to_owned()
 }

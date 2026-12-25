@@ -347,6 +347,7 @@ impl Chat {
                 let whose = match s.from.as_str() {
                     "plugin" => format!(", of {}", s.plugin),
                     "project" => ", this project's".to_owned(),
+                    "cheaphand" => ", comes with cheaphand".to_owned(),
                     _ => String::new(),
                 };
                 let only = match (s.told, s.named) {

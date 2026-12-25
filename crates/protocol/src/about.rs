@@ -1,5 +1,6 @@
 //! What a person keeps about a session: where it stands, what it belongs to and what goes with it.
-//! It is for people. The model is given none of it and isn't told that it is there.
+//! It is for people. The model is given none of it and isn't told that it is there. The one thing that
+//! an agent puts here is its change, when it sends that for review.
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +39,8 @@ pub enum AttachmentKind {
     Web,
     /// A file, which stays where it is.
     File,
+    /// A change that the session's agent sent to be reviewed.
+    Review,
 }
 
 /// A pull request, a page or a file that goes with a session.
@@ -50,8 +53,51 @@ pub struct Attachment {
     pub name: String,
     /// What there is to say under it: how large it is, or how a pull request stands.
     pub about: String,
-    /// The address, or the full path.
+    /// The address, or the full path; of a review, that of its checkout.
     pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Box<Review>>,
+}
+
+/// What there is to say of a change that an agent sent for review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Review {
+    /// Which one of the session it is, from 1.
+    pub number: u64,
+    /// The description, if the user asked for one: Markdown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    /// The branch it is on, or nothing where none is checked out, and the one it is to go into.
+    pub branch: String,
+    pub base: String,
+    pub files: u64,
+    pub add: u64,
+    pub del: u64,
+    /// When it was sent first, in milliseconds of Unix time.
+    pub first: u64,
+    /// When it was sent last, in milliseconds of Unix time, and how often.
+    pub sent: u64,
+    pub times: u64,
+    /// Nobody has looked at it since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
+}
+
+/// A change as it is sent for review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sent {
+    /// The checkout.
+    pub root: String,
+    pub branch: String,
+    pub base: String,
+    /// What isn't said stays as it was.
+    pub title: String,
+    pub body: Option<String>,
+    pub files: u64,
+    pub add: u64,
+    pub del: u64,
 }
 
 impl Attachment {
@@ -99,6 +145,7 @@ impl Attachment {
         match self.kind {
             AttachmentKind::Pull => "PR".to_owned(),
             AttachmentKind::Web => "LINK".to_owned(),
+            AttachmentKind::Review => "REVIEW".to_owned(),
             AttachmentKind::File => match self.name.rsplit_once('.') {
                 Some((_, "patch")) => "DIFF".to_owned(),
                 Some((stem, end)) if !stem.is_empty() && (1..=4).contains(&end.len()) => {
@@ -239,6 +286,64 @@ impl About {
         *self == Self::default()
     }
 
+    /// Takes in a change that was sent for review: a new one, or the one of that branch again. Its
+    /// attachment has the id that comes back.
+    pub fn sent(&mut self, s: Sent, now: u64) -> u64 {
+        let reviews = || self.attachments.iter().filter_map(|a| a.review.as_ref());
+        let last = reviews().map(|r| r.number).max().unwrap_or(0);
+        let same = |a: &&mut Attachment| {
+            a.target == s.root && a.review.as_ref().is_some_and(|r| r.branch == s.branch)
+        };
+        let id = self.attachments.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+        let there = self.attachments.iter_mut().find(same);
+        let known = there.is_some();
+        let a = match there {
+            Some(a) => a,
+            None => {
+                // They come first, the latest at the top.
+                self.attachments.insert(
+                    0,
+                    Attachment {
+                        id,
+                        kind: AttachmentKind::Review,
+                        target: s.root,
+                        ..Attachment::default()
+                    },
+                );
+                &mut self.attachments[0]
+            }
+        };
+        let mut r = a.review.take().unwrap_or_else(|| {
+            Box::new(Review {
+                number: last + 1,
+                first: now,
+                ..Review::default()
+            })
+        });
+        if !s.title.is_empty() {
+            a.name = s.title;
+        }
+        if let Some(body) = s.body {
+            r.body = body;
+        }
+        (r.branch, r.base) = (s.branch, s.base);
+        (r.files, r.add, r.del) = (s.files, s.add, s.del);
+        (r.sent, r.times, r.new) = (now, r.times + 1, true);
+        a.about = format!("+{} \u{2212}{}", r.add, r.del);
+        a.review = Some(r);
+        let word = if known { "Review updated" } else { "Review" };
+        let text = format!("{word}: {}", a.name);
+        let id = a.id;
+        self.remember(text, now);
+        id
+    }
+
+    fn remember(&mut self, text: String, now: u64) {
+        self.past.push(Past { at: now, text });
+        let old = self.past.len().saturating_sub(MOST);
+        self.past.drain(..old);
+    }
+
     /// Makes a change, and remembers that at `now`. `title` gives the title of a session.
     ///
     /// # Errors
@@ -271,6 +376,13 @@ impl About {
                     (self.unread, self.turns) = (0, 0);
                 } else if self.unread == 0 {
                     self.unread = now;
+                }
+                return Ok(());
+            }
+            AboutChange::Looked { id } => {
+                let all = self.attachments.iter_mut().filter(|a| a.id == id);
+                for r in all.filter_map(|a| a.review.as_mut()) {
+                    r.new = false;
                 }
                 return Ok(());
             }
@@ -332,9 +444,7 @@ impl About {
                 format!("Removed {}", self.attachments.remove(at).name)
             }
         };
-        self.past.push(Past { at: now, text });
-        let old = self.past.len().saturating_sub(MOST);
-        self.past.drain(..old);
+        self.remember(text, now);
         Ok(())
     }
 }
@@ -355,6 +465,10 @@ pub enum AboutChange {
     /// Marks it as unread, or as read.
     Unread {
         on: bool,
+    },
+    /// The review with this id was opened.
+    Looked {
+        id: u64,
     },
     Tag {
         tag: String,
@@ -384,6 +498,40 @@ mod tests {
 
     fn read(t: &str) -> Option<(AttachmentKind, String, String)> {
         Attachment::read(t).map(|a| (a.kind, a.label(), a.name))
+    }
+
+    #[test]
+    fn a_review_that_is_sent_again_is_the_same_one() {
+        let mut a = About::default();
+        let sent = |branch: &str, title: &str, body: Option<&str>| Sent {
+            root: "/w".into(),
+            branch: branch.into(),
+            base: "main".into(),
+            title: title.into(),
+            body: body.map(Into::into),
+            add: 3,
+            ..Sent::default()
+        };
+        a.apply(
+            AboutChange::Attach {
+                target: "a/b#7".into(),
+            },
+            1,
+            |_| String::new(),
+        )
+        .unwrap();
+        let first = a.sent(sent("x", "One", Some("Why.")), 2);
+        let looked = AboutChange::Looked { id: first };
+        a.apply(looked, 3, |_| String::new()).unwrap();
+        assert!(!a.attachments[0].review.as_ref().unwrap().new);
+        assert_eq!(a.sent(sent("x", "", None), 4), first);
+        let r = a.attachments[0].review.clone().unwrap();
+        assert_eq!((a.attachments[0].name.as_str(), &*r.body), ("One", "Why."));
+        assert_eq!((r.number, r.times, r.new, r.sent), (1, 2, true, 4));
+        assert_ne!(a.sent(sent("y", "Two", None), 5), first);
+        assert_eq!(a.attachments[0].review.as_ref().unwrap().number, 2);
+        assert_eq!(a.attachments.len(), 3);
+        assert_eq!(a.past.last().unwrap().text, "Review: Two");
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod notes;
 mod peer;
 mod plugins;
 mod pulls;
+mod reviews;
 mod shells;
 mod tree;
 

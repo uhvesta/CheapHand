@@ -198,6 +198,10 @@ impl Look {
         let style = TextViewStyle::from_theme(&Theme::global(cx))
             .with_code_background(self.raised)
             .with_link(self.accent);
+        // The button that copies it has room of its own, also in a narrow window.
+        let mut block = style.code_block().clone();
+        block.padding.right = Some(gpui::px(40.).into());
+        let style = style.with_code_block(block);
         let look = *self;
         TextViewDefaults::new()
             .with_style(style)
