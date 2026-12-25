@@ -8,6 +8,7 @@ use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
 use crate::runtime::CantOpen;
+use crate::spending::{For, unheard};
 use crate::store::no_way_in;
 
 impl Core {
@@ -83,6 +84,7 @@ impl Core {
             return self.opened_again(now, fx);
         }
         self.show_own("", fx);
+        self.show_cost("", fx);
         self.show_due("", fx);
         if !self.title.is_empty() {
             fx.events.push(Event::Title {
@@ -171,6 +173,17 @@ impl Core {
     }
 
     fn told(&mut self, ask: Ask, r: &Value, now: u64, fx: &mut Fx) {
+        // The runtime answers these with another request, and says nothing of what that took.
+        let what = match ask {
+            Ask::GoalCheck => Some(For::Checks),
+            Ask::PillWords | Ask::PillDraft => Some(For::Compacting),
+            Ask::Aside { .. } => Some(For::Talk),
+            _ => None,
+        };
+        if let Some(what) = what {
+            let model = self.model.clone();
+            self.charge(what, &model, unheard(), fx);
+        }
         match ask {
             Ask::Auth => self.auth(r, fx),
             Ask::AuthWhy => self.auth_why(r, fx),

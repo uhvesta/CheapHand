@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use cheaphand_protocol::{
     AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo,
     OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
-    SettingsView, SkillEntry, TaskInfo, Thread, Way,
+    SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
@@ -34,6 +34,7 @@ use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Side, Wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
+use crate::spending::turn_line;
 
 /// What a front end has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,8 +119,8 @@ pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
-    /// Thousandths of an AI credit, or 0 where nothing tells the cost.
-    pub millicredits: u64,
+    /// Thousandths of an AI credit, or `None` where no request had its cost told.
+    pub millicredits: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +154,8 @@ pub struct Chat {
     pub mode: AgentMode,
     pub permissions: Permissions,
     pub usage: Usage,
+    /// The last turn whose cost is known, and the entry that has it.
+    cost_at: Option<(String, u64)>,
     /// The session takes messages.
     pub ready: bool,
     /// The session ended without being told to. The next message takes it up again.
@@ -293,6 +296,7 @@ impl Chat {
             mode: AgentMode::default(),
             permissions: Permissions::default(),
             usage: Usage::default(),
+            cost_at: None,
             ready: false,
             ended: false,
             gone: false,
@@ -404,6 +408,7 @@ impl Chat {
             reads: false,
             apart: false,
             parts: Part::all(&body),
+            cost: None,
             body,
         });
         let at = self.entries.len() - 1;
@@ -605,6 +610,7 @@ impl Chat {
         self.busy = false;
         self.compacting = false;
         self.usage = Usage::default();
+        self.cost_at = None;
         self.goal = None;
         self.intent = Intent::default();
         self.pull = None;
@@ -963,6 +969,38 @@ impl Chat {
     fn set_mode(&mut self, mode: AgentMode) {
         if mode != self.mode {
             self.send(Command::Mode { mode });
+        }
+    }
+
+    /// What the turn took that ends with this entry, where that is to show.
+    pub fn cost(&self, e: &Entry) -> Option<String> {
+        let shows = self.setting("show_credits") == "true";
+        shows.then(|| e.cost.as_ref().map(turn_line)).flatten()
+    }
+
+    /// Puts what a turn took at its end, which moves as long as work of it goes on.
+    fn spent(&mut self, turn: String, used: Tally) {
+        if let Some((_, key)) = self.cost_at.take_if(|c| c.0 == turn)
+            && let Some(e) = self.entries.iter_mut().rfind(|e| e.key == key)
+        {
+            e.cost = None;
+            e.rev += 1;
+        }
+        let of_turn = |e: &&mut Entry| !matches!(e.body, Body::User(_));
+        let mut last = None;
+        for e in self.entries.iter_mut().rev().take_while(of_turn) {
+            if matches!(e.body, Body::Answer(_)) {
+                last = Some(e);
+                break;
+            }
+            if last.is_none() && matches!(e.body, Body::Call(_) | Body::Error(_)) {
+                last = Some(e);
+            }
+        }
+        if let Some(e) = last.filter(|_| used.requests > 0) {
+            e.cost = Some(used);
+            e.rev += 1;
+            self.cost_at = Some((turn, e.key));
         }
     }
 

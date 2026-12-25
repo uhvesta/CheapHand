@@ -48,7 +48,7 @@ const BUILTINS: &[Builtin] = &[
     c("compact", "[WHAT TO KEEP|with TEXT|show|part]", "put the conversation aside, with a summary or your own words in its place"),
     c("uncompact", "", "put back what the last /compact put aside"),
     c("context", "", "what fills the context"),
-    c("usage", "", "tokens of this session"),
+    c("usage", "", "the AI credits and tokens used: by this turn, the session and each model"),
     c("status", "", "the version, the session and how it is set up"),
     c("doctor", "", "check that everything it needs is there"),
     c("copy", "[code|output|command|NUMBER]", "copy the last answer, part of it, or an earlier one"),

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::swap::Stage;
 use super::{Ask, Core, CoreOptions, Fx, said};
 use crate::json::Json;
+use crate::spending::{For, tally_of};
 use crate::text::first_line;
 use crate::transcript::fold;
 
@@ -16,7 +17,7 @@ pub(crate) const PROVIDER_NAME: &str = "byok";
 const MOST_FALLS: u32 = 3;
 
 /// `byok/gpt-x` is `gpt-x` to the user.
-pub(super) fn plain_model(id: &str) -> String {
+pub(crate) fn plain_model(id: &str) -> String {
     id.strip_prefix(PROVIDER_NAME)
         .and_then(|m| m.strip_prefix('/'))
         .unwrap_or(id)
@@ -296,6 +297,9 @@ impl Core {
             }
             let text = said(data.text("content"));
             if !text.is_empty() {
+                if std::mem::take(&mut self.new_turn) {
+                    self.ledger.begin_turn(id);
+                }
                 self.points.push(Point {
                     id: id.to_owned(),
                     text,
@@ -320,6 +324,18 @@ impl Core {
         }
     }
 
+    /// Tells what the turn before the message `id` cost, when that message began a turn.
+    pub(super) fn show_cost(&mut self, id: &str, fx: &mut Fx) {
+        if !id.is_empty() && self.ledger.turn(id).is_none() {
+            return;
+        }
+        let turn = std::mem::replace(&mut self.due_cost, id.to_owned());
+        let used = self.ledger.turn(&turn).map(|t| t.used.total());
+        if let Some(used) = used.filter(|u| !u.is_empty()) {
+            fx.events.push(Event::Spent { turn, used });
+        }
+    }
+
     /// One event of a resumed session: into the conversation, and shown.
     pub(super) fn replay(&mut self, e: &Value, fx: &mut Fx) {
         let (kind, id, data) = (e.text("type"), e.text("id"), e.at("data"));
@@ -330,6 +346,7 @@ impl Core {
         match kind {
             "user.message" => {
                 self.show_own(id, fx);
+                self.show_cost(id, fx);
                 self.show_due(id, fx);
                 if let Some(pill) = self.pill_event(e) {
                     return fx.events.push(pill);
@@ -363,6 +380,10 @@ impl Core {
     }
 
     pub fn event(&mut self, kind: &str, id: &str, data: &Value, now: u64, fx: &mut Fx) {
+        if kind == "assistant.usage" {
+            let model = plain_model(data.text("model"));
+            return self.charge(For::Talk, &model, tally_of(data), fx);
+        }
         // While another context goes in, the session replays itself; only its milestones matter.
         if self.stage != Stage::None {
             match kind {
@@ -414,15 +435,6 @@ impl Core {
             "permission.completed" => {
                 let allowed = data.at("result").text("kind").starts_with("approved");
                 self.settled(data.text("requestId"), allowed, fx);
-            }
-            "assistant.usage" => {
-                self.spent.input += data.num("inputTokens");
-                self.spent.output += data.num("outputTokens");
-                self.spent.cached += data.num("cacheReadTokens");
-                let nano = data.at("copilotUsage").at("totalNanoAiu").as_f64();
-                self.spent.nano += nano.unwrap_or_default() as u64;
-                self.mind_credits(fx);
-                self.push_usage(fx);
             }
             "session.usage_info" => {
                 self.context = data.num("currentTokens");
@@ -492,6 +504,14 @@ impl Core {
     }
 
     fn compaction(&mut self, data: &Value, now: u64, fx: &mut Fx) {
+        let took = data.at("compactionTokensUsed");
+        if took.is_object() {
+            let model = match plain_model(took.text("model")) {
+                m if m.is_empty() => self.model.clone(),
+                m => m,
+            };
+            self.charge(For::Compacting, &model, tally_of(took), fx);
+        }
         if data.flag("success") {
             self.summarized(Ok(data), now, fx);
         } else {

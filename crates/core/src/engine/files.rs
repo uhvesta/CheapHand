@@ -12,6 +12,7 @@ use super::{Engine, Inbox};
 use crate::config::Config;
 use crate::core::{Branched, Fx, START, save_own};
 use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
+use crate::spending::Ledger;
 use crate::store::{
     Origin, SessionInfo, is_full, list_sessions, now_ms, save_session, session_dir,
 };
@@ -522,6 +523,8 @@ impl Engine {
                 .as_ref()
                 .filter(|b| !b.session.is_empty())
             {
+                // Both were one until then, and what this one used since then stays used.
+                self.core.ledger.save(&self.core.opts.home, &b.session);
                 self.tell(Event::Moved {
                     to: b.session.clone(),
                     how: BACK.to_owned(),
@@ -613,6 +616,13 @@ impl Engine {
             let start = serde_json::json!(start).to_string();
             let _ = crate::config::write_whole(&to.join(START), &start);
         }
+        // What the turns took that are taken back was used all the same. A fork begins at zero.
+        let ledger = if b.rewind {
+            core.ledger.clone()
+        } else {
+            Ledger::default()
+        };
+        ledger.save(&core.opts.home, &b.id);
         let turns = self.files.turns.until(&b.at);
         let before = |after: &str| {
             b.at.is_empty() || after.is_empty() || turns.iter().any(|t| t.event == after)

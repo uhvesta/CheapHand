@@ -170,6 +170,14 @@ Your own changes are safe in a rewind: a file that changed outside the model's t
 
 A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off.
 
+## What it used
+
+`/usage` shows the AI credits and tokens of your last message, of the whole session, and of each model. Sub-agents stand under the one that started them, and what went into summaries, into checks of commands and goals, and into the side and intent chats has lines of its own. The sessions under this one in the tree count for themselves, so they stand below as one sum that isn't in the total. After that comes what your account has used, where Copilot says so.
+
+Credits are only what Copilot told with each answer. Where it tells nothing, the line says `untold`, a sum with such a part has a `+` behind it, and nothing is guessed. A provider of your own has tokens and no credits.
+
+The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. `"show_credits": true` also writes under each turn what it took. Without it, the desktop app shows that when you point at the end of a turn. `cheaphand -p --output json` has all of it in `spending`.
+
 ## Notifications
 
 When a turn is done, a question waits or something fails while the terminal isn't in front, CheapHand tells you which project and what. Inside [cmux](https://cmux.com) it runs `cmux notify`; elsewhere it sends the terminal's own sequence: OSC 99 for kitty, OSC 777 for Ghostty, Warp, foot, urxvt and cmux without its command, OSC 9 for iTerm2 and others. tmux passes it on only with `set -g allow-passthrough on`. `notify` in the settings is `away`, `always` or `off`, `notify_on` picks from `done`, `question` and `error`, and `notify_command` runs a command of yours, with `CHEAPHAND_EVENT`, `_TITLE`, `_BODY`, `_CWD`, `_HOST` and `_SESSION` in its environment.
@@ -289,7 +297,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
-- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, and `status_command` shows a line of your own at the bottom.
+- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` puts [what each turn took](#what-it-used) under it, and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.

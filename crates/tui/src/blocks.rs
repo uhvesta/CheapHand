@@ -3,7 +3,7 @@
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
 use cheaphand_text::{Passage, count, first_line, has_pastes, lines_of, passages, plural};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, Entry, Shown, Step, clean, plain_command, tail_lines,
+    Body, Brief, Call, CallState, Entry, Shown, Step, Table, clean, plain_command, tail_lines,
 };
 
 use crate::line::{
@@ -38,6 +38,8 @@ pub(crate) struct Drawn {
     /// How many entries share its line.
     share: usize,
     live: bool,
+    /// What its turn took, under it.
+    cost: Option<String>,
     /// Empty lines between it and what comes next.
     pub gap: usize,
     /// Of an answer that is being written: the text before `done_at` made the first `done` lines,
@@ -48,9 +50,19 @@ pub(crate) struct Drawn {
 
 impl Drawn {
     /// Lays `e` out for `width` columns, if anything changed since the last time.
-    pub fn update(&mut self, e: &Entry, width: usize, shown: Shown, place: &str) {
-        let same =
-            self.key == e.key && self.width == width && self.shown == shown && self.share == 1;
+    pub fn update(
+        &mut self,
+        e: &Entry,
+        width: usize,
+        shown: Shown,
+        place: &str,
+        cost: Option<String>,
+    ) {
+        let same = self.key == e.key
+            && self.width == width
+            && self.shown == shown
+            && self.share == 1
+            && self.cost == cost;
         if same && self.rev == e.rev && self.live == e.live && !self.lines.is_empty() {
             return;
         }
@@ -62,7 +74,12 @@ impl Drawn {
             self.grow(text, width);
         } else {
             self.lines = draw(e, width, shown, place);
+            if let Some(c) = &cost {
+                self.lines
+                    .extend(marked("  ", TEXT, wrap(c, inner(width), FAINT)));
+            }
         }
+        self.cost = cost;
         (self.key, self.rev, self.width) = (e.key, e.rev, width);
         (self.shown, self.live, self.share) = (shown, e.live, 1);
     }
@@ -190,6 +207,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             ls.extend(pieces(loaded, w));
             marked("· ", QUIET, ls)
         }
+        Body::Usage(t) => marked("· ", QUIET, usage(t, w)),
     }
 }
 
@@ -579,6 +597,61 @@ fn pieces(loaded: &[ContextPart], w: usize) -> Vec<Line> {
 }
 
 /// What fills the context, each kind with a bar as long as its share.
+/// What the session used, with a column for each figure as far as there is room.
+fn usage(t: &Table, w: usize) -> Vec<Line> {
+    const COST: usize = 9;
+    const TOKENS: usize = 9;
+    let cost = if t.free { 0 } else { COST };
+    let figures = cost + 2 * TOKENS;
+    let rows = || t.parts.iter().flat_map(|p| &p.1);
+    let long = rows().map(|r| 2 * r.depth + width_of(&r.name));
+    let name = long
+        .max()
+        .unwrap_or(0)
+        .max(t.parts.first().map_or(0, |p| width_of(&p.0)))
+        .min(w.saturating_sub(figures))
+        .max(8);
+    let mut out = Vec::new();
+    for (i, (title, rows)) in t.parts.iter().enumerate() {
+        if i > 0 {
+            out.push(Line::default());
+        }
+        let mut head = Line::of(fit(title, w), QUIET);
+        // The figures say what they are once.
+        if i == 0 {
+            let pad = name.checked_sub(width_of(title)).unwrap_or_else(|| {
+                out.push(std::mem::take(&mut head));
+                name
+            });
+            head.add(" ".repeat(pad), QUIET);
+            if !t.free {
+                head.add(format!("{:>COST$}", "credits"), FAINT);
+            }
+            head.add(format!("{:>TOKENS$}{:>TOKENS$}", "in", "out"), FAINT);
+        }
+        out.push(head);
+        for r in rows {
+            let look = if r.sum { TEXT.bold() } else { TEXT };
+            let pad = " ".repeat(2 * r.depth);
+            let label = fit(&format!("{pad}{}", r.name), name);
+            let mut l = Line::of(
+                format!("{label}{}", " ".repeat(name - width_of(&label))),
+                look,
+            );
+            if !t.free {
+                l.add(format!("{:>COST$}", r.cost), look);
+            }
+            l.add(format!("{:>TOKENS$}{:>TOKENS$}", r.input, r.output), QUIET);
+            out.push(l);
+        }
+    }
+    for r in &t.remarks {
+        out.push(Line::default());
+        out.extend(wrap(r, w, FAINT));
+    }
+    out
+}
+
 fn context(parts: &[ContextPart], limit: u64, compact_at: u64, w: usize) -> Vec<Line> {
     let used: u64 = parts.iter().map(|p| p.tokens).sum();
     let share = |n: u64| (n * 100).checked_div(limit).unwrap_or(0);

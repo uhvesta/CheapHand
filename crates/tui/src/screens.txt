@@ -856,6 +856,90 @@ cheaphand 0.2.0
 › Ask for something, or / for commands
 ~/shop                                           gpt-x high · 12.3k/160k
 
+=== usage
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+· Since your last message                      credits       in      out
+  Conversation                                    1.84      61k     2.1k
+  Sub-agents                                      0.21      21k      900
+  Together                                        2.05      82k       3k
+
+  This session
+  Conversation                                    14.3     612k    18.4k
+  Sub-agents                                      0.43      42k     1.8k
+    Find every caller of total() (gpt-x-mini)     0.21      21k      900
+      Read the tests (gpt-x-mini)                 0.22      21k      900
+  Compacting                                      0.90      88k     1.3k
+  Checks                                         0.02+     2.1k       12
+  Side chat                                       0.61      24k      700
+  Together                                       16.3+     768k    22.2k
+
+  By model
+  gpt-x                                           15.8     724k    20.4k
+  gpt-x-mini                                     0.45+    44.1k     1.8k
+
+  Under it in the tree, not counted above
+  2 sessions                                      4.20     160k       5k
+
+  Copilot told nothing of what 1 of 42 requests cost, so a sum with a + is
+  less than it took.
+
+
+
+
+────────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                               gpt-x high · 12.3k/160k
+
+=== usage in a narrow window
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for al…
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+· Since your last message
+               credits       in      out
+  Conversati…     1.84      61k     2.1k
+  Sub-agents      0.21      21k      900
+  Together        2.05      82k       3k
+
+  This session
+  Conversati…     14.3     612k    18.4k
+  Sub-agents      0.43      42k     1.8k
+    Find eve…     0.21      21k      900
+      Read t…     0.22      21k      900
+  Compacting      0.90      88k     1.3k
+  Checks         0.02+     2.1k       12
+  Side chat       0.61      24k      700
+  Together       16.3+     768k    22.2k
+
+  By model
+  gpt-x           15.8     724k    20.4k
+  gpt-x-mini     0.45+    44.1k     1.8k
+
+  Under it in the tree, not counted abo…
+  2 sessions      4.20     160k       5k
+
+  Copilot told nothing of what 1 of 42
+  requests cost, so a sum with a + is
+  less than it took.
+
+
+────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop           gpt-x high · 12.3k/160k
+
 === vim's normal mode, and a status line of the user's own
 cheaphand 0.2.0
 ~/shop

@@ -1,6 +1,6 @@
 use cheaphand_protocol::{
-    AgentMode, Command, Decision, Event, Frame, Happened, Keep, Lines, Permissions, event_line,
-    read_frame, request_line,
+    AgentMode, AgentUse, Command, Decision, Event, Frame, Happened, Keep, Lines, ModelUse, Parts,
+    Permissions, SessionUse, Spending, Tally, event_line, read_frame, request_line,
 };
 use serde_json::json;
 
@@ -33,6 +33,51 @@ fn an_event_of_a_sub_agent_names_it() {
         line.contains(r#""agent":"call-1","event":"note""#),
         "{line}"
     );
+    assert_eq!(over_the_wire(&sent), sent);
+}
+
+#[test]
+fn what_was_used_survives_the_wire() {
+    let used = Tally {
+        requests: 3,
+        untold: 1,
+        input: 1200,
+        output: 30,
+        cached: 600,
+        nano: 1_250_000_000,
+    };
+    let part = Parts {
+        talk: used,
+        checks: used,
+        ..Parts::default()
+    };
+    let sent = Happened::from(Event::Spending {
+        spending: Spending {
+            turn: part,
+            session: part,
+            beside: vec![SessionUse {
+                session: "s2".into(),
+                title: "Why?".into(),
+                how: "side".into(),
+                used,
+            }],
+            models: vec![ModelUse {
+                model: "big".into(),
+                used,
+            }],
+            agents: vec![AgentUse {
+                call: "c".into(),
+                above: "b".into(),
+                task: "look".into(),
+                model: "small".into(),
+                used,
+            }],
+            under: 1,
+            below: used,
+            own_provider: false,
+            partly: true,
+        },
+    });
     assert_eq!(over_the_wire(&sent), sent);
 }
 

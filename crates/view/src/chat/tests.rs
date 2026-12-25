@@ -1,5 +1,6 @@
 use cheaphand_protocol::{
     Choice as Offer, Decision, Event, FileChange, Keep, Kept, Point, SettingKind, SettingView,
+    Tally,
 };
 use serde_json::{Value, json};
 
@@ -1108,4 +1109,56 @@ fn what_is_said_during_an_answer_stands_behind_it() {
         ]
     );
     assert!(t.0.entries.iter().all(|e| !e.live));
+}
+
+#[test]
+fn what_a_turn_took_is_at_its_end() {
+    let mut t = T::new();
+    let spent = |turn: &str, requests, nano| Event::Spent {
+        turn: turn.into(),
+        used: Tally {
+            requests,
+            nano,
+            input: 1_000,
+            output: 20,
+            ..Tally::default()
+        },
+    };
+    let say = |text: &str| Event::Answer { text: text.into() };
+    let costs = |t: &T| -> Vec<(String, u64)> {
+        let of = |e: &Entry| match (&e.body, e.cost) {
+            (Body::Answer(a), Some(c)) => Some((a.clone(), c.nano)),
+            (_, Some(c)) => Some(("another".to_owned(), c.nano)),
+            _ => None,
+        };
+        t.0.entries.iter().filter_map(of).collect()
+    };
+    t.on(Event::User { text: "go".into() });
+    // What failed before the model said a word has no place of its own.
+    t.on(spent("a", 1, 5));
+    assert_eq!(costs(&t), []);
+    t.on(say("Half."));
+    t.on(spent("a", 1, 5));
+    assert_eq!(costs(&t), [("Half.".to_owned(), 5)]);
+    // It went on by itself, so its end moved.
+    t.on(say("Done."));
+    t.on(spent("a", 2, 9));
+    assert_eq!(costs(&t), [("Done.".to_owned(), 9)]);
+    t.on(Event::User {
+        text: "more".into(),
+    });
+    t.on(say("More."));
+    t.on(spent("b", 1, 2_000_000_000));
+    let want = [("Done.".to_owned(), 9), ("More.".to_owned(), 2_000_000_000)];
+    assert_eq!(costs(&t), want);
+    // Nobody sees it unasked.
+    let shown = |t: &T| {
+        let last = t.0.entries.last().expect("an entry");
+        t.0.cost(last)
+    };
+    assert_eq!(shown(&t), None);
+    let v = json!({"path": "/c", "settings": [setting("show_credits", "true")]});
+    t.0.answered(Ask::Settings { show: false }, Ok(v));
+    let line = "2.00 AI credits \u{b7} 1k tokens in, 20 out";
+    assert_eq!(shown(&t).as_deref(), Some(line));
 }

@@ -1,6 +1,7 @@
 //! The Copilot runtime as a child process, and sessions on it by the official SDK.
 
 use std::fs::File;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -28,6 +29,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::config::{Config, Env};
 use crate::core::{PROVIDER_NAME, tier_of};
@@ -127,6 +129,50 @@ pub(crate) struct Runtime {
     child: Child,
     /// Closes with the pipe that the runtime speaks through.
     voice: watch::Receiver<()>,
+    _temp: Option<Temp>,
+}
+
+/// A folder for what the runtime puts into the temporary one: it leaves an empty folder there each
+/// time it starts, and never takes it away. This one goes with it. Programs that the runtime starts
+/// get the user's own, see [`own_temp`].
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(env: &Env) -> Option<Self> {
+        let name = Uuid::new_v4().simple().to_string();
+        let at = temp_of(env).join(format!("cheaphand-{}", &name[..12]));
+        let mut only_mine = std::fs::DirBuilder::new();
+        // It has to be a new one, and nobody else's.
+        only_mine.mode(0o700).create(&at).ok().map(|()| Self(at))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The temporary folder of whoever has this environment.
+fn temp_of(env: &Env) -> PathBuf {
+    let named = env.get("TMPDIR").filter(|t| !t.is_empty());
+    named.map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+}
+
+/// An MCP server is started by the runtime, and is to find the temporary folder that it would
+/// without it.
+pub(crate) fn own_temp(server: &mut Value, env: &Env) {
+    if server.text("command").is_empty() {
+        return;
+    }
+    let Some(s) = server.as_object_mut() else {
+        return;
+    };
+    let own = s.entry("env").or_insert_with(|| json!({}));
+    if let Some(o) = own.as_object_mut() {
+        o.entry("TMPDIR")
+            .or_insert_with(|| json!(temp_of(env).display().to_string()));
+    }
 }
 
 impl Runtime {
@@ -134,10 +180,12 @@ impl Runtime {
         // It looks for its other half beside itself, and on macOS a program that is started by a link
         // finds itself where the link is.
         let real = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_owned());
+        let temp = Temp::new(env);
         let mut child = Command::new(real)
             .args(["--headless", "--no-auto-update", "--stdio"])
             .env_clear()
             .envs(env)
+            .envs(temp.as_ref().map(|t| ("TMPDIR", &t.0)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(log.map_or_else(Stdio::null, Stdio::from))
@@ -164,6 +212,7 @@ impl Runtime {
             client,
             child,
             voice,
+            _temp: temp,
         };
         let client = it.client.clone();
         let hello = tokio::select! {

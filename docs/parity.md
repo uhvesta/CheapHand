@@ -63,7 +63,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Long context | Yes | `NAME:long`, for models that have it |
 | A provider of your own | Yes | `provider`: what speaks like OpenAI, Azure or Anthropic, through the runtime |
 | Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, and `model` of a named agent |
-| Credits and quota | Yes | `/usage`; `most_credits` limits what goes on by itself |
+| Credits and quota | Yes | `/usage`, by turn, model, sub-agent and side chat; `show_credits` puts them under each turn; `most_credits` limits what goes on by itself |
 | Changing the model when one is overloaded, second opinions, fused models | No | The runtime tries again. `/model` is a word away |
 
 ## What you can add

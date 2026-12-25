@@ -42,7 +42,12 @@ Tested with `sh test.sh`.
 EOF"#;
 
 fn talk(s: Say) -> Say {
-    s.paced(Duration::from_millis(20))
+    s.paced(Duration::from_millis(20)).tokens(9_400).costs(340)
+}
+
+/// What a sub-agent says costs less.
+fn helps(s: Say) -> Say {
+    s.tokens(2_100).costs(45)
 }
 
 fn script() -> Script {
@@ -75,13 +80,13 @@ fn script() -> Script {
         Say::fails(500, "The model is overloaded"),
     ])
     .when("Write a name for this conversation", [says("Coupon taken off twice")])
-    .when("Find every place that uses the cart", [bash("grep -rn cart ."), bash("ls src"), says("Only src/cart.rs.")])
+    .when("Find every place that uses the cart", [helps(bash("grep -rn cart .")), helps(bash("ls src")), helps(says("Only src/cart.rs."))])
     .when("this change safe", [
         talk(bash("git diff origin/main...HEAD")),
         talk(says("Yes. It takes the coupon off once instead of twice, and a coupon worth more than the cart makes it 0.")),
     ])
     .when("look around", [
-        call("agent", json!({"task": "Find every place that uses the cart"})),
+        talk(call("agent", json!({"task": "Find every place that uses the cart"}))),
         talk(says("The cart is used in two places.")),
     ])
     .when("send it again", [
@@ -100,7 +105,7 @@ fn script() -> Script {
         talk(says("It is there for you to review: `total` takes the coupon off once, with a test for it.")),
     ])
     .when("which database", [
-        call("ask", json!({"question": "Which database should the shop use?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]})),
+        talk(call("ask", json!({"question": "Which database should the shop use?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]}))),
         talk(says("Good, I'll use that.")),
     ])
     .when("plan the", [talk(says("1. Keep the coupon in one place, `src/cart.rs`\n2. Give `total` a test for a coupon that is worth more than the cart\n3. Run the tests\n\nShould the coupon also have a date after which it isn't taken?"))])

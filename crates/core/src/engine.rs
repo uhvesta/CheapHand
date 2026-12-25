@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Verdict, Way,
+    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Tally, Verdict, Way,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -32,8 +32,7 @@ use self::writes::Writes;
 use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, load_own, rules_of,
-    tier_of,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, load_own, rules_of, tier_of,
 };
 use crate::job::News;
 use crate::json::Json;
@@ -44,14 +43,15 @@ use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
-    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, permission_result, plain,
-    provider_of, tool_result, with_pictures,
+    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, own_temp, permission_result,
+    plain, provider_of, tool_result, with_pictures,
 };
 use crate::sandbox;
 use crate::sending::name_program;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::skills::SkillFrom;
 use crate::snapshot::SnapError;
+use crate::spending::{For, Ledger};
 use crate::store::{
     Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
     now_ms, open_log, save_session, session_dir, sessions_beside,
@@ -157,6 +157,8 @@ enum Inbox {
         who: String,
         id: String,
         verdict: Result<Option<String>, String>,
+        /// What that took, by the model.
+        used: Vec<(String, Tally)>,
     },
     News {
         job: u64,
@@ -503,6 +505,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         .map(|t| (t.event.clone(), t.files.clone()))
         .collect();
     let files = Files::new(&c, &root, turns);
+    core.recall_usage(match (Ledger::load(&c.home, &s.resume), &known) {
+        (Some(l), _) => l,
+        (None, known) => Ledger {
+            partly: known.is_some(),
+            ..Ledger::default()
+        },
+    });
 
     let (commands, from_user) = mpsc::unbounded_channel();
     let (out, events) = mpsc::unbounded_channel();
@@ -675,14 +684,22 @@ impl Engine {
         let Some(s) = self.subs.iter_mut().find(|s| s.core.session == who) else {
             return;
         };
-        let before = s.core.spent();
         act(&mut s.core, now, &mut fx);
-        let used = s.core.spent().since(before);
+        let charges = std::mem::take(&mut fx.charges);
         self.apply(who, fx).await;
         // What any of them uses is the session's, at once, so that its limit holds for all.
-        if used != Spent::default() {
-            self.with_core(|c, _, fx| c.add_usage(used, fx)).await;
+        if charges.is_empty() {
+            return;
         }
+        let Some(what) = self.cost_of(who) else {
+            return;
+        };
+        self.with_core(|c, _, fx| {
+            for ch in charges {
+                c.charge(what.clone(), &ch.model, ch.used, fx);
+            }
+        })
+        .await;
     }
 
     async fn take(&mut self, m: Inbox) {
@@ -708,7 +725,18 @@ impl Engine {
                 self.with(&who, |c, now, fx| c.reply(ask, result, now, fx))
                     .await
             }
-            Inbox::Judged { who, id, verdict } => {
+            Inbox::Judged {
+                who,
+                id,
+                verdict,
+                used,
+            } => {
+                self.with_core(|c, _, fx| {
+                    for (model, used) in used {
+                        c.charge(For::Checks, &model, used, fx);
+                    }
+                })
+                .await;
                 self.with(&who, |c, _, fx| c.judged(&id, verdict, fx)).await
             }
             Inbox::News { job, news } => self.job_news(job, news).await,
@@ -797,6 +825,11 @@ impl Engine {
                     )
                 })
                 .await;
+            }
+            Command::Usage => {
+                let c = &self.core;
+                let spending = c.ledger.told(&c.opts.home, &c.session, c.opts.own_provider);
+                self.tell(Event::Spending { spending });
             }
             Command::Pair { on } => self.writes.set(on),
             Command::Say { agent, text } => self.say_to_sub(&agent, text).await,
@@ -918,6 +951,9 @@ impl Engine {
             }
             self.show(who, e);
         }
+        if mine && !fx.charges.is_empty() {
+            self.core.ledger.save(&self.c.home, who);
+        }
         if fx.kill && mine {
             self.stop_all().await;
         }
@@ -944,8 +980,13 @@ impl Engine {
             let (who, cwd) = (who.to_owned(), self.core.ground.cwd.clone());
             tokio::spawn(async move {
                 let id = j.id.clone();
-                let verdict = judge(client, model, provider, j, &cwd).await;
-                let _ = inbox.send(Inbox::Judged { who, id, verdict });
+                let (verdict, used) = judge(client, model, provider, j, &cwd).await;
+                let _ = inbox.send(Inbox::Judged {
+                    who,
+                    id,
+                    verdict,
+                    used,
+                });
             });
         }
         for id in fx.kill_tasks {
@@ -1102,7 +1143,10 @@ impl Engine {
             core.tools.servers(&self.mcp)
         };
         let mcp = match mcp {
-            Ok(m) => m,
+            Ok(mut m) => {
+                m.iter_mut().for_each(|(_, s)| own_temp(s, &self.env));
+                m
+            }
             Err(why) => {
                 let why = format!("The profile {} {why}.", core.profile_name());
                 let _ = self.inbox.send(Inbox::Opened {

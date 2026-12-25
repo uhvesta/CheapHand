@@ -136,6 +136,12 @@ const FEW: &[(&str, &[Said])] = &[
                 ],
             ),
             (
+                "show_credits",
+                "What each turn took, under it",
+                "In AI credits and tokens. Otherwise it shows when you point at the end of a turn, and /usage has it all.",
+                &[],
+            ),
+            (
                 "pair",
                 "Follow what the agent writes",
                 "An editor beside the conversation.",

@@ -4,7 +4,7 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
-use cheaphand_protocol::{Event, Way};
+use cheaphand_protocol::{AgentUse, Event, ModelUse, Parts, SessionUse, Spending, Tally, Way};
 use scene::{Scene, answer, delta, done, end, permission, start, user, wide};
 
 const DIFF: &str = "diff --git a/src/cart.rs b/src/cart.rs
@@ -197,6 +197,95 @@ fn what_fills_the_context() {
         profile: "full".into(),
     });
     s.check("context");
+}
+
+fn took(requests: u64, milli: u64, input: u64, output: u64) -> Tally {
+    Tally {
+        requests,
+        input,
+        output,
+        nano: milli * 1_000_000,
+        ..Tally::default()
+    }
+}
+
+#[test]
+fn what_was_used() {
+    let mut s = wide();
+    s.on(scene::ready());
+    s.on(user("Find out why the coupon is off twice"));
+    s.on(answer("It comes off in two lines of `src/cart.rs`."));
+    let agent = |call: &str, above: &str, task: &str, milli| AgentUse {
+        call: call.into(),
+        above: above.into(),
+        task: task.into(),
+        model: "gpt-x-mini".into(),
+        used: took(3, milli, 21_000, 900),
+    };
+    let of = |model: &str, used| ModelUse {
+        model: model.into(),
+        used,
+    };
+    let part = Tally {
+        untold: 1,
+        ..took(8, 450, 44_100, 1_812)
+    };
+    s.on(Event::Spending {
+        spending: Spending {
+            turn: Parts {
+                talk: took(4, 1_840, 61_000, 2_100),
+                agents: took(3, 210, 21_000, 900),
+                ..Parts::default()
+            },
+            session: Parts {
+                talk: took(31, 14_300, 612_000, 18_400),
+                agents: took(6, 430, 42_000, 1_800),
+                compacting: took(1, 900, 88_000, 1_300),
+                checks: Tally {
+                    untold: 1,
+                    ..took(2, 20, 2_100, 12)
+                },
+            },
+            beside: vec![SessionUse {
+                how: "side".into(),
+                used: took(2, 610, 24_000, 700),
+                ..SessionUse::default()
+            }],
+            models: vec![
+                of("gpt-x", took(34, 15_810, 724_000, 20_400)),
+                of("gpt-x-mini", part),
+            ],
+            agents: vec![
+                agent("a", "", "Find every caller of total()", 210),
+                agent("b", "a", "Read the tests", 220),
+            ],
+            under: 2,
+            below: took(12, 4_200, 160_000, 5_000),
+            ..Spending::default()
+        },
+    });
+    s.check("usage");
+}
+
+#[test]
+fn what_a_turn_took_shows_when_you_point_at_its_end() {
+    let mut s = Scene::ready();
+    scene::done(&mut s);
+    s.on(Event::Spent {
+        turn: "t".into(),
+        used: took(5, 1_840, 61_000, 2_100),
+    });
+    s.settle();
+    let quiet = s.image();
+    s.point(600., 500.);
+    s.check("turn-cost");
+    assert!(s.image() != quiet, "nothing showed");
+    // With the setting it is always there.
+    s.point(20., 700.);
+    s.set("show_credits", "true");
+    s.happened("", Event::Settings.into());
+    s.check("turn-cost-always");
+    assert!(s.image() != quiet, "the setting does nothing");
 }
 
 #[test]

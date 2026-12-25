@@ -1,7 +1,7 @@
 //! What a list's lines and the slash commands do.
 
 use cheaphand_protocol::{AgentMode, Command, IntentTo, Permissions, Quota, Verdict};
-use cheaphand_text::{count, credits, first_line, image_word, match_files};
+use cheaphand_text::{count, first_line, image_word, match_files};
 
 use super::ask::Says;
 use super::beside::OF_A_SESSION;
@@ -619,20 +619,7 @@ impl Chat {
     }
 
     fn tell_usage(&mut self) {
-        let u = self.usage;
-        let cost = if u.millicredits > 0 {
-            format!(" That took {} AI credits.", credits(u.millicredits))
-        } else {
-            String::new()
-        };
-        self.note(format!(
-            "Context: {} of {} tokens. This session sent {} ({} from cache) and got {}.{cost}",
-            count(u.context),
-            count(u.limit),
-            count(u.input),
-            count(u.cached),
-            count(u.output)
-        ));
+        self.tell_open(Command::Usage);
         if self.ready {
             self.tell(Command::Quota);
         }

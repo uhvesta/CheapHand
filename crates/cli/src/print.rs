@@ -24,6 +24,7 @@ struct Outcome {
     /// It worked toward a goal, and this is how that stands.
     goal: Option<GoalState>,
     usage: Value,
+    spending: Value,
     turns: u64,
     refused: Vec<String>,
 }
@@ -103,7 +104,9 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         {
             let _ = commands.send(c);
         }
-        if over {
+        if over && o.ready && format == Output::Json {
+            let _ = commands.send(Command::Usage);
+        } else if over || matches!(e.event, Event::Spending { .. }) {
             break;
         }
     }
@@ -114,7 +117,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         Output::Text if !o.answer.is_empty() => println!("{}", o.answer),
         Output::Json => line(&json!({
             "ok": o.ok, "result": o.answer, "error": o.why, "session": id,
-            "goal": o.goal, "turns": o.turns, "usage": o.usage, "refused": o.refused,
+            "goal": o.goal, "turns": o.turns, "usage": o.usage, "spending": o.spending, "refused": o.refused,
         })),
         _ => {}
     }
@@ -154,10 +157,15 @@ impl Outcome {
                 output,
                 cached,
                 millicredits,
+                requests,
+                untold,
                 ..
             } => {
-                self.usage = json!({"context": context, "limit": limit, "input": input, "output": output, "cached": cached, "millicredits": millicredits});
+                // Where no cost was told, there is none to give.
+                let cost = (requests > untold).then_some(millicredits);
+                self.usage = json!({"context": context, "limit": limit, "input": input, "output": output, "cached": cached, "millicredits": cost, "requests": requests, "untold": untold});
             }
+            Event::Spending { spending } => self.spending = json!(spending),
             Event::Error { text, .. } => {
                 self.why.clone_from(text);
                 return !self.ready;

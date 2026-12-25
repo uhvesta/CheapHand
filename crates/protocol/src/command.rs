@@ -94,6 +94,9 @@ pub enum Command {
         effort: String,
     },
     Models,
+    /// What the session used, by turn, model and what it was for, answered by
+    /// [`crate::Event::Spending`].
+    Usage,
     /// What the account has used of its quota, answered by [`crate::Event::Quota`].
     Quota,
     /// Summarizes the conversation, with what the user wants kept in `focus`.

@@ -81,6 +81,7 @@ fn momentary(e: &Event) -> bool {
             | Event::Rules { .. }
             | Event::Mcp { .. }
             | Event::Context { .. }
+            | Event::Spending { .. }
             | Event::Aside { .. }
     )
 }

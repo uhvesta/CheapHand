@@ -607,6 +607,9 @@ impl Scene {
     /// Somebody else changed a setting.
     pub fn set(&mut self, key: &str, value: &str) {
         let mut all = whole(&self.outside.settings);
+        if !all.iter().any(|s| s.key == key) {
+            all.push(setting(key, value, &[], ""));
+        }
         for s in all.iter_mut().filter(|s| s.key == key) {
             value.clone_into(&mut s.value);
         }
@@ -1047,6 +1050,8 @@ pub fn ready() -> Event {
 pub fn usage(context: u64) -> Event {
     Event::Usage {
         millicredits: 0,
+        requests: 0,
+        untold: 0,
         context,
         limit: 200_000,
         compact_at: 160_000,

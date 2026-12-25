@@ -5,7 +5,8 @@ use std::ops::Range;
 use cheaphand_protocol::{ContextPart, FileChange, Way};
 use cheaphand_text::{count, first_line, plural, without_pastes};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, Entry, Pill, Shown, clean, plain_command, tail_lines,
+    Body, Brief, Call, CallState, Entry, Pill, Shown, Table, clean, plain_command, tail_lines,
+    turn_line,
 };
 use gpui::base::SelectableText;
 use gpui::base::text::TextView;
@@ -165,6 +166,11 @@ impl Shell {
                 },
             };
             let inner = div().child(inner).children(self.ways(c.way_on(e.key), cx));
+            let inner = if ends {
+                self.with_cost(inner, e, c.cost(e))
+            } else {
+                inner
+            };
             let above = match &piece {
                 // As much as between the paragraphs of one text.
                 Some((p, _)) if part > 0 => gap_over(p.level),
@@ -273,6 +279,34 @@ impl Shell {
             } => self
                 .context(parts, loaded, *limit, *compact_at, profile)
                 .into_any_element(),
+            Body::Usage(t) => self.usage(t).into_any_element(),
+        }
+    }
+
+    /// The end of a turn with what that took: always where the setting says so, and otherwise in
+    /// the room under it while the pointer is there.
+    fn with_cost(&self, inner: gpui::Div, e: &Entry, always: Option<String>) -> gpui::Div {
+        let l = self.look;
+        let line = |t: String| {
+            div()
+                .text_size(px(11.5))
+                .line_height(px(14.))
+                .text_color(l.faint)
+                .child(t)
+        };
+        match (always, &e.cost) {
+            (Some(t), _) => inner.child(line(t).pt(px(6.))),
+            (None, Some(used)) => {
+                let group = SharedString::from(format!("turn-{}", e.key));
+                let shown = line(turn_line(used))
+                    .absolute()
+                    .left_0()
+                    .bottom(px(-14.))
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible());
+                inner.relative().group(group).child(shown)
+            }
+            (None, None) => inner,
         }
     }
 
@@ -913,6 +947,79 @@ impl Shell {
                 e.child(div().pt_2().pb_1().text_color(l.quiet).child(head))
                     .children(loaded.iter().map(row))
             })
+    }
+}
+
+impl Shell {
+    /// What the session used, with a column for each figure.
+    fn usage(&self, t: &Table) -> impl IntoElement + use<> {
+        let l = self.look;
+        let figure = |text: String, color: Hsla| {
+            div()
+                .w(px(64.))
+                .flex_none()
+                .text_right()
+                .text_color(color)
+                .child(text)
+        };
+        let free = t.free;
+        let mut body = div()
+            .p_3()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(l.line)
+            .text_size(px(13.))
+            .flex()
+            .flex_col()
+            .gap_1();
+        for (i, (title, rows)) in t.parts.iter().enumerate() {
+            let head = div()
+                .flex()
+                .gap_2()
+                .when(i > 0, |e| e.pt_2())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(l.quiet)
+                        .child(title.clone()),
+                )
+                // The figures say what they are once.
+                .when(i == 0, |e| {
+                    e.when(!free, |e| e.child(figure("credits".into(), l.faint)))
+                        .child(figure("tokens in".into(), l.faint))
+                        .child(figure("out".into(), l.faint))
+                });
+            body = body.child(head).children(rows.iter().map(|r| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .when(r.sum, |e| {
+                        e.pt_1()
+                            .border_t_1()
+                            .border_color(l.line)
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .pl(px(14. * r.depth as f32))
+                            .when(r.depth > 0, |e| e.text_color(l.quiet))
+                            .child(r.name.clone()),
+                    )
+                    .when(!free, |e| e.child(figure(r.cost.clone(), l.text)))
+                    .child(figure(r.input.clone(), l.quiet))
+                    .child(figure(r.output.clone(), l.quiet))
+            }));
+        }
+        body.children(
+            t.remarks
+                .iter()
+                .map(|r| div().pt_1().text_color(l.faint).child(r.clone())),
+        )
     }
 }
 

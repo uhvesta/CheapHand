@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::{Engine, ask_only};
 use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
+use crate::spending::For;
 use crate::store::session_dir;
 use crate::text::first_line;
 
@@ -124,6 +125,19 @@ impl Engine {
         if background {
             self.sub_goes_on(&call).await;
         }
+    }
+
+    /// What the requests of a sub-agent are for.
+    pub(super) fn cost_of(&self, who: &str) -> Option<For> {
+        let of = |who: &str| self.subs.iter().find(|s| s.core.session == who);
+        let s = of(who)?;
+        Some(For::Agent {
+            call: s.spec.call.clone(),
+            above: of(&s.parent)
+                .map(|p| p.spec.call.clone())
+                .unwrap_or_default(),
+            task: s.spec.task.clone(),
+        })
     }
 
     /// How many levels a session is below the main one.

@@ -11,6 +11,7 @@ use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
 use crate::intent::Intent;
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
+use crate::spending::Table;
 
 /// How much output of a running command is kept.
 const MOST_RUNNING: usize = 256 << 10;
@@ -492,6 +493,8 @@ impl Chat {
                 output,
                 cached,
                 millicredits,
+                requests,
+                untold,
             } => {
                 self.usage = Usage {
                     context,
@@ -500,8 +503,12 @@ impl Chat {
                     input,
                     output,
                     cached,
-                    millicredits,
+                    millicredits: (requests > untold).then_some(millicredits),
                 }
+            }
+            Event::Spent { turn, used } => self.spent(turn, used),
+            Event::Spending { spending } => {
+                self.add(Body::Usage(Box::new(Table::of(&spending))));
             }
             Event::Quota { list } => self.tell_quota(&list),
             Event::Busy => {

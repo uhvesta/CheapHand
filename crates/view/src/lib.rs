@@ -14,6 +14,7 @@ mod intent;
 mod menu;
 pub mod pair;
 mod show;
+mod spending;
 
 pub use brief::Brief;
 pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};
@@ -25,6 +26,7 @@ pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
 pub use menu::{HERE, Item, MachineWish, Menu, Pick};
 pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lines};
+pub use spending::{Spent, Table, turn_line};
 
 pub use chat::ask::Ask;
 pub use chat::questions::{Asked, Choice, Subject};

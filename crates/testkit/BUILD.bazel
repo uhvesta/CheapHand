@@ -87,6 +87,30 @@ rust_test(
 )
 
 rust_test(
+    name = "intent",
+    srcs = ["tests/intent.rs"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":testkit",
+        "//crates/core",
+        "//crates/protocol",
+    ],
+)
+
+rust_test(
+    name = "usage",
+    srcs = ["tests/usage.rs"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":testkit",
+        "//crates/core",
+        "//crates/protocol",
+    ],
+)
+
+rust_test(
     name = "plugins",
     srcs = ["tests/plugins.rs"],
     data = [":sums"],

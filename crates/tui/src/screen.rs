@@ -261,7 +261,8 @@ impl Screen {
                 self.drawn[at].share(e, width, n, what);
                 self.drawn[at + 1..at + n].iter_mut().for_each(Drawn::hide);
             } else {
-                self.drawn[at].update(e, width, self.chat.shown(at, self.whole), &place);
+                let shown = self.chat.shown(at, self.whole);
+                self.drawn[at].update(e, width, shown, &place, self.chat.cost(e));
             }
             at += n;
         }

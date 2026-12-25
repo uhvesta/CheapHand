@@ -32,6 +32,7 @@ mod signin;
 mod skills;
 mod snapshot;
 mod spaces;
+mod spending;
 mod store;
 mod toolset;
 mod transcript;

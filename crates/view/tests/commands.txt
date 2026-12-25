@@ -104,10 +104,10 @@
 /context
     always: context in 3 parts
 /usage
-    new, forked, rewound: · Context: SOME of 128k tokens. This session sent 300 (0 from cache) and got 30.
-    after two turns: · Context: SOME of 128k tokens. This session sent 600 (0 from cache) and got 60.
-    while it works: · Context: SOME of 128k tokens. This session sent 400 (0 from cache) and got 40.
-    while it asks: · Context: SOME of 128k tokens. This session sent 800 (0 from cache) and got 80.
+    new, forked: used: Conversation 300, Checks ?, Together 300, Conversation 300, Checks ?, Together 300
+    after two turns, rewound: used: Conversation 300, Checks ?, Together 300, Conversation 600, Checks ?, Together 600
+    while it works: used: Conversation 100, Conversation 400
+    while it asks: used: Conversation 300, Checks ?, Together 300, Conversation 800, Checks ?, Together 800
 /status
     always: · This session:
 /cd

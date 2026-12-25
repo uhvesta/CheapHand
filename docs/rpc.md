@@ -155,6 +155,7 @@ Commands all take `session`:
 | `session.unschedule` | `id` | |
 | `session.models` | | Asks for a `models` event |
 | `session.quota` | | Asks for a `quota` event: what the account has used |
+| `session.usage` | | Asks for a `spending` event: what this session used, part by part |
 | `session.model` | `id`, `effort` (optional) | Changes the model. `:long` behind the `id` means its long context |
 | `session.compact` | `focus`, `with`, `label`, `from`, `to`, `show` (all optional) | Puts the conversation aside, with a summary that keeps what `focus` says, or with the text `with`, in its place. `from` and `to` are messages of `points`: the part begins with the one and ends before the other. With `show` the summary is only written, and comes as `draft` |
 | `session.read_pill` | `id` | What a pill holds, answered by `pill_read` |
@@ -191,7 +192,9 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `settled` | `id`, `allowed` | That question is answered, perhaps by another client |
 | `question` | `id`, `text`, `choices` (each a `label` and `about`) | The model asks the user something, and the turn waits for `session.reply` |
 | `answered` | `id`, `text` | That question is answered |
-| `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached`, `millicredits` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals, with thousandths of an AI credit where Copilot tells the cost |
+| `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached`, `millicredits`, `requests`, `untold` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals. `millicredits` are thousandths of an AI credit, as far as Copilot told them: of so many `requests`, `untold` had no cost told |
+| `spent` | `turn`, `used` (a tally) | What was used since the message `turn` of the user's. It comes again when more is used, by work in the background too |
+| `spending` | `spending`: `turn` and `session` (each with `talk`, `agents`, `compacting` and `checks`, a tally each), `beside` (`session`, `title`, `how`: `side` or `intent`), `models` (`model`), `agents` (`call`, `above`: the call of the sub-agent that started it, `task`, `model`), `under` and `below` (how many sessions are under this one in the tree, and the tally of them all), `own_provider`, `partly` | The answer to `session.usage`. `session` is without `beside`, and `partly` says that the session is older than this count |
 | `quota` | `list` of `name`, `used`, `limit` (0 for none), `left` (percent), `resets` (a date) | |
 | `queue` | `list` of `id`, `text` | The messages that wait for the turn to end |
 | `title` | `text` | |
@@ -227,6 +230,8 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `error` | `text`, `way` | The same. `way` is what the user can do about it: `retry`, `login`, `model` or `compact`. After each of them `session.retry` goes on |
 | `stopped` | | The session is closed |
 | `unheard` | `commands`, each with its `method` and fields | After `stopped`, to the client that gave them: messages and the like that came while the session was ending. They are for the session once it is opened again |
+
+**What was used.** A tally has `requests`, `untold` (how many of them had no cost told), the tokens `input`, `output` and `cached` (of the input), and `nano`, billionths of an AI credit. What isn't there is 0. Where all requests are untold there is no cost to show, and it isn't 0. In a list its fields stand beside the others.
 
 **Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. That `tool_start` may itself have an `agent`: a sub-agent that `agent_depth` lets start others, to any level, and each ends before the one that began it. Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.
 

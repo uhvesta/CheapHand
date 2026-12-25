@@ -38,7 +38,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/compact [WHAT TO KEEP\|with TEXT\|show\|part]` | Put the conversation aside, with a summary or your own words in its place |
 | `/uncompact` | Put back what the last /compact put aside |
 | `/context` | What fills the context |
-| `/usage` | Tokens of this session |
+| `/usage` | The AI credits and tokens used: by this turn, the session and each model |
 | `/status` | The version, the session and how it is set up |
 | `/doctor` | Check that everything it needs is there |
 | `/copy [code\|output\|command\|NUMBER]` | Copy the last answer, part of it, or an earlier one |

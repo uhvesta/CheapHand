@@ -188,6 +188,11 @@ impl Front {
                 Body::Error(t) => format!("! {t}"),
                 Body::User(t) => format!("› {}", t.chars().take(40).collect::<String>()),
                 Body::Context { parts, .. } => format!("context in {} parts", parts.len()),
+                Body::Usage(t) => {
+                    let rows = t.parts.iter().flat_map(|p| &p.1);
+                    let rows: Vec<_> = rows.map(|r| format!("{} {}", r.name, r.input)).collect();
+                    format!("used: {}", rows.join(", "))
+                }
                 Body::Aside { answer, .. } => format!("aside: {answer}"),
                 Body::Summary { head, .. } => format!("summary: {head}"),
                 Body::Hello => "greeting".to_owned(),

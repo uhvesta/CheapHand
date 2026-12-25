@@ -2,11 +2,12 @@
 
 use std::ops::Range;
 
-use cheaphand_protocol::{ContextPart, FileChange};
+use cheaphand_protocol::{ContextPart, FileChange, Tally};
 use cheaphand_text::{Passage, duration, first_line, has_pastes, passages, plain_message};
 
 use crate::brief;
 use crate::show::clean;
+use crate::spending::Table;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CallState {
@@ -208,6 +209,8 @@ pub enum Body {
         compact_at: u64,
         profile: String,
     },
+    /// What the session used.
+    Usage(Box<Table>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -256,6 +259,8 @@ pub struct Entry {
     pub(crate) apart: bool,
     /// The parts of a message that a long text was pasted into, where that stands folded.
     pub(crate) parts: Vec<Part>,
+    /// What the turn took that ends here.
+    pub cost: Option<Tally>,
     pub body: Body,
 }
 
@@ -400,6 +405,7 @@ impl Entry {
             Body::Summary { text, .. } => (text.clone(), "the summary"),
             Body::Pill(p) => (p.source(), "what it holds"),
             Body::Hello => (String::new(), ""),
+            Body::Usage(t) => (t.text(), "the block"),
             Body::Context { parts, loaded, .. } => {
                 let rows: Vec<_> = parts
                     .iter()
@@ -414,7 +420,7 @@ impl Entry {
     /// The texts that a search looks through.
     pub(crate) fn texts(&self) -> Vec<&str> {
         match &self.body {
-            Body::Hello | Body::Context { .. } => Vec::new(),
+            Body::Hello | Body::Context { .. } | Body::Usage(_) => Vec::new(),
             Body::User(t)
             | Body::Answer(t)
             | Body::Thinking(t)

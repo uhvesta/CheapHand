@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::swap::Stage;
 use super::{Ask, Core, Fx, Using, aside, schedule_of};
 use crate::json::Json;
+use crate::spending::Ledger;
 use crate::text::{first_line, span};
 
 /// What the session works toward.
@@ -252,6 +253,7 @@ impl Core {
             self.push_goal(fx);
         }
         self.busy = false;
+        self.tell_cost(fx);
         fx.events.push(Event::Idle { aborted });
         if self.failed && std::mem::take(&mut self.again) && !aborted {
             return self.retry(now, fx);
@@ -355,7 +357,7 @@ impl Core {
     /// Whether what autopilot or a goal may use is used up.
     fn over_credits(&self) -> bool {
         let most = self.opts.most_credits.saturating_mul(1_000_000_000);
-        most > 0 && self.spent.nano.saturating_sub(self.landing.from) >= most
+        most > 0 && self.ledger.total().nano.saturating_sub(self.landing.from) >= most
     }
 
     /// Whether the credits for going on by itself are used up.
@@ -373,10 +375,16 @@ impl Core {
         }
     }
 
+    /// What it used in earlier runs. What it may use by itself is counted from here.
+    pub fn recall_usage(&mut self, l: Ledger) {
+        self.ledger = l;
+        self.land_anew();
+    }
+
     /// The user is there, so what goes on by itself is counted from here.
     pub(super) fn land_anew(&mut self) {
         self.landing = Landing {
-            from: self.spent.nano,
+            from: self.ledger.total().nano,
             ..Landing::default()
         };
     }

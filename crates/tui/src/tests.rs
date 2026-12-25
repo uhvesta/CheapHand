@@ -7,8 +7,9 @@ use std::fmt::Write;
 use std::sync::Mutex;
 
 use cheaphand_protocol::{
-    AgentMode, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo, OpenSession,
-    Permissions, Queued, SettingKind, SettingView, SettingsView, Way,
+    AgentMode, AgentUse, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo,
+    ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse, SettingKind, SettingView,
+    SettingsView, Spending, Tally, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -77,6 +78,8 @@ impl T {
         t.serve();
         t.on(Event::Usage {
             millicredits: 0,
+            requests: 0,
+            untold: 0,
             context: 12_300,
             limit: 200_000,
             compact_at: 160_000,
@@ -761,6 +764,100 @@ fn what_fills_the_context() {
         profile: "full".into(),
     });
     t.check("context");
+}
+
+/// About as much as a session of a morning.
+fn spending() -> Spending {
+    let took = |requests, milli: u64, input, output| Tally {
+        requests,
+        input,
+        output,
+        nano: milli * 1_000_000,
+        ..Tally::default()
+    };
+    let one = |call: &str, above: &str, task: &str, milli| AgentUse {
+        call: call.into(),
+        above: above.into(),
+        task: task.into(),
+        model: "gpt-x-mini".into(),
+        used: took(3, milli, 21_000, 900),
+    };
+    let checks = Tally {
+        untold: 1,
+        ..took(2, 20, 2_100, 12)
+    };
+    Spending {
+        turn: Parts {
+            talk: took(4, 1_840, 61_000, 2_100),
+            agents: took(3, 210, 21_000, 900),
+            ..Parts::default()
+        },
+        session: Parts {
+            talk: took(31, 14_300, 612_000, 18_400),
+            agents: took(6, 430, 42_000, 1_800),
+            compacting: took(1, 900, 88_000, 1_300),
+            checks,
+        },
+        beside: vec![SessionUse {
+            how: "side".into(),
+            used: took(2, 610, 24_000, 700),
+            ..SessionUse::default()
+        }],
+        models: vec![
+            ModelUse {
+                model: "gpt-x".into(),
+                used: took(34, 15_810, 724_000, 20_400),
+            },
+            ModelUse {
+                model: "gpt-x-mini".into(),
+                used: Tally {
+                    untold: 1,
+                    ..took(8, 450, 44_100, 1_812)
+                },
+            },
+        ],
+        agents: vec![
+            one("a", "", "Find every caller of total()", 210),
+            one("b", "a", "Read the tests", 220),
+        ],
+        under: 2,
+        below: took(12, 4_200, 160_000, 5_000),
+        ..Spending::default()
+    }
+}
+
+#[test]
+fn what_was_used() {
+    let mut t = T::new();
+    t.size = (76, 40);
+    let spending = spending();
+    t.on(Event::Spending { spending });
+    t.check("usage");
+    t.size = (40, 40);
+    t.check("usage in a narrow window");
+}
+
+#[test]
+fn what_a_turn_took_shows_only_where_it_is_wanted() {
+    let mut t = T::new();
+    let used = spending().turn.talk;
+    let turn = "m1".to_owned();
+    t.all([
+        Event::User { text: "go".into() },
+        Event::Answer {
+            text: "Done.".into(),
+        },
+        Event::Spent { turn, used },
+    ]);
+    assert!(!t.rows().join("\n").contains("credits"));
+    t.set("show_credits", "true");
+    assert!(
+        t.rows()
+            .join("\n")
+            .contains("1.84 AI credits \u{b7} 61k tokens in, 2.1k out"),
+        "{}",
+        t.rows().join("\n")
+    );
 }
 
 #[test]

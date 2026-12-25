@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    AgentMode, Command, GoalState, IntentState, Keep, Permissions, PullOf, Thread, Verdict,
+    AgentMode, Command, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally, Thread,
+    Verdict,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +237,22 @@ pub enum Event {
         /// Thousandths of an AI credit, where Copilot tells the cost.
         #[serde(default)]
         millicredits: u64,
+        /// How many requests that is, and how many of them had no cost told: with all of them, 0
+        /// credits is no zero.
+        #[serde(default)]
+        requests: u64,
+        #[serde(default)]
+        untold: u64,
+    },
+    /// What was used since the message `turn` of the user's, until the next one. It may come again,
+    /// since work in the background goes on.
+    Spent {
+        turn: String,
+        used: Tally,
+    },
+    /// An answer to [`crate::Command::Usage`].
+    Spending {
+        spending: Spending,
     },
     /// An answer to [`crate::Command::Quota`].
     Quota {

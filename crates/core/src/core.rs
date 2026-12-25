@@ -19,13 +19,13 @@ use std::sync::Arc;
 
 use cheaphand_protocol::{
     AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
-    Queued, Rule, Schedule, TaskInfo, Verdict, Way,
+    Queued, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
-pub(crate) use events::PROVIDER_NAME;
+pub(crate) use events::{PROVIDER_NAME, plain_model};
 pub(crate) use intent::Beside;
 pub use intent::{keep_draft, said_path};
 use login::Login;
@@ -44,6 +44,7 @@ use crate::profile::{Profile, Profiles, Sizes, Unpicked};
 use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
+use crate::spending::{Charge, For, Ledger};
 use crate::store::{no_way_in, session_dir};
 use crate::text::{count, duration, first_line, images_in, next_paste, without_pastes};
 use crate::toolset::{Doer, Toolset};
@@ -249,6 +250,8 @@ pub(crate) struct Fx {
     pub sizes: Option<Sizes>,
     pub jobs: Vec<JobSpec>,
     pub agents: Vec<AgentSpec>,
+    /// What requests took, to be written down.
+    pub charges: Vec<Charge>,
     pub judge: Vec<JudgeSpec>,
     /// Answers to tool calls: the call, the text and whether it went well.
     pub results: Vec<(String, String, bool)>,
@@ -333,28 +336,6 @@ pub(crate) struct CoreOptions {
     pub shared_tokens: Vec<String>,
     /// The runtime was given a token that is meant for Copilot.
     pub copilot_token: bool,
-}
-
-/// What a tool's command took of the context, and when.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Spent {
-    input: u64,
-    output: u64,
-    cached: u64,
-    /// Billionths of an AI credit.
-    nano: u64,
-}
-
-impl Spent {
-    /// What was used since `earlier`.
-    pub fn since(self, earlier: Self) -> Self {
-        Self {
-            input: self.input.saturating_sub(earlier.input),
-            output: self.output.saturating_sub(earlier.output),
-            cached: self.cached.saturating_sub(earlier.cached),
-            nano: self.nano.saturating_sub(earlier.nano),
-        }
-    }
 }
 
 /// A model and its effort.
@@ -484,7 +465,11 @@ pub(crate) struct Core {
     /// The user was told that the model is being tried again.
     retried: bool,
     turn_from: u64,
-    spent: Spent,
+    /// What it used, and whether the user's next message begins another turn.
+    pub ledger: Ledger,
+    new_turn: bool,
+    /// The message whose turn's cost is to be told next.
+    due_cost: String,
     /// The last message came from another session.
     guest: bool,
     /// The sessions that calls were found to be about when they were asked about.
@@ -676,18 +661,31 @@ impl Core {
         v
     }
 
-    pub fn spent(&self) -> Spent {
-        self.spent
-    }
-
-    /// Counts what a sub-agent used as this session's.
-    pub fn add_usage(&mut self, more: Spent, fx: &mut Fx) {
-        self.spent.input += more.input;
-        self.spent.output += more.output;
-        self.spent.cached += more.cached;
-        self.spent.nano += more.nano;
+    /// Counts what a request took.
+    pub fn charge(&mut self, what: For, model: &str, used: Tally, fx: &mut Fx) {
+        let c = Charge {
+            what,
+            model: model.to_owned(),
+            used,
+        };
+        self.ledger.add(&c);
+        fx.charges.push(c);
         self.push_usage(fx);
         self.mind_credits(fx);
+        if !self.busy {
+            self.tell_cost(fx);
+        }
+    }
+
+    /// Tells what the turn has used.
+    fn tell_cost(&self, fx: &mut Fx) {
+        let last = self.ledger.turns.last().filter(|_| !self.opts.child);
+        if let Some(t) = last.filter(|t| !t.used.total().is_empty()) {
+            fx.events.push(Event::Spent {
+                turn: t.id.clone(),
+                used: t.used.total(),
+            });
+        }
     }
 
     /// The tool calls that wait for their result.
@@ -747,6 +745,8 @@ impl Core {
                 self.switch_model(id, effort, fx);
             }
             Command::Models => self.list_models(fx),
+            // The engine answers it, which knows of other sessions too.
+            Command::Usage => {}
             Command::Quota if self.opts.own_provider => {}
             Command::Quota => fx.call("account.getQuota", json!({}), Ask::Quota),
             Command::Compact {
@@ -1003,6 +1003,7 @@ impl Core {
             return;
         }
         self.busy = true;
+        self.new_turn = true;
         self.calls_made = 0;
         self.tools_run = 0;
         self.retried = false;
@@ -1171,20 +1172,17 @@ impl Core {
     }
 
     fn push_usage(&self, fx: &mut Fx) {
-        let Spent {
-            input,
-            output,
-            cached,
-            nano,
-        } = self.spent;
+        let t = self.ledger.total();
         fx.events.push(Event::Usage {
             context: self.context,
             limit: self.limit,
             compact_at: self.compact_at(),
-            input,
-            output,
-            cached,
-            millicredits: nano / 1_000_000,
+            input: t.input,
+            output: t.output,
+            cached: t.cached,
+            millicredits: t.nano / 1_000_000,
+            requests: t.requests,
+            untold: t.untold,
         });
     }
 

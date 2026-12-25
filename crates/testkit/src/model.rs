@@ -18,6 +18,8 @@ pub struct Say {
     status: u16,
     /// Tokens it claims to have read.
     tokens: u64,
+    /// Thousandths of an AI credit that it says it cost, as Copilot's do.
+    cost: Option<u64>,
     after: Duration,
     /// The time between its words.
     pace: Duration,
@@ -59,6 +61,14 @@ impl Say {
 
     pub fn tokens(self, tokens: u64) -> Self {
         Self { tokens, ..self }
+    }
+
+    /// Says what it cost, in thousandths of an AI credit.
+    pub fn costs(self, milli: u64) -> Self {
+        Self {
+            cost: Some(milli),
+            ..self
+        }
     }
 
     pub fn after(self, wait: Duration) -> Self {
@@ -144,7 +154,10 @@ impl Say {
             }),
         );
         let usage = json!({"prompt_tokens": self.tokens, "completion_tokens": 10, "total_tokens": self.tokens + 10});
-        let last = json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "scripted", "choices": [], "usage": usage});
+        let mut last = json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "scripted", "choices": [], "usage": usage});
+        if let Some(milli) = self.cost {
+            last["copilot_usage"] = json!({"total_nano_aiu": milli * 1_000_000});
+        }
         out + &format!("data: {last}\n\ndata: [DONE]\n\n")
     }
 }

@@ -316,6 +316,7 @@ impl Core {
                 if let Some(files) = self.known_files.remove(&was) {
                     self.known_files.insert(p.id.clone(), files);
                 }
+                self.ledger.rename(&was, &p.id);
                 for o in self.own.iter_mut().filter(|o| o.after == was) {
                     o.after.clone_from(&p.id);
                 }
