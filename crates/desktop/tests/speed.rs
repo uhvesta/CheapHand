@@ -245,3 +245,30 @@ fn nothing_is_drawn_while_nothing_moves() {
     s.on(scene::permission("1", "git push", &[]));
     assert!(!moves(&mut s), "it waits for the user");
 }
+
+/// What the window holds for a session may not grow by more than what was said.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "only a release build keeps the limits")]
+#[cfg(target_os = "linux")]
+fn a_long_run_takes_no_more_and_more() {
+    let memory = || {
+        let s = std::fs::read_to_string("/proc/self/statm").unwrap();
+        s.split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4096
+    };
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    let mut at = Vec::new();
+    for i in 0..600 {
+        s.pour(S, turn(i));
+        s.draw();
+        if i % 200 == 199 {
+            at.push(memory());
+        }
+    }
+    let mb = |b: usize| b as f64 / f64::from(1 << 20);
+    println!(
+        "the memory after 200, 400 and 600 turns: {:.1?} MB",
+        at.iter().map(|b| mb(*b)).collect::<Vec<_>>()
+    );
+    let more = mb(at[2].saturating_sub(at[1]));
+    assert!(more < 12., "{more:.1} MB for 200 turns");
+}

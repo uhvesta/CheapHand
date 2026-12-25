@@ -392,6 +392,8 @@ pub(crate) struct Core {
     pub known_files: HashMap<String, Vec<FileChange>>,
     /// What was told of each MCP server that isn't there.
     servers: HashMap<String, String>,
+    /// How often each of them ended by itself.
+    fallen: HashMap<String, u32>,
     pub goal: Option<Goal>,
     /// The session that this is a chat beside.
     pub beside: Option<Beside>,

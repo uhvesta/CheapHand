@@ -22,7 +22,7 @@ use copilot_sdk::{Client, ToolResult};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use self::files::Files;
@@ -57,6 +57,8 @@ use crate::turns::{Outcome, Turns};
 
 /// How long a new session waits for Copilot's list of models.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// A session that isn't open after this waits for one of its MCP servers.
+const SLOW: Duration = Duration::from_secs(3);
 
 /// What a session is started with.
 #[derive(Debug, Clone, Default)]
@@ -128,6 +130,8 @@ impl Agent {
 
 /// What reaches the engine from its helpers.
 enum Inbox {
+    /// What it takes so long about.
+    Waits(String),
     Opened {
         who: String,
         result: Result<Box<Session>, CantOpen>,
@@ -648,6 +652,7 @@ impl Engine {
 
     async fn take(&mut self, m: Inbox) {
         match m {
+            Inbox::Waits(text) => self.tell(Event::Note { text }),
             Inbox::Opened { who, result } => {
                 let r = result.map(|s| drop(self.sessions.insert(who.clone(), s)));
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;
@@ -1032,6 +1037,7 @@ impl Engine {
                 return;
             }
         };
+        let servers: Vec<_> = mcp.keys().cloned().collect();
         let setup = SessionSetup {
             id: who.to_owned(),
             cwd: core.ground.cwd.clone(),
@@ -1054,7 +1060,25 @@ impl Engine {
                 let _ = client.delete_session(&who.as_str().into()).await;
             }
             drop(old);
-            match setup.open(&client, resume, wanted).await {
+            let opens = setup.open(&client, resume, wanted);
+            tokio::pin!(opens);
+            let soon = if servers.is_empty() {
+                None
+            } else {
+                timeout(SLOW, &mut opens).await.ok()
+            };
+            let opened = if let Some(o) = soon {
+                o
+            } else {
+                if !servers.is_empty() {
+                    let _ = inbox.send(Inbox::Waits(format!(
+                        "Waiting for the MCP servers to start: {}. One that doesn't answer is given up on after a minute. To go on without one, give it \"disabled\": true where it is set up.",
+                        servers.join(", ")
+                    )));
+                }
+                opens.await
+            };
+            match opened {
                 Ok((session, mut events)) => {
                     let _ = inbox.send(Inbox::Opened {
                         who: who.clone(),

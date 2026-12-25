@@ -198,3 +198,65 @@ async fn it_is_quick_and_takes_little() {
         assert!(fits, "picture {i}: {picture:?}");
     }
 }
+
+/// A turn after another. What the window and the server take may not grow with each, and a second
+/// window is soon where the first one is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_run_takes_no_more_and_more() {
+    let turns: usize = std::env::var("TURNS").map_or(200, |n| n.parse().unwrap());
+    let script = Script::new((0..turns).flat_map(|i| {
+        let run = |n| json!({"command": format!("seq {n} {}", n + 40)});
+        [
+            says("").and("bash", run(i)).and("bash", run(i + 1)),
+            says(&format!(
+                "Turn {i} is **over**, and `it` went well.\n\n- One\n- Two\n"
+            )),
+        ]
+    }));
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let ms = Duration::from_millis;
+    let mut r = Report::default();
+    let mut t = Window::open(&w, &[]);
+    t.sees("scripted");
+    let (client, _events) = connect(&w.path("home")).await.unwrap();
+    let server = client.info().await.unwrap().pid;
+    let window = t.child.id();
+    let mut half = (0, 0);
+    let from = Instant::now();
+    for i in 0..turns {
+        t.press(&format!("go {i}\r"));
+        t.sees(&format!("Turn {i} is"));
+        if i == turns / 2 {
+            half = (memory(window), memory(server));
+        }
+    }
+    println!("{turns} turns took {:.1?}", from.elapsed());
+    let more = |now: u64, then: u64| now.saturating_sub(then) * 100 / turns as u64;
+    r.size(
+        "the window, for 50 turns more",
+        more(memory(window), half.0),
+        2,
+    );
+    r.size(
+        "the server, for 50 turns more",
+        more(memory(server), half.1),
+        3,
+    );
+    r.size("the window after them", memory(window), 50);
+    r.size("the server after them", memory(server), 70);
+    let from = Instant::now();
+    let mut second = Window::open(&w, &["-c"]);
+    second.sees(&format!("Turn {} is", turns - 1));
+    r.time("a second window on it", from.elapsed(), ms(500));
+    println!("{}", r.text);
+    if std::env::var_os("HOLD").is_some() {
+        for (k, v) in w.env() {
+            println!("export {k}='{v}'");
+        }
+        println!("cd {}", w.path("work").display());
+        std::thread::sleep(Duration::from_secs(1500));
+    }
+    assert_eq!(r.broken, 0, "\n{}", r.text);
+}

@@ -1,16 +1,19 @@
 //! What the runtime says happens in the session.
 
 use cheaphand_protocol::{Event, McpServer, Point, Way};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::swap::Stage;
-use super::{Core, CoreOptions, Fx, said};
+use super::{Ask, Core, CoreOptions, Fx, said};
 use crate::json::Json;
 use crate::text::first_line;
 use crate::transcript::fold;
 
 /// The name that a provider of the user's own is given in the runtime.
 pub(crate) const PROVIDER_NAME: &str = "byok";
+
+/// How often an MCP server that ended is started again.
+const MOST_FALLS: u32 = 3;
 
 /// `byok/gpt-x` is `gpt-x` to the user.
 pub(super) fn plain_model(id: &str) -> String {
@@ -69,6 +72,8 @@ fn tool_end(data: &Value) -> Event {
 /// What the runtime tells of its own tries, before the error itself.
 const TRIED: &str = "Last error: ";
 
+const NOBODY: &str = "You aren't signed in.";
+
 /// The runtime's words without what only its makers can read.
 fn plain(message: &str, status: u64) -> String {
     let last = message.rsplit_once(TRIED).map_or(message, |(_, e)| e);
@@ -80,6 +85,12 @@ fn plain(message: &str, status: u64) -> String {
     ];
     if status == 0 && broke.iter().any(|b| last.contains(b)) {
         return "The connection to the model broke off.".to_owned();
+    }
+    if last.starts_with("Not authenticated") {
+        return NOBODY.to_owned();
+    }
+    if last.contains("No space left") {
+        return "The disk is full, so the conversation can't be kept. Make room on it.".to_owned();
     }
     let lines: Vec<_> = last
         .lines()
@@ -121,7 +132,7 @@ pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
         || status == 401
         || code == "no_account"
         || data.text("remediation") == "sign_in"
-        || text.starts_with("Not authenticated")
+        || text == NOBODY
     {
         if opts.own_provider {
             let hint = "Check the key in the environment variable that \"api_key_env\" of your provider names. Start cheaphand again after that, and go on with /retry.";
@@ -191,6 +202,32 @@ impl Core {
         if self.servers.insert(name, text.clone()).as_ref() != Some(&text) {
             fx.note(text);
         }
+    }
+
+    /// Starts an MCP server again that ended in the middle of a call. The call isn't made again,
+    /// since nobody knows how far it came: that is up to the model.
+    fn mind_server(&mut self, data: &Value, fx: &mut Fx) {
+        let why = data.at("error").text("message");
+        let name = why
+            .strip_prefix("MCP server '")
+            .filter(|w| w.to_lowercase().contains("transport closed"))
+            .and_then(|w| w.split_once('\''));
+        let Some((name, _)) = name else {
+            return;
+        };
+        let times = self.fallen.entry(name.to_owned()).or_default();
+        *times += 1;
+        if *times > MOST_FALLS {
+            return fx.note(format!(
+                "The MCP server {name} ended again. /mcp turns it off and on."
+            ));
+        }
+        for method in ["session.mcp.disable", "session.mcp.enable"] {
+            fx.call(method, self.of(json!({"serverName": name})), Ask::Other);
+        }
+        fx.note(format!(
+            "The MCP server {name} ended by itself. It starts again."
+        ));
     }
 
     /// Takes an event into the conversation. Answers `false` for one that is in it already.
@@ -317,6 +354,7 @@ impl Core {
             "tool.execution_complete" => {
                 let call = data.text("toolCallId");
                 self.open_calls.retain(|c| c != call);
+                self.mind_server(data, fx);
                 if !self.ended.iter().any(|c| c == call) {
                     fx.events.push(tool_end(data));
                 }
@@ -430,5 +468,62 @@ pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
         "tool.execution_start" => fx.events.push(tool_start(data)),
         "tool.execution_complete" => fx.events.push(tool_end(data)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_are_told_in_plain_words() {
+        let copilot = CoreOptions::default();
+        let say = |v: Value| explain(&v, &copilot);
+        let retried = |e: &str| json!({"message": format!("Failed to get response from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: {e}")});
+        for (v, words, way) in [
+            (
+                retried(
+                    "Failed native model HTTP request: error reading a body from connection (os error 104) [ECONNRESET]",
+                ),
+                "The connection to the model broke off.\nCheck the network",
+                Way::Retry,
+            ),
+            (
+                retried("503 Come back later"),
+                "The model's provider has trouble: Come back later\nGo on with /retry.",
+                Way::Retry,
+            ),
+            (
+                json!({"message": "Not authenticated. Run copilot login", "errorType": "authentication"}),
+                "You aren't signed in.\nSign in with /login",
+                Way::Login,
+            ),
+            (
+                json!({"message": "You have no premium requests left", "errorType": "quota", "statusCode": 402}),
+                "You have no premium requests left\nPick another model",
+                Way::Model,
+            ),
+            (
+                json!({"message": "Failed to append to JSONL file: No space left on device (os error 28)"}),
+                "The disk is full",
+                Way::Retry,
+            ),
+            (
+                json!({}),
+                "The model failed.\nGo on with /retry.",
+                Way::Retry,
+            ),
+        ] {
+            let (text, is) = say(v);
+            assert!(text.starts_with(words), "{text}");
+            assert_eq!(is, way, "{text}");
+        }
+        let child = CoreOptions {
+            child: true,
+            ..CoreOptions::default()
+        };
+        let (text, way) = explain(&json!({"message": "402 Empty"}), &child);
+        assert_eq!(text, "The model's provider wants more credits: Empty");
+        assert!(way.is_none());
     }
 }

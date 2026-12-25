@@ -298,3 +298,65 @@ async fn a_sub_agent_whose_model_fails() {
     let end = |e: &Event| matches!(e, Event::ToolEnd { ok: false, output, .. } if output.contains("No credits"));
     assert!(s.seen.iter().any(|h| end(&h.event)), "{}", s.told());
 }
+
+/// The runtime waits a minute for one that never answers, and the session with it.
+#[tokio::test]
+async fn servers_that_dont_start_are_named() {
+    let mut w = world!(Script::new([says("fine")]));
+    w.set(
+        "mcp_servers",
+        json!({"quits": {"command": "false"}, "silent": {"command": "sleep", "args": ["600"]}}),
+    );
+    let mut agent = cheaphand_core::start(w.begin()).unwrap();
+    let told = async {
+        while let Some(h) = agent.events.recv().await {
+            if let Event::Note { text } = h.event {
+                return text;
+            }
+        }
+        String::new()
+    };
+    let text = timeout(Duration::from_secs(10), told).await.unwrap();
+    assert!(
+        text.contains("quits, silent") && text.contains("disabled"),
+        "{text}"
+    );
+    w.set(
+        "mcp_servers",
+        json!({"quits": {"command": "false"}, "missing": {"command": "/no/such"}}),
+    );
+    let mut s = w.open().await;
+    s.turn("Go").await;
+    assert_eq!(answers(&s), ["fine"]);
+    for name in ["quits", "missing"] {
+        let note = |e: &Event| matches!(e, Event::Note { text } if text.contains(&format!("MCP server {name} failed")));
+        assert!(s.seen.iter().any(|h| note(&h.event)), "{}", s.told());
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_ends_in_a_call_starts_again() {
+    let sum = |a: u32| call("sums-add", json!({"a": a, "b": 3}));
+    let mut w = world!(Script::new([
+        sum(13),
+        // As long as a model takes, in which it starts.
+        sum(2).after(Duration::from_millis(700)),
+        says("5"),
+        sum(14),
+        says("fine")
+    ]));
+    let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
+    w.set("mcp_servers", json!({"sums": {"command": sums}}));
+    let mut s = w.open().await;
+    s.turn("Go").await;
+    let again = |e: &Event| matches!(e, Event::Note { text } if text.contains("It starts again"));
+    assert_eq!(s.seen.iter().filter(|h| again(&h.event)).count(), 1);
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    // One that never answers holds nothing up that the user can't stop.
+    s.say("Again");
+    s.until(|e| matches!(e, Event::ToolStart { id, .. } if id == "call_4_0"))
+        .await;
+    s.tell(Command::Abort);
+    timeout(Duration::from_secs(5), s.idle()).await.unwrap();
+    s.turn("Go on").await;
+}

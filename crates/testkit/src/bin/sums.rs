@@ -1,4 +1,4 @@
-//! An MCP server over standard streams with one tool, `add`.
+//! An MCP server over standard streams with one tool, `add`. It dies of 13, and never answers to 14.
 
 use std::io::{BufRead, Write, stdin, stdout};
 
@@ -31,6 +31,11 @@ fn answer(m: &Value) -> Value {
 fn main() {
     for line in stdin().lock().lines().map_while(Result::ok) {
         let m: Value = serde_json::from_str(&line).unwrap_or_default();
+        match m["params"]["arguments"]["a"].as_i64() {
+            Some(13) => return,
+            Some(14) => continue,
+            _ => {}
+        }
         if !m["id"].is_null() {
             println!(
                 "{}",
