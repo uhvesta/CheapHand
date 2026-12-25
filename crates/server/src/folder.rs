@@ -138,6 +138,8 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
         description: description.to_owned(),
         path: path.display().to_string(),
     };
+    let broken = k.profiles.all_broken().map(|b| format!("{b}."));
+    let broken = broken.collect::<Vec<_>>().into_iter();
     Ok(FolderInfo {
         cwd: cwd.display().to_string(),
         root: k.place.root().display().to_string(),
@@ -152,6 +154,18 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
             .agents
             .iter()
             .map(|a| kept(&a.name, &a.description, &a.path))
+            .collect(),
+        profiles: k
+            .profiles
+            .list
+            .iter()
+            .map(|p| {
+                kept(
+                    &p.name,
+                    &p.description,
+                    p.path.as_deref().unwrap_or(Path::new("")),
+                )
+            })
             .collect(),
         commands: k
             .prompts
@@ -171,7 +185,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
             })
             .collect(),
         mcp_servers: k.mcp.keys().cloned().collect(),
-        notes: k.notes,
+        notes: broken.chain(k.notes).collect(),
     })
 }
 

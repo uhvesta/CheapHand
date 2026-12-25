@@ -68,6 +68,8 @@ use SettingKind::{Flag, List, Number, Object, Text};
 pub static SETTINGS: &[Setting] = &[
     setting("model", Text, "", &[], "The model new sessions use. Empty leaves it to Copilot. With :long behind it, for a model that has it, it holds more and costs more."),
     setting("effort", Text, "", &["low", "medium", "high"], "How hard the model thinks in new sessions, for models that offer it."),
+    setting("profile", Text, "auto", &["auto", "full", "lean"], "The prompt and tools of new sessions: auto (lean for small models, full for the rest, or a profile of your own that is for the model), or a profile by name. A session keeps the one it began with."),
+    setting("profile_rules", List, "", &[], "Profiles by model, the first that fits wins: 'MODEL*: lean'. The rest go by profile."),
     setting("permissions", Text, "ask", &["ask", "edits", "auto", "all", "never"], "What runs without asking in new sessions: ask (only commands that read), edits (also changes to files in the project), auto (what a second model finds to be what you asked for), all (everything), never (refuse what would need a question)."),
     setting("mode", Text, "chat", &["chat", "plan", "autopilot"], "How new sessions begin: chat, plan (look around and write a plan first) or autopilot (go on until the task is done)."),
     setting("allow", List, "", &[], "Rules for what runs without asking, such as bash(npm test:*) or server/tool."),
@@ -97,11 +99,11 @@ pub static SETTINGS: &[Setting] = &[
     setting("agent_depth", Number, "1", &[], "How many levels of sub-agents there may be, up to 5. 1 keeps a sub-agent from starting its own; 2 lets it, and so on. However deep, six work at once."),
     setting("bash_timeout", Number, "120", &[], "Seconds a command may run when the model names no limit."),
     setting("output_limit", Number, "30000", &[], "Most bytes of a command's output the model is given."),
-    setting("tools", List, "", &[], "Tools of the Copilot runtime to offer besides bash, such as web_fetch."),
+    setting("tools", List, "", &[], "Tools of the Copilot runtime to offer with every profile, such as web_fetch."),
     setting("skill_dirs", List, "", &[], "More folders of skills."),
     setting("plugins", List, "", &[], "More plugins, or folders of them."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
-    setting("prompt_file", Text, "", &[], "A file whose text replaces the system prompt."),
+    setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program."),
     setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
     setting("mcp_servers", Object, "", &[], "MCP servers by name."),
@@ -150,6 +152,10 @@ impl Setting {
                 CompactRules::read("", &rules)
                     .map(drop)
                     .map_err(|e| wrong(e.to_string()))
+            }
+            "profile_rules" => {
+                let rules: Vec<_> = each().map(str::to_owned).collect();
+                crate::profile::read_rules(&rules).map(drop).map_err(wrong)
             }
             _ => Ok(()),
         }

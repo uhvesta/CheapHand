@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::json::Json;
 use crate::limits::CompactRules;
+use crate::profile::read_rules;
 use crate::settings::{self, Setting};
 
 /// The environment that a session's settings and sign-in come from: that of whoever started it.
@@ -89,6 +90,9 @@ pub struct Config {
     pub runtime: PathBuf,
     /// A file whose text replaces the built-in system prompt.
     pub prompt_file: PathBuf,
+    /// The profile of new sessions, or `auto`, and those of some models by name.
+    pub profile: String,
+    pub profile_rules: Vec<(String, String)>,
     /// Remember the project's files before each message.
     pub snapshots: bool,
     /// The file as it was read.
@@ -99,8 +103,10 @@ pub struct Config {
 
 /// What a project's own file may set, once its folder is trusted. Nothing that would run a
 /// program, send data elsewhere or ask less than the user wants.
-const OF_PROJECTS: [&str; 11] = [
+const OF_PROJECTS: [&str; 13] = [
     "model",
+    "profile",
+    "profile_rules",
     "plan_model",
     "effort",
     "allow",
@@ -157,7 +163,10 @@ impl Config {
                     "{} sets {key:?}, which only your own settings may.",
                     path.display()
                 ));
-            } else if matches!(key.as_str(), "allow" | "ask" | "deny" | "compact_rules") {
+            } else if matches!(
+                key.as_str(),
+                "allow" | "ask" | "deny" | "compact_rules" | "profile_rules"
+            ) {
                 let mut list = v.as_array().cloned().unwrap_or_default();
                 list.extend(self.raw.list(&key).iter().cloned());
                 all.insert(key, Value::Array(list));
@@ -276,6 +285,8 @@ impl Config {
             provider: v.at("provider").clone(),
             runtime: expand(v.text("runtime")),
             prompt_file: expand(v.text("prompt_file")),
+            profile: named("profile"),
+            profile_rules: read_rules(&v.texts("profile_rules")).map_err(bad)?,
             snapshots: flag("snapshots"),
             notes,
             home,

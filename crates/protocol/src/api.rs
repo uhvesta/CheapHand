@@ -76,6 +76,9 @@ pub struct OpenSession {
     /// The named agent whose instructions the session follows.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub agent: String,
+    /// The profile to go by, in place of the settings or of the one it had.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile: String,
     /// How often autopilot or a goal may go on by itself, in place of the settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most_turns: Option<u64>,
@@ -132,6 +135,8 @@ pub struct FolderInfo {
     pub has_files: bool,
     pub skills: Vec<Kept>,
     pub agents: Vec<Kept>,
+    /// The path is empty for one that is built in.
+    pub profiles: Vec<Kept>,
     pub commands: Vec<Kept>,
     pub plugins: Vec<PluginEntry>,
     /// The names of the MCP servers.

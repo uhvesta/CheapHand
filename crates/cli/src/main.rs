@@ -159,7 +159,8 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         }
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,
         Some(Verb::Models) => return show::models(&h).await,
-        Some(Verb::Prompt) => show::prompt(&h),
+        Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
+        Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,
         Some(Verb::Doctor | Verb::Completions { .. }) => {}
     }
     Ok(ExitCode::SUCCESS)

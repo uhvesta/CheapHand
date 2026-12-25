@@ -13,10 +13,10 @@ use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
 use copilot_sdk::tool::ToolHandler;
 use copilot_sdk::types::{
-    CreateSessionInstructionOptions, CreateSessionOptions, DeferMode, InfiniteSessionConfig,
-    McpServerConfig, NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
+    CreateSessionInstructionOptions, CreateSessionOptions, InfiniteSessionConfig, McpServerConfig,
+    NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
     SessionEventOptions, SessionHookOptions, SessionId, SessionInferenceOptions, SessionMcpOptions,
-    SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig, Tool,
+    SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig,
     ToolBinaryResult, ToolInvocation, ToolResultExpanded,
 };
 use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
@@ -29,8 +29,8 @@ use tokio::time::timeout;
 use crate::config::{Config, Env};
 use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
-use crate::prompt;
 use crate::text::is_image;
+use crate::toolset::Toolset;
 
 /// The version of the SDK's runtime package that `cheaphand setup` installs.
 pub const RUNTIME_VERSION: &str = "2.0.16";
@@ -216,7 +216,7 @@ pub(crate) fn tool_result(text: &str, ok: bool) -> ToolResult {
 
 /// Most pictures of one result, and most bytes of one, that go to the model.
 const MOST_PICTURES: usize = 4;
-const MOST_PICTURE: u64 = 5 * 1_048_576;
+pub(crate) const MOST_PICTURE: u64 = 5 * 1_048_576;
 
 /// The result with the pictures that its text names in lines such as `image:shot.png`.
 pub(crate) fn with_pictures(r: ToolResult, text: &str, cwd: &Path) -> ToolResult {
@@ -262,15 +262,16 @@ pub(crate) fn permission_result(allow: bool, feedback: &str) -> PermissionResult
 pub(crate) struct SessionSetup {
     pub id: String,
     pub cwd: PathBuf,
+    /// Its name, for what goes wrong.
+    pub profile: String,
     /// The whole system prompt: it replaces the runtime's own.
     pub system: String,
     /// Empty leaves the choice to the runtime.
     pub model: String,
     pub effort: String,
-    /// cheaphand's own tools.
-    pub tools: Vec<Tool>,
-    /// Built-in tools of the runtime to offer as well, by name.
-    pub builtins: Vec<String>,
+    pub tools: Toolset,
+    /// Seconds a command may take when the model doesn't say.
+    pub timeout: u64,
     pub mcp: Map<String, Value>,
     pub hook_dirs: Vec<PathBuf>,
     pub provider: Option<NamedProviderConfig>,
@@ -312,56 +313,56 @@ pub(crate) fn compaction(c: &Config) -> InfiniteSessionConfig {
     }
 }
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Tool {
-    let mut parameters = Map::new();
-    parameters.insert("type".to_owned(), json!("object"));
-    parameters.insert("properties".to_owned(), properties);
-    parameters.insert("required".to_owned(), json!(required));
-    Tool::new(name)
-        .with_description(description)
-        .with_parameters(Value::Object(parameters))
-        .with_overrides_built_in_tool(true)
-        .with_defer(DeferMode::Never)
-}
-
-/// The tools that cheaphand itself runs, as the model sees them.
-pub(crate) fn own_tools(timeout: u64, agents: bool, questions: bool) -> Vec<Tool> {
-    let bash = json!({
-        "command": {"type": "string"},
-        "timeout": {"type": "integer", "description": format!("seconds, default {timeout}")},
-        "background": {"type": "boolean"},
-    });
-    let mut out = vec![tool("bash", prompt::BASH, bash, &["command"])];
-    if agents {
-        let agent = json!({"task": {"type": "string"}, "agent": {"type": "string", "description": "a named sub-agent, if one fits"}});
-        out.push(tool("agent", prompt::AGENT, agent, &["task"]));
-    }
-    if questions {
-        let ask = json!({"question": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}}});
-        out.push(tool("ask", prompt::ASK, ask, &["question"]));
-    }
-    out
+/// A session can't be opened.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum CantOpen {
+    /// The runtime says no, and may say yes to another model or effort.
+    #[error("{0}")]
+    Runtime(String),
+    /// The setup itself is wrong, and only the user can right it.
+    #[error("{0}")]
+    Setup(String),
 }
 
 impl SessionSetup {
+    /// Whether the runtime has the tools that the profile wants of it. It would leave out others
+    /// without a word.
+    async fn look_for_tools(&self, client: &Client) -> Result<(), CantOpen> {
+        if self.tools.named().is_empty() {
+            return Ok(());
+        }
+        let r = client.call("tools.list", Some(json!({}))).await;
+        let r = r.map_err(|e| CantOpen::Runtime(plain(&e)))?;
+        let has = |n: &&String| r.list("tools").iter().any(|t| t.text("name") == n.as_str());
+        match self.tools.named().iter().find(|n| !has(n)) {
+            Some(n) => Err(CantOpen::Setup(format!(
+                "The profile {} names the tool {n}, which there isn't. A tool of your own goes into tools/{n}.json beside the profiles.",
+                self.profile
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Opens the session. Its events come from the very first on.
     pub async fn open(
         self,
         client: &Client,
         resume: bool,
         to: mpsc::UnboundedSender<(String, Wanted)>,
-    ) -> Result<(Session, EventSubscription), String> {
+    ) -> Result<(Session, EventSubscription), CantOpen> {
+        self.look_for_tools(client).await?;
         let asks = Arc::new(Asks {
             session: self.id.clone(),
             to,
         });
         let tools: Vec<_> = self
             .tools
+            .declared(self.timeout)
             .into_iter()
             .map(|t| t.with_handler(asks.clone()))
             .collect();
         let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
-        allowed.extend(self.builtins.iter().map(|b| format!("builtin:{b}")));
+        allowed.extend(self.tools.builtins().map(|b| format!("builtin:{b}")));
         let mut inference = SessionInferenceOptions::new();
         let (model, long) = tier_of(&self.model);
         if long {
@@ -433,9 +434,12 @@ impl SessionSetup {
             o.instructions = CreateSessionInstructionOptions::new();
             client.prepare_session(o)
         };
-        let prepared = prepared.map_err(|e| plain(&e))?;
+        let prepared = prepared.map_err(|e| CantOpen::Runtime(plain(&e)))?;
         let events = prepared.subscribe();
-        let session = prepared.start().await.map_err(|e| plain(&e))?;
+        let session = prepared
+            .start()
+            .await
+            .map_err(|e| CantOpen::Runtime(plain(&e)))?;
         Ok((session, events))
     }
 }

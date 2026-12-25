@@ -147,6 +147,8 @@ pub struct Rules {
 pub struct Call<'a> {
     pub tool: &'a str,
     pub detail: &'a str,
+    /// The file that one of cheaphand's own tools is to work on, and whether it changes it.
+    pub file: Option<(&'a str, bool)>,
     /// The organization or the runtime wants a person to approve.
     pub must_ask: bool,
 }
@@ -202,11 +204,11 @@ impl Rules {
         permissions: Permissions,
         ground: &Ground,
     ) -> Judgement {
-        let script =
-            (call.tool == "bash" || call.tool == "shell").then(|| shell::parse(call.detail));
+        let bash = call.tool == "bash" || call.tool == "shell";
+        let script = bash.then(|| shell::parse(call.detail));
         let judged = match &script {
             Some(s) => self.judge_script(s, call, mode, permissions, ground),
-            None => self.judge_tool(call, mode, permissions),
+            None => self.judge_tool(call, mode, permissions, ground),
         };
         match (judged, permissions) {
             (Judgement::Ask { why, .. }, Permissions::Never) => Judgement::Refuse {
@@ -218,7 +220,13 @@ impl Rules {
         }
     }
 
-    fn judge_tool(&self, call: Call<'_>, mode: AgentMode, permissions: Permissions) -> Judgement {
+    fn judge_tool(
+        &self,
+        call: Call<'_>,
+        mode: AgentMode,
+        permissions: Permissions,
+        ground: &Ground,
+    ) -> Judgement {
         let any = |v| {
             self.of(v)
                 .find(|r| r.command.is_none() && r.fits_tool(call.tool))
@@ -243,6 +251,22 @@ impl Rules {
             || (permissions == Permissions::All && mode != AgentMode::Plan)
         {
             return Judgement::Run;
+        }
+        // A tool for files may do what a command could with the same file.
+        if let Some((path, writes)) = call.file {
+            let secret = shell::sensitive(path);
+            if !writes {
+                return if secret {
+                    ask("It reads where keys or passwords are kept.".to_owned())
+                } else {
+                    Judgement::Run
+                };
+            }
+            let edits = matches!(permissions, Permissions::Edits | Permissions::Auto);
+            let inside = || shell::changes_inside(path, &ground.cwd, &ground.roots);
+            if edits && mode != AgentMode::Plan && !secret && inside() {
+                return Judgement::Run;
+            }
         }
         match permissions {
             Permissions::Auto if mode != AgentMode::Plan => Judgement::Judge {
@@ -471,6 +495,7 @@ mod tests {
             Call {
                 tool: "bash",
                 detail: command,
+                file: None,
                 must_ask: false,
             },
             AgentMode::Chat,
@@ -589,6 +614,7 @@ mod tests {
                 Call {
                     tool: "bash",
                     detail: s,
+                    file: None,
                     must_ask: false,
                 },
                 m,
@@ -623,6 +649,7 @@ mod tests {
         let must = Call {
             tool: "bash",
             detail: "ls",
+            file: None,
             must_ask: true,
         };
         assert!(asks(&r.judge(
@@ -631,6 +658,62 @@ mod tests {
             Permissions::All,
             &ground
         )));
+    }
+
+    #[test]
+    fn work_on_files_goes_by_the_same_measure() {
+        let g = tempfile::tempdir().unwrap();
+        let ground = Ground {
+            cwd: g.path().into(),
+            user_home: "/home/me".into(),
+            roots: vec![g.path().into()],
+        };
+        let inside = g.path().join("src/a.rs").display().to_string();
+        let go = |r: &Rules, m, p, tool: &str, path: &str| {
+            let call = Call {
+                tool,
+                detail: "",
+                file: Some((path, tool != "read")),
+                must_ask: false,
+            };
+            r.judge(call, m, p, &ground)
+        };
+        let none = Rules::default();
+        let (chat, plan) = (AgentMode::Chat, AgentMode::Plan);
+        for (m, p, tool, path, runs) in [
+            (chat, Permissions::Ask, "read", "/etc/hosts", true),
+            (plan, Permissions::Never, "read", &inside, true),
+            (
+                chat,
+                Permissions::Ask,
+                "read",
+                "/home/me/.ssh/id_rsa",
+                false,
+            ),
+            (chat, Permissions::All, "read", "/home/me/.ssh/id_rsa", true),
+            (chat, Permissions::Ask, "edit", &inside, false),
+            (chat, Permissions::Edits, "edit", &inside, true),
+            (chat, Permissions::Auto, "write", &inside, true),
+            (chat, Permissions::Edits, "write", "/etc/hosts", false),
+            (chat, Permissions::All, "write", "/etc/hosts", true),
+            (plan, Permissions::All, "edit", &inside, false),
+            (plan, Permissions::Edits, "edit", &inside, false),
+        ] {
+            let j = go(&none, m, p, tool, path);
+            assert_eq!(
+                j == Judgement::Run,
+                runs,
+                "{m:?} {p:?} {tool} {path}: {j:?}"
+            );
+        }
+        let hook = g.path().join(".git/hooks/x").display().to_string();
+        assert!(asks(&go(&none, chat, Permissions::Edits, "write", &hook)));
+        let j = go(&none, chat, Permissions::Auto, "write", "/etc/hosts");
+        assert!(matches!(j, Judgement::Judge { suggest } if suggest == ["write"]));
+        let r = rules(&[(Verdict::Allow, "edit"), (Verdict::Deny, "read")]);
+        assert_eq!(go(&r, chat, Permissions::Ask, "edit", "/x"), Judgement::Run);
+        let j = go(&r, chat, Permissions::All, "read", "/x");
+        assert!(matches!(j, Judgement::Refuse { .. }));
     }
 
     #[test]
@@ -645,6 +728,7 @@ mod tests {
                 Call {
                     tool: t,
                     detail: "{}",
+                    file: None,
                     must_ask: false,
                 },
                 AgentMode::Chat,

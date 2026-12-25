@@ -1,5 +1,5 @@
-//! What the model is told before the conversation: a short description of the harness, the facts
-//! of the machine, the repository's own instructions and one line for each skill.
+//! What the model is told before the conversation: the text of its profile, the facts of the
+//! machine, the repository's own instructions and one line for each skill.
 
 use std::fs;
 
@@ -7,23 +7,24 @@ use crate::config::Config;
 use crate::instructions::find_instructions;
 use crate::kit::Kit;
 use crate::plugins::AgentKind;
+use crate::profile::{Profile, Profiles, Unpicked, load_sizes};
 use crate::text::cut;
-
-/// The description of the harness. `{context}` becomes the path of the conversation's file. It
-/// states how things work and gives no rules on how to work.
-const PROMPT: &str = "You are a coding agent. A small harness sends you this conversation, runs the tools you call and appends their results. Nothing else is decided for you: how you approach the task and how you use your context are up to you.
-
-Your context is the file {context}, one JSON item per line, written before each command you run. Edit it with bash to remove, shorten or reorganize items, and the next thing you see is your version. Clearing out what you no longer need keeps you focused and costs less.
-
-Each command's result ends with a meter: exit code, time, context size and model calls so far. When the task is done, reply without calling a tool; that ends your turn. Say what you did and where, and what you checked.";
+use crate::toolset::Toolset;
 
 pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. With background it runs on without a limit: you get its log's path now, and are told when it ends. A line image:PATH in the output shows you that picture.";
 
-pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context and the same bash. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
+pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context in the same folder. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
 
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 
-/// What a sub-agent is told after the same description of the harness.
+pub(crate) const READ: &str = "Read a file: its text, or a picture to look at. Of a long file you get the first lines and are told how to go on.";
+
+pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file once, as it is there, with enough of the lines around it to be the only one. All are looked for in the file as it was before this call.";
+
+pub(crate) const WRITE: &str =
+    "Make a file with this content, or replace all of one. Folders that are missing are made.";
+
+/// What a sub-agent is told after the text of its profile.
 const CHILD: &str = "You are a sub-agent. The message you get is your whole task, and your last reply is all that goes back to the agent that gave it to you.";
 
 /// What the machine is, for the model.
@@ -47,67 +48,109 @@ impl Facts {
     }
 }
 
-/// The prompt of a sub-agent, with the instructions of its kind if it has one.
-pub(crate) fn child_prompt(system: &str, kind: Option<&AgentKind>) -> String {
-    as_agent(format!("{system}\n\n{CHILD}"), kind)
+/// What is added to the prompt of a sub-agent: that it is one, and its kind's instructions.
+pub(crate) fn of_child(kind: Option<&AgentKind>) -> String {
+    format!("\n\n{CHILD}{}", of_kind(kind))
 }
 
-/// The prompt with a named agent's instructions, if there are any.
-pub(crate) fn as_agent(system: String, kind: Option<&AgentKind>) -> String {
+/// A named agent's instructions, if there are any.
+pub(crate) fn of_kind(kind: Option<&AgentKind>) -> String {
     match kind.map(|k| k.prompt.as_str()).filter(|p| !p.is_empty()) {
-        Some(p) => format!("{system}\n\n{p}"),
-        None => system,
+        Some(p) => format!("\n\n{p}"),
+        None => String::new(),
     }
 }
 
-/// The system prompt of a session in a folder, as `cheaphand prompt` shows it.
-pub fn system_prompt(c: &Config, k: &Kit) -> String {
-    build_prompt(c, k, &Facts::now(), false)
+/// The system prompt of a new session in a folder, as `cheaphand prompt` shows it. `profile` may
+/// name one; otherwise the model in the settings picks it.
+pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, String> {
+    let mut all = Profiles::clone(&k.profiles);
+    if !profile.is_empty() {
+        all.fix(profile);
+    }
+    all.check()?;
+    let p = match all.pick(&c.model, &load_sizes(&c.home), false) {
+        Ok(p) => p,
+        Err(Unpicked::Bad(why)) => return Err(why),
+        Err(Unpicked::Unsure) => return Err("The profile depends on the model.".to_owned()),
+    };
+    let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
+    Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools))
 }
 
-/// The whole system prompt, still with `{context}` in it.
-pub(crate) fn build_prompt(c: &Config, k: &Kit, facts: &Facts, child: bool) -> String {
-    let p = &k.place;
-    let own = fs::read_to_string(&c.prompt_file)
-        .ok()
-        .filter(|t| !t.trim().is_empty());
-    let mut out = own.as_deref().map_or(PROMPT, str::trim_end).to_owned();
-    out.push_str(&format!("\n\nWorking directory: {}", p.cwd.display()));
-    if p.root() != p.cwd {
-        out.push_str(&format!("\nGit repository: {}", p.root().display()));
-    }
-    out.push_str(&format!(
-        "\nSystem: {}\nDate: {}",
-        facts.system, facts.today
-    ));
-    if !k.skills.is_empty() {
-        out.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
-        for s in &k.skills {
-            out.push_str(&format!(
-                "\n- {}: {} ({})",
-                s.name,
-                cut(&s.description, 400),
-                s.path.display()
-            ));
+/// What system prompts are put together from, whatever the profile.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Prompts {
+    /// The user's text in place of every profile's.
+    own: Option<String>,
+    /// The facts of the machine, and the skills.
+    facts: String,
+    /// The named sub-agents, for those that can start some.
+    agents: String,
+    /// The repository's and the user's own instructions.
+    rules: String,
+}
+
+impl Prompts {
+    pub fn gather(c: &Config, k: &Kit, now: &Facts) -> Self {
+        let p = &k.place;
+        let own = fs::read_to_string(&c.prompt_file)
+            .ok()
+            .map(|t| t.trim_end().to_owned())
+            .filter(|t| !t.trim().is_empty());
+        let mut facts = format!("\n\nWorking directory: {}", p.cwd.display());
+        if p.root() != p.cwd {
+            facts.push_str(&format!("\nGit repository: {}", p.root().display()));
+        }
+        facts.push_str(&format!("\nSystem: {}\nDate: {}", now.system, now.today));
+        if !k.skills.is_empty() {
+            facts.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
+            for s in &k.skills {
+                facts.push_str(&format!(
+                    "\n- {}: {} ({})",
+                    s.name,
+                    cut(&s.description, 400),
+                    s.path.display()
+                ));
+            }
+        }
+        let mut agents = String::new();
+        if !k.agents.is_empty() {
+            agents.push_str("\n\nNamed sub-agents, for the agent tool:");
+            for a in &k.agents {
+                agents.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, 400)));
+            }
+        }
+        let found = find_instructions(c, p);
+        let mut rules = String::new();
+        if !found.scoped.is_empty() {
+            rules.push_str(
+                "\n\nInstructions for some files. Read them before you work on what they are for.",
+            );
+            for (f, scope) in &found.scoped {
+                rules.push_str(&format!("\n- {scope}: {}", f.display()));
+            }
+        }
+        for (f, text) in &found.always {
+            rules.push_str(&format!("\n\nInstructions from {}:\n\n{text}", f.display()));
+        }
+        Self {
+            own,
+            facts,
+            agents,
+            rules,
         }
     }
-    if c.agents && !child && !k.agents.is_empty() {
-        out.push_str("\n\nNamed sub-agents, for the agent tool:");
-        for a in &k.agents {
-            out.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, 400)));
+
+    /// The whole system prompt, still with `{context}` in it.
+    pub fn text(&self, p: &Profile, tools: &Toolset) -> String {
+        let head = self.own.as_deref().unwrap_or(&p.prompt);
+        let mut out = head.replace("{tools}", &tools.lines());
+        out.push_str(&self.facts);
+        if tools.has_agent() {
+            out.push_str(&self.agents);
         }
+        out.push_str(&self.rules);
+        out
     }
-    let rules = find_instructions(c, p);
-    if !rules.scoped.is_empty() {
-        out.push_str(
-            "\n\nInstructions for some files. Read them before you work on what they are for.",
-        );
-        for (f, scope) in &rules.scoped {
-            out.push_str(&format!("\n- {scope}: {}", f.display()));
-        }
-    }
-    for (f, text) in &rules.always {
-        out.push_str(&format!("\n\nInstructions from {}:\n\n{text}", f.display()));
-    }
-    out
 }

@@ -31,7 +31,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 |---|---|---|
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
-| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents` and `commands` (each with `name`, `description`, `path`), `plugins` (`name`, `description`, `version`, `root`, `project`, and what it `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
+| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles` and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (`name`, `description`, `version`, `root`, `project`, and what it `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
@@ -47,7 +47,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
 | `session.delete` | `sessions`, a list of ids | Deletes them with all that was said in them. One that is open can't be |
 | `session.export` | `session`, `path` (optional) | `path`: the Markdown file that was written. A file that is there already is never replaced |
-| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
+| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
@@ -132,7 +132,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
 | `tasks` | `list` of `id`, `command`, `status`, `ms`, `log` (the file its output goes to) | The commands in the background |
 | `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools` | |
-| `context` | `parts` (each a `name` and `tokens`), `limit`, `compact_at` | |
+| `context` | `parts` (each a `name` and `tokens`), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
 | `compacted` | `before`, `after`, `summary` | |

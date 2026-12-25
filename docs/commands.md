@@ -41,6 +41,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/add-dir FOLDER` | Another folder that belongs to the work |
 | `/skills` | List the skills (/NAME runs one) |
 | `/agents [NAME]` | List the named agents, or start a new session as one |
+| `/profile [NAME]` | List the [profiles](profiles.md), or start a new session with one |
 | `/plugins` | List the plugins |
 | `/mcp` | The MCP servers: sign in, turn on and off |
 | `/trust` | Load this project's instructions, skills and servers |
@@ -50,7 +51,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 
-Some answer to the names they have elsewhere: `/exit` for `/quit`, `/clear` for `/new`, `/reset` for `/new`, `/continue` for `/resume`, `/sessions` for `/resume`, `/branch` for `/fork`, `/config` for `/settings`, `/models` for `/model`, `/allow-all` for `/yolo`, `/cost` for `/usage`, `/stats` for `/usage`, `/loop` for `/every`, `/search` for `/find`, `/bashes` for `/tasks`, `/agent` for `/agents`, `/signin` for `/login`, `/checkpoint` for `/rewind`.
+Some answer to the names they have elsewhere: `/exit` for `/quit`, `/clear` for `/new`, `/reset` for `/new`, `/continue` for `/resume`, `/sessions` for `/resume`, `/branch` for `/fork`, `/config` for `/settings`, `/models` for `/model`, `/allow-all` for `/yolo`, `/cost` for `/usage`, `/stats` for `/usage`, `/loop` for `/every`, `/search` for `/find`, `/bashes` for `/tasks`, `/agent` for `/agents`, `/profiles` for `/profile`, `/signin` for `/login`, `/checkpoint` for `/rewind`.
 
 ## What was tried
 

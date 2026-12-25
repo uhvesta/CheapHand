@@ -50,6 +50,11 @@ pub(crate) fn only_edits(s: &Script, cwd: &Path, roots: &[PathBuf]) -> bool {
     true
 }
 
+/// Whether `path` is inside `roots` and may be changed without a question.
+pub(crate) fn changes_inside(path: &str, cwd: &Path, roots: &[PathBuf]) -> bool {
+    inside(&Word::literal(path), cwd, roots).is_some()
+}
+
 fn edits(c: &Simple, cwd: &Path, roots: &[PathBuf]) -> bool {
     let within = |w: &Word| inside(w, cwd, roots).is_some();
     let null = |w: &Word| w.plain() && w.text == "/dev/null";
@@ -118,7 +123,7 @@ fn inside(w: &Word, cwd: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The path without `..` and links; what isn't there yet stays as it is.
-fn resolve(p: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve(p: &Path) -> Option<PathBuf> {
     let mut plain = PathBuf::new();
     for c in p.components() {
         match c {

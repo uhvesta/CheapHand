@@ -11,6 +11,8 @@ use crate::markdown::{finished, markdown};
 const FEW_ARGS: usize = 6;
 const FEW_OUTPUT: usize = 5;
 const FEW_STEPS: usize = 4;
+/// Lines of a change that show at first.
+const FEW_CHANGES: usize = 12;
 /// How much of the output those few lines are looked for in.
 const FEW_BYTES: usize = 16 << 10;
 /// Lines of output, and of a diff, worth laying out at all. The rest is in the session.
@@ -129,7 +131,15 @@ fn draw(e: &Entry, width: usize, whole: bool, place: &str) -> Vec<Line> {
             parts,
             limit,
             compact_at,
-        } => marked("· ", QUIET, context(parts, *limit, *compact_at, w)),
+            profile,
+        } => {
+            let mut ls = context(parts, *limit, *compact_at, w);
+            if !profile.is_empty() {
+                let text = format!("This session goes by the profile {profile}.");
+                ls.extend(wrap(&text, w, FAINT));
+            }
+            marked("· ", QUIET, ls)
+        }
     }
 }
 
@@ -195,7 +205,19 @@ fn call(c: &Call, w: usize, whole: bool) -> Vec<Line> {
         steps(c, w, whole, &mut ls);
     }
     let (body, status) = c.result();
-    if !body.trim().is_empty() {
+    if c.is_diff() {
+        let mut all = Vec::new();
+        draw_diff(body, w, &mut all);
+        let more = all.len().saturating_sub(FEW_CHANGES);
+        if !whole && more > 1 {
+            all.truncate(FEW_CHANGES);
+            all.push(Line::of(format!("… {}", plural(more, "more line")), FAINT));
+        }
+        ls.extend(all);
+    } else if c.tool == "read" && c.state == CallState::Done && !whole {
+        // A file is there to look at; how much was read is enough here.
+        ls.push(Line::of(plural(body.lines().count(), "line"), FAINT));
+    } else if !body.trim().is_empty() {
         output(body, w, whole, &mut ls);
     }
     if !status.is_empty() {
@@ -211,6 +233,7 @@ fn call(c: &Call, w: usize, whole: bool) -> Vec<Line> {
         "bash" => "$ ",
         "agent" => "@ ",
         "ask" => "? ",
+        "edit" | "write" => "± ",
         _ => "* ",
     };
     marked(mark, Look::of(ink_of(c.state)).bold(), ls)
@@ -312,7 +335,7 @@ fn changed(files: &[FileChange], diff: &str, w: usize, whole: bool) -> Vec<Line>
     out
 }
 
-fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
+pub(crate) fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
     const HEADERS: [&str; 7] = [
         "new file",
         "deleted file",

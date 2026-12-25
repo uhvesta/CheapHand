@@ -35,10 +35,11 @@ use crate::json::Json;
 use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
 use crate::kit::Kit;
-use crate::prompt::{Facts, as_agent, build_prompt};
+use crate::profile::{FIRST, load_sizes, save_sizes};
+use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
-    Runtime, SessionSetup, Wanted, compaction, find_runtime, own_tools, permission_result, plain,
+    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, permission_result, plain,
     provider_of, tool_result, with_pictures,
 };
 use crate::sandbox;
@@ -48,6 +49,9 @@ use crate::store::{
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
+
+/// How long a new session waits for Copilot's list of models.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What a session is started with.
 #[derive(Debug, Clone, Default)]
@@ -71,6 +75,8 @@ pub struct Start {
     pub dirs: Vec<PathBuf>,
     /// The named agent whose instructions the session follows.
     pub agent: String,
+    /// The profile to go by, whatever the settings or an earlier start say.
+    pub profile: String,
     /// How often autopilot or a goal may go on by itself, in place of the settings.
     pub most_turns: Option<u64>,
     /// How many AI credits it may use for that.
@@ -105,7 +111,7 @@ impl Agent {
 enum Inbox {
     Opened {
         who: String,
-        result: Result<Box<Session>, String>,
+        result: Result<Box<Session>, CantOpen>,
     },
     Event {
         who: String,
@@ -182,9 +188,6 @@ struct Engine {
     mcp: Map<String, Value>,
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
-    /// The prompts of sub-agents that may start others, and of those that may not.
-    parent_system: String,
-    child_system: String,
     origin: Origin,
     agent: String,
     from: Instant,
@@ -204,6 +207,8 @@ struct Engine {
     files: Files,
     /// The model's commands, which wait until the files are copied.
     held: Vec<(String, JobSpec)>,
+    /// Work on files, which goes one after another in the order it was asked for.
+    files_work: mpsc::UnboundedSender<jobs::FileJob>,
     ended: bool,
 }
 
@@ -295,10 +300,41 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
         kit.notes.push(text.to_owned());
     }
 
-    let facts = Facts::now();
+    let mut profiles = kit.profiles.clone();
+    // What a session began with it keeps, unless told otherwise.
+    let kept = match (&known, old.profile.as_str()) {
+        (Some(_), "") => FIRST,
+        (_, name) => name,
+    };
+    let kept = if s.profile.is_empty() {
+        kept
+    } else {
+        &s.profile
+    };
+    if !s.profile.is_empty() {
+        profiles.fix(&s.profile);
+    }
+    let wrong = |why: String| CantStart(why);
+    profiles.check().map_err(wrong)?;
+    let own_profile = if kept.is_empty() {
+        None
+    } else {
+        let p = profiles.get(kept).map_err(|why| {
+            wrong(if s.profile.is_empty() {
+                format!(
+                    "{why} This session goes by it. Put it right, or start with --profile NAME."
+                )
+            } else {
+                why
+            })
+        })?;
+        Some(p.clone())
+    };
     let opts = CoreOptions {
         home: c.home.clone(),
-        system: as_agent(build_prompt(&c, &kit, &facts, false), kind.as_ref()),
+        profiles: Arc::new(profiles),
+        prompts: Arc::new(Prompts::gather(&c, &kit, &Facts::now())),
+        role: of_kind(kind.as_ref()),
         bash_timeout: c.bash_timeout,
         compact: c.compact,
         compact_rules: c.compact_rules.clone(),
@@ -325,6 +361,10 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty());
     core.model = model;
     core.effort = effort;
+    core.sizes = load_sizes(&c.home);
+    if let Some(p) = own_profile {
+        core.wear(p);
+    }
     core.title = old.title.clone();
     core.named = old.named;
     core.ground = Ground {
@@ -372,13 +412,16 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
         .map(|t| (t.event.clone(), t.files.clone()))
         .collect();
     let files = Files::new(&c, &root, turns);
-    let parent_system = build_prompt(&c, &kit, &facts, false);
-    let child_system = build_prompt(&c, &kit, &facts, true);
 
     let (commands, from_user) = mpsc::unbounded_channel();
     let (out, events) = mpsc::unbounded_channel();
     for text in &kit.notes {
         let _ = out.send(Event::Note { text: text.clone() }.into());
+    }
+    for b in kit.profiles.all_broken() {
+        // One that was picked would have stopped the start.
+        let text = format!("{b}, so it isn't used.");
+        let _ = out.send(Event::Note { text }.into());
     }
     tokio::spawn(async move {
         let log = open_log(&c.home, "runtime").ok();
@@ -406,8 +449,6 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
             mcp: kit.mcp.clone(),
             hook_dirs,
             kit: Arc::new(kit),
-            parent_system,
-            child_system,
             origin: old.origin,
             agent,
             from: Instant::now(),
@@ -423,6 +464,7 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
             count: 0,
             files,
             held: Vec::new(),
+            files_work: jobs::work_on_files(),
             ended: false,
             c,
         };
@@ -723,8 +765,12 @@ impl Engine {
         if fx.kill && mine {
             self.stop_all().await;
         }
+        if let Some(sizes) = fx.sizes {
+            save_sizes(&self.c.home, &sizes);
+            self.core.sizes = sizes;
+        }
         if fx.open {
-            self.open(who);
+            self.open(who, fx.anew);
         }
         for j in fx.judge {
             let (client, provider, inbox) = (
@@ -807,6 +853,7 @@ impl Engine {
             used: now_ms(),
             named: core.named,
             agent: self.agent.clone(),
+            profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
         };
         // It works all the same; it only won't be in the list.
@@ -821,7 +868,15 @@ impl Engine {
             who.to_owned(),
         );
         let mut work = Box::pin(async move {
-            let result = ask(&client, c.method, c.params).await;
+            let asked = ask(&client, c.method, c.params);
+            // A session waits for this one, and can do without.
+            let result = if c.ask == Ask::Sizes {
+                tokio::time::timeout(PATIENCE, asked)
+                    .await
+                    .unwrap_or_else(|_| Err("no answer".to_owned()))
+            } else {
+                asked.await
+            };
             let _ = inbox.send(Inbox::Reply {
                 who,
                 ask: c.ask,
@@ -836,27 +891,44 @@ impl Engine {
         }
     }
 
-    /// Opens the session of `who`, or resumes it, and passes its events on from then.
-    fn open(&self, who: &str) {
+    /// Opens the session of `who`, or resumes it, and passes its events on from then. `anew` puts
+    /// it in place of one with nothing in it.
+    fn open(&mut self, who: &str, anew: bool) {
+        let old = if anew {
+            self.sessions.remove(who)
+        } else {
+            None
+        };
         let Some(core) = self.core_of(who) else {
             return;
         };
         let o = &core.opts;
+        let mcp = if o.child {
+            Ok(Map::new())
+        } else {
+            core.tools.servers(&self.mcp)
+        };
+        let mcp = match mcp {
+            Ok(m) => m,
+            Err(why) => {
+                let why = format!("The profile {} {why}.", core.profile_name());
+                let _ = self.inbox.send(Inbox::Opened {
+                    who: who.to_owned(),
+                    result: Err(CantOpen::Setup(why)),
+                });
+                return;
+            }
+        };
         let setup = SessionSetup {
             id: who.to_owned(),
             cwd: core.ground.cwd.clone(),
-            system: o
-                .system
-                .replace("{context}", &core.context_path().display().to_string()),
+            profile: core.profile_name().to_owned(),
+            system: core.system(),
             model: core.model.clone(),
             effort: core.effort.clone(),
-            tools: own_tools(o.bash_timeout, o.agents, o.questions),
-            builtins: o.builtins.clone(),
-            mcp: if o.child {
-                Map::new()
-            } else {
-                self.mcp.clone()
-            },
+            tools: core.tools.clone(),
+            timeout: o.bash_timeout,
+            mcp,
             hook_dirs: self.hook_dirs.clone(),
             provider: self.provider.clone(),
             vision: o.vision,
@@ -865,6 +937,10 @@ impl Engine {
         let (client, resume) = (self.runtime.client.clone(), core.resuming());
         let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());
         tokio::spawn(async move {
+            if old.is_some() {
+                let _ = client.delete_session(&who.as_str().into()).await;
+            }
+            drop(old);
             match setup.open(&client, resume, wanted).await {
                 Ok((session, mut events)) => {
                     let _ = inbox.send(Inbox::Opened {

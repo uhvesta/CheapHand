@@ -39,6 +39,8 @@ pub struct SessionInfo {
     pub goal: String,
     /// The named agent whose instructions it follows.
     pub agent: String,
+    /// The profile it keeps; empty in one from before there were any.
+    pub profile: String,
     /// When it was last used, in milliseconds of Unix time.
     pub used: u64,
     /// The user gave it its title.

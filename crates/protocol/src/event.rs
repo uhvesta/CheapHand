@@ -273,6 +273,9 @@ pub enum Event {
         parts: Vec<ContextPart>,
         limit: u64,
         compact_at: u64,
+        /// The profile that the session goes by.
+        #[serde(default)]
+        profile: String,
     },
     /// Files that a turn changed.
     Changed {

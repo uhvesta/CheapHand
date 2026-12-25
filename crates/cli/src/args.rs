@@ -94,6 +94,14 @@ pub(crate) struct Task {
         hide_default_value = true
     )]
     pub agent: String,
+    /// Go by this profile: its prompt and its tools
+    #[arg(
+        long,
+        value_name = "NAME",
+        default_value = "",
+        hide_default_value = true
+    )]
+    pub profile: String,
     /// Work on a branch of this name in a folder of its own, beside the repository
     #[arg(short, long, value_name = "BRANCH", conflicts_with_all = ["go_on", "resume"])]
     pub worktree: Option<String>,
@@ -202,7 +210,19 @@ pub(crate) enum Verb {
     /// The models your account can use
     Models,
     /// The system prompt of a session here
-    Prompt,
+    Prompt {
+        /// With this profile, and not the one for the model in the settings
+        #[arg(
+            long,
+            value_name = "NAME",
+            default_value = "",
+            hide_default_value = true
+        )]
+        profile: String,
+    },
+    /// The profiles, or the whole file of one, to copy and change
+    #[command(alias = "profile")]
+    Profiles { name: Option<String> },
     /// Completions for a shell
     Completions { shell: Shell },
 }

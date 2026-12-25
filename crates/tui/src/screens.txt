@@ -1,3 +1,29 @@
+=== a change to a file is asked about
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+* read src/cart.rs, lines 1 to 40
+  2 lines
+
+± edit src/cart.rs
+────────────────────────────────────────────────────────────────────────
+Change this file?
+  src/cart.rs
+  @@ -10,4 +10,3 @@
+   fn total() {
+  -    let sum = sum - coupon;
+  -    let total = sum - coupon;
+  +    let total = sum - coupon;
+   }
+› y Yes
+  a Yes, and don't ask again for edit  in this session
+  p Yes, and never ask here for edit  in this project, from now on
+  n No  or type what to do instead
+› Or say what to do instead
+Waiting for you                                  gpt-x high · 12.3k/160k
+
 === a diff
   test cart::case_20 ... ok
   test cart::case_21 ... ok
@@ -402,7 +428,7 @@ cheaphand 0.2.0
   System prompt     900  ████
   Tools            1.2k  █████
   Messages        10.2k  ████████████████████████████████████████
-
+  This session goes by the profile full.
 
 
 
@@ -439,6 +465,32 @@ cheaphand 0.2.0
   Enter takes it, Tab writes it out, Esc closes the list
 › look at @ca
 ~/shop                                           gpt-x high · 12.3k/160k
+
+=== files that were read and changed
+  -    let total = sum - coupon;
+  +    let total = sum - coupon;
+   }
+
+± write notes.md
+  @@ -0,0 +1,29 @@
+  +line 1
+  +line 2
+  +line 3
+  +line 4
+  +line 5
+  +line 6
+  +line 7
+  +line 8
+  +line 9
+  +line 10
+  +line 11
+  … 18 more lines
+
+± edit src/none.rs
+  edit: there is no file src/none.rs
+────────────────────────────────────────────────────────────────────────
+› Steer it, Ctrl-Q to queue, or Esc to stop
+⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
 
 === models
 cheaphand 0.2.0

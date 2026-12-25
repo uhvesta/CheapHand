@@ -91,6 +91,11 @@ impl Call {
         self.tool == "agent"
     }
 
+    /// Whether the output is a diff of the file that it changed.
+    pub fn is_diff(&self) -> bool {
+        matches!(self.tool.as_str(), "edit" | "write") && self.output.starts_with("@@ ")
+    }
+
     /// The command, or the tool and what it is given.
     pub fn head(&self) -> String {
         let known = self.is_shell() || self.is_agent() || self.tool == "ask";
@@ -131,9 +136,12 @@ impl Call {
         // In a session that is read back it is what the model was told.
         let told = last
             .strip_prefix('[')
-            .and_then(|l| l.split_once("; context "));
+            .and_then(|l| match l.split_once("; context ") {
+                Some((head, _)) => Some(head),
+                None => l.strip_suffix(']'),
+            });
         let status = match told {
-            Some((head, _)) => head.replace(',', " ·"),
+            Some(head) => head.replace(',', " ·"),
             None if took.is_empty() => last.to_owned(),
             None => format!("{last} · {took}"),
         };
@@ -174,6 +182,7 @@ pub enum Body {
         parts: Vec<ContextPart>,
         limit: u64,
         compact_at: u64,
+        profile: String,
     },
 }
 

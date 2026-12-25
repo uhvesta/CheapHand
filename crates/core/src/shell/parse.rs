@@ -13,6 +13,14 @@ pub(crate) struct Word {
 }
 
 impl Word {
+    /// Text that the shell has no part in.
+    pub fn literal(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            ..Self::default()
+        }
+    }
+
     /// It means what it says.
     pub fn plain(&self) -> bool {
         !self.dynamic && !self.glob

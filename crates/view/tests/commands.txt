@@ -51,9 +51,9 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 39 lines, model]
+    always: [Settings: 41 lines, model]
 /settings compact_at 60%
-    always: [Settings: 39 lines, compact_at]
+    always: [Settings: 41 lines, compact_at]
 /settings compact_at much
     always: ! "compact_at": "much" is no limit; write a share such as 60%, or tokens such as 400k.
 /settings nothing 1
@@ -61,7 +61,7 @@
 /settings theme
     always: [theme: 3 lines, auto]
 /settings sandbox
-    always: [Settings: 39 lines, sandbox]
+    always: [Settings: 41 lines, sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]
@@ -139,6 +139,10 @@
     always: · There are no skills here. Put them in ~/.agents/skills/NAME/SKILL.md or this project's .agents/skills.
 /agents
     always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
+/profile
+    always: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
+/profile none
+    always: ! There is no profile none here. /profile lists them.
 /plugins
     always: · There are no plugins here. Add one in a shell with cheaphand plugin add SOURCE.
 /mcp

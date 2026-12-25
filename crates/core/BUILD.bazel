@@ -4,6 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "core",
     srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["profiles/*.md"]),
     crate_name = "cheaphand_core",
     visibility = ["//crates:__subpackages__"],
     deps = all_crate_deps(normal = True) + [

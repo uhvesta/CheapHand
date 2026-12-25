@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use cheaphand_core::text::{count, duration, tilde};
+use cheaphand_core::text::{count, duration, first_line, tilde};
 use cheaphand_core::{
     Kit, Start, describe_settings, list_sessions, now_ms, set_setting, start, system_prompt,
 };
@@ -114,8 +114,35 @@ pub(crate) fn plugins(h: &Here) {
     untrusted(h, &k, "plugins");
 }
 
-pub(crate) fn prompt(h: &Here) {
-    println!("{}", system_prompt(&h.config, &h.kit()));
+pub(crate) fn prompt(h: &Here, profile: &str) -> Result<(), Stop> {
+    let text = system_prompt(&h.config, &h.kit(), profile).map_err(Stop::usage)?;
+    println!("{text}");
+    Ok(())
+}
+
+/// Lists the profiles and the user's own tools, or prints the file of one profile.
+pub(crate) fn profiles(h: &Here, name: Option<&str>) -> Result<(), Stop> {
+    let k = h.kit();
+    if let Some(name) = name {
+        let p = k.profiles.get(name).map_err(Stop::usage)?;
+        print!("{}", p.source);
+        return Ok(());
+    }
+    for p in &k.profiles.list {
+        let from = p.path.as_deref().map(|f| h.short(f));
+        println!("{}: {}", p.name, p.description);
+        println!("    for {}", p.models.join(", "));
+        println!("    {}", from.as_deref().unwrap_or("built in"));
+    }
+    for t in &k.profiles.tools {
+        println!("tool {}: {}", t.name, first_line(&t.description, 160));
+        println!("    {}", h.short(&t.path));
+    }
+    for b in k.profiles.all_broken() {
+        say(format!("{b}."));
+    }
+    untrusted(h, &k, "profiles and tools");
+    Ok(())
 }
 
 /// Shows the settings, one of them, or changes one.

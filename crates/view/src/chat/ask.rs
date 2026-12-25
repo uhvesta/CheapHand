@@ -16,6 +16,7 @@ pub enum Says {
     Skills,
     Plugins,
     Agents,
+    Profiles,
 }
 
 /// A request, kept until its answer is there.
@@ -137,6 +138,7 @@ impl Chat {
                     Some(Says::Skills) => self.tell_skills(),
                     Some(Says::Plugins) => self.tell_plugins(),
                     Some(Says::Agents) => self.tell_agents(),
+                    Some(Says::Profiles) => self.tell_profiles(),
                 }
             }
             Ask::Trust { .. } => {
@@ -224,6 +226,19 @@ impl Chat {
         let mut text = "Agents the model can hand tasks to:".to_owned();
         for a in &self.folder.agents {
             text.push_str(&format!("\n  {}  {}", a.name, cut(&a.description, 100)));
+        }
+        self.note(text);
+    }
+
+    fn tell_profiles(&mut self) {
+        let mut text =
+            "Profiles, each a prompt with its tools (/profile NAME starts a new session with one):"
+                .to_owned();
+        for p in &self.folder.profiles {
+            text.push_str(&format!("\n  {}  {}", p.name, cut(&p.description, 100)));
+            if !p.path.is_empty() {
+                text.push_str(&format!("  ({})", tilde(&p.path, &self.home)));
+            }
         }
         self.note(text);
     }

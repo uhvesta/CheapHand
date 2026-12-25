@@ -214,6 +214,15 @@ impl Chat {
 
     // ------------------------------------------------------------ slash commands
 
+    /// Does a slash command that wasn't typed, and leaves the message box as it is. `line` goes
+    /// without its slash.
+    pub fn command(&mut self, line: &str) {
+        self.menu = None;
+        if !self.slash(line) {
+            self.error(format!("There is no command /{line}."));
+        }
+    }
+
     /// Does a slash command. `false` means that `line` is none, such as a path that starts a
     /// message.
     pub(super) fn slash(&mut self, line: &str) -> bool {
@@ -304,6 +313,16 @@ impl Chat {
             "agents" => {
                 let mut o = self.opening.clone();
                 rest.clone_into(&mut o.agent);
+                self.first = Some(o);
+                self.open("");
+            }
+            "profile" if rest.is_empty() => self.ask_folder(Says::Profiles),
+            "profile" if !self.folder.profiles.iter().any(|p| p.name == rest) => self.error(
+                format!("There is no profile {rest} here. /profile lists them."),
+            ),
+            "profile" => {
+                let mut o = self.opening.clone();
+                rest.clone_into(&mut o.profile);
                 self.first = Some(o);
                 self.open("");
             }

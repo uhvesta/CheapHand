@@ -225,3 +225,29 @@ async fn a_branch_of_its_own_and_a_session_found_from_elsewhere() {
     let o = cheaphand(&w, &["sessions", "--all"]).await;
     assert_eq!(text(&o.stdout), "");
 }
+
+#[tokio::test]
+async fn a_profile_is_copied_changed_and_used() {
+    let Some(w) = World::new(Script::new([says("Aye.")])).await else {
+        return;
+    };
+    let o = cheaphand(&w, &["profiles", "lean"]).await;
+    let mine = text(&o.stdout).replace("You are a coding agent.", "You are a pirate.");
+    assert!(mine.contains("pirate") && mine.contains("\nmodels: small\n"));
+    w.write("home/profiles/pirate.md", &mine);
+    w.write("home/tools/bad.json", "{");
+    let o = cheaphand(&w, &["profiles"]).await;
+    let (list, said) = (text(&o.stdout), text(&o.stderr));
+    for name in ["pirate: ", "lean: ", "full: "] {
+        assert!(list.contains(name), "{list}");
+    }
+    assert!(said.contains("tools/bad.json: "), "{said}");
+    let o = cheaphand(&w, &["prompt", "--profile", "pirate"]).await;
+    let shown = text(&o.stdout);
+    assert!(shown.starts_with("You are a pirate.") && shown.contains("- edit: "));
+    let o = cheaphand(&w, &["-p", "ahoy", "--profile", "pirate"]).await;
+    assert_eq!(text(&o.stdout), "Aye.\n", "{}", text(&o.stderr));
+    assert_eq!(w.model.last("system", None).trim(), shown.trim());
+    let o = cheaphand(&w, &["-p", "ahoy", "--profile", "none"]).await;
+    assert!(!o.status.success() && text(&o.stderr).contains("There is no profile none here."));
+}

@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use super::events::{mcp_note, mcp_server, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
+use crate::profile::{Sizes, is_small};
+use crate::runtime::CantOpen;
 
 impl Core {
     pub fn reply(&mut self, ask: Ask, r: Result<Value, String>, now: u64, fx: &mut Fx) {
@@ -16,7 +18,7 @@ impl Core {
     }
 
     /// The session is open, or can't be opened.
-    pub fn opened(&mut self, r: Result<(), String>, fx: &mut Fx) {
+    pub fn opened(&mut self, r: Result<(), CantOpen>, fx: &mut Fx) {
         let why = match r {
             Ok(()) => {
                 return fx.call(
@@ -25,7 +27,11 @@ impl Core {
                     Ask::ModelNow,
                 );
             }
-            Err(why) => why,
+            Err(CantOpen::Runtime(why)) => why,
+            Err(CantOpen::Setup(why)) => {
+                fx.error(why);
+                return fx.events.push(Event::Stopped);
+            }
         };
         // A model or an effort from the settings may not be there for this account.
         if !self.effort.is_empty() {
@@ -71,6 +77,10 @@ impl Core {
 
     fn open_done(&mut self, now: u64, fx: &mut Fx) {
         self.ready = true;
+        if std::mem::replace(&mut self.greeted, true) {
+            // It is open again with another profile, and only the runtime has to hear of it all.
+            return self.opened_again(now, fx);
+        }
         self.show_due("", fx);
         if !self.title.is_empty() {
             fx.events.push(Event::Title {
@@ -99,6 +109,22 @@ impl Core {
         if self.resuming && !self.items.is_empty() {
             // It may be past the limit already; what was typed waits until that is known.
             return self.ask_room(false, fx);
+        }
+        self.flush_waiting(now, fx);
+    }
+
+    fn opened_again(&mut self, now: u64, fx: &mut Fx) {
+        if self.named {
+            let name = self.of(json!({"name": self.title}));
+            fx.call("session.name.set", name, Ask::Other);
+        }
+        for (name, on) in &self.switched {
+            let method = if *on {
+                "session.mcp.enable"
+            } else {
+                "session.mcp.disable"
+            };
+            fx.call(method, self.of(json!({"serverName": name})), Ask::Other);
         }
         self.flush_waiting(now, fx);
     }
@@ -141,6 +167,9 @@ impl Core {
                 if !m.is_empty() {
                     self.model = m;
                 }
+                if self.suit(fx) {
+                    return;
+                }
                 if self.resuming {
                     fx.call("session.getMessages", self.of(json!({})), Ask::History);
                 } else {
@@ -153,7 +182,12 @@ impl Core {
                 }
                 self.open_done(now, fx);
             }
+            Ask::Sizes => {
+                self.learn_sizes(r, fx);
+                self.open(fx);
+            }
             Ask::Models => {
+                self.learn_sizes(r, fx);
                 let one = |m: &Value| ModelInfo {
                     id: m.text("id").to_owned(),
                     name: m.text("name").to_owned(),
@@ -200,7 +234,7 @@ impl Core {
                     effort: self.effort.clone(),
                 });
                 // It may hold less than the conversation has by now.
-                if !self.items.is_empty() {
+                if !self.suit(fx) && !self.items.is_empty() {
                     self.ask_room(false, fx);
                 }
             }
@@ -227,6 +261,7 @@ impl Core {
                         parts,
                         limit: self.limit,
                         compact_at: self.compact_at(),
+                        profile: self.profile_name().to_owned(),
                     });
                 } else {
                     self.sized(now, fx);
@@ -283,6 +318,16 @@ impl Core {
         }
     }
 
+    /// Which models Copilot calls small, for the sessions to come as well.
+    fn learn_sizes(&mut self, r: &Value, fx: &mut Fx) {
+        let one = |m: &Value| Some((m.text("id").to_owned(), is_small(m)?));
+        let sizes: Sizes = r.list("models").iter().filter_map(one).collect();
+        if !sizes.is_empty() && sizes != self.sizes {
+            self.sizes.clone_from(&sizes);
+            fx.sizes = Some(sizes);
+        }
+    }
+
     fn fault(&mut self, ask: Ask, why: &str, now: u64, fx: &mut Fx) {
         match ask {
             Ask::Auth => {
@@ -290,6 +335,7 @@ impl Core {
                     self.open(fx);
                 }
             }
+            Ask::Sizes => self.open(fx),
             Ask::AuthWhy => self.auth_why(&Value::Null, fx),
             Ask::AuthAgain => self.looked(now, fx),
             Ask::AuthApply { login } => self.auth_applied(&Value::Null, login, now, fx),

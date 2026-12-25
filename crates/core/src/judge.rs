@@ -75,7 +75,10 @@ pub(crate) async fn judge(
     };
     // It has no tools, so nothing will ever be asked here.
     let (to, _none) = mpsc::unbounded_channel();
-    let (session, _events) = setup.open(&client, false, to).await?;
+    let (session, _events) = setup
+        .open(&client, false, to)
+        .await
+        .map_err(|e| e.to_string())?;
     let got = session
         .send_and_wait(MessageOptions::new(question(&spec, cwd)).with_wait_timeout(PATIENCE))
         .await;

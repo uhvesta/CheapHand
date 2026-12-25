@@ -451,6 +451,7 @@ impl Hub {
             deny: o.deny.clone(),
             dirs: o.dirs.iter().map(|d| cwd.join(d)).collect(),
             agent: o.agent.clone(),
+            profile: o.profile.clone(),
             most_turns: o.most_turns,
             most_credits: o.most_credits,
             unattended: o.unattended,

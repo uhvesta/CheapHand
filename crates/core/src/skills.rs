@@ -101,6 +101,10 @@ pub(crate) struct Front {
 }
 
 impl Front {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// The texts under `key`, one or a list.
     pub fn words(&self, key: &str) -> Vec<String> {
         match self.yaml.as_ref().and_then(|y| y.get(key)) {

@@ -262,6 +262,8 @@ const TYPED: &[&str] = &[
     "/add-dir /nowhere",
     "/skills",
     "/agents",
+    "/profile",
+    "/profile none",
     "/plugins",
     "/mcp",
     "/trust",

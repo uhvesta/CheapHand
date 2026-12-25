@@ -3,6 +3,7 @@
 use cheaphand_protocol::{Decision, GoalState};
 
 use super::*;
+use crate::runtime::CantOpen;
 
 /// A session with the runtime played by the test.
 struct Play {
@@ -131,6 +132,7 @@ impl Play {
             status: "exit 0".into(),
             ok: true,
             ms: 5,
+            ..JobDone::default()
         };
         self.act(|c, now, fx| c.job_done(call, Runner::Model, "", d, now, fx));
     }
@@ -576,6 +578,7 @@ fn a_command_in_the_background_ends_the_wait_and_wakes_the_model() {
         status: "exit 1".into(),
         ok: false,
         ms: 65_000,
+        ..JobDone::default()
     };
     p.act(|c, now, fx| c.task_ended("bg1", &d, now, fx));
     assert!(
@@ -847,5 +850,225 @@ fn the_accounts_quota_is_told_without_what_says_nothing() {
     assert_eq!(
         (list.len(), q.used, q.limit, q.left, q.resets.as_str()),
         (1, 300, 1500, 80, "2027-01-01")
+    );
+}
+
+/// A runtime with these models, small or not, where the user has Copilot.
+fn with_copilot(model: &str, sizes: &[(&str, bool)], change: impl FnOnce(&mut Core)) -> Play {
+    let mut p = Play::new(|_| {});
+    let mut opts = p.core.opts.clone();
+    opts.own_provider = false;
+    let mut core = Core::new(opts, "s".into(), false);
+    core.model = model.into();
+    core.sizes = sizes.iter().map(|(m, s)| ((*m).to_owned(), *s)).collect();
+    core.ground = p.core.ground.clone();
+    change(&mut core);
+    p.core = core;
+    p.events.clear();
+    p.act(|c, _, fx| c.start(fx));
+    p
+}
+
+fn opened(p: &mut Play, model: &str) {
+    p.act(|c, _, fx| c.opened(Ok(()), fx));
+    p.reply(|a| *a == Ask::ModelNow, json!({"modelId": model}));
+}
+
+fn list() -> Value {
+    json!({"models": [
+        {"id": "big", "modelPickerCategory": "powerful"},
+        {"id": "wee", "modelPickerCategory": "lightweight"},
+    ]})
+}
+
+#[test]
+fn the_model_picks_the_profile_as_long_as_nothing_was_said() {
+    let mut p = with_copilot("wee", &[], |_| {});
+    assert!(!p.fx.open, "it isn't known yet which is for it");
+    p.reply(|a| *a == Ask::Sizes, list());
+    assert!(p.fx.open && !p.fx.anew && p.fx.sizes.as_ref().unwrap()["wee"]);
+    assert_eq!(p.core.profile_name(), "lean");
+    assert!(!p.core.system().contains("context.jsonl"));
+    opened(&mut p, "wee");
+    assert!(p.core.ready);
+
+    let switch = |p: &mut Play, to: &str| {
+        p.tell(Command::Model {
+            id: to.into(),
+            effort: String::new(),
+        });
+        p.reply(|a| matches!(a, Ask::Model { .. }), json!({"modelId": to}));
+    };
+    p.tell(Command::Rename { title: "T".into() });
+    p.tell(Command::McpSwitch {
+        name: "m".into(),
+        on: false,
+    });
+    p.calls.clear();
+    switch(&mut p, "big");
+    assert!(p.fx.open && p.fx.anew && !p.core.ready);
+    assert_eq!(p.core.profile_name(), "full");
+    assert!(p.core.system().contains("/sessions/s/context.jsonl"));
+    // What is said meanwhile waits, and nobody is greeted twice.
+    p.say("go");
+    assert!(p.nothing_sent());
+    opened(&mut p, "big");
+    assert_eq!(p.sent(), "go");
+    let methods: Vec<_> = p.calls.iter().map(|c| c.method).collect();
+    assert!(methods.contains(&"session.name.set") && methods.contains(&"session.mcp.disable"));
+    let ready = |e: &&Event| matches!(e, Event::Ready { .. });
+    assert_eq!(p.events.iter().filter(ready).count(), 1);
+
+    p.turn("go");
+    p.answer("ok");
+    switch(&mut p, "wee");
+    assert!(!p.fx.open, "the conversation keeps what it began with");
+    assert_eq!(
+        (p.core.profile_name(), p.core.model.as_str()),
+        ("full", "wee")
+    );
+}
+
+#[test]
+fn a_model_that_nobody_knows_gets_a_profile_without_waiting_long() {
+    // The list can't be had: its name has to do.
+    for (model, name) in [("x-mini", "lean"), ("x", "full")] {
+        let mut p = with_copilot(model, &[], |_| {});
+        p.act(|c, now, fx| c.reply(Ask::Sizes, Err("no answer".into()), now, fx));
+        assert!(p.fx.open);
+        assert_eq!(p.core.profile_name(), name);
+    }
+    // The list doesn't say it, and is asked for once.
+    let mut p = with_copilot("x-mini", &[], |_| {});
+    p.reply(|a| *a == Ask::Sizes, list());
+    assert!(p.fx.open && p.core.profile_name() == "lean");
+    // Copilot picks the model, and only the open session says which.
+    let mut p = with_copilot("", &[("wee", true)], |_| {});
+    assert!(p.fx.open && p.core.profile_name() == "full");
+    opened(&mut p, "wee");
+    assert!(p.fx.anew && p.core.profile_name() == "lean");
+    opened(&mut p, "wee");
+    assert!(p.core.ready);
+}
+
+#[test]
+fn a_model_for_planning_only_has_no_say_in_the_profile() {
+    let mut p = with_copilot("wee", &[("wee", true), ("big", false)], |c| {
+        c.opts.plan_model = "big".into();
+        c.begin_in(AgentMode::Plan);
+    });
+    assert_eq!(
+        (p.core.model.as_str(), p.core.profile_name()),
+        ("big", "lean")
+    );
+    opened(&mut p, "big");
+    assert!(p.core.ready && p.core.profile_name() == "lean");
+}
+
+#[test]
+fn a_profile_that_cant_be_used_stops_the_session() {
+    let p = with_copilot("wee", &[("wee", true)], |c| {
+        let mut all = Profiles::default();
+        all.list.retain(|x| x.name != "full");
+        all.list[0].models = vec!["other".into()];
+        c.opts.profiles = all.into();
+    });
+    assert!(!p.fx.open);
+    assert!(
+        matches!(p.events.as_slice(), [Event::Error { text }, Event::Stopped] if text.starts_with("No profile is for the model wee."))
+    );
+    let mut p = with_copilot("wee", &[("wee", true)], |_| {});
+    p.core.effort = "high".into();
+    p.act(|c, _, fx| c.opened(Err(CantOpen::Setup("No tool x.".into())), fx));
+    assert!(!p.fx.open, "another try wouldn't help");
+    assert!(matches!(p.fx, Fx { open: false, .. }));
+    assert_eq!(p.events.last(), Some(&Event::Stopped));
+}
+
+/// Lets the model call a tool of its profile.
+fn call_tool(p: &mut Play, call: &str, tool: &str, args: Value) {
+    p.event(
+        "tool.execution_start",
+        json!({"toolCallId": call, "toolName": tool, "arguments": args}),
+    );
+    p.event("permission.requested", json!({"requestId": format!("p-{call}"), "permissionRequest": {"kind": "custom-tool", "toolCallId": call, "toolName": tool, "args": args}}));
+}
+
+#[test]
+fn changes_to_files_are_asked_about_with_what_they_change() {
+    let mut p = Play::new(|_| {});
+    let lean = p.core.opts.profiles.get("lean").unwrap().clone();
+    p.core.wear(lean);
+    let dir = p.core.ground.cwd.clone();
+    std::fs::write(dir.join("a"), "one\ntwo\n").unwrap();
+    p.say("go");
+    p.turn("go");
+    call_tool(&mut p, "1", "read", json!({"path": "a"}));
+    assert_eq!(p.fx.permits, [("p-1".into(), true, String::new())]);
+    let edit = json!({"path": "a", "edits": [{"old": "two", "new": "2"}]});
+    call_tool(&mut p, "2", "edit", edit.clone());
+    let Some(Event::Permission {
+        detail, suggest, ..
+    }) = p.events.last()
+    else {
+        panic!("{:?}", p.events)
+    };
+    assert_eq!(detail, "a\n@@ -1,2 +1,2 @@\n one\n-two\n+2");
+    assert_eq!(suggest, &["edit"]);
+    p.event(
+        "external_tool.requested",
+        json!({"toolCallId": "2", "toolName": "edit", "arguments": edit}),
+    );
+    assert!(matches!(&p.fx.jobs[..], [JobSpec { work: Work::File(f), .. }] if f.writes()));
+    assert!(
+        !p.core.context_path().exists(),
+        "it keeps no file for the model to edit"
+    );
+    let d = JobDone {
+        text: "a changed".into(),
+        ok: true,
+        shown: Some("@@ ...".into()),
+        ..JobDone::default()
+    };
+    p.act(|c, now, fx| c.job_done("2", Runner::Model, "", d, now, fx));
+    assert_eq!(p.fx.results, [("2".into(), "a changed".into(), true)]);
+    assert!(matches!(p.events.last(), Some(Event::ToolEnd { output, .. }) if output == "@@ ..."));
+
+    // One that can't work isn't asked about, and the model is told why.
+    let bad = json!({"path": "a", "edits": [{"old": "three", "new": "3"}]});
+    let asked = p.events.len();
+    call_tool(&mut p, "3", "edit", bad.clone());
+    assert_eq!(p.fx.permits, [("p-3".into(), true, String::new())]);
+    assert_eq!(p.events.len(), asked + 1);
+    // Even if it would work by now, since nobody has seen it.
+    std::fs::write(dir.join("a"), "three\n").unwrap();
+    p.event(
+        "external_tool.requested",
+        json!({"toolCallId": "3", "toolName": "edit", "arguments": bad}),
+    );
+    assert!(p.fx.jobs.is_empty());
+    assert!(
+        matches!(&p.fx.results[..], [(_, why, false)] if why.starts_with("edit: \"old\" isn't there.") && why.ends_with(" in a; nothing was changed"))
+    );
+
+    p.event(
+        "external_tool.requested",
+        json!({"toolCallId": "4", "toolName": "bash", "arguments": {"command": "ls"}}),
+    );
+    let d = JobDone {
+        text: "a\n".into(),
+        status: "exit 0".into(),
+        ok: true,
+        ..JobDone::default()
+    };
+    p.act(|c, now, fx| c.job_done("4", Runner::Model, "ls", d, now, fx));
+    assert_eq!(p.fx.results, [("4".into(), "a\n[exit 0]".into(), true)]);
+    p.event(
+        "external_tool.requested",
+        json!({"toolCallId": "5", "toolName": "ask", "arguments": {}}),
+    );
+    assert_eq!(
+        p.fx.results,
+        [("5".into(), "There is no such tool.".into(), false)]
     );
 }

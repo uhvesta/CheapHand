@@ -4,12 +4,15 @@ use std::path::PathBuf;
 
 use cheaphand_protocol::Event;
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::Instant;
 
 use super::{Engine, Inbox};
-use crate::core::{JobDone, JobSpec, Runner, Started};
+use crate::core::{JobDone, JobSpec, Runner, Started, Work};
+use crate::filetools::{FileCall, Worked};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::sandbox::Sandbox;
+use crate::shell::resolve;
 use crate::store::session_dir;
 
 /// Commands at work in the background at once.
@@ -25,11 +28,99 @@ pub(super) struct Running {
     task: Option<String>,
 }
 
+/// Work on a file that waits for its turn.
+pub(super) struct FileJob {
+    job: u64,
+    call: FileCall,
+    cwd: PathBuf,
+    limit: usize,
+    /// Where it may write, if that isn't everywhere.
+    roots: Option<Vec<PathBuf>>,
+    orders: mpsc::UnboundedReceiver<Control>,
+    inbox: mpsc::UnboundedSender<Inbox>,
+}
+
+/// Does work on files one after another, so that two changes to a file don't undo each other.
+pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
+    let (to, mut from) = mpsc::unbounded_channel::<FileJob>();
+    tokio::spawn(async move {
+        while let Some(mut j) = from.recv().await {
+            // It was stopped before it began.
+            if !matches!(j.orders.try_recv(), Err(TryRecvError::Empty)) {
+                continue;
+            }
+            let (job, inbox) = (j.job, j.inbox.clone());
+            let from = Instant::now();
+            let cwd = j.cwd.clone();
+            let writes = j.call.writes();
+            let did = tokio::task::spawn_blocking(move || j.run()).await;
+            let did = did.unwrap_or_else(|_| Err("it failed".to_owned()));
+            let ok = did.is_ok();
+            // What was read stays as it is.
+            let short = |t: String| {
+                if writes || !ok {
+                    FileCall::short(&t, &cwd)
+                } else {
+                    t
+                }
+            };
+            let w = did.unwrap_or_else(|why| Worked {
+                shown: short(why.clone()),
+                text: why,
+            });
+            let d = JobDone {
+                text: short(w.text),
+                status: String::new(),
+                ok,
+                ms: from.elapsed().as_millis() as u64,
+                shown: Some(w.shown),
+            };
+            let news = News::Done(d);
+            let _ = inbox.send(Inbox::News { job, news });
+        }
+    });
+    to
+}
+
+impl FileJob {
+    fn run(&self) -> Result<Worked, String> {
+        let path = self.call.path();
+        if let Some(roots) = self.roots.as_ref().filter(|_| self.call.writes()) {
+            let at = resolve(path);
+            let within = |r: &PathBuf| {
+                let r = r.canonicalize().unwrap_or_else(|_| r.clone());
+                at.as_ref().is_some_and(|p| p.starts_with(r))
+            };
+            if !roots.iter().any(within) {
+                return Err(format!(
+                    "{} is outside what the sandbox lets you write to",
+                    path.display()
+                ));
+            }
+        }
+        self.call.run(self.limit)
+    }
+}
+
+/// The temporary folders, which the sandbox leaves open.
+fn temporary() -> Vec<PathBuf> {
+    let dirs = if cfg!(target_os = "macos") {
+        &["/tmp", "/private/tmp", "/private/var/folders"][..]
+    } else {
+        &["/tmp"]
+    };
+    dirs.iter().map(PathBuf::from).collect()
+}
+
 impl Engine {
     pub(super) async fn start_job(&mut self, who: &str, mut spec: JobSpec) {
         let Some(core) = self.core_of(who) else {
             return;
         };
+        if let Work::File(f) = &spec.work {
+            let f = f.clone();
+            return self.start_file_job(who, spec, f);
+        }
         let (cwd, roots) = (core.ground.cwd.clone(), core.ground.roots.clone());
         let busy = self.jobs.values().filter(|j| j.task.is_some()).count() >= MOST_TASKS;
         if spec.background && busy {
@@ -38,6 +129,7 @@ impl Engine {
                 status: "not started".to_owned(),
                 ok: false,
                 ms: 0,
+                ..JobDone::default()
             };
             return self.finish(who, &spec, d).await;
         }
@@ -52,8 +144,14 @@ impl Engine {
             network: self.c.sandbox_network,
         });
         let (control, orders) = mpsc::unbounded_channel();
+        let (input, vars) = match &mut spec.work {
+            Work::Custom { input, vars } => (std::mem::take(input), std::mem::take(vars)),
+            _ => Default::default(),
+        };
         let work = Job {
             command: spec.command.clone(),
+            input,
+            vars,
             cwd,
             env: self.env.clone(),
             log: log.clone(),
@@ -84,6 +182,39 @@ impl Engine {
         if background {
             self.go_on(job, "").await;
         }
+    }
+
+    /// Puts work on a file behind what there is.
+    fn start_file_job(&mut self, who: &str, spec: JobSpec, call: FileCall) {
+        // The sandbox is for commands, and this is none, so its limits are looked at here.
+        let roots = self.c.sandbox.then(|| {
+            let main = &self.core;
+            let dir = session_dir(&main.opts.home, &main.session);
+            [main.ground.roots.clone(), vec![dir], temporary()].concat()
+        });
+        self.count += 1;
+        let job = self.count;
+        let (control, orders) = mpsc::unbounded_channel();
+        let _ = self.files_work.send(FileJob {
+            job,
+            call,
+            cwd: self.core.ground.cwd.clone(),
+            limit: self.c.output_limit,
+            roots,
+            orders,
+            inbox: self.inbox.clone(),
+        });
+        self.jobs.insert(
+            job,
+            Running {
+                who: who.to_owned(),
+                spec,
+                from: Instant::now(),
+                log: PathBuf::new(),
+                control,
+                task: None,
+            },
+        );
     }
 
     /// The command goes on in the background, and the model with its turn.
@@ -177,6 +308,7 @@ impl Engine {
                     status: why.to_owned(),
                     ok: false,
                     ms: j.from.elapsed().as_millis() as u64,
+                    ..JobDone::default()
                 };
                 self.finish(&j.who, &j.spec, d).await;
             }
@@ -206,5 +338,45 @@ impl Engine {
     pub(super) fn drop_jobs(&mut self, who: &str) {
         // Letting go of its control ends a command.
         self.jobs.retain(|_, j| j.who != who);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_sandbox_holds_for_tools_that_write_files() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("p");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(t.path(), root.join("out")).unwrap();
+        let go = |tool: &str, path: &str| {
+            let args = json!({"path": path, "content": "x"});
+            let (_, orders) = mpsc::unbounded_channel();
+            FileJob {
+                job: 1,
+                call: FileCall::parse(tool, &args, &root, t.path()).unwrap(),
+                cwd: root.clone(),
+                limit: 100,
+                roots: Some(vec![root.clone()]),
+                orders,
+                inbox: mpsc::unbounded_channel().0,
+            }
+            .run()
+        };
+        assert!(go("write", "new/a").is_ok());
+        assert!(go("read", "../p/new/a").is_ok());
+        for path in ["../b", "~/b", "out/b", "new/../../b"] {
+            let why = go("write", path).unwrap_err();
+            assert!(
+                why.ends_with("is outside what the sandbox lets you write to"),
+                "{why}"
+            );
+        }
+        assert!(!t.path().join("b").exists());
+        assert!(go("read", "out/p/new/a").is_ok(), "reading is free");
     }
 }

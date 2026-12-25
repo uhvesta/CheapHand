@@ -392,11 +392,13 @@ impl Chat {
                 parts,
                 limit,
                 compact_at,
+                profile,
             } => {
                 self.add(Body::Context {
                     parts,
                     limit,
                     compact_at,
+                    profile,
                 });
             }
             Event::Changed { turn, files } => {

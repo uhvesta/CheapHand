@@ -4,7 +4,7 @@ CheapHand is under the MIT License (see [LICENSE](LICENSE)). It also holds or co
 
 ## FreeHand
 
-The system prompt in `crates/core/src/prompt.rs` is adapted from [FreeHand](https://github.com/microsoft/freehand)'s, and so is the idea of a context file that the model edits.
+The system prompt in `crates/core/profiles/full.md` is adapted from [FreeHand](https://github.com/microsoft/freehand)'s, and so is the idea of a context file that the model edits.
 
     MIT License
 

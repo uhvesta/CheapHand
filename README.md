@@ -3,8 +3,10 @@
 A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copilot SDK, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
 - **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus the tools of the MCP servers you add.
-- **A short prompt.** About 140 words. A first request takes about 520 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
+- **A short prompt.** About 140 words. A first request takes about 540 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
+- **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 790 tokens in all.
+- **Yours to change.** The prompt, the tools and the models they are for are a [profile](docs/profiles.md), a file you can copy and change. A tool of your own is a file with a command in it.
 - **The rest is there.** Goals, autopilot, plan mode, permission modes and rules, sessions you can resume, rewind and fork, sub-agents, skills, plugins, hooks, MCP, pictures, and a limit of your own for when a conversation is summed up.
 
 The agent runs in a small local server. The terminal window talks to it over RPC, and any other front end can do the same: see [docs/rpc.md](docs/rpc.md). [Beside Copilot CLI and Claude Code](docs/parity.md) goes through what those have, and says what is here and what is left out and why.
@@ -129,7 +131,7 @@ This was checked by the bytes that are sent, not in cmux itself.
 
 ## Sub-agents
 
-The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has only `bash`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
+The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has the tools for its model but not `ask`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
 
 A sub-agent starts none itself unless you let it: `"agent_depth": 2` in the settings allows one more level below the first, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 
@@ -189,7 +191,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
 - `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, and `status_command` shows a line of your own at the bottom.
-- `tools` adds tools of the Copilot runtime by name, such as `web_fetch`.
+- `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.
 

@@ -5,8 +5,10 @@ use serde_json::Value;
 
 use super::login::PLAINTEXT;
 use super::{Core, Fx, JudgeSpec, said};
+use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::rules::{Call, Judgement};
+use crate::toolset::Doer;
 use crate::transcript::Item;
 
 /// A tool call that waits for an answer.
@@ -16,6 +18,8 @@ pub(super) struct Pending {
     call: String,
     tool: String,
     detail: String,
+    /// The file that it is about, and whether it would change it.
+    file: Option<(String, bool)>,
     must_ask: bool,
     /// The second model has it; the user wasn't asked yet.
     judged: bool,
@@ -71,18 +75,48 @@ impl Core {
         } else {
             tool_name(kind, r)
         };
-        let p = Pending {
+        let mut p = Pending {
             id: data.text("requestId").to_owned(),
             call: r.text("toolCallId").to_owned(),
             detail: detail_of(kind, &tool, r),
+            file: None,
             must_ask: self.locked || r.flag("managedApprovalRequired"),
             judged: false,
             tool,
         };
         // Handing a task to a sub-agent does nothing by itself: each of its commands is asked about.
-        if kind == "custom-tool" && matches!(p.tool.as_str(), "agent" | "ask") {
-            fx.permits.push((p.id, true, String::new()));
-            return;
+        match self.tools.doer(&p.tool).filter(|_| kind == "custom-tool") {
+            Some(Doer::Agent | Doer::Ask) => {
+                fx.permits.push((p.id, true, String::new()));
+                return;
+            }
+            Some(Doer::File) => {
+                let f = self.file_call(&p.tool, r.at("args"));
+                let seen = f.and_then(|f| {
+                    let change = f.preview().map_err(|why| format!("{}: {why}", p.tool))?;
+                    Ok((f, change))
+                });
+                match seen {
+                    Ok((f, change)) => {
+                        let path = f.path().display().to_string();
+                        let name = FileCall::short(&path, &self.ground.cwd);
+                        p.detail = format!("{name}\n{change}").trim_end().to_owned();
+                        p.file = Some((path, f.writes()));
+                    }
+                    // There is nothing to ask about: the model is told what is wrong.
+                    Err(why) => {
+                        let why = FileCall::short(&why, &self.ground.cwd);
+                        self.doomed.push((p.call, why));
+                        fx.permits.push((p.id, true, String::new()));
+                        return;
+                    }
+                }
+            }
+            Some(Doer::Custom(t)) if p.tool != "bash" || p.detail.is_empty() => {
+                let args = detail_of("", "", r);
+                p.detail = format!("{args}\n\nruns: {}", t.command);
+            }
+            _ => {}
         }
         self.weigh(p, fx);
     }
@@ -91,6 +125,7 @@ impl Core {
         let call = Call {
             tool: &p.tool,
             detail: &p.detail,
+            file: p.file.as_ref().map(|(f, writes)| (f.as_str(), *writes)),
             must_ask: p.must_ask,
         };
         self.rules

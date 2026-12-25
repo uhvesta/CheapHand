@@ -51,6 +51,7 @@ const BUILTINS: &[Builtin] = &[
     c("add-dir", "FOLDER", "another folder that belongs to the work"),
     c("skills", "", "list the skills (/NAME runs one)"),
     c("agents", "[NAME]", "list the named agents, or start a new session as one"),
+    c("profile", "[NAME]", "list the profiles, or start a new session with one"),
     c("plugins", "", "list the plugins"),
     c("mcp", "", "the MCP servers: sign in, turn on and off"),
     c("trust", "", "load this project's instructions, skills and servers"),
@@ -76,6 +77,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("search", "find"),
     ("bashes", "tasks"),
     ("agent", "agents"),
+    ("profiles", "profile"),
     ("signin", "login"),
     ("checkpoint", "rewind"),
 ];

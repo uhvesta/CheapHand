@@ -20,6 +20,16 @@ pub(super) fn plain_model(id: &str) -> String {
         .to_owned()
 }
 
+/// Which file a tool is given, and which part of it.
+fn of_file(args: &Value) -> String {
+    let path = args.text("path");
+    match (args.num("offset"), args.num("limit")) {
+        (0, 0) => path.to_owned(),
+        (from, 0) => format!("{path}, from line {from}"),
+        (from, n) => format!("{path}, lines {} to {}", from.max(1), from.max(1) + n - 1),
+    }
+}
+
 fn tool_start(data: &Value) -> Event {
     let tool = data.text("toolName");
     let args = data.at("arguments");
@@ -30,6 +40,7 @@ fn tool_start(data: &Value) -> Event {
         }
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
         "ask" => args.text("question").to_owned(),
+        "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
         _ if args.is_null() => String::new(),
         _ => args.to_string(),
     };

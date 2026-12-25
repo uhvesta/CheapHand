@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{Engine, ask_only};
 use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner};
-use crate::prompt::child_prompt;
+use crate::prompt::of_child;
 use crate::store::session_dir;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
@@ -53,15 +53,10 @@ impl Engine {
         }
         let depth = self.depth_of(parent) + 1;
         let nests = depth < self.c.agent_depth;
-        let system = if nests {
-            &self.parent_system
-        } else {
-            &self.child_system
-        };
         let opts = CoreOptions {
             // Its files go inside the main session's folder.
             home: session_dir(&self.core.opts.home, &self.core.session),
-            system: child_prompt(system, kind.as_ref()),
+            role: of_child(kind.as_ref()),
             agents: nests,
             questions: false,
             child: true,
@@ -69,6 +64,7 @@ impl Engine {
             ..self.core.opts.clone()
         };
         let mut core = Core::new(opts, Uuid::new_v4().to_string(), false);
+        core.sizes = self.core.sizes.clone();
         core.model = kind
             .map(|k| k.model)
             .filter(|m| !m.is_empty())
@@ -127,6 +123,7 @@ impl Engine {
             status: "nothing was started".to_owned(),
             ok: false,
             ms: 0,
+            ..JobDone::default()
         };
         self.answer_for(parent, spec, d).await;
     }
@@ -195,6 +192,7 @@ impl Engine {
                 status,
                 ok,
                 ms: s.from.elapsed().as_millis() as u64,
+                ..JobDone::default()
             };
             self.answer_for(&s.parent, &s.spec, d).await;
         }

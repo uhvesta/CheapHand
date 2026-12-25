@@ -464,6 +464,45 @@ fn a_sub_agent_with_one_of_its_own() {
 }
 
 #[test]
+fn files_that_are_read_and_changed() {
+    let mut t = T::new();
+    let start = |id: &str, tool: &str, args: &str| Event::ToolStart {
+        id: id.into(),
+        tool: tool.into(),
+        args: args.into(),
+    };
+    let change = "@@ -10,4 +10,3 @@\n fn total() {\n-    let sum = sum - coupon;\n-    let total = sum - coupon;\n+    let total = sum - coupon;\n }\n";
+    t.all([
+        Event::Busy,
+        start("1", "read", "src/cart.rs, lines 1 to 40"),
+        end("1", true, "fn a() {}\nfn b() {}\n", 1),
+        start("2", "edit", "src/cart.rs"),
+    ]);
+    t.on(Event::Permission {
+        id: "q".into(),
+        call: "2".into(),
+        tool: "edit".into(),
+        detail: format!("src/cart.rs\n{change}"),
+        why: String::new(),
+        suggest: vec!["edit".into()],
+    });
+    t.check("a change to a file is asked about");
+    t.on(Event::Settled {
+        id: "q".into(),
+        allowed: true,
+    });
+    let long: String = (1..30).map(|n| format!("+line {n}\n")).collect();
+    t.all([
+        end("2", true, change, 1),
+        start("3", "write", "notes.md"),
+        end("3", true, &format!("@@ -0,0 +1,29 @@\n{long}"), 1),
+        start("4", "edit", "src/none.rs"),
+        end("4", false, "edit: there is no file src/none.rs", 1),
+    ]);
+    t.check("files that were read and changed");
+}
+
+#[test]
 fn settings_and_models() {
     let mut t = T::new();
     t.say("/settings");
@@ -510,6 +549,7 @@ fn what_fills_the_context() {
         ],
         limit: 200_000,
         compact_at: 160_000,
+        profile: "full".into(),
     });
     t.check("context");
 }

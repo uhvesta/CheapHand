@@ -51,7 +51,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | What fills the context | Yes | `/context`, and the last line of the window |
 | The model edits its own context | Yes | Neither of the two has it |
 | Long output kept out | Yes | `output_limit`; the whole output stays in a file |
-| Tool search | No | There are three tools. With many MCP tools the runtime does it |
+| Tool search | No | There are three to five tools. With many MCP tools the runtime does it |
 | Automatic memory, server-side memory | No | Ask it to write into `AGENTS.md`, which you can read and change |
 
 ## Models
@@ -77,7 +77,8 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | MCP servers | Yes | Local and over HTTP, sign-in, on and off; `cheaphand mcp import` copies yours from the other two |
 | Plugins and marketplaces | Yes | `cheaphand plugin add`, `NAME@MARKETPLACE`, `update`, `remove` |
 | Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
-| Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md`, `prompt_file` replaces the prompt |
+| Your own system prompt and tools | Yes | [Profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |
+| Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md` or a profile |
 
 ## In the window
 
@@ -106,4 +107,4 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Web search and fetching | Partly | `curl` in `bash`, `"tools": ["web_fetch"]`, or an MCP server |
 | Driving a browser or the desktop | No | An MCP server does it for those who need it |
 
-What it costs: a first request takes about 520 tokens here, with the prompt and all three tools.
+What it costs: a first request takes about 540 tokens here, with the prompt and all three tools, or about 790 with the five that a small model gets.

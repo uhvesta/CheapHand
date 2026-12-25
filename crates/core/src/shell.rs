@@ -9,7 +9,7 @@ mod parse;
 mod reads;
 
 pub(crate) use danger::danger;
-pub(crate) use edits::only_edits;
+pub(crate) use edits::{changes_inside, only_edits, resolve};
 pub(crate) use parse::{Script, Simple, Word, parse};
 pub(crate) use reads::{only_reads, sensitive};
 

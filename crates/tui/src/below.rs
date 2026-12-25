@@ -5,6 +5,7 @@ use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
 use cheaphand_view::{Asked, Menu, Subject, plain_command};
 
+use crate::blocks::draw_diff;
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of, wrap};
 use crate::screen::Screen;
 use crate::select::{Hit, Target};
@@ -258,16 +259,22 @@ fn question(
         Subject::Permission {
             tool, detail, why, ..
         } => {
-            let head = if tool == "sign-in" {
-                "Allow this?".to_owned()
-            } else {
-                format!("Run {tool}?")
+            let head = match tool.as_str() {
+                "sign-in" => "Allow this?".to_owned(),
+                "edit" => "Change this file?".to_owned(),
+                "write" => "Write this file?".to_owned(),
+                "read" => "Read this file?".to_owned(),
+                _ => format!("Run {tool}?"),
             };
-            (
-                head,
-                wrap(&plain_command(detail), inner, TEXT),
-                why.as_str(),
-            )
+            let body = match detail.split_once("\n@@ ") {
+                Some((path, change)) if matches!(tool.as_str(), "edit" | "write") => {
+                    let mut ls = wrap(&plain_command(path), inner, TEXT.bold());
+                    draw_diff(&format!("@@ {change}"), inner, &mut ls);
+                    ls
+                }
+                _ => wrap(&plain_command(detail), inner, TEXT),
+            };
+            (head, body, why.as_str())
         }
         Subject::Question { text, .. } => {
             let head = "The model asks".to_owned();

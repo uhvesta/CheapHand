@@ -11,6 +11,7 @@ mod swap;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use cheaphand_protocol::{
     AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
@@ -26,12 +27,17 @@ use permit::Pending;
 use swap::{Stage, Withheld};
 
 use crate::config::expand_home;
+use crate::filetools::FileCall;
+use crate::json::Json;
 use crate::limits::CompactRules;
+use crate::profile::{Profile, Profiles, Sizes, Unpicked};
+use crate::prompt::Prompts;
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::store::session_dir;
 use crate::text::images_in;
 use crate::text::{count, duration, first_line};
+use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
 
 /// What a call to the runtime was for, so that its reply finds its way.
@@ -52,6 +58,8 @@ pub(crate) enum Ask {
         flow: String,
     },
     ModelNow,
+    /// Which models are small, to pick a profile by.
+    Sizes,
     History,
     Send,
     Models,
@@ -98,6 +106,18 @@ pub(crate) enum Ask {
     Other,
 }
 
+/// What is to be run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Work {
+    Shell,
+    /// The command of a tool of the user's, with the arguments as JSON and as variables.
+    Custom {
+        input: String,
+        vars: Vec<(String, String)>,
+    },
+    File(FileCall),
+}
+
 /// Whose command it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Runner {
@@ -112,6 +132,8 @@ pub(crate) enum Runner {
 pub(crate) struct JobSpec {
     /// The tool call, or a name for the user's own command.
     pub call: String,
+    pub work: Work,
+    /// Of a shell; empty for work on a file.
     pub command: String,
     /// Seconds it may take.
     pub timeout: u64,
@@ -120,12 +142,15 @@ pub(crate) struct JobSpec {
 }
 
 /// How a command went: `text` is its output, cut to size, and `status` says how it ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct JobDone {
     pub text: String,
+    /// Empty where the text says it all.
     pub status: String,
     pub ok: bool,
     pub ms: u64,
+    /// What the user sees in place of the text and the status, where that is something else.
+    pub shown: Option<String>,
 }
 
 /// A command that goes on in the background.
@@ -181,6 +206,10 @@ pub(crate) struct Fx {
     pub calls: Vec<Outgoing>,
     /// Open the session, or resume it.
     pub open: bool,
+    /// Close it before that, since it is there already with nothing in it.
+    pub anew: bool,
+    /// Which models are small, as Copilot just said.
+    pub sizes: Option<Sizes>,
     pub jobs: Vec<JobSpec>,
     pub agents: Vec<AgentSpec>,
     pub judge: Vec<JudgeSpec>,
@@ -223,8 +252,10 @@ impl Fx {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CoreOptions {
     pub home: PathBuf,
-    /// The system prompt, still with `{context}` in it.
-    pub system: String,
+    pub profiles: Arc<Profiles>,
+    pub prompts: Arc<Prompts>,
+    /// What comes after the text of the prompt, such as a named agent's instructions.
+    pub role: String,
     pub bash_timeout: u64,
     pub compact: bool,
     pub compact_rules: CompactRules,
@@ -290,6 +321,19 @@ pub(crate) struct Core {
     pub effort: String,
     /// What the session goes back to after planning with another model.
     pub after_plan: Option<Using>,
+    /// Set once a session has one, which it keeps.
+    pub profile: Option<Profile>,
+    pub tools: Toolset,
+    /// Which models are small, as far as that is known.
+    pub sizes: Sizes,
+    /// Copilot was asked for that.
+    sizes_asked: bool,
+    /// Its front end was told that it is open.
+    greeted: bool,
+    /// MCP servers that the user turned on or off, by name.
+    switched: Vec<(String, bool)>,
+    /// Tool calls that can't work, with the reason, which needed no answer.
+    doomed: Vec<(String, String)>,
     pub title: String,
     /// The user gave the title, so the runtime's own don't replace it.
     pub named: bool,
@@ -422,7 +466,69 @@ impl Core {
 
     fn open(&mut self, fx: &mut Fx) {
         self.ready = false;
-        fx.open = true;
+        if self.profile.is_some() {
+            fx.open = true;
+            return;
+        }
+        let ask = !self.opts.own_provider && !self.sizes_asked;
+        match self.picked(ask) {
+            Ok(p) => {
+                self.wear(p);
+                fx.open = true;
+            }
+            Err(Unpicked::Unsure) => {
+                self.sizes_asked = true;
+                fx.call("models.list", json!({}), Ask::Sizes);
+            }
+            Err(Unpicked::Bad(why)) => {
+                fx.error(why);
+                fx.events.push(Event::Stopped);
+            }
+        }
+    }
+
+    /// The profile for the session's own model, which isn't the one it only plans with.
+    fn picked(&self, ask: bool) -> Result<Profile, Unpicked> {
+        let model = self.own_model().model;
+        self.opts.profiles.pick(&model, &self.sizes, ask).cloned()
+    }
+
+    /// Goes by this profile from now on.
+    pub fn wear(&mut self, p: Profile) {
+        let o = &self.opts;
+        self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
+        self.profile = Some(p);
+    }
+
+    /// The model is another, or known only now. As long as nothing was said, the session gets the
+    /// profile that is for it. Answers `true` when it has to be opened again for that.
+    fn suit(&mut self, fx: &mut Fx) -> bool {
+        if self.resuming || self.busy || !self.items.is_empty() {
+            return false;
+        }
+        let Ok(next) = self.picked(false) else {
+            return false;
+        };
+        if self.profile.as_ref() == Some(&next) {
+            return false;
+        }
+        self.wear(next);
+        self.ready = false;
+        (fx.open, fx.anew) = (true, true);
+        true
+    }
+
+    /// The system prompt.
+    pub fn system(&self) -> String {
+        let Some(p) = &self.profile else {
+            return String::new();
+        };
+        let text = self.opts.prompts.text(p, &self.tools) + &self.opts.role;
+        text.replace("{context}", &self.context_path().display().to_string())
+    }
+
+    pub fn profile_name(&self) -> &str {
+        self.profile.as_ref().map_or("", |p| &p.name)
     }
 
     fn of(&self, more: Value) -> Value {
@@ -483,6 +589,7 @@ impl Core {
                 });
                 fx.jobs.push(JobSpec {
                     call,
+                    work: Work::Shell,
                     command,
                     timeout: self.opts.bash_timeout,
                     runner: Runner::User { share },
@@ -580,6 +687,8 @@ impl Core {
                     "session.mcp.disable"
                 };
                 fx.call(method, self.of(json!({"serverName": name})), Ask::Tell);
+                self.switched.retain(|s| s.0 != name);
+                self.switched.push((name, on));
                 fx.call(
                     "session.mcp.list",
                     self.of(json!({})),
@@ -831,48 +940,96 @@ impl Core {
 
     /// The model called one of cheaphand's own tools.
     fn run_tool(&mut self, data: &Value, fx: &mut Fx) {
-        use crate::json::Json;
         let call = data.text("toolCallId").to_owned();
+        let name = data.text("toolName");
         let args = data.at("arguments");
         let refuse =
             |fx: &mut Fx, why: &str| fx.results.push((call.clone(), why.to_owned(), false));
         self.tools_run += 1;
-        match data.text("toolName") {
-            "agent" if self.opts.agents => {
+        if let Some(at) = self.doomed.iter().position(|d| d.0 == call) {
+            let why = self.doomed.remove(at).1;
+            return self.refused(call, why, fx);
+        }
+        let Some(doer) = self.tools.doer(name).cloned() else {
+            return refuse(fx, "There is no such tool.");
+        };
+        let limit = match args.num("timeout") {
+            0 => self.opts.bash_timeout,
+            n => n.min(86_400),
+        };
+        let spec = match doer {
+            Doer::Agent => {
                 if args.text("task").trim().is_empty() {
                     return refuse(fx, "agent: task is empty; nothing was started");
                 }
-                fx.agents.push(AgentSpec {
+                return fx.agents.push(AgentSpec {
                     call,
                     task: args.text("task").to_owned(),
                     kind: args.text("agent").to_owned(),
                 });
             }
-            "ask" if self.opts.questions => self.ask_user(call, args, fx),
-            "bash" => {
+            Doer::Ask => return self.ask_user(call, args, fx),
+            Doer::File => match self.file_call(name, args) {
+                Err(why) => return self.refused(call, why, fx),
+                Ok(f) => {
+                    return fx.jobs.push(JobSpec {
+                        call,
+                        work: Work::File(f),
+                        command: String::new(),
+                        timeout: 0,
+                        runner: Runner::Model,
+                        background: false,
+                    });
+                }
+            },
+            Doer::Bash => {
                 let command = args.text("command").to_owned();
                 if command.trim().is_empty() {
                     return refuse(fx, "bash: command is empty; nothing was run");
                 }
-                if self.edited.is_none() {
-                    self.write_context(fx);
-                }
-                let limit = args.num("timeout");
-                let timeout = if limit == 0 {
-                    self.opts.bash_timeout
-                } else {
-                    limit.min(86_400)
-                };
-                fx.jobs.push(JobSpec {
+                JobSpec {
                     call,
+                    work: Work::Shell,
                     command,
-                    timeout,
+                    timeout: limit,
                     runner: Runner::Model,
                     background: args.flag("background"),
-                });
+                }
             }
-            _ => refuse(fx, "There is no such tool."),
+            Doer::Custom(t) => JobSpec {
+                call,
+                work: Work::Custom {
+                    input: args.to_string(),
+                    vars: t.vars(args),
+                },
+                command: t.command.clone(),
+                timeout: t.timeout.unwrap_or(self.opts.bash_timeout),
+                runner: Runner::Model,
+                background: false,
+            },
+        };
+        if self.profile.as_ref().is_some_and(|p| p.edited) && self.edited.is_none() {
+            self.write_context(fx);
         }
+        fx.jobs.push(spec);
+    }
+
+    /// What a tool for files is asked to do.
+    fn file_call(&self, tool: &str, args: &Value) -> Result<FileCall, String> {
+        FileCall::parse(tool, args, &self.ground.cwd, &self.ground.user_home)
+            .map_err(|why| format!("{tool}: {why}"))
+    }
+
+    /// A tool call that can't work. The user sees why, too.
+    fn refused(&mut self, call: String, why: String, fx: &mut Fx) {
+        fx.events.push(Event::ToolEnd {
+            id: call.clone(),
+            ok: false,
+            output: why.clone(),
+            ms: 0,
+        });
+        self.ended.push(call.clone());
+        fx.results.push((call, why, false));
     }
 
     fn write_context(&mut self, fx: &mut Fx) {
@@ -913,10 +1070,10 @@ impl Core {
         fx: &mut Fx,
     ) {
         let body = d.text.trim_end();
-        let shown = if body.is_empty() {
-            d.status.clone()
-        } else {
-            format!("{body}\n{}", d.status)
+        let shown = match d.shown {
+            Some(t) => t,
+            None if body.is_empty() => d.status.clone(),
+            None => format!("{body}\n{}", d.status),
         };
         fx.events.push(Event::ToolEnd {
             id: call.to_owned(),
@@ -937,12 +1094,16 @@ impl Core {
         if self.stopping || !self.busy {
             return;
         }
-        let meter = self.meter(&d.status, d.ms, now);
-        let text = if body.is_empty() {
-            meter
-        } else {
-            format!("{body}\n{meter}")
+        let end = match &self.profile {
+            _ if d.status.is_empty() => String::new(),
+            Some(p) if !p.meter => format!("[{}]", d.status),
+            _ => self.meter(&d.status, d.ms, now),
         };
+        let text = [body, &end]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         self.give_result(call, text, fx);
     }
 
@@ -966,7 +1127,7 @@ impl Core {
                 t.id, t.log
             ),
             ok: true,
-            ms: 0,
+            ..JobDone::default()
         };
         self.job_done(&t.call, Runner::Model, &t.command, d, now, fx);
     }

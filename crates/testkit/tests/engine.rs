@@ -1023,6 +1023,7 @@ async fn what_fills_the_context() {
         parts,
         limit,
         compact_at,
+        profile: _,
     } = context
     else {
         unreachable!()

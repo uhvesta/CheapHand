@@ -14,6 +14,7 @@ use crate::place::Place;
 use crate::plugins::{
     AgentKind, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
 };
+use crate::profile::Profiles;
 use crate::skills::{Skill, find_skills};
 
 #[derive(Debug, Clone)]
@@ -23,6 +24,7 @@ pub struct Kit {
     pub skills: Vec<Skill>,
     pub agents: Vec<AgentKind>,
     pub prompts: Vec<Prompt>,
+    pub profiles: Profiles,
     /// MCP servers by name as the runtime takes them.
     pub mcp: Map<String, Value>,
     /// Folders with the user's and the project's hook files. A plugin's come from [`Kit::hooks`].
@@ -39,11 +41,13 @@ impl Kit {
         let plugins = find_plugins(c, base, place.trusted, &mut notes);
         let mut skills = find_skills(c, cwd, base, place.trusted);
         let (mut agents, mut prompts) = (Vec::new(), Vec::new());
+        let mut own = vec![c.home.clone()];
         let mut hook_dirs = vec![c.home.join("hooks")];
         collect_agents(&c.home.join("agents"), &mut agents);
         collect_prompts(&c.home.join("commands"), &mut prompts);
         collect_agents(&c.user_home.join(".copilot/agents"), &mut agents);
         if place.trusted {
+            own.push(base.join(".cheaphand"));
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
                 collect_agents(&base.join(d), &mut agents);
             }
@@ -71,6 +75,7 @@ impl Kit {
             skills,
             agents,
             prompts,
+            profiles: Profiles::gather(&own, &c.profile, c.profile_rules.clone()),
             mcp,
             hook_dirs,
             notes,
@@ -165,6 +170,10 @@ mod tests {
             ("sub/CLAUDE.md", "sub rules"),
             (".claude/skills/s/SKILL.md", "---\nname: s\n---\n"),
             (".mcp.json", r#"{"mcpServers": {"m": {"command": "x"}}}"#),
+            (
+                ".cheaphand/tools/ship.json",
+                r#"{"description": "Ships.", "command": "x"}"#,
+            ),
         ] {
             let at = root.join(f);
             fs::create_dir_all(at.parent().unwrap()).unwrap();
@@ -182,17 +191,23 @@ mod tests {
             today: "2026-01-02".into(),
             system: "Linux",
         };
-        assert!(!crate::prompt::build_prompt(&c, &k, &facts, false).contains("rules"));
+        let prompt_of = |c: &Config, k: &Kit| {
+            let p = k.profiles.get("lean").unwrap().clone();
+            let tools = crate::toolset::Toolset::of(&p, &k.profiles.tools, true, true, &[]);
+            crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools)
+        };
+        assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.tools.is_empty());
 
         c.trust(&root).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));
         assert_eq!((k.skills.len(), k.mcp.len()), (1, 1));
-        let prompt = crate::prompt::build_prompt(&c, &k, &facts, false);
+        let prompt = prompt_of(&c, &k);
         let at = |s: &str| {
             prompt
                 .find(s)
                 .unwrap_or_else(|| panic!("{s} isn't in {prompt}"))
         };
+        assert!(at("- ship: Ships.") < at("Date: 2026-01-02"));
         assert!(at("Date: 2026-01-02") < at("- s: ") && at("root rules") < at("sub rules"));
     }
 }

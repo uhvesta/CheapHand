@@ -1,5 +1,5 @@
 {
-  "checksum": "980c40a5d1b3f9f6c78be38f32293e271f2a0d50ff471f27c99553efbcb7e6ea",
+  "checksum": "6b532943cfebeeb87d93891877fec0ab113ce2332e531a1be4db71ce5e045404",
   "crates": {
     "adler2 2.0.1": {
       "common_attrs": {"edition": "2021"},
@@ -422,6 +422,7 @@
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
           {"id": "serde_yaml_ng 0.10.0", "target": "serde_yaml_ng"},
+          {"id": "similar 3.3.0", "target": "similar"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
           {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "uuid 1.30.0", "target": "uuid"}
@@ -2940,6 +2941,24 @@
         }
       ]
     },
+    "similar 3.3.0": {
+      "common_attrs": {
+        "crate_features": ["text"],
+        "edition": "2024"
+      },
+      "license": "Apache-2.0",
+      "repository": {
+        "Http": {
+          "sha256": "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e",
+          "url": "https://static.crates.io/crates/similar/3.3.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {"crate_name": "similar", "crate_root": "src/lib.rs"}
+        }
+      ]
+    },
     "slab 0.4.12": {
       "common_attrs": {
         "crate_features": ["std"],
@@ -4206,6 +4225,7 @@
     "serde 1.0.230",
     "serde_json 1.0.157",
     "serde_yaml_ng 0.10.0",
+    "similar 3.3.0",
     "tempfile 3.27.0",
     "terminal-colorsaurus 1.0.3",
     "thiserror 2.0.24",
@@ -4218,10 +4238,10 @@
   "inputs": {
     "cargo_bazel_version": "0.18.0",
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-    "cargo_lock": "sha256:c3729c6e6d356bce3dc4e8aaaef0f242e38668830d935a9e8efde6bb4d693038",
+    "cargo_lock": "sha256:f6cda1460fa6c949f16b3e7d0c05ae9836e5b254c4311cb4358dea8a021c83ca",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:94ce53a76e349976d30c84e579260feff997cb7c0844d8121f2253d2ed39e22e",
-    "resolution": "sha256:c3ae8124d841ae4079dec96f6500452b729392ab5909530fdbd7db4faf0a9473",
+    "resolution": "sha256:f3c1169dacc68201cb99dd58663df54888a3da0c7eaf4fcc04f55f8d5005a000",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

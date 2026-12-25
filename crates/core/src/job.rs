@@ -2,7 +2,7 @@
 //! keep writing without holding up the turn, and output too long for the model stays whole.
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Seek, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,9 @@ const LAST_WORDS: usize = 2000;
 
 pub(crate) struct Job {
     pub command: String,
+    /// What it finds on its standard input, and more variables.
+    pub input: String,
+    pub vars: Vec<(String, String)>,
     pub cwd: PathBuf,
     pub env: Env,
     pub log: PathBuf,
@@ -74,6 +77,24 @@ impl Drop for Group {
     }
 }
 
+/// The input as a file without a name, so that a command that doesn't read it holds up nothing.
+fn given(input: &str, log: &Path) -> io::Result<Stdio> {
+    if input.is_empty() {
+        return Ok(Stdio::null());
+    }
+    let path = log.with_extension("in");
+    let mut f = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
+    fs::remove_file(&path)?;
+    f.write_all(input.as_bytes())?;
+    f.rewind()?;
+    Ok(f.into())
+}
+
 fn spawn(job: &Job, out: &File) -> io::Result<Group> {
     let mut cmd = match &job.sandbox {
         Some(s) => s.wrap(&job.command),
@@ -85,7 +106,8 @@ fn spawn(job: &Job, out: &File) -> io::Result<Group> {
     };
     cmd.current_dir(&job.cwd).env_clear().envs(&job.env);
     cmd.envs([("CHEAPHAND", "1"), ("PAGER", "cat"), ("GIT_PAGER", "cat")]);
-    cmd.stdin(Stdio::null())
+    cmd.envs(job.vars.iter().map(|(n, v)| (n, v)));
+    cmd.stdin(given(&job.input, &job.log)?)
         .stdout(out.try_clone()?)
         .stderr(out.try_clone()?);
     Ok(Group(cmd.process_group(0).spawn()?))
@@ -103,6 +125,7 @@ pub(crate) async fn run(
         status,
         ok: false,
         ms: 0,
+        ..JobDone::default()
     };
     let started = File::options()
         .write(true)
@@ -183,6 +206,7 @@ pub(crate) async fn run(
         status,
         ok,
         ms,
+        ..JobDone::default()
     }));
 }
 
@@ -291,6 +315,8 @@ mod tests {
     fn job(dir: &Path, command: &str) -> Job {
         Job {
             command: command.into(),
+            input: String::new(),
+            vars: Vec::new(),
             cwd: dir.into(),
             env: crate::config::own_env(),
             log: dir.join("log"),

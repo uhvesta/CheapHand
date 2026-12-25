@@ -504,6 +504,7 @@ impl Engine {
             used: now_ms(),
             named: !b.rewind || core.named,
             agent: self.agent.clone(),
+            profile: core.profile_name().to_owned(),
             origin: Origin {
                 from: core.session.clone(),
                 how: if b.rewind { "rewind" } else { "fork" }.to_owned(),

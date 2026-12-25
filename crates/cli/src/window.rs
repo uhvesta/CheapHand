@@ -45,6 +45,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         deny: t.deny.clone(),
         dirs: dirs.collect(),
         agent: t.agent.clone(),
+        profile: t.profile.clone(),
         most_turns: t.max_turns,
         most_credits: t.max_credits,
         env: h.env.clone(),
