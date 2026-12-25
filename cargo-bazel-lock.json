@@ -1,5 +1,5 @@
 {
-  "checksum": "9772b89acecab8c20244d4a224b16f9e64223e7f2d41fc0aaf23dce940e9a30f",
+  "checksum": "a7bd43532a729a4d540d98d8da1e69867e50314b84eeabf24cec75201a5dd557",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -2416,6 +2416,7 @@
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
           {"id": "serde_yaml_ng 0.10.0", "target": "serde_yaml_ng"},
+          {"id": "sha2 0.10.9", "target": "sha2"},
           {"id": "similar 3.3.0", "target": "similar"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
           {"id": "tokio 1.55.0", "target": "tokio"},
@@ -2445,6 +2446,7 @@
           {"id": "gpui-kit 0.13.0", "target": "gpui_kit"},
           {"id": "knowledge-base-app 0.2.1", "target": "kb_app"},
           {"id": "review-base-app 0.2.1", "target": "rb_app"},
+          {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
           {"id": "tca-rust 0.1.0", "target": "tca"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
@@ -2531,6 +2533,9 @@
       "targets": [
         {
           "Library": {"crate_name": "cheaphand_testkit", "crate_root": "src/lib.rs"}
+        },
+        {
+          "Binary": {"crate_name": "cut", "crate_root": "src/bin/cut.rs"}
         },
         {
           "Binary": {"crate_name": "demo", "crate_root": "src/bin/demo.rs"}
@@ -4050,12 +4055,27 @@
     },
     "digest 0.10.7": {
       "common_attrs": {
-        "crate_features": ["alloc", "block-buffer", "core-api", "default", "mac", "std", "subtle"],
-        "deps": [
-          {"id": "block-buffer 0.10.4", "target": "block_buffer"},
-          {"id": "crypto-common 0.1.7", "target": "crypto_common"},
-          {"id": "subtle 2.6.1", "target": "subtle"}
-        ],
+        "crate_features": {
+          "common": ["alloc", "block-buffer", "core-api", "default", "std"],
+          "selects": {
+            "aarch64-unknown-linux-gnu": ["mac", "subtle"],
+            "x86_64-unknown-linux-gnu": ["mac", "subtle"]
+          }
+        },
+        "deps": {
+          "common": [
+            {"id": "block-buffer 0.10.4", "target": "block_buffer"},
+            {"id": "crypto-common 0.1.7", "target": "crypto_common"}
+          ],
+          "selects": {
+            "aarch64-unknown-linux-gnu": [
+              {"id": "subtle 2.6.1", "target": "subtle"}
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {"id": "subtle 2.6.1", "target": "subtle"}
+            ]
+          }
+        },
         "edition": "2018"
       },
       "license": "MIT OR Apache-2.0",
@@ -23766,6 +23786,7 @@
     "serde 1.0.230",
     "serde_json 1.0.157",
     "serde_yaml_ng 0.10.0",
+    "sha2 0.10.9",
     "similar 3.3.0",
     "tca-rust 0.1.0",
     "tempfile 3.27.0",
@@ -23784,7 +23805,7 @@
     "cargo_lock": "sha256:b36832637ea03ff7217c0fab014f42b9e967ae34e530c04d2cfbbea23c10c553",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:318c1b77744d621c0d8f843ff6acd3cf7dc5e346f9e4a5a83284dccfbf139916",
-    "resolution": "sha256:15477912b07991c12d59ebe6a50f714681519ca0e869f2d0565c0bc29fc397e6",
+    "resolution": "sha256:d515de544640be8981786bf2f4a76cf1423271473811afb622622e05c20ad2a2",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",
