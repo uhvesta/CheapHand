@@ -253,3 +253,105 @@ async fn a_long_run_takes_no_more_and_more() {
     println!("{}", r.text);
     assert_eq!(r.broken, 0, "\n{}", r.text);
 }
+
+/// Where names are defined in a checkout of 60,000 lines: the first time, again, and once a file
+/// has changed. `CODE=FOLDER` tells of another one, and `CODE_FILE` names a file in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn names_in_a_large_checkout() {
+    let Some(w) = World::new(Script::new([])).await else {
+        return;
+    };
+    w.write("work/Cargo.toml", "[package]\nname = \"shop\"\n");
+    let mut lib = String::new();
+    for f in 0..100 {
+        let _ = writeln!(lib, "mod part{f};");
+        let mut text = String::from("use crate::part0::add0;\n");
+        for i in 0..100 {
+            let _ = write!(
+                text,
+                "/// Adds.\npub fn add{i}(a: u32) -> u32 {{\n    let b = a + {i};\n    add0(b)\n}}\n\n"
+            );
+        }
+        w.write(&format!("work/src/part{f}.rs"), &text);
+    }
+    w.write("work/src/lib.rs", &lib);
+    let of = std::env::var("CODE").unwrap_or_else(|_| w.path("work").display().to_string());
+    let file = std::env::var("CODE_FILE").unwrap_or_else(|_| "src/part7.rs".to_owned());
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_cheaphand"))
+        .arg("serve")
+        .env_clear()
+        .envs(w.env())
+        .current_dir(w.path("work"))
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut tries = 0;
+    let (client, _events) = loop {
+        match connect(&w.path("home")).await {
+            Ok(c) => break c,
+            Err(e) if tries > 500 => panic!("{e}"),
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+        tries += 1;
+    };
+    let ms = Duration::from_millis;
+    let mut r = Report::default();
+    let names = json!({"root": of, "get": "names", "paths": [file]});
+    for (what, most) in [("names, first", 1500), ("names, again", 200)] {
+        let from = Instant::now();
+        let v = client.call("code.names", names.clone()).await.unwrap();
+        r.time(what, from.elapsed(), ms(most));
+        assert!(v["files"][&file][0].is_array(), "{v}");
+        if of == w.path("work").display().to_string() {
+            // `add0` on the first line, which is in the first part.
+            let to = &v["files"][&file].as_array().unwrap().last().unwrap()[4][0];
+            assert!(to.is_u64(), "{to}");
+            let mut first = v["files"][&file].as_array().unwrap().iter();
+            let add = first.rfind(|n| n[0] == 1).unwrap();
+            let at = &v["places"][add[4][0].as_u64().unwrap() as usize];
+            assert_eq!((&at[0], &at[1]), (&json!("src/part0.rs"), &json!(3)));
+        }
+    }
+    if std::env::var("CODE").is_err() {
+        let uses = json!({"root": of, "get": "uses", "path": "src/part0.rs", "line": 3, "col": 7});
+        let from = Instant::now();
+        let v = client.call("code.names", uses.clone()).await.unwrap();
+        r.time("10,100 uses", from.elapsed(), ms(1500));
+        assert_eq!(v["count"], 10_100);
+        w.write(
+            "work/src/part0.rs",
+            "\npub fn add0(a: u32) -> u32 {\n    a\n}\n",
+        );
+        let from = Instant::now();
+        let v = client.call("code.names", names.clone()).await.unwrap();
+        r.time("names, once a file is another", from.elapsed(), ms(1500));
+        let there = v["places"].as_array().unwrap().iter();
+        let there = there.filter(|p| p[0] == "src/part0.rs" && p[4] == "add0");
+        assert_eq!(there.map(|p| &p[1]).collect::<Vec<_>>(), [&json!(2)]);
+    }
+    let from = Instant::now();
+    let all = json!({"root": of, "get": "symbols"});
+    client.call("code.names", all).await.unwrap();
+    println!("all by name took {:.1?}", from.elapsed());
+    // One that dies doesn't take the server along, and is started again.
+    let pid = server.id().unwrap().to_string();
+    let _ = Command::new("pkill").args(["-9", "-P", &pid]).status();
+    tokio::time::sleep(ms(100)).await;
+    let from = Instant::now();
+    let again = client.call("code.names", names.clone()).await;
+    let again = match again {
+        Err(_) => client.call("code.names", names).await,
+        ok => ok,
+    };
+    r.time("names, after it was killed", from.elapsed(), ms(3000));
+    assert!(again.unwrap()["files"][&file][0].is_array());
+    let gone = json!({"root": "/nowhere", "get": "names"});
+    assert!(client.call("code.names", gone).await.is_err());
+    println!("{}", r.text);
+    if std::env::var("CODE").is_err() {
+        assert_eq!(r.broken, 0, "\n{}", r.text);
+    }
+    let _ = client.stop(true).await;
+    let _ = server.wait().await;
+}

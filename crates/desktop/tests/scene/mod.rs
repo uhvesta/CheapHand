@@ -68,6 +68,8 @@ pub struct Outside {
     pub diff: Mutex<String>,
     pub checkouts: Mutex<Vec<String>>,
     pub notes: Mutex<Vec<Thread>>,
+    /// What is known of names in the code, by what is asked for.
+    pub names: Mutex<serde_json::Map<String, Value>>,
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
     tell: Mutex<Option<Sender<Action>>>,
@@ -181,6 +183,10 @@ impl Outside {
                 }
                 json!({"threads": *all})
             }
+            "code.names" => whole(&self.names)
+                .get(params["get"].as_str().unwrap())
+                .cloned()
+                .unwrap_or_default(),
             "review.list" => json!({"checkouts": *whole(&self.checkouts)}),
             "review.diff" => json!({"diff": self.diff()}),
             "review.read" => {
@@ -716,6 +722,35 @@ impl Scene {
             position: point(px(x), px(y)),
             pressed_button: None,
             modifiers: Modifiers::default(),
+        }));
+    }
+
+    /// The same with Ctrl down, or Cmd on a Mac, which goes to a definition.
+    pub fn point_at_name(&mut self, x: f32, y: f32) {
+        let modifiers = self.cx.update(|cx| Modifiers::secondary_key(cx));
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: None,
+            modifiers,
+        }));
+    }
+
+    pub fn click_name(&mut self, x: f32, y: f32) {
+        self.point_at_name(x, y);
+        let modifiers = self.cx.update(|cx| Modifiers::secondary_key(cx));
+        let position = point(px(x), px(y));
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            modifiers,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            modifiers,
+            button: MouseButton::Left,
+            click_count: 1,
         }));
     }
 

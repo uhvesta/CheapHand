@@ -102,12 +102,13 @@ impl Names {
         let line = format!("{ask}\n");
         // One that ended since, as it does when nobody asks, is started again.
         for _ in 0..2 {
-            let reader = match slot.as_mut() {
-                Some(r) => r,
-                None => slot.insert(start(env).map_err(|e| {
-                    RpcError::failed(format!("The code can't be read here: {e}."))
-                })?),
-            };
+            let reader =
+                match slot.as_mut() {
+                    Some(r) => r,
+                    None => slot.insert(start(env).map_err(|e| {
+                        RpcError::failed(format!("The code can't be read here: {e}."))
+                    })?),
+                };
             if reader.to.write_all(line.as_bytes()).is_err() {
                 *slot = None;
                 continue;

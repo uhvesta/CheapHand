@@ -64,6 +64,10 @@ pub const KEYS: &[(&str, &[Key])] = &[
         &[
             ("Ctrl-Shift-R", "all changes of the checkout"),
             ("Ctrl-Shift-Enter", "sends your comments on the changes"),
+            (
+                "F12, Alt-F12, Alt-Left",
+                "in code: where the name that you pressed is defined, the same without leaving, and back; so does a press with Ctrl",
+            ),
             ("Ctrl-Shift-E", "what the agent writes, as it writes it"),
             (
                 "Ctrl-Shift-A",

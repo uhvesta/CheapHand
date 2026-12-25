@@ -89,7 +89,10 @@ fn shown(text: &str) -> String {
 /// The column in the text as it is shown.
 fn column(line: &str, col: u32) -> u32 {
     let to = (col as usize).min(line.len());
-    col + 3 * line.as_bytes()[..to].iter().filter(|b| **b == b'\t').count() as u32
+    col + 3 * line.as_bytes()[..to]
+        .iter()
+        .filter(|b| **b == b'\t')
+        .count() as u32
 }
 
 /// The lines of the files that have tabs, where columns are elsewhere than they show.
@@ -201,9 +204,7 @@ impl Read {
             known: HashMap::new(),
         };
         let own = self.index.names(path);
-        let is = |n: &&rb_names::Name| {
-            n.line == line && lines.column(path, line, n.col) == col
-        };
+        let is = |n: &&rb_names::Name| n.line == line && lines.column(path, line, n.col) == col;
         let name = own.iter().find({
             let mut is = is;
             move |n| is(n)
@@ -211,7 +212,10 @@ impl Read {
         let text = self.text(path).unwrap_or_default();
         let word = name.and_then(|n| {
             let l = text.lines().nth((line as usize).checked_sub(1)?)?;
-            Some((l.get(n.col as usize..(n.col + n.len) as usize)?.to_owned(), n.col))
+            Some((
+                l.get(n.col as usize..(n.col + n.len) as usize)?.to_owned(),
+                n.col,
+            ))
         });
         let Some((word, real)) = word else {
             return json!({"count": 0, "uses": []});
@@ -267,15 +271,17 @@ impl Read {
         let mut others = Vec::new();
         for path in self.paths() {
             if rb_names::reads(path) {
-                all.extend(self.index.listed(path).into_iter().map(|l| Symbol {
-                    qualified: [&l.owners[..], std::slice::from_ref(&l.place.name)]
-                        .concat()
-                        .join("::"),
-                    name: l.place.name,
-                    kind: l.word.to_owned(),
-                    file: path.to_owned(),
-                    line: l.place.line,
-                    end: l.end,
+                all.extend(self.index.listed(path).into_iter().map(|l| {
+                    Symbol {
+                        qualified: [&l.owners[..], std::slice::from_ref(&l.place.name)]
+                            .concat()
+                            .join("::"),
+                        name: l.place.name,
+                        kind: l.word.to_owned(),
+                        file: path.to_owned(),
+                        line: l.place.line,
+                        end: l.end,
+                    }
                 }));
             } else if scan::reads(path) {
                 others.push(path.to_owned());

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use cheaphand_protocol::{FolderFiles, NoteChange, Stands, Thread};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, Keystroke, MouseMoveEvent, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, Context, Entity, Keystroke, MouseMoveEvent, Subscription, Task, WeakEntity, Window,
+    div, px,
 };
 use rb_app::api::{Api, Side};
 use rb_app::model;
@@ -259,6 +260,13 @@ impl Shell {
         });
     }
 
+    /// Whether the page went to all names that it was asked for.
+    fn define_done(&self) -> bool {
+        let at = self.defined;
+        self.store
+            .with_state(|d| d.define.as_ref().is_none_or(|g| g.at <= at))
+    }
+
     /// Goes to the definition of the name that was pressed last on the page, or shows it under its
     /// line.
     pub(super) fn on_definition(&mut self, peek: bool, cx: &mut Context<Self>) {
@@ -430,9 +438,21 @@ impl Shell {
             let all: FolderFiles = serde_json::from_value(v).unwrap_or_default();
             let told = this.update(cx, |this, cx| {
                 if let Some(p) = &this.parts {
+                    let empty = |s: &model::State| {
+                        s.view == model::View::Editor && s.shown_path().is_none()
+                    };
+                    // Something shows of a checkout whose files are looked at.
+                    let first = all.files.iter().find(|f| f.starts_with("README"));
+                    let first = first.or_else(|| all.files.iter().find(|f| !f.starts_with('.')));
+                    let first = first
+                        .cloned()
+                        .filter(|_| p.piece.read(cx).read(empty) && this.define_done());
                     p.feed.list(all.files);
                     p.piece.update(cx, |w, cx| {
                         w.send(model::Action::Changed(NAME.to_owned()), cx);
+                        if let Some(first) = first {
+                            w.send(model::Action::OpenFile(first), cx);
+                        }
                     });
                 }
             });

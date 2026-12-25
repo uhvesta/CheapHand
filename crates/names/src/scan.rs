@@ -18,7 +18,15 @@ fn keywords(path: &str) -> &'static [&'static str] {
     let end = path.rsplit_once('.').map_or("", |p| p.1);
     match end {
         "java" | "kt" | "cs" | "swift" | "scala" => &[
-            "class", "interface", "enum", "struct", "record", "protocol", "object", "fun", "func",
+            "class",
+            "interface",
+            "enum",
+            "struct",
+            "record",
+            "protocol",
+            "object",
+            "fun",
+            "func",
             "def",
         ],
         "zig" => &["fn", "const", "var"],

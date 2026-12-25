@@ -31,7 +31,10 @@ pub struct Found {
 /// Whether it is one of the languages that only uh reads.
 pub fn reads(path: &str) -> bool {
     let end = path.rsplit_once('.').map_or("", |p| p.1);
-    ["java", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "swift", "zig", "proto", "bzl"].contains(&end)
+    [
+        "java", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "swift", "zig", "proto", "bzl",
+    ]
+    .contains(&end)
 }
 
 pub fn index(root: &Path) -> Result<Found, String> {

@@ -579,9 +579,8 @@ impl Feed {
     /// Waits until somebody wants to know. Whether that is still about these changes.
     async fn wanted(mut is: watch::Receiver<Wanted>, base: bool, all: bool) -> bool {
         let of = is.borrow().of;
-        let ready = |w: &Wanted| {
-            w.of != of || if all { w.symbols } else { w.names }[usize::from(base)]
-        };
+        let ready =
+            |w: &Wanted| w.of != of || if all { w.symbols } else { w.names }[usize::from(base)];
         is.wait_for(ready).await.is_ok_and(|w| w.of == of)
     }
 
@@ -638,7 +637,9 @@ impl Feed {
                 }
             }
             ask["over"] = over.into();
-            Ok((checkout.names)(ask).await.map_or_else(|why| no(&why), |v| ok(&v)))
+            Ok((checkout.names)(ask)
+                .await
+                .map_or_else(|why| no(&why), |v| ok(&v)))
         })
     }
 }

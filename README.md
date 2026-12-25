@@ -138,6 +138,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-W, Ctrl-Q | Close the window, and leave |
 | **Beside the conversation** |  |
 | Ctrl-Shift-R | All changes of the checkout |
+| F12 or Ctrl-click, Alt-F12, Alt-Left | In code: where a name is defined, the same without leaving the line, and back |
 | Ctrl-Shift-Enter | Sends your comments on the changes |
 | Ctrl-Shift-E | What the agent writes, as it writes it |
 | Ctrl-Shift-A | The sub-agents; Ctrl-[ and Ctrl-] go from one to the next |
@@ -222,6 +223,8 @@ A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in t
 Ask the agent for a review of what it did, or run `/send-review`, and it sends you its change as a pull request that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. It has a description if you asked for one. `/reviews` lists what was sent, and shows one with its title, description, commits and changes.
 
 In the desktop app it stands in the panel on the right, with a dot until you have looked, and in the conversation. A click opens it as [review-base](https://github.com/uhvesta/knowledge-base) shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
+
+A press on a name with Ctrl (Cmd on a Mac), or F12 after a press, goes to where it is defined, in the changes, in any file of the checkout, and in the pane that follows the agent; on a definition it lists the uses. In a line that is gone it leads to what the name meant before. Rust, Go, Python, TypeScript and JavaScript are read name by name, with review-base's own reader. Java, C, C++, Swift, Zig, Protobuf and Starlark are as exact where review-base's `rb` is installed, since [uh](https://github.com/uhvesta/uh) is part of it, and go by the name alone otherwise, as other languages do. Nothing is read before you first go somewhere, and it is read again once a file has changed. For a session on another machine, that machine reads it.
 
 The model is told of this in a line, by a skill that comes with cheaphand. `/skills off send-review` takes it away. What the agent sends is all it can do with the panel: it sees nothing of it and changes nothing else there. A change that is sent with review-base's own `rb submit` comes to the same place.
 
@@ -311,6 +314,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 | `server`, `client` | Offer the agent over a local socket, and talk to it |
 | `view` | What every front end shows and does, whatever it is drawn with |
 | `tui` | The terminal window |
+| `names` | Where names in code are defined |
 | `desktop` | The desktop window, which shows a review with the components of review-base |
 | `cli` | The `cheaphand` program |
 | `testkit` | A scripted model, and a project to test in |

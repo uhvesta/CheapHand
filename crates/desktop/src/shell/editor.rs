@@ -5,8 +5,8 @@ use gpui::base::Scrollbar;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Div, HighlightStyle, Hsla, ListHorizontalSizingBehavior, SharedString,
-    Stateful, Styled, StyledText, UnderlineStyle, WeakEntity,
-    TextLayout, UniformListScrollHandle, div, px, uniform_list,
+    Stateful, Styled, StyledText, TextLayout, UnderlineStyle, UniformListScrollHandle, WeakEntity,
+    div, px, uniform_list,
 };
 
 use super::Shell;
@@ -99,7 +99,11 @@ fn names(
     };
     let (seen, me, them) = (find.clone(), me.clone(), me.clone());
     row.on_mouse_move(move |e, _, cx| {
-        let over = e.modifiers.secondary(cx).then(|| seen(e.position)).flatten();
+        let over = e
+            .modifiers
+            .secondary(cx)
+            .then(|| seen(e.position))
+            .flatten();
         let over = over.map(|o| (at, o));
         me.update(cx, |this, cx| {
             // Another line only has a say once the mouse is over one of its names.
@@ -184,36 +188,35 @@ fn line(
             e.child(div().w(px(2.)).h(px(15.)).flex_none().bg(l.accent))
         })
         .when(!after.is_empty(), |e| e.child(piece(after)));
-    let row =
-        div()
-            .id(("line", at))
-            .h(px(ROW))
-            .min_w_full()
-            .flex()
-            .items_center()
-            .when_some(ground, Styled::bg)
-            .child(
-                div()
-                    .w(px(3.))
-                    .h_full()
-                    .flex_none()
-                    .when_some(edge, Styled::bg),
-            )
-            .child(
-                div()
-                    .w(px(gutter))
-                    .flex_none()
-                    .pr(px(12.))
-                    .text_right()
-                    .text_size(px(11.5))
-                    .text_color(l.faint.opacity(0.8))
-                    .child(match r.mark {
-                        Mark::Going => "−".to_owned(),
-                        _ => r.number.map(|n| n.to_string()).unwrap_or_default(),
-                    }),
-            )
-            .child(code)
-            .child(div().w(px(24.)).flex_none());
+    let row = div()
+        .id(("line", at))
+        .h(px(ROW))
+        .min_w_full()
+        .flex()
+        .items_center()
+        .when_some(ground, Styled::bg)
+        .child(
+            div()
+                .w(px(3.))
+                .h_full()
+                .flex_none()
+                .when_some(edge, Styled::bg),
+        )
+        .child(
+            div()
+                .w(px(gutter))
+                .flex_none()
+                .pr(px(12.))
+                .text_right()
+                .text_size(px(11.5))
+                .text_color(l.faint.opacity(0.8))
+                .child(match r.mark {
+                    Mark::Going => "−".to_owned(),
+                    _ => r.number.map(|n| n.to_string()).unwrap_or_default(),
+                }),
+        )
+        .child(code)
+        .child(div().w(px(24.)).flex_none());
     Some((row, text))
 }
 
