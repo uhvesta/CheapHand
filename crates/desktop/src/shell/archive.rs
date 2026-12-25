@@ -1,6 +1,5 @@
 //! The sessions that were put away.
 
-use cheaphand_protocol::{AboutChange, Standing};
 use cheaphand_text::plural;
 use gpui::base::Input;
 use gpui::prelude::*;
@@ -86,11 +85,9 @@ impl Shell {
                         .cursor_pointer()
                         .hover(move |s| s.bg(l.hover))
                         .on_click(self.sends(
-                            move || Action::Change {
+                            move || Action::Away {
                                 session: id.clone(),
-                                change: AboutChange::Stand {
-                                    standing: Standing::Open,
-                                },
+                                on: false,
                             },
                             cx,
                         ))

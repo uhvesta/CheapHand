@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{
     Command, FolderFiles, OpenSession, Opened, PluginList, SessionEntry, SessionList, SettingsView,
-    SkillList,
+    SkillList, Standing,
 };
 use cheaphand_text::{cut, duration, plural, tilde};
 use serde::de::DeserializeOwned;
@@ -42,6 +42,26 @@ pub enum Ask {
     /// The saved sessions of a folder, or with an empty `cwd` of all.
     Sessions {
         cwd: String,
+    },
+    /// The sessions that were put away.
+    Archived,
+    /// What is kept about this session.
+    Links,
+    /// Puts a session away with those under it, or brings them back. Those at work only go with
+    /// `force`.
+    Archive {
+        session: String,
+        title: String,
+        on: bool,
+        force: bool,
+    },
+    /// What would be lost with a session.
+    Losses {
+        session: String,
+        title: String,
+    },
+    Delete {
+        session: String,
     },
     /// The settings, to show or only to know.
     Settings {
@@ -102,6 +122,18 @@ impl Ask {
             Self::Trust { cwd } => ("folder.trust", json!({"cwd": cwd})),
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
+            Self::Archived | Self::Links => ("session.list", json!({"cwd": ""})),
+            Self::Archive {
+                session, on, force, ..
+            } => (
+                "session.archive",
+                json!({"session": session, "on": on, "force": force}),
+            ),
+            Self::Losses { session, .. } => ("session.losses", json!({"sessions": [session]})),
+            Self::Delete { session } => (
+                "session.delete",
+                json!({"sessions": [session], "force": true}),
+            ),
             Self::Settings { .. } => ("settings.get", json!({})),
             Self::Set { key, value, .. } => ("settings.set", json!({"key": key, "value": value})),
             Self::Extras { cwd, skills, .. } => (
@@ -203,6 +235,19 @@ impl Chat {
                 let list: SessionList = read(v)?;
                 self.offer_sessions(&list.sessions, &cwd);
             }
+            Ask::Archived => {
+                let list: SessionList = read(v)?;
+                self.offer_archived(&list.sessions);
+            }
+            Ask::Links => {
+                let list: SessionList = read(v)?;
+                self.tell_links(&list.sessions);
+            }
+            Ask::Archive {
+                session, title, on, ..
+            } => self.archived(session, title, on, &read(v)?),
+            Ask::Losses { session, title } => self.offer_delete(session, &title, &read(v)?),
+            Ask::Delete { session } => self.deleted(&session),
             Ask::Set {
                 key,
                 value,
@@ -319,7 +364,7 @@ impl Chat {
         };
         let mut items: Vec<_> = all
             .iter()
-            .filter(|s| s.id != self.session)
+            .filter(|s| s.id != self.session && s.about.standing != Standing::Archived)
             .map(item)
             .collect();
         let count = items.len();

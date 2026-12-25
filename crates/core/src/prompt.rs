@@ -15,8 +15,7 @@ pub(crate) const BASH: &str = "Run a bash command in the working directory, in a
 
 pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context in the same folder. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
 
-pub(crate) const SESSION: &str =
-    "\"new\" for a session of its own that the user can follow, or the id of one to send it this";
+pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a session of its own that takes the task, or the title or id of one to tell it the task, or without a task to read it";
 
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 
@@ -49,6 +48,16 @@ impl Facts {
             system,
         }
     }
+}
+
+/// How much of each description is told when there are many, so that a list of them stays short.
+/// What is cut off is in the file that the line names.
+fn width<'a>(all: impl Iterator<Item = &'a str>) -> usize {
+    /// About a thousand tokens.
+    const LIST: usize = 4000;
+    let all: Vec<_> = all.map(str::len).collect();
+    let fits = |w: &usize| all.iter().map(|l| l.min(w)).sum::<usize>() <= LIST;
+    [400, 240, 160, 100].into_iter().find(fits).unwrap_or(60)
 }
 
 /// What is added to the prompt of a sub-agent: that it is one, and its kind's instructions.
@@ -109,11 +118,12 @@ impl Prompts {
         let told = || k.skills.iter().filter(|s| s.told);
         if told().next().is_some() {
             facts.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
+            let most = width(told().map(|s| s.description.as_str()));
             for s in told() {
                 facts.push_str(&format!(
                     "\n- {}: {} ({}",
                     s.name,
-                    cut(&s.description, 400),
+                    cut(&s.description, most),
                     s.path.display()
                 ));
                 for (name, at) in &s.knows {
@@ -125,8 +135,9 @@ impl Prompts {
         let mut agents = String::new();
         if !k.agents.is_empty() {
             agents.push_str("\n\nNamed sub-agents, for the agent tool:");
+            let most = width(k.agents.iter().map(|a| a.description.as_str()));
             for a in &k.agents {
-                agents.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, 400)));
+                agents.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, most)));
             }
         }
         let found = find_instructions(c, p);

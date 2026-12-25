@@ -12,7 +12,7 @@ use crate::text::first_line;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
 /// its own doesn't count, or six that each hand something on would wait for ever.
-pub(super) const MOST: usize = 6;
+const MOST: usize = 6;
 
 /// How many that are done can still be talked to. Of others only what was said stays.
 const KEPT: usize = 12;
@@ -43,7 +43,7 @@ impl Sub {
 impl Engine {
     /// Starts a sub-agent for the session `parent`, or keeps it for later when many are at work.
     pub(super) async fn start_sub(&mut self, parent: &str, spec: AgentSpec) {
-        if !self.has_place() {
+        if self.at_work() >= MOST {
             return self.waiting_subs.push((parent.to_owned(), spec));
         }
         self.begin_sub(parent, spec).await;
@@ -60,7 +60,7 @@ impl Engine {
                 let text = "Only a sub-agent can be started here.".to_owned();
                 return self.refuse_sub(parent, &spec, text).await;
             }
-            return self.begin_kid(spec);
+            return self.reach(spec);
         }
         let kind = self
             .kit
@@ -128,16 +128,11 @@ impl Engine {
     /// How many levels a session is below the main one.
     fn depth_of(&self, who: &str) -> u64 {
         let sub = self.subs.iter().find(|s| s.core.session == who);
-        sub.map_or(self.depth, |s| s.depth)
-    }
-
-    pub(super) fn is_sub(&self, call: &String) -> bool {
-        self.subs.iter().any(|s| s.spec.call == *call)
-            || self.waiting_subs.iter().any(|w| w.1.call == *call)
+        sub.map_or(0, |s| s.depth)
     }
 
     /// How many hold a place: all but those whose every open call is a sub-agent of their own.
-    pub(super) fn subs_at_work(&self) -> usize {
+    fn at_work(&self) -> usize {
         let theirs = |who: &str, call: &String| {
             let started = self.subs.iter().map(|s| (&s.parent, &s.spec.call));
             let waiting = self.waiting_subs.iter().map(|(p, s)| (p, &s.call));
@@ -329,7 +324,7 @@ impl Engine {
             let s = self.subs.remove(at);
             self.let_go_of(&s.core.session);
         }
-        while self.has_place() {
+        while self.at_work() < MOST {
             // The deepest first: what is begun ends before more is begun.
             let deepest = self.waiting_subs.iter().map(|w| self.depth_of(&w.0)).max();
             let Some(deepest) = deepest else { break };
@@ -340,7 +335,6 @@ impl Engine {
             let (parent, spec) = self.waiting_subs.remove(at);
             self.begin_sub(&parent, spec).await;
         }
-        self.count_in();
     }
 
     /// Its turn is over, but it can still be talked to.
@@ -359,7 +353,7 @@ impl Engine {
 
     pub(super) fn stop_subs(&mut self, why: &str) {
         self.stop_below(self.core.session.clone(), None, why, false);
-        self.stop_kids(why);
+        self.drop_errands(why);
     }
 
     /// Stops the sub-agents of a session, and theirs with them. `call` is what started it, if it

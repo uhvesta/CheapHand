@@ -83,9 +83,13 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | Method | Parameters | Result |
 |---|---|---|
 | `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
-| `session.delete` | `sessions`, a list of ids | Deletes them with all that was said in them. One that is open can't be |
+| `session.delete` | `sessions`, a list of ids and optionally `force` | Deletes them with all that was said in them, and with the folder that was made for them once nobody else works there. Without `force` it says no, and what would be lost, if something in that folder is nowhere else. One that is at work or that somebody else has open can't be |
+| `session.losses` | `sessions` | `folders`: those that would go with them, and `losses`: what is in them and nowhere else |
+| `session.archive` | `session`, `on` (default true), `force` | `sessions`: all that were put away with it, or came back. Nothing is done, and `busy` has their titles, if some are at work or wait for an answer and there is no `force` |
+| `about.change` | `session`, `change`: `{"do": ...}` with `stand` (`standing`: `open`, `shelved`, `done`), `pin` (`on`), `tag` (`tag`, `on`), `move` (`parent`: an id, or `-` for the top), `link` (`session`, `label`), `unlink` (`session`), `attach` (`target`: a link or a full path) or `detach` (`id`) | What is kept about the session now, which `session.list` has as `about`. It is for people: the model gets none of it |
+| `pull.read` | `url`, `again` | A pull request on GitHub, read with the sign-in that `gh` has: `about`, `title`, `head`, `diff`. What was read before is kept unless `again` |
 | `session.export` | `session`, `path` or `inline` (both optional) | `path`: the Markdown file that was written. A file that is there already is never replaced. With `inline` no file is written, and the answer has its `text` and a `name` for it |
-| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
+| `session.open` | `cwd`, or `resume` with a session's id. With neither, a new session works where its `parent` does, or in an empty folder that is made for it. Optional: `parent` (the session it stands under), `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
@@ -187,15 +191,23 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 In Rust, the crate `cheaphand-client` is a client, `cheaphand-protocol` has every method and event as a type, and `cheaphand-view` keeps what a front end shows of a session.
 
-## Sessions that work for others
+## Sub-agents and other sessions
 
-The model's tool `agent` starts a sub-agent, or with `session` a session of its own that stands
-under the one that asked. What either does comes in the asking session with `agent`, the id of the
-call. `child` says which session a call is about, and `told` in that session is a message from the
-one above. A question from below can be answered in any session above it by its id.
+The model's tool `agent` starts a sub-agent, which belongs to the session: all it does comes there
+with `agent`, the id of the call.
 
 - `session.say {agent, text}`: to a sub-agent. While it works it hears it at its next step;
   afterwards it goes on with its conversation, and whoever started it isn't told.
 - `session.report {agent}`: tells whoever started it what the sub-agent said last.
 - `session.halt {agent}`: stops it, and those under it.
-- `session.open` with `parent`: an empty session under that one.
+
+Sessions are independent of each other, and their place in the tree (`about.parent`) connects
+nothing. `session.open` with `parent` makes an empty one under that session, and without `cwd` it
+works in the same folder. When its user asks for it, the agent can also start a session, tell one
+something or read one, with `session` in the tool `agent`. Each time that is a `permission` with
+the tool `session`, unless the permission mode or a rule lets it happen. `child {call, child,
+title}` says which session a call started. In the session that is told something it shows as
+`told {from, title, text}`; that is no message of the user's, and in the turn it leads to, going on
+to a further session always asks. Nothing comes back by itself: no answer, no usage, no stop.
+
+Whoever asked for `session.list` gets the event `sessions`, with an empty `session`, whenever that list says something else.

@@ -9,6 +9,7 @@ mod models;
 pub(crate) mod questions;
 mod slash;
 mod travel;
+mod tree;
 
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
@@ -168,6 +169,8 @@ pub struct Chat {
     last_break: Option<u64>,
 
     /// What every session of this front end is opened with, and what only the first is.
+    /// The session that a new one here stands under.
+    under: String,
     opening: OpenSession,
     first: Option<OpenSession>,
     /// Messages to send once the session takes them.
@@ -267,6 +270,7 @@ impl Chat {
             flash: None,
             last_escape: None,
             last_break: None,
+            under: String::new(),
             first: Some(opening.clone()),
             opening: OpenSession {
                 env: opening.env,
@@ -356,6 +360,10 @@ impl Chat {
 
     /// The session's folder as a person writes it.
     pub fn place(&self) -> String {
+        // The name of one that was made for the session says nothing.
+        if self.folder.space || self.cwd.is_empty() {
+            return self.host.clone();
+        }
         let folder = tilde(&self.cwd, &self.home);
         if self.host.is_empty() {
             folder
@@ -442,6 +450,7 @@ impl Chat {
         let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
         if resume.is_empty() {
             o.cwd.clone_from(&self.cwd);
+            o.parent.clone_from(&self.under);
         } else {
             resume.clone_into(&mut o.resume);
         }
@@ -451,8 +460,11 @@ impl Chat {
 
     /// Asks for the folder and the settings again.
     fn look_around(&mut self) {
-        let cwd = self.cwd.clone();
-        self.ask(Ask::Folder { cwd, says: None });
+        // One that is to be made is looked at once it is there.
+        if !self.cwd.is_empty() {
+            let cwd = self.cwd.clone();
+            self.ask(Ask::Folder { cwd, says: None });
+        }
         self.ask(Ask::Settings { show: false });
     }
 

@@ -220,6 +220,7 @@ macro_rules! icons {
 
 icons!(
     "archive",
+    "archive",
     "arrow-up",
     "bot",
     "check",

@@ -537,6 +537,7 @@ impl Core {
             return;
         };
         self.questions.remove(at);
+        self.guest = false;
         fx.events.push(Event::Answered {
             id: id.to_owned(),
             text: text.to_owned(),

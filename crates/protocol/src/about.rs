@@ -155,10 +155,13 @@ pub struct Past {
 #[serde(default)]
 pub struct About {
     pub standing: Standing,
+    /// Where it stood when it was archived, which is where it goes back to.
+    #[serde(skip_serializing_if = "is_open")]
+    pub was: Standing,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
-    /// The session it stands under. Empty for the one it was made from, or its project; `-` for its
-    /// project in any case.
+    /// The session it stands under. Empty for the one it was made from, if there is one; `-` for
+    /// none in any case.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub parent: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -170,6 +173,11 @@ pub struct About {
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
+fn is_open(s: &Standing) -> bool {
+    *s == Standing::Open
 }
 
 impl About {
@@ -191,6 +199,11 @@ impl About {
             AboutChange::Stand { standing } => {
                 if standing == self.standing {
                     return Ok(());
+                }
+                if standing == Standing::Archived {
+                    self.was = self.standing;
+                } else {
+                    self.was = Standing::Open;
                 }
                 self.standing = standing;
                 format!("Status: {}", standing.name())
@@ -214,7 +227,7 @@ impl About {
             }
             AboutChange::Move { parent } => {
                 let text = match parent.as_str() {
-                    "" | "-" => "Moved to its project".to_owned(),
+                    "" | "-" => "Moved to the top".to_owned(),
                     p => format!("Moved under {}", title(p)),
                 };
                 self.parent = parent;

@@ -5,9 +5,11 @@ use serde_json::Value;
 
 use super::login::PLAINTEXT;
 use super::{Core, Fx, JudgeSpec, said};
+use crate::between::{find_session, looser, read_from_other};
 use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::rules::{Call, Judgement};
+use crate::text::one_line;
 use crate::toolset::Doer;
 use crate::transcript::Item;
 
@@ -23,6 +25,8 @@ pub(super) struct Pending {
     must_ask: bool,
     /// The second model has it; the user wasn't asked yet.
     judged: bool,
+    /// It is about another session, on the word of one that isn't the user.
+    guest: bool,
 }
 
 /// How much of the user's own words a second model gets to see.
@@ -82,10 +86,25 @@ impl Core {
             file: None,
             must_ask: self.locked || r.flag("managedApprovalRequired"),
             judged: false,
+            guest: false,
             tool,
         };
         // Handing a task to a sub-agent does nothing by itself: each of its commands is asked about.
         match self.tools.doer(&p.tool).filter(|_| kind == "custom-tool") {
+            Some(Doer::Agent) if self.opts.sessions && !r.at("args").text("session").is_empty() => {
+                match self.about_session(&p.call, r.at("args")) {
+                    Ok(detail) => {
+                        "session".clone_into(&mut p.tool);
+                        p.detail = detail;
+                        p.guest = self.guest;
+                    }
+                    Err(why) => {
+                        self.doomed.push((p.call, why));
+                        fx.permits.push((p.id, true, String::new()));
+                        return;
+                    }
+                }
+            }
             Some(Doer::Agent | Doer::Ask) => {
                 fx.permits.push((p.id, true, String::new()));
                 return;
@@ -128,8 +147,44 @@ impl Core {
             file: p.file.as_ref().map(|(f, writes)| (f.as_str(), *writes)),
             must_ask: p.must_ask,
         };
-        self.rules
-            .judge(call, self.mode, self.permissions, &self.ground)
+        let j = self
+            .rules
+            .judge(call, self.mode, self.permissions, &self.ground);
+        if !p.guest || !matches!(j, Judgement::Run | Judgement::Judge { .. }) {
+            return j;
+        }
+        let why = "Another session's message led to this, not one of yours.".to_owned();
+        if self.permissions == Permissions::Never {
+            return Judgement::Refuse {
+                why: format!("{why} Nobody is here to approve it."),
+            };
+        }
+        let suggest = Vec::new();
+        Judgement::Ask { why, suggest }
+    }
+
+    /// What a call that is about another session would do, with the titles of both.
+    fn about_session(&mut self, call: &str, args: &Value) -> Result<String, String> {
+        let (to, task) = (args.text("session").trim(), args.text("task").trim());
+        let own = one_line(if self.title.is_empty() {
+            "This session"
+        } else {
+            &self.title
+        });
+        if to == "new" {
+            return Ok(format!("\"{own}\" starts a session of its own:\n\n{task}"));
+        }
+        let s = find_session(&self.opts.home, &self.session, to)?;
+        let title = one_line(&s.title);
+        self.meant.push((call.to_owned(), s.id));
+        if task.is_empty() {
+            return Ok(format!("\"{own}\" reads \"{title}\""));
+        }
+        let more = match s.permissions {
+            Some(p) if looser(p, self.permissions) => "\n(which asks less than this one)",
+            _ => "",
+        };
+        Ok(format!("\"{own}\" tells \"{title}\"{more}:\n\n{task}"))
     }
 
     fn weigh(&mut self, mut p: Pending, fx: &mut Fx) {
@@ -139,7 +194,10 @@ impl Core {
             Judgement::Ask { why, suggest } => self.put(p, why, suggest, fx),
             Judgement::Judge { .. } => {
                 let mine = |it: &Item| match it {
-                    Item::User { text } => Some(said(text)).filter(|t| !t.is_empty()),
+                    // What another session said is no word of the user's.
+                    Item::User { text } => {
+                        Some(said(text)).filter(|t| !t.is_empty() && read_from_other(t).is_none())
+                    }
                     _ => None,
                 };
                 let mut said: Vec<_> = self

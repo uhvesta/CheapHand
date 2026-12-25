@@ -6,18 +6,24 @@ use crate::text::cut_bytes;
 
 /// What was said and done, as Markdown.
 pub fn markdown_of(title: &str, log: &[Happened]) -> String {
-    let mut out = format!(
-        "# {}\n",
-        if title.is_empty() {
-            "Conversation"
-        } else {
-            title
-        }
-    );
+    let title = if title.is_empty() {
+        "Conversation"
+    } else {
+        title
+    };
+    format!("# {title}\n{}", told_in(log))
+}
+
+/// The same for a part of it.
+pub fn told_in(log: &[Happened]) -> String {
+    let mut out = String::new();
     for h in log.iter().filter(|h| h.agent.is_none()) {
         match &h.event {
             Event::Told { title, text, .. } => {
-                out.push_str(&format!("\n## From {title}\n\n{}\n", text.trim()));
+                out.push_str(&format!(
+                    "\n## From the session \"{title}\"\n\n{}\n",
+                    text.trim()
+                ));
             }
             Event::User { text } => out.push_str(&format!("\n## You\n\n{}\n", text.trim())),
             Event::Answer { text } => out.push_str(&format!("\n{}\n", text.trim())),

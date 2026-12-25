@@ -47,8 +47,6 @@ pub struct SessionInfo {
     pub named: bool,
     #[serde(flatten)]
     pub origin: Origin,
-    /// How many levels of agents are above it.
-    pub depth: u64,
 }
 
 /// Now, in milliseconds of Unix time.

@@ -510,7 +510,6 @@ impl Engine {
                 how: if b.rewind { "rewind" } else { "fork" }.to_owned(),
                 at,
             },
-            depth: self.depth,
         };
         let _ = save_session(&core.opts.home, &info);
         let back = b.rewind.then(|| Back {

@@ -1,0 +1,83 @@
+//! What the agent wants of other sessions, and what they send it. Those are engines of their own,
+//! and the server passes on what goes between them.
+
+use cheaphand_protocol::{Event, Keep, Verdict};
+
+use super::Engine;
+use crate::between::{Errand, Word};
+use crate::core::{AgentSpec, JobDone};
+
+impl Engine {
+    /// Has something done in another session. The answer is there at once.
+    pub(super) fn reach(&mut self, spec: AgentSpec) {
+        let core = &self.core;
+        let less =
+            |r: &cheaphand_protocol::Rule| r.keep == Keep::Session && r.verdict != Verdict::Allow;
+        let e = Errand {
+            call: spec.call.clone(),
+            to: Some(&spec.session)
+                .filter(|s| *s != "new")
+                .cloned()
+                .unwrap_or_default(),
+            text: spec.task.clone(),
+            agent: spec.kind.clone(),
+            model: core.model.clone(),
+            effort: core.effort.clone(),
+            mode: core.mode,
+            permissions: core.permissions,
+            rules: core.rules.list().into_iter().filter(less).collect(),
+        };
+        self.errands.push(spec);
+        let _ = self.wants.send(e);
+    }
+
+    pub(super) async fn word(&mut self, w: Word) {
+        match w {
+            Word::Back {
+                call,
+                text,
+                ok,
+                new,
+            } => {
+                let Some(at) = self.errands.iter().position(|e| e.call == call) else {
+                    return;
+                };
+                let spec = self.errands.remove(at);
+                if let Some((session, title)) = new {
+                    self.tell(Event::Child {
+                        call,
+                        child: session,
+                        title,
+                    });
+                }
+                let d = JobDone {
+                    text,
+                    ok,
+                    ..JobDone::default()
+                };
+                let main = self.core.session.clone();
+                self.answer_for(&main, &spec, d).await;
+            }
+            Word::Told {
+                session,
+                title,
+                text,
+            } => {
+                self.with_core(|c, now, fx| c.told_by(session, title, text, now, fx))
+                    .await;
+            }
+        }
+        self.end_subs().await;
+    }
+
+    pub(super) fn drop_errands(&mut self, why: &str) {
+        for e in std::mem::take(&mut self.errands) {
+            self.tell(Event::ToolEnd {
+                id: e.call,
+                ok: false,
+                output: why.to_owned(),
+                ms: 0,
+            });
+        }
+    }
+}

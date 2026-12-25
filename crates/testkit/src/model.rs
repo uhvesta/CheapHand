@@ -256,8 +256,10 @@ async fn answer(
     };
     let mut say = whole(&script).next(&body);
     // The session that the request names last, which no script can know.
-    let last = body.rsplit("[session ").next().unwrap_or_default();
-    let last = last.split(' ').next().unwrap_or_default();
+    let last = body.rsplit("Started the session ").next();
+    let last = last
+        .and_then(|l| l.split(['(', ')']).nth(1))
+        .unwrap_or_default();
     for (_, args) in &mut say.calls {
         if args["session"] == "$SESSION" {
             args["session"] = last.into();

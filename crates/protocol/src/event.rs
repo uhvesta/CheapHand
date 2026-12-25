@@ -339,20 +339,24 @@ pub enum Event {
     Error {
         text: String,
     },
-    /// The call `call` of the `agent` tool is about the session `session`.
+    /// The call `call` of the `agent` tool started the session `child`, which goes its own way.
     Child {
         call: String,
-        session: String,
+        child: String,
         title: String,
     },
-    /// A message from the session above, which this one works for.
+    /// A message that the agent of another session sent, because its user asked for it.
     Told {
-        session: String,
+        from: String,
         title: String,
         text: String,
     },
     /// The session is closed; nothing more comes.
     Stopped,
+    /// Something in the list of sessions is different now, of whichever session: one came or went,
+    /// began or ended to work or to wait, or its owner changed what is kept about it. It comes to
+    /// everybody who asked for the list, with no session.
+    Sessions,
 }
 
 /// An event, and the sub-agent that it is about if it isn't about the session itself: `agent` is

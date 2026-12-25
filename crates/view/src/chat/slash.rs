@@ -273,8 +273,19 @@ impl Chat {
                 self.send(Command::Permissions { mode });
             }
             "settings" => self.name_setting(rest),
-            "new" => {
-                self.open("");
+            "new" | "sub" => {
+                if command == "sub" {
+                    if !self.has_talk() {
+                        self.flash(
+                            "Say something here first, then there is something to put it under.",
+                        );
+                        return true;
+                    }
+                    self.under.clone_from(&self.session);
+                    self.open("");
+                } else {
+                    self.open_new();
+                }
                 if !rest.is_empty() {
                     self.send(Command::Prompt {
                         text: rest.to_owned(),
@@ -331,6 +342,13 @@ impl Chat {
                 session: self.session.clone(),
                 path: rest.to_owned(),
             }),
+            "links" => self.ask(Ask::Links),
+            "archive" => self.archive(),
+            "archived" => {
+                rest.clone_into(&mut self.seeks);
+                self.ask(Ask::Archived);
+            }
+            "delete" => self.delete(),
             "tasks" => self.offer_tasks(),
             "every" => self.schedule(rest, false),
             "after" => self.schedule(rest, true),

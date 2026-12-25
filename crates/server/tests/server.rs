@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
-    Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, RpcError, socket_path,
+    Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, Permissions, RpcError,
+    socket_path,
 };
 use cheaphand_server::{Serving, serve, serve_in};
 use cheaphand_testkit::{Script, World, bash, call, says};
@@ -297,7 +298,6 @@ async fn requests_that_cant_be_done_say_why() {
             RpcError::BAD_PARAMS,
             "\"session\" is missing",
         ),
-        ("session.open", RpcError::BAD_PARAMS, "full path"),
         ("folder.info", RpcError::BAD_PARAMS, "full path"),
     ] {
         let e = client.call(method, json!({})).await.unwrap_err();
@@ -334,23 +334,13 @@ async fn sessions_are_deleted_and_branches_get_a_folder() {
     f.say(&a, "apple").await;
     f.idle().await;
     let delete = json!({"sessions": [a]});
+    // Somebody else looks at it.
+    let g = r.front().await;
+    assert!(g.client.open(&r.again(&a)).await.unwrap().joined);
     let e = f.client.call("session.delete", delete.clone()).await;
     assert!(e.unwrap_err().message.contains("is open"));
-    f.client.close(&a).await.unwrap();
-    // It takes a moment to write its files.
-    let gone = async {
-        while f
-            .client
-            .call("session.delete", delete.clone())
-            .await
-            .is_err()
-        {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    timeout(Duration::from_secs(20), gone)
-        .await
-        .expect("it can be deleted");
+    g.client.leave(&a).await.unwrap();
+    f.client.call("session.delete", delete).await.unwrap();
     assert!(f.client.sessions("").await.unwrap().sessions.is_empty());
     let tree = json!({"cwd": r.w.path("work").display().to_string(), "name": "x"});
     let e = f.client.call("folder.worktree", tree).await.unwrap_err();
@@ -624,52 +614,94 @@ async fn plugins_are_managed_from_afar() {
     r.end(&f).await;
 }
 
-/// The scripted model's word for the session that it was told of last.
-const THAT: &str = "$SESSION";
-const BELOW: &str = "which this one works for";
+/// What the model reads of who sent a message.
+const OTHER: &str = "This message is from another session";
 
 fn errand(session: &str, task: &str) -> cheaphand_testkit::Say {
     call("agent", json!({"task": task, "session": session}))
 }
 
-/// The agent starts a session, which stands in the tree under its own, and sends it more later.
+fn once(id: String, decision: Decision) -> Command {
+    Command::Answer {
+        id,
+        decision,
+        feedback: String::new(),
+        rule: String::new(),
+        keep: Keep::Session,
+    }
+}
+
+fn asks(e: &Event) -> bool {
+    matches!(e, Event::Permission { .. })
+}
+
+fn with(r: &Rig, permissions: Permissions) -> OpenSession {
+    OpenSession {
+        permissions: Some(permissions),
+        ..r.new_session()
+    }
+}
+
+/// The agent starts a session, which stands in the tree under its own and goes its own way: its
+/// answer, what it used and a stop above don't pass between the two.
 #[tokio::test]
-async fn an_agent_starts_a_session_and_sends_it_more() {
+async fn a_session_that_an_agent_starts_goes_its_own_way() {
     let script = Script::new([
         errand("new", "Look around."),
-        says("Good."),
-        errand(THAT, "And once more."),
-        says("Fine."),
+        says("It's on its way."),
+        bash("sleep 9"),
     ])
-    .when(BELOW, [bash("echo seen"), says("all quiet"), says("still")]);
+    .when(OTHER, [bash("sleep 0.6; echo seen"), says("all quiet")]);
     let Some(r) = Rig::new(script).await else {
         return;
     };
     let mut f = r.front().await;
-    let main = f.client.open(&r.new_session()).await.unwrap().session;
+    let main = f.client.open(&with(&r, Permissions::All)).await.unwrap();
+    let main = main.session;
     f.ready().await;
-    f.say(&main, "split it").await;
+    f.say(&main, "start a session that looks around").await;
     let (_, e) = f.until(|e| matches!(e, Event::Child { .. })).await;
-    let Event::Child { call, session, .. } = e else {
+    let Event::Child {
+        child: session,
+        title,
+        ..
+    } = e
+    else {
         unreachable!()
     };
-    assert_eq!(f.idle().await, main);
-    let told = r.w.model.last("tool", None);
+    assert_eq!(title, "Look around.");
+    assert_eq!(f.idle().await, main, "it didn't wait");
     assert!(
-        told.starts_with(&format!("all quiet\n[session {session} done")),
-        "{told}"
+        r.w.model
+            .last("tool", None)
+            .contains("don't come back here")
     );
-    // What it did showed where it was asked for.
-    let seen = |f: &Front, fits: fn(&Event) -> bool| {
-        let of = |(s, h): &&(String, Happened)| {
-            *s == main && h.agent.as_ref() == Some(&call) && fits(&h.event)
-        };
-        f.seen.iter().filter(of).count()
-    };
-    assert_eq!(seen(&f, |e| matches!(e, Event::Told { .. })), 1);
-    assert_eq!(seen(&f, |e| matches!(e, Event::ToolStart { .. })), 1);
+    f.client.open(&r.again(&session)).await.unwrap();
+    f.say(&main, "and now something long").await;
+    f.until(|e| matches!(e, Event::ToolStart { args, .. } if args == "sleep 9"))
+        .await;
+    f.client.command(&main, &Command::Abort).await.unwrap();
+    let done = |e: &Event| matches!(e, Event::Answer { text } if text == "all quiet");
+    f.until(done).await;
 
-    // It is a session like any other.
+    let of = |id: &str, fits: fn(&Event) -> bool| {
+        let has = |(s, h): &&(String, Happened)| s == id && fits(&h.event);
+        f.seen.iter().filter(has).count()
+    };
+    assert_eq!(of(&main, |e| matches!(e, Event::Told { .. })), 0);
+    assert_eq!(of(&session, |e| matches!(e, Event::Told { .. })), 1);
+    assert_eq!(
+        of(
+            &main,
+            |e| matches!(e, Event::Answer { text } if text == "all quiet")
+        ),
+        0
+    );
+    let used = f.seen.iter().rev().find_map(|(s, h)| match h.event {
+        Event::Usage { input, .. } if *s == main => Some(input),
+        _ => None,
+    });
+    assert_eq!(used, Some(300), "only its own three requests count");
     let list = f.client.sessions("").await.unwrap().sessions;
     let entry = list.iter().find(|s| s.id == session).unwrap();
     assert_eq!(
@@ -680,95 +712,363 @@ async fn an_agent_starts_a_session_and_sends_it_more() {
         ),
         ("Look around.", "agent", &main)
     );
-    f.say(&main, "again").await;
-    f.idle().await;
-    let last = r.w.model.last("tool", None);
-    assert!(last.starts_with("still\n[session "), "{last}");
-    let asked = r.w.model.asked();
-    let below: Vec<_> = asked
-        .iter()
-        .filter(|a| a.to_string().contains(BELOW))
-        .collect();
-    // It went on with what it knew.
-    assert_eq!(below.len(), 3);
-    let last = below[2].to_string();
-    assert!(last.contains("Look around.") && last.contains("And once more."));
-    // What it used is counted above.
-    let used = f.seen.iter().rev().find_map(|(s, h)| match h.event {
-        Event::Usage { input, .. } if *s == main => Some(input),
-        _ => None,
-    });
-    assert_eq!(used, Some(100 * asked.len() as u64));
-
-    // A person opens it and goes on.
-    f.client.open(&r.again(&session)).await.unwrap();
-    let (_, e) = f.until(|e| matches!(e, Event::Told { .. })).await;
-    let Event::Told { text, .. } = e else {
-        unreachable!()
-    };
-    assert_eq!(text, "Look around.");
+    assert!(!r.w.model.asked().iter().any(|a| {
+        let a = a.to_string();
+        a.contains("something long") && a.contains("all quiet")
+    }));
     r.end(&f).await;
 }
 
-/// What a session below asks can be answered above, it can't be made to let more happen, and
-/// stopping the one above stops it.
+/// Asked by its user, an agent finds any session by its title, tells it something and reads it.
 #[tokio::test]
-async fn a_session_below_asks_above_and_ends_with_it() {
-    let script = Script::new([errand("new", "Touch it."), says("Good."), says("more")])
-        .when(BELOW, [bash("touch one"), bash("sleep 5; touch two")]);
+async fn a_session_is_told_and_read_by_its_title() {
+    let script = Script::new([
+        says("Noted."),
+        errand("the docs", "Use v2."),
+        says("Told."),
+        errand("the docs", ""),
+        says("Read."),
+        errand("nowhere", "x"),
+        says("Hm."),
+    ])
+    .when(OTHER, [says("v2 it is")]);
     let Some(r) = Rig::new(script).await else {
         return;
     };
     let mut f = r.front().await;
-    let o = OpenSession {
-        permissions: Some(cheaphand_protocol::Permissions::Ask),
-        ..r.new_session()
-    };
-    let main = f.client.open(&o).await.unwrap().session;
+    let open = with(&r, Permissions::Ask);
+    let docs = f.client.open(&open).await.unwrap().session;
     f.ready().await;
-    f.say(&main, "split it").await;
+    f.say(&docs, "Write the docs").await;
+    f.idle().await;
+    let main = f.client.open(&open).await.unwrap().session;
+    f.ready().await;
+    f.say(&main, "tell the docs session to use v2").await;
+    let (
+        _,
+        Event::Permission {
+            id, tool, detail, ..
+        },
+    ) = f.until(asks).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(tool, "session");
+    assert_eq!(
+        detail,
+        "\"tell the docs session to use v2\" tells \"Write the docs\":\n\nUse v2."
+    );
+    f.client
+        .command(&main, &once(id, Decision::Once))
+        .await
+        .unwrap();
+    let mut idle = [f.idle().await, f.idle().await];
+    idle.sort();
+    let mut both = [docs.clone(), main.clone()];
+    both.sort();
+    assert_eq!(idle, both);
+
+    f.say(&main, "and what does it say?").await;
+    let (_, Event::Permission { id, detail, .. }) = f.until(asks).await else {
+        unreachable!()
+    };
+    assert!(detail.ends_with("reads \"Write the docs\""), "{detail}");
+    f.client
+        .command(&main, &once(id, Decision::Once))
+        .await
+        .unwrap();
+    f.idle().await;
+    let read = r.w.model.last("tool", None);
+    for part in [
+        "last used just now",
+        "## You\n\nWrite the docs",
+        "Use v2.",
+        "v2 it is",
+        "conversation.md",
+    ] {
+        assert!(read.contains(part), "{part}: {read}");
+    }
+
+    f.say(&main, "tell nowhere").await;
+    f.idle().await;
+    let read = r.w.model.last("tool", None);
+    assert!(
+        read.starts_with("No session is called that.") && read.contains(&docs),
+        "{read}"
+    );
+    r.end(&f).await;
+}
+
+/// A refusal starts nothing. What another session says isn't the user's word: it leads no further,
+/// whatever runs without asking.
+#[tokio::test]
+async fn a_message_of_another_session_leads_no_further_by_itself() {
+    let script = Script::new([
+        errand("new", "Go."),
+        errand("new", "Tell the others."),
+        says("Good."),
+    ])
+    .when(OTHER, [errand("new", "Spread.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = f.client.open(&with(&r, Permissions::Ask)).await.unwrap();
+    let main = main.session;
+    f.ready().await;
+    f.say(&main, "start one").await;
+    let (_, Event::Permission { id, .. }) = f.until(asks).await else {
+        unreachable!()
+    };
+    f.client
+        .command(&main, &once(id, Decision::Deny))
+        .await
+        .unwrap();
+    f.idle().await;
+    assert_eq!(f.client.sessions("").await.unwrap().sessions.len(), 1);
+
+    let mode = Permissions::All;
+    f.client
+        .command(&main, &Command::Permissions { mode })
+        .await
+        .unwrap();
+    f.say(&main, "start one").await;
     let (_, e) = f.until(|e| matches!(e, Event::Child { .. })).await;
-    let Event::Child { session, .. } = e else {
+    let Event::Child { child: session, .. } = e else {
         unreachable!()
-    };
-    let answer = |id: String| Command::Answer {
-        id,
-        decision: Decision::Once,
-        feedback: String::new(),
-        rule: String::new(),
-        keep: Keep::Session,
-    };
-    let ask = |e: &Event| matches!(e, Event::Permission { .. });
-    let (_, Event::Permission { id, .. }) = f.until(ask).await else {
-        unreachable!()
-    };
-    let list = f.client.sessions("").await.unwrap().sessions;
-    let asks: Vec<_> = list.iter().filter(|s| s.asks).map(|s| &s.id).collect();
-    assert_eq!(asks, [&session]);
-    f.client.command(&main, &answer(id)).await.unwrap();
-    let all = Command::Permissions {
-        mode: cheaphand_protocol::Permissions::All,
     };
     f.client.open(&r.again(&session)).await.unwrap();
-    let e = f.client.command(&session, &all).await.unwrap_err();
-    assert!(e.message.contains("can't let more happen"), "{}", e.message);
-    f.until(|e| matches!(e, Event::Permission { detail, .. } if detail.contains("two")))
-        .await;
-    f.client.command(&main, &Command::Abort).await.unwrap();
-    let below = f
-        .until(|e| matches!(e, Event::Idle { aborted: true }))
-        .await;
-    drop(below);
-    let work = |s: &cheaphand_protocol::SessionEntry| s.working;
-    for _ in 0..100 {
+    let (who, Event::Permission { id, why, .. }) = f.until(asks).await else {
+        unreachable!()
+    };
+    assert_eq!(who, session);
+    assert!(why.starts_with("Another session's message"), "{why}");
+    f.client
+        .command(&session, &once(id, Decision::Deny))
+        .await
+        .unwrap();
+    while f.idle().await != session {}
+    assert_eq!(f.client.sessions("").await.unwrap().sessions.len(), 2);
+    r.end(&f).await;
+}
+
+/// A person puts an empty session under another. It works in the same folder, at any depth.
+#[tokio::test]
+async fn a_person_puts_a_session_under_another() {
+    let Some(r) = Rig::new(Script::new([says("a"), says("b"), says("c")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let mut parent = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    f.say(&parent, "one").await;
+    f.idle().await;
+    for text in ["two", "three"] {
+        let o = OpenSession {
+            cwd: String::new(),
+            parent: parent.clone(),
+            ..r.new_session()
+        };
+        let id = f.client.open(&o).await.unwrap().session;
+        f.ready().await;
+        f.say(&id, text).await;
+        f.idle().await;
         let list = f.client.sessions("").await.unwrap().sessions;
-        if !list.iter().any(work) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        let new = list.iter().find(|s| s.id == id).unwrap();
+        let above = list.iter().find(|s| s.id == parent).unwrap();
+        assert_eq!(
+            (&new.about.parent, new.how.as_str(), &new.cwd),
+            (&parent, "", &above.cwd)
+        );
+        parent = id;
     }
-    let list = f.client.sessions("").await.unwrap().sessions;
-    assert!(!list.iter().any(work), "{list:?}");
-    assert!(r.w.path("work/one").exists() && !r.w.path("work/two").exists());
+    let o = OpenSession {
+        parent: "gone".into(),
+        ..r.new_session()
+    };
+    assert!(f.client.open(&o).await.is_err());
+    r.end(&f).await;
+}
+
+/// What a session with a turn behind it is called.
+async fn talked(r: &Rig, f: &mut Front, o: &OpenSession, text: &str) -> String {
+    let id = f.client.open(o).await.unwrap().session;
+    f.until(|e| matches!(e, Event::Ready { .. })).await;
+    f.say(&id, text).await;
+    assert_eq!(f.idle().await, id);
+    let _ = r;
+    id
+}
+
+async fn entry(f: &Front, id: &str) -> cheaphand_protocol::SessionEntry {
+    let all = f.client.sessions("").await.unwrap().sessions;
+    all.into_iter().find(|s| s.id == id).expect("it is listed")
+}
+
+/// The tree is its owner's: it is kept, it says no to what can't be, other windows hear of it, and
+/// the model gets not a word of it.
+#[tokio::test]
+async fn what_is_kept_about_a_session_stays_with_people() {
+    let Some(r) = Rig::new(Script::new((0..5).map(|_| says("ok")))).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let plain = r.new_session();
+    let a = talked(&r, &mut f, &plain, "same words").await;
+    // The next one has all there is before it is asked anything.
+    let b = f.client.open(&plain).await.unwrap().session;
+    f.ready().await;
+    let mut other = r.front().await;
+    other.client.sessions("").await.unwrap();
+    let client = f.client.clone();
+    let change = |id: &str, c: Value| {
+        let p = json!({"session": id, "change": c});
+        client.call("about.change", p)
+    };
+    for c in [
+        json!({"do": "tag", "tag": "zebra", "on": true}),
+        json!({"do": "attach", "target": "https://example.com/zebra"}),
+        json!({"do": "attach", "target": "/tmp/zebra.log"}),
+        json!({"do": "link", "session": a, "label": "zebra"}),
+        json!({"do": "move", "parent": a}),
+        json!({"do": "pin", "on": true}),
+        json!({"do": "stand", "standing": "shelved"}),
+    ] {
+        change(&b, c).await.unwrap();
+    }
+    other.until(|e| matches!(e, Event::Sessions)).await;
+    f.say(&b, "same words").await;
+    f.idle().await;
+    let asked = r.w.model.asked();
+    // The time of the message is all that may differ.
+    let timeless = |v: &Value, id: &str| {
+        let t = v.to_string().replace(id, "ID");
+        let (a, b) = t.split_once("<current_datetime>").expect("a time");
+        format!("{a}{}", b.split_once('<').expect("its end").1)
+    };
+    assert_eq!(timeless(&asked[0], &a), timeless(&asked[1], &b));
+    assert!(!asked[1].to_string().contains("zebra"));
+    let kept = entry(&f, &b).await.about;
+    assert_eq!(
+        (kept.parent.as_str(), kept.tags.len(), kept.links.len()),
+        (a.as_str(), 1, 1)
+    );
+    assert_eq!(
+        (kept.attachments.len(), kept.past.len(), kept.pinned),
+        (2, 6, true)
+    );
+    for (id, c, part) in [
+        (&a, json!({"do": "move", "parent": b}), "under itself"),
+        (&a, json!({"do": "move", "parent": a}), "under itself"),
+        (&a, json!({"do": "move", "parent": "x"}), "no session x"),
+        (
+            &a,
+            json!({"do": "link", "session": a, "label": ""}),
+            "to itself",
+        ),
+        (
+            &a,
+            json!({"do": "attach", "target": "two words"}),
+            "neither a link",
+        ),
+        (
+            &"../x".to_owned(),
+            json!({"do": "pin", "on": true}),
+            "no session",
+        ),
+        (&a, json!({"do": "dance"}), "change"),
+    ] {
+        let e = change(id, c).await.unwrap_err();
+        assert!(e.message.contains(part), "{part}: {}", e.message);
+    }
+    // Putting one away takes along what is under it, and it comes back as it was.
+    let archive = |id: &str, on: bool| {
+        f.client
+            .call("session.archive", json!({"session": id, "on": on}))
+    };
+    let away = archive(&a, true).await.unwrap();
+    assert_eq!(away["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        entry(&f, &b).await.about.standing,
+        cheaphand_protocol::Standing::Archived
+    );
+    let back = archive(&a, false).await.unwrap();
+    assert_eq!(back["sessions"].as_array().unwrap().len(), 2);
+    let s = [
+        entry(&f, &a).await.about.standing,
+        entry(&f, &b).await.about.standing,
+    ];
+    use cheaphand_protocol::Standing::{Archived, Open, Shelved};
+    assert_eq!(s, [Open, Shelved]);
+    // One that went before stays when the other comes back.
+    archive(&b, true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    archive(&a, true).await.unwrap();
+    archive(&a, false).await.unwrap();
+    assert_eq!(entry(&f, &b).await.about.standing, Archived);
+    r.end(&f).await;
+}
+
+/// A session with no folder gets one, those under it share it, and it goes with the last of them,
+/// but not with work in it that is nowhere else.
+#[tokio::test]
+async fn a_session_gets_a_folder_of_its_own() {
+    let script = Script::new([bash("pwd > here; pwd"), says("1"), says("2"), says("3")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let nowhere = || OpenSession {
+        env: r.w.env(),
+        ..OpenSession::default()
+    };
+    // One that nothing is said in leaves nothing behind.
+    let spaces = std::fs::canonicalize(r.w.path("home"))
+        .unwrap()
+        .join("spaces");
+    let count = || std::fs::read_dir(&spaces).map_or(0, Iterator::count);
+    let id = f.client.open(&nowhere()).await.unwrap().session;
+    f.ready().await;
+    assert_eq!(count(), 1);
+    f.client.close(&id).await.unwrap();
+    while count() > 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let a = talked(&r, &mut f, &nowhere(), "go").await;
+    let cwd = entry(&f, &a).await.cwd;
+    assert!(cwd.starts_with(&spaces.display().to_string()), "{cwd}");
+    assert_eq!(
+        std::fs::read_to_string(format!("{cwd}/here"))
+            .unwrap()
+            .trim(),
+        cwd
+    );
+    let info = f.client.folder(&cwd).await.unwrap();
+    assert!(info.space);
+    let under = OpenSession {
+        parent: a.clone(),
+        ..nowhere()
+    };
+    let b = talked(&r, &mut f, &under, "go").await;
+    let b_is = entry(&f, &b).await;
+    assert_eq!(
+        (b_is.cwd.as_str(), b_is.about.parent.as_str()),
+        (cwd.as_str(), a.as_str())
+    );
+    let losses = |ids: Vec<&String>| f.client.call("session.losses", json!({"sessions": ids}));
+    assert_eq!(losses(vec![&a]).await.unwrap()["folders"], json!([]));
+    let l = losses(vec![&a, &b]).await.unwrap();
+    assert_eq!(l["folders"], json!([cwd]));
+    assert!(l["losses"][0].as_str().unwrap().starts_with("here"));
+    let delete = |id: &String, force: bool| {
+        f.client
+            .call("session.delete", json!({"sessions": [id], "force": force}))
+    };
+    delete(&a, false).await.unwrap();
+    assert!(std::path::Path::new(&cwd).exists());
+    let e = delete(&b, false).await.unwrap_err();
+    assert!(e.message.contains("would be lost: here"), "{}", e.message);
+    delete(&b, true).await.unwrap();
+    assert!(!std::path::Path::new(&cwd).exists());
     r.end(&f).await;
 }

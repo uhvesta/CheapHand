@@ -255,7 +255,7 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Child { .. } => {}
+            Event::Child { .. } | Event::Sessions => {}
             Event::Told { title, text, .. } => {
                 self.note(format!("From the session {title:?}: {text}"));
             }

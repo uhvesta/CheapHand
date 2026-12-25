@@ -472,6 +472,34 @@ async fn a_sub_agent_in_the_background_tells_when_it_is_done() {
     assert!(w.model.last("user", None).contains("found it"));
 }
 
+/// One sub-agent is stopped with what is under it, and the other goes on.
+#[tokio::test]
+async fn one_sub_agent_is_stopped() {
+    let w = world!(
+        Script::new([
+            hand_on("upper").and("agent", json!({"task": "beside"})),
+            says("Fine.")
+        ])
+        .when("beside", [bash("sleep 1; echo b"), says("beside is done")])
+        .when("lower", [bash("sleep 2; touch late"), says("never")])
+        .when("upper", [hand_on("lower"), says("never")])
+    );
+    let mut s = w.open().await;
+    s.say("split it");
+    s.until(|e| matches!(e, Event::ToolStart { args, .. } if args.contains("late")))
+        .await;
+    let (_, upper) = started(&s).remove(0);
+    s.tell(Command::Halt { agent: upper });
+    s.idle().await;
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(
+        last.contains("beside is done") && last.contains("agent stopped"),
+        "{last}"
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!w.path("work/late").exists());
+}
+
 fn hand_on(task: &str) -> Say {
     call("agent", json!({"task": task}))
 }
@@ -1233,7 +1261,55 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     s.until(|e| matches!(e, Event::PillGone { .. })).await;
     s.turn("and now?").await;
     let back = w.model.asked().last().unwrap()["messages"].clone();
+    let (was, is) = (before.as_array().unwrap(), back.as_array().unwrap());
+    assert!(was.len() <= is.len());
+    for (a, b) in was.iter().zip(is) {
+        assert_eq!(a["role"], b["role"]);
+    }
     assert!(back.to_string().contains("data:image/png;base64,iVBOR"));
     assert!(back.to_string().contains("2999"));
     assert!(!back.to_string().contains("{{compacted:"));
+}
+
+/// What a session costs before anything is said, in the runtime's own count, plain and with a lot
+/// set up. New features don't get to add to it.
+#[tokio::test]
+async fn the_first_request_stays_small() {
+    for (profile, plain, big) in [("full", 600, 3600), ("lean", 860, 3900)] {
+        for (many, most) in [(false, plain), (true, big)] {
+            let mut w = world!(Script::new([says("Hello.")]));
+            w.set("profile", json!(profile));
+            if many {
+                let about = "Does a particular thing very well, and is worth reading when that thing comes up. ";
+                for i in 0..40 {
+                    let text = format!(
+                        "---\nname: skill-{i}\ndescription: {}\n---\nx",
+                        about.repeat(5)
+                    );
+                    w.write(&format!("home/skills/skill-{i}/SKILL.md"), &text);
+                }
+                for i in 0..15 {
+                    let text = format!(
+                        "---\nname: agent-{i}\ndescription: {}\n---\nx",
+                        about.repeat(5)
+                    );
+                    w.write(&format!("home/agents/agent-{i}.md"), &text);
+                }
+            }
+            let mut s = w.open().await;
+            s.turn("hello").await;
+            let r = &w.model.asked()[0];
+            let bytes = r["messages"].to_string().len() + r["tools"].to_string().len();
+            let tokens = s.seen.iter().find_map(|h| match h.event {
+                Event::Usage { context, .. } if context > 0 => Some(context),
+                _ => None,
+            });
+            let tokens = tokens.unwrap_or_default();
+            println!("{profile} big={many}: {tokens} tokens, {bytes} bytes");
+            assert!(
+                tokens > 0 && tokens <= most,
+                "{profile}, big {many}: {tokens} tokens"
+            );
+        }
+    }
 }

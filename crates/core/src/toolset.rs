@@ -159,6 +159,8 @@ impl Toolset {
                     if let Some(p) = t.parameters.get_mut("properties") {
                         p["session"] = session;
                     }
+                    // Without a task a session is read.
+                    t.parameters.shift_remove("required");
                 }
                 t
             })

@@ -13,12 +13,12 @@ use cheaphand_core::{
     open_worktree, project_files, set_setting,
 };
 use cheaphand_protocol::{
-    FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
+    AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::plugins;
+use crate::{plugins, tree};
 
 /// The folder in cheaphand's own for files that clients send.
 pub(crate) const RECEIVED: &str = "received";
@@ -29,6 +29,24 @@ pub(crate) enum Task {
     List {
         cwd: String,
         open: Vec<Here>,
+    },
+    About {
+        session: String,
+        live: bool,
+        change: AboutChange,
+    },
+    Archive {
+        session: String,
+        on: bool,
+        force: bool,
+        busy: Vec<String>,
+    },
+    Losses {
+        sessions: Vec<String>,
+    },
+    Pull {
+        url: String,
+        again: bool,
     },
     Settings,
     Set {
@@ -100,6 +118,19 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
 pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     Ok(match t {
         Task::List { cwd, open } => json_of(list(home, &cwd, &open)),
+        Task::About {
+            session,
+            live,
+            change,
+        } => json_of(tree::change(home, &session, live, change)?),
+        Task::Archive {
+            session,
+            on,
+            force,
+            busy,
+        } => json_of(tree::archive(home, &session, on, force, &busy)?),
+        Task::Losses { sessions } => json_of(tree::lost_with(home, &sessions)),
+        Task::Pull { url, again } => json_of(tree::pull(home, env, &url, again)?),
         Task::Settings => json_of(describe_settings(&load(env)?)),
         Task::Set { key, value } => {
             set_setting(&load(env)?, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;
@@ -213,6 +244,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
     Ok(FolderInfo {
         cwd: cwd.display().to_string(),
         root: k.place.root().display().to_string(),
+        space: cheaphand_core::space_of(&c.home, cwd).is_some_and(|s| s == cwd),
         trusted: k.place.trusted,
         has_files: k.place.has_project_files(),
         // The rest is for the model alone.

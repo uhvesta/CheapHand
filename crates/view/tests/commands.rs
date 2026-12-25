@@ -287,6 +287,8 @@ const TYPED: &[&str] = &[
     "/trust",
     "/resume",
     "/resume zebra",
+    "/links",
+    "/archived",
     "/vim plain",
     "/nope",
 ];
@@ -516,6 +518,9 @@ fn every_builtin_is_typed() {
         "init",
         "compact",
         "new",
+        "sub",
+        "archive",
+        "delete",
         "detach",
         "quit",
         // It runs the program in a shell.
@@ -589,4 +594,66 @@ async fn commands_that_begin_a_turn_or_leave() {
     f.settle().await;
     f.chat.happened(&s, Event::Stopped.into());
     assert!(f.chat.ended);
+}
+
+/// Under another, away and back, and gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_are_put_away_and_deleted() {
+    let Some(mut f) = Front::new(Script::new([says("one"), says("two")])).await else {
+        return;
+    };
+    f.submit("first");
+    f.until(|c| c.has_talk() && !c.busy).await;
+    f.settle().await;
+    let top = f.chat.session.clone();
+    f.submit("/sub second");
+    f.until(|c| c.session != top && c.has_talk() && !c.busy && c.ready)
+        .await;
+    f.settle().await;
+    let under = f.chat.session.clone();
+    f.submit("/links");
+    f.settle().await;
+    let last = |f: &Front| match &f.chat.entries.last().expect("an entry").body {
+        Body::Note(t) => t.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(last(&f), "Status: Open\nUnder: first");
+    f.submit("/archive");
+    f.until(|c| c.session != under && c.ready).await;
+    f.settle().await;
+    // It isn't offered any more, and is in the archive.
+    f.submit("/resume");
+    f.until(|c| c.menu.is_some()).await;
+    let titles = |f: &Front| {
+        let m = f.chat.menu.as_ref().expect("a list");
+        m.shown()
+            .iter()
+            .map(|i| i.label.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&f), ["first", "Sessions of every folder"]);
+    f.chat.escape();
+    f.submit("/archived");
+    f.until(|c| c.menu.is_some()).await;
+    assert_eq!(titles(&f), ["second"]);
+    f.chat.choose();
+    f.settle().await;
+    f.submit("/archived");
+    f.settle().await;
+    assert_eq!(last(&f), "There is nothing in the archive.");
+    f.submit("/resume second");
+    f.until(|c| c.menu.is_some()).await;
+    f.chat.choose();
+    f.until(|c| c.ready && c.session == under).await;
+    f.settle().await;
+    f.submit("/delete");
+    f.until(|c| c.menu.is_some()).await;
+    assert_eq!(titles(&f), ["Keep it", "Delete it for good"]);
+    f.chat.menu.as_mut().expect("a list").step(false);
+    f.chat.choose();
+    f.until(|c| c.session != under && c.ready).await;
+    f.settle().await;
+    f.submit("/resume");
+    f.until(|c| c.menu.is_some()).await;
+    assert_eq!(titles(&f), ["first", "Sessions of every folder"]);
 }

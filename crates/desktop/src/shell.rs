@@ -62,6 +62,8 @@ actions!(
         ToggleSessions,
         TogglePanel,
         GoTo,
+        ToTree,
+        OpenArchive,
         ToggleTerminal,
         SendNotes,
         Settings,
@@ -121,6 +123,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, TALK),
+        KeyBinding::new(with!("0"), ToTree, SHELL),
+        KeyBinding::new(with!("0"), ToTree, TALK),
+        KeyBinding::new(with!("shift-a"), OpenArchive, SHELL),
+        KeyBinding::new(with!("shift-a"), OpenArchive, TALK),
         KeyBinding::new(with!("k"), GoTo, SHELL),
         KeyBinding::new(with!("k"), GoTo, TALK),
         KeyBinding::new(with!("shift-i"), TogglePanel, SHELL),
@@ -176,6 +182,9 @@ pub struct Shell {
     rows: Rc<Vec<Row>>,
     rows_of: u64,
     side_list: UniformListScrollHandle,
+    /// The keys are on the tree, and at which session.
+    tree: gpui::FocusHandle,
+    tree_at: Option<String>,
     /// The sub-agent that is open beside the conversation.
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
@@ -328,6 +337,8 @@ impl Shell {
             rows: Rc::default(),
             rows_of: 0,
             side_list: UniformListScrollHandle::new(),
+            tree: cx.focus_handle(),
+            tree_at: None,
             agent: None,
             at_beside: false,
             words,
@@ -745,6 +756,10 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| {
                 this.send(Action::Panel, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToTree, window, cx| this.on_tree(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenArchive, window, cx| {
+                this.send(Action::Archive, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoTo, window, cx| {
                 this.send(Action::Palette(Some(Purpose::Go)), window, cx);

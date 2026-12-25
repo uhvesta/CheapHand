@@ -12,8 +12,9 @@ mod wire;
 
 pub use about::{About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, Standing, pull_of};
 pub use api::{
-    FolderFiles, FolderInfo, Kept, OpenSession, Opened, PluginAdded, PluginEntry, PluginList,
-    PluginOffer, PluginsUpdated, ServerInfo, SessionEntry, SessionList, SkillEntry, SkillList,
+    Archived, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened, PluginAdded, PluginEntry,
+    PluginList, PluginOffer, PluginsUpdated, Pulled, ServerInfo, SessionEntry, SessionList,
+    SkillEntry, SkillList,
 };
 pub use command::{BadCommand, Command, Decision, Keep};
 pub use event::{

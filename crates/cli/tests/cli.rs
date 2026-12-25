@@ -2,7 +2,7 @@
 
 use std::process::Output;
 
-use cheaphand_testkit::{Script, World, bash, says};
+use cheaphand_testkit::{Script, World, bash, call, says};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
@@ -286,4 +286,25 @@ async fn plugins_and_skills_come_and_go() {
         assert_eq!(o.status.code(), Some(code), "{args:?}: {said}");
         assert!(said.contains(says), "{args:?}: {said}");
     }
+}
+
+/// Without a server there is nobody to open other sessions, and sub-agents work as ever.
+#[tokio::test]
+async fn one_task_has_sub_agents_and_no_sessions() {
+    let script = Script::new([
+        call("agent", json!({"task": "look"})),
+        call("agent", json!({"task": "go", "session": "new"})),
+        says("Done."),
+    ])
+    .when("You are a sub-agent", [bash("echo here"), says("seen")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let o = cheaphand(&w, &["-p", "make it"]).await;
+    assert_eq!(text(&o.stdout), "Done.\n", "{}", text(&o.stderr));
+    let asked = w.model.asked();
+    let last = asked.last().unwrap().to_string();
+    assert!(last.contains("seen\\n[agent done"), "{last}");
+    assert!(last.contains("only a sub-agent can be started here"));
+    assert!(!asked[0]["tools"].to_string().contains("\"session\""));
 }

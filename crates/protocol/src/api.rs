@@ -56,7 +56,8 @@ pub struct SessionList {
     pub sessions: Vec<SessionEntry>,
 }
 
-/// What `session.open` takes: a folder for a new session, or a session to resume.
+/// What `session.open` takes: a folder for a new session, or a session to resume. With neither, a
+/// new session works where its `parent` does, or in a folder that is made for it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenSession {
@@ -64,7 +65,7 @@ pub struct OpenSession {
     pub cwd: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub resume: String,
-    /// The session that a new one is to stand under.
+    /// The session that a new one is to stand under. Without `cwd` it works where that one does.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub parent: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -220,6 +221,9 @@ pub struct FolderInfo {
     pub cwd: String,
     /// The Git repository around it, or the folder itself.
     pub root: String,
+    /// It was made for the session, and nobody needs to know where it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub space: bool,
     pub trusted: bool,
     /// Whether trust would load anything.
     pub has_files: bool,
@@ -239,4 +243,36 @@ pub struct FolderInfo {
 #[serde(default)]
 pub struct FolderFiles {
     pub files: Vec<String>,
+}
+
+/// What `session.archive` answers. If something under it is at work or waits for an answer,
+/// nothing is done until it is asked for with `force`, and `busy` has their titles.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Archived {
+    /// All that were put away or came back.
+    pub sessions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub busy: Vec<String>,
+}
+
+/// What `session.losses` answers: what would go with these sessions and is nowhere else.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Losses {
+    /// The folders that cheaphand made for them and that nobody else works in.
+    pub folders: Vec<String>,
+    pub losses: Vec<String>,
+}
+
+/// A pull request, as `pull.read` tells of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pulled {
+    /// How it stands and its title: `Open · Take the coupon off once`.
+    pub about: String,
+    pub title: String,
+    /// The commit that it was read at.
+    pub head: String,
+    pub diff: String,
 }

@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, Command, OpenSession, Permissions, SessionEntry,
-    SessionList,
+    About, AboutChange, AgentMode, Attachment, Command, Event, OpenSession, Permissions,
+    SessionEntry, SessionList,
 };
 use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick};
 use serde_json::{Value, json};
@@ -176,6 +176,21 @@ pub enum Action {
     Active(bool),
     /// A new session, in this folder or the one in view.
     New(Option<String>),
+    /// Puts a session away with those under it, or brings them back.
+    Away {
+        session: String,
+        on: bool,
+    },
+    /// Asks whether to delete a session, with what would be lost.
+    Remove(String),
+    Rename {
+        session: String,
+        title: String,
+    },
+    /// Tells the person something for a moment.
+    Say(String),
+    /// What can be done with a session of the tree.
+    Row(String),
     /// The button for a new session at the top: asks where, if there is a choice.
     Add,
     /// A new session under this one, with nothing in it yet, where that one works.
@@ -522,8 +537,20 @@ impl Desking {
                 if d.linked == Linked::Up
                     && let Some(t) = d.talk_mut(talk)
                 {
-                    let opens = matches!(*ask, Ask::Open(_));
+                    let opens = matches!(
+                        *ask,
+                        Ask::Open(_) | Ask::Archive { .. } | Ask::Delete { .. }
+                    );
+                    let gone = match &*ask {
+                        Ask::Delete { session } if answer.is_ok() => session.clone(),
+                        _ => String::new(),
+                    };
                     t.chat.answered(*ask, answer);
+                    let open = |t: &&Talk| !gone.is_empty() && t.chat.session == gone;
+                    if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
+                        self.forget(d, id);
+                    }
+                    d.sessions.retain(|s| gone.is_empty() || s.id != gone);
                     if opens {
                         return self.list(d);
                     }
@@ -561,6 +588,35 @@ impl Desking {
                 if on {
                     return self.list(d);
                 }
+            }
+            Action::Away { session, on } => {
+                let title = format!("\"{}\"", d.title_of(&session));
+                d.in_view_mut().chat.ask_about(Ask::Archive {
+                    session,
+                    title,
+                    on,
+                    force: false,
+                });
+            }
+            Action::Remove(session) => {
+                let title = format!("\"{}\"", d.title_of(&session));
+                let ask = Ask::Losses { session, title };
+                d.archive = None;
+                d.in_view_mut().chat.ask_about(ask);
+            }
+            Action::Rename { session, title } => {
+                let cwd = d.entry_of(&session).map(|s| s.cwd.clone());
+                self.go(d, &session, &cwd.unwrap_or_default());
+                d.in_view_mut().chat.command(&format!("rename {title}"));
+            }
+            Action::Say(text) => d.in_view_mut().chat.flash(text),
+            Action::Row(session) => {
+                d.palette = Some(Palette {
+                    purpose: Purpose::Row,
+                    of: session,
+                    text: String::new(),
+                    at: 0,
+                });
             }
             Action::New(cwd) => self.new_talk(d, cwd, ""),
             Action::Add => {
@@ -664,8 +720,10 @@ impl Desking {
                 }
             }
             Action::Palette(purpose) => {
+                let of = d.palette.take().map(|p| p.of).unwrap_or_default();
                 d.palette = purpose.map(|purpose| Palette {
                     purpose,
+                    of,
                     text: String::new(),
                     at: 0,
                 });
@@ -688,9 +746,14 @@ impl Desking {
             Action::Take(at) => {
                 let mut offers = d.offers();
                 if at < offers.len() {
-                    d.palette = None;
-                    let todo = offers.swap_remove(at).go.into_iter();
-                    return Effect::merge(todo.map(|a| self.act(d, a)).collect::<Vec<_>>());
+                    // One that asks for more does so about the same session.
+                    let was = d.palette.take();
+                    let todo = offers.swap_remove(at).go;
+                    if let [Action::Palette(Some(_))] = todo[..] {
+                        d.palette = was;
+                    }
+                    let todo = todo.into_iter().map(|a| self.act(d, a));
+                    return Effect::merge(todo.collect::<Vec<_>>());
                 }
             }
             Action::Pull { attachment, again } => {
@@ -879,6 +942,9 @@ impl Desking {
                 return Effect::merge([asked, self.list(d)]);
             }
             Link::Happened(session, h) => {
+                if matches!(h.event, Event::Sessions) {
+                    return self.list(d);
+                }
                 let front = d.front;
                 let mut ended = false;
                 for t in &mut d.talks {
@@ -993,18 +1059,21 @@ impl Desking {
     }
 
     fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str) {
-        let cwd = cwd.unwrap_or_else(|| d.in_view().chat.cwd.clone());
+        // With no folder it gets one of its own.
+        let cwd = cwd.unwrap_or_default();
         // One that nothing was said in is as good as new.
-        let unused = |t: &&Talk| t.chat.cwd == cwd && !t.chat.has_talk() && !t.chat.busy;
+        let unused = |t: &&Talk| {
+            let c = &t.chat;
+            let there = c.cwd == cwd || cwd.is_empty() && c.folder.space;
+            there && t.parent == parent && !c.has_talk() && !c.busy
+        };
         if let Some(id) = d.talks.iter().find(unused).map(|t| t.id) {
-            if let Some(t) = d.talk_mut(id) {
-                parent.clone_into(&mut t.parent);
-            }
             return d.show(id);
         }
         let id = d.make(&cwd);
         if let Some(t) = d.talk_mut(id) {
             parent.clone_into(&mut t.parent);
+            t.chat.stand_under(parent);
         }
         self.begin(d, id, "");
         d.show(id);
@@ -1106,6 +1175,18 @@ impl Desking {
         match it {
             Do::Typed { text, caret } => c.typed(&text, caret),
             Do::Submit { queue } => {
+                if matches!(c.draft().trim(), "/archived" | "/unarchive") {
+                    c.typed("", 0);
+                    d.in_view_mut().refill += 1;
+                    d.archive = Some(String::new());
+                    return;
+                }
+                if c.draft().trim() == "/sub" && c.has_talk() {
+                    c.typed("", 0);
+                    let (parent, cwd) = (c.session.clone(), c.cwd.clone());
+                    d.in_view_mut().refill += 1;
+                    return self.new_talk(d, Some(cwd), &parent);
+                }
                 if matches!(c.draft().trim(), "/new" | "/clear") {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;

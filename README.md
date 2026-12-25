@@ -155,7 +155,13 @@ The window is here, and the session is on `box`: the files, the commands (`!` to
 
 The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has the tools for its model but not `ask`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
 
-A sub-agent starts none itself unless you let it: `"agent_depth": 2` in the settings allows one more level below the first, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
+A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in the settings changes that: 1 keeps them from starting their own, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
+
+### Other sessions
+
+Sessions are independent: where one stands in the tree is for you, and connects nothing. Ask for it, and the agent starts a session of its own for a task, tells another session something, or reads what was said there, by its title: "tell the docs session to use v2". You are asked each time, with the titles of both, unless your permission mode or a rule for `session` lets it happen. No answer, usage or stop passes between them by itself, a new session starts with the same permission mode, and what another session says never counts as your word: in the turn it leads to, going on to a third one always asks.
+
+That holds for what goes through cheaphand. It doesn't hide anything: conversations are files under `~/.cheaphand/sessions`, which a command that may read your files can read too. The sandbox and a `deny` rule are what keep commands out.
 
 Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, `~/.claude/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
 

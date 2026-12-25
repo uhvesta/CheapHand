@@ -23,6 +23,9 @@ pub enum Purpose {
     New,
     /// What to add to the panel.
     Add,
+    /// What to do with a session of the tree.
+    Row,
+    Rename,
 }
 
 impl Purpose {
@@ -38,6 +41,8 @@ impl Purpose {
             ),
             Self::Link => ("Link to", "A session", "Pick the session to link to"),
             Self::Tag => ("Tag", "A word", "Pick a tag, or write a new one"),
+            Self::Row => ("Session", "What to do", "Do something with this session"),
+            Self::Rename => ("Rename", "A new name", "Write the name it should have"),
             Self::Add => ("Add", "What", "Kept for you: the agent doesn't see it"),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
@@ -52,6 +57,8 @@ impl Purpose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
     pub purpose: Purpose,
+    /// The session that it is about; empty for the one in view.
+    pub of: String,
     pub text: String,
     pub at: usize,
 }
@@ -187,9 +194,19 @@ impl Desk {
         Group::now(self.entry_of(session), open)
     }
 
+    /// The session that the box is about.
+    pub fn meant(&self) -> &str {
+        let of = self.palette.as_ref().map_or("", |p| p.of.as_str());
+        if of.is_empty() {
+            &self.in_view().chat.session
+        } else {
+            of
+        }
+    }
+
     fn change(&self, change: AboutChange) -> Action {
         Action::Change {
-            session: self.in_view().chat.session.clone(),
+            session: self.meant().to_owned(),
             change,
         }
     }
@@ -200,10 +217,11 @@ impl Desk {
             return Vec::new();
         };
         let want = p.text.trim().to_lowercase();
-        let here = &self.in_view().chat.session;
+        let here = &self.meant().to_owned();
         let sessions = |go: &dyn Fn(&SessionEntry) -> Vec<Action>, but: &[&str]| -> Vec<Offer> {
             let fits = |s: &&SessionEntry| {
                 !but.contains(&s.id.as_str())
+                    && s.about.standing != Standing::Archived
                     && (self.title_of(&s.id).to_lowercase().contains(&want)
                         || name_of(&s.cwd).to_lowercase().contains(&want))
             };
@@ -309,6 +327,71 @@ impl Desk {
                     out.push(tag(&word, "a new tag"));
                 }
                 out
+            }
+            Purpose::Row => {
+                let (id, cwd) = (here.clone(), self.entry_of(here).map(|s| s.cwd.clone()));
+                let all = [
+                    (
+                        "Open",
+                        "",
+                        Action::Go {
+                            session: id.clone(),
+                            cwd: cwd.unwrap_or_default(),
+                        },
+                    ),
+                    (
+                        "New session under it",
+                        "with an empty conversation",
+                        Action::Under(id.clone()),
+                    ),
+                    ("Rename", "", Action::Palette(Some(Purpose::Rename))),
+                    (
+                        "Move",
+                        "under another session, or to the top",
+                        Action::Palette(Some(Purpose::Move)),
+                    ),
+                    (
+                        "Status",
+                        "open, shelved or done",
+                        Action::Palette(Some(Purpose::Stand)),
+                    ),
+                    (
+                        "Archive",
+                        "with those under it; nothing is deleted",
+                        Action::Away {
+                            session: id.clone(),
+                            on: true,
+                        },
+                    ),
+                    ("Delete", "asks first", Action::Remove(id)),
+                ];
+                let fits = |a: &(&str, &str, Action)| a.0.to_lowercase().contains(&want);
+                all.into_iter()
+                    .filter(fits)
+                    .map(|(label, hint, go)| Offer {
+                        label: label.to_owned(),
+                        hint: hint.to_owned(),
+                        icon: "",
+                        group: None,
+                        go: vec![go],
+                    })
+                    .collect()
+            }
+            Purpose::Rename => {
+                let title = one_line(p.text.trim());
+                if title.is_empty() {
+                    return Vec::new();
+                }
+                vec![Offer {
+                    label: title.clone(),
+                    hint: format!("in place of {}", self.title_of(here)),
+                    icon: "",
+                    group: None,
+                    go: vec![Action::Rename {
+                        session: here.clone(),
+                        title,
+                    }],
+                }]
             }
             Purpose::Add => {
                 let all = [

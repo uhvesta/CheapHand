@@ -93,6 +93,8 @@ pub(crate) struct Peer {
     heard: Instant,
     /// The sessions it gets the events of.
     pub watching: Vec<String>,
+    /// It asked for the list of sessions, and hears when that changes.
+    pub lists: bool,
 }
 
 /// Sends what there is to send, as long as the wire holds.
@@ -164,6 +166,7 @@ impl Peer {
             taken: 0,
             heard: Instant::now(),
             watching: Vec::new(),
+            lists: false,
         }
     }
 
@@ -216,6 +219,7 @@ impl Peer {
             self.to = std::mem::take(&mut old.to);
             self.taken = old.taken;
             self.watching = std::mem::take(&mut old.watching);
+            self.lists = old.lists;
         }
         let mut o = self.to.lock();
         o.lines.keep();

@@ -1,0 +1,165 @@
+//! What goes from one open session to another. They are independent, and nothing passes between them
+//! by itself: only what an agent does because its user asked for it. The server stands between them.
+
+use std::path::{Path, PathBuf};
+
+use cheaphand_protocol::{AgentMode, Permissions, Rule};
+
+use crate::store::{SessionInfo, list_sessions, session_dir};
+use crate::text::{cut, one_line};
+
+/// What an agent wants of another session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Errand {
+    pub call: String,
+    /// The session, or empty for a new one.
+    pub to: String,
+    /// What it is told. Without it, it is what was said there that is wanted.
+    pub text: String,
+    /// What a new one starts with, besides the folder and the environment.
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+    pub mode: AgentMode,
+    pub permissions: Permissions,
+    /// The rules of the session that asks which let less happen.
+    pub rules: Vec<Rule>,
+}
+
+/// What a session hears from others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Word {
+    /// What came of an errand, and the new session with its title, if one was started.
+    Back {
+        call: String,
+        text: String,
+        ok: bool,
+        new: Option<(String, String)>,
+    },
+    /// A message that another session's agent sent.
+    Told {
+        session: String,
+        title: String,
+        text: String,
+    },
+}
+
+const HEAD: (&str, &str) = (
+    "[This message is from another session, \"",
+    "\", not from the user]\n",
+);
+
+/// A message from another session, as the model reads it.
+pub(crate) fn from_other(title: &str, text: &str) -> String {
+    format!("{}{}{}{text}", HEAD.0, title.replace('"', "'"), HEAD.1)
+}
+
+/// The title and the text of such a message.
+pub(crate) fn read_from_other(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix(HEAD.0)?.split_once(HEAD.1)
+}
+
+/// Whether a title was made from such a message.
+pub(crate) fn is_from_other(title: &str) -> bool {
+    title.starts_with(HEAD.0)
+}
+
+/// How much a session lets happen without a question.
+const fn rank(p: Permissions) -> u8 {
+    match p {
+        Permissions::Never => 0,
+        Permissions::Ask => 1,
+        Permissions::Edits => 2,
+        Permissions::Auto => 3,
+        Permissions::All => 4,
+    }
+}
+
+/// Whether `a` lets more happen than `b`.
+pub(crate) fn looser(a: Permissions, b: Permissions) -> bool {
+    rank(a) > rank(b)
+}
+
+/// How many sessions are named when none or several fit.
+const FEW: usize = 8;
+
+/// The session that `what` means, by its id or its title, other than `but`.
+pub(crate) fn find_session(home: &Path, but: &str, what: &str) -> Result<SessionInfo, String> {
+    let all: Vec<_> = list_sessions(home)
+        .into_iter()
+        .filter(|s| s.id != but && !s.title.is_empty())
+        .collect();
+    let want = what.trim().to_lowercase();
+    let whole = |s: &&SessionInfo| s.id == want || s.title.to_lowercase() == want;
+    let part = |s: &&SessionInfo| s.title.to_lowercase().contains(&want);
+    let mut fit: Vec<_> = all.iter().filter(whole).collect();
+    if fit.is_empty() {
+        fit = all.iter().filter(part).collect();
+    }
+    if let [one] = fit[..] {
+        return Ok(one.clone());
+    }
+    let line = |s: &SessionInfo| format!("\n- {} ({})", cut(&one_line(&s.title), 80), s.id);
+    let (head, list) = if fit.is_empty() {
+        (
+            "No session is called that. The latest:",
+            all.iter().collect(),
+        )
+    } else {
+        ("Several sessions fit. Name one by its id:", fit)
+    };
+    let list: String = list.into_iter().take(FEW).map(line).collect();
+    Err(format!("{head}{list}"))
+}
+
+/// The file in which a session's conversation can be read.
+pub fn conversation_path(home: &Path, id: &str) -> PathBuf {
+    session_dir(home, id).join("conversation.md")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::save_session;
+
+    #[test]
+    fn a_message_from_another_session_is_known_again() {
+        let text = from_other("Fix \"it\"", "do\nthis");
+        assert_eq!(read_from_other(&text), Some(("Fix 'it'", "do\nthis")));
+        assert_eq!(read_from_other("do this"), None);
+    }
+
+    #[test]
+    fn a_session_is_found_by_its_title_or_its_id() {
+        let t = tempfile::tempdir().unwrap();
+        for (used, (id, title)) in [
+            ("a", "Rework the API"),
+            ("b", "Docs"),
+            ("c", "Docs of the API"),
+            ("d", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = SessionInfo {
+                id: id.into(),
+                title: title.into(),
+                used: used as u64,
+                ..SessionInfo::default()
+            };
+            save_session(t.path(), &s).unwrap();
+        }
+        let find = |what: &str| find_session(t.path(), "a", what).map(|s| s.id);
+        assert_eq!(find("docs"), Ok("b".into()), "the whole title comes first");
+        assert_eq!(find("of the api"), Ok("c".into()));
+        assert_eq!(find("c"), Ok("c".into()));
+        assert_eq!(
+            find("doc"),
+            Err(
+                "Several sessions fit. Name one by its id:\n- Docs of the API (c)\n- Docs (b)"
+                    .into()
+            )
+        );
+        assert!(find("rework").unwrap_err().starts_with("No session"));
+    }
+}

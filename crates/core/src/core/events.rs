@@ -198,9 +198,9 @@ impl Core {
             "user.message" => {
                 self.show_due(id, fx);
                 let text = said(data.text("content"));
-                if let Some((title, text)) = crate::family::read_from_above(&text) {
+                if let Some((title, text)) = crate::between::read_from_other(&text) {
                     fx.events.push(Event::Told {
-                        session: String::new(),
+                        from: String::new(),
                         title: title.to_owned(),
                         text: text.to_owned(),
                     });
@@ -216,7 +216,7 @@ impl Core {
                 })
             }
             "session.title_changed"
-                if !self.named && !crate::family::is_from_above(data.text("title")) =>
+                if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
                 self.title = first_line(&said(data.text("title")), 80)
             }
@@ -291,7 +291,7 @@ impl Core {
             }
             "session.idle" => self.turn_over(data.flag("aborted"), now, fx),
             "session.title_changed"
-                if !self.named && !crate::family::is_from_above(data.text("title")) =>
+                if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
                 self.title = first_line(&said(data.text("title")), 80);
                 fx.events.push(Event::Title {

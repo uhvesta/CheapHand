@@ -180,6 +180,10 @@
 /resume zebra
     new, after two turns, while it works, while it asks: · There are no other sessions.
     forked, rewound: [1 other session: 0 lines, ]
+/links
+    always: · Status: Open
+/archived
+    always: · There is nothing in the archive.
 /vim plain
     always: (editor_mode is plain from now on.)
 /nope

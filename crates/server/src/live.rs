@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use cheaphand_core::{Env, Family, Word};
-use cheaphand_protocol::{Command, Event, Happened, Permissions};
+use cheaphand_core::{Env, Word};
+use cheaphand_protocol::{Command, Event, Happened};
 use tokio::sync::mpsc;
 
 /// How much of a running command's output is kept.
@@ -23,25 +23,15 @@ pub(crate) struct Live {
     tasks: bool,
     /// The user's own commands that run.
     own: Vec<String>,
-    /// The sessions that wait for what this one does, each with its call.
-    pub errands: Vec<Errand>,
+    /// A message is on its way to it.
+    coming: bool,
+    /// How much of the log is in the file that others can read.
+    written: Option<usize>,
     /// What it hears from other sessions.
     pub words: mpsc::UnboundedSender<Word>,
-    /// Its environment, and its share of the places for agents.
     pub env: Env,
-    pub family: Family,
-    pub permissions: Permissions,
-    /// The last answer, and what went wrong since the last message.
-    pub answer: String,
-    pub wrong: String,
-}
-
-/// Something that a session does for the one above.
-pub(crate) struct Errand {
-    pub to: String,
-    pub call: String,
-    /// It has the message. Before that an end is that of an earlier turn.
-    pub heard: bool,
+    /// Something went wrong since the last message.
+    pub wrong: bool,
 }
 
 /// The name of an event that only matters until the next of its kind.
@@ -81,17 +71,14 @@ impl Live {
         commands: mpsc::UnboundedSender<Command>,
         words: mpsc::UnboundedSender<Word>,
         env: Env,
-        family: Family,
     ) -> Self {
         Self {
             cwd,
             words,
             env,
-            family,
-            errands: Vec::new(),
-            permissions: Permissions::default(),
-            answer: String::new(),
-            wrong: String::new(),
+            coming: false,
+            written: None,
+            wrong: false,
             commands: Some(commands),
             log: Vec::new(),
             state: BTreeMap::new(),
@@ -103,7 +90,7 @@ impl Live {
 
     /// Whether the model or a command is at work.
     pub fn working(&self) -> bool {
-        self.busy || self.tasks || !self.own.is_empty() || !self.errands.is_empty()
+        self.busy || self.tasks || !self.own.is_empty() || self.coming
     }
 
     /// Whether it still takes commands.
@@ -120,6 +107,17 @@ impl Live {
         &self.log
     }
 
+    /// A message is on its way to it.
+    pub fn told(&mut self) {
+        self.coming = true;
+    }
+
+    /// What the file with its conversation lacks, and whether there is none of this run yet.
+    pub fn unwritten(&mut self) -> (bool, &[Happened]) {
+        let from = self.written.replace(self.log.len());
+        (from.is_none(), &self.log[from.unwrap_or(0)..])
+    }
+
     pub fn title(&self) -> String {
         match self.state.get("title") {
             Some(Happened {
@@ -134,14 +132,14 @@ impl Live {
     pub fn remember(&mut self, h: &Happened) {
         let main = h.agent.is_none();
         match &h.event {
-            Event::Busy if main => self.busy = true,
+            Event::Busy if main => (self.busy, self.coming) = (true, false),
             Event::Idle { .. } if main => self.busy = false,
-            Event::Ready { permissions, .. } | Event::Mode { permissions, .. } if main => {
-                self.permissions = *permissions;
+            Event::User { .. } | Event::Told { .. } if main => {
+                self.wrong = false;
+                // One that is still starting gets to it later, and mustn't be let go of before.
+                self.coming &= !self.busy;
             }
-            Event::User { .. } | Event::Told { .. } if main => self.wrong.clear(),
-            Event::Answer { text } if main => self.answer.clone_from(text),
-            Event::Error { text } if main => self.wrong.clone_from(text),
+            Event::Error { .. } if main => (self.wrong, self.coming) = (true, false),
             Event::Tasks { list } if main => self.tasks = !list.is_empty(),
             Event::ToolStart { id, tool, .. } if tool == "!" => self.own.push(id.clone()),
             Event::ToolEnd { id, .. } => self.own.retain(|o| o != id),
@@ -203,7 +201,6 @@ mod tests {
             mpsc::unbounded_channel().0,
             mpsc::unbounded_channel().0,
             Env::default(),
-            Family::default(),
         );
         events.into_iter().for_each(|e| l.remember(&e.into()));
         l

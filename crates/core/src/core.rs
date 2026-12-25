@@ -27,6 +27,7 @@ use login::Login;
 use permit::Pending;
 use swap::{Stage, Withheld};
 
+use crate::between::{find_session, from_other};
 use crate::config::expand_home;
 use crate::filetools::FileCall;
 use crate::json::Json;
@@ -181,7 +182,7 @@ pub(crate) struct AgentSpec {
     pub kind: String,
     /// Whoever asks goes on, and hears of it when it is done.
     pub background: bool,
-    /// Empty for a sub-agent, `new` for a session of its own, or the id of one to send it to.
+    /// Empty for a sub-agent, `new` for a session of its own, or the id of one that it is for.
     pub session: String,
 }
 
@@ -427,6 +428,10 @@ pub(crate) struct Core {
     retried: bool,
     turn_from: u64,
     spent: Spent,
+    /// The last message came from another session.
+    guest: bool,
+    /// The sessions that calls were found to be about when they were asked about.
+    meant: Vec<(String, String)>,
     landing: Landing,
     /// The start of an answer that may be a word to the harness.
     held: Option<String>,
@@ -760,6 +765,7 @@ impl Core {
             self.queue.push_back(Queued { id, text });
             return self.push_queue(fx);
         }
+        self.guest = false;
         fx.events.push(Event::User { text: text.clone() });
         if !self.ready
             || self.stage != Stage::None
@@ -774,6 +780,27 @@ impl Core {
             fx.call("auth.getStatus", json!({}), Ask::AuthAgain);
         } else {
             self.send(&text, now, fx);
+        }
+    }
+
+    /// Another session's agent says something. It is no word of the user's, and until they say
+    /// something themselves nothing goes on to a further session unasked.
+    pub fn told_by(&mut self, session: String, title: String, text: String, now: u64, fx: &mut Fx) {
+        if self.title.is_empty() {
+            self.title = first_line(&text, 60);
+        }
+        self.prompt(from_other(&title, &text), false, now, fx);
+        self.guest = true;
+        if let Some(e) = fx
+            .events
+            .iter_mut()
+            .find(|e| matches!(e, Event::User { .. }))
+        {
+            *e = Event::Told {
+                from: session,
+                title,
+                text,
+            };
         }
     }
 
@@ -997,7 +1024,21 @@ impl Core {
         };
         let spec = match doer {
             Doer::Agent => {
-                if args.text("task").trim().is_empty() {
+                let mut session = args.text("session").trim().to_owned();
+                if !self.opts.sessions {
+                    if !session.is_empty() {
+                        return refuse(fx, "agent: only a sub-agent can be started here");
+                    }
+                } else if let Some(at) = self.meant.iter().position(|m| m.0 == call) {
+                    session = self.meant.remove(at).1;
+                } else if !session.is_empty() && session != "new" {
+                    match find_session(&self.opts.home, &self.session, &session) {
+                        Ok(s) => session = s.id,
+                        Err(why) => return self.refused(call, why, fx),
+                    }
+                }
+                let told = !args.text("task").trim().is_empty();
+                if !told && matches!(session.as_str(), "" | "new") {
                     return refuse(fx, "agent: task is empty; nothing was started");
                 }
                 return fx.agents.push(AgentSpec {
@@ -1005,7 +1046,7 @@ impl Core {
                     task: args.text("task").to_owned(),
                     kind: args.text("agent").to_owned(),
                     background: args.flag("background"),
-                    session: args.text("session").trim().to_owned(),
+                    session,
                 });
             }
             Doer::Ask => return self.ask_user(call, args, fx),

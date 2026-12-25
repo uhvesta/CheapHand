@@ -42,6 +42,32 @@ pub(super) fn ago(ms: u64) -> String {
     }
 }
 
+/// A session on its way to another place in the tree.
+struct Dragged {
+    session: String,
+    title: String,
+}
+
+/// What shows under the mouse meanwhile.
+struct Carried(String, Look);
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .max_w(px(SIDE))
+            .truncate()
+            .rounded(px(6.))
+            .bg(self.1.raised)
+            .border_1()
+            .border_color(self.1.line)
+            .text_size(px(13.))
+            .text_color(self.1.text)
+            .child(self.0.clone())
+    }
+}
+
 impl Shell {
     /// Makes the lines anew if what they are made of changed.
     pub(super) fn rows_in_step(&mut self, d: &Desk) {
@@ -89,6 +115,17 @@ impl Shell {
             .flex_none()
             .flex()
             .flex_col()
+            .key_context("Tree")
+            .track_focus(&self.tree)
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                let plain = !e.keystroke.modifiers.modified();
+                if plain
+                    && this.tree.is_focused(window)
+                    && this.tree_key(&e.keystroke.key, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .bg(l.side)
             .border_r_1()
             .border_color(l.line)
@@ -138,29 +175,34 @@ impl Shell {
             Linked::Starting => Some(("Connecting", l.faint)),
             Linked::Failed(_) => Some(("No server", l.bad)),
         };
-        div().p(px(6.)).flex().flex_none().items_center().child(
-            div()
-                .id("settings")
-                .h(px(ROW))
-                .px_2()
-                .flex()
-                .flex_1()
-                .items_center()
-                .gap_2()
-                .rounded(px(7.))
-                .text_size(px(13.))
-                .text_color(l.quiet)
-                .cursor_pointer()
-                .hover(move |s| s.bg(l.hover))
-                .on_click(settings)
-                .child(icon("gear", 15.).text_color(l.faint))
-                .child(div().flex_1())
-                .children(
-                    state.map(|(text, color)| {
+        let away = self.button("archive-screen", "archive", false, cx, || Action::Archive);
+        div()
+            .p(px(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(away)
+            .child(
+                div()
+                    .id("settings")
+                    .h(px(ROW))
+                    .px_2()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(7.))
+                    .text_size(px(13.))
+                    .text_color(l.quiet)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(l.hover))
+                    .on_click(settings)
+                    .child(icon("gear", 15.).text_color(l.faint))
+                    .child(div().flex_1())
+                    .children(state.map(|(text, color)| {
                         div().text_size(px(12.)).text_color(color).child(text)
-                    }),
-                ),
-        )
+                    })),
+            )
     }
 
     /// A small button that is only a picture, pressed in while what it shows is there.
@@ -202,6 +244,7 @@ impl Shell {
         let l = self.look;
         let line = div()
             .id(("row", at))
+            .relative()
             .group("row")
             .h(px(ROW))
             .w_full()
@@ -224,6 +267,10 @@ impl Shell {
                 let key = *key;
                 line.gap_1()
                     .px_1()
+                    .drag_over::<Dragged>(move |s, _, _, _| s.bg(l.accent.opacity(0.18)))
+                    .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
+                        this.move_under(d, "-", window, cx);
+                    }))
                     .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(l.faint)
@@ -283,6 +330,129 @@ impl Shell {
         }
     }
 
+    /// Puts what was dragged under another session, or with `-` at the top.
+    fn move_under(&mut self, d: &Dragged, to: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, there) = self.store.with_state(|s| {
+            let host = |id: &str| s.entry_of(id).map(|e| e.host.clone()).unwrap_or_default();
+            (host(&d.session), host(to))
+        });
+        if to != "-" && from != there {
+            return self.send(
+                Action::Say("A session stays on the machine that it runs on.".into()),
+                window,
+                cx,
+            );
+        }
+        let change = cheaphand_protocol::AboutChange::Move { parent: to.into() };
+        let session = d.session.clone();
+        self.send(Action::Change { session, change }, window, cx);
+    }
+
+    /// Which session a line is, for the keys.
+    fn node_at(&self, at: usize) -> Option<&Node> {
+        match self.rows.get(at) {
+            Some(Row::Session(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Puts the keys on the tree, at the session in view.
+    pub(super) fn on_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.with_state(|d| !d.sidebar) {
+            self.send(Action::Sidebar, window, cx);
+        }
+        let front = |r: &Row| matches!(r, Row::Session(n) if n.front);
+        let first = |r: &Row| matches!(r, Row::Session(_));
+        let at = self.rows.iter().position(front);
+        let at = at.or_else(|| self.rows.iter().position(first));
+        self.tree_at = at
+            .and_then(|at| self.node_at(at))
+            .map(|n| n.session.clone());
+        self.tree.focus(window, cx);
+        cx.notify();
+    }
+
+    fn tree_row(&self) -> Option<(usize, Node)> {
+        let id = self.tree_at.as_ref()?;
+        let is = |r: &Row| matches!(r, Row::Session(n) if n.session == *id);
+        let at = self.rows.iter().position(is)?;
+        Some((at, self.node_at(at)?.clone()))
+    }
+
+    /// A key that was pressed while the tree has them.
+    pub(super) fn tree_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((at, n)) = self.tree_row() else {
+            if matches!(key, "up" | "down") {
+                self.on_tree(window, cx);
+                return self.tree_at.is_some();
+            }
+            return false;
+        };
+        let id = n.session.clone();
+        let mut to = None;
+        match key {
+            "down" => to = (at + 1..self.rows.len()).find(|i| self.node_at(*i).is_some()),
+            "up" => to = (0..at).rev().find(|i| self.node_at(*i).is_some()),
+            "home" => to = (0..at).find(|i| self.node_at(*i).is_some()),
+            "end" => {
+                to = (at + 1..self.rows.len())
+                    .rev()
+                    .find(|i| self.node_at(*i).is_some())
+            }
+            "right" if n.under && !n.open => self.send(Action::Fold(id), window, cx),
+            "right" if n.under => to = Some(at + 1),
+            "left" if n.under && n.open => self.send(Action::Fold(id), window, cx),
+            "left" => {
+                to = (0..at)
+                    .rev()
+                    .find(|i| self.node_at(*i).is_some_and(|o| o.depth < n.depth));
+            }
+            "enter" => {
+                self.send(n.go(), window, cx);
+                self.write_on(window, cx);
+            }
+            "space" | "menu" => self.send(Action::Row(id), window, cx),
+            "n" => {
+                self.send(Action::Under(id), window, cx);
+                self.write_on(window, cx);
+            }
+            "a" => self.send(
+                Action::Away {
+                    session: id,
+                    on: true,
+                },
+                window,
+                cx,
+            ),
+            "delete" | "backspace" => {
+                self.send(Action::Remove(id), window, cx);
+                self.write_on(window, cx);
+            }
+            "f2" => {
+                self.send(Action::Row(id), window, cx);
+                self.send(
+                    Action::Palette(Some(crate::aside::Purpose::Rename)),
+                    window,
+                    cx,
+                );
+            }
+            "escape" => self.write_on(window, cx),
+            _ => return false,
+        }
+        if let Some(to) = to {
+            self.tree_at = self.node_at(to).map(|n| n.session.clone());
+            self.side_list
+                .scroll_to_item(to, gpui::ScrollStrategy::Nearest);
+        }
+        cx.notify();
+        true
+    }
+
     fn session(
         &self,
         line: gpui::Stateful<gpui::Div>,
@@ -305,8 +475,33 @@ impl Shell {
         } else {
             l.text
         };
+        let menu = n.session.clone();
+        let over = n.session.clone();
+        let taken = Dragged {
+            session: n.session.clone(),
+            title: n.title.clone(),
+        };
+        let keys = self.tree_at.as_deref() == Some(n.session.as_str());
         line.gap(px(6.))
             .pl(px(4. + 16. * n.depth as f32))
+            .when(keys, |e| e.border_1().border_color(l.accent))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.send(Action::Row(menu.clone()), window, cx);
+                }),
+            )
+            .when(!n.session.is_empty(), |e| {
+                e.on_drag(taken, move |d, _, _, cx| {
+                    cx.new(|_| Carried(d.title.clone(), l))
+                })
+            })
+            .drag_over::<Dragged>(move |s, _, _, _| s.bg(l.accent.opacity(0.18)))
+            .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                if d.session != over {
+                    this.move_under(d, &over, window, cx);
+                }
+            }))
             .cursor_pointer()
             .text_color(text)
             .when(n.front, |e| e.bg(l.picked))
@@ -371,9 +566,15 @@ impl Shell {
             .child(
                 div()
                     .id(("under", at))
-                    .size(px(18.))
-                    .hidden()
-                    .group_hover("row", |s| s.flex())
+                    .size(px(20.))
+                    // It takes no room: what is only laid out while the mouse is there can go
+                    // between the two steps of a frame.
+                    .absolute()
+                    .right(px(4.))
+                    .flex()
+                    .bg(if n.front { l.picked } else { l.side })
+                    .invisible()
+                    .group_hover("row", |s| s.visible())
                     .flex_none()
                     .items_center()
                     .justify_center()

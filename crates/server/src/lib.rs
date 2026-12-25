@@ -1,12 +1,13 @@
 //! The local server: sessions that any number of front ends can watch, behind a socket that only
 //! the user can open.
 
-mod family;
+mod between;
 mod folder;
 mod hub;
 mod live;
 mod peer;
 mod plugins;
+mod tree;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
