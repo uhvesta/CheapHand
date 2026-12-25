@@ -70,6 +70,6 @@ pub use skills::{Skill, SkillFrom};
 pub use spaces::{drop_empty_space, losses, make_space, remove_space, space_of, spaces_left};
 pub use store::{
     Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
-    save_about, session_dir, sessions_beside, sweep_output, time_of,
+    put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
 };
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

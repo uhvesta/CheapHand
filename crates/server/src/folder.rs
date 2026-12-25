@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, checkouts, describe_settings, list_sessions, load_about, markdown_of, now_ms,
-    open_worktree, project_files, review, set_setting,
+    Config, Env, Kit, SessionInfo, checkouts, describe_settings, list_sessions, load_about,
+    markdown_of, now_ms, open_worktree, project_files, review, sessions_beside, set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -28,6 +28,11 @@ pub(crate) enum Task {
     /// The saved sessions, with those that are open here and whether each is at work.
     List {
         cwd: String,
+        open: Vec<Here>,
+    },
+    /// The chats beside a session.
+    Beside {
+        main: String,
         open: Vec<Here>,
     },
     About {
@@ -142,7 +147,15 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
 
 pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     Ok(match t {
-        Task::List { cwd, open } => json_of(list(home, &cwd, &open)),
+        Task::List { cwd, open } => {
+            let fits =
+                |s: &SessionInfo| cwd.is_empty() || s.cwd == Path::new(&cwd) || s.damaged.is_some();
+            json_of(list(home, list_sessions(home), fits, &open))
+        }
+        Task::Beside { main, open } => {
+            let fits = |s: &SessionInfo| s.origin.from == main;
+            json_of(list(home, sessions_beside(home), fits, &open))
+        }
         Task::About {
             session,
             live,
@@ -234,16 +247,17 @@ pub(crate) struct Here {
     pub failed: bool,
 }
 
-/// The sessions of one folder or of all, latest first.
-fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
-    let all = list_sessions(home);
+/// Those of these sessions that fit.
+fn list(
+    home: &Path,
+    all: Vec<SessionInfo>,
+    fits: impl Fn(&SessionInfo) -> bool,
+    open: &[Here],
+) -> SessionList {
     let now = now_ms();
     let rewound = all.iter().filter(|s| s.origin.how == "rewind");
     let left: Vec<_> = rewound.map(|s| s.origin.from.clone()).collect();
-    let of_folder = all
-        .into_iter()
-        .filter(|s| cwd.is_empty() || s.cwd == Path::new(cwd) || s.damaged.is_some());
-    let entry = |s: cheaphand_core::SessionInfo| {
+    let entry = |s: SessionInfo| {
         let here = open.iter().find(|h| h.id == s.id);
         SessionEntry {
             cwd: s.cwd.display().to_string(),
@@ -266,7 +280,7 @@ fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
         }
     };
     SessionList {
-        sessions: of_folder.map(entry).collect(),
+        sessions: all.into_iter().filter(fits).map(entry).collect(),
     }
 }
 

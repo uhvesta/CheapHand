@@ -226,6 +226,15 @@ pub fn sessions_beside(home: &Path) -> Vec<SessionInfo> {
     all
 }
 
+/// Has a chat stand beside another session than it did.
+pub fn put_beside(home: &Path, id: &str, main: &str) -> io::Result<()> {
+    let Some(mut s) = load_session(home, id).filter(|s| s.origin.is_beside()) else {
+        return Ok(());
+    };
+    main.clone_into(&mut s.origin.from);
+    save_session(home, &s)
+}
+
 fn all_sessions(home: &Path) -> Vec<SessionInfo> {
     let names = fs::read_dir(home.join("sessions"))
         .into_iter()

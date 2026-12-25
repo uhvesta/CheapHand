@@ -5,7 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use cheaphand_core::{
-    Start, conversation_path, keep_draft, load_session, said_path, sessions_beside, told_in,
+    Start, conversation_path, keep_draft, load_session, put_beside, said_path, sessions_beside,
+    told_in,
 };
 use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
 
@@ -26,11 +27,49 @@ impl Hub {
         of.is_some_and(|b| b.0 == main)
     }
 
+    /// A rewind goes on as another session, and the chats beside the one it left behind go along.
+    pub(crate) fn take_along(&mut self, main: &str) {
+        let home = &self.s.home;
+        let mut left = Vec::new();
+        let mut at = main.to_owned();
+        while let Some(o) = load_session(home, &at).map(|s| s.origin)
+            && o.how == "rewind"
+            && !left.contains(&o.from)
+        {
+            at.clone_from(&o.from);
+            left.push(o.from);
+        }
+        if left.is_empty() {
+            return;
+        }
+        for (id, l) in &mut self.live {
+            if let Some(b) = l.beside.as_mut().filter(|b| left.contains(&b.0)) {
+                main.clone_into(&mut b.0);
+                let _ = put_beside(home, id, main);
+            }
+        }
+        for s in sessions_beside(home) {
+            if left.contains(&s.origin.from) {
+                // Without it the chat only stays where it was.
+                let _ = put_beside(home, &s.id, main);
+            }
+        }
+    }
+
     /// Whoever asks for the chat beside a session gets the one there is, or a new one that goes
     /// by what holds there.
     pub(crate) fn beside(&self, mut o: OpenSession) -> Result<OpenSession, RpcError> {
-        if o.beside.is_empty() || !o.resume.is_empty() {
+        if o.beside.is_empty() {
             return Ok(o);
+        }
+        if !o.resume.is_empty() {
+            let of = load_session(&self.s.home, &o.resume).map(|s| s.origin);
+            return match of {
+                Some(of) if !of.is_beside() || of.from != o.beside => {
+                    Err(RpcError::failed("That chat is beside another session."))
+                }
+                _ => Ok(o),
+            };
         }
         if o.side.is_empty() {
             "side".clone_into(&mut o.side);

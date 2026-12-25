@@ -90,6 +90,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("goal_turns", Number, "0", &[], "How many turns a goal may take before it pauses. 0 is no limit."),
     setting("most_credits", Number, "0", &[], "How many AI credits autopilot or a goal may use after your last message before it wraps up. 0 is no limit."),
     setting("plan_model", Text, "", &[], "The model for plan mode; the session's own takes over again to carry the plan out. Empty plans with the session's."),
+    setting("side_model", Text, "", &[], "The model that a new side chat begins with, alone or with how hard it thinks, such as NAME high. Empty takes the session's."),
     setting("judge_model", Text, "", &[], "The model that checks commands under auto. Empty takes the session's."),
     setting("notify", Text, "away", &["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
     setting("notify_on", List, "done, question, error", &[], "What to tell you of: done, question and error."),

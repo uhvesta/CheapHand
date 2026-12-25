@@ -513,6 +513,15 @@ impl Hub {
                 self.reply(peer, id, Ok(json!({"stopped": self.stopping})));
                 return Ok(());
             }
+            "session.list" if !text("beside").is_empty() => {
+                let main = text("beside");
+                self.take_along(&main);
+                let open = self.live.iter().filter(|(_, l)| l.open());
+                Task::Beside {
+                    open: open.map(|(i, l)| self.here(i, l)).collect(),
+                    main,
+                }
+            }
             "session.list" => {
                 if let Some(p) = self.peers.get_mut(&peer) {
                     p.lists = true;
@@ -707,6 +716,11 @@ impl Hub {
         for s in &ids {
             let watched = |p: &(&u64, &Peer)| *p.0 != peer && p.1.watching.contains(s);
             let Some(l) = self.live.get(s) else { continue };
+            if l.beside.is_some() && l.open() && self.peers.iter().any(|p| watched(&p)) {
+                return Err(RpcError::failed(
+                    "This chat is open in another window. Close it there first.",
+                ));
+            }
             if l.open() && (l.working() || self.peers.iter().any(|p| watched(&p))) {
                 return Err(RpcError::failed(format!("The session {s} is open.")));
             }
@@ -897,6 +911,9 @@ impl Hub {
 
     /// Opens a session, or joins the client to one that is open already.
     fn open(&mut self, peer: u64, id: Value, o: OpenSession) {
+        if !o.beside.is_empty() {
+            self.take_along(&o.beside);
+        }
         let o = match self.beside(o) {
             Ok(o) => o,
             Err(e) => return self.reply(peer, &id, Err(e)),

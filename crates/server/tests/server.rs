@@ -1402,6 +1402,188 @@ async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
     r.end(&f).await;
 }
 
+async fn chats(f: &Front, main: &str) -> Vec<cheaphand_protocol::SessionEntry> {
+    let v = f.client.call("session.list", json!({"beside": main})).await;
+    let list: cheaphand_protocol::SessionList = serde_json::from_value(v.unwrap()).unwrap();
+    list.sessions
+}
+
+/// Several chats beside a session, each with its own model, that are closed, found again, emptied,
+/// summarized and deleted, while the session hears of none of it.
+#[tokio::test]
+async fn side_chats_are_kept_apart_from_the_session_and_found_again() {
+    let script = Script::new([says("Main one."), says("Main two.")]).when(
+        SIDE,
+        [
+            says("First."),
+            says("Second."),
+            says("Third."),
+            says("Fourth."),
+            says("Fifth."),
+        ],
+    );
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = talked(&r, &mut f, &r.new_session(), "begin").await;
+    let model = r.w.model.asked()[0]["model"].clone();
+    assert!(chats(&f, &main).await.is_empty());
+
+    // Another model answers there, and the session keeps its own.
+    let first = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    f.ready().await;
+    let quick = Command::Model {
+        id: "quick".into(),
+        effort: String::new(),
+    };
+    f.client.command(&first.session, &quick).await.unwrap();
+    f.until(|e| matches!(e, Event::ModelChanged { .. })).await;
+    f.say(&first.session, "the first question").await;
+    assert_eq!(f.idle().await, first.session);
+    assert_eq!(r.w.model.asked().last().unwrap()["model"], "quick");
+    f.say(&main, "go on").await;
+    assert_eq!(f.idle().await, main);
+    assert_eq!(r.w.model.asked().last().unwrap()["model"], model);
+
+    // Emptied: another with nothing of the first.
+    f.client.leave(&first.session).await.unwrap();
+    let anew = OpenSession {
+        anew: true,
+        model: "deep".into(),
+        ..beside(&r, &main, "side")
+    };
+    let second = f.client.open(&anew).await.unwrap();
+    f.ready().await;
+    assert_ne!(second.session, first.session);
+    let known: Vec<_> = chats(&f, &main).await.into_iter().map(|s| s.id).collect();
+    assert_eq!(known, [first.session.as_str()], "an empty one isn't listed");
+    f.say(&second.session, "the second question").await;
+    assert_eq!(f.idle().await, second.session);
+    let asked = r.w.model.asked().pop().unwrap();
+    assert_eq!(asked["model"], "deep");
+    assert!(!asked.to_string().contains("the first question"));
+
+    // Summarized with words of one's own, there alone.
+    let compact = Command::Compact {
+        focus: String::new(),
+        with: "it was the second".into(),
+        label: String::new(),
+        from: String::new(),
+        to: String::new(),
+        show: false,
+    };
+    let main_log = std::fs::read(r.w.path("home/sessions").join(&main).join("context.jsonl"));
+    f.client.command(&second.session, &compact).await.unwrap();
+    let (of, _) = f.until(|e| matches!(e, Event::Pill { .. })).await;
+    assert_eq!(of, second.session);
+    f.say(&second.session, "and then?").await;
+    assert_eq!(f.idle().await, second.session);
+    let asked = r.w.model.asked().pop().unwrap().to_string();
+    assert!(
+        asked.contains("it was the second") && !asked.contains("Second."),
+        "{asked}"
+    );
+    assert_eq!(
+        std::fs::read(r.w.path("home/sessions").join(&main).join("context.jsonl")).ok(),
+        main_log.ok()
+    );
+
+    // Both are found again by another window after a restart of theirs, each with its model.
+    f.client.leave(&second.session).await.unwrap();
+    let mut g = r.front().await;
+    let known: Vec<_> = chats(&g, &main)
+        .await
+        .into_iter()
+        .map(|s| (s.title, s.model, s.how))
+        .collect();
+    let want = [
+        ("the second question", "deep"),
+        ("the first question", "quick"),
+    ];
+    let want = want.map(|(t, m)| (t.to_owned(), m.to_owned(), "side".to_owned()));
+    assert_eq!(known, want);
+    let earlier = |id: &str, main: &str| OpenSession {
+        resume: id.into(),
+        ..beside(&r, main, "side")
+    };
+    let back = g
+        .client
+        .open(&earlier(&first.session, &main))
+        .await
+        .unwrap();
+    assert_eq!(back.session, first.session);
+    g.until(|e| matches!(e, Event::Answer { text } if text == "First."))
+        .await;
+    if !back.joined {
+        g.ready().await;
+    }
+    g.say(&first.session, "again").await;
+    g.idle().await;
+    let asked = r.w.model.asked().pop().unwrap();
+    assert_eq!(asked["model"], "quick");
+    assert!(asked.to_string().contains("the first question"));
+    // One that is another session's isn't this one's, and neither is the session itself.
+    let other = talked(&r, &mut g, &r.new_session(), "other").await;
+    for (id, main) in [(&first.session, &other), (&main, &main)] {
+        assert!(g.client.open(&earlier(id, main)).await.is_err());
+    }
+
+    // One that another window has open isn't deleted under it, and one that goes takes nothing
+    // along.
+    let gone = json!({"sessions": [first.session], "force": true});
+    let why = f.client.call("session.delete", gone.clone()).await;
+    assert!(why.unwrap_err().message.contains("another window"));
+    g.client.call("session.delete", gone).await.unwrap();
+    let left: Vec<_> = chats(&g, &main).await.into_iter().map(|s| s.id).collect();
+    assert_eq!(left, [second.session.as_str()]);
+    assert_eq!(g.client.sessions("").await.unwrap().sessions.len(), 2);
+    drop(g);
+    r.end(&f).await;
+}
+
+/// A rewind goes on as another session, which has the chats that were beside it.
+#[tokio::test]
+async fn side_chats_go_along_with_a_rewind() {
+    let script = Script::new([says("One."), says("Two.")]).when(SIDE, [says("Aside.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = talked(&r, &mut f, &r.new_session(), "one").await;
+    f.say(&main, "two").await;
+    f.idle().await;
+    let side = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    f.ready().await;
+    f.say(&side.session, "what was it?").await;
+    f.idle().await;
+    f.client.command(&main, &Command::Points).await.unwrap();
+    let (_, e) = f.until(|e| matches!(e, Event::Points { .. })).await;
+    let Event::Points { list, .. } = e else {
+        unreachable!()
+    };
+    let back = Command::Rewind {
+        at: list[1].id.clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    f.client.command(&main, &back).await.unwrap();
+    let (_, e) = f.until(|e| matches!(e, Event::Moved { .. })).await;
+    let Event::Moved { to: now, .. } = e else {
+        unreachable!()
+    };
+    assert_ne!(now, main);
+    f.client.open(&r.again(&now)).await.unwrap();
+    f.ready().await;
+    let there = f.client.open(&beside(&r, &now, "side")).await.unwrap();
+    assert_eq!(there.session, side.session);
+    let ids: Vec<_> = chats(&f, &now).await.into_iter().map(|s| s.id).collect();
+    assert_eq!(ids, [side.session]);
+    assert!(chats(&f, &main).await.is_empty());
+    r.end(&f).await;
+}
+
 #[tokio::test]
 async fn an_intent_is_worked_out_beside_and_pinned() {
     let one = "Is this it?\n\n```intent\nWhat: bills for shops\nDone when: they print\n```";
