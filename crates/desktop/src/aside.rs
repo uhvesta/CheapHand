@@ -9,7 +9,7 @@ use cheaphand_view::{Body, Chat, Entry};
 
 use crate::beside::{Stands, What};
 use crate::changes::Changes;
-use crate::desk::{Action, Desk, Do};
+use crate::desk::{Action, Desk, Do, Talk};
 use crate::machines::short;
 use crate::tree::{Group, name_of, parents};
 
@@ -23,8 +23,9 @@ pub enum Purpose {
     Tag,
     Attach,
     New,
-    /// The folder that the session in view works in.
+    /// The folder that the session in view works in, and what to do with that.
     Folder,
+    Place,
     /// The other machines, adding one, and what to do with one.
     Machines,
     Machine,
@@ -46,7 +47,7 @@ impl Purpose {
         match self {
             Self::Go => (
                 "",
-                "Search sessions",
+                "Search sessions, commands and settings",
                 "Go to a session, or paste the link of a pull request",
             ),
             Self::Stand => ("Status", "Pick one", "Where this session stands"),
@@ -86,6 +87,7 @@ impl Purpose {
                 "A folder, or its path",
                 "Pick the folder that this session works in",
             ),
+            Self::Place => ("Folder", "What to do", "Where this session works"),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
                 "Attach",
@@ -174,6 +176,8 @@ pub enum PageOf {
     Turn(u64),
     /// All that this checkout changed.
     Checkout(String),
+    /// All that the session in view changed.
+    Session,
 }
 
 pub enum Reading {
@@ -341,6 +345,35 @@ impl Desk {
         out
     }
 
+    /// What can be done with the folder of the session in view.
+    fn place_offers(&self, want: &str) -> Vec<Offer> {
+        let c = &self.in_view().chat;
+        let path = Do::Copy(c.cwd.clone(), "the path".to_owned());
+        let shown = cheaphand_text::tilde(&c.cwd, &c.home);
+        let change = if c.has_talk() {
+            "in a new session, for this one stays where it is"
+        } else {
+            ""
+        };
+        let mut all = vec![
+            ("Copy the path", shown.as_str(), Action::Do(path)),
+            (
+                "Open the folder",
+                "",
+                Action::OpenFolder(Some(c.cwd.clone())),
+            ),
+            ("Open a terminal in it", "", Action::Terminals),
+            (
+                "Work in another folder",
+                change,
+                Action::Palette(Some(Purpose::Folder)),
+            ),
+        ];
+        // What is on another machine, no program here can open.
+        all.retain(|a| c.host.is_empty() || !matches!(a.2, Action::OpenFolder(_)));
+        listed(all, want)
+    }
+
     /// What tells a session from others of the same name that show: its folder, or else how long
     /// ago it was used. Nothing where its name does.
     pub fn apart(&self, s: &SessionEntry) -> String {
@@ -457,6 +490,7 @@ impl Desk {
                         vec![Action::Do(Do::Slash("pr list".to_owned()))],
                     ));
                 }
+                out.extend(self.finds(&want));
                 out
             }
             Purpose::Stand => Standing::ALL
@@ -545,7 +579,7 @@ impl Desk {
             Purpose::Row => {
                 let (id, cwd) = (here.clone(), self.entry_of(here).map(|s| s.cwd.clone()));
                 let unread = self.entry_of(here).is_some_and(|s| s.about.unread > 0);
-                let all = [
+                let all = vec![
                     (
                         "Open",
                         "",
@@ -592,17 +626,7 @@ impl Desk {
                     ),
                     ("Delete", "asks first", Action::Remove(id)),
                 ];
-                let fits = |a: &(&str, &str, Action)| a.0.to_lowercase().contains(&want);
-                all.into_iter()
-                    .filter(fits)
-                    .map(|(label, hint, go)| Offer {
-                        label: label.to_owned(),
-                        hint: hint.to_owned(),
-                        icon: "",
-                        group: None,
-                        go: vec![go],
-                    })
-                    .collect()
+                listed(all, &want)
             }
             Purpose::Rename => {
                 let title = one_line(p.text.trim());
@@ -687,6 +711,7 @@ impl Desk {
                 out
             }
             Purpose::Folder => self.folder_offers(p.text.trim()),
+            Purpose::Place => self.place_offers(&want),
             Purpose::Attach => {
                 let read = Attachment::read(&p.text);
                 read.into_iter()
@@ -707,8 +732,76 @@ impl Desk {
     }
 }
 
+/// Things to do as lines of the box: those whose name has `want` in it.
+fn listed(all: Vec<(&str, &str, Action)>, want: &str) -> Vec<Offer> {
+    let fits = |a: &(&str, &str, Action)| a.0.to_lowercase().contains(want);
+    let one = |(label, hint, go): (&str, &str, Action)| Offer {
+        label: label.to_owned(),
+        hint: hint.to_owned(),
+        icon: "",
+        group: None,
+        go: vec![go],
+    };
+    all.into_iter().filter(fits).map(one).collect()
+}
+
+/// What a session changed as the files are now, whatever was taken back or put aside since.
+#[derive(Default)]
+pub struct Changed {
+    /// The last entry there was when it was asked for.
+    asked: Option<u64>,
+    read: u64,
+    pub text: String,
+    /// Nothing until it is known.
+    pub files: Option<Vec<FileChange>>,
+}
+
+impl Changed {
+    /// Whether it is to be asked for: the conversation came to rest with something new in it.
+    pub(crate) fn wants(&mut self, c: &Chat) -> bool {
+        let last = c.entries.last().map(|e| e.key);
+        let may = |e: &Entry| e.changed() || matches!(e.body, Body::Pill(_));
+        let wants = c.ready && !c.busy && self.asked != last && c.entries.iter().any(may);
+        if wants {
+            self.asked = last;
+        }
+        wants
+    }
+
+    /// Takes over what came of that. Whether there is something new to read.
+    pub(crate) fn take(&mut self, c: &Chat) -> bool {
+        let Some((of, text, n)) = &c.since_turn else {
+            return false;
+        };
+        if !of.is_empty() || *n == self.read {
+            return false;
+        }
+        self.read = *n;
+        let now = Changes::read(text);
+        if now.files.is_empty() && !text.trim().is_empty() {
+            // It says why there is none.
+            return false;
+        }
+        self.text.clone_from(text);
+        let one = |f: crate::changes::File| FileChange {
+            path: f.name,
+            add: f.add as u64,
+            del: f.del as u64,
+            ..FileChange::default()
+        };
+        self.files = Some(now.files.into_iter().map(one).collect());
+        true
+    }
+}
+
+/// The files that a session changed: as they are, or as its turns tell until that is known.
+pub fn files_changed(t: &Talk) -> Vec<FileChange> {
+    let known = t.changed.files.clone();
+    known.unwrap_or_else(|| files_of(&t.chat))
+}
+
 /// The files that a conversation changed, each with all that was added and taken away.
-pub fn files_of(c: &Chat) -> Vec<FileChange> {
+fn files_of(c: &Chat) -> Vec<FileChange> {
     let mut out: Vec<FileChange> = Vec::new();
     for e in &c.entries {
         let Body::Changed { files, .. } = &e.body else {

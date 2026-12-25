@@ -18,6 +18,11 @@ fn last(s: &Scene, method: &str) -> Value {
     s.asked(method).last().cloned().unwrap_or(Value::Null)
 }
 
+fn at_end(s: &mut Scene) -> bool {
+    let shell = s.shell.clone();
+    s.cx.update(|cx| shell.read(cx).at_end())
+}
+
 fn asks(s: &mut Scene, call: &str) {
     s.all([
         user("Run the tests"),
@@ -25,31 +30,63 @@ fn asks(s: &mut Scene, call: &str) {
         start(call, "bash", "cargo test"),
         permission(call, "cargo test", &["bash(cargo test:*)"]),
     ]);
-    s.wait(1_000);
+    s.pass(1_000);
 }
 
 #[test]
 fn a_word_answers_a_question() {
     let mut s = Scene::ready();
-    for (n, (says, want)) in [("yes", "once"), ("p", "session"), ("No", "no")]
-        .into_iter()
-        .enumerate()
-    {
-        let call = n.to_string();
-        asks(&mut s, &call);
-        let before = s.asked("session.answer").len();
+    for (n, says) in ["yes", "p", "No"].into_iter().enumerate() {
+        // It was written before the question came.
         s.write(says);
+        asks(&mut s, &n.to_string());
+        let before = s.asked("session.answer").len();
         if n == 0 {
             s.check("answer-by-word");
         }
         s.press("enter");
         let all = s.asked("session.answer");
         assert_eq!(all.len(), before + 1, "{says}: {all:?}");
-        println!("{says} is {want}: {}", all[before]);
         assert_eq!(s.drafts().0, "");
         s.on(Event::Idle { aborted: false });
     }
     assert!(s.asked("session.prompt").is_empty());
+}
+
+#[test]
+fn one_key_answers_while_nothing_is_written() {
+    let mut s = Scene::ready();
+    let answers = |s: &Scene| s.asked("session.answer").len();
+    for (n, key) in ["y", "a", "n", "2"].into_iter().enumerate() {
+        asks(&mut s, &n.to_string());
+        s.write(key);
+        assert_eq!(answers(&s), n + 1, "{key}: {:?}", s.asked("session.answer"));
+        assert_eq!(s.drafts().0, "");
+        s.on(Event::Idle { aborted: false });
+    }
+    let decisions: Vec<_> = s.asked("session.answer");
+    assert_ne!(decisions[0], decisions[1]);
+    // Any other letter is the beginning of words, and so is one of those after it.
+    asks(&mut s, "9");
+    s.write("don't, my friend");
+    assert_eq!(answers(&s), 4);
+    assert_eq!(s.drafts().0, "don't, my friend");
+    s.press("enter");
+    assert_eq!(answers(&s), 5);
+}
+
+#[test]
+fn one_that_just_came_takes_no_key_yet() {
+    let mut s = Scene::ready();
+    s.all([
+        user("Run the tests"),
+        Event::Busy,
+        start("1", "bash", "cargo test"),
+        permission("1", "cargo test", &[]),
+    ]);
+    s.write("y");
+    assert!(s.asked("session.answer").is_empty());
+    assert_eq!(s.drafts().0, "y");
 }
 
 /// A side chat asks in the same words, and names the folder that its answer holds for.
@@ -69,8 +106,7 @@ fn a_side_chat_names_the_folder_it_asks_about() {
     );
     s.wait(1_000);
     s.check("side-asks");
-    s.write("yes");
-    s.press("enter");
+    s.write("y");
     assert_eq!(last(&s, "session.answer")["session"], "s2");
 }
 
@@ -260,10 +296,6 @@ fn sending_goes_to_the_end() {
     s.image();
     s.scroll(30.);
     s.image();
-    let at_end = |s: &mut Scene| {
-        let shell = s.shell.clone();
-        s.cx.update(|cx| shell.read(cx).at_end())
-    };
     assert!(!at_end(&mut s));
     s.write("And the invoice");
     s.press("enter");
@@ -337,4 +369,171 @@ fn the_model_of_new_sessions_has_its_list() {
     assert_eq!(model["value"], "quick");
     done(&mut s);
     s.check("settings-after");
+}
+
+#[test]
+fn settings_go_by_the_keys() {
+    let mut s = Scene::ready();
+    s.press("ctrl-,");
+    s.calm();
+    // Down to the first, and on to the colors.
+    s.press("down down down right");
+    s.press("enter");
+    assert_eq!(
+        last(&s, "settings.set"),
+        json!({"key": "theme", "value": "light"})
+    );
+    // It stays there, and the next one is a switch.
+    s.press("down space");
+    assert_eq!(last(&s, "settings.set")["key"], "colorblind");
+    s.check("settings-keys");
+    // Tab goes on from there.
+    s.press("tab enter");
+    assert_eq!(last(&s, "settings.set")["key"], "notify");
+    s.press("escape");
+    s.write("on");
+    assert_eq!(s.drafts().0, "on");
+}
+
+#[test]
+fn a_color_holds_in_every_session_at_once() {
+    let mut s = wide();
+    let other = |s: &mut Scene| {
+        s.send(Action::Go {
+            session: "blog".into(),
+            cwd: "/home/me/blog".into(),
+        });
+    };
+    other(&mut s);
+    let light = s.ground();
+    let (x, y) = s.row("Checkout page");
+    s.click(x, y);
+    s.send(Action::SetSetting {
+        key: "theme".into(),
+        value: "dark".into(),
+    });
+    let dark = s.ground();
+    assert_ne!(light, dark);
+    other(&mut s);
+    assert_eq!(s.ground(), dark);
+    // Another window changed it back.
+    s.set("theme", "light");
+    s.happened("", Event::Settings.into());
+    assert_eq!(s.ground(), light);
+}
+
+#[test]
+fn commands_and_settings_are_found_too() {
+    let mut s = Scene::ready();
+    s.write("half a thought");
+    s.press("ctrl-k");
+    s.write("dark");
+    s.press("enter");
+    let one = |key: &str, value: &str| json!({"key": key, "value": value});
+    assert!(s.asked("settings.set").is_empty(), "it is dark already");
+    s.press("escape ctrl-k");
+    s.write("light");
+    s.check("finds");
+    s.press("enter");
+    assert_eq!(last(&s, "settings.set"), one("theme", "light"));
+    // A command is given as if it had been typed, and what was being written stays.
+    s.press("ctrl-k");
+    s.write("/context");
+    s.press("enter");
+    assert_eq!(s.asked("session.context").len(), 1);
+    assert_eq!(s.drafts().0, "half a thought");
+    // One that needs words waits for them.
+    s.press("ctrl-k");
+    s.write("/renam");
+    s.press("enter");
+    assert_eq!(s.drafts().0, "/rename half a thought");
+}
+
+#[test]
+fn the_folder_is_always_there_to_copy() {
+    let mut s = Scene::ready();
+    s.all([user("Hi"), answer("Hello."), Event::Idle { aborted: false }]);
+    s.click(290., 33.);
+    s.check("folder-menu");
+    s.press("enter");
+    assert_eq!(*s.outside.copied.lock().unwrap(), ["/home/me/shop"]);
+}
+
+#[test]
+fn what_a_command_says_comes_into_view() {
+    let mut s = Scene::ready();
+    for n in 0..30 {
+        s.all([user(&format!("Say {n}")), answer("One.\n\nTwo.")]);
+    }
+    s.on(Event::Idle { aborted: false });
+    s.scroll(30.);
+    assert!(!at_end(&mut s));
+    // By the list of commands, where Enter only takes a line.
+    s.write("/context");
+    s.press("enter");
+    s.on(Event::Context {
+        parts: Vec::new(),
+        loaded: Vec::new(),
+        limit: 100,
+        compact_at: 0,
+        profile: "full".into(),
+    });
+    assert!(at_end(&mut s));
+    // One that is longer than the window begins at its top.
+    s.write("/help");
+    s.press("enter");
+    s.calm();
+    assert!(!at_end(&mut s));
+    s.check("help");
+}
+
+#[test]
+fn an_archived_session_opens_with_a_click() {
+    let mut s = Scene::ready();
+    let mut old = session("old", "shop", "Try another cache", 50 * HOUR);
+    old.about.standing = cheaphand_protocol::Standing::Archived;
+    s.set_sessions(vec![old]);
+    s.send(Action::Archive);
+    s.check("archive-rows");
+    // The panel would only be in the way there.
+    s.send(Action::Panel);
+    s.check("archive-rows");
+    s.click(700., 148.);
+    assert_eq!(last(&s, "session.open")["resume"], "old");
+}
+
+#[test]
+fn files_changed_are_as_the_files_are() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.send(Action::Panel);
+    let changed = |turn: &str, add, del| Event::Changed {
+        turn: turn.into(),
+        files: vec![file("src/cart.rs", "changed", add, del)],
+    };
+    s.all([
+        user("Fix it"),
+        answer("Done."),
+        changed("t1", 2, 2),
+        Event::Idle { aborted: false },
+        user("And again"),
+        answer("Done."),
+        changed("t2", 2, 2),
+        Event::Idle { aborted: false },
+    ]);
+    let want = json!({"session": S, "turn": "", "since": true});
+    assert_eq!(last(&s, "session.diff"), want);
+    s.on(Event::Diff {
+        turn: String::new(),
+        since: true,
+        text: PULL.into(),
+    });
+    s.check("files-as-they-are");
+    // Taking a turn back says so in the conversation, and the files are looked at again.
+    let before = s.asked("session.diff").len();
+    s.on(Event::Note {
+        text: "1 file was put back.".into(),
+    });
+    assert_eq!(s.asked("session.diff").len(), before + 1);
+    s.click(1100., 97.);
+    assert!(s.has_page());
 }

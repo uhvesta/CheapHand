@@ -123,3 +123,13 @@ fn panes_side_by_side() {
     s.calm();
     s.check("panes-1920");
 }
+
+/// What there is to pick from goes under its name where both have no room beside each other.
+#[test]
+fn settings_have_room_everywhere() {
+    let mut s = Scene::sized(360., 700., "light").readied();
+    s.send(Action::Settings);
+    s.check("narrow-settings");
+    s.resize(760., 700.);
+    s.check("narrow-settings-760");
+}

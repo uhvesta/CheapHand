@@ -144,7 +144,7 @@ impl Shell {
             .with_state(|d| d.in_view().chat.flashed().is_some() && d.in_view().chat.hints())
     }
 
-    fn at(&self, window: &Window, cx: &Context<Self>) -> At {
+    pub(super) fn at(&self, window: &Window, cx: &Context<Self>) -> At {
         let on = |f: FocusHandle| f.is_focused(window);
         let words = |i: &gpui::Entity<gpui::base::input::InputState>| {
             let i = i.read(cx);
@@ -283,6 +283,7 @@ impl Shell {
             window.focus_next(cx);
         }
         self.by_tab = true;
+        self.on_setting(window);
         if self.tree.is_focused(window) {
             self.tree_at_front(cx);
         } else if let Some((pane, key)) = self.block(window)

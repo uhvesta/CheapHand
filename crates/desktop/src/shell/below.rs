@@ -175,7 +175,7 @@ impl Shell {
             )
         });
         let (mode, mode_color) = match c.mode {
-            AgentMode::Chat => ("Chat", l.quiet),
+            AgentMode::Chat => ("Chat", l.faint),
             AgentMode::Plan => ("Plan", l.accent),
             AgentMode::Autopilot => ("Autopilot", l.accent),
         };
@@ -191,7 +191,10 @@ impl Shell {
         // What can wait shows once the hand is at the box; the commands show it too.
         let waits = |e: AnyElement| {
             div()
-                .flex_none()
+                // It is the first to give way in a narrow window.
+                .flex_shrink(1000.)
+                .min_w_0()
+                .overflow_hidden()
                 .invisible()
                 .group_hover("box", |s| s.visible())
                 .child(e)
@@ -223,15 +226,10 @@ impl Shell {
                     .items_center()
                     .gap_1()
                     .child(self.how_it_runs(c, cx))
-                    .map(|e| {
+                    .child({
                         let slash = Do::Slash("mode".into());
-                        let mode = self.pill("mode", mode.into(), mode_color, slash, cx);
-                        let mode = mode.into_any_element();
-                        if c.mode == AgentMode::Chat {
-                            e.child(waits(mode))
-                        } else {
-                            e.child(mode)
-                        }
+                        self.pill("mode", mode.into(), mode_color, slash, cx)
+                            .reach(&l)
                     })
                     .children(goal)
                     .child(div().flex_1())
@@ -291,12 +289,11 @@ impl Shell {
             open(|p| matches!(p, Pick::Model(_) | Pick::Setting(_))),
             "model",
         );
-        let (text, color) = match c.permissions {
-            Permissions::Ask => ("Asks first", l.quiet),
-            Permissions::Edits => ("Edits run", l.accent),
-            Permissions::Auto => ("Auto-approve", l.warn),
-            Permissions::All => ("Everything runs", l.warn),
-            Permissions::Never => ("Never asks", l.accent),
+        let text = crate::settings::runs(c.permissions);
+        let color = match c.permissions {
+            Permissions::Ask => l.quiet,
+            Permissions::Auto | Permissions::All => l.warn,
+            Permissions::Edits | Permissions::Never => l.accent,
         };
         div()
             .flex()
@@ -309,6 +306,8 @@ impl Shell {
             )
             .child(
                 self.pill("model", model_of(c).into(), l.quiet, models, cx)
+                    .flex_shrink(1.)
+                    .min_w_0()
                     .reach(&l),
             )
     }
@@ -335,7 +334,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
             .on_click(self.does(it, cx))
-            .child(text)
+            .child(div().min_w_0().truncate().child(text))
     }
 
     // ------------------------------------------------------------ over the message box

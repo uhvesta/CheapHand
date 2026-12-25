@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, Window, div};
 use super::Shell;
 use super::panel::WIDE as PANEL;
 use super::side::SIDE;
-use crate::desk::Action;
+use crate::desk::{Action, Desk};
 
 /// A window narrower than this has no room for the sessions beside the conversation.
 const NARROW: f32 = 760.;
@@ -38,7 +38,9 @@ fn width(window: &Window) -> f32 {
 
 impl Shell {
     pub(super) fn split(&self, window: &Window) -> (bool, bool, f32) {
-        let (sessions, panel) = self.store.with_state(|d| (d.sidebar, d.panel));
+        // What the panel holds is about the session in view, which those pages aren't.
+        let of = |d: &Desk| d.panel && d.settings.is_none() && d.archive.is_none();
+        let (sessions, panel) = self.store.with_state(|d| (d.sidebar, of(d)));
         split(width(window), sessions, panel)
     }
 

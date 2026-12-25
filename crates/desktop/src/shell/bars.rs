@@ -4,9 +4,11 @@ use cheaphand_text::plural;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
 
-use super::Shell;
+use super::reach::Reach as _;
 use super::room::Drawer;
 use super::side::SIDE;
+use super::{Shell, icon};
+use crate::aside::Purpose;
 use crate::desk::Action;
 use crate::machines::short;
 
@@ -21,7 +23,7 @@ impl Shell {
         // Its button stands over the sessions, if they stand there.
         let (sidebar, panel, _) = self.split(window);
         let panel = panel || self.drawer == Some(Drawer::Panel);
-        let (title, under, color) = store.with_state(|d| {
+        let (title, under, color, folder, session, page) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let title = if c.session.is_empty() {
                 "New session".to_owned()
@@ -41,6 +43,9 @@ impl Shell {
                 under = format!("on {host}{dot}{under}");
             }
             let mut color = l.faint;
+            let page = d.settings.is_some() || d.archive.is_some();
+            let folder = cheaphand_text::tilde(&c.cwd, &c.home);
+            let folder = if page { String::new() } else { folder };
             let title = if d.settings.is_some() {
                 let on = if host.is_empty() {
                     String::new()
@@ -61,7 +66,7 @@ impl Shell {
             } else {
                 title
             };
-            (title, under, color)
+            (title, under, color, folder, c.session.clone(), page)
         });
         div()
             .h(px(TOP))
@@ -92,24 +97,57 @@ impl Shell {
                     .min_w_0()
                     .child(
                         div()
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, _, window, cx| {
+                                    if !session.is_empty() {
+                                        window.prevent_default();
+                                        this.send(Action::Row(session.clone()), window, cx);
+                                    }
+                                }),
+                            )
                             .truncate()
                             .text_size(px(13.5))
                             .line_height(px(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .when(!under.is_empty(), |e| {
-                        e.child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.5))
-                                .line_height(px(15.))
-                                .text_color(color)
-                                .child(under),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.5))
+                            .line_height(px(15.))
+                            .text_color(color)
+                            .when(!under.is_empty(), |e| {
+                                e.child(div().mr_2().min_w_0().truncate().child(under))
+                            })
+                            .when(!folder.is_empty(), |e| e.child(self.folder(folder, cx))),
+                    ),
             )
-            .child(self.button("panel", "panel-right", panel, cx, || Action::Panel))
+            .when(!page, |e| {
+                e.child(self.button("panel", "panel-right", panel, cx, || Action::Panel))
+            })
             .into_any_element()
+    }
+
+    /// Where the session works, which a click tells more of.
+    fn folder(&self, folder: String, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let l = self.look;
+        div()
+            .id("place")
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(4.))
+            .text_color(l.faint)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(l.text))
+            .on_click(self.sends(|| Action::Palette(Some(Purpose::Place)), cx))
+            .reach(&l)
+            .child(icon("folder", 11.).text_color(l.faint))
+            .child(div().min_w_0().truncate().child(folder))
     }
 }

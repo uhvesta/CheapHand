@@ -123,11 +123,9 @@ pub enum Row {
         key: &'static str,
         name: &'static str,
         open: bool,
-    },
-    Group {
-        group: Group,
-        count: usize,
-        on: bool,
+        /// Those that call for the user, the most pressing first. They stand beside the name, so
+        /// that the lines under it stay where they are when there is one more or none any more.
+        calls: Vec<Calls>,
     },
     /// A machine that sessions are on; the empty name is this one.
     Machine {
@@ -140,6 +138,16 @@ pub enum Row {
     Session(Node),
     /// Room between two parts.
     Gap,
+}
+
+/// How many sessions stand like this, and whether only those show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Calls {
+    pub group: Group,
+    pub count: usize,
+    pub on: bool,
+    /// The one, where there is only one.
+    pub one: Option<Box<Node>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,7 +236,8 @@ pub fn parents(sessions: &[SessionEntry]) -> HashMap<&str, &str> {
     up
 }
 
-pub fn rows(d: &Desk) -> Vec<Row> {
+/// The lines of the tree. Sessions among `held` stay in that order, whatever happens meanwhile.
+pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
     let mut nodes: Vec<(Node, usize)> = Vec::new();
     // What isn't saved yet is the newest.
     for t in d.talks.iter().rev() {
@@ -244,13 +253,27 @@ pub fn rows(d: &Desk) -> Vec<Row> {
         nodes.push((node(d, Some(s), t), i));
     }
     tell_apart(d, &mut nodes);
+    if !held.is_empty() {
+        let place = |n: &Node| held.iter().position(|h| *h == n.session);
+        // One that came meanwhile goes to the end, where it moves nothing.
+        nodes.sort_by_key(|n| place(&n.0).unwrap_or(usize::MAX));
+    }
     let mut out = Vec::new();
-    // Only what there is something to say about takes room: the rest is found by looking for it.
+    let mut calls = Vec::new();
     for group in Group::ALL {
-        let count = nodes.iter().filter(|n| n.0.group == group).count();
-        if (group.calls() && count > 0) || d.only == Some(group) {
-            let on = d.only == Some(group);
-            out.push(Row::Group { group, count, on });
+        let mut all = nodes.iter().filter(|n| n.0.group == group);
+        let first = all.next();
+        let count = usize::from(first.is_some()) + all.count();
+        let on = d.only == Some(group);
+        if (group.calls() && count > 0) || on {
+            let one = first.filter(|_| count == 1);
+            let one = one.map(|n| Box::new(n.0.clone()));
+            calls.push(Calls {
+                group,
+                count,
+                on,
+                one,
+            });
         }
     }
     let here = Machine::default();
@@ -270,7 +293,12 @@ pub fn rows(d: &Desk) -> Vec<Row> {
     if !out.is_empty() {
         out.push(Row::Gap);
     }
-    head(d, &mut out, "sessions", "Sessions");
+    out.push(Row::Head {
+        key: "sessions",
+        name: "Sessions",
+        open: d.shows("sessions"),
+        calls,
+    });
     if d.shows("sessions") {
         sessions(d, nodes, &mut out);
     }
@@ -297,11 +325,6 @@ fn tell_apart(d: &Desk, nodes: &mut [(Node, usize)]) {
             };
         }
     }
-}
-
-fn head(d: &Desk, out: &mut Vec<Row>, key: &'static str, name: &'static str) {
-    let open = d.shows(key);
-    out.push(Row::Head { key, name, open });
 }
 
 fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {

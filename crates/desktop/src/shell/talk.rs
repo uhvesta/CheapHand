@@ -23,6 +23,8 @@ use crate::desk::{Action, Do};
 pub(super) const WIDE: f32 = 780.;
 /// How many entries keep their laid out text when they are out of view.
 const KEPT: usize = 160;
+/// How long the answer to a command is waited for, in milliseconds.
+const PATIENCE: u64 = 10_000;
 
 /// Formatted text, kept until its entry changes.
 pub(super) struct Kept {
@@ -65,6 +67,8 @@ pub(super) struct Pane {
     pub blocks: HashMap<u64, (u64, FocusHandle)>,
     /// Something was opened or folded at the end, which the list was at until then.
     held: bool,
+    /// A command was given: the last entry there was then, and when.
+    given: Option<(u64, u64)>,
 }
 
 impl Default for Pane {
@@ -81,6 +85,7 @@ impl Default for Pane {
             news: None,
             blocks: HashMap::new(),
             held: false,
+            given: None,
         }
     }
 }
@@ -253,6 +258,51 @@ impl Pane {
                 }
             }
             self.news = now;
+        }
+    }
+
+    /// A command was given in `c`. Whoever gave it wants to see what it says, wherever they were
+    /// reading.
+    pub fn listen(&mut self, c: &Chat) {
+        self.given = Some((c.entries.iter().map(|e| e.key).max().unwrap_or(0), c.now));
+    }
+
+    /// Brings the answer to a command into view once it is there: its end, or where it begins if
+    /// it is longer than what shows.
+    pub fn mind_answer(&mut self, c: &Chat) {
+        let Some((was, since)) = self.given else {
+            return;
+        };
+        let says = |e: &Entry| {
+            e.key > was
+                && !matches!(
+                    e.body,
+                    Body::Hello
+                        | Body::User(_)
+                        | Body::Answer(_)
+                        | Body::Thinking(_)
+                        | Body::Call(_)
+                )
+        };
+        let Some(at) = c.entries.iter().position(says) else {
+            if c.now > since + PATIENCE && !c.compacting {
+                self.given = None;
+            }
+            return;
+        };
+        self.given = None;
+        let lines = |t: &str| t.lines().map(|l| 1 + l.len() / 110).sum::<usize>();
+        let high = px(22.) * lines(&c.entries[at].source().0) as f32;
+        let Some(item_ix) = self.items.iter().position(|i| i.at == at) else {
+            return;
+        };
+        if at + 1 == c.entries.len() && high < self.list.viewport_bounds().size.height * 0.8 {
+            self.list.set_follow_mode(FollowMode::Tail);
+        } else {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(-12.),
+            });
         }
     }
 

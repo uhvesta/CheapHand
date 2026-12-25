@@ -1,7 +1,7 @@
 //! The settings as this window shows them: the ones that people change first, in its own words, and
 //! under that all others as the server tells of them.
 
-use cheaphand_protocol::{SettingKind, SettingView};
+use cheaphand_protocol::{Permissions, SettingKind, SettingView};
 use cheaphand_view::Chat;
 
 /// How a setting is changed here.
@@ -38,7 +38,22 @@ pub struct Part {
     pub lines: Vec<Line>,
 }
 
+/// The settings that are this window's, and not those of the machine that a session is on.
+pub const LOOKS: [&str; 2] = ["theme", "colorblind"];
+
+/// What runs without asking, in the words that are used for it everywhere in the window.
+pub const fn runs(p: Permissions) -> &'static str {
+    match p {
+        Permissions::Ask => "Asks first",
+        Permissions::Edits => "Edits run",
+        Permissions::Auto => "Auto-approve",
+        Permissions::All => "Everything runs",
+        Permissions::Never => "Never asks",
+    }
+}
+
 type Said = (&'static str, &'static str, &'static str, Choices);
+type Named = (&'static str, &'static str, Option<&'static str>);
 type Choices = &'static [(&'static str, &'static str)];
 
 const FEW: &[(&str, &[Said])] = &[
@@ -48,10 +63,10 @@ const FEW: &[(&str, &[Said])] = &[
             ("model", "Model", "", &[]),
             (
                 "effort",
-                "How hard it thinks",
+                "How hard the model thinks",
                 "For models that let you choose.",
                 &[
-                    ("", "Its own way"),
+                    ("", "As it is made"),
                     ("low", "Low"),
                     ("medium", "Medium"),
                     ("high", "High"),
@@ -59,23 +74,23 @@ const FEW: &[(&str, &[Said])] = &[
             ),
             (
                 "permissions",
-                "Runs without asking",
-                "",
+                "What runs without asking",
+                "What only reads always does. With Auto-approve another model decides.",
                 &[
-                    ("ask", "Only reading"),
-                    ("edits", "Edits too"),
-                    ("auto", "What fits your ask"),
-                    ("all", "Everything"),
-                    ("never", "Reading, and never asks"),
+                    ("ask", runs(Permissions::Ask)),
+                    ("edits", runs(Permissions::Edits)),
+                    ("auto", runs(Permissions::Auto)),
+                    ("all", runs(Permissions::All)),
+                    ("never", runs(Permissions::Never)),
                 ],
             ),
             (
                 "mode",
-                "Begins with",
-                "",
+                "How a session begins",
+                "Plan looks around and writes a plan first.",
                 &[
                     ("chat", "Chat"),
-                    ("plan", "A plan"),
+                    ("plan", "Plan"),
                     ("autopilot", "Autopilot"),
                 ],
             ),
@@ -102,7 +117,7 @@ const FEW: &[(&str, &[Said])] = &[
             ),
             (
                 "details",
-                "What tools did",
+                "How much of a tool's work shows",
                 "A click always opens the rest.",
                 &[
                     ("folded", "One line"),
@@ -133,7 +148,7 @@ const FEW: &[(&str, &[Said])] = &[
         &[
             (
                 "notify",
-                "Tell you",
+                "Notify you",
                 "",
                 &[
                     ("away", "While you're elsewhere"),
@@ -143,10 +158,10 @@ const FEW: &[(&str, &[Said])] = &[
             ),
             (
                 "notify_on",
-                "About",
+                "What to notify you of",
                 "",
                 &[
-                    ("done", "Finished"),
+                    ("done", "Finished work"),
                     ("question", "Questions"),
                     ("error", "Errors"),
                 ],
@@ -158,14 +173,14 @@ const FEW: &[(&str, &[Said])] = &[
         &[
             (
                 "compact",
-                "Summarize them by itself",
+                "Summarize long conversations",
                 "So that they can go on.",
                 &[],
             ),
             (
                 "compact_at",
-                "Once this full",
-                "More settings also take a share such as 60%, or tokens such as 400k.",
+                "Summarize once the context is this full",
+                "Under more settings it can be any share, or a number of tokens.",
                 &[
                     ("", "When it must"),
                     ("50%", "50%"),
@@ -177,71 +192,136 @@ const FEW: &[(&str, &[Said])] = &[
     ),
 ];
 
-/// Where the rest goes, by key, with a name that people know.
-const MORE: &[(&str, &[(&str, &str)])] = &[
+/// Where the rest goes, by key, with a name that people know, and with what is said of it where the
+/// server's words would only say the name again.
+const MORE: &[(&str, &[Named])] = &[
     (
         "Safety",
         &[
-            ("sandbox", "Keep commands in a sandbox"),
-            ("sandbox_network", "Let the sandbox use the network"),
-            ("allow", "Always runs"),
-            ("ask", "Always asks"),
-            ("deny", "Never runs"),
-            ("trusted", "Trusted folders"),
-            ("snapshots", "Remember files before each message"),
+            ("sandbox", "Keep commands in a sandbox", None),
+            (
+                "sandbox_network",
+                "Let the sandbox use the network",
+                Some(""),
+            ),
+            (
+                "allow",
+                "What always runs",
+                Some("Rules, such as bash(npm test:*) or server/tool."),
+            ),
+            (
+                "ask",
+                "What is always asked about",
+                Some("Rules like those above."),
+            ),
+            (
+                "deny",
+                "What never runs",
+                Some("Rules like those above, whatever else is allowed."),
+            ),
+            (
+                "trusted",
+                "Trusted folders",
+                Some("Their instructions, skills, plugins and servers are loaded."),
+            ),
+            (
+                "snapshots",
+                "Remember files before each message",
+                Some("So that /rewind can bring them back."),
+            ),
         ],
     ),
     (
         "Agent",
         &[
-            ("questions", "Let it ask you things"),
-            ("agents", "Let it use sub-agents"),
-            ("agent_depth", "Levels of sub-agents"),
-            ("plan_model", "Model for plans"),
-            ("judge_model", "Model that checks commands"),
-            ("autopilot_turns", "Autopilot goes on by itself, times"),
-            ("goal_turns", "Most turns for a goal"),
-            ("most_credits", "Most AI credits at a stretch"),
-            ("bash_timeout", "Seconds a command may run"),
-            ("output_limit", "Bytes of output it reads"),
+            ("questions", "Let the model ask you questions", Some("")),
+            ("agents", "Let the model use sub-agents", Some("")),
+            ("agent_depth", "Levels of sub-agents", None),
+            ("plan_model", "Model for plans", None),
+            (
+                "judge_model",
+                "Model that checks commands",
+                Some("With Auto-approve. Left empty, the session's own."),
+            ),
+            (
+                "autopilot_turns",
+                "How often autopilot goes on by itself",
+                Some("Before it stops for you. 0 is no limit."),
+            ),
+            (
+                "goal_turns",
+                "Turns for a goal at most",
+                Some("Then it pauses. 0 is no limit."),
+            ),
+            (
+                "most_credits",
+                "AI credits for one message at most",
+                Some("For autopilot and goals, which wrap up then. 0 is no limit."),
+            ),
+            (
+                "bash_timeout",
+                "Seconds a command may run",
+                Some("When the model names no limit."),
+            ),
+            (
+                "output_limit",
+                "Bytes of a command's output for the model",
+                Some(""),
+            ),
         ],
     ),
     (
         "Prompt and context",
         &[
-            ("profile", "Profile"),
-            ("profile_rules", "Profiles by model"),
-            ("prompt_file", "A prompt of your own"),
-            ("compact_at", "Summarize once this full"),
-            ("compact_rules", "The same by model"),
-            ("compact_keep", "Every summary keeps"),
+            ("profile", "Prompt and tools", None),
+            ("profile_rules", "Prompt and tools, by model", None),
+            ("prompt_file", "A prompt of your own", None),
+            (
+                "compact_at",
+                "Summarize once the context is this full",
+                Some("A share such as 60%, or tokens such as 400k. Left empty, when it must."),
+            ),
+            ("compact_rules", "Summarize sooner or later, by model", None),
+            (
+                "compact_keep",
+                "What every summary keeps",
+                Some("In your words."),
+            ),
         ],
     ),
     (
         "Skills, plugins and servers",
         &[
-            ("skill_dirs", "More folders of skills"),
-            ("skills_off", "Skills switched off"),
-            ("plugins", "More plugins"),
-            ("plugins_off", "Plugins switched off"),
-            ("mcp_servers", "MCP servers"),
-            ("tools", "More of Copilot's tools"),
+            ("skill_dirs", "More folders of skills", Some("")),
+            ("skills_off", "Skills switched off", Some("")),
+            ("plugins", "More plugins", Some("Or folders of them.")),
+            ("plugins_off", "Plugins switched off", Some("")),
+            ("mcp_servers", "MCP servers", Some("")),
+            ("tools", "More of Copilot's tools", None),
         ],
     ),
     (
         "This computer",
         &[
-            ("machines", "Other machines"),
-            ("notify_command", "Command for each notification"),
-            ("provider", "A model provider of your own"),
-            ("runtime", "Copilot runtime"),
+            (
+                "machines",
+                "Other machines",
+                Some("Their sessions show beside those here."),
+            ),
+            ("notify_command", "Command for each notification", None),
+            ("provider", "A model provider of your own", None),
+            (
+                "runtime",
+                "Copilot runtime",
+                Some("The path of the program, if it isn't to be cheaphand's own."),
+            ),
         ],
     ),
     (
         "In the terminal",
         &[
-            ("editor_mode", "Keys of the message box"),
-            ("status_command", "Command for the status line"),
+            ("editor_mode", "Keys of the message box", None),
+            ("status_command", "Command for the status line", None),
         ],
     ),
 ];
@@ -261,10 +341,13 @@ fn how(s: &SettingView) -> How {
 }
 
 /// All settings that the server tells of, each once, but for one that is picked first and written
-/// under more.
-pub fn parts(c: &Chat) -> Vec<Part> {
+/// under more. `own` are those of this computer.
+pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
     let all = &c.settings.settings;
-    let find = |key: &str| all.iter().find(|s| s.key == key);
+    let find = |key: &str| {
+        let from = if LOOKS.contains(&key) { own } else { all };
+        from.iter().find(|s| s.key == key)
+    };
     let mut out = Vec::new();
     let mut named: Vec<&str> = Vec::new();
     for (name, lines) in FEW {
@@ -311,9 +394,13 @@ pub fn parts(c: &Chat) -> Vec<Part> {
         how: how(s),
     };
     for (name, lines) in MORE {
-        let there = lines.iter().filter_map(|(key, says)| {
+        let there = lines.iter().filter_map(|(key, says, about)| {
             named.push(key);
-            Some(line(find(key)?, says))
+            let mut line = line(find(key)?, says);
+            if let Some(about) = about {
+                (*about).clone_into(&mut line.about);
+            }
+            Some(line)
         });
         out.push(Part {
             name,

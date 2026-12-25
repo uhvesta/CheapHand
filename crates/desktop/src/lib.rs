@@ -8,6 +8,8 @@ pub mod beside;
 pub mod changes;
 pub mod desk;
 pub mod drafts;
+mod finds;
+pub mod keys;
 pub mod live;
 pub mod look;
 pub mod machines;

@@ -10,7 +10,7 @@ use gpui::{
 use super::reach::Reach as _;
 use super::side::{color_of, dot};
 use super::{Click, Shell, icon};
-use crate::aside::{Purpose, files_of, last_change, pulls_said};
+use crate::aside::{Purpose, files_changed, last_change, pulls_said};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
 use crate::tree::{Group, ago};
@@ -289,8 +289,10 @@ impl Shell {
             out.push(self.part(d, "panel:attachments", name, vec![], inner, cx));
         }
 
-        let files = files_of(c);
-        if !files.is_empty() {
+        let files = files_changed(d.in_view());
+        let whole = d.in_view().changed.files.is_some();
+        // What was all taken back still has a checkout to look at.
+        if !files.is_empty() || c.entries.iter().any(cheaphand_view::Entry::changed) {
             let mut inner: Vec<AnyElement> = Vec::new();
             for (i, f) in files.iter().take(FEW).enumerate() {
                 let key = last_change(c, &f.path).map_or(0, |e| e.key);
@@ -302,7 +304,16 @@ impl Shell {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .on_click(self.sends(move || Action::Changes(key), cx))
+                        .on_click(self.sends(
+                            move || {
+                                if whole {
+                                    Action::SessionChanges
+                                } else {
+                                    Action::Changes(key)
+                                }
+                            },
+                            cx,
+                        ))
                         .reach(&l)
                         .child(div().flex_1().min_w_0().truncate().child(f.path.clone()))
                         .child(plus_minus(f.add, f.del, &l))

@@ -112,6 +112,40 @@ A key or a click answers a question only once it has been there for a moment, so
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS).
 
+## In the desktop app
+
+What it shows and does is the same as in the terminal, with the sessions as a tree at the left and, in a panel that Ctrl-Shift-I opens, what you keep about a session at the right. Under the title stands the folder that the session works in: a click copies its path, opens it or picks another. On a Mac it is Cmd in place of Ctrl, but for Ctrl-Tab and the terminal.
+
+| Keys | What they do |
+| --- | --- |
+| **In the message box** |  |
+| Enter | Sends; Shift-Enter starts a line, Ctrl-Enter sends once the turn is over |
+| Esc | Stops the turn; twice it goes back to an earlier message |
+| Up, Ctrl-R | Earlier messages, one by one or to search |
+| Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |
+| Ctrl-Shift-M | The model |
+| Ctrl-F | Finds words in the conversation |
+| Ctrl-Shift-B | Puts the command that runs into the background |
+| Y, A, P, N | Answer a question while nothing is written; so do its numbers, or Up, Down and Enter |
+| **Around** |  |
+| Ctrl-K | Goes to a session, a command or a setting |
+| Ctrl-N, Ctrl-O | A new session, or one in another folder |
+| Ctrl-Tab, Ctrl-Shift-Tab | The next session and the one before; so do Ctrl-Alt-Down and Ctrl-Alt-Up |
+| Tab | Goes to what can be opened or pressed, Up and Down from block to block, Enter opens, Esc goes back |
+| Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
+| Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
+| Ctrl-Shift-X, Ctrl-, | The archive, and the settings |
+| Ctrl-W, Ctrl-Q | Close the window, and leave |
+| **Beside the conversation** |  |
+| Ctrl-Shift-R | All changes of the checkout |
+| Ctrl-Shift-Enter | Sends your comments on the changes |
+| Ctrl-Shift-E | What the agent writes, as it writes it |
+| Ctrl-Shift-A | The sub-agents; Ctrl-[ and Ctrl-] go from one to the next |
+| Ctrl-<code>&#96;</code> | A terminal in the session's folder |
+| Ctrl-Shift-U | Marks the session as unread |
+
+On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll. `/help` shows all this in the window.
+
 ## Going back, branching off and summing up
 
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.

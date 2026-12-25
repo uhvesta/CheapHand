@@ -9,19 +9,20 @@ use std::time::Duration;
 use cheaphand_client::{News, Question};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, Command, Event, IntentTo, NoteChange, OpenSession,
-    Permissions, SessionEntry, Spot,
+    Permissions, SessionEntry, SettingView, SettingsView, Spot,
 };
 use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Side, Wanted};
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
-use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
+use crate::aside::{Changed, Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, What};
 use crate::changes::spot_of;
 use crate::drafts::{Drafts, Place};
 use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
+use crate::settings::LOOKS;
 use crate::shells::Typing;
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
@@ -33,23 +34,6 @@ const RELIST: Duration = Duration::from_secs(15);
 
 /// How long what isn't sent yet may wait to be written down.
 const JOT: Duration = Duration::from_millis(400);
-
-/// What the message box says of this front end's keys.
-pub const KEYS_HELP: &str = if cfg!(target_os = "macos") {
-    "Enter sends, Shift-Enter starts a line, Cmd-Enter sends once the turn is over.\n\
-     Shift-Tab changes how it works, Cmd-Shift-P what runs without asking.\n\
-     Esc stops the turn, twice it goes back to an earlier message.\n\
-     Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
-     A long text that you paste is one pill, which Tab or a click opens and Backspace takes out.\n\
-     Cmd-N starts a session, Cmd-O one in another folder, Cmd-B hides the sessions."
-} else {
-    "Enter sends, Shift-Enter starts a line, Ctrl-Enter sends once the turn is over.\n\
-     Shift-Tab changes how it works, Ctrl-Shift-P what runs without asking.\n\
-     Esc stops the turn, twice it goes back to an earlier message.\n\
-     Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
-     A long text that you paste is one pill, which Tab or a click opens and Backspace takes out.\n\
-     Ctrl-N starts a session, Ctrl-O one in another folder, Ctrl-B hides the sessions."
-};
 
 /// What a part of a message box is to be replaced with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +64,8 @@ pub struct Talk {
     pub intent_open: bool,
     /// Why comments couldn't be sent.
     pub unsent_why: String,
+    /// The files as the session left them.
+    pub changed: Changed,
     /// When the user last looked, counted in switches.
     shown: u64,
     /// The one that waits for this one's pull request, and shows until it is there.
@@ -125,6 +111,8 @@ pub struct Desk {
     pub palette: Option<Palette>,
     /// What is looked for among the archived sessions, while those are in view.
     pub archive: Option<String>,
+    /// The settings of this computer, by which the window looks whatever session is in view.
+    pub own: Vec<SettingView>,
     /// The page with the settings is in view.
     pub settings: Option<SettingsPage>,
     pub page: Option<Page>,
@@ -160,6 +148,8 @@ pub struct Desk {
     refilled: HashSet<String>,
     /// The user wants to pick a folder with the system's own dialog.
     pub browses: bool,
+    /// And to see this one.
+    pub opens: Option<String>,
 }
 
 /// How far the page with the settings is unfolded.
@@ -368,6 +358,8 @@ pub enum Action {
     },
     /// Shows what a turn changed, by the key of its entry.
     Changes(u64),
+    /// Shows all that the session in view changed.
+    SessionChanges,
     ClosePage,
     Pair(Pairing),
     /// Shows all that is changed in the checkout of the session, or asks in which one.
@@ -407,6 +399,11 @@ pub enum Action {
         bytes: Vec<u8>,
     },
     Do(Do),
+    /// Gives a command as if it had been typed, or writes its name where it asks for more.
+    Command {
+        name: String,
+        asks: bool,
+    },
     /// Opens a second conversation beside the one in view, or closes it.
     Beside(Option<What>),
     /// Goes to a session by its id.
@@ -443,6 +440,8 @@ pub enum Action {
     InFolder(Option<String>),
     /// Picks the folder with the system's own dialog, or has done so.
     Browse(bool),
+    /// Opens a folder in the program that the system has for those, or has done so.
+    OpenFolder(Option<String>),
     /// A comment is being written there.
     Jot {
         at: Place,
@@ -459,6 +458,8 @@ pub enum Action {
         key: String,
         value: String,
     },
+    /// What the settings of this computer are now, for a session that is on another.
+    OwnSettings(Result<Value, String>),
 }
 
 impl Desk {
@@ -484,6 +485,7 @@ impl Desk {
             folds: 0,
             palette: None,
             archive: None,
+            own: Vec::new(),
             settings: None,
             page: None,
             pair: Pair::default(),
@@ -507,6 +509,7 @@ impl Desk {
             jotted: false,
             refilled: HashSet::new(),
             browses: false,
+            opens: None,
         };
         let talk = d.make(cwd, "");
         d.front = talk;
@@ -522,7 +525,7 @@ impl Desk {
         if let Some(m) = self.machine_of(host).filter(|_| !self.is_up(host)) {
             chat.cut = Some(m.why.clone());
         }
-        chat.keys_help = KEYS_HELP;
+        chat.keys_help = crate::keys::help();
         self.talks.push(Talk {
             id: self.last,
             chat,
@@ -536,6 +539,7 @@ impl Desk {
             kids: Vec::new(),
             intent_open: false,
             unsent_why: String::new(),
+            changed: Changed::default(),
             shown: self.shows,
             wanted_by: 0,
         });
@@ -622,6 +626,26 @@ impl Desk {
         }
     }
 
+    /// All sessions of a machine go by the same settings, also those that didn't ask for them.
+    fn settings_are(&mut self, host: &str, answer: &Value) {
+        let Ok(now) = serde_json::from_value::<SettingsView>(answer.clone()) else {
+            return;
+        };
+        for t in self.talks.iter_mut().filter(|t| t.chat.host == host) {
+            t.sides().for_each(|b| b.chat.settings.clone_from(&now));
+            t.chat.settings.clone_from(&now);
+        }
+        if host.is_empty() {
+            self.own = now.settings;
+        }
+    }
+
+    /// How this window is to look.
+    pub fn looks(&self, key: &str) -> &str {
+        let s = self.own.iter().find(|s| s.key == key);
+        s.map_or("", |s| &s.value)
+    }
+
     /// Takes over what is kept about a session.
     fn keep(&mut self, session: &str, about: About) {
         self.listed += 1;
@@ -648,6 +672,17 @@ impl Desk {
         line.map(|l| l.text.clone()).unwrap_or_default()
     }
 
+    /// Keeps what the session in view changed in step with the files, and a page that shows it.
+    fn mind_changed(&mut self) {
+        let t = self.in_view_mut();
+        if t.changed.take(&t.chat) {
+            let text = t.changed.text.clone();
+            if let Some(p) = self.page.as_mut().filter(|p| p.of == PageOf::Session) {
+                p.show(&text);
+            }
+        }
+    }
+
     /// Gives the page its diff once the conversation has it, and has it read again when there is
     /// more. Gives the checkout to read.
     fn mind_page(&mut self) -> Option<String> {
@@ -658,7 +693,7 @@ impl Desk {
         let seen = (last.map_or(0, |e| e.key), c.busy);
         let was = std::mem::replace(&mut p.seen, seen);
         match &p.of {
-            PageOf::Pull(_) => None,
+            PageOf::Pull(_) | PageOf::Session => None,
             PageOf::Checkout(root) => {
                 let more = seen.0 != was.0 || (was.1 && !seen.1);
                 more.then(|| root.clone())
@@ -745,17 +780,34 @@ impl Reducer for Desking {
                 };
             t.chat.sees(shows && t.id == d.front);
         }
+        d.mind_changed();
+        let files = self.ask_changed(d);
         let page = d
             .mind_page()
             .map_or_else(Effect::none, |r| self.read_checkout(d, r));
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
         let jots = d.mind_drafts();
-        Effect::merge([more, page, wishes, looks, jots])
+        Effect::merge([more, page, files, wishes, looks, jots])
     }
 }
 
 impl Desking {
+    /// Has the server tell what the session in view changed, which comes as an event. It is asked
+    /// for unseen, so a server that doesn't know says so to nobody.
+    fn ask_changed(&self, d: &mut Desk) -> Effect<Action> {
+        let t = d.in_view_mut();
+        if !t.changed.wants(&t.chat) {
+            return Effect::none();
+        }
+        let params = json!({"session": t.chat.session, "turn": "", "since": true});
+        let answer = self.call(d.host_in_view(), "session.diff", params);
+        Effect::future(async move {
+            let _ = answer.await;
+            Action::Tick
+        })
+    }
+
     fn act(&self, d: &mut Desk, action: Action) -> Effect<Action> {
         match action {
             Action::Start => {
@@ -779,11 +831,13 @@ impl Desking {
                 if !d.takes(&host) {
                     return Effect::none();
                 }
-                if host.is_empty()
-                    && matches!(*ask, Ask::Settings { .. } | Ask::Set { .. })
+                if matches!(*ask, Ask::Settings { .. } | Ask::Set { .. })
                     && let Ok(v) = &answer
                 {
-                    self.mind_list(d, v);
+                    if host.is_empty() {
+                        self.mind_list(d, v);
+                    }
+                    d.settings_are(&host, v);
                 }
                 if let Some(t) = d.talk_mut(talk) {
                     let opens = matches!(
@@ -1084,6 +1138,12 @@ impl Desking {
                     });
                 }
             }
+            Action::SessionChanges => {
+                let text = d.in_view().changed.text.clone();
+                let mut p = Page::new(PageOf::Session, "What changed", "in this session");
+                p.show(&text);
+                d.page = Some(p);
+            }
             Action::AllChanges => {
                 let cwd = d.in_view().chat.cwd.clone();
                 let answer = self.call(d.host_in_view(), "review.list", json!({"cwd": cwd}));
@@ -1236,6 +1296,7 @@ impl Desking {
                 do_beside(d.in_view_mut(), it);
             }
             Action::Do(it) => self.do_it(d, it),
+            Action::Command { name, asks } => self.command(d, &name, asks),
             Action::Beside(what) => self.put_beside(d, what),
             Action::Visit(session) => {
                 let cwd = d.entry_of(&session).map(|s| s.cwd.clone());
@@ -1342,6 +1403,7 @@ impl Desking {
                 d.palette = None;
                 d.browses = on;
             }
+            Action::OpenFolder(folder) => d.opens = folder,
             Action::Jot { at, text } => {
                 d.jotted |= d.drafts.set_comment(&at, &text);
             }
@@ -1372,17 +1434,19 @@ impl Desking {
                     (key, "") => (key, "default"),
                     (key, value) => (key, value),
                 };
-                let host = d.host_in_view().to_owned();
-                let front = d.front;
-                let c = &mut d.in_view_mut().chat;
-                c.set(key, value);
-                // The other sessions go by it as well.
-                for t in d.talks.iter_mut().filter(|t| t.id != front) {
-                    if t.chat.host == host && t.chat.ready {
-                        t.chat.ask_about(Ask::Settings { show: false });
-                    }
+                if !LOOKS.contains(&key) || d.host_in_view().is_empty() {
+                    d.in_view_mut().chat.set(key, value);
+                } else {
+                    // How this window looks is no matter of the machine that the session is on.
+                    let params = json!({"key": key, "value": value});
+                    let answer = self.call("", "settings.set", params);
+                    return Effect::future(async move { Action::OwnSettings(answer.await) });
                 }
             }
+            Action::OwnSettings(answer) => match answer {
+                Ok(v) => d.settings_are("", &v),
+                Err(why) => d.in_view_mut().chat.flash(why),
+            },
             Action::KeepDrafts => {
                 d.jots = false;
                 self.world.desktop.keep(&d.drafts);
@@ -1439,6 +1503,13 @@ impl Desking {
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);
+                }
+                if matches!(h.event, Event::Settings) {
+                    // One asks for all of them.
+                    if let Some(t) = d.talks.iter_mut().find(|t| t.chat.host == host) {
+                        t.chat.ask_about(Ask::Settings { show: false });
+                    }
+                    return Effect::none();
                 }
                 if let Some(more) = self.shell_said(d, host, &h.event) {
                     return more;
@@ -1855,6 +1926,31 @@ impl Desking {
             b.chat.submit(false);
             b.chat.typed(&had, had.len());
             b.refill += 1;
+        }
+    }
+
+    /// What was being written stays in the message box.
+    fn command(&self, d: &mut Desk, name: &str, asks: bool) {
+        let id = d.front;
+        let c = &mut d.in_view_mut().chat;
+        let had = c.draft().to_owned();
+        c.menu = None;
+        let line = if asks {
+            format!("/{name} {had}")
+        } else {
+            format!("/{name}")
+        };
+        c.typed(&line, line.len());
+        c.menu = None;
+        if !asks {
+            self.do_it(d, Do::Submit { queue: false });
+        }
+        if let Some(t) = d.talk_mut(id) {
+            if !asks && t.chat.draft().is_empty() && !had.is_empty() {
+                t.chat.typed(&had, had.len());
+                t.chat.menu = t.chat.menu.take().filter(|m| !m.typed);
+            }
+            t.refill += 1;
         }
     }
 

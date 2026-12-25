@@ -15,7 +15,7 @@ use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
-use crate::tree::{Group, Node, Row, rows};
+use crate::tree::{Calls, Group, Node, Row, rows};
 
 pub(super) const ROW: f32 = 28.;
 pub(super) const SIDE: f32 = 256.;
@@ -71,6 +71,7 @@ impl Shell {
             d.only,
             d.folds,
             d.archive.is_some(),
+            &self.held,
         )
             .hash(&mut h);
         for t in &d.talks {
@@ -80,8 +81,22 @@ impl Shell {
         let now = h.finish();
         if self.rows_of != now {
             self.rows_of = now;
-            self.rows = Rc::new(rows(d));
+            self.rows = Rc::new(rows(d, &self.held));
         }
+    }
+
+    /// The mouse came over the sessions, or left them.
+    fn hold_rows(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let there = |r: &Row| match r {
+            Row::Session(n) => Some(n.session.clone()),
+            _ => None,
+        };
+        self.held = if on {
+            self.rows.iter().filter_map(there).collect()
+        } else {
+            Vec::new()
+        };
+        self.keep_step(window, cx);
     }
 
     pub(super) fn sidebar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -153,7 +168,16 @@ impl Shell {
                     )
                     .child(self.button("new-session", "plus", false, cx, || Action::Add)),
             )
-            .child(div().relative().flex_1().min_h_0().child(rows).child(bar))
+            .child(
+                div()
+                    .id("sessions-area")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .on_hover(cx.listener(|this, on, window, cx| this.hold_rows(*on, window, cx)))
+                    .child(rows)
+                    .child(bar),
+            )
             .child(self.foot(&linked, cx))
             .into_any_element()
     }
@@ -256,7 +280,12 @@ impl Shell {
         };
         match row {
             Row::Gap => div().h(px(ROW)).into_any_element(),
-            Row::Head { key, name, open } => {
+            Row::Head {
+                key,
+                name,
+                open,
+                calls,
+            } => {
                 let key = *key;
                 line.gap_1()
                     .px_1()
@@ -270,27 +299,13 @@ impl Shell {
                     .cursor_pointer()
                     .on_click(self.sends(move || Action::Fold(key.to_owned()), cx))
                     .child(self.arrow(*open))
-                    .child(*name)
-                    .into_any_element()
-            }
-            Row::Group {
-                group,
-                count: n,
-                on,
-            } => {
-                let group = *group;
-                line.cursor_pointer()
-                    .when(*on, |e| e.bg(l.line))
-                    .hover(move |s| s.bg(l.hover))
-                    .on_click(self.sends(move || Action::Only(group), cx))
-                    .child(dot(Some(color_of(group, &l)), 8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(if *n == 0 { l.faint } else { l.text })
-                            .child(group.name()),
+                    .child(div().flex_1().child(*name))
+                    .children(
+                        calls
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| self.calls(i, c, calls.len() > 1, cx)),
                     )
-                    .when(*n > 0, |e| e.child(count(*n)))
                     .into_any_element()
             }
             Row::Machine {
@@ -335,6 +350,45 @@ impl Shell {
             }
             Row::Session(n) => self.session(line, at, n, cx),
         }
+    }
+
+    /// How many sessions wait, work or failed. A click goes to the one, or shows only those. The
+    /// most pressing is named; the others are a dot and a number, for want of room.
+    fn calls(&self, at: usize, c: &Calls, others: bool, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let group = c.group;
+        // Beside others there is less room.
+        let name = match group {
+            Group::Asks if others => "Waiting",
+            _ => group.name(),
+        };
+        let go = c.one.as_ref().filter(|_| !c.on).map(|n| n.go());
+        let go = go.unwrap_or(Action::Only(group));
+        div()
+            .id(("calls", at))
+            .h(px(20.))
+            .px(px(3.))
+            .flex()
+            // The words give way where the numbers need the room.
+            .when(at > 0, gpui::Styled::flex_none)
+            .min_w_0()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(5.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(if at == 0 { l.text } else { l.quiet })
+            .when(c.on, |e| e.bg(l.line))
+            .hover(move |s| s.bg(l.hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.send(go.clone(), window, cx);
+            }))
+            .child(dot(Some(color_of(group, &l)), 7.))
+            .when(at == 0 || c.on, |e| {
+                e.child(div().min_w_0().truncate().child(name))
+            })
+            .when(c.count > 0, |e| e.child(c.count.to_string()))
+            .into_any_element()
     }
 
     /// Puts what was dragged under another session, or with `-` at the top.

@@ -3,16 +3,172 @@
 use cheaphand_text::tilde;
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, px};
+use gpui::{
+    AnyElement, Bounds, Context, FocusHandle, Focusable, FontWeight, Pixels, ScrollHandle,
+    SharedString, Window, div, point, px,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use super::talk::WIDE;
 use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::{Action, Do};
+use crate::look::ring;
 use crate::settings::{How, Line, parts, toggled};
 
+/// What the page keeps from one drawing to the next, so that the keys find their way on it.
+#[derive(Default)]
+pub(super) struct Stops {
+    scroll: ScrollHandle,
+    /// What can be pressed in each line, from the top down, by its id.
+    lines: RefCell<Vec<Vec<String>>>,
+    handles: RefCell<HashMap<String, FocusHandle>>,
+    /// Where each line was drawn last.
+    spots: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// Where the keys were last.
+    at: Option<String>,
+}
+
+impl Stops {
+    /// The next thing that can be pressed in the line that is being drawn.
+    fn take(&self, id: &str, cx: &Context<Shell>) -> FocusHandle {
+        if let Some(line) = self.lines.borrow_mut().last_mut() {
+            line.push(id.to_owned());
+        }
+        let mut all = self.handles.borrow_mut();
+        let new = || cx.focus_handle().tab_stop(true);
+        all.entry(id.to_owned()).or_insert_with(new).clone()
+    }
+
+    fn handle(&self, id: &str) -> Option<FocusHandle> {
+        self.handles.borrow().get(id).cloned()
+    }
+
+    /// The line and the place in it that has the keys.
+    fn focused(&self, window: &Window) -> Option<(usize, usize)> {
+        let is = |id: &String| self.handle(id).is_some_and(|h| h.is_focused(window));
+        let lines = self.lines.borrow();
+        let on = |(at, l): (usize, &Vec<String>)| Some((at, l.iter().position(is)?));
+        lines.iter().enumerate().find_map(on)
+    }
+
+    fn place_of(&self, id: &str) -> Option<(usize, usize)> {
+        let lines = self.lines.borrow();
+        let on = |(at, l): (usize, &Vec<String>)| Some((at, l.iter().position(|i| i == id)?));
+        lines.iter().enumerate().find_map(on)
+    }
+
+    /// Scrolls so far that the line shows, with a little of what is around it.
+    fn reveal(&self, line: usize) {
+        let Some(spot) = self.spots.borrow().get(&line).copied() else {
+            return;
+        };
+        let (view, off) = (self.scroll.bounds(), self.scroll.offset());
+        let room = px(36.);
+        let over = view.top() + room - spot.top();
+        let under = spot.bottom() + room - view.bottom();
+        let by = if over > px(0.) {
+            over
+        } else if under > px(0.) {
+            -under
+        } else {
+            return;
+        };
+        self.go(off.y + by);
+    }
+
+    /// The line at the top of what shows, or the one at its bottom.
+    fn first_in_view(&self, last: bool) -> usize {
+        let view = self.scroll.bounds();
+        let spots = self.spots.borrow();
+        let shows = |b: &Bounds<Pixels>| b.top() >= view.top() && b.bottom() <= view.bottom();
+        let all = spots.iter().filter(|(_, b)| shows(b)).map(|(at, _)| *at);
+        let at = if last { all.max() } else { all.min() };
+        at.unwrap_or_default()
+    }
+
+    fn go(&self, y: Pixels) {
+        let most = self.scroll.max_offset().y;
+        let y = y.clamp(-most, px(0.));
+        self.scroll.set_offset(point(px(0.), y));
+    }
+}
+
 impl Shell {
+    /// A key on the page that no box there has a use for.
+    pub(super) fn settings_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let s = &self.stops;
+        let page = s.scroll.bounds().size.height * 0.85;
+        let (now, count) = (s.focused(window), s.lines.borrow().len());
+        let last = count.saturating_sub(1);
+        let to = match key {
+            "pageup" | "pagedown" => {
+                let by = if key == "pageup" { page } else { -page };
+                s.go(s.scroll.offset().y + by);
+                // The keys go along, or the next arrow would jump back.
+                self.stops.at = None;
+                self.focus.focus(window, cx);
+                cx.notify();
+                return true;
+            }
+            "home" => Some((0, 0)),
+            "end" => Some((last, 0)),
+            "down" | "up" if now.is_none() => {
+                let was = s.at.as_ref().and_then(|id| s.place_of(id));
+                Some(was.unwrap_or((s.first_in_view(key == "up"), 0)))
+            }
+            "down" => now.map(|(l, i)| ((l + 1).min(last), i)),
+            "up" => now.map(|(l, i)| (l.saturating_sub(1), i)),
+            "right" => now.map(|(l, i)| (l, i + 1)),
+            "left" => now.map(|(l, i)| (l, i.saturating_sub(1))),
+            _ => return false,
+        };
+        let Some((line, i)) = to else { return false };
+        let id = s.lines.borrow().get(line).and_then(|l| {
+            let i = i.min(l.len().saturating_sub(1));
+            l.get(i).cloned()
+        });
+        if let Some(h) = id.and_then(|id| s.handle(&id)) {
+            h.focus(window, cx);
+            self.on_setting(window);
+            if key == "home" {
+                self.stops.go(px(0.));
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    /// The keys came to something on the page, by whatever way.
+    pub(super) fn on_setting(&mut self, window: &Window) {
+        let s = &mut self.stops;
+        if let Some((line, i)) = s.focused(window) {
+            let id = s.lines.borrow()[line][i].clone();
+            s.at = Some(id);
+            s.reveal(line);
+        }
+    }
+
+    /// The keys go back to where they were on the page, or to nothing on it.
+    pub(super) fn to_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.stops.at.as_ref().and_then(|id| self.stops.handle(id));
+        was.unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+    }
+
+    /// The page was left, and begins at its top the next time.
+    pub(super) fn settings_left(&mut self) {
+        if self.stops.at.is_some() || !self.stops.handles.borrow().is_empty() {
+            self.stops = Stops::default();
+        }
+    }
     pub(super) fn settings(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
@@ -24,10 +180,17 @@ impl Shell {
             let mut body = Vec::new();
             let file = c.settings.path.clone();
             let here = c.host.is_empty();
-            for p in parts(c).into_iter().filter(|p| open.more || !p.more) {
+            self.stops.lines.borrow_mut().clear();
+            for p in parts(c, &d.own)
+                .into_iter()
+                .filter(|p| open.more || !p.more)
+            {
+                let first = self.stops.lines.borrow().len();
+                let spots = self.stops.spots.clone();
                 let lines = p.lines.into_iter();
                 let lines: Vec<_> = lines
                     .map(|line| {
+                        self.stops.lines.borrow_mut().push(Vec::new());
                         let writes =
                             open.writes.as_ref() == Some(&(p.name.to_owned(), line.key.clone()));
                         self.setting(p.name, line, writes, &file, here, cx)
@@ -47,6 +210,11 @@ impl Shell {
                         )
                         .child(
                             div()
+                                .on_children_prepainted(move |all, _, _| {
+                                    let all = all.into_iter().enumerate();
+                                    let mut spots = spots.borrow_mut();
+                                    spots.extend(all.map(|(i, b)| (first + i, b)));
+                                })
                                 .rounded(px(10.))
                                 .border_1()
                                 .border_color(l.line)
@@ -58,9 +226,15 @@ impl Shell {
                         ),
                 );
             }
+            let foot_at = self.stops.lines.borrow().len();
+            self.stops.lines.borrow_mut().push(Vec::new());
+            let foot_spots = self.stops.spots.clone();
             let link = |id: &'static str, text: SharedString| {
                 div()
                     .id(id)
+                    .track_focus(&self.stops.take(id, cx))
+                    .focus_visible(move |s| s.shadow(ring(l.accent)))
+                    .rounded(px(6.))
                     .px_3()
                     .text_size(px(13.))
                     .text_color(l.accent)
@@ -74,7 +248,12 @@ impl Shell {
             };
             let place = tilde(&file, &c.home);
             let foot = div()
+                .on_children_prepainted(move |all, _, _| {
+                    let spot = all.first().map(|b| (foot_at, *b));
+                    foot_spots.borrow_mut().extend(spot);
+                })
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .child(
                     link("more-settings", more.into())
@@ -98,6 +277,7 @@ impl Shell {
                         div()
                             .id("settings-page")
                             .size_full()
+                            .track_scroll(&self.stops.scroll)
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
@@ -164,9 +344,13 @@ impl Shell {
                 cx,
             )
         };
+        let stop = |i: usize| self.stops.take(&format!("{part}-{key}-{i}"), cx);
+        let lit = move |s: gpui::StyleRefinement| s.shadow(ring(l.accent));
         let pill = |i: usize, on: bool, name: &str| {
             div()
                 .id((id("pick"), i))
+                .track_focus(&stop(i))
+                .focus_visible(lit)
                 .h(px(26.))
                 .px(px(9.))
                 .flex()
@@ -186,6 +370,8 @@ impl Shell {
         let button = |text: String| {
             div()
                 .id(id("open"))
+                .track_focus(&stop(0))
+                .focus_visible(lit)
                 .h(px(28.))
                 .max_w(px(300.))
                 .px_3()
@@ -204,6 +390,9 @@ impl Shell {
         let control = match how {
             How::Flag(on) => div()
                 .id(id("flag"))
+                .track_focus(&stop(0))
+                // On its own color it wouldn't show.
+                .focus_visible(move |s| s.shadow(ring(if on { l.text } else { l.accent })))
                 .w(px(36.))
                 .h(px(20.))
                 .p(px(2.))
@@ -222,7 +411,6 @@ impl Shell {
             How::Pick(all) => div()
                 .flex()
                 .flex_wrap()
-                .justify_end()
                 .gap(px(2.))
                 .children(
                     all.into_iter()
@@ -234,6 +422,7 @@ impl Shell {
                 let has = |v: &str| value.split(',').any(|o| o.trim() == v);
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(2.))
                     .children(all.into_iter().enumerate().map(|(i, (v, name))| {
                         let on = has(&v);
@@ -304,8 +493,11 @@ impl Shell {
             .px_3()
             .py(px(7.))
             .flex()
+            // Where it is narrow, what is picked from goes on a line of its own.
+            .flex_wrap()
             .items_center()
-            .gap_4()
+            .gap_x_4()
+            .gap_y_1()
             .child(
                 div()
                     .flex_1()
@@ -321,12 +513,7 @@ impl Shell {
                         )
                     }),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(gpui::relative(0.68))
-                    .child(control),
-            )
+            .child(div().max_w_full().child(control))
             .into_any_element()
     }
 

@@ -47,3 +47,43 @@ fn a_session_is_dragged_under_another() {
     assert_eq!(s.asked("about.change").len(), 1);
     s.send(Action::Archive);
 }
+
+#[test]
+fn lines_stay_where_they_are_while_others_work() {
+    let mut s = wide();
+    let list = |ago: [u64; 3], asks: bool| {
+        let all = [
+            ("a", "One", ago[0]),
+            ("b", "Two", ago[1]),
+            ("c", "Three", ago[2]),
+        ];
+        let mut all: Vec<_> = all
+            .map(|(id, title, ago)| scene::session(id, "shop", title, ago))
+            .into();
+        all[1].asks = asks;
+        all.sort_by_key(|s| s.ago);
+        all
+    };
+    s.set_sessions(list([1, 2, 3], false));
+    let (x, y) = s.row("Two");
+    s.set_sessions(list([1, 2, 3], true));
+    assert_eq!(
+        s.row("Two"),
+        (x, y),
+        "one that waits takes no line of its own"
+    );
+    // While the mouse is there the order stays too.
+    s.point(x, y);
+    s.set_sessions(list([3, 2, 1], true));
+    assert_eq!(s.row("Two"), (x, y));
+    let (_, one) = s.row("One");
+    assert!(one < y);
+    s.point(700., 300.);
+    let (_, one) = s.row("One");
+    assert!(one > y, "and changes once it left");
+    // The one that waits is a click away.
+    let (_, y) = s.row("Waiting for you");
+    s.click(200., y);
+    let open = s.asked("session.open").last().cloned().unwrap();
+    assert_eq!(open["resume"], "b");
+}

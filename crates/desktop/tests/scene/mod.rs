@@ -477,8 +477,13 @@ impl Scene {
     }
 
     pub fn wait(&mut self, ms: u64) {
-        self.outside.now.fetch_add(ms, Ordering::Relaxed);
+        self.pass(ms);
         self.send(Action::Tick);
+    }
+
+    /// Time goes by, and the window has no reason to look at the clock.
+    pub fn pass(&mut self, ms: u64) {
+        self.outside.now.fetch_add(ms, Ordering::Relaxed);
     }
 
     pub fn send(&mut self, a: Action) {
@@ -555,6 +560,20 @@ impl Scene {
         let of = |_, window: &mut gpui::Window, _: &mut gpui::App| window.find(id).bounds();
         let b = self.cx.update_window(self.window, of).unwrap();
         (f32::from(b.center().x), f32::from(b.center().y))
+    }
+
+    /// The color of the ground under the conversation.
+    pub fn ground(&mut self) -> [u8; 4] {
+        let i = self.image();
+        i.get_pixel(i.width() - 4, i.height() - 4).0
+    }
+
+    /// Somebody else changed a setting.
+    pub fn set(&mut self, key: &str, value: &str) {
+        let mut all = whole(&self.outside.settings);
+        for s in all.iter_mut().filter(|s| s.key == key) {
+            value.clone_into(&mut s.value);
+        }
     }
 
     /// How far down the block of an entry begins, if that is laid out.

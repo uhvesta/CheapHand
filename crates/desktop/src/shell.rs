@@ -24,7 +24,7 @@ mod terminal;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -181,6 +181,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("r"), Earlier, SHELL),
         KeyBinding::new(with!("shift-m"), Models, SHELL),
         KeyBinding::new(with!("shift-p"), NextPermissions, SHELL),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("alt-p", Models, SHELL),
         KeyBinding::new(with!("shift-b"), ToBackground, SHELL),
         KeyBinding::new(with!("alt-down"), NextSession, SHELL),
         KeyBinding::new(with!("alt-up"), LastSession, SHELL),
@@ -250,6 +252,9 @@ pub struct Shell {
     panes: HashMap<u64, Pane>,
     rows: Rc<Vec<Row>>,
     rows_of: u64,
+    /// The order that the sessions had when the mouse came over them, which they keep while it is
+    /// there: a line that moves away under the hand is hit by mistake.
+    held: Vec<String>,
     side_list: UniformListScrollHandle,
     /// The keys are on the tree, and at which session.
     tree: gpui::FocusHandle,
@@ -276,6 +281,7 @@ pub struct Shell {
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
+    stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
     tickets: u64,
@@ -389,6 +395,9 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.held.clear();
+                }
                 this.send(Action::Active(window.is_window_active()), window, cx);
             }),
             cx.observe_window_appearance(window, Self::keep_step),
@@ -435,6 +444,7 @@ impl Shell {
             panes: HashMap::new(),
             rows: Rc::default(),
             rows_of: 0,
+            held: Vec::new(),
             side_list: UniformListScrollHandle::new(),
             tree: cx.focus_handle().tab_stop(true),
             tree_at: None,
@@ -452,6 +462,7 @@ impl Shell {
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
             terminal: terminal::Held::new(cx),
+            stops: settings::Stops::default(),
             parts: None,
             tickets: 0,
             runtime: runtime.clone(),
@@ -476,10 +487,39 @@ impl Shell {
             self.store.send(Action::Browse(false));
             self.open_folder(window, cx);
         }
+        if let Some(folder) = self.store.with_state(|d| d.opens.clone()) {
+            self.store.send(Action::OpenFolder(None));
+            cx.open_with_system(Path::new(&folder));
+        }
     }
 
     /// Whoever sends something wants to see it and what comes of it, wherever they were reading.
-    fn follow_sent(&self, action: &Action) {
+    fn follow_sent(&mut self, action: &Action) {
+        // Another line may come first now, and it may.
+        if matches!(action, Action::Do(Do::Submit { .. })) {
+            self.held.clear();
+        }
+        let gives = |d: &Desk| {
+            let c = &d.in_view().chat;
+            match action {
+                Action::Do(Do::Submit { .. }) => c.draft().starts_with('/'),
+                Action::Do(Do::Choose | Do::PickAt(_)) => c.menu.is_some(),
+                Action::Do(Do::Slash(_)) => true,
+                Action::Take(at) => {
+                    let offer = d.offers().into_iter().nth(*at);
+                    let runs = |a: &Action| matches!(a, Action::Command { .. });
+                    offer.is_some_and(|o| o.go.iter().any(runs))
+                }
+                _ => false,
+            }
+        };
+        let store = self.store.clone();
+        store.with_state(|d| {
+            if gives(d) {
+                let t = d.in_view();
+                self.panes.entry(t.id).or_default().listen(&t.chat);
+            }
+        });
         let id = self.store.with_state(|d| {
             let t = d.in_view();
             match action {
@@ -596,7 +636,7 @@ impl Shell {
         self.rows.iter().position(|r| match r {
             Row::Session(n) => n.title == title,
             Row::Machine { name, .. } => name == title,
-            Row::Group { group, .. } => group.name() == title,
+            Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
             _ => false,
         })
     }
@@ -632,10 +672,13 @@ impl Shell {
             let writes = d.settings.as_ref().and_then(|s| s.writes.as_ref());
             let value = writes.map_or("", |w| c.setting(&w.1)).to_owned();
             self.mind_setting(writes, &value, window, cx);
+            if d.settings.is_none() {
+                self.settings_left();
+            }
             self.mind_ssh(d.asked().map(|a| &a.1), window, cx);
             let look = (
-                c.setting("theme").to_owned(),
-                c.setting("colorblind") == "true",
+                d.looks("theme").to_owned(),
+                d.looks("colorblind") == "true",
                 is_dark(window),
             );
             if self.looked != look {
@@ -679,6 +722,7 @@ impl Shell {
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
             pane.mind_news(c);
+            pane.mind_answer(c);
             if c.found.is_some() || c.reveal.is_some() {
                 pane.show_place(c);
                 let store = self.store.clone();
@@ -743,7 +787,7 @@ impl Shell {
     fn write_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.store.with_state(|d| d.settings.is_some()) {
             // There is none on that page.
-            return self.focus.focus(window, cx);
+            return self.to_settings(window, cx);
         }
         self.by_tab = false;
         self.message.read(cx).focus_handle(cx).focus(window, cx);
@@ -773,6 +817,15 @@ impl Shell {
     fn stray_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = k.modifiers;
+        let on_page = |d: &Desk| d.settings.as_ref().is_some_and(|s| s.writes.is_none());
+        if self.store.with_state(on_page)
+            && !m.modified()
+            && !self.has_menu()
+            && matches!(self.at(window, cx), reach::At::Thing | reach::At::Nowhere)
+            && self.settings_key(&k.key, window, cx)
+        {
+            return cx.stop_propagation();
+        }
         // Text that was marked has the keys, to be copied. It can be marked, but not pasted into.
         let marked =
             window.is_action_available(&SelectAll, cx) && !window.is_action_available(&Paste, cx);
@@ -839,6 +892,52 @@ impl Shell {
         self.store.with_state(|d| {
             let c = &d.in_view().chat;
             !c.questions.is_empty() && c.draft().is_empty()
+        })
+    }
+
+    /// What a single key answers, where a question is in view and nothing is written yet. It is for
+    /// the box that the keys are in; any other letter goes there.
+    fn answer_by(&self, e: &KeyDownEvent, window: &Window, cx: &Context<Self>) -> Option<Action> {
+        let k = &e.keystroke;
+        let m = k.modifiers;
+        if e.is_held || m.control || m.alt || m.platform || self.asked.is_some() {
+            return None;
+        }
+        let mut chars = k.key_char.as_ref()?.chars();
+        let key = chars.next().filter(|_| chars.next().is_none())?;
+        let asks = |d: &Desk| {
+            let t = d.in_view();
+            let beside = t.beside.as_ref();
+            !t.chat.questions.is_empty() || beside.is_some_and(|b| !b.chat.questions.is_empty())
+        };
+        if !self.store.with_state(asks) {
+            return None;
+        }
+        // Nothing moves while a question waits, so the clock stood still since it came.
+        self.store.send(Action::Tick);
+        let beside = self.words.read(cx).focus_handle(cx).is_focused(window);
+        let main = matches!(self.at(window, cx), reach::At::Message | reach::At::Nowhere);
+        self.store.with_state(|d| {
+            let t = d.in_view();
+            let pages = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
+            let b = t.beside.as_ref();
+            let c = match b {
+                Some(b) if beside => &b.chat,
+                _ if main && !pages => &t.chat,
+                _ => return None,
+            };
+            let q = c.questions.first()?;
+            // One of a sub-agent that is open stands beside, and is answered there.
+            let there = !beside && b.is_some_and(|b| b.chat.questions.iter().any(|o| o.id == q.id));
+            if there || c.menu.is_some() || !c.draft().is_empty() || !c.takes_answers() {
+                return None;
+            }
+            let it = Do::Answer(c.answer_of(key.to_ascii_lowercase())?);
+            Some(if beside {
+                Action::DoBeside(it)
+            } else {
+                Action::Do(it)
+            })
         })
     }
 
@@ -1008,9 +1107,13 @@ impl Render for Shell {
             .key_context("Shell")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::stray_key))
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, _| {
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key != "escape" {
                     this.calm();
+                }
+                if let Some(it) = this.answer_by(e, window, cx) {
+                    cx.stop_propagation();
+                    this.send(it, window, cx);
                 }
             }))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.calm()))

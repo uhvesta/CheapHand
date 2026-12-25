@@ -3,7 +3,7 @@
 use cheaphand_text::plural;
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div, px};
+use gpui::{AnyElement, ClickEvent, Context, Window, div, px};
 
 use super::reach::Reach as _;
 use super::talk::WIDE;
@@ -29,18 +29,28 @@ impl Shell {
                 if along > 0 {
                     about.push(format!("with {} under it", plural(along, "session")));
                 }
+                let go = Action::Go {
+                    session: s.id.clone(),
+                    cwd: s.cwd.clone(),
+                };
                 (
+                    go,
                     s.id.clone(),
                     d.title_of(&s.id),
                     about.join(" · "),
                     ago(s.ago),
                 )
             };
-            Some(d.put_away().into_iter().map(row).collect::<Vec<_>>())
+            let rows: Vec<_> = d.put_away().into_iter().map(row).collect();
+            Some((
+                rows,
+                d.archive.as_ref().is_some_and(|a| a.trim().is_empty()),
+            ))
         })?;
+        let (rows, all) = rows;
         let empty = rows.is_empty();
         let rows = rows.into_iter().enumerate();
-        let rows = rows.map(|(i, (id, title, about, when))| {
+        let rows = rows.map(|(i, (go, id, title, about, when))| {
             div()
                 .id(("away", i))
                 .group("away")
@@ -51,7 +61,11 @@ impl Shell {
                 .items_center()
                 .gap_3()
                 .rounded(px(8.))
+                .cursor_pointer()
                 .hover(move |s| s.bg(l.raised))
+                // It can be read, and stays where it is until it is brought back.
+                .on_click(self.sends(move || go.clone(), cx))
+                .reach(&l)
                 .child(
                     div()
                         .flex_1()
@@ -79,19 +93,15 @@ impl Shell {
                         .rounded(px(7.))
                         .border_1()
                         .border_color(l.line)
-                        .bg(l.ground)
                         .text_size(px(12.5))
-                        .invisible()
-                        .group_hover("away", |s| s.visible())
+                        .text_color(l.quiet)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(l.hover))
-                        .on_click(self.sends(
-                            move || Action::Away {
-                                session: id.clone(),
-                                on: false,
-                            },
-                            cx,
-                        ))
+                        .hover(move |s| s.bg(l.hover).text_color(l.text))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            let session = id.clone();
+                            this.send(Action::Away { session, on: false }, window, cx);
+                        }))
                         .reach(&l)
                         .child("Unarchive"),
                 )
@@ -148,7 +158,11 @@ impl Shell {
                                 div()
                                     .px_3()
                                     .text_color(l.faint)
-                                    .child("Nothing in the archive fits."),
+                                    .child(if all {
+                                        "Nothing is archived. A session gets here with /archive, or by the right mouse button in the list."
+                                    } else {
+                                        "Nothing in the archive fits."
+                                    }),
                             )
                         }),
                 )
