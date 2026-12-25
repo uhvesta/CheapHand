@@ -5,7 +5,7 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_protocol::Event;
-use scene::{Scene, answer, end, start, user, wide};
+use scene::{Scene, answer, delta, end, start, user, wide};
 
 /// Three commands, a long answer between two of them, and nothing else that opens.
 fn worked(width: f32) -> Scene {
@@ -176,4 +176,42 @@ fn opening_the_last_command_stays_at_it() {
     s.on(answer("The very end."));
     s.calm();
     assert!(s.follows());
+}
+
+#[test]
+fn what_is_marked_stays_marked_while_words_come_in() {
+    let mut s = Scene::sized(900., 800., "light").readied();
+    s.all([user("Go"), Event::Busy, answer("The first line stays.")]);
+    s.calm();
+    let more = |s: &mut Scene, n: usize| {
+        for i in 0..n {
+            s.on(delta(&format!("line {i} of it\n\n")));
+            s.wait(30);
+            s.image();
+        }
+    };
+    s.image();
+    // Words come in before the button is let go of, and after.
+    s.drag_on((281., 143.), (600., 143.), |s| more(s, 3));
+    more(&mut s, 5);
+    s.press(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    assert_eq!(s.copied(), "The first line stays.");
+    // What is typed then is for the message box, and not lost.
+    s.press("h");
+    s.settle();
+    assert_eq!(s.keys_at(), "Message");
+    // Scrolled up, it stays there however much comes.
+    more(&mut s, 40);
+    s.scroll(6.);
+    s.image();
+    assert!(!s.follows());
+    let tops = |s: &mut Scene| (0..9).map(|k| s.top_of(k)).collect::<Vec<_>>();
+    let at = tops(&mut s);
+    assert!(at.iter().any(Option::is_some));
+    more(&mut s, 10);
+    assert_eq!(tops(&mut s), at);
 }

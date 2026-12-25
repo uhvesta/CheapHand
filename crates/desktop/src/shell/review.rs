@@ -11,9 +11,15 @@ use crate::aside::{PageOf, Reading};
 use crate::desk::Action;
 
 impl Shell {
-    pub(super) fn review(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn review(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
+        let narrow = self.alone(window);
+        self.mind_files(narrow, cx);
         let page = store.with_state(|d| {
             let p = d.page.as_ref()?;
             let (counts, state) = match &p.state {
@@ -128,7 +134,8 @@ impl Shell {
             .children(counts.map(|(a, d)| plus_minus(a as u64, d as u64, &l)))
             .child(div().flex_1())
             .children(self.unfinished())
-            .children(self.split_word(cx))
+            .children(self.files_word(cx))
+            .children(self.split_word(cx).filter(|_| !narrow))
             .when(!url.is_empty(), |e| {
                 e.child(
                     button("open-page", "Open on GitHub")

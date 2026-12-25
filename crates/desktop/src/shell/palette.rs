@@ -48,11 +48,11 @@ impl Shell {
                     e.child(icon(o.icon, 15.).text_color(if on { l.on_accent } else { l.quiet }))
                 })
                 .when_some(o.group, |e, g| e.child(dot(Some(color_of(g, &l)), 8.)))
-                .child(div().flex_none().max_w(px(380.)).truncate().child(o.label))
+                .child(div().max_w(px(380.)).min_w_0().truncate().child(o.label))
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(40.))
                         .truncate()
                         .text_size(px(12.5))
                         .text_color(if on {
@@ -69,8 +69,7 @@ impl Shell {
         let inner = div()
             .key_context("Palette")
             .occlude()
-            .w(px(600.))
-            .max_w_full()
+            .w_full()
             .rounded(px(12.))
             .border_1()
             .border_color(l.line)
@@ -162,6 +161,8 @@ impl Shell {
                 .child(
                     div()
                         .id("palette")
+                        .min_w_0()
+                        .w(px(600.))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(inner),
                 )

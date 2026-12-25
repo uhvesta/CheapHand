@@ -837,6 +837,11 @@ impl Chat {
         self.flash = Some((hint.to_owned(), self.now + TWICE));
     }
 
+    /// Whether a second Escape would count with a first.
+    pub fn hints(&self) -> bool {
+        self.last_escape.is_some()
+    }
+
     /// Something else was done, so a second Escape isn't one any more, and nothing says that it is.
     pub fn calm(&mut self) {
         if self.last_escape.take().is_some() {

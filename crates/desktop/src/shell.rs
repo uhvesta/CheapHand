@@ -28,7 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cheaphand_view::{Body, Entry, Menu};
-use gpui::base::input::{InputEvent, InputState, SelectAll, TextareaState};
+use gpui::base::input::{InputEvent, InputState, Paste, SelectAll, TextareaState};
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
@@ -121,8 +121,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("["), AgentBefore, SHELL),
         KeyBinding::new(with!("]"), AgentAfter, SHELL),
         KeyBinding::new(with!("shift-a"), Agents, SHELL),
-        KeyBinding::new(with!("shift-a"), Agents, TALK),
-        KeyBinding::new(with!("shift-a"), Agents, Some("Beside > Input")),
         KeyBinding::new(with!("enter"), SendLater, TALK),
         KeyBinding::new("shift-enter", NewLine, TALK),
         KeyBinding::new("alt-enter", NewLine, TALK),
@@ -146,7 +144,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", More, Some("Picker > Input")),
         KeyBinding::new("tab", Complete, Some("Picker > Input")),
         KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
-        KeyBinding::new(with!("shift-u"), MarkUnread, TALK),
         KeyBinding::new("escape", Escape, SHELL),
         KeyBinding::new("escape", Escape, Some("Setting > Input")),
         KeyBinding::new("tab", Next, SHELL),
@@ -164,23 +161,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("n"), NewSession, SHELL),
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, SHELL),
-        KeyBinding::new(with!("b"), ToggleSessions, TALK),
         KeyBinding::new(with!("0"), ToTree, SHELL),
-        KeyBinding::new(with!("0"), ToTree, TALK),
         KeyBinding::new(with!("shift-x"), OpenArchive, SHELL),
-        KeyBinding::new(with!("shift-x"), OpenArchive, TALK),
         KeyBinding::new(with!("k"), GoTo, SHELL),
-        KeyBinding::new(with!("k"), GoTo, TALK),
         KeyBinding::new(with!("shift-i"), TogglePanel, SHELL),
-        KeyBinding::new(with!("shift-i"), TogglePanel, TALK),
         KeyBinding::new("ctrl-`", ToggleTerminal, SHELL),
-        KeyBinding::new("ctrl-`", ToggleTerminal, TALK),
         KeyBinding::new("ctrl-`", ToggleTerminal, Some("Terminal")),
         KeyBinding::new(with!("shift-e"), TogglePair, SHELL),
-        KeyBinding::new(with!("shift-e"), TogglePair, TALK),
         KeyBinding::new(with!("shift-enter"), SendNotes, SHELL),
         KeyBinding::new(with!("shift-r"), AllChanges, SHELL),
-        KeyBinding::new(with!("shift-r"), AllChanges, TALK),
         KeyBinding::new("enter", Send, ASK),
         KeyBinding::new("up", Up, ASK),
         KeyBinding::new("down", Down, ASK),
@@ -193,14 +182,34 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-p"), NextPermissions, SHELL),
         KeyBinding::new(with!("shift-b"), ToBackground, SHELL),
         KeyBinding::new(with!("alt-down"), NextSession, SHELL),
-        KeyBinding::new(with!("alt-down"), NextSession, TALK),
         KeyBinding::new(with!("alt-up"), LastSession, SHELL),
-        KeyBinding::new(with!("alt-up"), LastSession, TALK),
         KeyBinding::new("ctrl-tab", NextSession, SHELL),
         KeyBinding::new("ctrl-shift-tab", LastSession, SHELL),
         KeyBinding::new(with!("w"), CloseWindow, SHELL),
         KeyBinding::new(with!("q"), Quit, None),
     ]);
+    // A text box has a use of its own for some of these, and they are the window's there as well.
+    for at in [
+        TALK,
+        Some("Beside > Input"),
+        Some("Intent > Input"),
+        Some("Tree > Input"),
+    ] {
+        cx.bind_keys([
+            KeyBinding::new(with!("shift-a"), Agents, at),
+            KeyBinding::new(with!("shift-u"), MarkUnread, at),
+            KeyBinding::new(with!("b"), ToggleSessions, at),
+            KeyBinding::new(with!("0"), ToTree, at),
+            KeyBinding::new(with!("shift-x"), OpenArchive, at),
+            KeyBinding::new(with!("k"), GoTo, at),
+            KeyBinding::new(with!("shift-i"), TogglePanel, at),
+            KeyBinding::new("ctrl-`", ToggleTerminal, at),
+            KeyBinding::new(with!("shift-e"), TogglePair, at),
+            KeyBinding::new(with!("shift-r"), AllChanges, at),
+            KeyBinding::new(with!("alt-down"), NextSession, at),
+            KeyBinding::new(with!("alt-up"), LastSession, at),
+        ]);
+    }
 }
 
 pub struct Shell {
@@ -740,12 +749,18 @@ impl Shell {
         });
     }
 
-    /// What is typed after a click on something that takes no keys goes to the message box.
+    /// What is typed after a click on something that takes no keys, or after text was marked, goes to
+    /// the message box.
     fn stray_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = k.modifiers;
-        let writes = k.key_char.is_some() || matches!(k.key.as_str(), "enter" | "up" | "down");
-        if !writes || m.control || m.alt || m.platform || !self.focus.is_focused(window) {
+        // Text that was marked has the keys, to be copied. It can be marked, but not pasted into.
+        let marked =
+            window.is_action_available(&SelectAll, cx) && !window.is_action_available(&Paste, cx);
+        let moves = matches!(k.key.as_str(), "enter" | "up" | "down");
+        let writes = k.key_char.is_some() && !(marked && moves);
+        let here = self.focus.is_focused(window);
+        if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
         let there = |d: &Desk| d.page.is_none() && d.archive.is_none() && d.settings.is_none();
@@ -974,6 +989,12 @@ impl Render for Shell {
             .key_context("Shell")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::stray_key))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, _| {
+                if e.keystroke.key != "escape" {
+                    this.calm();
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.calm()))
             .capture_any_mouse_up(cx.listener(Self::let_go))
             .size_full()
             .relative()

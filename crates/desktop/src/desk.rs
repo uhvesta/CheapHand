@@ -37,11 +37,13 @@ pub const KEYS_HELP: &str = if cfg!(target_os = "macos") {
     "Enter sends, Shift-Enter starts a line, Cmd-Enter sends once the turn is over.\n\
      Shift-Tab changes how it works, Cmd-Shift-P what runs without asking.\n\
      Esc stops the turn, twice it goes back to an earlier message.\n\
+     Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
      Cmd-N starts a session, Cmd-O one in another folder, Cmd-B hides the sessions."
 } else {
     "Enter sends, Shift-Enter starts a line, Ctrl-Enter sends once the turn is over.\n\
      Shift-Tab changes how it works, Ctrl-Shift-P what runs without asking.\n\
      Esc stops the turn, twice it goes back to an earlier message.\n\
+     Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
      Ctrl-N starts a session, Ctrl-O one in another folder, Ctrl-B hides the sessions."
 };
 
@@ -181,6 +183,8 @@ pub enum Do {
     /// What is looked for in the list.
     Seek(String),
     Escape,
+    /// Something was done that isn't a second Escape.
+    Calm,
     /// Leaves the list, and nothing else.
     CloseMenu,
     Stop,
@@ -1792,9 +1796,6 @@ impl Desking {
             d.in_view_mut().keep_intent();
         }
         let c = &mut d.in_view_mut().chat;
-        if !matches!(it, Do::Escape | Do::Typed { .. } | Do::Revealed) {
-            c.calm();
-        }
         match it {
             Do::Typed { text, caret } => c.typed(&text, caret),
             Do::Submit { queue } => {
@@ -1841,6 +1842,7 @@ impl Desking {
             }
             Do::Step { .. } | Do::Seek(_) | Do::CloseMenu => at_menu(c, it),
             Do::Escape => c.escape(),
+            Do::Calm => c.calm(),
             Do::Stop => {
                 if c.busy {
                     c.tell(Command::Abort);

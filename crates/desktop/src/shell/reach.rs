@@ -140,13 +140,8 @@ impl Shell {
     /// Whether it says what a second Escape would do, for a test.
     #[doc(hidden)]
     pub fn hints(&self) -> bool {
-        let says = |d: &Desk| {
-            d.in_view()
-                .chat
-                .flashed()
-                .is_some_and(|t| t.starts_with("Esc again"))
-        };
-        self.store.with_state(says)
+        self.store
+            .with_state(|d| d.in_view().chat.flashed().is_some() && d.in_view().chat.hints())
     }
 
     fn at(&self, window: &Window, cx: &Context<Self>) -> At {
@@ -171,6 +166,13 @@ impl Shell {
         match window.focused(cx) {
             Some(f) if f != self.focus => At::Thing,
             _ => At::Nowhere,
+        }
+    }
+
+    /// Something else than a second Escape came.
+    pub(super) fn calm(&self) {
+        if self.store.with_state(|d| d.in_view().chat.hints()) {
+            self.store.send(Action::Do(Do::Calm));
         }
     }
 

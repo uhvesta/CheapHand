@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
 
 use super::Shell;
+use super::room::Drawer;
 use super::side::SIDE;
 use crate::desk::Action;
 use crate::machines::short;
@@ -14,10 +15,13 @@ const TOP: f32 = 50.;
 const LIGHTS: f32 = 78.;
 
 impl Shell {
-    pub(super) fn top(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
-        let (title, under, color, sidebar, panel) = store.with_state(|d| {
+        // Its button stands over the sessions, if they stand there.
+        let (sidebar, panel, _) = self.split(window);
+        let panel = panel || self.drawer == Some(Drawer::Panel);
+        let (title, under, color) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let title = if c.session.is_empty() {
                 "New session".to_owned()
@@ -57,7 +61,7 @@ impl Shell {
             } else {
                 title
             };
-            (title, under, color, d.sidebar, d.panel)
+            (title, under, color)
         });
         div()
             .h(px(TOP))

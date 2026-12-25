@@ -14,6 +14,7 @@ use rb_app::ui::Workbench;
 use tokio::sync::oneshot;
 
 use super::Shell;
+use super::reach::Reach as _;
 use crate::aside::{PageOf, Reading};
 use crate::desk::{Action, Desk};
 use crate::drafts::Place;
@@ -27,6 +28,8 @@ pub(super) struct Parts {
     of: (PageOf, String),
     read: u64,
     rev: u64,
+    /// The list of files makes room for the diff, and is there when it is asked for.
+    narrow: bool,
     /// Those who wait for the comments to have what they posted.
     wait: Vec<(u64, oneshot::Sender<Result<(), String>>)>,
     /// The checkout that they are of.
@@ -114,6 +117,7 @@ impl Shell {
                 of,
                 read: p.read,
                 rev: chat.notes_rev,
+                narrow: false,
                 wait: Vec::new(),
                 _posts: hear,
             });
@@ -306,7 +310,45 @@ impl Shell {
                     .update(cx, |w, cx| w.send(model::Action::SetDiff(to), cx))
                     .ok();
             })
+            .reach(&l)
             .child(if diff.split { "Unified" } else { "Split" });
+        Some(word.into_any_element())
+    }
+
+    /// Puts the list of files away where both have no room, and back where they do.
+    pub(super) fn mind_files(&mut self, narrow: bool, cx: &mut Context<Self>) {
+        if let Some(p) = &mut self.parts
+            && p.narrow != narrow
+        {
+            p.narrow = narrow;
+            p.piece.update(cx, |w, cx| {
+                if w.read(|s| s.file_tree) == narrow {
+                    w.send(model::Action::ToggleFileTree, cx);
+                }
+            });
+        }
+    }
+
+    /// The word that shows the files, or the diff again, where there is only room for one.
+    pub(super) fn files_word(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let l = self.look;
+        let p = self.parts.as_ref().filter(|p| p.narrow)?;
+        let open = p.piece.read(cx).read(|s| s.file_tree);
+        let piece = p.piece.downgrade();
+        let word = div()
+            .id("files-list")
+            .flex_none()
+            .text_size(px(12.5))
+            .text_color(if open { l.accent } else { l.faint })
+            .cursor_pointer()
+            .hover(move |s| s.text_color(l.text))
+            .on_click(move |_, _, cx| {
+                piece
+                    .update(cx, |w, cx| w.send(model::Action::ToggleFileTree, cx))
+                    .ok();
+            })
+            .reach(&l)
+            .child("Files");
         Some(word.into_any_element())
     }
 

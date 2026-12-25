@@ -36,12 +36,12 @@ fn a_shell_is_asked_for_and_typed_into() {
     let size = s.asked("shell.size").pop().unwrap_or_default();
     assert!(size["cols"].as_u64() > Some(100), "{size}");
     s.write("ls");
-    s.press("enter ctrl-c up");
+    s.press("enter ctrl-c up tab shift-tab");
     let sent: Vec<_> = s.asked("shell.write");
     let sent = sent.iter().map(|p| p["data"].as_str().unwrap().to_owned());
     assert_eq!(
         sent.collect::<Vec<_>>(),
-        ["bA==", "cw==", "DQ==", "Aw==", "G1tB"]
+        ["bA==", "cw==", "DQ==", "Aw==", "G1tB", "CQ==", "G1ta"]
     );
     let out = Event::ShellOutput {
         shell: "shell-1".into(),

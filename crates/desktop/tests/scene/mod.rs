@@ -799,6 +799,8 @@ impl Scene {
         self.cx
             .update_window(self.window, |_, window, _| window.resize(to))
             .unwrap();
+        // This tells the window that something about it is new.
+        self.cx.simulate_window_scale_factor_change(self.window, 1.);
         self.settle();
         self.draw();
         self.settle();
