@@ -1,5 +1,5 @@
 {
-  "checksum": "7863a2689fa6a4eba2b0b83fb5de010d424ae3521f54badf7232887be9a5c78c",
+  "checksum": "f3478989676e9a458d7aa6478f8fb467f5a2d0e2518c7e81e5a55bbc941a6918",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -2341,6 +2341,7 @@
     "cheaphand-desktop 0.0.0": {
       "common_attrs": {
         "deps": [
+          {"id": "base64 0.22.1", "target": "base64"},
           {"id": "futures-util 0.3.34", "target": "futures_util"},
           {"id": "gpui-kit 0.13.0", "target": "gpui_kit"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
@@ -2402,7 +2403,8 @@
           {"id": "uuid 1.30.0", "target": "uuid"}
         ],
         "deps_dev": [
-          {"id": "tempfile 3.27.0", "target": "tempfile"}
+          {"id": "tempfile 3.27.0", "target": "tempfile"},
+          {"id": "vt100 0.18.1", "target": "vt100"}
         ],
         "edition": "2024"
       },
@@ -23086,8 +23088,8 @@
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
     "cargo_lock": "sha256:3fedab167063cfa45d3f67a255da7722c0cb9987ae9b23b95ace77ec3b98a388",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:4a8bc4ec95c2a1f4331aa341d7cd18ccf879efac49c7ec7c34d39761cf3c3b82",
-    "resolution": "sha256:d212b9c1f6e56932874a44e60053269ab866be75601838a3181bf49323d57673",
+    "manifests": "sha256:34e2ecab38a093fb060a54552090917c4460e4c55ba2c9199463ae42083ad152",
+    "resolution": "sha256:539028d8703639dd93ff87fe798739951f9956ea4c6e3ac93dd0402f743b2a6e",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

@@ -140,7 +140,7 @@ fn a_shell_is_asked_for_and_typed_into() {
 fn the_writing_is_followed_only_while_it_shows() {
     use cheaphand_desktop::desk::Action;
     use cheaphand_desktop::pair::Pairing;
-    let mut s = Scene::sized(1280., 800., "light").readied();
+    let mut s = Scene::sized(1200., 800., "light").readied();
     let writing = |piece: &str| Event::Writing {
         call: "1".into(),
         tool: "edit".into(),

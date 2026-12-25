@@ -803,6 +803,13 @@ impl Hub {
     /// Where a new session works: in the folder that is named, where the session over it does, or
     /// in one that is made for it.
     fn folder_for(&self, o: &OpenSession) -> Result<PathBuf, RpcError> {
+        let above = cheaphand_core::load_session(&self.s.home, &o.parent);
+        if !o.parent.is_empty() && above.is_none() && !self.live.contains_key(&o.parent) {
+            return Err(RpcError::failed(format!(
+                "There is no session {}.",
+                o.parent
+            )));
+        }
         if !o.cwd.is_empty() {
             if space_of(&self.s.home, Path::new(&o.cwd)).is_some() {
                 let _ = std::fs::create_dir_all(&o.cwd);
@@ -816,9 +823,8 @@ impl Hub {
         if let Some(l) = self.live.get(&o.parent) {
             return folder_of(&l.cwd);
         }
-        let known = cheaphand_core::load_session(&self.s.home, &o.parent);
         let known =
-            known.ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.parent)))?;
+            above.ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.parent)))?;
         if space_of(&self.s.home, &known.cwd).is_some() {
             let _ = std::fs::create_dir_all(&known.cwd);
         }

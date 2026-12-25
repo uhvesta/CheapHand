@@ -309,7 +309,8 @@ impl Doc {
             .rev()
             .zip(lines[front..].iter().rev());
         let back = ends.take_while(same).count();
-        self.new = vec![front..lines.len() - back];
+        self.new.clear();
+        self.new.push(front..lines.len() - back);
         self.lines = lines;
         self.measure();
     }

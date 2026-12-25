@@ -534,15 +534,18 @@ impl Desk {
 
     /// Whether something in view moves by itself, so that it is to be drawn again soon.
     pub fn moves(&self) -> bool {
-        let c = &self.in_view().chat;
-        let starts = !c.ready && !c.ended && !c.session.is_empty();
-        let beside = self.in_view().beside.as_ref().is_some_and(|b| b.chat.busy);
-        beside
-            || c.busy
-            || starts
-            || c.compacting
-            || c.flashed().is_some()
-            || !c.questions.is_empty()
+        // One that waits for its user stands still until it has its answer.
+        let works = |c: &Chat| {
+            let starts = !c.ready && !c.ended && !c.session.is_empty();
+            c.busy && c.questions.is_empty() || starts || c.compacting || c.flashed().is_some()
+        };
+        let t = self.in_view();
+        works(&t.chat) || t.beside.as_ref().is_some_and(|b| works(&b.chat))
+    }
+
+    /// How long until then. Nobody sees more than the seconds of a window that isn't in front.
+    pub const fn pace(&self) -> Duration {
+        Duration::from_millis(if self.active { 100 } else { 1000 })
     }
 }
 
@@ -560,10 +563,9 @@ impl Reducer for Desking {
         let now = self.world.desktop.now();
         for t in &mut d.talks {
             t.chat.now = now;
-            for b in [&mut t.beside, &mut t.aside, &mut t.worked] {
-                if let Some(b) = b {
-                    b.chat.now = now;
-                }
+            let others = [&mut t.beside, &mut t.aside, &mut t.worked];
+            for b in others.into_iter().flatten() {
+                b.chat.now = now;
             }
         }
         let more = self.act(d, action);

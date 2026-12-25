@@ -431,11 +431,11 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
-› /compact      summarize to free up context
+› /compact      put the conversation aside, with a summary or your own…
   /context      what fills the context
   /copy         copy the last answer, part of it, or an earlier one
+  /uncompact    put back what the last /compact put aside
   Enter takes it, Tab writes it out, Esc closes the list
 › /co
 ~/shop                                           gpt-x high · 12.3k/160k

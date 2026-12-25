@@ -102,4 +102,11 @@ crate.annotation(
     patches = ["//bazel/patches:gpui-fast-apple-cross-build.patch"],
     repositories = ["crates"],
 )
+
+# A target named license collides with the file license that some crates bring. tools/licenses.py
+# gathers the licenses from Cargo.
+crate.render_config(
+    generate_rules_license_metadata = False,
+    repositories = ["crates"],
+)
 use_repo(crate, "crates", "crates__cbindgen-0.28.0")

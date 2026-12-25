@@ -543,13 +543,31 @@ impl Scene {
         of.map(|(_, p)| p.clone()).collect()
     }
 
-    pub fn image(&mut self) -> RgbaImage {
-        self.settle();
+    /// Lays the window out and paints it, up to what the graphics card does.
+    pub fn draw(&mut self) {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.draw(cx).clear(cx);
             })
             .unwrap();
+    }
+
+    /// Lets all of these happen at once.
+    pub fn quick_all(&mut self, session: &str, es: impl IntoIterator<Item = Event>) {
+        let shell = self.shell.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                for e in es {
+                    let h = Action::Link(Link::Happened(session.to_owned(), e.into()));
+                    shell.update(cx, |s, cx| s.send(h, window, cx));
+                }
+            })
+            .unwrap();
+    }
+
+    pub fn image(&mut self) -> RgbaImage {
+        self.settle();
+        self.draw();
         self.cx.capture_screenshot(self.window).unwrap()
     }
 

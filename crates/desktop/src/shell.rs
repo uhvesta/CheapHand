@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use cheaphand_view::{Body, Entry, Menu};
 use gpui::base::input::{InputEvent, InputState, TextareaState};
@@ -84,9 +83,6 @@ actions!(
         Quit,
     ]
 );
-
-/// How often what moves is drawn while nothing happens.
-const TICK: Duration = Duration::from_millis(100);
 
 /// A key pressed along with Cmd on a Mac, and with Ctrl elsewhere.
 macro_rules! with {
@@ -453,6 +449,12 @@ impl Shell {
             .with_state(|d| d.terminals.iter().map(|t| t.id).collect())
     }
 
+    /// Whether it is drawn again by itself, for a test.
+    #[doc(hidden)]
+    pub fn moves(&self) -> bool {
+        self.store.with_state(Desk::moves)
+    }
+
     /// Which line of the tree has this title, for a test.
     #[doc(hidden)]
     pub fn row_of(&self, title: &str) -> Option<usize> {
@@ -590,8 +592,9 @@ impl Shell {
             return;
         }
         self.ticking = true;
+        let pace = self.store.with_state(Desk::pace);
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(TICK).await;
+            cx.background_executor().timer(pace).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.ticking = false;
                 this.send(Action::Tick, window, cx);
