@@ -48,8 +48,6 @@ pub struct Talk {
     pub refill: u64,
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
-    /// Something ended or asks here since the user last looked.
-    pub unseen: bool,
     /// The second conversation, while there is one, what is wanted here, and the pull request that
     /// it is about.
     pub beside: Option<Beside>,
@@ -110,6 +108,8 @@ pub struct Desk {
     /// Changes with everything.
     pub rev: u64,
     active: bool,
+    /// The end of the conversation in view shows.
+    pub at_end: bool,
     opening: OpenSession,
     home: String,
     held: Vec<(u64, Ask)>,
@@ -130,6 +130,17 @@ pub enum Do {
     Complete,
     Choose,
     PickAt(usize),
+    /// Takes a line of the list with this of its levels.
+    PickLevel {
+        at: usize,
+        level: usize,
+    },
+    /// The next level of the chosen line, or the one before.
+    Turn {
+        back: bool,
+    },
+    /// Whether what is picked is for all new sessions too.
+    Both,
     Step {
         back: bool,
     },
@@ -167,6 +178,24 @@ pub enum Do {
     Revealed,
 }
 
+impl Do {
+    /// Whether it is about the list in view.
+    fn is_for_menu(&self) -> bool {
+        matches!(
+            self,
+            Self::Choose
+                | Self::PickAt(_)
+                | Self::PickLevel { .. }
+                | Self::Turn { .. }
+                | Self::Both
+                | Self::Step { .. }
+                | Self::Seek(_)
+                | Self::Escape
+                | Self::CloseMenu
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Action {
     Start,
@@ -177,6 +206,13 @@ pub enum Action {
         answer: Result<Value, String>,
     },
     Relist,
+    /// Whether the end of the conversation in view shows.
+    AtEnd(bool),
+    /// Marks a session as unread, or as read.
+    Unread {
+        session: String,
+        on: bool,
+    },
     Listed(Result<Value, String>),
     Deleted(Result<Value, String>),
     /// Time went by.
@@ -367,6 +403,7 @@ impl Desk {
             fresh: Vec::new(),
             rev: 0,
             active: true,
+            at_end: false,
             opening,
             home: home.to_owned(),
             held: Vec::new(),
@@ -389,7 +426,6 @@ impl Desk {
             chat,
             refill: 1,
             parent: String::new(),
-            unseen: false,
             beside: None,
             aside: None,
             worked: None,
@@ -440,8 +476,26 @@ impl Desk {
         &mut self.talks[at.unwrap_or(0)]
     }
 
+    /// Whether the list in view belongs to the conversation beside the one in view.
+    pub fn picks_beside(&self) -> bool {
+        let b = self.in_view().beside.as_ref();
+        b.is_some_and(|b| b.chat.menu.as_ref().is_some_and(|m| !m.typed))
+    }
+
+    /// The conversation whose list is in view, if there is any.
+    pub fn picking(&self) -> &Chat {
+        let t = self.in_view();
+        match &t.beside {
+            Some(b) if self.picks_beside() => &b.chat,
+            _ => &t.chat,
+        }
+    }
+
     /// The user looks at `id`.
     fn show(&mut self, id: u64) {
+        if self.front != id {
+            self.at_end = false;
+        }
         self.front = id;
         self.page = None;
         self.archive = None;
@@ -458,8 +512,7 @@ impl Desk {
         let (front, active) = (self.front, self.active);
         for t in &mut self.talks {
             let looked = active && t.id == front;
-            t.chat.focused = Some(looked);
-            t.unseen &= !looked;
+            t.chat.look(looked);
         }
     }
 
@@ -570,6 +623,10 @@ impl Reducer for Desking {
         }
         let more = self.act(d, action);
         d.mind_page();
+        let shows = d.at_end && d.page.is_none() && d.archive.is_none();
+        for t in &mut d.talks {
+            t.chat.sees(shows && t.id == d.front);
+        }
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
         Effect::merge([more, wishes, looks])
@@ -640,6 +697,15 @@ impl Desking {
                 return self.list(d);
             }
             Action::Tick => {}
+            Action::AtEnd(on) => d.at_end = on,
+            Action::Unread { session, on } => {
+                let c = &mut d.in_view_mut().chat;
+                if on && c.session == session {
+                    c.mark_unread();
+                } else {
+                    c.ask_about(Ask::Unread { session, on });
+                }
+            }
             Action::Active(on) => {
                 d.active = on;
                 d.look();
@@ -968,6 +1034,10 @@ impl Desking {
                     t.screen.write(&bytes);
                 }
             }
+            // The list of the pane beside goes first while there is one.
+            Action::Do(it) if it.is_for_menu() && d.picks_beside() => {
+                do_beside(d.in_view_mut(), it);
+            }
             Action::Do(it) => self.do_it(d, it),
             Action::Beside(what) => self.put_beside(d, what),
             Action::Visit(session) => {
@@ -1079,19 +1149,13 @@ impl Desking {
                 if matches!(h.event, Event::Writing { .. } | Event::Wrote { .. }) {
                     return Effect::none();
                 }
-                let front = d.front;
                 let mut last = d.last;
                 let mut ended = false;
                 for t in &mut d.talks {
-                    let (busy, asked) = (t.chat.busy, t.chat.questions.len());
+                    let busy = t.chat.busy;
                     t.pass_on(&session, &h, &mut last);
                     t.chat.happened(&session, h.clone());
-                    let over = busy && !t.chat.busy;
-                    ended |= over;
-                    let looked = t.id == front && t.chat.focused == Some(true);
-                    if (over || t.chat.questions.len() > asked) && !looked {
-                        t.unseen = true;
-                    }
+                    ended |= busy && !t.chat.busy;
                 }
                 d.last = last;
                 if ended {
@@ -1249,7 +1313,7 @@ impl Desking {
         let front = d.front;
         let idle = |t: &&Talk| {
             let c = &t.chat;
-            t.id != front && !c.busy && c.questions.is_empty() && c.draft().is_empty() && !t.unseen
+            t.id != front && !c.busy && c.questions.is_empty() && c.draft().is_empty()
         };
         // A new one that nothing was said in isn't worth keeping at all.
         let empty = |t: &&Talk| idle(t) && c_is_new(&t.chat);
@@ -1387,6 +1451,13 @@ impl Desking {
                 c.submit(queue);
             }
             Do::Complete => c.complete(),
+            Do::Turn { .. } | Do::Both => at_menu(c, it),
+            Do::PickLevel { at, level } => {
+                if let Some(m) = &mut c.menu {
+                    m.set_level(at, level);
+                }
+                self.choose(d);
+            }
             Do::Choose => self.choose(d),
             Do::PickAt(at) => {
                 if let Some(m) = &mut c.menu {
@@ -1394,21 +1465,8 @@ impl Desking {
                 }
                 self.choose(d);
             }
-            Do::Step { back } => {
-                if let Some(m) = &mut c.menu {
-                    m.step(back);
-                }
-            }
-            Do::Seek(text) => {
-                if let Some(m) = &mut c.menu
-                    && m.sought.is_some()
-                {
-                    m.sought = Some(text);
-                    m.at = 0;
-                }
-            }
+            Do::Step { .. } | Do::Seek(_) | Do::CloseMenu => at_menu(c, it),
             Do::Escape => c.escape(),
-            Do::CloseMenu => c.menu = None,
             Do::Stop => {
                 if c.busy {
                     c.tell(Command::Abort);
@@ -1448,6 +1506,8 @@ impl Desking {
             Do::Revealed => {
                 c.found = None;
                 c.reveal = None;
+                // Where that is, is known once it is drawn.
+                d.at_end = false;
             }
         }
     }
@@ -1462,6 +1522,24 @@ impl Desking {
             return self.go(d, &id, &cwd);
         }
         c.choose();
+    }
+}
+
+/// Does something with the list that is in view, which leaves it there.
+fn at_menu(c: &mut Chat, it: Do) {
+    let Some(m) = &mut c.menu else { return };
+    match it {
+        Do::Step { back } => m.step(back),
+        Do::Turn { back } => drop(m.turn(back)),
+        Do::Both => drop(m.turn_both()),
+        Do::PickLevel { at, level } => m.set_level(at, level),
+        Do::PickAt(at) => m.at = at,
+        Do::Seek(text) if m.sought.is_some() => {
+            m.sought = Some(text);
+            m.at = 0;
+        }
+        Do::CloseMenu | Do::Escape => c.menu = None,
+        _ => {}
     }
 }
 
@@ -1490,7 +1568,13 @@ fn do_beside(t: &mut Talk, it: Do) {
                 c.copy(text, what);
             }
         }
-        _ => {}
+        Do::Slash(line) => c.command(&line),
+        Do::Choose => c.choose(),
+        Do::PickAt(_) | Do::PickLevel { .. } => {
+            at_menu(c, it);
+            c.choose();
+        }
+        it => at_menu(c, it),
     }
 }
 

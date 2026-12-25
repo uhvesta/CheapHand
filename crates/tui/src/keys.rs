@@ -169,6 +169,12 @@ impl Screen {
 
     /// A key while a list is in view. `false` when it is for the message box.
     fn menu_key(&mut self, k: KeyEvent) -> bool {
+        if k.code == KeyCode::Char('u')
+            && k.modifiers.contains(KeyModifiers::CONTROL)
+            && self.chat.turn_unread()
+        {
+            return true;
+        }
         let Some(m) = &mut self.chat.menu else {
             return false;
         };
@@ -178,7 +184,10 @@ impl Screen {
             KeyCode::Esc => self.chat.escape(),
             KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
             KeyCode::Tab if m.typed => self.chat.complete(),
+            KeyCode::Tab if m.turn_both() => {}
             KeyCode::Tab => m.step(false),
+            KeyCode::Left if m.turn(true) => {}
+            KeyCode::Right if m.turn(false) => {}
             KeyCode::Char(c) if m.seek(Some(c)) => {}
             KeyCode::Backspace if m.sought.is_some() => {
                 if !m.seek(None) {

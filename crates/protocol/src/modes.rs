@@ -76,12 +76,24 @@ impl Permissions {
         }
     }
 
+    /// Whether more runs without asking than under `other`.
+    pub fn looser_than(self, other: Self) -> bool {
+        let rank = |p| match p {
+            Self::Never => 0,
+            Self::Ask => 1,
+            Self::Edits => 2,
+            Self::Auto => 3,
+            Self::All => 4,
+        };
+        rank(self) > rank(other)
+    }
+
     /// What it means, in a line for a menu.
     pub fn about(self) -> &'static str {
         match self {
             Self::Ask => "Ask before anything that may change something",
-            Self::Edits => "Change files in this project without asking",
-            Self::Auto => "A second model lets through what you asked for, and asks about the rest",
+            Self::Edits => "Change files in the folder it works in without asking",
+            Self::Auto => "A second model decides, and asks you when in doubt",
             Self::All => "Run everything without asking",
             Self::Never => "Refuse what would need a question",
         }

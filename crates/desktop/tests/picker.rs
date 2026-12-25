@@ -1,0 +1,167 @@
+//! The list of models and of what runs without asking, which open from the message box; and what is
+//! unread.
+
+extern crate gpui_kit as gpui;
+
+mod scene;
+
+use cheaphand_desktop::beside::What;
+use cheaphand_desktop::desk::{Action, Do};
+use cheaphand_protocol::{Event, ModelInfo, Permissions};
+use scene::{Scene, answer, user, wide};
+use serde_json::json;
+
+fn models(failed: &str) -> Event {
+    let one = |id: &str, name: &str, efforts: &[&str], cost: &str| ModelInfo {
+        id: id.into(),
+        name: name.into(),
+        context: 400_000,
+        efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+        effort: if efforts.is_empty() { "" } else { "medium" }.into(),
+        cost: cost.into(),
+        ..ModelInfo::default()
+    };
+    let levels = &["low", "medium", "high"];
+    Event::Models {
+        list: if failed.is_empty() {
+            vec![
+                one("deep", "Deep", levels, "3x"),
+                one("quick", "Quick", levels, "1x"),
+                one("tiny", "Tiny", &[], "0.33x"),
+            ]
+        } else {
+            Vec::new()
+        },
+        failed: failed.into(),
+    }
+}
+
+#[test]
+fn a_model_is_picked_from_the_message_box() {
+    let mut s = Scene::ready();
+    s.press("ctrl-shift-m");
+    assert_eq!(s.asked("session.models").len(), 1);
+    s.on(models(""));
+    s.write("quick");
+    s.press("right tab");
+    s.check("models");
+    s.press("enter");
+    let last = s.asked("session.model").last().cloned().unwrap();
+    assert_eq!(
+        (&last["id"], &last["effort"]),
+        (&json!("quick"), &json!("high"))
+    );
+    s.on(Event::ModelChanged {
+        id: "quick".into(),
+        effort: "high".into(),
+    });
+    let set = s.asked("settings.set");
+    let set: Vec<_> = set.iter().map(|p| (&p["key"], &p["value"])).collect();
+    assert_eq!(
+        set,
+        [
+            (&json!("model"), &json!("quick")),
+            (&json!("effort"), &json!("high"))
+        ]
+    );
+    // The keys are back in the message box.
+    s.write("go on");
+    s.press("enter");
+    assert_eq!(s.asked("session.prompt").last().unwrap()["text"], "go on");
+}
+
+#[test]
+fn models_that_cant_be_had_leave_a_way_on() {
+    let mut s = Scene::ready();
+    s.press("ctrl-shift-m");
+    s.on(models("The network is down."));
+    s.press("enter");
+    assert_eq!(s.asked("session.models").len(), 2, "it tries again");
+    s.on(models(""));
+    s.press("escape");
+    s.write("hello");
+    s.press("enter");
+    assert_eq!(s.asked("session.prompt").len(), 1);
+}
+
+#[test]
+fn permissions_are_for_new_sessions_too() {
+    let mut s = Scene::ready();
+    s.send(Action::Do(Do::Slash("permissions".into())));
+    s.on(Event::Rules { list: Vec::new() });
+    s.press("down tab");
+    s.check("permissions");
+    s.press("enter");
+    assert_eq!(
+        s.asked("session.permissions").last().unwrap()["mode"],
+        "edits"
+    );
+    let set = s.asked("settings.set").last().cloned();
+    assert_eq!(set, Some(json!({"key": "permissions", "value": "edits"})));
+}
+
+/// A side chat has its own, and picking there leaves the session as it is.
+#[test]
+fn a_pane_has_its_own() {
+    let mut s = wide();
+    s.on(scene::ready());
+    s.send(Action::Beside(Some(What::Side)));
+    s.happened(&format!("{}/beside", scene::S), scene::ready().into());
+    s.send(Action::DoBeside(Do::Slash("permissions".into())));
+    s.happened(
+        &format!("{}/beside", scene::S),
+        Event::Rules { list: Vec::new() }.into(),
+    );
+    s.press("down enter");
+    let last = s.asked("session.permissions").last().cloned().unwrap();
+    assert_eq!(last["mode"], json!(Permissions::Edits));
+    assert_eq!(last["session"], format!("{}/beside", scene::S));
+}
+
+#[test]
+fn a_session_is_unread_until_its_end_was_seen() {
+    let mut s = wide();
+    s.on(scene::ready());
+    let looks = |s: &Scene| s.asked("session.look");
+    s.image();
+    s.settle();
+    assert_eq!(looks(&s).last().unwrap()["on"], true, "it is in view");
+    s.unread("page", 1);
+    s.check("unread");
+    // Folded, the one over it says so.
+    s.press("ctrl-0 down left");
+    s.check("unread-folded");
+    s.press("right");
+    s.press("escape");
+    // By hand, from the tree.
+    s.send(Action::Row("blog".into()));
+    s.write("unread");
+    s.press("enter");
+    let last = s.asked("about.change").last().cloned();
+    let want = json!({"session": "blog", "change": {"do": "unread", "on": true}});
+    assert_eq!(last, Some(want));
+}
+
+/// Opening one goes to what is new, which has a line over it until something is said.
+#[test]
+fn what_is_new_has_a_line_over_it() {
+    let mut s = Scene::ready();
+    let long = (0..60)
+        .map(|n| format!("Line {n}.\n\n"))
+        .collect::<String>();
+    s.all([user("Fix the cart"), Event::Busy, answer(&long)]);
+    s.send(Action::Active(false));
+    s.all([
+        answer("The rounding is right now, and a test holds it."),
+        Event::Idle { aborted: false },
+    ]);
+    assert_eq!(s.asked("session.look").last().unwrap()["on"], false);
+    s.send(Action::Active(true));
+    s.image();
+    s.settle();
+    s.check("news");
+    assert_eq!(s.asked("session.look").last().unwrap()["on"], true);
+    assert!(s.news().is_some());
+    s.on(user("Thanks"));
+    assert!(s.news().is_none());
+}

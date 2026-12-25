@@ -47,6 +47,7 @@ const BUILTINS: &[Builtin] = &[
     c("copy", "[code|output|command|NUMBER]", "copy the last answer, part of it, or an earlier one"),
     c("find", "WORDS", "look for words in the conversation, the last first"),
     c("links", "", "what you keep about this session: status, tags, links, pull requests"),
+    c("unread", "", "mark this session as unread, until you come back to it"),
     c("archive", "", "put this session away, with those under it"),
     c("archived", "[WORDS]", "the sessions you put away, to bring one back"),
     c("delete", "", "delete this session for good"),

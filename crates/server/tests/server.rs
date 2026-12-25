@@ -1072,3 +1072,141 @@ async fn a_session_gets_a_folder_of_its_own() {
     assert!(!std::path::Path::new(&cwd).exists());
     r.end(&f).await;
 }
+
+/// How a session began: its model and what runs without asking.
+async fn began(f: &mut Front, o: &OpenSession) -> (String, String, Permissions) {
+    let id = f.client.open(o).await.unwrap().session;
+    let (_, e) = f.until(|e| matches!(e, Event::Ready { .. })).await;
+    let Event::Ready {
+        model, permissions, ..
+    } = e
+    else {
+        unreachable!()
+    };
+    (id, model, permissions)
+}
+
+/// What is set for new sessions holds for each of them, wherever it comes from, and those that are
+/// open keep theirs. One that an agent starts is never freer than the session of that agent.
+#[tokio::test]
+async fn new_sessions_begin_as_the_settings_say() {
+    let script = Script::new([
+        errand("new", "Look around."),
+        says("on its way"),
+        errand("new", "Look around."),
+        says("on its way"),
+    ])
+    .when(OTHER, [says("quiet"), says("quiet")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let client = f.client.clone();
+    let set =
+        |key: &str, value: &str| client.call("settings.set", json!({"key": key, "value": value}));
+    set("permissions", "ask").await.unwrap();
+    let (old, was, asks) = began(&mut f, &r.new_session()).await;
+    assert_eq!(asks, Permissions::Ask);
+    set("permissions", "edits").await.unwrap();
+    set("model", "another").await.unwrap();
+    let begins = ("another".to_owned(), Permissions::Edits);
+    let (free, model, may) = began(&mut f, &with(&r, Permissions::All)).await;
+    assert_eq!(
+        (model.as_str(), may),
+        ("another", Permissions::All),
+        "what is asked for wins"
+    );
+    let (new, model, may) = began(&mut f, &r.new_session()).await;
+    assert_eq!((model, may), begins);
+    let under = OpenSession {
+        parent: new.clone(),
+        ..r.new_session()
+    };
+    let (_, model, may) = began(&mut f, &under).await;
+    assert_eq!((model, may), begins, "one that a person starts under it");
+
+    // Those that agents start: from a freer session, and from a stricter one.
+    for (by, want) in [(&free, Permissions::Edits), (&old, Permissions::Ask)] {
+        f.say(by, "start a session that looks around").await;
+        let e = f
+            .until(|e| matches!(e, Event::Child { .. } | Event::Permission { .. }))
+            .await;
+        let e = if let (s, Event::Permission { id, .. }) = &e {
+            let yes = Command::Answer {
+                id: id.clone(),
+                decision: Decision::Once,
+                feedback: String::new(),
+                rule: String::new(),
+                keep: Keep::Session,
+            };
+            f.client.command(s, &yes).await.unwrap();
+            f.until(|e| matches!(e, Event::Child { .. })).await
+        } else {
+            e
+        };
+        let (_, Event::Child { child, .. }) = e else {
+            unreachable!()
+        };
+        f.idle().await;
+        let (_, model, may) = began(&mut f, &r.again(&child)).await;
+        assert_eq!((model.as_str(), may), ("another", want));
+    }
+    // One that was open before is as it was, also when it is opened again.
+    let (_, model, may) = began(&mut f, &r.again(&old)).await;
+    assert_eq!((model, may), (was, Permissions::Ask));
+    r.end(&f).await;
+}
+
+/// A session whose turn ends while nobody looks is unread until somebody does, and as long as its
+/// user says so.
+#[tokio::test]
+async fn a_session_is_unread_until_it_was_looked_at() {
+    let Some(r) = Rig::new(Script::new((0..6).map(|_| says("ok")))).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let a = talked(&r, &mut f, &r.new_session(), "one").await;
+    let e = entry(&f, &a).await;
+    assert!(e.about.unread >= e.created && e.created > 0);
+    assert_eq!(e.about.turns, 1);
+    f.say(&a, "two").await;
+    f.idle().await;
+    let other = r.front().await;
+    let o = other.client.open(&r.again(&a)).await.unwrap();
+    assert_eq!((o.joined, o.turns), (true, 2));
+    let client = other.client.clone();
+    let look = |on: bool| client.call("session.look", json!({"session": a, "on": on}));
+    let mark = |on: bool| {
+        let change = json!({"do": "unread", "on": on});
+        client.call("about.change", json!({"session": a, "change": change}))
+    };
+    look(true).await.unwrap();
+    assert_eq!(entry(&f, &a).await.about.unread, 0);
+    f.say(&a, "three").await;
+    f.idle().await;
+    assert_eq!(
+        entry(&f, &a).await.about.unread,
+        0,
+        "it is before their eyes"
+    );
+    mark(true).await.unwrap();
+    look(true).await.unwrap();
+    let about = entry(&f, &a).await.about;
+    assert!(about.unread > 0 && about.turns == 0 && about.past.is_empty());
+    look(false).await.unwrap();
+    look(true).await.unwrap();
+    assert_eq!(entry(&f, &a).await.about.unread, 0, "they came back to it");
+    mark(true).await.unwrap();
+    mark(false).await.unwrap();
+    assert_eq!(entry(&f, &a).await.about.unread, 0);
+    // One that is gone sees nothing more.
+    drop(client);
+    drop(other);
+    f.client
+        .call("session.look", json!({"session": "x", "on": true}))
+        .await
+        .unwrap();
+    f.say(&a, "four").await;
+    f.idle().await;
+    r.end(&f).await;
+}

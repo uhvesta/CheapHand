@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cheaphand_protocol::{SessionEntry, Standing};
+use cheaphand_protocol::{About, SessionEntry, Standing};
 use cheaphand_text::one_line;
 
 use crate::desk::{Action, Desk, Talk};
@@ -284,10 +284,19 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         group,
         depth: 0,
         front: d.archive.is_none() && t.is_some_and(|t| t.id == d.front),
-        unseen: t.is_some_and(|t| t.unseen),
+        unseen: about_of(d, s, t).is_some_and(|a| a.unread > 0),
         under: false,
         session,
     }
+}
+
+/// What is kept about a session, as far as it is known.
+fn about_of<'a>(d: &'a Desk, s: Option<&'a SessionEntry>, t: Option<&Talk>) -> Option<&'a About> {
+    let fresh = || {
+        let id = &t?.chat.session;
+        d.fresh.iter().find(|f| f.0 == *id).map(|f| &f.1)
+    };
+    s.map(|s| &s.about).or_else(fresh)
 }
 
 fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, out: &mut Vec<Row>) {
@@ -333,11 +342,19 @@ fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, out: &mut Vec<Row>) {
 
 type Under<'a> = HashMap<&'a str, Vec<&'a Node>>;
 
+fn unseen_under(under: &Under<'_>, kids: &[&Node]) -> bool {
+    let below = |k: &&Node| under.get(k.session.as_str()).map_or(&[][..], Vec::as_slice);
+    kids.iter()
+        .any(|k| k.unseen || unseen_under(under, below(k)))
+}
+
 fn put(under: &Under<'_>, n: &Node, depth: usize, out: &mut Vec<Row>) {
     let kids = under.get(n.session.as_str()).map_or(&[][..], Vec::as_slice);
     out.push(Row::Session(Node {
         depth,
         under: !kids.is_empty(),
+        // One that is folded says so for those that don't show.
+        unseen: n.unseen || !n.open && unseen_under(under, kids),
         ..n.clone()
     }));
     if n.open {

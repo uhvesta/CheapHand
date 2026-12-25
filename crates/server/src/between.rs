@@ -136,13 +136,12 @@ impl Hub {
         let id = self.launch(Start {
             env,
             cwd: cwd.into(),
-            model: own(&e.model),
-            effort: own(&e.effort),
+            like: (own(&e.model), own(&e.effort)),
             mode: Some(match e.mode {
                 AgentMode::Plan => AgentMode::Plan,
                 _ => AgentMode::Chat,
             }),
-            permissions: Some(e.permissions),
+            at_most: Some(e.permissions),
             ask: rules(Verdict::Ask),
             deny: rules(Verdict::Deny),
             agent: e.agent.clone(),

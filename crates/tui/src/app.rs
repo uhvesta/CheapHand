@@ -303,6 +303,7 @@ impl App {
             }
             if dirty && drawn.elapsed() >= FRAME {
                 self.draw()?;
+                self.carry_out()?;
                 drawn = Instant::now();
                 dirty = false;
             }
@@ -443,8 +444,8 @@ impl App {
             Event::Key(k) => return self.screen.key(k),
             Event::Mouse(m) => self.screen.mouse(m),
             Event::Paste(t) => self.screen.paste(&t),
-            Event::FocusGained => self.screen.chat.focused = Some(true),
-            Event::FocusLost => self.screen.chat.focused = Some(false),
+            Event::FocusGained => self.screen.chat.look(true),
+            Event::FocusLost => self.screen.chat.look(false),
             Event::Resize(..) => {}
         }
         Act::Nothing

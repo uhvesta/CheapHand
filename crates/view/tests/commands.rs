@@ -289,6 +289,7 @@ const TYPED: &[&str] = &[
     "/resume zebra",
     "/links",
     "/archived",
+    "/unread",
     "/vim plain",
     "/nope",
 ];
@@ -618,10 +619,17 @@ async fn sessions_are_put_away_and_deleted() {
     let under = f.chat.session.clone();
     f.submit("/links");
     f.settle().await;
-    let last = |f: &Front| match &f.chat.entries.last().expect("an entry").body {
-        Body::Note(t) => t.clone(),
-        _ => String::new(),
+    // What the turn before changed may be looked up only now, and stand behind it.
+    let last = |f: &Front| {
+        let mut all = f.chat.entries.iter().rev();
+        let note = all.find_map(|e| match &e.body {
+            Body::Note(t) => Some(t.clone()),
+            _ => None,
+        });
+        note.unwrap_or_default()
     };
+    f.until(|c| c.entries.iter().any(|e| matches!(e.body, Body::Note(_))))
+        .await;
     assert_eq!(last(&f), "Status: Open\nUnder: first");
     f.submit("/archive");
     f.until(|c| c.session != under && c.ready).await;

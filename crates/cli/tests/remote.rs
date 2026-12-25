@@ -272,6 +272,24 @@ async fn a_session_on_another_machine() {
     let mut t = b.open(&["--host", "box", "-c"]);
     t.sees("It counted to eight.");
     t.sees("A red square.");
+    // What new sessions begin with there is a setting of that machine, and says so.
+    t.press("/permissions\r");
+    t.sees("now all, on box");
+    t.press("\u{1b}[B\t\r");
+    t.sees("New sessions start like this too, on box");
+    let there = || {
+        let text = fs::read_to_string(b.w.path("home/config.json")).unwrap();
+        let all: serde_json::Value = serde_json::from_str(&text).unwrap();
+        all["permissions"].clone()
+    };
+    // The wire takes its time.
+    let from = Instant::now();
+    while there() != "never" && from.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(there(), "never");
+    let here = fs::read_to_string(b.at("home/config.json")).unwrap();
+    assert!(!here.contains("permissions"), "{here}");
     drop(t);
     assert_eq!(b.w.model.asked().len(), 3);
 }

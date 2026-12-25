@@ -59,7 +59,8 @@ impl Asked {
         }
     }
 
-    pub fn choices(&self) -> Vec<Choice> {
+    /// `covers` says where a rule holds that is kept, as [`Chat::covers`] does.
+    pub fn choices(&self, covers: &str) -> Vec<Choice> {
         let choice = |key, label: String, about: &str, answer| Choice {
             key,
             label,
@@ -80,7 +81,7 @@ impl Asked {
                     out.push(choice(
                         'p',
                         format!("Yes, and never ask here for {r}"),
-                        "in this project, from now on",
+                        &format!("{covers}, from now on"),
                         Answer::Always(Keep::Project),
                     ));
                 } else if tool == "sign-in" {
@@ -161,7 +162,7 @@ impl Chat {
 
     /// Moves between the answers to the question in view.
     pub fn step_answer(&mut self, back: bool) {
-        let n = self.questions.first().map_or(0, |q| q.choices().len());
+        let n = self.questions.first().map_or(0, |q| q.choices("").len());
         if n > 0 {
             self.answer_at = (self.answer_at + if back { n - 1 } else { 1 }) % n;
         }
@@ -170,7 +171,7 @@ impl Chat {
     /// Gives the answer that `key` stands for. `false` when it stands for none, or it is too soon.
     pub fn answer_key(&mut self, key: char) -> bool {
         let q = self.questions.first();
-        let choices = q.map(Asked::choices).unwrap_or_default();
+        let choices = q.map(|q| q.choices("")).unwrap_or_default();
         let at = match (q.map(|q| &q.subject), key.to_digit(10)) {
             // Fingers that know other programs of this kind count: yes, yes for the session, no.
             // The answer that holds for good has to be picked by its own key.
@@ -193,7 +194,7 @@ impl Chat {
         let Some(c) = self
             .questions
             .first()
-            .and_then(|q| q.choices().into_iter().nth(at))
+            .and_then(|q| q.choices("").into_iter().nth(at))
         else {
             return false;
         };
@@ -233,9 +234,9 @@ impl Chat {
         self.settled(&id, decision != Decision::Deny);
         if decision == Decision::Always {
             let whose = if keep == Keep::Project {
-                "in this project"
+                self.covers()
             } else {
-                "in this session"
+                "in this session".to_owned()
             };
             self.flash(format!(
                 "Won't ask again for {} {whose}.",

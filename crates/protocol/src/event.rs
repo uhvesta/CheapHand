@@ -218,8 +218,11 @@ pub enum Event {
     Title {
         text: String,
     },
+    /// Those that the account has, or why they can't be had.
     Models {
         list: Vec<ModelInfo>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        failed: String,
     },
     ModelChanged {
         id: String,

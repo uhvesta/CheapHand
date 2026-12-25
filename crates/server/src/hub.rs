@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cheaphand_core::{
     Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
-    make_space, remove_space, save_about, space_of,
+    load_about, make_space, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -26,7 +26,7 @@ use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::peer::Peer;
 use crate::shells::Shells;
-use crate::tree::{lost_with, pull};
+use crate::tree::{self, lost_with, pull};
 
 /// How long a server that may leave waits for a client.
 const LINGER: Duration = Duration::from_secs(5);
@@ -252,6 +252,9 @@ impl Hub {
                     l.commands = None;
                 }
                 self.mind(&session, &h);
+                if h.agent.is_none() && matches!(h.event, Event::Idle { aborted: false }) {
+                    self.over(&session);
+                }
                 if shows {
                     self.announce();
                 }
@@ -292,6 +295,28 @@ impl Hub {
                 .any(|w| w == session)
         };
         self.peers.retain(|_, p| !to(p) || p.send(&line));
+    }
+
+    /// A turn is over. Unless somebody has its end before their eyes there is something unread now.
+    fn over(&self, session: &str) {
+        if !self.peers.values().any(|p| p.looks == session) {
+            tree::unread(&self.s.home, session);
+        }
+    }
+
+    /// The person at `peer` has the end of this session before their eyes, or no more.
+    fn looks(&mut self, peer: u64, session: &str, on: bool) {
+        let Some(p) = self.peers.get_mut(&peer) else {
+            return;
+        };
+        if on && p.looks != session {
+            session.clone_into(&mut p.looks);
+            if tree::read(&self.s.home, session) {
+                self.announce();
+            }
+        } else if !on && p.looks == session {
+            p.looks.clear();
+        }
     }
 
     /// Tells those who show the list of sessions that it isn't what it was.
@@ -471,6 +496,11 @@ impl Hub {
                     change: serde_json::from_value(p["change"].take())
                         .map_err(|e| RpcError::bad(format!("about.change: \"change\": {e}.")))?,
                 }
+            }
+            "session.look" => {
+                self.looks(peer, &text("session"), p["on"] == true);
+                self.reply(peer, id, Ok(json!({})));
+                return Ok(());
             }
             "pull.read" => Task::Pull {
                 url: text("url"),
@@ -729,6 +759,17 @@ impl Hub {
         Ok(())
     }
 
+    /// What is said of a session that was opened, or joined where `past` of it follows.
+    fn opened(&self, session: &str, past: Option<usize>) -> Value {
+        let o = Opened {
+            session: session.to_owned(),
+            joined: past.is_some(),
+            past: past.unwrap_or(0) as u64,
+            turns: load_about(&self.s.home, session).turns,
+        };
+        serde_json::to_value(o).unwrap_or_default()
+    }
+
     /// Opens a session, or joins the client to one that is open already.
     fn open(&mut self, peer: u64, id: Value, o: OpenSession) {
         if let Some(l) = self.live.get(&o.resume) {
@@ -737,7 +778,7 @@ impl Hub {
                 return self.later.push((peer, id, o));
             }
             let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, h)).collect();
-            self.reply(peer, &id, Ok(opened(&o.resume, true)));
+            self.reply(peer, &id, Ok(self.opened(&o.resume, Some(lines.len()))));
             lines.into_iter().for_each(|l| self.send(peer, l));
             return self.watch(peer, o.resume);
         }
@@ -751,7 +792,7 @@ impl Hub {
                     };
                     let _ = save_about(&self.s.home, &session, &about);
                 }
-                self.reply(peer, &id, Ok(opened(&session, false)));
+                self.reply(peer, &id, Ok(self.opened(&session, None)));
                 self.watch(peer, session);
                 self.announce();
             }
@@ -803,14 +844,14 @@ impl Hub {
     /// Where a new session works: in the folder that is named, where the session over it does, or
     /// in one that is made for it.
     fn folder_for(&self, o: &OpenSession) -> Result<PathBuf, RpcError> {
-        let above = cheaphand_core::load_session(&self.s.home, &o.parent);
-        if !o.parent.is_empty() && above.is_none() && !self.live.contains_key(&o.parent) {
-            return Err(RpcError::failed(format!(
-                "There is no session {}.",
-                o.parent
-            )));
-        }
+        let gone = || RpcError::failed(format!("There is no session {}.", o.parent));
         if !o.cwd.is_empty() {
+            if !o.parent.is_empty()
+                && !self.live.contains_key(&o.parent)
+                && cheaphand_core::load_session(&self.s.home, &o.parent).is_none()
+            {
+                return Err(gone());
+            }
             if space_of(&self.s.home, Path::new(&o.cwd)).is_some() {
                 let _ = std::fs::create_dir_all(&o.cwd);
             }
@@ -823,8 +864,8 @@ impl Hub {
         if let Some(l) = self.live.get(&o.parent) {
             return folder_of(&l.cwd);
         }
-        let known =
-            above.ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.parent)))?;
+        let known = cheaphand_core::load_session(&self.s.home, &o.parent);
+        let known = known.ok_or_else(gone)?;
         if space_of(&self.s.home, &known.cwd).is_some() {
             let _ = std::fs::create_dir_all(&known.cwd);
         }
@@ -864,6 +905,8 @@ impl Hub {
             effort: o.effort.clone(),
             mode: o.mode,
             permissions: o.permissions,
+            at_most: None,
+            like: Default::default(),
             allow: o.allow.clone(),
             ask: o.ask.clone(),
             deny: o.deny.clone(),
@@ -876,14 +919,6 @@ impl Hub {
             copilot: false,
         })
     }
-}
-
-fn opened(session: &str, joined: bool) -> Value {
-    let o = Opened {
-        session: session.to_owned(),
-        joined,
-    };
-    serde_json::to_value(o).unwrap_or_default()
 }
 
 fn reply_of(id: &Value, r: Result<Value, RpcError>) -> String {

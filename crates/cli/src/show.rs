@@ -191,7 +191,13 @@ pub(crate) async fn models(h: &Here) -> Result<ExitCode, Stop> {
     a.command(Command::Models);
     while let Some(e) = a.events.recv().await {
         match e.event {
-            Event::Models { list } => {
+            Event::Models { failed, .. } if !failed.is_empty() => {
+                return Err(Stop {
+                    code: 1,
+                    why: failed,
+                });
+            }
+            Event::Models { list, .. } => {
                 for m in list {
                     let efforts = m.efforts.join(", ");
                     let efforts = if efforts.is_empty() {

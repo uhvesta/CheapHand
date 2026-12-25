@@ -19,7 +19,7 @@ Change this file?
    }
 › y Yes
   a Yes, and don't ask again for edit  in this session
-  p Yes, and never ask here for edit  in this project, from now on
+  p Yes, and never ask here for edit  in ~/shop, from now on
   n No  or type what to do instead
 › Or say what to do instead
 Waiting for you                                  gpt-x high · 12.3k/160k
@@ -149,6 +149,32 @@ cheaphand 0.2.0
   four five six seven eight nine ten eleven twelve thirteen fourteen
   fifteen
 ~/shop                                           gpt-x high · 12.3k/160k
+
+=== a model with how hard it thinks, for all new sessions
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Model  deep
+› Deep          low medium [high]  deep  400k tokens  3x
+  [x] Use for all new sessions  now Copilot's own choice  Tab
+  Enter picks, Left and Right set the effort, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           GPT X high · 12.3k/160k
 
 === a permission
 cheaphand 0.2.0
@@ -531,18 +557,44 @@ cheaphand 0.2.0
 
 
 
+────────────────────────────────────────────────────────────────────────
+Model  type to search
+› GPT X                in use  gpt-x  200k tokens  1x
+  GPT X, long context  gpt-x:long  1M tokens  costs more
+  Tiny                 off in your Copilot settings  tiny  64k tokens …
+  Deep                 deep  400k tokens  3x
+  Context size         60%, for new sessions
+  Prompt style         for new sessions
+  [ ] Use for all new sessions  now Copilot's own choice  Tab
+  Enter picks, Left and Right set the effort, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           GPT X high · 12.3k/160k
+
+=== models that can't be had
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
 
 
 
 
 ────────────────────────────────────────────────────────────────────────
-Models  type to search
-› GPT X                in use  gpt-x  200k tokens  1x
-  GPT X, long context  gpt-x:long  1M tokens  costs more
-  Tiny                 off in your Copilot settings  tiny  64k tokens …
+The models can't be had right now
+› Sign in       to GitHub Copilot
+  Try again
+  You're not signed in yet. Sign in with /login.
   Enter or a click picks, Esc leaves it as it is
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+~/shop                                           GPT X high · 12.3k/160k
 
 === new session
 cheaphand 0.2.0
@@ -561,6 +613,32 @@ cheaphand 0.2.0
 
 
 
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== nothing is new any more
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Fix the cart
+
+  I look at it first.
+
+  It is fixed.
+
+› Thanks
 
 
 
@@ -673,6 +751,32 @@ cheaphand 0.2.0
 ────────────────────────────────────────────────────────────────────────
 › one two
 on main, 2 changed                      NORMAL · gpt-x high · 12.3k/160k
+
+=== what is new
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Fix the cart
+
+  I look at it first.
+── new ────────────────────────────────────────────────────────────────
+  It is fixed.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
 
 === what was done, folded
 cheaphand 0.2.0

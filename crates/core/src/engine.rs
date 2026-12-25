@@ -69,8 +69,12 @@ pub struct Start {
     /// effort, mode and permissions otherwise.
     pub model: String,
     pub effort: String,
+    /// The model and the effort of the session that starts this one, for when nothing else names any.
+    pub like: (String, String),
     pub mode: Option<AgentMode>,
     pub permissions: Option<Permissions>,
+    /// What the settings say about permissions counts only as far as it is no looser than this.
+    pub at_most: Option<Permissions>,
     /// Rules for this session only.
     pub allow: Vec<String>,
     pub ask: Vec<String>,
@@ -201,6 +205,8 @@ struct Engine {
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
     origin: Origin,
+    /// When it was begun.
+    created: u64,
     agent: String,
     from: Instant,
 
@@ -281,7 +287,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         }));
     }
     let of_agent = kind.as_ref().map(|k| k.model.clone()).unwrap_or_default();
-    let model = [&s.model, &old.model, &of_agent, &c.model]
+    let model = [&s.model, &old.model, &of_agent, &c.model, &s.like.0]
         .into_iter()
         .find(|m| !m.is_empty())
         .cloned()
@@ -296,6 +302,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         s.effort.clone()
     } else if known.is_some() && model == old.model {
         old.effort.clone()
+    } else if [&s.model, &of_agent, &c.model].iter().all(|m| m.is_empty()) && !s.like.0.is_empty() {
+        s.like.1.clone()
     } else if s.model.is_empty() || s.model == c.model {
         c.effort.clone()
     } else {
@@ -397,6 +405,11 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         trusted: kit.place.trusted,
     };
     core.permissions = s.permissions.or(old.permissions).unwrap_or(c.permissions);
+    if let Some(most) = s.at_most
+        && core.permissions.looser_than(most)
+    {
+        core.permissions = most;
+    }
     let [allow, ask, deny] = project_rules(&c.home, &kit.place.main);
     core.rules = rules_of(&[
         (Verdict::Allow, Keep::User, &c.allow),
@@ -441,6 +454,12 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let (out, events) = mpsc::unbounded_channel();
     let (wants, from_agent) = mpsc::unbounded_channel();
     let (words, to_agent) = mpsc::unbounded_channel();
+    // One from before this was written down keeps its 0.
+    let created = if known.is_some() {
+        old.created
+    } else {
+        now_ms()
+    };
     let origin = if s.maker.is_empty() {
         old.origin
     } else {
@@ -485,6 +504,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             hook_dirs,
             kit: Arc::new(kit),
             origin,
+            created,
             agent,
             from: Instant::now(),
             inbox,
@@ -918,6 +938,7 @@ impl Engine {
             permissions: Some(core.permissions),
             goal: core.open_goal().to_owned(),
             used: now_ms(),
+            created: self.created,
             named: core.named,
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),

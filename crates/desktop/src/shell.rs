@@ -57,6 +57,9 @@ actions!(
         SendLater,
         NewLine,
         Complete,
+        Less,
+        More,
+        MarkUnread,
         Up,
         Down,
         Escape,
@@ -130,6 +133,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", Up, Some("Picker > Input")),
         KeyBinding::new("down", Down, Some("Picker > Input")),
         KeyBinding::new("escape", Escape, Some("Picker > Input")),
+        KeyBinding::new("left", Less, PICK),
+        KeyBinding::new("right", More, PICK),
+        KeyBinding::new("tab", Complete, PICK),
+        KeyBinding::new("left", Less, Some("Picker > Input")),
+        KeyBinding::new("right", More, Some("Picker > Input")),
+        KeyBinding::new("tab", Complete, Some("Picker > Input")),
+        KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
+        KeyBinding::new(with!("shift-u"), MarkUnread, TALK),
         KeyBinding::new("escape", Escape, SHELL),
         KeyBinding::new(with!("n"), NewSession, SHELL),
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
@@ -190,6 +201,8 @@ pub struct Shell {
     list: UniformListScrollHandle,
     /// The list that was in view when everything was last put in step.
     menu: Option<(String, bool)>,
+    /// It belongs to the pane beside the conversation.
+    menu_beside: bool,
     /// Which draft the message box was last filled with.
     filled: (u64, u64),
     titled: String,
@@ -365,6 +378,7 @@ impl Shell {
             picker: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             menu: None,
+            menu_beside: false,
             filled: (0, 0),
             titled: String::new(),
             panes: HashMap::new(),
@@ -442,6 +456,12 @@ impl Shell {
         })
     }
 
+    /// The first entry that is new in the session in view, for a test.
+    #[doc(hidden)]
+    pub fn news(&self) -> Option<u64> {
+        self.store.with_state(|d| d.in_view().chat.news())
+    }
+
     /// The shells that are open, for a test.
     #[doc(hidden)]
     pub fn terminals(&self) -> Vec<u64> {
@@ -482,7 +502,10 @@ impl Shell {
                     m.set_selected_range(end..end, cx);
                 });
             }
-            self.mind_menu(c.menu.as_ref(), window, cx);
+            if d.picks_beside() {
+                self.menu_beside = true;
+            }
+            self.mind_menu(d.picking().menu.as_ref(), window, cx);
             self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
             let look = (
                 c.setting("theme").to_owned(),
@@ -529,6 +552,7 @@ impl Shell {
             self.mind_review(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
+            pane.mind_news(c);
             if c.found.is_some() || c.reveal.is_some() {
                 pane.show_place(c);
                 let store = self.store.clone();
@@ -559,7 +583,13 @@ impl Shell {
                     self.picker.focus(window, cx);
                 }
             }
-            _ if was.is_some_and(|w| !w.1) => self.write_on(window, cx),
+            _ if was.is_some_and(|w| !w.1) => {
+                if std::mem::take(&mut self.menu_beside) {
+                    self.words.read(cx).focus_handle(cx).focus(window, cx);
+                } else {
+                    self.write_on(window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -663,10 +693,57 @@ impl Shell {
 
     fn on_complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_menu() {
-            self.act(Do::Complete, window, cx);
+            let both = |d: &Desk| d.picking().menu.as_ref().is_some_and(|m| m.both.is_some());
+            let it = if self.store.with_state(both) {
+                Do::Both
+            } else {
+                Do::Complete
+            };
+            self.act(it, window, cx);
         } else if self.is_answering() {
             self.act(Do::StepAnswer { back: false }, window, cx);
         }
+    }
+
+    /// Left and right change how hard the chosen model thinks, and move in the text elsewhere.
+    fn on_turn(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let turns = |d: &Desk| {
+            let m = d.picking().menu.as_ref();
+            m.is_some_and(|m| m.chosen().is_some_and(|i| i.levels.len() > 1))
+        };
+        if self.store.with_state(turns) {
+            self.act(Do::Turn { back }, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// Marks the session that the keys are at in the tree, or the one in view, as unread or read.
+    fn on_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.tree.is_focused(window).then(|| self.tree_at.clone());
+        let marked = self.store.with_state(|d| {
+            let session = at.flatten().unwrap_or(d.in_view().chat.session.clone());
+            let unread = d.entry_of(&session).is_some_and(|s| s.about.unread > 0);
+            (session, !unread)
+        });
+        let (session, on) = marked;
+        if !session.is_empty() {
+            self.send(Action::Unread { session, on }, window, cx);
+        }
+    }
+
+    /// Whether the end of the conversation shows, once that is laid out.
+    fn mind_end(&self, state: &ListState, window: &mut Window, cx: &mut Context<Self>) {
+        let state = state.clone();
+        cx.defer_in(window, move |this, window, cx| {
+            let last = state.item_count().checked_sub(1);
+            let end = last.and_then(|at| state.bounds_for_item(at));
+            let bottom = state.viewport_bounds().bottom() + px(4.);
+            let shows = end.is_some_and(|b| b.bottom() <= bottom) || state.is_following_tail();
+            if this.store.with_state(|d| d.at_end) != shows {
+                this.send(Action::AtEnd(shows), window, cx);
+            }
+        });
     }
 
     fn on_step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -794,6 +871,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_new_line))
             .on_action(cx.listener(Self::on_complete))
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(|this, _: &Less, window, cx| this.on_turn(true, window, cx)))
+            .on_action(cx.listener(|this, _: &More, window, cx| this.on_turn(false, window, cx)))
+            .on_action(cx.listener(|this, _: &MarkUnread, window, cx| this.on_unread(window, cx)))
             .on_action(cx.listener(|this, _: &Up, window, cx| this.on_step(true, window, cx)))
             .on_action(cx.listener(|this, _: &Down, window, cx| this.on_step(false, window, cx)))
             .on_action(move |_: &Settings, window, cx| settings(&(), window, cx))

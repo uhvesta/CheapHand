@@ -79,7 +79,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this project, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why |
+| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this repository or folder from now on, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Ctrl-Q | Send once the turn is over. Up takes it back |
@@ -199,7 +199,7 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 
 ## Settings
 
-`/settings` shows them all and changes them, with the keys or the mouse. When you pick a model with `/model`, it asks whether that is for this session or the default for new ones too; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
+`/settings` shows them all and changes them, with the keys or the mouse. When you pick a model with `/model`, Tab makes it the one of all new sessions too, and so it does in `/permissions`; Left and Right set the effort; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
 
 ```sh
 cheaphand config                 # every setting, its value and what it is for

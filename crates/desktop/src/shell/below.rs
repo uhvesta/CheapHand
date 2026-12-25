@@ -2,15 +2,17 @@
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
-use cheaphand_view::{Asked, Chat, Menu, Subject, plain_command};
+use cheaphand_view::{Asked, Chat, Item, Menu, Pick, Subject, plain_command};
 use gpui::base::{Input, SelectableText, Textarea};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list};
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
+};
 
 use super::side::ROW;
 use super::talk::WIDE;
 use super::{Shell, icon};
-use crate::desk::Do;
+use crate::desk::{Action, Do};
 use crate::look::{Look, MONO};
 
 /// Most lines of a list in view.
@@ -26,7 +28,7 @@ impl Shell {
         let store = self.store.clone();
         store.with_state(|d| {
             let c = &d.in_view().chat;
-            let over = if let Some(m) = &c.menu {
+            let over = if let Some(m) = c.menu.as_ref().filter(|_| !d.picks_beside()) {
                 Some(self.menu(m, c.about_chosen(), cx))
             } else {
                 // One of the sub-agent that is open stands with that one.
@@ -35,7 +37,7 @@ impl Shell {
                     b.is_none_or(|b| !b.chat.questions.iter().any(|o| o.id == q.id))
                 };
                 let q = c.questions.first().filter(there);
-                q.map(|q| self.question(c, q, cx))
+                q.map(|q| self.question(c, q, &c.covers(), cx))
             };
             let queue = c.queue.iter().take(QUEUE).map(|q| {
                 div()
@@ -145,22 +147,10 @@ impl Shell {
                 cx,
             )
         });
-        let mut model = c.model.clone();
-        if !c.effort.is_empty() {
-            model.push(' ');
-            model.push_str(&c.effort);
-        }
         let (mode, mode_color) = match c.mode {
             AgentMode::Chat => ("Chat", l.quiet),
             AgentMode::Plan => ("Plan", l.accent),
             AgentMode::Autopilot => ("Autopilot", l.accent),
-        };
-        let (runs, runs_color) = match c.permissions {
-            Permissions::Ask => ("Asks first", l.quiet),
-            Permissions::Edits => ("Edits run", l.accent),
-            Permissions::Auto => ("Auto-approve", l.warn),
-            Permissions::All => ("Everything runs", l.warn),
-            Permissions::Never => ("Never asks", l.accent),
         };
         let goal = c.goal.as_ref().map(|g| {
             let text = if g.state == GoalState::Paused {
@@ -204,13 +194,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(self.pill(
-                        "permissions",
-                        runs.into(),
-                        runs_color,
-                        Do::Slash("permissions".into()),
-                        cx,
-                    ))
+                    .child(self.how_it_runs(c, cx))
                     .map(|e| {
                         let slash = Do::Slash("mode".into());
                         let mode = self.pill("mode", mode.into(), mode_color, slash, cx);
@@ -227,11 +211,6 @@ impl Shell {
                         let c = c.into_any_element();
                         if near { c } else { waits(c).into_any_element() }
                     }))
-                    .when(!model.is_empty(), |e| {
-                        let slash = Do::Slash("model".into());
-                        let model = self.pill("model", model.into(), l.quiet, slash, cx);
-                        e.child(waits(model.into_any_element()))
-                    })
                     .child(
                         div()
                             .id("send")
@@ -258,6 +237,45 @@ impl Shell {
                             })),
                     ),
             )
+    }
+
+    /// What runs without asking and which model it is, side by side: a click opens the list of
+    /// either, and closes it again.
+    pub(super) fn how_it_runs(&self, c: &Chat, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let l = self.look;
+        let open = |fits: fn(&Pick) -> bool| {
+            let m = c.menu.as_ref().filter(|m| m.both.is_some());
+            m.is_some_and(|m| m.chosen().is_some_and(|i| fits(&i.pick)))
+        };
+        let click = |open: bool, line: &str| {
+            if open {
+                Do::CloseMenu
+            } else {
+                Do::Slash(line.to_owned())
+            }
+        };
+        let runs = click(
+            open(|p| matches!(p, Pick::Permissions(_) | Pick::Rule(_))),
+            "permissions",
+        );
+        let models = click(
+            open(|p| matches!(p, Pick::Model(_) | Pick::Setting(_))),
+            "model",
+        );
+        let (text, color) = match c.permissions {
+            Permissions::Ask => ("Asks first", l.quiet),
+            Permissions::Edits => ("Edits run", l.accent),
+            Permissions::Auto => ("Auto-approve", l.warn),
+            Permissions::All => ("Everything runs", l.warn),
+            Permissions::Never => ("Never asks", l.accent),
+        };
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(self.pill("permissions", text.into(), color, runs, cx))
+            .child(self.pill("model", model_of(c).into(), l.quiet, models, cx))
     }
 
     fn pill(
@@ -300,7 +318,7 @@ impl Shell {
             .overflow_hidden()
     }
 
-    fn menu(&self, m: &Menu, about: Option<&str>, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn menu(&self, m: &Menu, about: Option<&str>, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let n = m.shown().len();
         let rows = uniform_list(
@@ -309,13 +327,13 @@ impl Shell {
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let store = this.store.clone();
                 store.with_state(|d| {
-                    let Some(m) = &d.in_view().chat.menu else {
+                    let Some(m) = &d.picking().menu else {
                         return Vec::new();
                     };
                     let shown = m.shown();
                     let items = range.filter_map(|i| Some((i, shown.get(i)?)));
                     items
-                        .map(|(i, item)| this.choice(i, i == m.at, &item.label, &item.hint, cx))
+                        .map(|(i, item)| this.choice(i, i == m.at, item, cx))
                         .collect()
                 })
             }),
@@ -341,7 +359,48 @@ impl Shell {
             .chain(m.about.iter().map(String::as_str))
             .map(|a| plain_command(a).replace('\n', "↵"))
             .collect();
+        let both = m.both.map(|on| {
+            div()
+                .id("for-all")
+                .mt_1()
+                .px_3()
+                .py(px(7.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_t_1()
+                .border_color(l.line)
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .hover(move |s| s.bg(l.hover))
+                .on_click(self.does(Do::Both, cx))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if on { l.accent } else { l.faint })
+                        .when(on, |e| {
+                            e.bg(l.accent)
+                                .child(icon("check", 10.).text_color(l.on_accent))
+                        }),
+                )
+                .child(div().flex_none().child("Use for all new sessions"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(l.faint)
+                        .child(m.others.clone()),
+                )
+        });
         self.card()
+            // One that opens from the message box is no wider than it has to be.
+            .when(m.both.is_some(), |e| e.max_w(px(560.)))
             .when(!m.typed, |e| {
                 e.key_context("Picker").track_focus(&self.picker)
             })
@@ -358,6 +417,7 @@ impl Shell {
                         .child("Nothing fits."),
                 )
             })
+            .children(both)
             .when(!words.is_empty(), |e| {
                 e.child(
                     div()
@@ -379,13 +439,50 @@ impl Shell {
         &self,
         at: usize,
         on: bool,
-        label: &str,
-        hint: &str,
+        item: &Item,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let l = self.look;
+        // How hard a model thinks is set on its line, which shows that once it is looked at.
+        let levels = (item.levels.len() > 1).then(|| {
+            let one = |(n, level): (usize, &String)| {
+                let is = n == item.level;
+                div()
+                    .id(("level", at * 16 + n))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .text_size(px(11.5))
+                    .line_height(px(18.))
+                    .text_color(if is { l.accent } else { l.faint })
+                    .when(is, |e| e.bg(l.accent.opacity(0.14)))
+                    .hover(move |s| s.text_color(l.text).bg(l.line))
+                    .on_click({
+                        let it = Do::PickLevel { at, level: n };
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.send(Action::Do(it.clone()), window, cx);
+                        })
+                    })
+                    .child(level.clone())
+            };
+            div()
+                .absolute()
+                .right(px(6.))
+                .flex()
+                .gap(px(2.))
+                .pl_2()
+                .bg(l.hover)
+                .rounded(px(6.))
+                .when(!on, |e| {
+                    e.invisible().group_hover("choice", |s| s.visible())
+                })
+                .children(item.levels.iter().enumerate().map(one))
+        });
+        let (label, hint) = (&item.label, &item.hint);
         div()
             .id(("choice", at))
+            .group("choice")
+            .relative()
             .h(px(ROW))
             .w_full()
             .px_2()
@@ -405,6 +502,7 @@ impl Shell {
                     .flex_none()
                     .truncate()
                     .text_color(if on { l.accent } else { l.text })
+                    .when(item.unread, |e| e.font_weight(FontWeight::SEMIBOLD))
                     .child(first_line(&plain_command(label), 300)),
             )
             .child(
@@ -415,9 +513,16 @@ impl Shell {
                     .text_color(l.faint)
                     .child(plain_command(hint).replace('\n', " ")),
             )
+            .children(levels)
     }
 
-    pub(super) fn question(&self, c: &Chat, q: &Asked, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn question(
+        &self,
+        c: &Chat,
+        q: &Asked,
+        covers: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let l = self.look;
         let more = c.questions.len() - 1;
         let who = q.agent.as_ref().and_then(|id| c.task_of(id));
@@ -453,29 +558,40 @@ impl Shell {
                     .line_height(px(19.))
             })
             .child(body);
-        let choices = q.choices().into_iter().enumerate().map(|(i, choice)| {
-            let on = i == c.answer_at;
-            div()
-                .id(("answer", i))
-                .min_h(px(ROW))
-                .px_2()
-                .py(px(4.))
-                .flex()
-                .gap_3()
-                .rounded(px(7.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .when(on, |e| e.bg(l.hover))
-                .hover(move |s| s.bg(l.hover))
-                .on_click(self.does(Do::Answer(i), cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_color(if on { l.warn } else { l.text })
-                        .child(plain_command(&choice.label).into_owned()),
-                )
-                .child(div().text_color(l.faint).child(choice.about.clone()))
-        });
+        let choices = q
+            .choices(covers)
+            .into_iter()
+            .enumerate()
+            .map(|(i, choice)| {
+                let on = i == c.answer_at;
+                div()
+                    .id(("answer", i))
+                    .min_h(px(ROW))
+                    .px_2()
+                    .py(px(4.))
+                    .flex()
+                    .gap_3()
+                    .rounded(px(7.))
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .when(on, |e| e.bg(l.hover))
+                    .hover(move |s| s.bg(l.hover))
+                    .on_click(self.does(Do::Answer(i), cx))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(gpui::relative(0.75))
+                            .text_color(if on { l.warn } else { l.text })
+                            .child(plain_command(&choice.label).into_owned()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(l.faint)
+                            .child(choice.about.clone()),
+                    )
+            });
         self.card()
             .border_color(l.warn.opacity(0.55))
             .p_3()
@@ -520,6 +636,24 @@ impl Shell {
             .child(div().flex().flex_col().children(choices))
             .into_any_element()
     }
+}
+
+/// The model of a session and how hard it thinks, as short as people know it.
+pub(super) fn model_of(c: &Chat) -> String {
+    let id = if c.model.is_empty() {
+        c.setting("model")
+    } else {
+        &c.model
+    };
+    if id.is_empty() {
+        return "Copilot's choice".to_owned();
+    }
+    let mut name = c.short_name(id);
+    if !c.effort.is_empty() {
+        name.push(' ');
+        name.push_str(&c.effort);
+    }
+    name
 }
 
 /// What goes on, its color and whether it moves.

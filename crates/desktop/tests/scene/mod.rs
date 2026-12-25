@@ -73,7 +73,7 @@ impl Outside {
                 let path = params["path"].as_str().unwrap_or_default();
                 json!({"path": path, "text": "let a = 1;\nlet b = 2;\nlet d = 4;\n", "stamp": "1"})
             }
-            "folder.info" => json!({"trusted": true}),
+            "folder.info" => json!({"trusted": true, "space": params["cwd"] == OWN}),
             "folder.files" => json!({"files": ["src/cart.rs", "src/card.rs", "README.md"]}),
             "settings.set" => {
                 let mut all = whole(&self.settings);
@@ -375,6 +375,22 @@ impl Scene {
 
     pub fn happened(&mut self, session: &str, h: Happened) {
         self.send(Action::Link(Link::Happened(session.to_owned(), h)));
+    }
+
+    /// So many turns of a session are over that nobody saw.
+    pub fn unread(&mut self, id: &str, turns: u64) {
+        for s in whole(&self.outside.sessions)
+            .iter_mut()
+            .filter(|s| s.id == id)
+        {
+            (s.about.unread, s.about.turns) = (NOW, turns);
+        }
+        self.happened("", Event::Sessions.into());
+    }
+
+    pub fn news(&mut self) -> Option<u64> {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).news())
     }
 
     pub fn on(&mut self, e: Event) {

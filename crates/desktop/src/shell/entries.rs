@@ -116,6 +116,8 @@ impl Shell {
             }
             let n = c.sharing(at, false);
             let last = at + n == c.entries.len();
+            let news = c.news();
+            let new = news.is_some() && c.entries[at..at + n].iter().any(|e| Some(e.key) == news);
             let near = at > 0 && e.call().is_some() && c.entries[at - 1].call().is_some();
             let inner = match e.call() {
                 Some(call) if n > 1 => {
@@ -137,6 +139,9 @@ impl Shell {
                         .px(px(24.))
                         .pt(px(if near { 2. } else { 14. }))
                         .when(last, |e| e.pb(px(20.)))
+                        .when(new, |e| {
+                            e.child(div().mb(px(14.)).h(px(1.)).bg(l.accent.opacity(0.6)))
+                        })
                         .child(
                             div()
                                 .min_w_0()

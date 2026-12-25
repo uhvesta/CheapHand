@@ -1,6 +1,6 @@
 //! Picking the model, and the settings.
 
-use cheaphand_protocol::{Command, LONG, ModelInfo, SettingKind};
+use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind};
 use cheaphand_text::count;
 
 use super::{Ask, Chat};
@@ -9,7 +9,6 @@ use crate::menu::{Item, Menu, Pick};
 /// What a model that is being picked is for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Aim {
-    /// This session. The last list asks whether it is for new ones too.
     #[default]
     Session,
     /// This session and new ones.
@@ -23,7 +22,12 @@ pub(super) struct Choosing {
     aim: Aim,
     model: String,
     effort: String,
+    /// The list shows from what was known before, and the answer only corrects it.
+    known: bool,
 }
+
+/// What a model does by itself, where it doesn't say what that is.
+const OWN: &str = "own";
 
 fn with_effort(id: &str, effort: &str) -> String {
     if effort.is_empty() {
@@ -33,15 +37,81 @@ fn with_effort(id: &str, effort: &str) -> String {
     }
 }
 
+fn levels_of(m: &ModelInfo) -> Vec<String> {
+    let own = m.effort.is_empty().then(|| OWN.to_owned());
+    own.into_iter().chain(m.efforts.iter().cloned()).collect()
+}
+
 impl Chat {
     // ------------------------------------------------------------ models
 
-    pub(super) fn offer_models(&mut self, list: Vec<ModelInfo>) {
+    /// Shows the models: at once those that are known, and the account's as soon as they are here.
+    pub(super) fn ask_models(&mut self) {
+        if self.models.is_empty() {
+            self.flash("Asking which models your account has.");
+        } else {
+            let list = self.models.clone();
+            self.offer_models(list);
+            self.choosing.known = true;
+        }
+        self.send(Command::Models);
+    }
+
+    /// The server's answer to that.
+    pub(super) fn models_are(&mut self, list: Vec<ModelInfo>, failed: &str) {
+        self.unflash();
+        let shows = self.menu.as_ref().filter(|m| m.has_model()).cloned();
+        if std::mem::take(&mut self.choosing.known) {
+            // It was left, or something was picked by now. A list that can't be had again is no news.
+            if shows.is_none() || !failed.is_empty() {
+                if failed.is_empty() {
+                    self.models = list;
+                }
+                return;
+            }
+        }
+        if !failed.is_empty() && !self.setting("provider").is_empty() {
+            // A provider of one's own has no list, so asking again wouldn't help.
+            let mut items = vec![Item::new(
+                "Name one",
+                "/model NAME",
+                Pick::Say("/model ".into()),
+            )];
+            items.extend(self.beside_models());
+            self.menu = Some(Menu::new("Model", items).about(vec![failed.to_owned()]));
+            return;
+        }
+        if !failed.is_empty() {
+            let mut items = vec![Item::new("Try again", "", Pick::Models)];
+            if failed.contains("/login") {
+                let sign_in = Item::new(
+                    "Sign in",
+                    "to GitHub Copilot",
+                    Pick::Command("login".into()),
+                );
+                items.insert(0, sign_in);
+            }
+            let title = "The models can't be had right now";
+            self.menu = Some(Menu::new(title, items).about(vec![failed.to_owned()]));
+            return;
+        }
+        self.offer_models(list);
+        if let (Some(old), Some(m)) = (shows, &mut self.menu) {
+            m.like(&old);
+        }
+    }
+
+    fn offer_models(&mut self, list: Vec<ModelInfo>) {
         if list.is_empty() {
-            return self.note("Your account offers no models.");
+            let items = vec![Item::new("Ask again", "", Pick::Models)];
+            let about = "Copilot has no models for you. Your plan, or your organization on github.com, says which there are.";
+            self.menu = Some(
+                Menu::new("Your account offers no models", items).about(vec![about.to_owned()]),
+            );
+            return;
         }
         let default = self.setting("model").to_owned();
-        let items = list
+        let mut items: Vec<_> = list
             .iter()
             .flat_map(|m| {
                 let long = ModelInfo {
@@ -57,55 +127,130 @@ impl Chat {
                 [Some(m.clone()), Some(long).filter(|m| m.long > 0)]
             })
             .flatten()
-            .map(|m| {
-                let mut facts = Vec::new();
-                if m.id == self.model {
-                    facts.push("in use".to_owned());
-                }
-                if m.id == default {
-                    facts.push("default".to_owned());
-                }
-                if m.off {
-                    facts.push("off in your Copilot settings".to_owned());
-                }
-                if !m.name.is_empty() {
-                    facts.push(m.id.clone());
-                }
-                if m.context > 0 {
-                    facts.push(format!("{} tokens", count(m.context)));
-                }
-                if !m.cost.is_empty() {
-                    facts.push(m.cost.clone());
-                }
-                let label = if m.name.is_empty() { &m.id } else { &m.name };
-                Item::new(label, facts.join("  "), Pick::Model(m.id.clone()))
-            })
+            .map(|m| self.model_line(&m, &default))
             .collect();
         self.models = list;
         let now = Pick::Model(self.model.clone());
-        self.menu = Some(
-            Menu::new("Models", items)
-                .searched()
-                .starting(|p| *p == now),
-        );
+        let gone = !self.model.is_empty() && !items.iter().any(|i| i.pick == now);
+        let mut menu = if self.choosing.aim == Aim::Default {
+            Menu::new("The model of new sessions", items)
+        } else {
+            items.extend(self.beside_models());
+            let others = match default.as_str() {
+                "" => "now Copilot's own choice".to_owned(),
+                m => format!(
+                    "now {}",
+                    with_effort(&self.short_name(m), self.setting("effort"))
+                ),
+            };
+            Menu::new("Model", items).for_all(others + &self.whose())
+        };
+        if gone {
+            menu.about.push(format!(
+                "{} isn't among them any more. Pick another to go on.",
+                self.model
+            ));
+        }
+        if self.has_talk() && self.choosing.aim != Aim::Default {
+            // The runtime sends all of it to the other model, whose cache has none of it.
+            menu.about.push("Another model reads the whole conversation anew once, which costs more. The prompt style stays as it is.".to_owned());
+        }
+        self.menu = Some(menu.searched().starting(|p| *p == now));
+    }
+
+    /// What else decides how a model works, which the settings hold.
+    fn beside_models(&self) -> [Item; 2] {
+        [("Context size", "compact_at"), ("Prompt style", "profile")].map(|(label, key)| {
+            let hint = match self.setting(key) {
+                "" => "for new sessions".to_owned(),
+                v => format!("{v}, for new sessions"),
+            };
+            Item::new(label, hint, Pick::Setting(key.to_owned()))
+        })
+    }
+
+    fn model_line(&self, m: &ModelInfo, default: &str) -> Item {
+        let mut facts = Vec::new();
+        if m.id == self.model {
+            facts.push("in use".to_owned());
+        }
+        if m.id == default {
+            facts.push("default".to_owned());
+        }
+        if m.off {
+            facts.push("off in your Copilot settings".to_owned());
+        }
+        if !m.name.is_empty() {
+            facts.push(m.id.clone());
+        }
+        if m.context > 0 {
+            facts.push(format!("{} tokens", count(m.context)));
+        }
+        if !m.cost.is_empty() {
+            facts.push(m.cost.clone());
+        }
+        let label = if m.name.is_empty() { &m.id } else { &m.name };
+        let mut item = Item::new(label, facts.join("  "), Pick::Model(m.id.clone()));
+        if !m.off && !m.efforts.is_empty() {
+            item.levels = levels_of(m);
+            let now = if m.id == self.model && !self.effort.is_empty() {
+                &self.effort
+            } else {
+                &m.effort
+            };
+            item.level = item.levels.iter().position(|l| l == now).unwrap_or(0);
+        }
+        item
+    }
+
+    /// The other machine that the settings are kept on, if this session is on one.
+    fn whose(&self) -> String {
+        if self.host.is_empty() {
+            String::new()
+        } else {
+            format!(", on {}", self.host)
+        }
+    }
+
+    /// What people call this model, as far as that is known.
+    pub fn short_name(&self, id: &str) -> String {
+        let name = id.strip_suffix(LONG).unwrap_or(id);
+        let known = self.models.iter().find(|m| m.id == name);
+        match known.filter(|m| !m.name.is_empty()) {
+            Some(m) if name != id => format!("{}, long context", m.name),
+            Some(m) => m.name.clone(),
+            None => id.to_owned(),
+        }
+    }
+
+    /// The line of a list that is chosen now, with what is set on it.
+    pub(super) fn chosen_with(&mut self, both: bool, i: &Item) {
+        if self.choosing.aim != Aim::Default {
+            self.choosing.aim = if both { Aim::Both } else { Aim::Session };
+        }
+        let level = i.level();
+        self.choosing.effort = if let Pick::Model(id) = &i.pick {
+            let name = id.strip_suffix(LONG).unwrap_or(id);
+            let own = self.models.iter().find(|m| m.id == name);
+            // What it does by itself needs no word.
+            if level == OWN || own.is_some_and(|m| m.effort == level) {
+                String::new()
+            } else {
+                level.to_owned()
+            }
+        } else {
+            String::new()
+        };
     }
 
     pub(super) fn pick_model(&mut self, id: String) {
         let name = id.strip_suffix(LONG).unwrap_or(&id);
-        let m = self.models.iter().find(|m| m.id == name).cloned();
-        let m = m.map(|m| ModelInfo {
-            id: id.clone(),
-            ..m
-        });
-        self.choosing.model = id;
-        match m {
-            Some(m) if m.off => {
-                self.choosing = Choosing::default();
-                self.error(format!("{} is turned off for your account. It can be turned on in your Copilot settings on github.com.", m.id));
-            }
-            Some(m) if !m.efforts.is_empty() => self.offer_efforts(&m),
-            _ => self.pick_effort(String::new()),
+        if self.models.iter().any(|m| m.id == name && m.off) {
+            self.choosing = Choosing::default();
+            return self.error(format!("{id} is turned off for your account. It can be turned on in your Copilot settings on github.com."));
         }
+        self.choosing.model = id;
+        self.use_model();
     }
 
     fn offer_efforts(&mut self, m: &ModelInfo) {
@@ -121,42 +266,53 @@ impl Chat {
             let hint = if now { "in use" } else { "" };
             items.push(Item::new(e, hint, Pick::Effort(e.clone())));
         }
-        self.menu = Some(Menu::new(format!("How hard {} thinks", m.id), items));
+        let now = Pick::Effort(self.effort.clone());
+        let mut others = match self.setting("effort") {
+            "" => "now what each model does by itself".to_owned(),
+            e => format!("now {e}"),
+        };
+        others += &self.whose();
+        self.menu = Some(
+            Menu::new(format!("How hard {} thinks", self.short_name(&m.id)), items)
+                .for_all(others)
+                .starting(|p| *p == now),
+        );
     }
 
     pub(super) fn pick_effort(&mut self, effort: String) {
         self.choosing.effort = effort;
-        if self.choosing.aim != Aim::Session {
-            return self.use_model();
-        }
-        let kept = match self.setting("model") {
-            "" => "Copilot's own choice",
-            m => m,
-        };
-        let items = vec![
-            Item::new(
-                "This session",
-                format!("new sessions keep {kept}"),
-                Pick::Scope(false),
-            ),
-            Item::new(
-                "New sessions too",
-                "makes it the default in the settings",
-                Pick::Scope(true),
-            ),
-        ];
-        let title = with_effort(&self.choosing.model, &self.choosing.effort);
-        self.menu = Some(Menu::new(format!("Use {title} for"), items));
+        self.choosing.model.clone_from(&self.model);
+        self.use_model();
     }
 
-    pub(super) fn pick_scope(&mut self, both: bool) {
-        self.choosing.aim = if both { Aim::Both } else { Aim::Session };
-        self.use_model();
+    /// What runs without asking, picked from its list.
+    pub(super) fn pick_permissions(&mut self, mode: Permissions) {
+        let both = std::mem::take(&mut self.choosing).aim == Aim::Both;
+        self.send(Command::Permissions { mode });
+        if both {
+            self.change("permissions", mode.name(), false);
+            self.note(format!(
+                "New sessions start like this too{}: {}.",
+                self.whose(),
+                mode.about()
+            ));
+        }
+    }
+
+    /// The end of the list of permission modes: what new sessions have now.
+    pub(super) fn permissions_of_others(&self) -> String {
+        let now = match self.setting("permissions") {
+            "" => "ask",
+            p => p,
+        };
+        format!("now {now}{}", self.whose())
     }
 
     /// Does what was picked, once all of it is known.
     fn use_model(&mut self) {
-        let Choosing { aim, model, effort } = self.choosing.clone();
+        let Choosing {
+            aim, model, effort, ..
+        } = self.choosing.clone();
         if aim == Aim::Default {
             self.choosing = Choosing::default();
             self.save_model(&model, &effort);
@@ -195,7 +351,7 @@ impl Chat {
         self.choosing = Choosing::default();
         let mut words: Vec<_> = rest.split_whitespace().collect();
         if words.is_empty() {
-            return self.send(Command::Models);
+            return self.ask_models();
         }
         if words.len() > 1 && words.last() == Some(&"default") {
             self.choosing.aim = Aim::Both;
@@ -316,10 +472,10 @@ impl Chat {
                     aim: Aim::Default,
                     ..Choosing::default()
                 };
-                return self.send(Command::Models);
+                return self.ask_models();
             }
             "permissions" => {
-                let items = cheaphand_protocol::Permissions::ALL
+                let items = Permissions::ALL
                     .map(|p| value(p.name(), p.about(), p.name()))
                     .to_vec();
                 let title = "What new sessions run without asking";

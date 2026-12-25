@@ -223,6 +223,7 @@ fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
             title: s.title,
             model: s.model,
             used: s.used,
+            created: s.created,
             ago: now.saturating_sub(s.used),
             from: s.origin.from,
             how: s.origin.how,
@@ -261,6 +262,11 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
     Ok(FolderInfo {
         cwd: cwd.display().to_string(),
         root: k.place.root().display().to_string(),
+        main: if k.place.main == k.place.root() {
+            String::new()
+        } else {
+            k.place.main.display().to_string()
+        },
         space: cheaphand_core::space_of(&c.home, cwd).is_some_and(|s| s == cwd),
         trusted: k.place.trusted,
         has_files: k.place.has_project_files(),

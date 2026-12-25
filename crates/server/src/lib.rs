@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cheaphand_core::{Env, make_home, own_env, sweep_output};
 use cheaphand_protocol::socket_path;
@@ -111,6 +111,8 @@ async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
 
 /// Files that clients sent stay for this long.
 const RECEIVED_STAYS: Duration = Duration::from_secs(30 * 24 * 3600);
+/// How long a lock may outlast its server.
+const STILL_HELD: Duration = Duration::from_secs(1);
 
 fn sweep_received(home: &Path) {
     let files = fs::read_dir(home.join(RECEIVED))
@@ -143,10 +145,18 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     }
     let path = s.home.join("server.lock");
     let lock = File::create(&path).map_err(at(&path))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(ServeError::Running),
-        Err(TryLockError::Error(e)) => return Err(at(&path)(e)),
+    // A server that just stopped can have a command starting, whose process holds the lock too for
+    // a moment.
+    let since = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if since.elapsed() < STILL_HELD => {
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+            Err(TryLockError::WouldBlock) => return Err(ServeError::Running),
+            Err(TryLockError::Error(e)) => return Err(at(&path)(e)),
+        }
     }
     let path = socket_path(&s.home);
     match fs::remove_file(&path) {

@@ -95,6 +95,8 @@ pub(crate) struct Peer {
     pub watching: Vec<String>,
     /// It asked for the list of sessions, and hears when that changes.
     pub lists: bool,
+    /// The session whose end its user has before their eyes.
+    pub looks: String,
     pub pairing: Vec<String>,
 }
 
@@ -168,6 +170,7 @@ impl Peer {
             heard: Instant::now(),
             watching: Vec::new(),
             lists: false,
+            looks: String::new(),
             pairing: Vec::new(),
         }
     }
@@ -222,6 +225,7 @@ impl Peer {
             self.taken = old.taken;
             self.watching = std::mem::take(&mut old.watching);
             self.lists = old.lists;
+            self.looks = std::mem::take(&mut old.looks);
             self.pairing = std::mem::take(&mut old.pairing);
         }
         let mut o = self.to.lock();

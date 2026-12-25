@@ -34,6 +34,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/doctor` | Check that everything it needs is there |
 | `/copy [code\|output\|command\|NUMBER]` | Copy the last answer, part of it, or an earlier one |
 | `/find WORDS` | Look for words in the conversation, the last first |
+| `/unread` | Mark this session as unread, until you come back to it |
 | `/rename NAME` | Name this session |
 | `/export [FILE]` | Write the conversation to a Markdown file |
 | `/tasks` | Commands in the background |

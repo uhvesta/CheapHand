@@ -10,6 +10,7 @@ pub(crate) mod questions;
 mod slash;
 mod travel;
 mod tree;
+mod unread;
 
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
@@ -111,6 +112,7 @@ pub struct Chat {
     pub now: u64,
     /// Whether the user looks at this window, once that is known.
     pub focused: Option<bool>,
+    unread: unread::Unread,
 
     pub session: String,
     pub cwd: String,
@@ -224,6 +226,7 @@ impl Chat {
         Self {
             now: 0,
             focused: None,
+            unread: unread::Unread::default(),
             session: String::new(),
             cwd: cwd.to_owned(),
             home: home.to_owned(),
@@ -347,6 +350,10 @@ impl Chat {
     /// Says something for a moment, outside the conversation.
     pub fn flash(&mut self, text: impl Into<String>) {
         self.flash = Some((text.into(), self.now + FLASH));
+    }
+
+    pub(crate) fn unflash(&mut self) {
+        self.flash = None;
     }
 
     pub fn flashed(&self) -> Option<&str> {

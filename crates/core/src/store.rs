@@ -43,6 +43,8 @@ pub struct SessionInfo {
     pub profile: String,
     /// When it was last used, in milliseconds of Unix time.
     pub used: u64,
+    /// When it was begun; 0 in one from before that was written down.
+    pub created: u64,
     /// The user gave it its title.
     pub named: bool,
     #[serde(flatten)]

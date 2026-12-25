@@ -37,6 +37,8 @@ pub(super) struct Pane {
     drawn: u64,
     /// The entry that was looked for last.
     pub sought: Option<u64>,
+    /// The one with the line over it that says what is new.
+    news: Option<u64>,
 }
 
 impl Default for Pane {
@@ -49,6 +51,7 @@ impl Default for Pane {
             texts: HashMap::new(),
             drawn: 0,
             sought: None,
+            news: None,
         }
     }
 }
@@ -86,6 +89,19 @@ impl Pane {
         self.known = now;
     }
 
+    /// The line over what is new came, or went, which changes how high its entry is.
+    pub fn mind_news(&mut self, c: &Chat) {
+        let now = c.news();
+        if self.news != now {
+            for key in [self.news, now].into_iter().flatten() {
+                if let Some(at) = c.entries.iter().position(|e| e.key == key) {
+                    self.list.remeasure_items(at..at + 1);
+                }
+            }
+            self.news = now;
+        }
+    }
+
     /// Brings what was found, or is to be shown, into view.
     pub fn show_place(&mut self, c: &Chat) {
         let at = c.found.map(|f| f.entry).or(c.reveal);
@@ -93,9 +109,10 @@ impl Pane {
             return;
         };
         self.sought = c.found.map(|f| c.entries[f.entry].key);
+        let news = c.news() == Some(c.entries[at].key);
         self.list.scroll_to(ListOffset {
             item_ix: at,
-            offset_in_item: px(-40.),
+            offset_in_item: px(if news { -8. } else { -40. }),
         });
     }
 
@@ -151,6 +168,7 @@ impl Shell {
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
         let following = state.is_following_tail();
+        self.mind_end(&state, window, cx);
         let entries = list(state.clone(), cx.processor(Self::entry)).size_full();
         div()
             .flex_1()

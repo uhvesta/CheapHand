@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div
 
 use super::{Shell, icon};
 use crate::beside::{Beside, Stands, What};
-use crate::desk::{Action, Do};
+use crate::desk::{Action, Do, Talk};
 
 /// A window must be this wide for two panes to stand side by side.
 const TWO: f32 = 960.;
@@ -167,9 +167,18 @@ impl Shell {
                 }
             };
             self.at_beside = true;
+            // A sub-agent works where its session does, and knows less of that place.
+            let covers = match b.what {
+                What::Agent(_) => t.chat.covers(),
+                _ => b.chat.covers(),
+            };
             let asked = b.chat.questions.first();
-            let asked = asked.map(|q| self.question(&b.chat, q, cx));
+            let asked = asked.map(|q| self.question(&b.chat, q, &covers, cx));
+            let menu = b.chat.menu.as_ref().filter(|m| !m.typed);
+            let menu = menu.map(|m| self.menu(m, b.chat.about_chosen(), cx));
+            let below = self.words(t, b, cx);
             self.at_beside = false;
+            let menu = menu.map(|m| div().flex_none().px(px(24.)).child(m));
             let asked = asked.map(|q| div().flex_none().px(px(24.)).child(q));
             let bar = Scrollbar::vertical(&state).id("beside-bar");
             let talk = div()
@@ -188,7 +197,8 @@ impl Shell {
                 .child(talk)
                 .children(intent)
                 .children(asked)
-                .child(self.words(b, cx));
+                .children(menu)
+                .child(below);
             Some(
                 self.pane_under(path, title, about, buttons, inner, cx)
                     .into_any_element(),
@@ -299,8 +309,26 @@ impl Shell {
     }
 
     /// The box for a message to the second conversation.
-    fn words(&self, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn words(&self, t: &Talk, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
+        // A sub-agent works as the session does that it belongs to, or as its own settings say;
+        // any other conversation has its own model and permissions.
+        let how = if matches!(b.what, What::Agent(_)) {
+            let c = if b.chat.model.is_empty() {
+                &t.chat
+            } else {
+                &b.chat
+            };
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(l.faint)
+                .child(super::below::model_of(c))
+                .into_any_element()
+        } else {
+            self.how_it_runs(&b.chat, cx).into_any_element()
+        };
         let empty = b.chat.draft().trim().is_empty();
         let stops = b.chat.busy && empty;
         let (picture, it) = if stops {
@@ -308,7 +336,8 @@ impl Shell {
         } else {
             ("arrow-up", Do::Submit { queue: false })
         };
-        let keys = matches!(b.what, What::Agent(_)).then(|| {
+        let agent = matches!(b.what, What::Agent(_));
+        let keys = agent.then(|| {
             div()
                 .pt(px(6.))
                 .px_1()
@@ -324,7 +353,7 @@ impl Shell {
             .key_context("Beside")
             .flex_none()
             .px(px(24.))
-            .pb(px(if keys.is_some() { 8. } else { 18. }))
+            .pb(px(8.))
             .child(
                 div()
                     .pl(px(14.))
@@ -368,7 +397,16 @@ impl Shell {
                             })),
                     ),
             )
-            .children(keys)
+            .child(
+                div()
+                    .id("how-beside")
+                    .flex()
+                    .items_center()
+                    .when(!agent, |e| e.pt(px(4.)))
+                    .children(keys)
+                    .when(agent, |e| e.child(div().flex_1()))
+                    .child(div().when(agent, |e| e.pt(px(6.))).child(how)),
+            )
     }
 
     // ------------------------------------------------------------ lines over the conversation

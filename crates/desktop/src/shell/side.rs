@@ -83,7 +83,7 @@ impl Shell {
         )
             .hash(&mut h);
         for t in &d.talks {
-            (t.id, &t.chat.session, &t.chat.title, t.unseen, &t.parent).hash(&mut h);
+            (t.id, &t.chat.session, &t.chat.title, &t.parent).hash(&mut h);
             (t.chat.has_talk(), t.chat.busy, t.chat.questions.len()).hash(&mut h);
         }
         let now = h.finish();
@@ -598,19 +598,6 @@ impl Shell {
                         .text_size(px(11.5))
                         .text_color(if n.front { l.on_accent } else { l.faint })
                         .child("fork"),
-                )
-            })
-            .when(n.unseen, |e| {
-                e.child(
-                    div()
-                        .px(px(6.))
-                        .rounded_full()
-                        .bg(l.accent)
-                        .text_size(px(10.5))
-                        .line_height(px(16.))
-                        .flex_none()
-                        .text_color(l.on_accent)
-                        .child("new"),
                 )
             })
             .into_any_element()

@@ -246,13 +246,17 @@ impl Screen {
         // Lines of what was done stand close together, and all else has an empty one between. One
         // that is opened stays where it was, so only what follows it moves.
         let mut close = false;
+        // A line stands over what is new, which needs its place.
+        let news = self.chat.news();
+        let mut new = false;
         for (e, d) in entries.iter().zip(&mut self.drawn).rev() {
             if d.lines.is_empty() {
                 d.gap = 0;
                 continue;
             }
             let call = e.call().is_some();
-            d.gap = usize::from(!(call && close && d.lines.len() == 1));
+            d.gap = usize::from(new || !(call && close && d.lines.len() == 1));
+            new = news == Some(e.key);
             close = call;
             total += d.lines.len() + d.gap;
         }
@@ -343,8 +347,13 @@ impl Screen {
     /// Goes to a place that was found, or an entry that is to be shown.
     fn go_there(&mut self) {
         if let Some(i) = self.chat.reveal.take() {
-            self.cursor = Some(i);
-            self.bring(self.first_line_of(i), 0);
+            let news = self.chat.news();
+            if news.is_some() && news == self.chat.entries.get(i).map(|e| e.key) {
+                self.bring(self.first_line_of(i), 2);
+            } else {
+                self.cursor = Some(i);
+                self.bring(self.first_line_of(i), 0);
+            }
         }
         let Some(f) = self.chat.found.take() else {
             return;
@@ -433,12 +442,24 @@ impl Screen {
             y: (y + caret_row - first) as u16,
         };
         self.draw_footer(buf, height - 1, width);
+        self.chat.sees(self.up == 0);
         Some(caret)
     }
 
     fn draw_transcript(&self, buf: &mut Buffer, end: usize) {
         let under = self.cursor.map(|i| self.first_line_of(i));
+        let news = self.chat.news();
+        let news = news.and_then(|k| self.chat.entries.iter().position(|e| e.key == k));
+        let news = news.and_then(|i| self.first_line_of(i).checked_sub(1));
         for (y, (n, line)) in self.lines(self.top, end).into_iter().enumerate() {
+            if line.is_none() && news == Some(n) {
+                let mut l = Line::of("── new ", crate::line::FAINT);
+                l.add(
+                    "─".repeat(self.width.saturating_sub(l.width() + 1)),
+                    crate::line::FAINT,
+                );
+                self.put(buf, y, &l);
+            }
             let Some(l) = line else { continue };
             let chosen = self.selection.as_ref().and_then(|s| s.span(n));
             let mut changed = None;

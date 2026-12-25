@@ -523,11 +523,18 @@ fn a_model_is_picked_with_its_effort() {
                 ..ModelInfo::default()
             },
         ],
+        failed: String::new(),
     });
-    assert_eq!(t.labels(), ["m1", "Two", "m3"]);
-    t.0.pick(Pick::Model("m2".into()));
-    t.0.pick(Pick::Effort("high".into()));
-    t.0.pick(Pick::Scope(true));
+    assert_eq!(
+        t.labels(),
+        ["m1", "Two", "m3", "Context size", "Prompt style"]
+    );
+    let m = t.0.menu.as_mut().unwrap();
+    assert!(!m.turn(false), "m1 has no levels");
+    m.step(false);
+    assert_eq!(m.chosen().unwrap().levels, ["own", "low", "high"]);
+    assert!(m.turn(false) && m.turn(false) && m.turn(false) && m.turn_both());
+    t.0.choose();
     let a = t.asks();
     assert_eq!(
         (&a[0].1["id"], &a[0].1["effort"]),

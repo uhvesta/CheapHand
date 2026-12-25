@@ -170,9 +170,20 @@ pub struct About {
     pub links: Vec<LinkTo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// Since when something in it is unread, in milliseconds of Unix time, or 0; and how many turns
+    /// that is.
+    #[serde(skip_serializing_if = "is_none")]
+    pub unread: u64,
+    #[serde(skip_serializing_if = "is_none")]
+    pub turns: u64,
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
+fn is_none(n: &u64) -> bool {
+    *n == 0
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
@@ -210,6 +221,14 @@ impl About {
             }
             AboutChange::Pin { on } => {
                 self.pinned = on;
+                return Ok(());
+            }
+            AboutChange::Unread { on } => {
+                if !on {
+                    (self.unread, self.turns) = (0, 0);
+                } else if self.unread == 0 {
+                    self.unread = now;
+                }
                 return Ok(());
             }
             AboutChange::Tag { tag, on } => {
@@ -284,14 +303,36 @@ const MOST: usize = 100;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum AboutChange {
-    Stand { standing: Standing },
-    Pin { on: bool },
-    Tag { tag: String, on: bool },
-    Move { parent: String },
-    Link { session: String, label: String },
-    Unlink { session: String },
-    Attach { target: String },
-    Detach { id: u64 },
+    Stand {
+        standing: Standing,
+    },
+    Pin {
+        on: bool,
+    },
+    /// Marks it as unread, or as read.
+    Unread {
+        on: bool,
+    },
+    Tag {
+        tag: String,
+        on: bool,
+    },
+    Move {
+        parent: String,
+    },
+    Link {
+        session: String,
+        label: String,
+    },
+    Unlink {
+        session: String,
+    },
+    Attach {
+        target: String,
+    },
+    Detach {
+        id: u64,
+    },
 }
 
 #[cfg(test)]

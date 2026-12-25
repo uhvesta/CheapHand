@@ -534,6 +534,7 @@ impl Engine {
             permissions: Some(core.permissions),
             goal: String::new(),
             used: now_ms(),
+            created: now_ms(),
             named: !b.rewind || core.named,
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),

@@ -15,8 +15,8 @@ pub enum Pick {
     Say(String),
     Model(String),
     Effort(String),
-    /// Whether the model is for new sessions as well.
-    Scope(bool),
+    /// Asks for the models again.
+    Models,
     Session {
         id: String,
         cwd: String,
@@ -78,6 +78,11 @@ pub struct Item {
     pub label: String,
     pub hint: String,
     pub pick: Pick,
+    /// What can be set on the line itself, such as how hard a model thinks, and which of it is.
+    pub levels: Vec<String>,
+    pub level: usize,
+    /// Something in it is unread.
+    pub unread: bool,
 }
 
 impl Item {
@@ -86,7 +91,14 @@ impl Item {
             label: label.into(),
             hint: hint.into(),
             pick,
+            levels: Vec::new(),
+            level: 0,
+            unread: false,
         }
+    }
+
+    pub fn level(&self) -> &str {
+        self.levels.get(self.level).map_or("", String::as_str)
     }
 }
 
@@ -103,6 +115,10 @@ pub struct Menu {
     pub typed: bool,
     /// Typing looks for lines with these letters. Otherwise it leaves the list.
     pub sought: Option<String>,
+    /// Whether what is picked holds for all new sessions too, where that can be said, and what
+    /// those have now.
+    pub both: Option<bool>,
+    pub others: String,
 }
 
 impl Menu {
@@ -134,6 +150,13 @@ impl Menu {
         self
     }
 
+    /// One whose choice can be for all new sessions too.
+    pub(crate) fn for_all(mut self, others: impl Into<String>) -> Self {
+        self.both = Some(false);
+        self.others = others.into();
+        self
+    }
+
     /// Starts at the first line that fits.
     pub(crate) fn starting(mut self, fits: impl Fn(&Pick) -> bool) -> Self {
         self.at = self.items.iter().position(|i| fits(&i.pick)).unwrap_or(0);
@@ -155,6 +178,87 @@ impl Menu {
 
     pub fn chosen(&self) -> Option<&Item> {
         self.shown().get(self.at).copied()
+    }
+
+    pub(crate) fn has_model(&self) -> bool {
+        self.items.iter().any(|i| matches!(i.pick, Pick::Model(_)))
+    }
+
+    /// Goes on where `old`, which had the same choices, was left.
+    pub(crate) fn like(&mut self, old: &Self) {
+        self.sought.clone_from(&old.sought);
+        self.both = self.both.and(old.both);
+        for i in &mut self.items {
+            if let Some(o) = old
+                .items
+                .iter()
+                .find(|o| o.pick == i.pick && o.levels == i.levels)
+            {
+                i.level = o.level;
+            }
+        }
+        let at = old.chosen().map(|o| &o.pick);
+        self.at = self
+            .shown()
+            .iter()
+            .position(|i| Some(&i.pick) == at)
+            .unwrap_or(0);
+    }
+
+    /// Whether a line has something to set on itself.
+    pub fn has_levels(&self) -> bool {
+        self.items.iter().any(|i| i.levels.len() > 1)
+    }
+
+    /// The next level of the chosen line, or the one before. `false` where it has none.
+    pub fn turn(&mut self, back: bool) -> bool {
+        let Some(i) = self.chosen().filter(|i| i.levels.len() > 1) else {
+            return false;
+        };
+        let to = if back {
+            i.level.saturating_sub(1)
+        } else {
+            (i.level + 1).min(i.levels.len() - 1)
+        };
+        self.set_level(self.at, to);
+        true
+    }
+
+    /// Sets a level of a line in view, which is the chosen one from now on.
+    pub fn set_level(&mut self, at: usize, level: usize) {
+        self.at = at;
+        let Some(pick) = self.chosen().map(|i| i.pick.clone()) else {
+            return;
+        };
+        if let Some(i) = self.items.iter_mut().find(|i| i.pick == pick) {
+            i.level = level.min(i.levels.len().saturating_sub(1));
+        }
+    }
+
+    pub fn has_sessions(&self) -> bool {
+        self.items
+            .iter()
+            .any(|i| matches!(i.pick, Pick::Session { .. }))
+    }
+
+    /// Marks the chosen session as unread, or as read. Answers which session, and what it is now.
+    pub(crate) fn turn_unread(&mut self) -> Option<(String, bool)> {
+        let pick = self.chosen()?.pick.clone();
+        let Pick::Session { id, .. } = &pick else {
+            return None;
+        };
+        let i = self.items.iter_mut().find(|i| i.pick == pick)?;
+        i.unread = !i.unread;
+        Some((id.clone(), i.unread))
+    }
+
+    /// Turns whether the choice is for all new sessions too. `false` where that can't be said.
+    pub fn turn_both(&mut self) -> bool {
+        let Some(b) = &mut self.both else {
+            return false;
+        };
+        *b = !*b;
+        true
     }
 
     /// Moves the choice, around the ends.

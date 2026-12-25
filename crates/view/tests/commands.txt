@@ -1,7 +1,7 @@
 /help
     always: · (keys)
 /model
-    always: · Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in "models" of the provider in the settings file.
+    always: [Model: 3 lines, Name one]
 /model other high
     new, after two turns, forked, rewound: · The model is now other with high effort, in this session.
     while it works, while it asks: · The model changes to other once this turn is over.
@@ -36,8 +36,8 @@
     new, after two turns, while it works, forked, rewound: [What runs without asking: 5 lines, all]
     while it asks: [What runs without asking: 5 lines, ask]
 /permissions edits
-    new, after two turns, while it works, forked, rewound: · Permissions: Change files in this project without asking.
-    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Change files in this project without asking.)
+    new, after two turns, while it works, forked, rewound: · Permissions: Change files in the folder it works in without asking.
+    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Change files in the folder it works in without asking.)
 /permissions x
     always: ! Sorry, there is no mode "x"; it can be ask, edits, auto, all or never.
 /yolo
@@ -184,6 +184,8 @@
     always: · Status: Open
 /archived
     always: · There is nothing in the archive.
+/unread
+    always: (Marked as unread, until you come back to it.)
 /vim plain
     always: (editor_mode is plain from now on.)
 /nope

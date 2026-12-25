@@ -207,6 +207,7 @@ impl Core {
                 };
                 fx.events.push(Event::Models {
                     list: r.list("models").iter().map(one).collect(),
+                    failed: String::new(),
                 });
             }
             Ask::Quota => {
@@ -392,12 +393,24 @@ impl Core {
                 self.swap_failed(why, now, fx)
             }
             Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
-            Ask::Model { .. } => {
+            Ask::Model { id, .. } => {
                 self.model_asked = self.model_asked.saturating_sub(1);
-                fx.error(friendly(why));
+                let now = if self.model.is_empty() {
+                    "This session stays as it was.".to_owned()
+                } else {
+                    format!("This session stays with {}.", self.model)
+                };
+                fx.error(if is_gone(why) {
+                    format!("There is no model {id} for your account. {now} /model has those that there are.")
+                } else {
+                    format!("{} {now}", stopped(&friendly(why)))
+                });
             }
-            Ask::Models
-            | Ask::Quota
+            Ask::Models => fx.events.push(Event::Models {
+                list: Vec::new(),
+                failed: friendly(why),
+            }),
+            Ask::Quota
             | Ask::Branch { .. }
             | Ask::BranchIn { .. }
             | Ask::PillDraft
@@ -444,6 +457,33 @@ fn quota_of(name: &str, q: &Value) -> Option<Quota> {
             .clamp(0.0, 100.0) as u64,
         resets: q.text("resetDate").chars().take(10).collect(),
     })
+}
+
+/// Whether a model can't be used since there is none of that name, or none any more.
+fn is_gone(why: &str) -> bool {
+    let why = why.to_lowercase();
+    why.contains("model")
+        && [
+            "not found",
+            "not available",
+            "unavailable",
+            "unknown",
+            "not supported",
+            "no such",
+            "does not exist",
+            "invalid model",
+        ]
+        .iter()
+        .any(|w| why.contains(w))
+}
+
+/// With a full stop behind it.
+fn stopped(text: &str) -> String {
+    if text.ends_with(['.', '!', '?']) {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
 }
 
 fn friendly(why: &str) -> String {

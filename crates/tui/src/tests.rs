@@ -591,6 +591,7 @@ fn settings_and_models() {
     t.check("settings, looked through");
     t.press(KeyCode::Esc);
     t.on(Event::Models {
+        failed: String::new(),
         list: vec![
             ModelInfo {
                 id: "gpt-x".into(),
@@ -608,9 +609,52 @@ fn settings_and_models() {
                 off: true,
                 ..ModelInfo::default()
             },
+            ModelInfo {
+                id: "deep".into(),
+                name: "Deep".into(),
+                context: 400_000,
+                cost: "3x".into(),
+                efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
+                effort: "medium".into(),
+                ..ModelInfo::default()
+            },
         ],
     });
     t.check("models");
+    t.write("deep");
+    t.press(KeyCode::Right);
+    t.press(KeyCode::Tab);
+    t.check("a model with how hard it thinks, for all new sessions");
+    t.press(KeyCode::Esc);
+    t.on(Event::Models {
+        failed: "You're not signed in yet. Sign in with /login.".into(),
+        list: Vec::new(),
+    });
+    t.check("models that can't be had");
+}
+
+/// What came while the terminal was elsewhere has a line over it, and is read once its end shows.
+#[test]
+fn what_is_new() {
+    let mut t = T::new();
+    t.on(Event::User {
+        text: "Fix the cart".into(),
+    });
+    t.on(Event::Busy);
+    t.on(Event::Answer {
+        text: "I look at it first.".into(),
+    });
+    t.s.chat.look(false);
+    t.on(Event::Answer {
+        text: "It is fixed.".into(),
+    });
+    t.on(Event::Idle { aborted: false });
+    t.s.chat.look(true);
+    t.check("what is new");
+    t.on(Event::User {
+        text: "Thanks".into(),
+    });
+    t.check("nothing is new any more");
 }
 
 #[test]
@@ -1040,6 +1084,7 @@ fn nothing_breaks_it() {
                     allowed: true,
                 }),
                 22 => t.on(Event::Models {
+                    failed: String::new(),
                     list: vec![ModelInfo {
                         id: "m".into(),
                         ..ModelInfo::default()

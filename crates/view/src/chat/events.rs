@@ -32,8 +32,13 @@ impl Chat {
         }
         match h.agent {
             Some(call) => self.agent_did(&call, h.event),
-            None => self.did(h.event),
+            None => {
+                let whole = matches!(h.event, Event::Ready { .. });
+                self.did(h.event);
+                return self.one_more(whole);
+            }
         }
+        self.one_more(false);
     }
 
     /// Folds what is on the screen into a pill: all but the first `past` messages with what
@@ -331,6 +336,7 @@ impl Chat {
             }
             Event::User { text } => {
                 self.written();
+                self.all_seen();
                 self.add(Body::User(text));
             }
             Event::Delta { text } => self.piece(Body::Answer(text)),
@@ -447,7 +453,7 @@ impl Chat {
             Event::Idle { aborted } => self.idle(aborted),
             Event::Queue { list } => self.queue = list,
             Event::Title { text } => self.title = text,
-            Event::Models { list } => self.offer_models(list),
+            Event::Models { list, failed } => self.models_are(list, &failed),
             Event::ModelChanged { id, effort } => self.model_is(id, effort),
             Event::Mode { mode, permissions } => self.mode_is(mode, permissions),
             Event::Rules { list } => {
@@ -638,6 +644,9 @@ impl Chat {
         self.busy = false;
         self.compacting = false;
         self.questions.clear();
+        if !aborted {
+            self.over();
+        }
         if aborted {
             self.note("Stopped.");
         } else if self.mode == AgentMode::Plan {
@@ -665,7 +674,7 @@ impl Chat {
             ));
             items.push(go(
                 "Carry it out, and edit files without asking",
-                "in this project",
+                &self.covers(),
                 AgentMode::Chat,
                 Permissions::Edits,
             ));

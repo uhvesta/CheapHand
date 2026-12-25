@@ -30,6 +30,8 @@ pub struct SessionEntry {
     /// When it was last used, in milliseconds of Unix time, and how long ago that is.
     pub used: u64,
     pub ago: u64,
+    /// When it was begun, or 0 where nobody wrote that down.
+    pub created: u64,
     /// For one that was made from another: that one's id, `fork`, `rewind` or `agent`, and the
     /// message it stops before.
     pub from: String,
@@ -139,6 +141,10 @@ pub struct Opened {
     pub session: String,
     /// It was open already, and what happened there comes first.
     pub joined: bool,
+    /// How many events of what happened follow at once, for one that was joined.
+    pub past: u64,
+    /// How many turns are over that nobody has seen.
+    pub turns: u64,
 }
 
 /// A skill, a sub-agent or a kept message.
@@ -248,6 +254,9 @@ pub struct FolderInfo {
     pub cwd: String,
     /// The Git repository around it, or the folder itself.
     pub root: String,
+    /// For a worktree, the repository that it belongs to, whose rules hold here too.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub main: String,
     /// It was made for the session, and nobody needs to know where it is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub space: bool,

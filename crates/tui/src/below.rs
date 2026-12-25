@@ -34,7 +34,15 @@ impl Screen {
             let more = self.chat.questions.len() - 1;
             let who = q.agent.as_ref().and_then(|id| self.chat.task_of(id));
             let who = who.map(|task| first_line(task, 40));
-            let (lines, hits) = question(q, who, more, self.chat.answer_at, width, room);
+            let (lines, hits) = question(
+                q,
+                &self.chat.covers(),
+                who,
+                more,
+                self.chat.answer_at,
+                width,
+                room,
+            );
             self.hits.extend(hits);
             lines
         } else if self.shows_keys {
@@ -163,7 +171,7 @@ impl Screen {
             } else {
                 format!(" {}", c.effort)
             };
-            parts.push((format!("{}{effort}", c.model), FAINT));
+            parts.push((format!("{}{effort}", c.short_name(&c.model)), FAINT));
         }
         let u = c.usage;
         if u.limit > 0 {
@@ -262,14 +270,26 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
         let text = plain_command(a).replace('\n', "↵");
         tail.extend(within(wrap(&text, inner, FAINT)));
     }
-    tail.push(Line::of(
-        if m.typed {
-            "  Enter takes it, Tab writes it out, Esc closes the list"
-        } else {
-            "  Enter or a click picks, Esc leaves it as it is"
-        },
-        FAINT,
-    ));
+    let keys = match (m.typed, m.has_levels(), m.both.is_some()) {
+        (true, ..) => "  Enter takes it, Tab writes it out, Esc closes the list",
+        (_, true, _) => "  Enter picks, Left and Right set the effort, Esc leaves it as it is",
+        _ if m.has_sessions() => {
+            "  Enter or a click opens it, Ctrl-U marks it as unread or read, Esc leaves it as it is"
+        }
+        _ => "  Enter or a click picks, Esc leaves it as it is",
+    };
+    tail.push(Line::of(fit(keys, width), FAINT));
+    let both = m.both.map(|on| {
+        let mut l = Line::of(
+            if on { "  [x] " } else { "  [ ] " },
+            if on { ACCENT } else { QUIET },
+        );
+        l.add("Use for all new sessions", if on { TEXT } else { QUIET });
+        let about = format!("  {}  Tab", m.others);
+        l.add(fit(&about, width.saturating_sub(30)), FAINT);
+        l
+    });
+    let room = room.saturating_sub(usize::from(both.is_some())).max(1);
     let items = m.shown();
     // The choices come before the words on them.
     let rows = LIST_ROWS
@@ -287,10 +307,32 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
         let mut l = Line::of(if on { "› " } else { "  " }, ACCENT.bold());
         let label = fit(&first_line(&plain_command(&item.label), wide), wide);
         let pad = " ".repeat(wide + 2 - width_of(&label));
-        l.add(label, if on { ACCENT.bold() } else { TEXT });
+        l.add(
+            label,
+            match (on, item.unread) {
+                (true, _) => ACCENT.bold(),
+                (_, true) => TEXT.bold(),
+                _ => TEXT,
+            },
+        );
         l.add(pad, TEXT);
         let hint = plain_command(&item.hint).replace('\n', " ");
-        l.add(fit(&hint, width.saturating_sub(wide + 5)), FAINT);
+        let left = width.saturating_sub(wide + 5);
+        if on && item.levels.len() > 1 {
+            for (n, level) in item.levels.iter().enumerate() {
+                let is = n == item.level;
+                let shown = if is {
+                    format!("[{level}] ")
+                } else {
+                    format!("{level} ")
+                };
+                l.add(shown, if is { ACCENT.bold() } else { FAINT });
+            }
+            let taken = item.levels.iter().map(|e| width_of(e) + 1).sum::<usize>() + 3;
+            l.add(fit(&format!(" {hint}"), left.saturating_sub(taken)), FAINT);
+        } else {
+            l.add(fit(&hint, left), FAINT);
+        }
         out.push(l);
     }
     if items.is_empty() {
@@ -301,12 +343,17 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
         tail.insert(0, Line::of(text, FAINT));
         tail.truncate(room.saturating_sub(out.len()));
     }
+    if let Some(b) = both {
+        hits.push(Hit::new(out.len(), 0..width, Target::Both));
+        out.push(b);
+    }
     out.extend(tail);
     (out, hits)
 }
 
 fn question(
     q: &Asked,
+    covers: &str,
     who: Option<String>,
     more: usize,
     at: usize,
@@ -347,7 +394,7 @@ fn question(
     if let Some(who) = who {
         l.add(format!("  for the sub-agent: {who}"), FAINT);
     }
-    let choices = q.choices();
+    let choices = q.choices(covers);
     let mut answers = Vec::new();
     let mut hits = Vec::new();
     for (i, c) in choices.iter().enumerate() {

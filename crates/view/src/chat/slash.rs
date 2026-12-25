@@ -120,8 +120,10 @@ impl Chat {
     /// Does what the chosen line of the list means.
     pub fn choose(&mut self) {
         let Some(m) = &self.menu else { return };
-        if let Some(pick) = m.chosen().map(|i| i.pick.clone()) {
-            self.pick(pick);
+        let both = m.both == Some(true);
+        if let Some(i) = m.chosen().cloned() {
+            self.chosen_with(both, &i);
+            self.pick(i.pick);
         }
     }
 
@@ -136,7 +138,7 @@ impl Chat {
             Pick::Say(text) => self.write(&text),
             Pick::Model(id) => self.pick_model(id),
             Pick::Effort(e) => self.pick_effort(e),
-            Pick::Scope(both) => self.pick_scope(both),
+            Pick::Models => self.ask_models(),
             Pick::Session { id, .. } => self.open(&id),
             Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
             Pick::Copy(text) => self.copy(text, "the code block"),
@@ -147,7 +149,7 @@ impl Chat {
             Pick::Part { from, to } => self.pick_part(from, to),
             Pick::Rewind { talk, files, mine } => self.go_back(talk, files, mine),
             Pick::Mode(mode) => self.set_mode(mode),
-            Pick::Permissions(mode) => self.send(Command::Permissions { mode }),
+            Pick::Permissions(mode) => self.pick_permissions(mode),
             Pick::Rule(r) => self.offer_rule(r),
             Pick::Forget(r) => {
                 self.tell(Command::Rule {
@@ -342,6 +344,7 @@ impl Chat {
             }),
             "links" => self.ask(Ask::Links),
             "archive" => self.archive(),
+            "unread" => self.mark_unread(),
             "archived" => {
                 rest.clone_into(&mut self.seeks);
                 self.ask(Ask::Archived);

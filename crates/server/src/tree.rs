@@ -123,6 +123,29 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
     Ok(a)
 }
 
+/// One more turn of it is over that nobody saw. Without that being written down it only shows as
+/// read.
+pub(crate) fn unread(home: &Path, id: &str) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    if a.unread == 0 {
+        (a.unread, a.turns) = (now_ms(), 0);
+    }
+    a.turns += 1;
+    let _ = save_about(home, id, &a);
+}
+
+/// Its user has seen it. `true` if there was something unread.
+pub(crate) fn read(home: &Path, id: &str) -> bool {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    if a.unread == 0 {
+        return false;
+    }
+    (a.unread, a.turns) = (0, 0);
+    save_about(home, id, &a).is_ok()
+}
+
 /// Puts a session away with all under it, or brings them back. `busy` are those at work or
 /// waiting, by their ids.
 pub(crate) fn archive(

@@ -338,6 +338,7 @@ impl Desk {
             }
             Purpose::Row => {
                 let (id, cwd) = (here.clone(), self.entry_of(here).map(|s| s.cwd.clone()));
+                let unread = self.entry_of(here).is_some_and(|s| s.about.unread > 0);
                 let all = [
                     (
                         "Open",
@@ -351,6 +352,18 @@ impl Desk {
                         "New session under it",
                         "with an empty conversation",
                         Action::Under(id.clone()),
+                    ),
+                    (
+                        if unread {
+                            "Mark as read"
+                        } else {
+                            "Mark as unread"
+                        },
+                        "",
+                        Action::Unread {
+                            session: id.clone(),
+                            on: !unread,
+                        },
                     ),
                     ("Rename", "", Action::Palette(Some(Purpose::Rename))),
                     (

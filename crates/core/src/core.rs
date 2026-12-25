@@ -967,7 +967,10 @@ impl Core {
         if !self.opts.own_provider {
             fx.call("models.list", json!({}), Ask::Models);
         } else if self.opts.models.is_empty() {
-            fx.note("Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in \"models\" of the provider in the settings file.");
+            fx.events.push(Event::Models {
+                list: Vec::new(),
+                failed: "Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in \"models\" of the provider in the settings file.".to_owned(),
+            });
         } else {
             let one = |id: &String| ModelInfo {
                 id: id.clone(),
@@ -975,6 +978,7 @@ impl Core {
             };
             fx.events.push(Event::Models {
                 list: self.opts.models.iter().map(one).collect(),
+                failed: String::new(),
             });
         }
     }

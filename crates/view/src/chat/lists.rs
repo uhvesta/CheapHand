@@ -1,7 +1,7 @@
 //! The lists of what a session has: modes and rules, servers, background commands, schedules.
 
 use cheaphand_protocol::{AgentMode, Command, Keep, Permissions, Rule, Verdict};
-use cheaphand_text::{duration, first_line, plural, span};
+use cheaphand_text::{duration, first_line, plural, span, tilde};
 
 use super::Chat;
 use crate::entry::Body;
@@ -15,14 +15,6 @@ fn verdict(v: Verdict) -> &'static str {
     }
 }
 
-fn kept(k: Keep) -> &'static str {
-    match k {
-        Keep::Session => "in this session",
-        Keep::Project => "in this project",
-        Keep::User => "everywhere",
-    }
-}
-
 fn now(is: bool, about: &str) -> String {
     if is {
         format!("{about}  (now)")
@@ -32,6 +24,29 @@ fn now(is: bool, about: &str) -> String {
 }
 
 impl Chat {
+    fn kept_in(&self, k: Keep) -> String {
+        match k {
+            Keep::Session => "in this session".to_owned(),
+            Keep::Project => self.covers(),
+            Keep::User => "everywhere".to_owned(),
+        }
+    }
+
+    /// Where a rule holds that is kept for this place: the repository, or the folder that is in
+    /// none.
+    pub fn covers(&self) -> String {
+        let f = &self.folder;
+        let root = [&f.main, &f.root, &self.cwd];
+        let root = root
+            .into_iter()
+            .find(|r| !r.is_empty())
+            .map_or("", String::as_str);
+        if self.folder.space || root.is_empty() {
+            return "in this session's folder".to_owned();
+        }
+        format!("in {}", tilde(root, &self.home))
+    }
+
     pub(super) fn offer_modes(&mut self) {
         let about = |m| match m {
             AgentMode::Chat => "it does what you ask, and stops",
@@ -53,18 +68,31 @@ impl Chat {
             .into();
         for r in &self.rules {
             let label = format!("{} {}", verdict(r.verdict), r.rule);
-            items.push(Item::new(label, kept(r.keep), Pick::Rule(r.clone())));
+            items.push(Item::new(
+                label,
+                self.kept_in(r.keep),
+                Pick::Rule(r.clone()),
+            ));
         }
-        let about = vec!["Rules come before the mode: /allow RULE, /ask RULE and /deny RULE add one, such as /allow bash(npm test:*). With project or everywhere before the rule it is kept.".to_owned()];
+        let about = vec![format!(
+            "Rules come before the mode: /allow RULE, /ask RULE and /deny RULE add one, such as /allow bash(npm test:*). With project before the rule it is kept {}, with everywhere for all.",
+            self.covers()
+        )];
         self.menu = Some(
             Menu::new("What runs without asking", items)
                 .about(about)
+                .for_all(self.permissions_of_others())
                 .starting(|p| *p == Pick::Permissions(mode)),
         );
     }
 
     pub(super) fn offer_rule(&mut self, r: Rule) {
-        let title = format!("{} {}, {}", verdict(r.verdict), r.rule, kept(r.keep));
+        let title = format!(
+            "{} {}, {}",
+            verdict(r.verdict),
+            r.rule,
+            self.kept_in(r.keep)
+        );
         let items = vec![
             Item::new("Take it away", "", Pick::Forget(r)),
             Item::new("Leave it", "", Pick::Nothing),

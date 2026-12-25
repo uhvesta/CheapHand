@@ -120,6 +120,8 @@ impl Selection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     Choice(usize),
+    /// Whether what is picked is for all new sessions too.
+    Both,
     Answer(usize),
     Down,
 }
@@ -427,6 +429,11 @@ impl Screen {
                 if let Some(m) = &mut self.chat.menu {
                     m.at = i;
                     self.chat.choose();
+                }
+            }
+            Some(Target::Both) => {
+                if let Some(m) = &mut self.chat.menu {
+                    m.turn_both();
                 }
             }
             Some(Target::Down) => self.up = 0,

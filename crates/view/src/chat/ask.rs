@@ -47,6 +47,16 @@ pub enum Ask {
     Archived,
     /// What is kept about this session.
     Links,
+    /// The user has the end of this session before their eyes, or no more.
+    Look {
+        session: String,
+        on: bool,
+    },
+    /// Marks a session as unread, or as read.
+    Unread {
+        session: String,
+        on: bool,
+    },
     /// Puts a session away with those under it, or brings them back. Those at work only go with
     /// `force`.
     Archive {
@@ -123,6 +133,11 @@ impl Ask {
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
             Self::Archived | Self::Links => ("session.list", json!({"cwd": ""})),
+            Self::Look { session, on } => ("session.look", json!({"session": session, "on": on})),
+            Self::Unread { session, on } => (
+                "about.change",
+                json!({"session": session, "change": {"do": "unread", "on": on}}),
+            ),
             Self::Archive {
                 session, on, force, ..
             } => (
@@ -209,6 +224,7 @@ impl Chat {
                 self.session = o.session;
                 self.opens = false;
                 self.first = None;
+                self.opened_with(o.past, o.turns);
                 for (session, h) in std::mem::take(&mut self.early) {
                     self.happened(&session, h);
                 }
@@ -292,7 +308,11 @@ impl Chat {
                 on,
                 again,
             } => self.switched(skill, &name, on, again),
-            Ask::Close(_) | Ask::Leave(_) | Ask::Command { .. } => {}
+            Ask::Close(_)
+            | Ask::Leave(_)
+            | Ask::Look { .. }
+            | Ask::Unread { .. }
+            | Ask::Command { .. } => {}
         }
         Ok(())
     }
@@ -360,7 +380,10 @@ impl Chat {
                 id: s.id.clone(),
                 cwd: s.cwd.clone(),
             };
-            Item::new(title, hint, pick)
+            Item {
+                unread: s.about.unread > 0,
+                ..Item::new(title, hint, pick)
+            }
         };
         let mut items: Vec<_> = all
             .iter()
