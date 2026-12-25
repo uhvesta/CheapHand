@@ -1,0 +1,275 @@
+# Packs a release of the program and of the desktop app, and installs both with Homebrew on Linux
+# and on Macs, from the files it has just packed. It runs when somebody starts it, and publishes
+# only if it is told to: then the release goes out on GitHub and, where the key to it is there,
+# into uhvesta/homebrew-tap. The version is the one in crates/protocol/src/lib.rs.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish it. Otherwise it is only packed and tried.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release
+env:
+  BAZEL: npx --yes @bazel/bazelisk@1.26.0
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' crates/protocol/src/lib.rs)
+          echo "$version" | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "Only main is published." >&2; exit 1; }
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
+              echo "v$version is out already." >&2
+              exit 1
+            fi
+          fi
+  pack:
+    needs: version
+    strategy:
+      matrix:
+        system: [linux_x86_64, linux_arm64, macos_arm64, macos_x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
+            pack-${{ matrix.system }}-
+      - run: echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo" > user.bazelrc
+      - run: tools/release.sh ${{ matrix.system }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.system }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  window:
+    needs: version
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install what a window needs on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libwayland-dev
+      - name: Install Rust
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+      - run: tools/desktop.sh linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-window-${{ runner.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  mac-app:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: mac-app-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            mac-app-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
+            mac-app-
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/rcodesign
+          key: rcodesign-0.29.0
+      - run: echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo" > user.bazelrc
+      - name: Have what signs and joins programs for Macs
+        run: |
+          [ -x ~/.cargo/bin/rcodesign ] || cargo install --locked apple-codesign --version 0.29.0 --bin rcodesign
+          command -v llvm-lipo || ls /usr/bin/llvm-lipo-* || (sudo apt-get update && sudo apt-get install -y llvm)
+      - run: tools/desktop.sh macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-mac-app
+          path: dist/*.zip
+          if-no-files-found: error
+  gather:
+    needs: [version, pack, window, mac-app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: dist-*
+          path: release
+          merge-multiple: true
+      - name: Checksums, and the files for the tap
+        run: |
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          tools/tap.py "${{ needs.version.outputs.version }}" release/SHA256SUMS tap
+          cat tap/*/*.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tap
+          path: tap
+  # As a person would install it, but from the files above. Macs are often short here, and a
+  # release doesn't wait for one.
+  try:
+    needs: [version, gather]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: Put Homebrew on the path
+        if: runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      - name: Make a tap of the files
+        run: |
+          brew tap-new --no-git cheaphand/try
+          python3 tools/tap.py "$VERSION" release "$(brew --repository cheaphand/try)" "file://$PWD/release"
+          brew trust cheaphand/try 2>/dev/null || true
+      - name: Check how they are written
+        run: brew style cheaphand/try
+      - name: Install the program
+        run: |
+          brew install cheaphand/try/cheaphand
+          brew test cheaphand/try/cheaphand
+          cheaphand --version | grep -F "$VERSION"
+          command -v npm
+      - name: Set it up, with nobody signed in
+        env:
+          GH_TOKEN: ""
+        run: |
+          cheaphand setup
+          cheaphand doctor || true
+      - name: Install the app
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask cheaphand/try/cheaphand-desktop
+          app=/Applications/cheaphand.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1
+          xattr -lr "$app" | head
+          if xattr -p com.apple.quarantine "$app" 2>/dev/null; then echo "It is still marked as a download." >&2; exit 1; fi
+          spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper knows no developer of it."
+      - name: Open the app
+        if: runner.os == 'macOS'
+        run: |
+          mkdir pictures
+          open /Applications/cheaphand.app
+          sleep 20
+          screencapture -x pictures/first.png || true
+          pgrep -fl cheaphand
+          osascript -e 'tell application "System Events" to get {name, size} of windows of process "cheaphand-desktop"' || true
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i cheaphand && exit 1
+          cat ~/.cheaphand/*.log | tail -20 || true
+      - name: Show the pictures here too
+        if: always() && runner.os == 'macOS'
+        run: |
+          for f in pictures/*.png; do
+            sips -s format jpeg -s formatOptions 60 --resampleWidth 1200 "$f" --out "$f.jpg" >/dev/null
+            echo "::group::$f"; base64 -b 60000 -i "$f.jpg" | sed "s|^|PICTURE $(basename "$f") |"; echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures/*.png
+          if-no-files-found: ignore
+  publish:
+    if: inputs.publish
+    needs: [version, gather]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "cheaphand $VERSION" --generate-notes
+  tap:
+    needs: [version, gather, publish]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: tap
+          path: tap
+      # The tap takes pushes from a deploy key, as the releases of uh and knowledge-base do it.
+      - name: Update uhvesta/homebrew-tap
+        env:
+          KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          PUBLISH: ${{ inputs.publish }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY isn't set, so the tap has to be updated by hand, with the files in the artifact named tap."
+            exit 0
+          fi
+          [ "$PUBLISH" = true ] || { echo "The key to the tap is there. Nothing is pushed."; exit 0; }
+          ssh=$(mktemp -d)
+          trap 'rm -rf "$ssh"' EXIT
+          (umask 077 && printf '%s\n' "$KEY" > "$ssh/key")
+          gh_keys=$(curl -fsSL https://api.github.com/meta | python3 -c 'import json, sys; print("\n".join("github.com " + k for k in json.load(sys.stdin)["ssh_keys"]))')
+          echo "$gh_keys" > "$ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh/key -o UserKnownHostsFile=$ssh/known_hosts -o StrictHostKeyChecking=yes"
+          git clone --depth 1 git@github.com:uhvesta/homebrew-tap.git checkout
+          cp -R tap/. checkout/
+          cd checkout
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/cheaphand.rb Casks/cheaphand-desktop.rb
+          git diff --cached --quiet || { git commit -m "cheaphand $VERSION" && git push origin main; }
