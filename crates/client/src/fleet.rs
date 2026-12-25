@@ -341,6 +341,7 @@ async fn keep(
     let far = !matches!(place, Place::Here { .. });
     let mut ends: Vec<Instant> = Vec::new();
     let mut pause = FIRST;
+    let mut again = false;
     loop {
         let wish = f.with(&name, |m| m.wish.take()).flatten();
         let asker = wish.as_ref().and_then(|w| w.1.clone());
@@ -360,13 +361,14 @@ async fn keep(
         let own = far.then(|| f.own());
         let there = match first.take() {
             Some(l) => Ok(l),
-            None => join_with(&place, own, &asks, log).await,
+            None => join_with(&place, own, &asks, log, again).await,
         };
         drop(asks);
         f.with(&name, |m| m.asker = None);
         match there {
             Ok((client, events)) => {
                 pause = FIRST;
+                again = true;
                 run(&f, &name, client, events).await;
                 f.tell(&name, News::Lost);
                 ends.retain(|t| t.elapsed() < Duration::from_mins(1));

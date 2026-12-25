@@ -28,7 +28,7 @@ pub(crate) fn sessions(h: &Here, all: bool) {
     let mut any = false;
     for s in list_sessions(&h.config.home)
         .into_iter()
-        .filter(|s| all || s.cwd == h.cwd)
+        .filter(|s| all || s.cwd == h.cwd || s.damaged.is_some())
     {
         any = true;
         let place = if all {
@@ -40,8 +40,11 @@ pub(crate) fn sessions(h: &Here, all: bool) {
         println!(
             "{id}  {} ago  {}{place}",
             duration(now.saturating_sub(s.used)),
-            s.title
+            s.called()
         );
+        if let Some(path) = &s.damaged {
+            println!("          {} can't be read", h.short(path));
+        }
     }
     if !any {
         say(format!("There are no sessions in {} yet.", h.cwd.display()));

@@ -45,6 +45,15 @@ pub enum NoServer {
         "Another version of cheaphand has a session at work here. Wait for it, or end it with `cheaphand stop`."
     )]
     Busy,
+    /// A window started later runs it, and this one doesn't understand it.
+    #[error(
+        "Another version of cheaphand runs the sessions here now. Close this window and start it anew."
+    )]
+    Replaced,
+    #[error(
+        "The server is there and doesn't answer. If that stays so, end it with `cheaphand stop`."
+    )]
+    Deaf,
     #[error("The server can't be started: {0}.")]
     Spawn(#[from] io::Error),
     #[error("The server doesn't start. Run `cheaphand serve` to see why.")]
@@ -128,17 +137,19 @@ pub async fn join(
     log: Option<std::fs::File>,
 ) -> Result<(Client, Events), NoServer> {
     let asks = if asks { Asks::Terminal } else { Asks::Nobody };
-    join_with(place, own, &asks, log).await
+    join_with(place, own, &asks, log, false).await
 }
 
+/// `again` says that the window had a server here before.
 pub(crate) async fn join_with(
     place: &Place,
     own: Option<Arc<dyn Own>>,
     asks: &Asks,
     log: Option<std::fs::File>,
+    again: bool,
 ) -> Result<(Client, Events), NoServer> {
     if let Place::Here { home, program } = place {
-        return reach(home, program, log).await;
+        return reach_as(home, program, log, again).await;
     }
     let link = Link::new(uuid::Uuid::new_v4().to_string());
     let (wire, made) = place.wire(&link, asks).await.map_err(|l| match l {
@@ -163,6 +174,14 @@ pub(crate) async fn join_with(
 /// How long a server may take to start, and the pause between looks.
 const START: Duration = Duration::from_secs(8);
 const LOOK: Duration = Duration::from_millis(10);
+/// How long one that runs may take to say who it is.
+pub const WHO: Duration = Duration::from_secs(10);
+
+/// The process that listens for this cheaphand folder, for when it says nothing itself.
+pub async fn server_pid(home: &Path) -> Option<i32> {
+    let s = UnixStream::connect(socket_path(home)).await.ok()?;
+    s.peer_cred().ok()?.pid()
+}
 
 /// Tells one build of the program at `path` from another, also when the version is the same.
 pub fn build_of(path: &Path) -> String {
@@ -183,10 +202,28 @@ pub async fn reach(
     program: &Path,
     log: Option<std::fs::File>,
 ) -> Result<(Client, Events), NoServer> {
+    reach_as(home, program, log, false).await
+}
+
+/// A window that had a server before (`again`) doesn't put its own in the place of one that
+/// another window has started since: two windows of different builds would do so in turns.
+async fn reach_as(
+    home: &Path,
+    program: &Path,
+    log: Option<std::fs::File>,
+    again: bool,
+) -> Result<(Client, Events), NoServer> {
     if let Ok((client, events)) = connect(home).await {
-        let info = client.info().await.unwrap_or_default();
-        if info.build == build_of(program) && info.protocol == PROTOCOL {
+        let Ok(info) = timeout(WHO, client.info()).await else {
+            return Err(NoServer::Deaf);
+        };
+        let info = info.unwrap_or_default();
+        let known = info.protocol == PROTOCOL;
+        if known && (again || info.build == build_of(program)) {
             return Ok((client, events));
+        }
+        if again && !info.version.is_empty() {
+            return Err(NoServer::Replaced);
         }
         if !client.stop(false).await.unwrap_or(true) {
             return Err(NoServer::Busy);
@@ -220,8 +257,13 @@ pub async fn reach(
             start()?;
             started = Some(Instant::now());
         }
-        if let Ok(c) = connect(home).await {
-            return Ok(c);
+        if let Ok((client, events)) = connect(home).await {
+            // Another window may have been faster with its own.
+            match client.info().await {
+                Ok(i) if i.protocol == PROTOCOL => return Ok((client, events)),
+                Ok(_) => return Err(NoServer::Replaced),
+                Err(_) => {}
+            }
         }
         sleep(LOOK).await;
     }
@@ -422,6 +464,43 @@ mod tests {
             Ok(_) => String::new(),
             Err(e) => e.to_string().replace(&at.display().to_string(), "THERE"),
         }
+    }
+
+    /// What comes of asking a server of this generation, which won't stop.
+    async fn found(protocol: u64, again: bool) -> String {
+        use cheaphand_protocol::reply_line;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let l = UnixListener::bind(socket_path(dir.path())).unwrap();
+        tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let (from, mut to) = s.into_split();
+            let mut lines = BufReader::new(from).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let v: Value = serde_json::from_str(&l).unwrap();
+                let info = json!({"version": "9", "build": "x", "protocol": protocol});
+                let answer = match v["method"].as_str() {
+                    Some("server.info") => info,
+                    _ => json!({"stopped": false}),
+                };
+                let line = reply_line(&v["id"], answer);
+                to.write_all(line.as_bytes()).await.unwrap();
+            }
+        });
+        match reach_as(dir.path(), Path::new("/nowhere"), None, again).await {
+            Ok(_) => "taken".to_owned(),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_leaves_the_server_of_a_later_one() {
+        // A new window wants its own, which has to wait for what is at work.
+        assert!(found(PROTOCOL, false).await.contains("at work here"));
+        // One that was there before goes on with it, if the two understand each other.
+        assert_eq!(found(PROTOCOL, true).await, "taken");
+        assert!(found(PROTOCOL + 1, true).await.contains("start it anew"));
     }
 
     #[tokio::test]

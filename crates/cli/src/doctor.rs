@@ -6,12 +6,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cheaphand_client::{build_of, connect};
+use cheaphand_client::{WHO, build_of, connect};
 use cheaphand_core::text::{cut, tilde};
 use cheaphand_core::{
     Config, Env, Kit, SignIn, find_runtime, find_sign_in, home_dir, log_path, platform,
 };
-use cheaphand_protocol::VERSION;
+use cheaphand_protocol::{RpcError, VERSION};
+use tokio::time::timeout;
 
 use crate::secrets::without_secrets;
 use crate::server::program;
@@ -228,7 +229,8 @@ async fn server(r: &mut Report, home: &Path) {
     let Ok((client, _events)) = connect(home).await else {
         return r.ok("server: not running; a session starts it");
     };
-    match client.info().await {
+    let info = timeout(WHO, client.info()).await;
+    match info.unwrap_or_else(|_| Err(RpcError::failed("it takes too long"))) {
         Ok(i) => {
             r.ok(format!("server: {}, {} open", i.version, i.sessions));
             if i.build != build_of(&program()) {
@@ -247,7 +249,9 @@ async fn server(r: &mut Report, home: &Path) {
 
 fn folder(r: &mut Report, c: &Config, env: &Env, cwd: &Path) {
     let k = Kit::gather(c, env, cwd);
-    let trust = if k.place.trusted {
+    let trust = if !k.changed.is_empty() {
+        "trusted, but some of its files changed since, so /trust is needed again"
+    } else if k.place.trusted {
         "trusted"
     } else {
         "not trusted, so what it brings isn't loaded"

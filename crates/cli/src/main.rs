@@ -16,9 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
-use cheaphand_core::{
-    Config, Env, Place, delete_sessions, list_sessions, now_ms, open_worktree, own_env,
-};
+use cheaphand_core::{Config, Env, delete_sessions, list_sessions, now_ms, open_worktree, own_env};
 use clap::{CommandFactory, Parser};
 
 use crate::args::{Cli, McpChange, SessionsChange, Task, Verb, words};
@@ -112,8 +110,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     }
     let mut config = Config::load(&env)?;
     if cli.task.trust {
-        let root = Place::find(&config, &cwd).root().to_owned();
-        config.trust(&root)?;
+        config.trust_project(&cwd)?;
     }
     let mut h = Here { env, config, cwd };
     if cli.verb.is_none()
@@ -178,14 +175,21 @@ pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop
     if let Some(start) = &t.resume {
         let id = one_of(all.iter().map(|s| s.id.as_str()), start)?;
         let cwd = all.iter().find(|s| s.id == id).map(|s| s.cwd.clone());
+        // Nobody knows where one with a damaged record was.
+        let cwd = cwd.filter(|c| !c.as_os_str().is_empty());
         return Ok((id, cwd.unwrap_or_else(|| h.cwd.clone())));
     }
+    let damaged = all.iter().find(|s| s.damaged.is_some());
+    let damaged = damaged.map(|s| s.id.clone());
     let latest = all.into_iter().find(|s| s.cwd == h.cwd);
     match latest {
         Some(s) if t.go_on => Ok((s.id, h.cwd.clone())),
         None if t.go_on => Err(Stop::usage(format!(
-            "There is no session to continue in {}",
-            h.cwd.display()
+            "There is no session to continue in {}{}",
+            h.cwd.display(),
+            damaged.map_or(String::new(), |id| format!(
+                ". The record of one session can't be read, and it may be this folder's: cheaphand -r {id} opens it"
+            ))
         ))),
         _ => Ok((String::new(), h.cwd.clone())),
     }

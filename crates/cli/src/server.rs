@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_client::{build_of, connect};
+use cheaphand_client::{WHO, build_of, connect, server_pid};
 use cheaphand_protocol::socket_path;
 use cheaphand_server::{Serving, serve as run};
+use tokio::time::timeout;
 
 use crate::{Here, Stop, say};
 
@@ -35,10 +36,20 @@ pub(crate) async fn stop(h: &Here) -> Result<(), Stop> {
         say("There is no server running.");
         return Ok(());
     };
-    client.stop(true).await?;
-    // It is gone once the connection ends.
-    while events.recv().await.is_some() {}
-    Ok(())
+    let end = async {
+        client.stop(true).await?;
+        // It is gone once the connection ends.
+        while events.recv().await.is_some() {}
+        Ok::<_, Stop>(())
+    };
+    if let Ok(r) = timeout(2 * WHO, end).await {
+        return r;
+    }
+    let pid = server_pid(&h.config.home).await;
+    let pid = pid.map_or("PID".to_owned(), |p| p.to_string());
+    Err(Stop::usage(format!(
+        "The server doesn't answer. End its process with kill -9 {pid}; the conversations are kept."
+    )))
 }
 
 /// The ids of the sessions that are open.
