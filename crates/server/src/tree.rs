@@ -3,12 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
     Env, SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
+    write_whole,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, Pulled, RpcError, Standing, pull_of,
@@ -232,13 +234,17 @@ fn gh(env: &Env, path: &str, accept: &str) -> Result<Vec<u8>, RpcError> {
 /// Largest diff that is passed on.
 const MOST_DIFF: usize = 4 << 20;
 
+/// Where a pull request is kept. No name on GitHub has a plus in it, so no two share a file.
+fn kept_pull(home: &Path, repo: &str, n: u64) -> PathBuf {
+    let name = format!("{}+{n}.json", repo.replace('/', "+"));
+    home.join("pulls").join(name)
+}
+
 /// Reads a pull request, from what is kept of it unless `again`.
 pub(crate) fn pull(home: &Path, env: &Env, url: &str, again: bool) -> Result<Pulled, RpcError> {
     let (repo, n) = pull_of(url)
         .ok_or_else(|| RpcError::bad(format!("\"{url}\" isn't a pull request on GitHub.")))?;
-    let kept = home
-        .join("pulls")
-        .join(format!("{}-{n}.json", repo.replace('/', "-")));
+    let kept = kept_pull(home, &repo, n);
     if !again
         && let Ok(t) = fs::read_to_string(&kept)
         && let Ok(p) = serde_json::from_str(&t)
@@ -268,9 +274,12 @@ pub(crate) fn pull(home: &Path, env: &Env, url: &str, again: bool) -> Result<Pul
         diff,
     };
     if let Some(dir) = kept.parent() {
-        let _ = fs::create_dir_all(dir);
+        let _ = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir);
     }
-    let _ = fs::write(&kept, serde_json::to_string(&p).unwrap_or_default());
+    let _ = write_whole(&kept, &serde_json::to_string(&p).unwrap_or_default());
     say_everywhere(home, url, &p.about);
     Ok(p)
 }
@@ -290,5 +299,17 @@ fn say_everywhere(home: &Path, url: &str, about: &str) {
         if new {
             let _ = save_about(home, &s.id, &a);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_pull_requests_share_a_file() {
+        let of = |repo: &str| kept_pull(Path::new("/h"), repo, 1);
+        assert_eq!(of("a/b"), Path::new("/h/pulls/a+b+1.json"));
+        assert_ne!(of("a-b/c"), of("a/b-c"));
     }
 }
