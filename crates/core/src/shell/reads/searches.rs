@@ -755,7 +755,9 @@ fn is_real(s: &str) -> bool {
         let first = c.split_whitespace().next().unwrap_or_default();
         !matches!(first, "rg" | "fd") || has(first)
     };
-    cfg!(target_os = "linux") && s.split([';', '|', '&', '(']).all(known)
+    // Newer ones of Git leave out everything here, and older ones nothing.
+    let same = !s.contains("':(top,exclude)'");
+    cfg!(target_os = "linux") && same && s.split([';', '|', '&', '(']).all(known)
 }
 
 /// Goes through `lines` with each its project. Those without a change share one.
@@ -773,17 +775,24 @@ fn each(lines: &[&str], check: impl Fn(&Project, &str)) {
 #[test]
 fn what_shows_a_key_is_never_let_through() {
     let half = SHOWN.len() / 2;
+    let nothing = std::sync::Mutex::new(Vec::new());
     let check = |p: &Project, s: &str| {
         for trusted in [true, false] {
             assert!(!p.lets(s, trusted), "{s}");
         }
-        let real = !is_real(s) || p.run(s).contains("KEYMARK");
-        assert!(real, "{s} shows nothing any more");
+        if is_real(s) && !p.run(s).contains("KEYMARK") {
+            nothing.lock().unwrap().push(s.to_owned());
+        }
     };
     std::thread::scope(|t| {
         t.spawn(|| each(&SHOWN[..half], check));
         t.spawn(|| each(&SHOWN[half..], check));
     });
+    let nothing = nothing.into_inner().unwrap();
+    assert!(
+        nothing.is_empty(),
+        "these show nothing any more: {nothing:#?}"
+    );
 }
 
 #[test]
