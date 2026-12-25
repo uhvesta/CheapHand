@@ -149,7 +149,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         Body::Pill(p) => {
             let head = format!(
                 "{} · {} tokens put aside",
-                p.label,
+                p.head(),
                 cheaphand_text::count(p.before)
             );
             let mut ls = wrap(&head, w, ACCENT);
@@ -184,7 +184,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         } => {
             let mut ls = context(parts, *limit, *compact_at, w);
             if !profile.is_empty() {
-                let text = format!("This session goes by the profile {profile}.");
+                let text = format!("Its prompt and tools are those of the profile \"{profile}\".");
                 ls.extend(wrap(&text, w, FAINT));
             }
             ls.extend(pieces(loaded, w));
@@ -419,7 +419,7 @@ fn output(body: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
     }
     if hidden > 0 {
         ls.push(Line::of(
-            format!("… {} above", plural(hidden, "line")),
+            format!("… {} above", cheaphand_view::lines_of(hidden, body)),
             FAINT,
         ));
     }
@@ -594,13 +594,13 @@ fn context(parts: &[ContextPart], limit: u64, compact_at: u64, w: usize) -> Vec<
     let mut out = wrap(&head, w, QUIET);
     let name = parts.iter().map(|p| width_of(&p.name)).max().unwrap_or(0);
     let bar = w.saturating_sub(name + 12).min(40) as u64;
-    let most = parts.iter().map(|p| p.tokens).max().unwrap_or(0).max(1);
     for p in parts {
         let pad = " ".repeat(name - width_of(&p.name));
         let mut l = Line::of(format!("{}{pad} ", p.name), TEXT);
         l.add(format!("{:>7}  ", count(p.tokens)), QUIET);
-        let long = (p.tokens * bar).div_ceil(most) as usize;
+        let long = (p.tokens * bar).div_ceil(limit.max(used).max(1)) as usize;
         l.add("█".repeat(long), ACCENT);
+        l.add("░".repeat((bar as usize).saturating_sub(long)), FAINT);
         out.push(l);
     }
     out

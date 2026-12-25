@@ -45,7 +45,7 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 
 ## How it works on a task
 
-Shift-Tab or `/mode` switches between three ways of working, and the last line of the window says which one is on:
+Shift-Tab or `/mode` switches between three ways of working, and the last line of the window says when it is another than chat:
 
 - **chat** does what you ask, and stops.
 - **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.
@@ -57,17 +57,17 @@ Meanwhile you can steer: a message sent while it works reaches it at its next st
 
 ## What runs without asking
 
-Ctrl-P or `/permissions` switches the mode:
+Ctrl-P switches the mode, `/permissions` lists them, and commands and settings take the short word. The last line of the window says when it is another than the first:
 
-| Mode | Runs without asking |
-|---|---|
-| `ask` | Commands that only read |
-| `edits` | Also commands that only change files in the project |
-| `auto` | What a second look by a model finds to be what you asked for. The rest is asked about |
-| `all` | Everything. It has to be picked by name (`--yolo`, `/yolo`), and the window says **EVERYTHING RUNS** for as long as it is on |
-| `never` | What would need a question is refused, for runs with nobody there |
+| Mode | Word | Runs without asking |
+|---|---|---|
+| Asks first | `ask` | Commands that only read |
+| Edits run | `edits` | Also commands that only change files in the project |
+| Auto-approve | `auto` | What a second look by a model finds to be what you asked for. The rest is asked about |
+| Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/yolo`), and shows for as long as it is on |
+| Never asks | `never` | What would need a question is refused, for runs with nobody there |
 
-Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask bash(git push:*)`, `/deny bash(rm:*)`. They hold for the session, or with `project` or `everywhere` before the rule from now on. A question offers the rule that would let the command through. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
+Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask bash(git push:*)`, `/deny bash(rm:*)`. They hold for the session, or with `project` or `everywhere` before the rule from now on. A question offers the rule that would let the command through, and one about a change to files offers to let edits run for the rest of the session. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
 
@@ -79,7 +79,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this repository or folder from now on, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why |
+| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this repository or folder from now on, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why; the last line says what Enter will do |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Ctrl-Q | Send once the turn is over. Up takes it back |
@@ -99,7 +99,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Ctrl-S | Set the message aside for another one, and bring it back |
 | Alt-P | Pick the model |
 | `?` | With nothing typed: the keys at a glance |
-| Ctrl-Z, Ctrl-C twice, Ctrl-D | Put it aside; end the session and leave |
+| Ctrl-Z, Ctrl-C twice, Ctrl-D | Put it aside; leave, which ends the session unless another window has it open |
 | `/` | Commands: [all of them](docs/commands.md) |
 
 What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 −2`, or the command and how it ended, with the reason when it failed. A click shows the output or the change, and a question always shows the whole command. The setting `details` shows `some` of it, or `all`, from the start.

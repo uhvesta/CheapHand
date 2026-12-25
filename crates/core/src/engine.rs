@@ -51,8 +51,8 @@ use crate::sandbox;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::snapshot::SnapError;
 use crate::store::{
-    Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, now_ms,
-    open_log, save_session, session_dir, sessions_beside,
+    Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
+    now_ms, open_log, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
@@ -635,8 +635,10 @@ impl Engine {
         self.finish_files(&mut inbox).await;
         self.sessions.clear();
         for s in &self.subs {
-            let id = s.core.session.as_str();
-            let _ = self.runtime.client.delete_session(&id.into()).await;
+            let id = s.core.session.as_str().into();
+            // It doesn't answer any more if this is its end.
+            let gone = self.runtime.client.delete_session(&id);
+            let _ = timeout(SLOW, gone).await;
         }
         self.runtime.stop().await;
         commands.close();
@@ -958,7 +960,10 @@ impl Engine {
             }
         }
         if mine {
-            self.files.rename(&fx.renamed);
+            if !fx.renamed.is_empty() {
+                self.files.rename(&fx.renamed);
+                self.save_turns();
+            }
             if fx.repointed {
                 self.files.recount(self.core.points.len());
             }
@@ -1102,9 +1107,16 @@ impl Engine {
             }
         };
         let servers: Vec<_> = mcp.keys().cloned().collect();
+        // The runtime opens nothing in a folder it can't enter. What was said is there to read all
+        // the same, and nothing is sent or run before the folder can be entered.
+        let mut cwd = core.ground.cwd.clone();
+        if no_way_in(&cwd).is_some() {
+            cwd = session_dir(&self.c.home, who);
+            let _ = std::fs::create_dir_all(&cwd);
+        }
         let setup = SessionSetup {
             id: who.to_owned(),
-            cwd: core.ground.cwd.clone(),
+            cwd,
             profile: core.profile_name().to_owned(),
             system: core.system(),
             model: core.model.clone(),

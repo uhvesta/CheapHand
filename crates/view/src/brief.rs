@@ -1,9 +1,9 @@
 //! A tool call in one line: what it did, and how it ended.
 
-use cheaphand_text::{first_line, plural};
+use cheaphand_text::first_line;
 
 use crate::entry::{Call, CallState};
-use crate::show::{clean, plain_command};
+use crate::show::{clean, lines_of, plain_command};
 
 /// What fits on the line of a call that is folded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -109,7 +109,7 @@ impl Call {
                 match body.lines().count() {
                     0 => status,
                     1 if body.chars().count() <= 60 => with(body.into_owned()),
-                    n => with(summed_up(&body).unwrap_or_else(|| plural(n, "line"))),
+                    n => with(summed_up(&body).unwrap_or_else(|| lines_of(n, &body))),
                 }
             }
         }
@@ -568,6 +568,13 @@ mod tests {
             ("read", Done, "a\nb\nc", 1, ""),
             ("srv/tool", Done, "a\nb", 1, "2 lines"),
             ("bash", Done, "a\nb\n\n24 passed\nexit 0", 1, "24 passed"),
+            (
+                "bash",
+                Done,
+                "a\n[... 1900 bytes left out; all of it is in /x ...]\nb\nexit 0",
+                1,
+                "over 3 lines",
+            ),
         ] {
             assert_eq!(call(tool, state, output, ms).note, note, "{tool} {output}");
         }

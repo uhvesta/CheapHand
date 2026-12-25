@@ -89,6 +89,9 @@ impl Screen {
             return self.second_key(k);
         }
         if ctrl && let KeyCode::Char(c) = k.code {
+            if self.menu_ctrl(c) {
+                return Act::Nothing;
+            }
             match c {
                 'c' => self.chat.interrupt(),
                 'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
@@ -223,14 +226,18 @@ impl Screen {
         true
     }
 
+    /// Ctrl and a letter while a list is in view. `false` when it means what it always does.
+    fn menu_ctrl(&mut self, c: char) -> bool {
+        match (c, &mut self.chat.menu) {
+            ('t', Some(_)) => self.chat.turn_unread(),
+            // As on any line that is being typed.
+            ('u' | 'w', Some(m)) => m.clear(),
+            _ => false,
+        }
+    }
+
     /// A key while a list is in view. `false` when it is for the message box.
     fn menu_key(&mut self, k: KeyEvent) -> bool {
-        if k.code == KeyCode::Char('u')
-            && k.modifiers.contains(KeyModifiers::CONTROL)
-            && self.chat.turn_unread()
-        {
-            return true;
-        }
         let Some(m) = &mut self.chat.menu else {
             return false;
         };

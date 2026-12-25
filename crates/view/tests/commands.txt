@@ -33,19 +33,19 @@
 /goal resume
     always: · There is no goal to go on with. Set one with /goal.
 /permissions
-    new, after two turns, while it works, forked, rewound: [What runs without asking: 5 lines, all]
-    while it asks: [What runs without asking: 5 lines, ask]
+    new, after two turns, while it works, forked, rewound: [What runs without asking: 5 lines, Everything runs]
+    while it asks: [What runs without asking: 5 lines, Asks first]
 /permissions edits
-    new, after two turns, while it works, forked, rewound: · Permissions: Change files in the folder it works in without asking.
-    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Change files in the folder it works in without asking.)
+    new, after two turns, while it works, forked, rewound: · Edits run: files in the folder it works in are changed without asking.
+    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Edits run: files in the folder it works in are changed without asking.)
 /permissions x
     always: ! Sorry, there is no mode "x"; it can be ask, edits, auto, all or never.
 /yolo
     always: · Everything runs without asking now, as you. /permissions ask changes that back.
 /yolo
-    always: · Permissions: Ask before anything that may change something.
+    always: · Asks first: before anything that may change something.
 /allow bash(npm test:*)
-    always: [What runs without asking: 6 lines, ask]
+    always: [What runs without asking: 6 lines, Asks first]
 /deny
     always: ! Give it a rule: /deny [project|everywhere] RULE, such as bash(npm test:*) or server/tool.
 /ask bash(
@@ -184,7 +184,7 @@
 /plugins frobnicate it
     always: ! /plugins takes add SOURCE, update, remove NAME, on NAME, off NAME or reload, and nothing for the list.
 /mcp
-    always: · No MCP servers are set up here. Add one in a shell with cheaphand mcp add NAME COMMAND.
+    always: · No MCP servers are set up here. Add one under "mcp_servers" in ~/home/config.json, or in a terminal with cheaphand mcp add NAME COMMAND.
 /trust
     new, after two turns, while it asks, forked, rewound: · This folder is trusted already.
     while it works: · The model is working; stop it first.

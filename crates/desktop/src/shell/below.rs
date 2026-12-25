@@ -598,12 +598,13 @@ impl Shell {
                     .line_height(px(19.))
             })
             .child(body);
+        let marked = c.enter_does().0;
         let choices = q
             .choices(covers)
             .into_iter()
             .enumerate()
             .map(|(i, choice)| {
-                let on = i == c.answer_at;
+                let on = marked == Some(i);
                 div()
                     .id(("answer", i))
                     .min_h(px(ROW))
@@ -735,10 +736,11 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
         return (text, l.quiet, false);
     }
     if !c.questions.is_empty() {
-        if let Some((_, answer)) = c.typed_answer() {
-            return (format!("Enter answers: {answer}"), l.warn, false);
-        }
-        return ("Waiting for you".to_owned(), l.warn, false);
+        let does = match c.enter_does().1 {
+            s if s.is_empty() => "Waiting for you".to_owned(),
+            s => s,
+        };
+        return (does, l.warn, false);
     }
     if c.busy {
         let took = c.now.saturating_sub(c.since) / 1000 * 1000;

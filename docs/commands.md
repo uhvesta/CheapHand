@@ -63,7 +63,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/trust` | Load this project's instructions, skills and servers |
 | `/login` | Sign in to GitHub Copilot |
 | `/detach` | Leave while the model goes on |
-| `/quit` | End the session and leave |
+| `/quit` | Leave, and end the session unless another window has it open |
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 

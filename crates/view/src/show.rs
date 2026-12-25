@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use cheaphand_text::plural;
+
 /// What a terminal would act on.
 fn control(c: char) -> bool {
     c.is_control() && c != '\n'
@@ -90,6 +92,14 @@ pub fn plain_command(s: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// How many lines `n` are, of the text `s`: more than that where the middle of a long output was
+/// left out.
+pub fn lines_of(n: usize, s: &str) -> String {
+    let cut = s.contains(" bytes left out; all of it is in ");
+    let over = if cut { "over " } else { "" };
+    format!("{over}{}", plural(n, "line"))
 }
 
 /// The last `most` lines of `s`, and how many came before.

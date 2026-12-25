@@ -222,6 +222,13 @@ pub struct Pill {
     pub inner: Option<Vec<Entry>>,
 }
 
+impl Pill {
+    /// What it is, in a line.
+    pub fn head(&self) -> String {
+        format!("Before the summary: {}", self.label)
+    }
+}
+
 /// How much of an entry there is to see.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Shown {

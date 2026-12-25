@@ -8,6 +8,7 @@ use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
 use crate::runtime::CantOpen;
+use crate::store::no_way_in;
 
 impl Core {
     pub fn reply(&mut self, ask: Ask, r: Result<Value, String>, now: u64, fx: &mut Fx) {
@@ -97,6 +98,17 @@ impl Core {
             mode: self.mode,
             permissions: self.permissions,
         });
+        let cwd = &self.ground.cwd;
+        let made = crate::spaces::space_of(&self.opts.home, cwd).is_some();
+        if self.resuming
+            && !self.opts.child
+            && let Some(why) = no_way_in(cwd).filter(|_| !made)
+        {
+            fx.note(format!(
+                "The folder {} {why}. What was said is here to read, and nothing is sent before that is put right. /cd FOLDER goes on elsewhere.",
+                cwd.display()
+            ));
+        }
         if self.goal.is_some() {
             self.push_goal(fx);
         }

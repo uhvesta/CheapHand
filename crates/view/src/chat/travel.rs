@@ -1,6 +1,6 @@
 //! Going back and branching off: the lists behind `/rewind`, `/undo` and `/fork`.
 
-use cheaphand_protocol::{Command, FileChange, Point};
+use cheaphand_protocol::{Command, FileChange, Point, read_notes};
 use cheaphand_text::{first_line, plural};
 
 use super::Chat;
@@ -32,6 +32,16 @@ fn sum_of(files: &[FileChange]) -> String {
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.add, d + f.del));
     format!("+{add} −{del}")
+}
+
+/// A message in a line of a list.
+fn titled(text: &str) -> String {
+    let Some((n, comments)) = read_notes(text) else {
+        return first_line(text, 60);
+    };
+    let first = comments.lines().next().unwrap_or_default();
+    let first = first.split_once(' ').map_or("", |(_, at)| at);
+    format!("{} on the changes: {first}", plural(n, "comment"))
 }
 
 impl Chat {
@@ -102,7 +112,7 @@ impl Chat {
                     text: p.text.clone(),
                 }
             };
-            items.push(Item::new(first_line(&p.text, 60), hint, pick));
+            items.push(Item::new(titled(&p.text), hint, pick));
         }
         let title = if fork {
             "Copy the conversation from where?"
@@ -159,7 +169,7 @@ impl Chat {
                         to: None,
                     },
                 };
-                items.push(Item::new(first_line(&p.text, 60), "", pick));
+                items.push(Item::new(titled(&p.text), "", pick));
             }
             after |= matches!(trip, Trip::To(from) if *from == p.id);
         }
@@ -202,7 +212,7 @@ impl Chat {
     /// Asks what going back to `at` would do.
     pub(super) fn look_back(&mut self, at: &str, text: &str) {
         at.clone_into(&mut self.back_to);
-        self.back_text = first_line(text, 60);
+        self.back_text = titled(text);
         self.tell(Command::Plan { at: at.to_owned() });
     }
 
@@ -366,4 +376,16 @@ fn about(files: &[FileChange], left: &[String], why: &str) -> Vec<String> {
         out.push("Files that Git ignores, other folders and anything a command did elsewhere stay as they are.".to_owned());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_are_named_and_not_quoted() {
+        let text = "[Comments on the changes: 2]\nDo what each one asks for.\n\n#3 a.rs:7\n> code();\nwhy?\n";
+        assert_eq!(titled(text), "2 comments on the changes: a.rs:7");
+        assert_eq!(titled("fix it\nnow"), first_line("fix it\nnow", 60));
+    }
 }

@@ -61,6 +61,16 @@ fn tool_end(data: &Value) -> Event {
     } else {
         result
     };
+    // In a session that is read back it is what the model was told.
+    let refused = output.strip_prefix(REFUSED).map(|why| {
+        let why = why.trim().trim_start_matches("User feedback:").trim();
+        if why.is_empty() {
+            "not run".to_owned()
+        } else {
+            format!("not run: {why}")
+        }
+    });
+    let output = refused.as_deref().unwrap_or(output);
     // The runtime counts a command that ran as a success, however it ended.
     let last = output.trim_end().rsplit('\n').next().unwrap_or_default();
     let killed = last.starts_with("[killed") || last.starts_with("[lost");
@@ -70,6 +80,25 @@ fn tool_end(data: &Value) -> Event {
         ok: data.flag("success") && !(failed && last.ends_with(']')),
         output: output.to_owned(),
         ms: 0,
+    }
+}
+
+/// How the runtime tells the model that the user said no.
+const REFUSED: &str = "The user rejected this tool call.";
+
+/// A warning of the runtime, in plain words where they are known.
+fn warning(message: &str) -> String {
+    let (n, rest) = message.split_once(' ').unwrap_or(("", message));
+    match n.parse::<usize>() {
+        Ok(n) if rest.contains("no recorded result") => format!(
+            "The last turn was cut off while {} ran, so files may be changed only in part.",
+            if n == 1 {
+                "a tool".to_owned()
+            } else {
+                format!("{n} tools")
+            }
+        ),
+        _ => message.to_owned(),
     }
 }
 
@@ -431,7 +460,9 @@ impl Core {
                 };
                 fx.note(format!("{why} Trying again…"));
             }
-            "session.warning" if !data.text("message").is_empty() => fx.note(data.text("message")),
+            "session.warning" if !data.text("message").is_empty() => {
+                fx.note(warning(data.text("message")));
+            }
             "session.model_change" => {
                 let m = self.with_tier(plain_model(data.text("newModel")), data);
                 // While a pick waits for its reply, the reply says it.
@@ -494,6 +525,28 @@ pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_runtime_says_of_its_calls_is_told_in_plain_words() {
+        let was = "1 tool call(s) had no recorded result at resume. Files or other state may be partially changed.";
+        assert_eq!(
+            warning(was),
+            "The last turn was cut off while a tool ran, so files may be changed only in part."
+        );
+        assert!(warning(&was.replacen('1', "3", 1)).contains("while 3 tools ran"));
+        assert_eq!(warning("3 things"), "3 things");
+        for (said, told) in [
+            (
+                "The user rejected this tool call. User feedback: yes please",
+                "not run: yes please",
+            ),
+            ("The user rejected this tool call.", "not run"),
+            ("The user", "The user"),
+        ] {
+            let e = tool_end(&json!({"toolCallId": "c", "error": {"message": said}}));
+            assert!(matches!(e, Event::ToolEnd { output, .. } if output == told));
+        }
+    }
 
     #[test]
     fn errors_are_told_in_plain_words() {

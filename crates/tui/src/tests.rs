@@ -109,6 +109,10 @@ impl T {
                             })
                             .unwrap()
                         }
+                        Ask::Sessions { .. } => json!({"sessions": [
+                            {"id": "s1", "cwd": "/home/me/shop", "title": "Fix the cart", "ago": 60_000},
+                            {"id": "s2", "cwd": "/home/me/shop", "title": "Write docs", "ago": 90_000},
+                        ]}),
                         _ => json!({}),
                     };
                     self.asked.push(a.request());
@@ -370,6 +374,7 @@ fn a_command_that_waits() {
             detail: "rm -rf build && git push origin main".into(),
             why: "It pushes to a remote.".into(),
             suggest: vec!["bash(rm:*)".into(), "bash(git push:*)".into()],
+            edits: false,
         },
     ]);
     t.check("a permission");
@@ -397,6 +402,7 @@ fn every_answer_is_in_view_in_a_small_window() {
             detail: long.join("\n"),
             why: String::new(),
             suggest: vec!["bash(echo:*)".into()],
+            edits: false,
         },
     ]);
     t.size = (40, 16);
@@ -507,6 +513,7 @@ fn a_sub_agent_with_one_of_its_own() {
             detail: "sed -i s/1/2/ src/cart.rs".into(),
             why: String::new(),
             suggest: Vec::new(),
+            edits: false,
         },
     );
     t.check("a sub-agent of a sub-agent asks");
@@ -534,6 +541,7 @@ fn files_that_are_read_and_changed() {
         detail: format!("src/cart.rs\n{change}"),
         why: String::new(),
         suggest: vec!["edit".into()],
+        edits: true,
     });
     t.check("a change to a file is asked about");
     t.on(Event::Settled {
@@ -705,6 +713,31 @@ fn what_is_new() {
 }
 
 #[test]
+fn the_list_of_sessions_takes_the_keys_of_a_line() {
+    let mut t = T::new();
+    t.write("/resume");
+    t.press(KeyCode::Enter);
+    t.write("docs");
+    let menu = |t: &T| {
+        let m = t.s.chat.menu.as_ref().unwrap();
+        let l = m
+            .shown()
+            .iter()
+            .map(|i| i.label.clone())
+            .collect::<Vec<_>>();
+        (m.sought.clone().unwrap(), l)
+    };
+    assert_eq!(menu(&t), ("docs".into(), vec!["Write docs".into()]));
+    t.asked.clear();
+    t.ctrl('t');
+    assert_eq!(t.asked[0].1["session"], "s2");
+    t.asked.clear();
+    t.ctrl('u');
+    assert_eq!(menu(&t).0, "");
+    assert!(menu(&t).1.len() >= 2 && t.asked.is_empty());
+}
+
+#[test]
 fn what_fills_the_context() {
     let mut t = T::new();
     let part = |name: &str, tokens| ContextPart {
@@ -718,7 +751,7 @@ fn what_fills_the_context() {
             part("Messages", 10_200),
         ],
         loaded: vec![
-            part("the profile full", 610),
+            part("the prompt of profile \"full\"", 610),
             part("folder, system and date", 40),
             part("AGENTS.md", 250),
             part("the tool bash", 1_200),
@@ -1131,6 +1164,7 @@ fn nothing_breaks_it() {
                     detail: "ls 日本語 ".repeat(next(90) as usize),
                     why: "why".into(),
                     suggest: vec!["bash(ls:*)".into()],
+                    edits: false,
                 }),
                 21 => t.on(Event::Settled {
                     id: format!("q{}", step.saturating_sub(next(9))),
@@ -1189,6 +1223,7 @@ fn the_message_box_takes_vims_keys_where_they_are_wanted() {
         detail: "rm x".into(),
         why: String::new(),
         suggest: vec![],
+        edits: false,
     });
     t.draw();
     t.s.chat.now += 5000;

@@ -1,6 +1,6 @@
 //! What waits for the user's word.
 
-use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep};
+use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep, Permissions};
 use cheaphand_text::without_pastes;
 
 use super::{Chat, NoticeKind};
@@ -21,6 +21,8 @@ pub enum Subject {
         why: String,
         /// Rules that together would let it through.
         suggest: Vec<String>,
+        /// It only changes files of the project.
+        edits: bool,
     },
     /// Something the model wants to know.
     Question { text: String, choices: Vec<Offer> },
@@ -38,6 +40,8 @@ pub struct Asked {
 pub(crate) enum Answer {
     Once,
     Always(Keep),
+    /// This, and whatever only changes files of the project.
+    Edits,
     Deny,
     Offer(usize),
 }
@@ -69,22 +73,42 @@ impl Asked {
             answer,
         };
         match &self.subject {
-            Subject::Permission { suggest, tool, .. } => {
+            Subject::Permission {
+                suggest,
+                tool,
+                edits,
+                ..
+            } => {
                 let mut out = vec![choice('y', "Yes".to_owned(), "", Answer::Once)];
-                if !suggest.is_empty() {
-                    let r = self.rules();
+                let r = self.rules();
+                let never = || {
+                    choice(
+                        'p',
+                        format!("Yes, and never ask here for {r}"),
+                        &format!("{covers}, from now on"),
+                        Answer::Always(Keep::Project),
+                    )
+                };
+                if *edits {
+                    out.push(choice(
+                        'a',
+                        "Yes, and allow edits in this session".to_owned(),
+                        covers,
+                        Answer::Edits,
+                    ));
+                    // A rule for this one command alone won't fit the next edit.
+                    let alone = |r: &String| r.ends_with(')') && !r.ends_with(":*)");
+                    if !suggest.is_empty() && !suggest.iter().any(alone) {
+                        out.push(never());
+                    }
+                } else if !suggest.is_empty() {
                     out.push(choice(
                         'a',
                         format!("Yes, and don't ask again for {r}"),
                         "in this session",
                         Answer::Always(Keep::Session),
                     ));
-                    out.push(choice(
-                        'p',
-                        format!("Yes, and never ask here for {r}"),
-                        &format!("{covers}, from now on"),
-                        Answer::Always(Keep::Project),
-                    ));
+                    out.push(never());
                 } else if tool == "sign-in" {
                     out.clear();
                     out.push(choice('y', "Allow".to_owned(), "", Answer::Once));
@@ -189,21 +213,46 @@ impl Chat {
 
     /// The answer to whether a tool may run that the message box holds as a word, by where it is and
     /// what it says: `y` or `yes` and the other keys, where they are typed like a message.
-    pub fn typed_answer(&self) -> Option<(usize, String)> {
+    pub(super) fn typed_answer(&self) -> Option<(usize, String)> {
         let q = self.questions.first()?;
         if !matches!(q.subject, Subject::Permission { .. }) {
             return None;
         }
         let word = self.draft.trim().trim_end_matches(['.', '!']);
-        let key = match word.to_lowercase().as_str() {
-            "yes" => 'y',
-            "no" => 'n',
+        let key = match word.to_lowercase().replace(',', "").as_str() {
+            "yes" | "yes please" | "ok" | "okay" | "sure" => 'y',
+            "no" | "no thanks" => 'n',
             w if w.len() == 1 => w.chars().next()?,
             _ => return None,
         };
         let choices = q.choices("");
         let at = choices.iter().position(|c| c.key == key)?;
         Some((at, choices[at].label.clone()))
+    }
+
+    /// Which answer Enter gives, and what it does with what is typed, in words. Nothing is said of
+    /// an empty box, and what isn't for the question picks no answer.
+    pub fn enter_does(&self) -> (Option<usize>, String) {
+        let typed = self.draft.trim();
+        let Some(q) = self.questions.first() else {
+            return (None, String::new());
+        };
+        if typed.is_empty() {
+            return (Some(self.answer_at), String::new());
+        }
+        if typed.starts_with(['/', '!']) {
+            return (None, String::new());
+        }
+        if let Some((at, label)) = self.typed_answer() {
+            return (Some(at), format!("Enter answers: {label}"));
+        }
+        match q.subject {
+            Subject::Permission { .. } => {
+                let no = q.choices("").iter().position(|c| c.answer == Answer::Deny);
+                (no, "Enter refuses, and sends what you wrote".to_owned())
+            }
+            Subject::Question { .. } => (None, "Enter answers with what you wrote".to_owned()),
+        }
     }
 
     /// Gives the answer at `at`. `false` when there is none, or it is too soon.
@@ -221,6 +270,12 @@ impl Chat {
         match c.answer {
             Answer::Once => self.decide(Decision::Once, "", Keep::Session),
             Answer::Always(keep) => self.decide(Decision::Always, "", keep),
+            Answer::Edits => {
+                self.decide(Decision::Once, "", Keep::Session);
+                self.tell(Command::Permissions {
+                    mode: Permissions::Edits,
+                });
+            }
             Answer::Deny => self.decide(Decision::Deny, "", Keep::Session),
             Answer::Offer(_) => self.reply(&c.label),
         }

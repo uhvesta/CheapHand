@@ -22,6 +22,8 @@ pub enum Says {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     Open(Box<OpenSession>),
+    /// Opens a session about a pull request, while the one that is here stays.
+    OpenPull(Box<OpenSession>),
     Close(String),
     /// Stops watching a session, which goes on for others.
     Leave(String),
@@ -164,7 +166,9 @@ impl Ask {
                 params["session"] = Value::from(session.as_str());
                 return (format!("session.{name}"), params);
             }
-            Self::Open(o) => ("session.open", serde_json::to_value(o).unwrap_or_default()),
+            Self::Open(o) | Self::OpenPull(o) => {
+                ("session.open", serde_json::to_value(o).unwrap_or_default())
+            }
             Self::Close(s) => ("session.close", json!({"session": s})),
             Self::Leave(s) => ("session.leave", json!({"session": s})),
             Self::Folder { cwd, .. } => ("folder.info", json!({"cwd": cwd})),
@@ -239,6 +243,9 @@ impl Chat {
     /// The server answered.
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
         let opens = matches!(ask, Ask::Open(_));
+        if let (Err(why), Ask::OpenPull(_)) = (&answer, &ask) {
+            return self.fetched(Some(why.clone()));
+        }
         let fetched = matches!(
             ask,
             Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. } | Ask::Pulls | Ask::PullUpdate { .. }
@@ -290,13 +297,15 @@ impl Chat {
                 let o: Opened = read(v)?;
                 self.session = o.session;
                 self.opens = false;
-                let getting = std::mem::take(&mut self.getting);
-                self.entries.retain(|e| getting == 0 || e.key != getting);
                 self.first = None;
                 self.opened_with(o.past, o.turns);
                 for (session, h) in std::mem::take(&mut self.early) {
                     self.happened(&session, h);
                 }
+            }
+            Ask::OpenPull(_) => {
+                let o: Opened = read(v)?;
+                self.take_pull(o);
             }
             Ask::Folder { says, .. } => {
                 self.folder = read(v)?;

@@ -145,20 +145,23 @@ impl Core {
     }
 
     fn judge(&self, p: &Pending) -> Judgement {
+        self.judge_as(p, self.permissions)
+    }
+
+    /// What would be done with it under `permissions`.
+    fn judge_as(&self, p: &Pending, permissions: Permissions) -> Judgement {
         let call = Call {
             tool: &p.tool,
             detail: &p.detail,
             file: p.file.as_ref().map(|(f, writes)| (f.as_str(), *writes)),
             must_ask: p.must_ask,
         };
-        let j = self
-            .rules
-            .judge(call, self.mode, self.permissions, &self.ground);
+        let j = self.rules.judge(call, self.mode, permissions, &self.ground);
         if !p.guest || !matches!(j, Judgement::Run | Judgement::Judge { .. }) {
             return j;
         }
         let why = "Another session's message led to this, not one of yours.".to_owned();
-        if self.permissions == Permissions::Never {
+        if permissions == Permissions::Never {
             return Judgement::Refuse {
                 why: format!("{why} Nobody is here to approve it."),
             };
@@ -237,6 +240,8 @@ impl Core {
     /// Puts the question to the user.
     fn put(&mut self, mut p: Pending, why: String, suggest: Vec<String>, fx: &mut Fx) {
         p.judged = false;
+        let edits = self.permissions == Permissions::Ask
+            && self.judge_as(&p, Permissions::Edits) == Judgement::Run;
         fx.events.push(Event::Permission {
             id: p.id.clone(),
             call: p.call.clone(),
@@ -244,6 +249,7 @@ impl Core {
             detail: p.detail.clone(),
             why,
             suggest,
+            edits,
         });
         self.pending.push(p);
     }

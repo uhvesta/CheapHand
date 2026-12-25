@@ -24,7 +24,7 @@ pub use find::Found;
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
 pub use menu::{HERE, Item, MachineWish, Menu, Pick};
-pub use show::{clean, code_blocks, plain_command, plain_text, tail_lines};
+pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lines};
 
 pub use chat::ask::Ask;
 pub use chat::questions::{Asked, Choice, Subject};

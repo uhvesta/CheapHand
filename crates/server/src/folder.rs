@@ -154,7 +154,13 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         Task::Pulls => json_of(pulls::list(env)?),
         Task::Settings => json_of(describe_settings(&load(env)?)),
         Task::Set { key, value } => {
-            set_setting(&load(env)?, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;
+            // What it is about may be out of view, and the change looks as if it was made.
+            let c = Config::load(env).map_err(|e| {
+                RpcError::failed(format!(
+                    "Nothing was changed, as the settings have to be put right first. {e}."
+                ))
+            })?;
+            set_setting(&c, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;
             json_of(describe_settings(&load(env)?))
         }
         Task::Files { cwd } => json_of(FolderFiles {

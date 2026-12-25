@@ -18,7 +18,7 @@ Change this file?
   +    let total = sum - coupon;
    }
 › y Yes
-  a Yes, and don't ask again for edit  in this session
+  a Yes, and allow edits in this session  in ~/shop
   p Yes, and never ask here for edit  in ~/shop, from now on
   n No  or type what to do instead
 › Or say what to do instead
@@ -607,16 +607,16 @@ cheaphand 0.2.0
   Ctrl-P     what runs without asking
 
 · 12.3k of 200k tokens in use, 6%. It is summarized at 160k.
-  System prompt     900  ████
-  Tools            1.2k  █████
-  Messages        10.2k  ████████████████████████████████████████
-  This session goes by the profile full.
+  System prompt     900  █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  Tools            1.2k  █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  Messages        10.2k  ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  Its prompt and tools are those of the profile "full".
 
   In every request, about:
-  the profile full            610
-  folder, system and date      40
-  AGENTS.md                   250
-  the tool bash              1.2k
+  the prompt of profile "full"     610
+  folder, system and date           40
+  AGENTS.md                        250
+  the tool bash                   1.2k
 
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands

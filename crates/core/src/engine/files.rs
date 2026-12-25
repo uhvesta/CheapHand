@@ -213,7 +213,7 @@ impl Engine {
         }
     }
 
-    fn save_turns(&self) {
+    pub(super) fn save_turns(&self) {
         self.files
             .turns
             .save(&self.core.opts.home, &self.core.session);

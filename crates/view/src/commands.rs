@@ -73,7 +73,7 @@ const BUILTINS: &[Builtin] = &[
     c("trust", "", "load this project's instructions, skills and servers"),
     c("login", "", "sign in to GitHub Copilot"),
     c("detach", "", "leave while the model goes on"),
-    c("quit", "", "end the session and leave"),
+    c("quit", "", "leave, and end the session unless another window has it open"),
 ];
 
 /// Names that people know from elsewhere.

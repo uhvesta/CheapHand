@@ -204,6 +204,7 @@ impl Core {
                 detail: "This machine has no keychain the Copilot runtime can use. Allow it to keep the sign-in in a plain file in its own folder (~/.copilot)?".to_owned(),
                 why: String::new(),
                 suggest: Vec::new(),
+                edits: false,
             }),
             "completed" => {
                 let a = r.at("account");

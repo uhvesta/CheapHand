@@ -82,6 +82,8 @@ pub struct Talk {
     pub unsent_why: String,
     /// When the user last looked, counted in switches.
     shown: u64,
+    /// The one that waits for this one's pull request, and shows until it is there.
+    wanted_by: u64,
 }
 
 /// How things stand with the server.
@@ -535,6 +537,7 @@ impl Desk {
             intent_open: false,
             unsent_why: String::new(),
             shown: self.shows,
+            wanted_by: 0,
         });
         self.last
     }
@@ -791,7 +794,13 @@ impl Desking {
                         Ask::Delete { session } if answer.is_ok() => session.clone(),
                         _ => String::new(),
                     };
+                    let pull =
+                        matches!(*ask, Ask::OpenPull(_)).then(|| answer.as_ref().err().cloned());
+                    let by = t.wanted_by;
                     t.chat.answered(*ask, answer);
+                    if let Some(why) = pull {
+                        return self.pull_came(d, talk, by, why, &host);
+                    }
                     let open = |t: &&Talk| !gone.is_empty() && t.chat.session == gone;
                     if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
                         self.forget(d, id);
@@ -1309,12 +1318,13 @@ impl Desking {
                 d.palette = None;
                 let host = d.host_in_view().to_owned();
                 let id = d.make("", &host);
+                let front = d.front;
                 if let Some(t) = d.talk_mut(id) {
+                    t.wanted_by = front;
                     t.chat.history = History::new(self.world.desktop.said(""));
                     t.chat.open_pull(&url);
                 }
-                d.show(id);
-                self.let_go(d);
+                d.in_view_mut().chat.fetching(&url);
             }
             Action::InFolder(cwd) => {
                 d.palette = None;
@@ -1690,6 +1700,30 @@ impl Desking {
             };
             self.shut(d, id);
         }
+    }
+
+    /// The session about a pull request is there, or isn't for a reason. It shows where it was
+    /// wanted, and one that isn't there changes nothing.
+    fn pull_came(
+        &self,
+        d: &mut Desk,
+        id: u64,
+        by: u64,
+        why: Option<String>,
+        host: &str,
+    ) -> Effect<Action> {
+        let failed = why.is_some();
+        let by = if d.talk(by).is_some() { by } else { d.front };
+        if let Some(t) = d.talk_mut(by) {
+            t.chat.fetched(why);
+        }
+        if failed {
+            d.talks.retain(|t| t.id != id);
+        } else if d.front == by {
+            d.show(id);
+            self.let_go(d);
+        }
+        self.list(d, host)
     }
 
     /// Closes a session here; one that somebody else watches goes on.

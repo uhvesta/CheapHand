@@ -292,20 +292,17 @@ impl Chat {
         if both {
             self.change("permissions", mode.name(), false);
             self.note(format!(
-                "New sessions start like this too{}: {}.",
-                self.whose(),
-                mode.about()
+                "New sessions start with \"{}\" too{}.",
+                mode.label(),
+                self.whose()
             ));
         }
     }
 
     /// The end of the list of permission modes: what new sessions have now.
     pub(super) fn permissions_of_others(&self) -> String {
-        let now = match self.setting("permissions") {
-            "" => "ask",
-            p => p,
-        };
-        format!("now {now}{}", self.whose())
+        let now: Permissions = self.setting("permissions").parse().unwrap_or_default();
+        format!("now {}{}", now.label(), self.whose())
     }
 
     /// Does what was picked, once all of it is known.
@@ -482,7 +479,7 @@ impl Chat {
             }
             "permissions" => {
                 let items = Permissions::ALL
-                    .map(|p| value(p.name(), p.about(), p.name()))
+                    .map(|p| value(p.label(), p.about(), p.name()))
                     .to_vec();
                 let title = "What new sessions run without asking";
                 self.menu = Some(

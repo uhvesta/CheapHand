@@ -1033,6 +1033,7 @@ pub fn permission(call: &str, detail: &str, suggest: &[&str]) -> Event {
         detail: detail.into(),
         why: String::new(),
         suggest: suggest.iter().map(|s| (*s).to_owned()).collect(),
+        edits: false,
     }
 }
 

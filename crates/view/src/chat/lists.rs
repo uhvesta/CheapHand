@@ -63,7 +63,7 @@ impl Chat {
     pub(super) fn offer_permissions(&mut self) {
         let mode = self.permissions;
         let mut items: Vec<_> = Permissions::ALL
-            .map(|p| Item::new(p.name(), now(p == mode, p.about()), Pick::Permissions(p)))
+            .map(|p| Item::new(p.label(), now(p == mode, p.about()), Pick::Permissions(p)))
             .into();
         for r in &self.rules {
             let label = format!("{} {}", verdict(r.verdict), r.rule);
@@ -127,9 +127,17 @@ impl Chat {
     pub(super) fn offer_servers(&mut self) {
         if self.servers.is_empty() {
             let text = if self.folder.mcp_servers.is_empty() {
-                "No MCP servers are set up here. Add one in a shell with cheaphand mcp add NAME COMMAND."
+                let path = tilde(&self.settings.path, &self.home);
+                format!(
+                    "No MCP servers are set up here. Add one under \"mcp_servers\" in {}, or in a terminal with cheaphand mcp add NAME COMMAND.",
+                    if path.is_empty() {
+                        "the settings"
+                    } else {
+                        &path
+                    }
+                )
             } else {
-                "The MCP servers start with your first message."
+                "The MCP servers start with your first message.".to_owned()
             };
             return self.note(text);
         }

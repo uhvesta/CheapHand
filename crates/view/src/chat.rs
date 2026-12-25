@@ -543,6 +543,27 @@ impl Chat {
     /// Opens a session, new or `resume`, in place of the one there is.
     pub fn open(&mut self, resume: &str) {
         self.close();
+        self.clear();
+        self.opens = true;
+        if resume.is_empty() && !self.is_beside() {
+            self.add(Body::Hello);
+        }
+        // What the command line names is for the first session.
+        let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
+        if resume.is_empty() {
+            o.cwd.clone_from(&self.cwd);
+            o.parent.clone_from(&self.under);
+        } else {
+            resume.clone_into(&mut o.resume);
+            // For one that nobody knows the folder of.
+            o.cwd.clone_from(&self.cwd);
+        }
+        self.look_around();
+        self.ask(Ask::Open(Box::new(o)));
+    }
+
+    /// Leaves nothing of the session that was here.
+    fn clear(&mut self) {
         self.entries.clear();
         self.questions.clear();
         self.menu = None;
@@ -569,22 +590,7 @@ impl Chat {
         self.shows = None;
         self.sought = None;
         self.early.clear();
-        self.opens = true;
-        if resume.is_empty() && !self.is_beside() {
-            self.add(Body::Hello);
-        }
-        // What the command line names is for the first session.
-        let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
-        if resume.is_empty() {
-            o.cwd.clone_from(&self.cwd);
-            o.parent.clone_from(&self.under);
-        } else {
-            resume.clone_into(&mut o.resume);
-            // For one that nobody knows the folder of.
-            o.cwd.clone_from(&self.cwd);
-        }
-        self.look_around();
-        self.ask(Ask::Open(Box::new(o)));
+        self.getting = 0;
     }
 
     /// Asks for the folder and the settings again.

@@ -221,7 +221,7 @@ impl Prompts {
     fn pieces(&self, p: &Profile, tools: &Toolset) -> Vec<(String, String)> {
         let (name, head) = match &self.own {
             Some(own) => ("your prompt file".to_owned(), own),
-            None => (format!("the profile {}", p.name), &p.prompt),
+            None => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
         };
         let mut out = vec![
             (name, head.replace("{tools}", &tools.lines())),

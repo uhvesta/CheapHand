@@ -805,7 +805,10 @@ impl Hub {
             .ok_or_else(closed)?;
         match name {
             "leave" | "close" => {
-                if name == "close" {
+                // Where it is open in another window as well, one that closes only leaves.
+                let elsewhere = { self.peers.iter() }
+                    .any(|(id, p)| *id != peer && p.watching.contains(&session));
+                if name == "close" && !elsewhere {
                     self.publish(&session, &Event::Stopped.into());
                     if let Some(l) = self.live.get_mut(&session) {
                         l.commands = None;

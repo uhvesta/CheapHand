@@ -182,7 +182,7 @@ fn what_fills_the_context() {
             part("conversation", 9_400),
         ],
         loaded: vec![
-            part("the profile full", 180),
+            part("the prompt of profile \"full\"", 180),
             part("folder, system and date", 40),
             part("6 skills", 310),
             part("AGENTS.md", 1_450),

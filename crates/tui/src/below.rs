@@ -43,7 +43,7 @@ impl Screen {
                 (&self.chat.covers(), &self.chat.host),
                 who,
                 more,
-                self.chat.answer_at,
+                self.chat.enter_does().0,
                 width,
                 room,
             );
@@ -79,7 +79,7 @@ impl Screen {
             FRAMES[(c.now / 120 % 10) as usize]
         };
         if c.warned() {
-            return Line::of("Ctrl-C again ends the session and leaves", WARN);
+            return Line::of("Ctrl-C again leaves", WARN);
         }
         if let Some(why) = &c.cut {
             let why = why.trim_end_matches('.');
@@ -97,7 +97,10 @@ impl Screen {
             return Line::of(t, ACCENT);
         }
         if !c.questions.is_empty() {
-            return Line::of("Waiting for you", WARN);
+            return match c.enter_does().1 {
+                s if s.is_empty() => Line::of("Waiting for you", WARN),
+                s => Line::of(s, WARN),
+            };
         }
         if c.busy {
             let took = c.now.saturating_sub(c.since) / 1000 * 1000;
@@ -154,10 +157,9 @@ impl Screen {
         }
         match c.permissions {
             Permissions::Ask => {}
-            Permissions::Edits => parts.push(("edits run".to_owned(), ACCENT)),
-            Permissions::Auto => parts.push(("auto-approve".to_owned(), WARN)),
-            Permissions::All => parts.push(("EVERYTHING RUNS".to_owned(), WARN.bold())),
-            Permissions::Never => parts.push(("never asks".to_owned(), ACCENT)),
+            Permissions::All => parts.push((c.permissions.label().to_uppercase(), WARN.bold())),
+            Permissions::Auto => parts.push((c.permissions.label().to_owned(), WARN)),
+            p => parts.push((p.label().to_owned(), ACCENT)),
         }
         if self.vim.normal && c.setting("editor_mode") == "vim" {
             parts.push(("NORMAL".to_owned(), ACCENT.bold()));
@@ -278,7 +280,7 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
         (true, ..) => "  Enter takes it, Tab writes it out, Esc closes the list",
         (_, true, _) => "  Enter picks, Left and Right set the effort, Esc leaves it as it is",
         _ if m.has_sessions() => {
-            "  Enter or a click opens it, Ctrl-U marks it as unread or read, Esc leaves it as it is"
+            "  Enter or a click opens it, Ctrl-T marks it as unread or read, Esc leaves it as it is"
         }
         _ => "  Enter or a click picks, Esc leaves it as it is",
     };
@@ -360,7 +362,7 @@ fn question(
     (covers, host): (&str, &str),
     who: Option<String>,
     more: usize,
-    at: usize,
+    at: Option<usize>,
     width: usize,
     room: usize,
 ) -> (Vec<Line>, Vec<Hit>) {
@@ -403,7 +405,7 @@ fn question(
     let mut answers = Vec::new();
     let mut hits = Vec::new();
     for (i, c) in choices.iter().enumerate() {
-        let on = i == at;
+        let on = Some(i) == at;
         let mark = if on { "› " } else { "  " };
         let mut first = Line::of(mark, WARN.bold());
         first.add(format!("{} ", c.key), WARN.bold());

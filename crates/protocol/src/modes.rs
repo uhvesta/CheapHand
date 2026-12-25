@@ -88,14 +88,25 @@ impl Permissions {
         rank(self) > rank(other)
     }
 
-    /// What it means, in a line for a menu.
+    /// What it is called wherever a person reads it. The name is for settings and commands.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "Asks first",
+            Self::Edits => "Edits run",
+            Self::Auto => "Auto-approve",
+            Self::All => "Everything runs",
+            Self::Never => "Never asks",
+        }
+    }
+
+    /// What it means, in a line that goes on from its label.
     pub fn about(self) -> &'static str {
         match self {
-            Self::Ask => "Ask before anything that may change something",
-            Self::Edits => "Change files in the folder it works in without asking",
-            Self::Auto => "A second model decides, and asks you when in doubt",
-            Self::All => "Run everything without asking",
-            Self::Never => "Refuse what would need a question",
+            Self::Ask => "before anything that may change something",
+            Self::Edits => "files in the folder it works in are changed without asking",
+            Self::Auto => "a second model decides, and asks you when in doubt",
+            Self::All => "without asking",
+            Self::Never => "what would need a question is refused",
         }
     }
 }
@@ -132,7 +143,7 @@ impl FromStr for Permissions {
     fn from_str(s: &str) -> Result<Self, NoSuchMode> {
         Self::ALL
             .into_iter()
-            .find(|m| m.name() == s)
+            .find(|m| m.name() == s || m.label().eq_ignore_ascii_case(s))
             .ok_or_else(|| NoSuchMode {
                 name: s.to_owned(),
                 choices: "ask, edits, auto, all or never",

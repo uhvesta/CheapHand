@@ -495,7 +495,10 @@ impl Chat {
         rows.push(("Folder", self.told_place()));
         rows.push(("Model", format!("{} {}", self.model, self.effort)));
         rows.push(("Works as", self.mode.name().to_owned()));
-        rows.push(("Without asking", self.permissions.name().to_owned()));
+        rows.push((
+            "Permissions",
+            format!("{} ({})", self.permissions.label(), self.permissions.name()),
+        ));
         let u = self.usage;
         rows.push((
             "Context",

@@ -108,13 +108,14 @@ async fn questions_and_their_answers() {
         id,
         detail,
         suggest,
+        edits,
         ..
     } = s.until(is_permission).await.event
     else {
         unreachable!()
     };
     assert_eq!(detail, "touch denied");
-    assert!(!suggest.is_empty());
+    assert!(!suggest.is_empty() && edits);
     let answer = |id, decision, feedback: &str, rule: &str| Command::Answer {
         id,
         decision,
@@ -131,6 +132,40 @@ async fn questions_and_their_answers() {
     s.tell(answer(id, Decision::Always, "", "bash(touch:*)"));
     s.idle().await;
     assert!(w.path("work/one").exists() && w.path("work/two").exists());
+}
+
+#[tokio::test]
+async fn edits_are_let_go_from_the_question_about_one() {
+    let mut w = world!(Script::new([
+        bash("echo b > x"),
+        bash("mkdir y && rm x"),
+        bash("echo b > ../elsewhere"),
+        says("ok")
+    ]));
+    w.set("permissions", json!("ask"));
+    w.write("work/x", "a\n");
+    let mut s = w.open().await;
+    s.say("change it");
+    let Event::Permission { id, edits, .. } = s.until(is_permission).await.event else {
+        unreachable!()
+    };
+    assert!(edits);
+    s.tell(Command::Answer {
+        id,
+        decision: Decision::Once,
+        feedback: String::new(),
+        rule: String::new(),
+        keep: Keep::Session,
+    });
+    s.tell(Command::Permissions {
+        mode: cheaphand_protocol::Permissions::Edits,
+    });
+    // The next is about a file elsewhere, which edits here don't cover.
+    let Event::Permission { detail, edits, .. } = s.until(is_permission).await.event else {
+        unreachable!()
+    };
+    assert!(detail.contains("elsewhere") && !edits, "{detail}");
+    assert!(w.path("work/y").exists() && !w.path("work/x").exists());
 }
 
 #[tokio::test]
@@ -1330,7 +1365,7 @@ async fn what_fills_the_context() {
     assert_eq!(
         names,
         [
-            "the profile full",
+            "the prompt of profile \"full\"",
             "folder, system and date",
             "~/home/AGENTS.md",
             "the tool bash",
@@ -1802,6 +1837,17 @@ async fn what_the_user_ran_and_what_failed_is_there_again() {
         unreachable!()
     };
     assert!(text.contains("+one"), "{text}");
+
+    // Its messages have new names since. Whoever opens it next finds the files by those.
+    s.close().await;
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    assert_eq!(s.seen.iter().filter(|h| changed(&h.event)).count(), 1);
+    assert_eq!(last(points(&mut s).await), Some(1));
 }
 
 #[tokio::test]
@@ -1821,4 +1867,46 @@ async fn a_folder_that_is_gone_is_told_of_before_the_model_is_asked() {
     s.until(|e| matches!(e, Event::Answer { text } if text == "Two."))
         .await;
     assert!(w.model.last("user", None).contains("second"));
+}
+
+#[tokio::test]
+async fn what_was_said_is_there_where_the_folder_cant_be_entered() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world!(Script::new([says("One."), says("Two.")]));
+    let mut s = w.open().await;
+    s.turn("first").await;
+    let id = s.close().await;
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(w.path("work"), mode).unwrap();
+    };
+    allow(0o000);
+    // Nothing is closed to root, for whom it is gone.
+    let root = std::fs::read_dir(w.path("work")).is_ok();
+    if root {
+        std::fs::rename(w.path("work"), w.path("elsewhere")).unwrap();
+    }
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    assert!(s.seen.iter().any(|h| h.event
+        == Event::Answer {
+            text: "One.".into()
+        }));
+    s.until(|e| matches!(e, Event::Note { text } if text.contains("What was said is here")))
+        .await;
+    s.say("second");
+    s.until(|e| matches!(e, Event::Error { text, .. } if text.contains("nothing was sent")))
+        .await;
+    if root {
+        std::fs::rename(w.path("elsewhere"), w.path("work")).unwrap();
+    }
+    allow(0o755);
+    s.tell(Command::Retry);
+    s.until(|e| matches!(e, Event::Answer { text } if text == "Two."))
+        .await;
+    s.close().await;
 }

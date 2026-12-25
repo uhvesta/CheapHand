@@ -28,7 +28,7 @@ impl Chat {
     pub fn happened(&mut self, session: &str, h: Happened) {
         if session != self.session {
             // The answer that says which session is ours may still be on its way.
-            if self.opens {
+            if self.opens || self.getting > 0 {
                 self.early.push((session.to_owned(), h));
             }
             return;
@@ -233,6 +233,7 @@ impl Chat {
                 detail,
                 why,
                 suggest,
+                edits,
             } => {
                 let who = first_line(self.task_of(id).unwrap_or_default(), 40);
                 self.asked(
@@ -245,6 +246,7 @@ impl Chat {
                             detail: detail.clone(),
                             why,
                             suggest,
+                            edits,
                         },
                     },
                     &format!("The sub-agent {who} asks: run {tool}? {detail}"),
@@ -446,6 +448,7 @@ impl Chat {
                 detail,
                 why,
                 suggest,
+                edits,
             } => {
                 let said = format!("Run {tool}? {detail}");
                 let subject = Subject::Permission {
@@ -454,6 +457,7 @@ impl Chat {
                     detail,
                     why,
                     suggest,
+                    edits,
                 };
                 self.asked(
                     Asked {
@@ -800,7 +804,7 @@ impl Chat {
         } else {
             items.push(go(
                 "Carry it out",
-                &format!("permissions stay at {now}"),
+                &format!("\"{}\" stays as it is", now.label()),
                 AgentMode::Chat,
                 now,
             ));
@@ -833,9 +837,9 @@ impl Chat {
             if permissions == Permissions::All {
                 self.note("Everything runs without asking now, as you. /permissions ask changes that back.");
             } else if was == Permissions::All {
-                self.note(format!("Permissions: {}.", permissions.about()));
+                self.note(format!("{}: {}.", permissions.label(), permissions.about()));
             } else {
-                self.flash(format!("{}.", permissions.about()));
+                self.flash(format!("{}: {}.", permissions.label(), permissions.about()));
             }
         }
     }

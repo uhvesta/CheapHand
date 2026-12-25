@@ -196,6 +196,29 @@ async fn joining_a_session_at_work() {
     r.end(&g).await;
 }
 
+/// Who leaves doesn't take the session, nor its turn, from another window.
+#[tokio::test]
+async fn closing_one_window_leaves_the_other_alone() {
+    let Some(r) = Rig::new(Script::new([bash("sleep 1"), says("done"), says("two")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    let mut g = r.front().await;
+    assert!(g.client.open(&r.again(&id)).await.unwrap().joined);
+    f.say(&id, "go").await;
+    g.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    f.client.close(&id).await.unwrap();
+    let (_, e) = g
+        .until(|e| matches!(e, Event::Stopped | Event::Idle { .. }))
+        .await;
+    assert_eq!(e, Event::Idle { aborted: false });
+    g.client.close(&id).await.unwrap();
+    g.until(|e| matches!(e, Event::Stopped)).await;
+    r.end(&g).await;
+}
+
 /// It is closed for good before it is opened again, however soon that is asked for.
 #[tokio::test]
 async fn closing_and_opening_again_at_once() {
@@ -1136,6 +1159,15 @@ async fn new_sessions_begin_as_the_settings_say() {
     };
     let (_, model, may) = began(&mut f, &under).await;
     assert_eq!((model, may), begins, "one that a person starts under it");
+
+    // A file that can't be read stays as it is, and whoever would change it hears so.
+    let good = r.w.read("home/config.json");
+    r.w.write("home/config.json", "{ \"model\": ");
+    let why = set("model", "third").await.unwrap_err().message;
+    assert!(why.starts_with("Nothing was changed"), "{why}");
+    assert!(why.contains("config.json: it isn't valid JSON"), "{why}");
+    assert_eq!(r.w.read("home/config.json"), "{ \"model\": ");
+    r.w.write("home/config.json", &good);
 
     // Those that agents start: from a freer session, and from a stricter one.
     for (by, want) in [(&free, Permissions::Edits), (&old, Permissions::Ask)] {

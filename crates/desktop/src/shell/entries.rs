@@ -397,7 +397,7 @@ impl Shell {
                     .hover(move |s| s.bg(l.accent.opacity(0.17)))
                     .on_click(self.folds(key, cx))
                     .child(icon("pill", 14.).text_color(l.accent))
-                    .child(div().min_w_0().truncate().child(p.label.clone())),
+                    .child(div().min_w_0().truncate().child(p.head())),
             )
             .child(
                 div()
@@ -661,7 +661,7 @@ impl Shell {
             let rows = clean(body.trim_end());
             let (tail, hidden) = tail_lines(&rows, most);
             if hidden > 0 {
-                let more = format!("… {} above", plural(hidden, "line"));
+                let more = format!("… {} above", cheaphand_view::lines_of(hidden, &rows));
                 under.push(faint(more, &l));
             }
             under.push(mono(("output", key), tail.to_owned(), l.quiet).into_any_element());
@@ -843,7 +843,8 @@ impl Shell {
         if compact_at > 0 && compact_at < limit {
             head.push_str(&format!(" It is summarized at {}.", count(compact_at)));
         }
-        let most = parts.iter().map(|p| p.tokens).max().unwrap_or(0).max(1);
+        // All of a row is all that there is room for.
+        let most = limit.max(used).max(1);
         div()
             .p_3()
             .rounded(px(10.))
@@ -875,17 +876,18 @@ impl Shell {
                             .child(count(p.tokens)),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().rounded(px(4.)).bg(l.raised).child(
                             div()
                                 .h(px(8.))
                                 .rounded(px(4.))
                                 .bg(l.accent)
+                                .min_w(px(2.))
                                 .w(relative(p.tokens as f32 / most as f32)),
                         ),
                     )
             }))
             .when(!profile.is_empty(), |e| {
-                let text = format!("This session goes by the profile {profile}.");
+                let text = format!("Its prompt and tools are those of the profile \"{profile}\".");
                 e.child(div().pt_1().text_color(l.faint).child(text))
             })
             .when(!loaded.is_empty(), |e| {

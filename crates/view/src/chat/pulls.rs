@@ -2,7 +2,7 @@
 //! GitHub, which is only done once its text was seen and agreed to.
 
 use cheaphand_protocol::{
-    FileChange, PullEntry, PullList, PullNote, Pulled, Side, Stands, Thread, pull_of,
+    FileChange, Opened, PullEntry, PullList, PullNote, Pulled, Side, Stands, Thread, pull_of,
 };
 use cheaphand_text::plural;
 
@@ -66,19 +66,58 @@ impl Chat {
         self.ask(Ask::Pulls);
     }
 
-    /// Opens a new session about a pull request in place of the one there is.
+    /// Opens a new session about a pull request in place of the one there is. That one stays until
+    /// the other is there, and for good if it never is.
     pub fn open_pull(&mut self, url: &str) {
+        if self.getting > 0 {
+            return self.flash("One is on its way already.");
+        }
+        let mut o = self.opening.clone();
+        url.clone_into(&mut o.pull);
+        (o.cwd, o.parent, o.resume) = Default::default();
+        self.fetching(url);
+        self.ask(Ask::OpenPull(Box::new(o)));
+    }
+
+    /// Says that a pull request is being fetched, here or for a session of its own.
+    pub fn fetching(&mut self, url: &str) {
+        let name = pull_of(url).map_or_else(|| url.to_owned(), |(repo, n)| format!("{repo}#{n}"));
+        self.note(format!("Getting {name} from GitHub…"));
+        self.getting = self.keys;
+    }
+
+    /// It is there, or won't be for the reason that is given.
+    pub fn fetched(&mut self, why: Option<String>) {
+        let getting = std::mem::take(&mut self.getting);
+        self.entries.retain(|e| getting == 0 || e.key != getting);
+        if let Some(why) = why {
+            self.error(why);
+        }
+    }
+
+    /// The session about it is open. The conversation goes on there, unless the model is at work
+    /// here.
+    pub(super) fn take_pull(&mut self, o: Opened) {
+        self.fetched(None);
+        let early = std::mem::take(&mut self.early);
+        if self.busy || !self.questions.is_empty() {
+            self.ask(Ask::Leave(o.session));
+            return self.note("The pull request is there: /resume opens its session.");
+        }
+        self.close();
+        self.clear();
         self.under.clear();
         self.cwd.clear();
         self.folder = Default::default();
         self.files_since = None;
-        let mut o = self.opening.clone();
-        url.clone_into(&mut o.pull);
-        self.first = Some(o);
-        self.open("");
-        let name = pull_of(url).map_or_else(|| url.to_owned(), |(repo, n)| format!("{repo}#{n}"));
-        self.note(format!("Getting {name} from GitHub…"));
-        self.getting = self.keys;
+        self.first = None;
+        self.add(Body::Hello);
+        self.session = o.session;
+        self.opened_with(o.past, o.turns);
+        for (session, h) in early {
+            self.happened(&session, h);
+        }
+        self.ask(Ask::Settings { show: false });
     }
 
     fn offer_pull(&mut self) {
@@ -345,6 +384,54 @@ mod tests {
         c.choose();
         let want = json!({"session": "s", "text": "", "notes": [{"id": 1, "text": "Why?"}]});
         assert_eq!(asks(&mut c), [("pull.post".to_owned(), want)]);
+    }
+
+    #[test]
+    fn a_pull_request_that_cant_be_had_changes_nothing() {
+        let mut c = chat();
+        c.entries.clear();
+        c.command("pr acme/shop#1");
+        assert!(c.effects().contains(&Effect::Pull("acme/shop#1".into())));
+        let ask = |c: &mut Chat| {
+            c.open_pull("acme/shop#1");
+            let mut all = c.effects();
+            assert_eq!(all.len(), 1, "{all:?}");
+            let Some(Effect::Ask(a)) = all.pop() else {
+                panic!("nothing is asked")
+            };
+            let (method, params) = a.request();
+            assert_eq!(
+                (method.as_str(), &params["pull"]),
+                ("session.open", &json!("acme/shop#1"))
+            );
+            assert_eq!(params["cwd"], json!(null));
+            a
+        };
+        let a = ask(&mut c);
+        assert_eq!(c.entries.len(), 1);
+        c.open_pull("acme/shop#2");
+        assert!(c.effects().is_empty(), "one at a time");
+        c.answered(a, Err("You aren't signed in to GitHub.".into()));
+        assert_eq!((c.session.as_str(), c.cwd.as_str()), ("s", "/w"));
+        let said: Vec<_> = c.entries.iter().map(|e| &e.body).collect();
+        assert!(matches!(said[..], [Body::Error(_)]), "{said:?}");
+
+        // The other session takes its place once it is there, with what came before the answer.
+        let a = ask(&mut c);
+        let user = |t: &str| cheaphand_protocol::Event::User { text: t.into() };
+        c.happened("t", user("hello").into());
+        c.answered(a, Ok(json!({"session": "t"})));
+        assert_eq!(c.session, "t");
+        assert!(asks(&mut c).iter().any(|a| a.0 == "session.close"));
+        assert!(c.entries.iter().any(|e| matches!(e.body, Body::User(_))));
+
+        // One that is at work isn't left.
+        let a = ask(&mut c);
+        c.busy = true;
+        c.answered(a, Ok(json!({"session": "u"})));
+        assert_eq!(c.session, "t");
+        let left = json!({"session": "u"});
+        assert!(asks(&mut c).contains(&("session.leave".to_owned(), left)));
     }
 
     #[test]

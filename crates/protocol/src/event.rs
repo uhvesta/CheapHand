@@ -205,6 +205,9 @@ pub enum Event {
         why: String,
         #[serde(default)]
         suggest: Vec<String>,
+        /// It only changes files of the project, which [`crate::Permissions::Edits`] lets run.
+        #[serde(default)]
+        edits: bool,
     },
     Settled {
         id: String,

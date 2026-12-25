@@ -122,6 +122,7 @@ impl T {
             detail: "make".into(),
             why: String::new(),
             suggest: vec!["bash(make:*)".into(), "bash(cp:*)".into()],
+            edits: false,
         });
     }
 }
@@ -243,7 +244,7 @@ fn words_refuse_a_command_and_answer_a_question() {
         assert!(t.say(word).is_empty(), "it was only just asked");
         assert_eq!(t.0.draft(), word);
         t.0.now += 1000;
-        assert!(t.0.typed_answer().is_some());
+        assert!(t.0.enter_does().1.starts_with("Enter answers: "));
         let a = t.say(word);
         assert_eq!(
             (&a[0].1["decision"], &a[0].1["feedback"]),
@@ -254,6 +255,27 @@ fn words_refuse_a_command_and_answer_a_question() {
     t.permission("q3");
     t.0.now += 1000;
     assert_eq!(t.say("yes, but in /tmp")[0].1["decision"], "deny");
+    // What Enter will do is told before it does it.
+    t.permission("q4");
+    let does = |t: &mut T, typed: &str| {
+        t.0.write(typed);
+        let (at, says) = t.0.enter_does();
+        let key = at.map(|at| t.0.questions[0].choices("")[at].key);
+        (key, says)
+    };
+    let refuses = "Enter refuses, and sends what you wrote";
+    for (typed, key, says) in [
+        ("", Some('y'), ""),
+        ("yes please", Some('y'), "Enter answers: Yes"),
+        ("No, thanks.", Some('n'), "Enter answers: No"),
+        ("yes please, but in /tmp", Some('n'), refuses),
+        ("use ninja", Some('n'), refuses),
+        ("/status", None, ""),
+    ] {
+        assert_eq!(does(&mut t, typed), (key, says.to_owned()), "{typed}");
+    }
+    t.0.now += 1000;
+    assert_eq!(t.say("yes please")[0].1["decision"], "once");
     let offers = ["red", "blue"].map(|l| Offer {
         label: l.into(),
         about: String::new(),
@@ -323,6 +345,7 @@ fn what_a_sub_agent_does_stays_under_its_call() {
             detail: "ls".into(),
             why: String::new(),
             suggest: Vec::new(),
+            edits: false,
         },
     );
     let step = |t: &T| t.0.entries.last().unwrap().call().unwrap().steps[0].clone();
@@ -366,6 +389,7 @@ fn a_sub_agent_of_a_sub_agent_shows_and_asks() {
             detail: "touch x".into(),
             why: String::new(),
             suggest: Vec::new(),
+            edits: false,
         },
     );
     assert_eq!(t.0.agents_at_work(), 2);
@@ -889,6 +913,7 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
                 detail: "make".into(),
                 why: String::new(),
                 suggest: suggest.clone(),
+                edits: false,
             });
             t.0.now += 5000;
             assert!(!t.0.answer_key('9'));
@@ -897,6 +922,32 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
             assert_eq!(a[0].1["decision"], *decision, "{key}");
             assert_eq!(a[0].1["keep"], *keep);
         }
+    }
+}
+
+#[test]
+fn one_answer_lets_the_edits_of_a_session_run() {
+    let exact = "bash(sed -i s/a/b/ x)";
+    for (tool, suggest, keys) in [("bash", exact, "yan"), ("edit", "edit", "yapn")] {
+        let mut t = T::new();
+        t.on(Event::Permission {
+            id: "q".into(),
+            call: "c".into(),
+            tool: tool.into(),
+            detail: "x".into(),
+            why: String::new(),
+            suggest: vec![suggest.into()],
+            edits: true,
+        });
+        t.0.now += 5000;
+        let choices = t.0.questions[0].choices("in ~/shop");
+        assert_eq!(choices.iter().map(|c| c.key).collect::<String>(), keys);
+        assert!(choices[1].label.contains("allow edits in this session"));
+        assert!(t.0.answer_key('2'));
+        let a = t.asks();
+        assert_eq!(method(&a), ["session.answer", "session.permissions"]);
+        assert_eq!(a[0].1["decision"], "once");
+        assert_eq!(a[1].1["mode"], "edits");
     }
 }
 

@@ -110,16 +110,16 @@ pub static SETTINGS: &[Setting] = &[
     setting("bash_timeout", Number, "120", &[], "Seconds a command may run when the model names no limit."),
     setting("output_limit", Number, "30000", &[], "Most bytes of a command's output the model is given."),
     setting("tools", List, "", &[], "Tools of the Copilot runtime to offer with every profile, such as web_fetch."),
-    setting("skill_dirs", List, "", &[], "More folders of skills."),
-    setting("plugins", List, "", &[], "More plugins, or folders of them."),
+    setting("skill_dirs", List, "", &[], "Folders that hold skills, besides the skills folder beside this file and the project's own."),
+    setting("plugins", List, "", &[], "Paths of plugins, or of folders that hold some, besides those that /plugins has put in."),
     setting("plugins_off", List, "", &[], "Plugins that are switched off, by name. /plugins does the same."),
     setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
     setting("machines", List, "", &[], "Other machines whose sessions show beside those here, as ssh knows them: a name of ~/.ssh/config or user@box."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
     setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile. To change tools as well, write a profile."),
-    setting("runtime", Text, "", &[], "The path of the copilot-runtime program."),
+    setting("runtime", Text, "", &[], "The path of the copilot-runtime program. Empty takes the one that cheaphand setup has put in."),
     setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
-    setting("mcp_servers", Object, "", &[], "MCP servers by name."),
+    setting("mcp_servers", Object, "", &[], "Programs that give the model more tools: a name for each, and what starts it. cheaphand mcp add writes one."),
 ];
 
 pub fn find(key: &str) -> Option<&'static Setting> {
