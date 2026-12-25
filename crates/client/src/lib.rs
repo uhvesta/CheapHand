@@ -161,6 +161,16 @@ pub async fn reach(
     let start = || -> io::Result<()> {
         let mut c = tokio::process::Command::new(program);
         c.args(["serve", "--leave"]);
+        // It runs for days and holds long conversations only for a moment. Without these the C
+        // library of Linux keeps ten times the memory that is in use. Sessions don't get them.
+        for (name, value) in [
+            ("MALLOC_ARENA_MAX", "2"),
+            ("MALLOC_TRIM_THRESHOLD_", "262144"),
+        ] {
+            if std::env::var_os(name).is_none() {
+                c.env(name, value);
+            }
+        }
         c.stdin(Stdio::null()).stdout(Stdio::null());
         c.stderr(match &log {
             Some(f) => Stdio::from(f.try_clone()?),

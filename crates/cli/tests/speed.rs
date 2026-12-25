@@ -245,18 +245,11 @@ async fn a_long_run_takes_no_more_and_more() {
         3,
     );
     r.size("the window after them", memory(window), 50);
-    r.size("the server after them", memory(server), 70);
+    r.size("the server after them", memory(server), 50);
     let from = Instant::now();
     let mut second = Window::open(&w, &["-c"]);
     second.sees(&format!("Turn {} is", turns - 1));
     r.time("a second window on it", from.elapsed(), ms(500));
     println!("{}", r.text);
-    if std::env::var_os("HOLD").is_some() {
-        for (k, v) in w.env() {
-            println!("export {k}='{v}'");
-        }
-        println!("cd {}", w.path("work").display());
-        std::thread::sleep(Duration::from_secs(1500));
-    }
     assert_eq!(r.broken, 0, "\n{}", r.text);
 }

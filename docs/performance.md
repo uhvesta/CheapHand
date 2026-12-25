@@ -12,7 +12,9 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Of one processor, while an answer comes at 1,000 words a second | 20% | 8% |
 | Of one processor, the window and the server while nothing goes on | 1% each | 0% |
 | What an idle window writes to the terminal | nothing | nothing |
-| Memory of the window and of the server | 50 MB each | 11 and 16 MB |
+| Memory of the window and of the server | 50 MB each | 12 and 17 MB |
+| The same after 200 turns | 50 MB each | 12 and 19 MB |
+| Another window on that session, until its end shows | 0.5 s | 0.02 s |
 | Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,162 bytes, about 540 tokens |
 
 In a session of 1,000 turns:
@@ -38,22 +40,29 @@ cargo test --release -p cheaphand --test speed -- --nocapture
 
 The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime checks the sign-in over the network while a session opens, which adds what the network takes. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
 
+After 1,500 turns in one session, the window takes 14 MB and the server 62 MB. A second window shows the end of it after 0.1 s.
+
 ## The desktop app
 
 What it takes to lay the window out and paint it, up to the graphics card, measured on the same machine while it had other work. The limits are in [its tests](../crates/desktop/tests/speed.rs), and hold for a release build on Linux.
 
 | | At most | Measured |
 |---|---|---|
-| A key, in a session of 10,000 entries | 16 ms | 6 ms |
+| Opening a session of 10,000 entries, until its end shows | 1 s | 0.34 s |
+| A key there | 16 ms | 6 ms |
 | A step of the wheel there | 8 ms | 3 ms |
-| A piece of an answer that is a page long | 100 ms | 41 ms |
-| A piece of one of 500 paragraphs | 200 ms | 113 ms |
+| A piece of an answer there | 60 ms | 23 ms |
+| A piece of an answer after 500 paragraphs of it | 32 ms | 9 ms |
+| After 3,000 paragraphs | 32 ms | 10 ms |
 | Showing 2,000 sessions | 60 ms | 22 ms |
 | A key, with 2,000 sessions | 16 ms | 6 ms |
-| Opening a diff of 60,000 lines | 400 ms | 75 ms |
-| A step of the wheel in it | 32 ms | 13 ms |
+| Opening a diff of 60,000 lines | 400 ms | 130 ms |
+| A step of the wheel in it | 32 ms | 6 ms |
+| What 200 turns more take of memory | 12 MB | 1 MB |
 
-The whole of a long answer is laid out again for every picture while it is written, which is more than it should be. While a question waits for the user, nothing is drawn, and a window that isn't in front is drawn once a second at most.
+A long answer is cut into parts where a paragraph ends, and only the parts in view are laid out, so that a piece costs the same however much came before. While a question waits for the user, nothing is drawn, and a window that isn't in front is drawn once a second at most.
+
+Measured by hand with the program itself, on a graphics driver that is a program: the first picture stands after 0.3 to 0.5 s, and after 1.6 s the very first time. A click on a session of 2,500 turns shows its end after 0.2 s. While nothing goes on, the window takes 0.5% of one processor, for the caret that blinks, and the server 0.1%.
 
 ```sh
 cargo test --release -p cheaphand-desktop --test speed -- --nocapture --test-threads=1

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
-use cheaphand_testkit::{Script, World, bash, says};
+use cheaphand_testkit::{Say, Script, World, bash, says};
 use pty::{Window, program};
 use serde_json::json;
 
@@ -75,4 +75,34 @@ async fn a_window_needs_a_terminal() {
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("use cheaphand -p"));
+}
+
+/// Kills the runtime of this session, and not those of the tests beside it.
+const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q "CHEAPHAND_HOME=$CHEAPHAND_HOME " && kill -9 $p; done; sleep 20"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_and_the_way_on() {
+    let script = Script::new([
+        Say::fails(402, "Nothing left"),
+        says("The first is done."),
+        bash(KILL),
+        says("The second is done."),
+    ]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &["do the first"]);
+    t.sees("wants more credits: Nothing left");
+    // What is being typed stays, and the error with it.
+    t.press("/retry");
+    t.sees("go on from where the model failed");
+    t.press("\r");
+    t.sees("The first is done.");
+    t.press("do the second\r");
+    t.sees("The Copilot runtime stopped by itself.");
+    t.press("half a thought");
+    t.sees("half a thought");
+    t.press("\u{3}");
+    t.press("/retry\r");
+    t.sees("The second is done.");
 }
