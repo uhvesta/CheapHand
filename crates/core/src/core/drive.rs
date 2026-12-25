@@ -253,6 +253,9 @@ impl Core {
         }
         self.busy = false;
         fx.events.push(Event::Idle { aborted });
+        if self.failed && std::mem::take(&mut self.again) && !aborted {
+            return self.retry(now, fx);
+        }
         // A queued message is the next thing to do, but not after a stop: the user is there. And
         // where the model just failed it would only fail as well.
         if !aborted
@@ -466,6 +469,11 @@ impl Core {
 
     /// Goes on from where the model failed.
     pub(super) fn retry(&mut self, now: u64, fx: &mut Fx) {
+        if self.busy && self.failed {
+            // The error is there already, and the end of the turn on its way.
+            self.again = true;
+            return;
+        }
         if self.busy {
             return fx.note("The model is at work.");
         }

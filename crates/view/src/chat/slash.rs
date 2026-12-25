@@ -292,7 +292,7 @@ impl Chat {
             "plan" => self.work(AgentMode::Plan, rest),
             "autopilot" => self.work(AgentMode::Autopilot, rest),
             "goal" => self.name_goal(rest),
-            "retry" if self.busy => self.flash("The model is at work."),
+            "retry" if self.busy && self.way.is_none() => self.flash("The model is at work."),
             "retry" if self.way.is_none() => {
                 self.flash("Nothing went wrong. Say how to go on.");
             }

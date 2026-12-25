@@ -71,6 +71,22 @@ async fn fails(say: Say, words: &str, way: Way) {
 }
 
 #[tokio::test]
+async fn going_on_before_the_failed_turn_is_over() {
+    let w = world!(
+        Script::new([])
+            .when("cut off by an error", [says("fine now")])
+            .when("Paint the fence", [Say::fails(402, "Nothing left")])
+    );
+    let mut s = w.open().await;
+    s.say("Paint the fence");
+    s.until(|e| matches!(e, Event::Error { .. })).await;
+    s.tell(Command::Retry);
+    s.until(|e| matches!(e, Event::Answer { text } if text == "fine now"))
+        .await;
+    assert_eq!(errors(&s).len(), 1);
+}
+
+#[tokio::test]
 async fn an_answer_that_is_always_cut_off() {
     let cut = long().cut_after(20);
     fails(cut, "The connection to the model broke off.", Way::Retry).await;

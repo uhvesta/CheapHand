@@ -82,6 +82,7 @@ rust_test(
     # The Copilot runtime that these tests need. Without it they pass and do nothing.
     env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
     deps = all_crate_deps(normal = True, normal_dev = True) + [
+        "//crates/client",
         "//crates/testkit",
     ],
 )
