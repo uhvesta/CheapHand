@@ -97,6 +97,16 @@ struct Box {
     _sshd: Sshd,
 }
 
+impl Drop for Box {
+    fn drop(&mut self) {
+        // It would wait half an hour for a window that was killed.
+        let _ = run(Command::new(program())
+            .arg("stop")
+            .env_clear()
+            .envs(self.w.env()));
+    }
+}
+
 fn run(c: &mut Command) -> std::process::Output {
     c.stdin(Stdio::null()).output().unwrap()
 }
