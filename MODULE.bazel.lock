@@ -495,7 +495,7 @@
   },
   "facts": {
     "@@rules_rust+//crate_universe:extensions.bzl%crate": {
-      "crates lockfile checksum": "46cfd4d5bc65a924f7b630cf38101f3a2aa9bc38d05f517c048e022c674e6d34"
+      "crates lockfile checksum": "ae5baa737cc3f675e37bcbac0b6c6f4b4a442fb2be49c2a4ae8527b1bb47a847"
     },
     "@@rules_rust+//rust:extensions.bzl%rust": {
       "channel_manifests": {}

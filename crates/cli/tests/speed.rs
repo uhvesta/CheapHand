@@ -277,7 +277,8 @@ async fn names_in_a_large_checkout() {
     w.write("work/src/lib.rs", &lib);
     let of = std::env::var("CODE").unwrap_or_else(|_| w.path("work").display().to_string());
     let file = std::env::var("CODE_FILE").unwrap_or_else(|_| "src/part7.rs".to_owned());
-    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_cheaphand"))
+    let program = std::path::absolute(env!("CARGO_BIN_EXE_cheaphand")).unwrap();
+    let mut server = tokio::process::Command::new(program)
         .arg("serve")
         .env_clear()
         .envs(w.env())

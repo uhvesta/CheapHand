@@ -51,7 +51,7 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 48 lines, model]
+    always: [Settings: 49 lines, model]
 /settings compact_at 60%
     always: (compact_at is 60% from now on.)
 /settings compact_at much
@@ -61,7 +61,7 @@
 /settings theme
     always: [theme: 3 lines, auto]
 /settings sandbox
-    always: [Settings: 48 lines, sandbox]
+    always: [Settings: 49 lines, sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]
