@@ -345,3 +345,63 @@ impl Client {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use cheaphand_protocol::link::{MADE, Made, link_line};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+
+    use super::*;
+
+    /// What a client says to a server that answers its first line with this.
+    async fn met(answer: String) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("s");
+        let l = UnixListener::bind(&at).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0; 1000]).await;
+            let _ = s.write_all(answer.as_bytes()).await;
+        });
+        match join(&Place::Socket(at.clone()), None, false, None).await {
+            Ok(_) => String::new(),
+            Err(e) => e.to_string().replace(&at.display().to_string(), "THERE"),
+        }
+    }
+
+    #[tokio::test]
+    async fn two_versions_that_dont_understand_each_other() {
+        let made = |protocol, runtime| {
+            let version = "0.1.0".to_owned();
+            link_line(
+                MADE,
+                Made {
+                    version,
+                    protocol,
+                    runtime,
+                    ..Made::default()
+                },
+            )
+        };
+        let older = met(made(PROTOCOL - 1, true)).await;
+        assert!(
+            older.starts_with("cheaphand is 0.1.0 on THERE and")
+                && older.ends_with("Update the one on THERE to that of this machine."),
+            "{older}"
+        );
+        let newer = met(made(PROTOCOL + 1, true)).await;
+        assert!(
+            newer.ends_with("Update the one on this machine to that of THERE."),
+            "{newer}"
+        );
+        assert_eq!(met(made(PROTOCOL, true)).await, "");
+        let bare = met(made(PROTOCOL, false)).await;
+        assert!(bare.contains("runtime isn't on THERE yet"), "{bare}");
+        assert_eq!(
+            met("HTTP/1.1 400 Bad Request\n".into()).await,
+            "What answers there isn't cheaphand's server."
+        );
+        assert_eq!(met(String::new()).await, "The connection was closed.");
+    }
+}
