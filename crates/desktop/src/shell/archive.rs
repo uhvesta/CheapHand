@@ -23,7 +23,7 @@ impl Shell {
                     about.push(format!("in {}", up.join(" / ")));
                 }
                 if !s.host.is_empty() {
-                    about.push(format!("on {}", s.host));
+                    about.push(format!("on {}", crate::machines::short(&s.host)));
                 }
                 if along > 0 {
                     about.push(format!("with {} under it", plural(along, "session")));

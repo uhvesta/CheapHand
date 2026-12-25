@@ -95,6 +95,7 @@ impl Front {
                     });
                 }
                 Effect::Copy(t) => self.did.push(format!("copied {t:?}")),
+                Effect::Machine(w) => self.did.push(format!("machines: {w:?}")),
                 Effect::Leave(how) => self.did.push(format!("left: {how:?}")),
                 Effect::Draft(t) if !t.is_empty() => self.did.push(format!("in the box: {t:?}")),
                 _ => {}
@@ -294,6 +295,8 @@ const TYPED: &[&str] = &[
     "/resume zebra",
     "/links",
     "/archived",
+    "/machine",
+    "/machine me@box",
     "/unread",
     "/vim plain",
     "/nope",

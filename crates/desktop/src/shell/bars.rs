@@ -7,6 +7,7 @@ use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
 use super::Shell;
 use super::side::SIDE;
 use crate::desk::Action;
+use crate::machines::short;
 
 const TOP: f32 = 50.;
 /// Room for the buttons of a window on a Mac.
@@ -30,7 +31,7 @@ impl Shell {
                 let n = plural(about.attachments.len(), "attachment");
                 under.push_str(&format!("{dot}{n}"));
             }
-            let host = d.entry_of(&c.session).map_or("", |s| s.host.as_str());
+            let host = short(&c.host);
             if !host.is_empty() {
                 let dot = if under.is_empty() { "" } else { " · " };
                 under = format!("on {host}{dot}{under}");

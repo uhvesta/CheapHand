@@ -10,6 +10,7 @@ pub mod desk;
 pub mod editor;
 pub mod live;
 pub mod look;
+pub mod machines;
 pub mod pair;
 pub mod parts;
 pub mod screen;

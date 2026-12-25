@@ -11,6 +11,8 @@ const BACK: usize = 5_000;
 pub struct Terminal {
     pub id: u64,
     pub session: String,
+    /// The machine that it runs on.
+    pub host: String,
     pub name: String,
     pub screen: Screen,
     /// What the server calls it, once it is there, and whether it is over.

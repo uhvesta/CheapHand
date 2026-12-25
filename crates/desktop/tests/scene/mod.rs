@@ -53,6 +53,9 @@ fn whole<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct Outside {
     pub asked: Mutex<Vec<(String, Value)>>,
+    /// The machine that each request went to, and what was done with machines.
+    pub sent: Mutex<Vec<(String, String)>>,
+    pub reached: Mutex<Vec<String>>,
     pub copied: Mutex<Vec<String>>,
     pub told: Mutex<Vec<(u64, Notice)>>,
     pub said: Mutex<Vec<String>>,
@@ -209,12 +212,32 @@ impl Server for Seen {
         Box::pin(std::future::pending())
     }
 
-    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
+    fn machines(&self, all: &[String], new: Option<&str>) {
+        let line = format!("machines {} new {}", all.join(" "), new.unwrap_or("-"));
+        whole(&self.reached).push(line);
+    }
+
+    fn reach(&self, machine: &str, mend: bool) {
+        whole(&self.reached).push(format!("reach {machine} {mend}"));
+    }
+
+    fn answer(&self, id: u64, says: Option<cheaphand_client::Hush>) {
+        whole(&self.reached).push(format!("answer {id} {}", says.map_or("-".into(), |h| h.0)));
+    }
+
+    fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
+        whole(&self.sent).push((machine.to_owned(), method.to_owned()));
         let why = whole(&self.refuses).clone();
         let answer = if method.starts_with("notes.") && !why.is_empty() {
             Err(why)
         } else {
-            Ok(self.answer(method, &params))
+            let mut v = self.0.answer(method, &params);
+            if method == "session.list"
+                && let Some(all) = v["sessions"].as_array_mut()
+            {
+                all.retain(|s| s["host"].as_str().unwrap_or_default() == machine);
+            }
+            Ok(v)
         };
         whole(&self.asked).push((method.to_owned(), params));
         Box::pin(async move { answer })
@@ -693,6 +716,18 @@ impl Scene {
         (130., 94. + at as f32 * 28. + 14.)
     }
 
+    pub fn has_row(&mut self, title: &str) -> bool {
+        let shell = self.shell.clone();
+        let at = self.cx.update(|cx| shell.read(cx).row_of(title));
+        at.is_some()
+    }
+
+    /// Whether the box over the window is there.
+    pub fn has_palette(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).has_palette())
+    }
+
     /// The key of the last entry that lists changed files.
     pub fn last_changed(&mut self) -> u64 {
         let shell = self.shell.clone();
@@ -995,6 +1030,8 @@ pub fn machines() -> Vec<cheaphand_desktop::tree::Machine> {
     let m = |name: &str, state| Machine {
         name: name.into(),
         state,
+        linked: state == Reach::Up,
+        ..Machine::default()
     };
     vec![m("buildbox", Reach::Up), m("studio", Reach::Away)]
 }

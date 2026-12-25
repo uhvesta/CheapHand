@@ -148,10 +148,20 @@ cheaphand --host me@box -c         # go on with the last session there; -r ID ta
 
 The window is here, and the session is on `box`: the files, the commands (`!` too), the model's sign-in, the skills, plugins, MCP servers and all settings but those of the window are the ones there. `ssh` makes the connection, so names, keys and jumps from your `~/.ssh/config` work, and nothing has to listen on the network. cheaphand starts its server on `box` when none runs. If the program or the Copilot runtime isn't there yet, it offers to put it there.
 
-- **A cut wire loses nothing.** When the network changes or your laptop sleeps, the turn on `box` goes on. The window says that it is connecting again, tries until it is, and then shows what it missed. What you send meanwhile waits. `ssh` can't ask you anything at that point, so use a key and not a password. A session whose window doesn't come back within 30 minutes is closed once its turn is over, and `-c` takes it up again.
+- **A cut wire loses nothing.** When the network changes or your laptop sleeps, the turn on `box` goes on. The window says that it is connecting again, tries until it is, and then shows what it missed. What you send meanwhile waits. With `--host`, `ssh` can't ask you anything at that point, so use a key and not a password. A session whose window doesn't come back within 30 minutes is closed once its turn is over, and `-c` takes it up again.
 - **What stays on this machine:** the theme and the other settings of the window, notifications, your status line, copying, your editor for Ctrl-G, and the file that `/export` writes. A picture of this machine that you drop on the terminal or paste is sent along.
 - **One task without the window** is best done there: `ssh me@box 'cd work/shop && cheaphand -p MESSAGE'`.
 - **A connection of your own**, where `ssh` alone doesn't do: run `cheaphand serve` there and forward its socket, `ssh -L ~/box.sock:/home/me/.cheaphand/server.sock me@box`, then `cheaphand --connect ~/box.sock` here. Or run `cheaphand serve --port 7777`, forward that port, and give what is in `~/.cheaphand/token` there as `CHEAPHAND_TOKEN` to `cheaphand --connect 7777`. The port is only open to `box` itself, and only to those who have the token: whoever gets in can run commands as you. The sessions get the environment that the server was started in.
+
+### Several machines in one window
+
+`/machine me@box` adds a machine to the list, in the terminal and in the desktop window, where Ctrl-K and "Add a machine" do the same. It offers the names in your `~/.ssh/config`, and writes nothing there. From then on its sessions stand among those of this computer, with its name beside them: in the desktop's tree, and in `/resume` in the terminal, where the window goes over to the machine of the session you pick. `/machine` alone shows them all, and what can be done with each. The list is the setting `machines` of this computer.
+
+- **Everything of a session is on its machine**: its files, commands, terminals and changes, and those nested under it. A question for you says which machine it is about. A session doesn't move from one machine to another.
+- **`ssh` asks you, and nobody else.** Whether a new machine is the right one, a passphrase or a password: the window shows the question in the words of `ssh` and passes on what you answer. It is kept nowhere. This only happens after you add a machine or ask to sign in; on its own, cheaphand only uses what works without a question.
+- **One that is away** keeps its sessions in the list, as they were last seen, and is tried again with longer and longer pauses. What you say in an open session goes there once it is back. Where cheaphand or the runtime is missing there, or is too old, the window says so and offers to put it there.
+
+Servers don't know of each other: only your window connects them.
 
 `CHEAPHAND_SSH` names another `ssh`, or gives it options, as in `CHEAPHAND_SSH="ssh -i ~/.ssh/work"`. On a machine that ends all you started when you sign out, `loginctl enable-linger` lets a turn go on without you.
 

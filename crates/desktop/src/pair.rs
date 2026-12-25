@@ -61,6 +61,7 @@ pub struct Pair {
     calls: Vec<Writing>,
     /// The session whose writing the server sends, and the sub-agent that is followed.
     pub session: String,
+    pub host: String,
     pub agent: Option<String>,
     /// Files to read, and those that were asked for.
     pub wants: Vec<String>,

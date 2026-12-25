@@ -30,7 +30,7 @@ use crate::entry::{Body, Call, CallState, Entry, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Wanted};
-use crate::menu::{Item, Menu, Pick};
+use crate::menu::{Item, MachineWish, Menu, Pick};
 
 /// What a front end has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +47,13 @@ pub enum Effect {
     Leave(Leaving),
     /// Open a chat beside this one. One that has no place for it gives the words back.
     Beside(Wanted),
+    /// Go to a session on another machine, or with no id begin one there.
+    Elsewhere {
+        host: String,
+        session: String,
+        cwd: String,
+    },
+    Machine(MachineWish),
 }
 
 /// How the user leaves.
@@ -122,7 +129,7 @@ pub struct Chat {
 
     pub session: String,
     pub cwd: String,
-    home: String,
+    pub home: String,
     pub title: String,
     pub model: String,
     pub effort: String,

@@ -21,6 +21,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/new [MESSAGE]` | Start a new session |
 | `/cd [FOLDER]` | Start a new session in another folder |
 | `/resume [WORDS]` | Go on with an earlier session |
+| `/machine [USER@BOX]` | Sessions on other computers, over ssh: see, add, sign in, remove |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/retry` | Go on from where the model failed |
 | `/undo` | Put back the files the last turn changed |
@@ -58,7 +59,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 
-Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
+Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
 
 ## What was tried
 

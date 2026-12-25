@@ -9,7 +9,7 @@ use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, review, setting_of};
 use crate::entry::Body;
 use crate::intent::side_wanted;
-use crate::menu::{Item, Menu, Pick};
+use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::show::code_blocks;
 
 /// How long the list of files is good for, in milliseconds.
@@ -18,7 +18,7 @@ const FILES: u64 = 10_000;
 /// Commands that a chat beside a session has no use for.
 const OF_A_SESSION: &[&str] = &[
     "sub", "cd", "resume", "fork", "rewind", "undo", "archive", "archived", "links", "delete",
-    "detach", "quit", "intent", "side", "btw", "agents", "profile", "trust", "goal",
+    "detach", "quit", "machine", "intent", "side", "btw", "agents", "profile", "trust", "goal",
 ];
 
 impl Chat {
@@ -146,7 +146,15 @@ impl Chat {
             Pick::Model(id) => self.pick_model(id),
             Pick::Effort(e) => self.pick_effort(e),
             Pick::Models => self.ask_models(),
+            Pick::Session { id, cwd, host } if !host.is_empty() => {
+                self.effects.push(Effect::Elsewhere {
+                    host,
+                    session: id,
+                    cwd,
+                });
+            }
             Pick::Session { id, .. } => self.open(&id),
+            Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
             Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
             Pick::Copy(text) => self.copy(text, "the code block"),
             Pick::Setting(key) => self.pick_setting(&key),
@@ -330,6 +338,10 @@ impl Chat {
                 }
             }
             "cd" => self.go_to_folder(rest),
+            "machine" => {
+                let w = MachineWish::Show(rest.to_owned());
+                self.effects.push(Effect::Machine(w));
+            }
             "resume" => {
                 rest.clone_into(&mut self.seeks);
                 // One that is named may be of any folder.

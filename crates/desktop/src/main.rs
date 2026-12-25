@@ -55,11 +55,13 @@ fn run(asked: &Asked) -> Result<(), String> {
     let env = environment();
     let home = home_dir(&env);
     fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+    let program = find_program(&env);
     let (place, cwd) = if asked.host.is_empty() {
-        let program = find_program(&env)
-            .ok_or("The cheaphand program isn't here. Put it on the PATH, or beside this one")?;
-        let home = home.clone();
-        let place = Place::Here { home, program };
+        let missing = "The cheaphand program isn't here. Put it on the PATH, or beside this one";
+        let place = Place::Here {
+            home: home.clone(),
+            program: program.clone().ok_or(missing)?,
+        };
         (place, first_folder(&asked.cwd, &env)?)
     } else {
         let host: cheaphand_client::Host = asked.host.parse().map_err(|e| format!("{e}"))?;
@@ -84,7 +86,14 @@ fn run(asked: &Asked) -> Result<(), String> {
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     let handle = runtime.handle().clone();
     let (chores, mut todo) = unbounded_channel();
-    let server = Arc::new(LiveServer::new(place, open_log(&home).ok()));
+    let server = Arc::new(LiveServer::new(
+        place,
+        &home,
+        program.unwrap_or_default(),
+        &user_home,
+        open_log(&home).ok(),
+        &handle,
+    ));
     let world = World {
         server: server.clone(),
         desktop: Arc::new(LiveDesktop::new(&home, chores)),

@@ -4,9 +4,10 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use cheaphand_client::{News, Question};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, Command, Event, IntentTo, NoteChange, OpenSession,
-    Permissions, SessionEntry, SessionList, Spot,
+    Permissions, SessionEntry, Spot,
 };
 use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Side, Wanted};
 use serde_json::{Value, json};
@@ -15,6 +16,7 @@ use tca::{Effect, Reducer};
 use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, Pulled, What};
 use crate::changes::spot_of;
+use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::shells::Typing;
@@ -88,6 +90,13 @@ pub struct Desk {
     /// The other machines whose sessions show, and the one that only shows; this one has no name.
     pub machines: Vec<Machine>,
     pub machine: Option<String>,
+    /// The machine that a session was last begun on, and those that `ssh` knows by a name.
+    pub last_on: String,
+    pub ssh_names: Vec<String>,
+    /// What `ssh` asks, each with the machine that it is about.
+    pub questions: Vec<(String, Question)>,
+    /// When the list of each machine came.
+    pub(crate) heard: HashMap<String, u64>,
     /// Parts and sessions whose insides don't show.
     folded: HashSet<String>,
     /// Changes with those.
@@ -104,7 +113,7 @@ pub struct Desk {
     pub terminals: Vec<Terminal>,
     pub terminal: HashMap<String, u64>,
     /// What came of a shell before the answer that it is there.
-    pub(crate) early: Vec<Event>,
+    pub(crate) early: Vec<(String, Event)>,
     /// A terminal that is only closed if the user says so, since something runs in it.
     pub closing: Option<(u64, String)>,
     /// What is kept about sessions that aren't saved yet.
@@ -116,7 +125,8 @@ pub struct Desk {
     pub at_end: bool,
     opening: OpenSession,
     pub home: String,
-    held: Vec<(u64, Ask)>,
+    /// What waits for a connection.
+    held: Vec<(u64, String, Ask)>,
     pub(crate) last: u64,
     shows: u64,
 }
@@ -206,6 +216,7 @@ pub enum Action {
     Link(Link),
     Answered {
         talk: u64,
+        machine: String,
         ask: Box<Ask>,
         answer: Result<Value, String>,
     },
@@ -217,7 +228,10 @@ pub enum Action {
         session: String,
         on: bool,
     },
-    Listed(Result<Value, String>),
+    Listed {
+        machine: String,
+        answer: Result<Value, String>,
+    },
     Deleted(Result<Value, String>),
     /// Time went by.
     Tick,
@@ -263,6 +277,14 @@ pub enum Action {
     Only(Group),
     /// The other machines, and how they can be reached.
     Machines(Vec<Machine>),
+    /// Where the last session was begun, and the names that `ssh` knows.
+    Places {
+        last: String,
+        names: Vec<String>,
+    },
+    Fleet(Fleet),
+    /// Something about another machine.
+    Far(String, News),
     /// Shows only what is on this machine, or everything again.
     OnlyOn(String),
     /// Folds or opens a part or a session of the tree, or a part of the panel.
@@ -376,6 +398,10 @@ impl Desk {
             only: None,
             machines: Vec::new(),
             machine: None,
+            last_on: String::new(),
+            ssh_names: Vec::new(),
+            questions: Vec::new(),
+            heard: HashMap::new(),
             folded: HashSet::new(),
             folds: 0,
             palette: None,
@@ -398,16 +424,20 @@ impl Desk {
             last: 0,
             shows: 0,
         };
-        let talk = d.make(cwd);
+        let talk = d.make(cwd, "");
         d.front = talk;
         d
     }
 
     /// Adds a talk that has no session yet.
-    fn make(&mut self, cwd: &str) -> u64 {
+    fn make(&mut self, cwd: &str, host: &str) -> u64 {
         self.last += 1;
         self.shows += 1;
-        let mut chat = Chat::new(cwd, &self.home, self.opening.clone());
+        let mut chat = Chat::new(cwd, &self.home_on(host), self.opening.clone());
+        host.clone_into(&mut chat.host);
+        if let Some(m) = self.machine_of(host).filter(|_| !self.is_up(host)) {
+            chat.cut = Some(m.why.clone());
+        }
         chat.keys_help = KEYS_HELP;
         self.talks.push(Talk {
             id: self.last,
@@ -460,7 +490,7 @@ impl Desk {
         self.talk(self.front).unwrap_or(&self.talks[0])
     }
 
-    fn in_view_mut(&mut self) -> &mut Talk {
+    pub(crate) fn in_view_mut(&mut self) -> &mut Talk {
         let at = self.talks.iter().position(|t| t.id == self.front);
         &mut self.talks[at.unwrap_or(0)]
     }
@@ -624,7 +654,7 @@ impl Reducer for Desking {
         }
         let page = d
             .mind_page()
-            .map_or_else(Effect::none, |r| self.read_checkout(r));
+            .map_or_else(Effect::none, |r| self.read_checkout(d, r));
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
         Effect::merge([more, page, wishes, looks])
@@ -640,12 +670,27 @@ impl Desking {
                 let server = self.world.server.clone();
                 return Effect::run(move |tell| server.link(tell));
             }
-            Action::Link(l) => return self.link(d, l),
-            Action::Answered { talk, ask, answer } => {
+            Action::Link(l) => return self.link(d, "", l),
+            Action::Far(machine, news) => return self.news(d, &machine, news),
+            Action::Fleet(it) => return self.with_fleet(d, it),
+            Action::Places { last, names } => (d.last_on, d.ssh_names) = (last, names),
+            Action::Answered {
+                talk,
+                machine: host,
+                ask,
+                answer,
+            } => {
                 // What an old connection didn't answer was asked again.
-                if d.linked == Linked::Up
-                    && let Some(t) = d.talk_mut(talk)
+                if !d.takes(&host) {
+                    return Effect::none();
+                }
+                if host.is_empty()
+                    && matches!(*ask, Ask::Settings { .. } | Ask::Set { .. })
+                    && let Ok(v) = &answer
                 {
+                    self.mind_list(d, v);
+                }
+                if let Some(t) = d.talk_mut(talk) {
                     let opens = matches!(
                         *ask,
                         Ask::Open(_) | Ask::Archive { .. } | Ask::Delete { .. }
@@ -661,38 +706,36 @@ impl Desking {
                     }
                     d.sessions.retain(|s| gone.is_empty() || s.id != gone);
                     if opens {
-                        return self.list(d);
+                        return self.list(d, &host);
                     }
-                } else if d.linked == Linked::Up
-                    && let Some(c) = d.chat_beside(talk)
-                {
+                } else if let Some(c) = d.chat_beside(talk) {
                     c.answered(*ask, answer);
                 }
             }
             Action::Relist => {
-                if d.active {
-                    return self.list(d);
-                }
-                return again();
+                return if d.active { self.list_all(d) } else { again() };
             }
-            Action::Listed(r) => {
+            Action::Listed { machine, answer } => {
                 // A list that can't be had stays as it was.
-                if let Some(l) = r.ok().and_then(|v| serde_json::from_value(v).ok()) {
-                    let SessionList { mut sessions } = l;
-                    sessions.retain(|s| !s.left);
-                    if d.sessions != sessions {
-                        d.listed += 1;
-                        d.sessions = sessions;
+                if let Some(list) = answer.ok().and_then(read_list) {
+                    let now = self.world.desktop.now();
+                    d.listed_on(&machine, list, now);
+                    d.heard.insert(machine.clone(), now);
+                    if machine.is_empty() {
+                        d.listed_at = now;
                     }
-                    d.listed_at = self.world.desktop.now();
                 }
-                return again();
+                return if machine.is_empty() {
+                    again()
+                } else {
+                    Effect::none()
+                };
             }
             Action::Deleted(r) => {
                 if let Err(why) = r {
                     d.in_view_mut().chat.error(why);
                 }
-                return self.list(d);
+                return self.list_all(d);
             }
             Action::Tick => {}
             Action::AtEnd(on) => d.at_end = on,
@@ -708,7 +751,7 @@ impl Desking {
                 d.active = on;
                 d.look();
                 if on {
-                    return self.list(d);
+                    return self.list_all(d);
                 }
             }
             Action::Away { session, on } => {
@@ -740,10 +783,10 @@ impl Desking {
                     at: 0,
                 });
             }
-            Action::New(cwd) => self.new_talk(d, cwd, ""),
+            Action::New(cwd) => self.new_talk(d, cwd, "", ""),
             Action::Add => {
                 if d.machines.is_empty() {
-                    self.new_talk(d, None, "");
+                    self.new_talk(d, None, "", "");
                 } else {
                     return self.act(d, Action::Palette(Some(Purpose::New)));
                 }
@@ -752,13 +795,16 @@ impl Desking {
                 let open = d.talks.iter().find(|t| t.chat.session == session);
                 let cwd = open.map(|t| t.chat.cwd.clone());
                 let cwd = cwd.or_else(|| d.entry_of(&session).map(|s| s.cwd.clone()));
-                self.new_talk(d, cwd, &session);
+                let host = d.host_of(&session);
+                self.new_talk(d, cwd, &session, &host);
                 if !d.shows(&session) {
                     return self.act(d, Action::Fold(session));
                 }
             }
-            // TODO: open it there.
-            Action::On(_) => self.new_talk(d, None, ""),
+            Action::On(machine) => {
+                self.new_talk(d, None, "", &machine);
+                d.last_on = machine;
+            }
             Action::Go { session, cwd } => self.go(d, &session, &cwd),
             Action::Front(id) => {
                 if d.talk(id).is_some() {
@@ -771,11 +817,19 @@ impl Desking {
                 for id in shut {
                     self.shut(d, id);
                 }
-                d.sessions.retain(|s| !sessions.contains(&s.id));
+                let mut by: HashMap<String, Vec<String>> = HashMap::new();
+                for s in sessions {
+                    by.entry(d.host_of(&s)).or_default().push(s);
+                }
+                let gone: Vec<&String> = by.values().flatten().collect();
+                d.sessions.retain(|s| !gone.contains(&&s.id));
                 d.listed += 1;
-                let gone = json!({"sessions": sessions});
-                let answer = self.world.server.call("session.delete", gone);
-                return Effect::future(async move { Action::Deleted(answer.await) });
+                let all = by.iter().map(|(host, sessions)| {
+                    let gone = json!({"sessions": sessions});
+                    let answer = self.call(host, "session.delete", gone);
+                    Effect::future(async move { Action::Deleted(answer.await) })
+                });
+                return Effect::merge(all.collect::<Vec<_>>());
             }
             Action::Sidebar => d.sidebar = !d.sidebar,
             Action::Panel => d.panel = !d.panel,
@@ -808,6 +862,7 @@ impl Desking {
             Action::Machines(all) => {
                 d.folds += 1;
                 d.machines = all;
+                return self.list_all(d);
             }
             Action::OnlyOn(name) => {
                 d.folds += 1;
@@ -824,7 +879,7 @@ impl Desking {
                     return Effect::none();
                 }
                 let params = json!({"session": session, "change": change});
-                let answer = self.world.server.call("about.change", params);
+                let answer = self.call(&d.host_of(&session), "about.change", params);
                 return Effect::future(async move {
                     Action::Changed {
                         session,
@@ -886,7 +941,7 @@ impl Desking {
                     url: attachment.target,
                     ..Page::new(PageOf::Pull(id), &attachment.name, &attachment.about)
                 });
-                let answer = self.world.server.call("pull.read", params);
+                let answer = self.call(d.host_in_view(), "pull.read", params);
                 return Effect::future(async move {
                     Action::PullRead {
                         id,
@@ -925,7 +980,7 @@ impl Desking {
             }
             Action::AllChanges => {
                 let cwd = d.in_view().chat.cwd.clone();
-                let answer = self.world.server.call("review.list", json!({"cwd": cwd}));
+                let answer = self.call(d.host_in_view(), "review.list", json!({"cwd": cwd}));
                 return Effect::future(async move { Action::Checkouts(answer.await) });
             }
             Action::Checkouts(answer) => {
@@ -949,7 +1004,7 @@ impl Desking {
                 }
             }
             Action::Checkout(root) => {
-                let about = cheaphand_text::tilde(&root, &d.home);
+                let about = cheaphand_text::tilde(&root, &d.in_view().chat.home);
                 d.palette = None;
                 d.page = Some(Page::new(
                     PageOf::Checkout(root.clone()),
@@ -957,7 +1012,7 @@ impl Desking {
                     &about,
                 ));
                 let _ = d.mind_page();
-                return self.read_checkout(root);
+                return self.read_checkout(d, root);
             }
             Action::CheckoutRead { root, answer } => {
                 if let Some(p) = &mut d.page
@@ -986,14 +1041,15 @@ impl Desking {
                     _ => None,
                 };
                 let server = self.world.server.clone();
+                let host = d.host_in_view().to_owned();
                 let params = json!({"session": session, "change": change});
-                let answer = server.call("notes.change", params);
+                let answer = server.call(&host, "notes.change", params);
                 return Effect::future(async move {
                     let mut answer = answer.await;
                     let mut unsent = None;
                     if let (Ok(_), Some(id)) = (&answer, id) {
                         let params = json!({"session": session, "only": id});
-                        match server.call("notes.send", params).await {
+                        match server.call(&host, "notes.send", params).await {
                             Ok(v) => answer = Ok(v),
                             Err(why) => unsent = Some(why),
                         }
@@ -1012,7 +1068,7 @@ impl Desking {
                     return Effect::none();
                 }
                 let params = json!({"session": session});
-                let answer = self.world.server.call("notes.send", params);
+                let answer = self.call(d.host_in_view(), "notes.send", params);
                 return Effect::future(async move {
                     let (answer, unsent) = match answer.await {
                         Ok(v) => (Ok(v), None),
@@ -1156,8 +1212,8 @@ impl Desking {
         Effect::none()
     }
 
-    fn read_checkout(&self, root: String) -> Effect<Action> {
-        let answer = self.world.server.call("review.diff", json!({"root": root}));
+    fn read_checkout(&self, d: &Desk, root: String) -> Effect<Action> {
+        let answer = self.call(d.host_in_view(), "review.diff", json!({"root": root}));
         Effect::future(async move {
             Action::CheckoutRead {
                 root,
@@ -1166,20 +1222,30 @@ impl Desking {
         })
     }
 
-    fn link(&self, d: &mut Desk, l: Link) -> Effect<Action> {
+    /// Something of the connection to a machine; this one has no name.
+    pub(crate) fn link(&self, d: &mut Desk, host: &str, l: Link) -> Effect<Action> {
         match l {
             Link::Up => {
-                d.linked = Linked::Up;
+                if host.is_empty() {
+                    d.linked = Linked::Up;
+                }
+                let home = d.home_on(host);
+                for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
+                    t.chat.cut = None;
+                    t.chat.home.clone_from(&home);
+                }
                 let held = std::mem::take(&mut d.held);
-                let asked = held.into_iter().map(|(talk, a)| self.send(talk, a));
+                let (now, later): (Vec<_>, _) = held.into_iter().partition(|h| h.1 == host);
+                d.held = later;
+                let asked = now.into_iter().map(|(talk, h, a)| self.send(talk, h, a));
                 let asked = Effect::merge(asked.collect::<Vec<_>>());
-                return Effect::merge([asked, self.list(d)]);
+                return Effect::merge([asked, self.list(d, host)]);
             }
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
-                    return self.list(d);
+                    return self.list(d, host);
                 }
-                if let Some(more) = self.shell_said(d, &h.event) {
+                if let Some(more) = self.shell_said(d, host, &h.event) {
                     return more;
                 }
                 if d.pair.session == session {
@@ -1192,7 +1258,7 @@ impl Desking {
                 }
                 let mut last = d.last;
                 let mut ended = false;
-                for t in &mut d.talks {
+                for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
                     let busy = t.chat.busy;
                     t.pass_on(&session, &h, &mut last);
                     t.chat.happened(&session, h.clone());
@@ -1200,17 +1266,21 @@ impl Desking {
                 }
                 d.last = last;
                 if ended {
-                    return self.list(d);
+                    return self.list(d, host);
                 }
             }
             Link::Lost => {
-                d.linked = Linked::Starting;
-                d.held.clear();
-                d.pair.session.clear();
-                for t in &mut d.terminals {
+                if host.is_empty() {
+                    d.linked = Linked::Starting;
+                }
+                d.held.retain(|h| h.1 != host);
+                if d.pair.host == host {
+                    d.pair.session.clear();
+                }
+                for t in d.terminals.iter_mut().filter(|t| t.host == host) {
                     t.over = true;
                 }
-                for t in &mut d.talks {
+                for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
                     // One in which nothing was said is gone with its session.
                     let talks = t.chat.has_talk();
                     t.chat.lost();
@@ -1222,7 +1292,7 @@ impl Desking {
                 }
             }
             Link::Cut(why) => {
-                for t in &mut d.talks {
+                for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
                     t.chat.cut.clone_from(&why);
                 }
             }
@@ -1238,37 +1308,51 @@ impl Desking {
         let desktop = &self.world.desktop;
         let mut asks = Vec::new();
         let mut wanted = Vec::new();
+        let mut machines = Vec::new();
+        let mut goes = Vec::new();
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
-                    Wish::Ask(a) => asks.push((t.id, a)),
+                    Wish::Ask(a) => asks.push((t.id, t.chat.host.clone(), a)),
                     Wish::Draft(_) => t.refill += 1,
                     Wish::Copy(text) => desktop.copy(text),
                     Wish::Notify(n) => desktop.notify(t.id, n),
                     Wish::Remember(text) => desktop.say(&t.chat.cwd, &text),
                     Wish::Leave(how) => leaves.push((t.id, how)),
                     Wish::Beside(w) => wanted.push((t.id, w)),
+                    Wish::Machine(w) => machines.push(w),
+                    Wish::Elsewhere { session, cwd, .. } => goes.push((session, cwd)),
                 }
             }
         }
         for (id, w) in wanted {
             self.opens_side(d, id, &w);
         }
+        for w in machines {
+            let a = d.of_wish(w);
+            out.push(self.act(d, a));
+        }
+        for (session, cwd) in goes {
+            self.go(d, &session, &cwd);
+        }
         for t in &mut d.talks {
+            let host = t.chat.host.clone();
             for (id, w) in t.wishes_beside() {
                 match w {
-                    Wish::Ask(a) => asks.push((id, a)),
+                    Wish::Ask(a) => asks.push((id, host.clone(), a)),
                     Wish::Copy(text) => desktop.copy(text),
                     _ => {}
                 }
             }
         }
         for (id, how) in leaves {
-            let gone = d.talk(id).map(|t| t.chat.session.clone());
+            let gone = d
+                .talk(id)
+                .map(|t| (t.chat.session.clone(), t.chat.host.clone()));
             match (how, gone) {
                 (Leaving::Close, _) => self.shut(d, id),
-                (Leaving::Detach, Some(s)) if !s.is_empty() => {
-                    asks.push((id, Ask::Leave(s)));
+                (Leaving::Detach, Some((s, host))) if !s.is_empty() => {
+                    asks.push((id, host, Ask::Leave(s)));
                     self.forget(d, id);
                 }
                 _ => {}
@@ -1278,41 +1362,61 @@ impl Desking {
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
-                    Wish::Ask(a) => asks.push((t.id, a)),
+                    Wish::Ask(a) => asks.push((t.id, t.chat.host.clone(), a)),
                     Wish::Draft(_) => t.refill += 1,
                     _ => {}
                 }
             }
         }
-        for (talk, a) in asks {
-            if d.linked == Linked::Up {
-                out.push(self.send(talk, a));
+        for (talk, host, a) in asks {
+            // One conversation can ask about a session that is elsewhere.
+            let host = a.session().map_or(host, |s| d.host_of(s));
+            if d.is_up(&host) || a.session().is_none() && d.takes(&host) {
+                out.push(self.send(talk, host, a));
+            } else if a.session().is_some() && !host.is_empty() {
+                let why = format!("{} is away. Nothing was done.", short(&host));
+                d.in_view_mut().chat.flash(why);
             } else {
-                d.held.push((talk, a));
+                d.held.push((talk, host, a));
             }
         }
         Effect::merge(out)
     }
 
-    fn send(&self, talk: u64, a: Ask) -> Effect<Action> {
+    fn send(&self, talk: u64, machine: String, a: Ask) -> Effect<Action> {
         let (method, params) = a.request();
-        let answer = self.world.server.call(&method, params);
+        let answer = self.call(&machine, &method, params);
         let ask = Box::new(a);
         Effect::future(async move {
             Action::Answered {
                 talk,
+                machine,
                 ask,
                 answer: answer.await,
             }
         })
     }
 
-    fn list(&self, d: &Desk) -> Effect<Action> {
-        if d.linked != Linked::Up {
+    fn list(&self, d: &Desk, host: &str) -> Effect<Action> {
+        if !d.is_up(host) {
             return Effect::none();
         }
-        let answer = self.world.server.call("session.list", json!({"cwd": ""}));
-        Effect::future(async move { Action::Listed(answer.await) }).cancellable("list", true)
+        let answer = self.call(host, "session.list", json!({"cwd": ""}));
+        let machine = host.to_owned();
+        let id = format!("list {host}");
+        let listed = async move {
+            Action::Listed {
+                machine,
+                answer: answer.await,
+            }
+        };
+        Effect::future(listed).cancellable(id, true)
+    }
+
+    fn list_all(&self, d: &Desk) -> Effect<Action> {
+        let others = d.machines.iter().map(|m| self.list(d, &m.name));
+        let all = others.chain([self.list(d, "")]);
+        Effect::merge(all.collect::<Vec<_>>())
     }
 
     // ------------------------------------------------------------ sessions
@@ -1323,19 +1427,19 @@ impl Desking {
         t.chat.open(resume);
     }
 
-    fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str) {
+    fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str, host: &str) {
         // With no folder it gets one of its own.
         let cwd = cwd.unwrap_or_default();
         // One that nothing was said in is as good as new.
         let unused = |t: &&Talk| {
             let c = &t.chat;
             let there = c.cwd == cwd || cwd.is_empty() && c.folder.space;
-            there && t.parent == parent && !c.has_talk() && !c.busy
+            there && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
         };
         if let Some(id) = d.talks.iter().find(unused).map(|t| t.id) {
             return d.show(id);
         }
-        let id = d.make(&cwd);
+        let id = d.make(&cwd, host);
         if let Some(t) = d.talk_mut(id) {
             parent.clone_into(&mut t.parent);
             t.chat.stand_under(parent);
@@ -1350,7 +1454,7 @@ impl Desking {
         if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
             return d.show(id);
         }
-        let id = d.make(cwd);
+        let id = d.make(cwd, &d.host_of(session));
         self.begin(d, id, session);
         d.show(id);
         self.let_go(d);
@@ -1378,14 +1482,14 @@ impl Desking {
     }
 
     /// Closes a session here; one that somebody else watches goes on.
-    fn shut(&self, d: &mut Desk, id: u64) {
+    pub(crate) fn shut(&self, d: &mut Desk, id: u64) {
         if let Some(t) = d.talk(id)
             && !t.chat.session.is_empty()
         {
             let ask = Ask::Leave(t.chat.session.clone());
-            if d.linked == Linked::Up {
+            if d.takes(&t.chat.host) {
                 let (method, params) = ask.request();
-                drop(self.world.server.call(&method, params));
+                drop(self.call(&t.chat.host, &method, params));
             }
         }
         self.forget(d, id);
@@ -1394,12 +1498,13 @@ impl Desking {
     /// Takes a talk away, and shows another if it was in view.
     fn forget(&self, d: &mut Desk, id: u64) {
         let cwd = d.talk(id).map(|t| t.chat.cwd.clone()).unwrap_or_default();
-        let up = d.linked == Linked::Up;
+        let host = d.talk(id).map(|t| t.chat.host.clone()).unwrap_or_default();
+        let up = d.takes(&host);
         // The chats beside it stay with the server, for the next time.
         for b in d.talk_mut(id).into_iter().flat_map(Talk::sides) {
             if !b.chat.session.is_empty() && up {
                 let (method, params) = Ask::Leave(b.chat.session.clone()).request();
-                drop(self.world.server.call(&method, params));
+                drop(self.call(&host, &method, params));
             }
         }
         d.talks.retain(|t| t.id != id);
@@ -1409,7 +1514,7 @@ impl Desking {
         }
         let next = d.talks.iter().max_by_key(|t| t.shown).map(|t| t.id);
         let next = next.unwrap_or_else(|| {
-            let new = d.make(&cwd);
+            let new = d.make(if host.is_empty() { &cwd } else { "" }, "");
             self.begin(d, new, "");
             new
         });
@@ -1515,7 +1620,8 @@ impl Desking {
                     c.typed("", 0);
                     let (parent, cwd) = (c.session.clone(), c.cwd.clone());
                     d.in_view_mut().refill += 1;
-                    return self.new_talk(d, Some(cwd), &parent);
+                    let host = d.host_in_view().to_owned();
+                    return self.new_talk(d, Some(cwd), &parent, &host);
                 }
                 let line = c.draft().trim().to_owned();
                 if self.opens_beside(d, &line) {
@@ -1525,7 +1631,8 @@ impl Desking {
                 if matches!(c.draft().trim(), "/new" | "/clear") {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
-                    return self.new_talk(d, None, "");
+                    let host = d.host_in_view().to_owned();
+                    return self.new_talk(d, None, "", &host);
                 }
                 c.submit(queue);
             }
@@ -1594,7 +1701,7 @@ impl Desking {
     fn choose(&self, d: &mut Desk) {
         let c = &mut d.in_view_mut().chat;
         let picked = c.menu.as_ref().and_then(Menu::chosen).map(|i| &i.pick);
-        if let Some(Pick::Session { id, cwd }) = picked {
+        if let Some(Pick::Session { id, cwd, .. }) = picked {
             // Another session doesn't take the place of this one.
             let (id, cwd) = (id.clone(), cwd.clone());
             c.menu = None;

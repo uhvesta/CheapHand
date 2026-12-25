@@ -19,6 +19,7 @@ use tokio::net::{TcpStream, UnixStream};
 use tokio::process::Command;
 use tokio::time::{Duration, timeout};
 
+use crate::asks::Asker;
 use crate::wire::{Link, Wire};
 
 /// The first line of `cheaphand bridge`, which carries the connection on the other machine.
@@ -27,8 +28,35 @@ pub const BRIDGE: &str = "bridge";
 const MOST_GREETING: usize = 1 << 20;
 /// How long `ssh` may take when it has nobody to ask.
 const PATIENCE: Duration = Duration::from_secs(30);
+const LOOK: Duration = Duration::from_millis(250);
 /// The largest picture that is sent along.
 const MOST_PICTURE: u64 = 30 << 20;
+
+/// Whom `ssh` may ask.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum Asks {
+    #[default]
+    Nobody,
+    /// The user, on the terminal.
+    Terminal,
+    /// The user, in a window.
+    Window(Arc<Asker>),
+}
+
+impl Asks {
+    /// Where what `ssh` says besides goes.
+    fn says(&self) -> Stdio {
+        match self {
+            Self::Terminal => Stdio::inherit(),
+            _ => Stdio::null(),
+        }
+    }
+
+    /// Whether somebody is thinking about an answer.
+    fn waits(&self) -> bool {
+        matches!(self, Self::Window(a) if a.waits())
+    }
+}
 
 /// A machine as `ssh` knows it, and a folder there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,11 +130,15 @@ impl Host {
     /// Puts this machine's cheaphand, the program at `path`, onto that one, for whoever signs in
     /// there. Both have to be of one kind, or it says that they aren't.
     pub async fn copy_program(&self, path: &Path) -> Result<(), String> {
+        self.put_program(path, &Asks::Terminal).await
+    }
+
+    pub(crate) async fn put_program(&self, path: &Path, asks: &Asks) -> Result<(), String> {
         let broken = |e: std::io::Error| format!("ssh can't be started: {e}.");
         let kind = self
-            .there("uname -sm", true)
+            .run_there("uname -sm", asks)
             .stdin(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stderr(asks.says())
             .output()
             .await
             .map_err(broken)?;
@@ -127,9 +159,10 @@ impl Host {
         let program = std::fs::File::open(path).map_err(|e| format!("{e}."))?;
         let put = "mkdir -p $HOME/.local/bin && cat > $HOME/.local/bin/cheaphand.new && chmod 755 $HOME/.local/bin/cheaphand.new && mv $HOME/.local/bin/cheaphand.new $HOME/.local/bin/cheaphand";
         let ran = self
-            .there(put, true)
+            .run_there(put, asks)
             .stdin(program)
             .stdout(Stdio::null())
+            .stderr(asks.says())
             .status()
             .await
             .map_err(broken)?;
@@ -153,6 +186,10 @@ impl Host {
     /// nor backslashes. `asks` lets `ssh` put questions to the user, for a password or about a
     /// machine that is new, on the terminal.
     pub fn there(&self, script: &str, asks: bool) -> Command {
+        self.run_there(script, if asks { &Asks::Terminal } else { &Asks::Nobody })
+    }
+
+    pub(crate) fn run_there(&self, script: &str, asks: &Asks) -> Command {
         // The shells take one pair of quotes away each. The user's own reads its profile, so that
         // PATH is what they are used to, and `sh` does the rest, whichever that one is.
         let script = script.replace('$', "\\$");
@@ -176,8 +213,15 @@ impl Host {
             "ServerAliveCountMax=12",
         ]);
         c.args(["-o", "Compression=yes"]);
-        if !asks {
-            c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=20"]);
+        match asks {
+            Asks::Terminal => {}
+            Asks::Nobody => {
+                c.args(["-o", "BatchMode=yes"]);
+            }
+            Asks::Window(a) => a.attend(&mut c),
+        }
+        if !matches!(asks, Asks::Terminal) {
+            c.args(["-o", "ConnectTimeout=20"]);
             // What stops this program from the keyboard isn't meant for it.
             c.process_group(0);
         }
@@ -189,10 +233,10 @@ impl Host {
         c
     }
 
-    async fn wire(&self, asks: bool) -> Result<Wire, Lost> {
+    async fn wire(&self, asks: &Asks) -> Result<Wire, Lost> {
         let broken = |e: std::io::Error| Lost::Refused(format!("ssh can't be started: {e}."));
         let mut child = self
-            .there("exec cheaphand bridge", asks)
+            .run_there("exec cheaphand bridge", asks)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -235,11 +279,25 @@ impl Host {
             }
             None
         };
-        let hello = if asks {
+        let hello = if matches!(asks, Asks::Terminal) {
             hello.await
         } else {
-            let late = || Lost::Cut(format!("{} doesn't answer.", self.name()));
-            timeout(PATIENCE, hello).await.map_err(|_| late())?
+            // The time that a person takes to answer doesn't count.
+            let late = async {
+                let mut waited = Duration::ZERO;
+                while waited < PATIENCE {
+                    tokio::time::sleep(LOOK).await;
+                    waited = if asks.waits() {
+                        Duration::ZERO
+                    } else {
+                        waited + LOOK
+                    };
+                }
+            };
+            tokio::select! {
+                h = hello => h,
+                () = late => return Err(Lost::Cut(format!("{} doesn't answer.", self.name()))),
+            }
         };
         let Some(hello) = hello else {
             // What it said may still be on its way.
@@ -268,6 +326,18 @@ impl Host {
         let last = one_line(last.unwrap_or_default());
         // 255 is ssh's own; everything else comes from the other machine.
         if code == Some(255) || code.is_none() {
+            if said.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+                return Lost::Changed(format!(
+                    "{name} shows another key than the one ssh knows it by. It may have been set up anew, or somebody may be in between. If you know that it is all right, take the old key away in a shell with ssh-keygen -R {}, and sign in again.",
+                    self.name()
+                ));
+            }
+            if DOOR.iter().any(|d| said.contains(d)) {
+                return Lost::Door(format!(
+                    "{name} doesn't let you in: {}.",
+                    last.trim_end_matches('.')
+                ));
+            }
             let why = if last.is_empty() { "ssh ended" } else { &last };
             return Lost::Cut(format!(
                 "{name} can't be reached: {}.",
@@ -284,9 +354,23 @@ impl Host {
     }
 }
 
+/// What `ssh` says when a person could help.
+const DOOR: [&str; 4] = [
+    "Permission denied",
+    "Host key verification failed",
+    "Too many authentication failures",
+    "No more authentication methods",
+];
+
 /// Why there is no connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lost {
+    /// The machine wants its user to sign in, or `ssh` to be told that it is the right one.
+    Door(String),
+    /// It isn't the machine that `ssh` knows, or doesn't look like it.
+    Changed(String),
+    /// Another version, of there if `older`, which can't be talked with.
+    Version { older: bool, why: String },
     /// It may be there again in a while.
     Cut(String),
     /// Trying again brings the same.
@@ -346,7 +430,7 @@ impl Place {
     }
 
     /// A new wire to a server that isn't here, for `link`.
-    pub(crate) async fn wire(&self, link: &Link, asks: bool) -> Result<(Wire, Made), Lost> {
+    pub(crate) async fn wire(&self, link: &Link, asks: &Asks) -> Result<(Wire, Made), Lost> {
         let (mut wire, token) = match self {
             Self::Here { .. } => return Err(Lost::Refused("It is here.".to_owned())),
             Self::Host(h) => (h.wire(asks).await?, ""),
@@ -372,11 +456,16 @@ impl Place {
             } else {
                 ("this machine".to_owned(), self.name())
             };
-            return Err(Lost::Refused(format!(
+            let older_there = made.protocol < PROTOCOL;
+            let why = format!(
                 "cheaphand is {} on {} and {VERSION} here, and the two don't understand each other. Update the one on {older} to that of {newer}.",
                 made.version,
                 self.name(),
-            )));
+            );
+            return Err(Lost::Version {
+                older: older_there,
+                why,
+            });
         }
         Ok((wire, made))
     }
@@ -386,7 +475,8 @@ impl Place {
 
 /// Settings that belong to who looks at the window, so they come from this machine wherever the
 /// session runs.
-pub const OWN_SETTINGS: [&str; 8] = [
+pub const OWN_SETTINGS: [&str; 9] = [
+    "machines",
     "details",
     "theme",
     "colorblind",

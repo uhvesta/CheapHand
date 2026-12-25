@@ -112,6 +112,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("plugins", List, "", &[], "More plugins, or folders of them."),
     setting("plugins_off", List, "", &[], "Plugins that are switched off, by name. /plugins does the same."),
     setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
+    setting("machines", List, "", &[], "Other machines whose sessions show beside those here, as ssh knows them: a name of ~/.ssh/config or user@box."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
     setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program."),
@@ -150,6 +151,11 @@ impl Setting {
             }
             "notify_on" if each().any(|x| !NOTICES.contains(&x)) => {
                 Err(SettingError::Choice(self.key, NOTICES.join(", ")))
+            }
+            "machines" if each().any(|x| x.starts_with('-') || x.contains(char::is_whitespace)) => {
+                Err(wrong(
+                    "write each as ssh takes it, such as user@box".to_owned(),
+                ))
             }
             "allow" | "ask" | "deny" => each()
                 .try_for_each(|r| r.parse::<RuleText>().map(drop))

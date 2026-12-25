@@ -15,9 +15,15 @@ impl Shell {
     pub(super) fn palette(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
-        let (palette, offers) = store.with_state(|d| (d.palette.clone(), d.offers()));
+        let (palette, offers, why) =
+            store.with_state(|d| (d.palette.clone(), d.offers(), d.why_of_palette()));
         let p = palette?;
         let (word, _, about) = p.purpose.words();
+        let about = if why.is_empty() {
+            about.to_owned()
+        } else {
+            why
+        };
         // The one that is picked stays in view.
         let from = (p.at + 1).saturating_sub(SHOWN);
         let empty = offers.is_empty();
@@ -138,7 +144,7 @@ impl Shell {
                     .text_color(l.faint)
                     .child(key("↑↓", "to move"))
                     .child(key("↵", "to take"))
-                    .child(about),
+                    .child(div().flex_1().min_w_0().truncate().child(about)),
             );
         Some(
             div()

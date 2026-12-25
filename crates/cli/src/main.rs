@@ -63,6 +63,17 @@ pub(crate) fn say(text: impl std::fmt::Display) {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    if let Some(at) = std::env::var_os(cheaphand_client::ASKS) {
+        // `ssh` started this to ask something, for a window that has no terminal to give.
+        let text = std::env::args().nth(1).unwrap_or_default();
+        return match cheaphand_client::pass_on(at.as_ref(), &text) {
+            Some(answer) => {
+                println!("{}", answer.0);
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::FAILURE,
+        };
+    }
     let cli = Cli::parse_from(words(std::env::args()));
     match run(cli).await {
         Ok(code) => code,

@@ -3,13 +3,12 @@
 use std::future::pending;
 use std::io::{self, BufWriter, Stdout, Write};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_client::{Client, Events, NoServer, Own, Place, Said, join};
+use cheaphand_client::{Client, Events, Fleet, News, NoServer, Own, Place, Said, Told};
 use cheaphand_protocol::OpenSession;
-use cheaphand_view::{Ask, Chat, Effect, History, Leaving};
+use cheaphand_view::{Ask, Chat, Effect, HERE, History, Leaving, MachineWish};
 use crossterm::cursor::Show;
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -24,16 +23,18 @@ use crossterm::{execute, queue};
 use futures_util::StreamExt;
 use ratatui_core::terminal::Terminal;
 use ratatui_crossterm::CrosstermBackend;
-use serde_json::Value;
+use serde_json::{Value, json};
 use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
 use thiserror::Error;
 use tokio::process::Command;
+use tokio::runtime::Handle;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::both::{Both, Who};
 use crate::keys::{Act, HELP};
+use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
 use crate::theme::Theme;
@@ -68,24 +69,21 @@ pub struct Start {
 pub enum CantShow {
     #[error(transparent)]
     Server(#[from] NoServer),
-    #[error("The server keeps ending. Run `cheaphand serve` to see why.")]
-    Unsteady,
+    /// There is no server, and why.
+    #[error("{0}")]
+    Away(String),
     #[error("The terminal can't be used: {0}.")]
     Terminal(#[from] io::Error),
 }
 
+/// Whose question it was, the machine that was asked, the question and the answer.
+type Answered = (Who, String, Ask, Result<Value, String>);
 type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
-type Reaching = Pin<Box<dyn Future<Output = Result<(Client, Events), NoServer>> + Send>>;
 
 /// The eye needs no more pictures than this.
 const FRAME: Duration = Duration::from_millis(16);
 /// How often what moves is drawn while nothing happens.
 const TICK: Duration = Duration::from_millis(120);
-/// How long to wait before another machine is tried again.
-const AGAIN: Duration = Duration::from_secs(5);
-/// How often the server may end within a minute before it isn't started again.
-const TRIES: usize = 3;
-
 /// Makes the terminal the window's.
 fn enter() -> io::Result<()> {
     enable_raw_mode()?;
@@ -180,10 +178,16 @@ struct App {
     window: Window,
     said: Said,
     from: Instant,
-    client: Option<Client>,
+    /// The connections, and the machine that the window is on; this one has no name.
+    fleet: Fleet,
+    on: String,
+    machines: Machines,
+    /// Whether the machine that the window is on can be asked, and ever could.
+    there: bool,
+    was_there: bool,
     /// Requests that wait for the connection.
     held: Vec<(Who, Ask)>,
-    answers: mpsc::UnboundedSender<(Who, Ask, Result<Value, String>)>,
+    answers: mpsc::UnboundedSender<Answered>,
     notices: u64,
     pictures: u64,
     titled: String,
@@ -193,28 +197,50 @@ struct App {
     background: Option<bool>,
 }
 
+/// The name that the first machine has among the others.
+fn name_of(place: &Place) -> String {
+    match place {
+        Place::Host(h) => h.to_string(),
+        p => p.name(),
+    }
+}
+
+/// A session to go on with, and the machine that it is on; this one has no name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub machine: String,
+    pub session: String,
+}
+
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
-pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
+pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let plain = clipboard::set("NO_COLOR");
     let known = plain || matches!(st.theme.as_str(), "dark" | "light");
     let background = (!known).then(is_light);
     let theme = theme_of(&st.theme, st.colorblind, background);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
-    // Each folder has its own history, also one of the same path on another machine.
-    let whose = match chat.host.as_str() {
-        "" => st.cwd.clone(),
-        host => format!("{host}:{}", st.cwd),
-    };
-    let (said, history) = Said::open(&st.home, &whose);
-    chat.history = History::new(history);
+    let said = history_of(&st.home, &mut chat);
     chat.keys_help = HELP;
     chat.open(&st.resume);
     if !st.message.is_empty() {
         chat.typed(&st.message, st.message.len());
         chat.submit(false);
     }
-    let link = st.link.take();
+    let on = name_of(&st.place);
+    let program = match &st.place {
+        Place::Here { program, .. } => program.clone(),
+        _ => std::env::current_exe().unwrap_or_default(),
+    };
+    let log = st.log.as_ref().and_then(|l| l.try_clone().ok());
+    let (fleet, told) = Fleet::new(
+        st.home.clone(),
+        program,
+        st.own.clone(),
+        log,
+        Handle::current(),
+    );
+    fleet.join(&on, st.place.clone(), st.link.take(), false);
     let held = Held::new()?;
     let window = window()?;
     let (answers, answered) = mpsc::unbounded_channel();
@@ -224,7 +250,11 @@ pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
         window,
         said,
         from: Instant::now(),
-        client: None,
+        fleet,
+        on,
+        machines: Machines::default(),
+        there: false,
+        was_there: false,
         held: Vec::new(),
         answers,
         notices: 0,
@@ -234,70 +264,43 @@ pub async fn run(mut st: Start) -> Result<Option<String>, CantShow> {
         status: Status::default(),
         background,
     };
-    let done = app.turn(link, answered).await;
+    let done = app.turn(told, answered).await;
     drop(held);
     done?;
     let c = &app.both.main.chat;
-    Ok((c.has_talk() && !c.session.is_empty()).then(|| c.session.clone()))
+    Ok((c.has_talk() && !c.session.is_empty()).then(|| Left {
+        machine: app.on.clone(),
+        session: c.session.clone(),
+    }))
 }
 
-fn reaching(st: &Start, pause: Duration) -> Reaching {
-    let (place, own) = (st.place.clone(), st.own.clone());
-    let log = st.log.as_ref().and_then(|l| l.try_clone().ok());
-    Box::pin(async move {
-        sleep(pause).await;
-        join(&place, own, false, log).await
-    })
-}
-
-/// The wire to another machine was cut, or is there again.
-async fn cut_of(cut: &mut Option<watch::Receiver<Option<String>>>) -> Option<String> {
-    if let Some(c) = cut
-        && c.changed().await.is_ok()
-    {
-        return c.borrow_and_update().clone();
-    }
-    pending().await
-}
-
-async fn event_of(events: &mut Option<Events>) -> Option<(String, cheaphand_protocol::Happened)> {
-    match events {
-        Some(e) => e.recv().await,
-        None => pending().await,
-    }
-}
-
-async fn link_of(r: &mut Option<Reaching>) -> Result<(Client, Events), NoServer> {
-    match r {
-        Some(f) => f.await,
-        None => pending().await,
-    }
+/// Each folder has its own history, also one of the same path on another machine.
+fn history_of(home: &Path, chat: &mut Chat) -> Said {
+    let whose = match chat.host.as_str() {
+        "" => chat.cwd.clone(),
+        host => format!("{host}:{}", chat.cwd),
+    };
+    let (said, history) = Said::open(home, &whose);
+    chat.history = History::new(history);
+    said
 }
 
 impl App {
     async fn turn(
         &mut self,
-        first: Option<(Client, Events)>,
-        mut answered: mpsc::UnboundedReceiver<(Who, Ask, Result<Value, String>)>,
+        mut told: mpsc::UnboundedReceiver<Told>,
+        mut answered: mpsc::UnboundedReceiver<Answered>,
     ) -> Result<(), CantShow> {
         let mut input = Some(EventStream::new());
-        let mut events: Option<Events> = None;
-        let mut link: Option<Reaching> = Some(match first {
-            Some(l) => Box::pin(async { Ok(l) }),
-            None => reaching(&self.st, Duration::ZERO),
-        });
-        let mut cut = None;
-        let mut was_there = false;
-        let mut ends: Vec<Instant> = Vec::new();
         let mut hup = signal(SignalKind::hangup())?;
         let mut term = signal(SignalKind::terminate())?;
-        let (told, mut tells) = mpsc::unbounded_channel();
+        let (says, mut tells) = mpsc::unbounded_channel();
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
         loop {
             self.both.set_now(self.from.elapsed().as_millis() as u64);
             self.carry_out()?;
-            self.status.look(&self.both.main.chat, &told);
+            self.status.look(&self.both.main.chat, &says);
             self.recolor();
             if self.leaving.is_some() {
                 break;
@@ -344,53 +347,26 @@ impl App {
                         self.repaint()?;
                     }
                 }
-                e = event_of(&mut events) => {
-                    if let Some((session, h)) = e {
-                        self.both.happened(&session, h);
-                        // Much comes at once while an answer is written.
-                        while let Some((s, h)) = events.as_mut().and_then(|e| e.try_recv().ok()) {
-                            self.both.happened(&s, h);
-                        }
-                    } else {
-                        ends.retain(|t| t.elapsed() < Duration::from_mins(1));
-                        ends.push(Instant::now());
-                        if ends.len() > TRIES {
-                            return Err(CantShow::Unsteady);
-                        }
-                        events = None;
-                        self.client = None;
-                        self.held.clear();
-                        self.both.renew();
-                        link = Some(reaching(&self.st, Duration::ZERO));
+                Some(t) = told.recv() => {
+                    self.told(t)?;
+                    // Much comes at once while an answer is written.
+                    while let Ok(t) = told.try_recv() {
+                        self.told(t)?;
                     }
                 }
-                Some((who, ask, answer)) = answered.recv() => {
+                Some((who, of, ask, answer)) = answered.recv() => {
                     // What an old connection didn't answer was asked again.
-                    if self.client.is_some() {
+                    if self.there && of == self.on {
+                        let settings = matches!(ask, Ask::Settings { .. } | Ask::Set { .. });
+                        if let Ok(v) = &answer
+                            && settings
+                            && of.is_empty()
+                        {
+                            self.machines.follow(&self.fleet, v, None);
+                        }
                         self.both.answered(who, ask, answer);
                     }
                 }
-                l = link_of(&mut link) => {
-                    let (client, e) = match l {
-                        Err(why) if was_there && !self.both.main.chat.host.is_empty() => {
-                            self.both.main.chat.cut = Some(why.to_string());
-                            link = Some(reaching(&self.st, AGAIN));
-                            dirty = true;
-                            continue;
-                        }
-                        l => l?,
-                    };
-                    link = None;
-                    was_there = true;
-                    self.both.main.chat.cut = None;
-                    cut = client.far().is_some().then(|| client.cut());
-                    events = Some(e);
-                    self.client = Some(client);
-                    for (who, a) in std::mem::take(&mut self.held) {
-                        self.send(who, a);
-                    }
-                }
-                why = cut_of(&mut cut) => self.both.main.chat.cut = why,
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
@@ -400,16 +376,192 @@ impl App {
         }
         if self.leaving == Some(Leaving::Close) {
             let session = self.both.main.chat.session.clone();
-            if let Some(c) = self.client.as_ref().filter(|_| !session.is_empty()) {
+            let c = self.fleet.client(&self.on);
+            if let Some(c) = c.filter(|_| !session.is_empty()) {
                 // The server ends it whether or not this waits, but it has to hear of it.
                 let most = Duration::from_millis(if c.far().is_some() { 2000 } else { 500 });
                 let _ = tokio::time::timeout(most, c.close(&session)).await;
             }
         }
-        if let Some(c) = self.client.take().filter(|c| c.far().is_some()) {
-            c.end().await;
+        self.fleet.end().await;
+        Ok(())
+    }
+
+    /// Takes in what a machine, or the way to it, has to tell.
+    fn told(&mut self, t: Told) -> Result<(), CantShow> {
+        let Told { machine, news } = t;
+        self.machines.news(&machine, &news);
+        if let Some(what) = self.machines.says.take()
+            && machine != self.on
+        {
+            self.both.main.chat.flash(what);
+        }
+        if machine != self.on {
+            return Ok(());
+        }
+        let first = self.is_first();
+        let c = &mut self.both.main.chat;
+        match news {
+            News::Up(home) => {
+                // One that the command line named has it from there.
+                if !home.is_empty() && !first {
+                    c.home = home;
+                }
+                c.cut = None;
+                self.there = true;
+                self.was_there = true;
+                for (who, a) in std::mem::take(&mut self.held) {
+                    self.send(who, a);
+                }
+            }
+            News::Happened(session, h) => self.both.happened(&session, h),
+            News::Cut(why, door) => {
+                c.cut = why.map(|w| {
+                    if door {
+                        format!("{w} /machine {} lets you sign in", self.on)
+                    } else {
+                        w
+                    }
+                });
+            }
+            News::Lost => {
+                self.there = false;
+                self.held.clear();
+                self.both.renew();
+            }
+            // Without its first machine the window has nothing to show.
+            News::Away(why) | News::Stuck(_, why)
+                if self.on.is_empty() || !self.was_there && first =>
+            {
+                return Err(CantShow::Away(why));
+            }
+            News::Away(why) | News::Stuck(_, why) => {
+                self.there = false;
+                c.cut = Some(why);
+            }
+            News::Joining => {
+                if self.was_there && !self.there && !self.on.is_empty() && c.cut.is_none() {
+                    c.cut = Some(String::new());
+                }
+            }
+            News::Known(_) | News::Doing(_) | News::Asks(_) => {}
         }
         Ok(())
+    }
+
+    /// Whether the window is on the machine that it began on.
+    fn is_first(&self) -> bool {
+        self.on == name_of(&self.st.place)
+    }
+
+    /// Goes to a session on another machine, or begins one there.
+    fn go(&mut self, host: &str, session: &str, cwd: &str) {
+        let to = if host == HERE { "" } else { host };
+        if !self.fleet.has(to) {
+            let why = format!("{} isn't on the list of machines any more.", short(to));
+            return self.both.main.chat.flash(why);
+        }
+        let old = &self.both.main.chat;
+        if !old.session.is_empty() && self.there {
+            // Without anybody watching it finishes its turn.
+            let left = json!({"session": old.session});
+            drop(self.fleet.call(&self.on, "session.leave", left));
+        }
+        let home = match self.machines.home(to) {
+            Some(h) if !to.is_empty() => h.to_owned(),
+            _ => self.st.user_home.clone(),
+        };
+        let mut opening = OpenSession::default();
+        if to.is_empty() {
+            opening.env.clone_from(&self.st.opening.env);
+        }
+        let mut chat = Chat::new(cwd, &home, opening);
+        chat.host = short(to);
+        chat.now = old.now;
+        chat.settings = old.settings.clone();
+        chat.keys_help = HELP;
+        self.said = history_of(&self.st.home, &mut chat);
+        chat.open(session);
+        to.clone_into(&mut self.on);
+        self.there = self.fleet.client(to).is_some() && self.machines.why(to).is_none();
+        self.was_there = true;
+        self.held.clear();
+        if !self.there {
+            chat.cut = Some(self.machines.why(to).unwrap_or_default().to_owned());
+        }
+        let text = self.both.main.editor.text().to_owned();
+        self.both = Both::new(Screen::new(chat, self.both.main.theme));
+        self.both.main.editor.set(&text);
+        self.both.main.typed();
+    }
+
+    /// Does what is wanted of the other machines.
+    fn with_machines(&mut self, w: MachineWish) {
+        if !matches!(self.st.place, Place::Here { .. }) {
+            let on = self.st.place.name();
+            let why = format!(
+                "This window is for {on} alone. Start cheaphand without --host to have several machines in it."
+            );
+            return self.both.main.chat.note(why);
+        }
+        let menu = match w {
+            MachineWish::Show(n) if n.is_empty() => {
+                let home = Path::new(&self.st.user_home);
+                Some(self.machines.menu(&self.on, home))
+            }
+            MachineWish::Show(n) if self.machines.has(&n) => self.machines.menu_of(&n),
+            MachineWish::Show(n) | MachineWish::Add(n) => {
+                if n.parse::<cheaphand_client::Host>().is_err() || n.contains([',', ' ']) {
+                    let why = format!(
+                        "{n:?} names no machine. Write it as ssh takes it, such as user@box."
+                    );
+                    return self.both.main.chat.error(why);
+                }
+                self.change_list(&n, true);
+                self.both
+                    .main
+                    .chat
+                    .flash(format!("Connecting to {}…", short(&n)));
+                None
+            }
+            MachineWish::Remove(n) => {
+                if n == self.on {
+                    self.go(HERE, "", "");
+                }
+                self.change_list(&n, false);
+                None
+            }
+            MachineWish::Begin(n) => {
+                let cwd = if n == HERE {
+                    self.st.cwd.clone()
+                } else {
+                    String::new()
+                };
+                self.go(&n, "", &cwd);
+                None
+            }
+            MachineWish::Reach(n) => {
+                self.fleet.again(&n);
+                None
+            }
+            MachineWish::Mend(n) => {
+                self.fleet.mend(&n);
+                None
+            }
+        };
+        if menu.is_some() {
+            self.both.main.chat.menu = menu;
+        }
+    }
+
+    fn change_list(&mut self, name: &str, on: bool) {
+        let change = self.machines.list_with(name, on);
+        // It holds at once, so that ssh may ask now for the one that is new.
+        let as_set = json!({"settings": [change]});
+        self.machines
+            .follow(&self.fleet, &as_set, on.then_some(name));
+        let answer = self.fleet.call("", "settings.set", change);
+        tokio::spawn(async move { drop(answer.await) });
     }
 
     /// Takes on the colors that the settings name by now.
@@ -441,6 +593,14 @@ impl App {
     }
 
     fn input(&mut self, e: Event) -> Act {
+        if self.machines.asks() {
+            match e {
+                Event::Key(k) => self.machines.key(&self.fleet, k),
+                Event::Paste(t) => self.machines.paste(&t),
+                _ => {}
+            }
+            return Act::Nothing;
+        }
         match e {
             Event::Key(k) => return self.both.key(k),
             Event::Mouse(m) => self.both.mouse(m),
@@ -466,9 +626,13 @@ impl App {
             queue!(self.window.backend_mut(), SetTitle(shown))?;
             self.titled = title;
         }
-        let screen = &mut self.both;
+        let (screen, machines) = (&mut self.both, &self.machines);
         self.window.draw(|f| {
-            if let Some(at) = screen.draw(f.buffer_mut()) {
+            let mut at = screen.draw(f.buffer_mut());
+            if machines.asks() {
+                at = machines.draw(f.buffer_mut(), &screen.main.theme);
+            }
+            if let Some(at) = at {
                 f.set_cursor_position(at);
             }
         })?;
@@ -496,6 +660,8 @@ impl App {
                     let _ = self.said.add(&text);
                 }
                 Effect::Leave(how) => self.leaving = Some(how),
+                Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),
+                Effect::Machine(w) => self.with_machines(w),
                 Effect::Draft(_) | Effect::Beside(_) => {}
             }
         }
@@ -503,15 +669,22 @@ impl App {
     }
 
     fn send(&mut self, who: Who, a: Ask) {
-        let Some(c) = &self.client else {
+        if !self.there {
             return self.held.push((who, a));
-        };
+        }
         let (method, params) = a.request();
-        let answer = c.call(&method, params);
-        let back = self.answers.clone();
+        let answer = self.fleet.call(&self.on, &method, params);
+        let answer = async move { answer.await.map_err(|e| e.message) };
+        let (back, on) = (self.answers.clone(), self.on.clone());
+        if matches!(&a, Ask::Sessions { cwd } if cwd.is_empty()) {
+            let all = self.machines.sessions(&self.fleet, &on, answer);
+            tokio::spawn(async move {
+                let _ = back.send((who, on, a, all.await));
+            });
+            return;
+        }
         tokio::spawn(async move {
-            let r = answer.await.map_err(|e| e.message);
-            let _ = back.send((who, a, r));
+            let _ = back.send((who, on, a, answer.await));
         });
     }
 

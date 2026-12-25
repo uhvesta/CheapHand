@@ -87,9 +87,15 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         colorblind: h.config.raw["colorblind"] == true,
     })
     .await?;
-    if let Some(id) = session {
-        let short: String = id.chars().take(8).collect();
-        say(format!("To go on with this session: cheaphand -r {short}"));
+    if let Some(l) = session {
+        let short: String = l.session.chars().take(8).collect();
+        let to = match l.machine.as_str() {
+            "" => String::new(),
+            m => format!("--host {m} "),
+        };
+        say(format!(
+            "To go on with this session: cheaphand {to}-r {short}"
+        ));
     }
     Ok(ExitCode::SUCCESS)
 }

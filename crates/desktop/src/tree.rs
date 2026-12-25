@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cheaphand_client::Need;
 use cheaphand_protocol::{About, SessionEntry, Standing};
 use cheaphand_text::one_line;
 
@@ -72,35 +73,42 @@ impl Group {
 }
 
 /// Another computer whose sessions show here too.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Machine {
+    /// As `ssh` takes it.
     pub name: String,
     pub state: Reach,
+    /// Why it is away, and what it takes to change that.
+    pub why: String,
+    pub need: Option<Need>,
+    /// The connection is only taken up again once the user signs in.
+    pub door: bool,
+    /// The user's home directory there.
+    pub home: String,
+    /// There is a connection. It takes requests also while its wire is cut, and they arrive later.
+    pub linked: bool,
+    /// The user wants to hear when it is there.
+    pub wanted: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Reach {
+    #[default]
     Up,
     Joining,
     Away,
 }
 
-impl Reach {
-    const fn words(self) -> &'static str {
-        match self {
-            Self::Up => "",
-            Self::Joining => "connecting",
-            Self::Away => "away",
-        }
-    }
-}
-
 impl Machine {
-    /// This one.
-    const fn here() -> Self {
-        Self {
-            name: String::new(),
-            state: Reach::Up,
+    const fn words(&self) -> &'static str {
+        match (self.state, self.need) {
+            (Reach::Up, _) => "",
+            (Reach::Joining, _) => "connecting",
+            (Reach::Away, _) if self.door => "sign in",
+            (Reach::Away, None) => "away",
+            (Reach::Away, Some(Need::SignIn)) => "sign in",
+            (Reach::Away, Some(Need::Program | Need::Runtime)) => "needs setup",
+            (Reach::Away, Some(Need::Other)) => "stopped",
         }
     }
 }
@@ -142,8 +150,9 @@ pub struct Node {
     pub forked: bool,
     /// An agent started it.
     pub made: bool,
-    /// The machine that it is on, or nothing for this one.
+    /// The machine that it is on, or nothing for this one, and whether that isn't there now.
     pub host: String,
+    pub away: bool,
     pub group: Group,
     pub depth: usize,
     pub front: bool,
@@ -227,7 +236,7 @@ pub fn rows(d: &Desk) -> Vec<Row> {
             out.push(Row::Group { group, count, on });
         }
     }
-    let here = Machine::here();
+    let here = Machine::default();
     for m in std::iter::once(&here).chain(&d.machines) {
         let there = |n: &&(Node, usize)| n.0.host == m.name && n.0.group != Group::Archived;
         let on = d.machine.as_ref() == Some(&m.name);
@@ -236,7 +245,7 @@ pub fn rows(d: &Desk) -> Vec<Row> {
                 count: nodes.iter().filter(there).count(),
                 on,
                 name: m.name.clone(),
-                about: m.state.words(),
+                about: m.words(),
                 up: m.state == Reach::Up,
             });
         }
@@ -271,11 +280,20 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
     // That it is a fork shows beside its title, which has no room to lose.
     let bare = title.rsplit_once(" (fork").map(|x| x.0.to_owned());
     let forked = bare.is_some() && s.is_some_and(|s| s.how == "fork");
-    let group = Group::now(s, t);
+    let mut group = Group::now(s, t);
     let made = s.is_some_and(|s| s.how == "agent");
+    let host = s.map(|s| s.host.clone());
+    let host = host.or_else(|| t.map(|t| t.chat.host.clone()));
+    let host = host.unwrap_or_default();
+    let away = !host.is_empty() && !d.is_up(&host);
+    if away && group.calls() {
+        // What goes on there now, nobody knows.
+        group = Group::of(s.map(|s| s.about.standing).unwrap_or_default());
+    }
     Node {
         made,
-        host: s.map(|s| s.host.clone()).unwrap_or_default(),
+        away,
+        host,
         open: d.shows(&session),
         talk: t.map(|t| t.id),
         cwd: cwd.unwrap_or_default(),

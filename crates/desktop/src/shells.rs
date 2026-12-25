@@ -6,7 +6,7 @@ use cheaphand_protocol::{Event, ShellInfo};
 use serde_json::{Value, json};
 use tca::Effect;
 
-use crate::desk::{Action, Desk, Desking, Linked};
+use crate::desk::{Action, Desk, Desking};
 use crate::pair::Pairing;
 use crate::screen::{Screen, Terminal, Ways};
 use crate::tree::name_of;
@@ -16,6 +16,7 @@ use crate::tree::name_of;
 pub enum Typing {
     Opened {
         id: u64,
+        host: String,
         answer: Result<Value, String>,
     },
     /// Keys for the terminal in view.
@@ -65,8 +66,8 @@ impl Desk {
 
 impl Desking {
     /// Asks for something whose answer doesn't matter.
-    fn ask_only(&self, method: &str, params: Value) -> Effect<Action> {
-        let answer = self.world.server.call(method, params);
+    fn ask_only(&self, host: &str, method: &str, params: Value) -> Effect<Action> {
+        let answer = self.call(host, method, params);
         Effect::future(async move {
             drop(answer.await);
             Action::Terminal(Typing::Done)
@@ -76,22 +77,29 @@ impl Desking {
     /// Has the server send what the agent of the session in view writes, while somebody looks, and
     /// the files that show.
     pub(crate) fn mind_pair(&self, d: &mut Desk) -> Effect<Action> {
-        let want = if d.pair.open && d.linked == Linked::Up {
+        let host = d.host_in_view().to_owned();
+        let want = if d.pair.open && d.takes(&host) {
             d.in_view().chat.session.clone()
         } else {
             String::new()
         };
         let mut out = Vec::new();
-        if d.pair.session != want && d.linked == Linked::Up {
+        if d.pair.session != want {
             let was = d.pair.session.clone();
+            let was_on = d.pair.host.clone();
             if d.pair.open {
                 d.pair.turn_to(&want);
             } else {
                 d.pair.session.clear();
             }
-            for (session, on) in [(was, false), (want, true)] {
-                if !session.is_empty() {
-                    out.push(self.ask_only("session.pair", json!({"session": session, "on": on})));
+            d.pair.host.clone_from(&host);
+            for (session, host, on) in [(was, was_on, false), (want, host.clone(), true)] {
+                if !session.is_empty() && d.takes(&host) {
+                    out.push(self.ask_only(
+                        &host,
+                        "session.pair",
+                        json!({"session": session, "on": on}),
+                    ));
                 }
             }
         }
@@ -100,7 +108,7 @@ impl Desking {
             let cwd = d.in_view().chat.cwd.clone();
             for path in wants {
                 let params = json!({"cwd": cwd, "path": path});
-                let answer = self.world.server.call("file.read", params);
+                let answer = self.call(&host, "file.read", params);
                 out.push(Effect::future(async move {
                     let answer = answer.await;
                     Action::Pair(Pairing::Read { path, answer })
@@ -112,7 +120,7 @@ impl Desking {
 
     pub(crate) fn new_terminal(&self, d: &mut Desk) -> Effect<Action> {
         let c = &d.in_view().chat;
-        let (session, cwd) = (c.session.clone(), c.cwd.clone());
+        let (session, cwd, host) = (c.session.clone(), c.cwd.clone(), c.host.clone());
         let mut name = name_of(&cwd).to_owned();
         let n = d.terminals.iter().filter(|t| t.session == session).count();
         if n > 0 {
@@ -125,6 +133,7 @@ impl Desking {
         d.terminals.push(Terminal {
             id,
             session: session.clone(),
+            host: host.clone(),
             name,
             screen: Screen::new(columns, rows),
             shell: String::new(),
@@ -132,10 +141,10 @@ impl Desking {
         });
         d.terminal.insert(session.clone(), id);
         let params = json!({"session": session, "cwd": cwd, "cols": columns, "rows": rows});
-        let answer = self.world.server.call("shell.open", params);
+        let answer = self.call(&host, "shell.open", params);
         Effect::future(async move {
             let answer = answer.await;
-            Action::Terminal(Typing::Opened { id, answer })
+            Action::Terminal(Typing::Opened { id, host, answer })
         })
     }
 
@@ -147,7 +156,7 @@ impl Desking {
         if t.shell.is_empty() || t.over {
             return self.closed(d, id);
         }
-        let answer = self.world.server.call("shell.list", json!({}));
+        let answer = self.call(&t.host, "shell.list", json!({}));
         Effect::future(async move {
             let answer = answer.await;
             Action::Terminal(Typing::Runs { id, answer })
@@ -157,7 +166,7 @@ impl Desking {
     fn closed(&self, d: &mut Desk, id: u64) -> Effect<Action> {
         match d.drop_terminal(id) {
             Some(t) if !t.shell.is_empty() && !t.over => {
-                self.ask_only("shell.close", json!({"shell": t.shell}))
+                self.ask_only(&t.host, "shell.close", json!({"shell": t.shell}))
             }
             _ => Effect::none(),
         }
@@ -165,14 +174,14 @@ impl Desking {
 
     pub(crate) fn with_terminal(&self, d: &mut Desk, it: Typing) -> Effect<Action> {
         match it {
-            Typing::Opened { id, answer } => {
+            Typing::Opened { id, host, answer } => {
                 let info = answer.and_then(|v| {
                     serde_json::from_value::<ShellInfo>(v).map_err(|e| e.to_string())
                 });
                 let Some(t) = d.terminals.iter_mut().find(|t| t.id == id) else {
                     // It was closed before it was there.
                     let shell = info.map(|i| i.id).unwrap_or_default();
-                    return self.ask_only("shell.close", json!({"shell": shell}));
+                    return self.ask_only(&host, "shell.close", json!({"shell": shell}));
                 };
                 match info {
                     Ok(i) => {
@@ -181,8 +190,8 @@ impl Desking {
                         let size = json!({"shell": i.id, "cols": columns, "rows": rows});
                         t.shell = i.id;
                         let early = std::mem::take(&mut d.early);
-                        let more = early.iter().filter_map(|e| self.shell_said(d, e));
-                        let more = more.chain([self.ask_only("shell.size", size)]);
+                        let more = { early.iter() }.filter_map(|(h, e)| self.shell_said(d, h, e));
+                        let more = more.chain([self.ask_only(&host, "shell.size", size)]);
                         return Effect::merge(more.collect::<Vec<_>>());
                     }
                     Err(why) => {
@@ -202,7 +211,7 @@ impl Desking {
                     return self.closed(d, id);
                 }
                 let params = json!({"shell": t.shell, "data": BASE64_STANDARD.encode(bytes)});
-                return self.ask_only("shell.write", params);
+                return self.ask_only(&t.host, "shell.write", params);
             }
             Typing::Size { columns, rows } => {
                 if let Some(t) = d.terminal_mut()
@@ -211,7 +220,7 @@ impl Desking {
                     t.screen.resize(columns, rows);
                     if !t.shell.is_empty() && !t.over {
                         let params = json!({"shell": t.shell, "cols": columns, "rows": rows});
-                        return self.ask_only("shell.size", params);
+                        return self.ask_only(&t.host, "shell.size", params);
                     }
                 }
             }
@@ -243,12 +252,16 @@ impl Desking {
     }
 
     /// Takes in what a shell wrote. Nothing if the event is about something else.
-    pub(crate) fn shell_said(&self, d: &mut Desk, e: &Event) -> Option<Effect<Action>> {
+    pub(crate) fn shell_said(&self, d: &mut Desk, host: &str, e: &Event) -> Option<Effect<Action>> {
         let (Event::ShellOutput { shell, .. } | Event::ShellEnded { shell }) = e else {
             return None;
         };
-        let Some(t) = d.terminals.iter_mut().find(|t| t.shell == *shell) else {
-            d.early.push(e.clone());
+        let Some(t) = d
+            .terminals
+            .iter_mut()
+            .find(|t| t.shell == *shell && t.host == host)
+        else {
+            d.early.push((host.to_owned(), e.clone()));
             return Some(Effect::none());
         };
         let Event::ShellOutput { at, anew, data, .. } = e else {
@@ -263,7 +276,7 @@ impl Desking {
         }
         t.screen
             .write(&BASE64_STANDARD.decode(data).unwrap_or_default());
-        Some(self.ask_only("shell.got", json!({"shell": shell, "at": at})))
+        Some(self.ask_only(host, "shell.got", json!({"shell": shell, "at": at})))
     }
 }
 

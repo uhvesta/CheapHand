@@ -1,113 +1,122 @@
-//! The server of this computer, and the files beside it.
+//! The servers of this computer and of others, and the files beside them.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use std::time::Instant;
 
-use cheaphand_client::{Client, Place, Said, join};
+use cheaphand_client::{Fleet, Hush, News, Place, Said, Told, ssh_names};
 use cheaphand_view::Notice;
 use serde_json::Value;
 use tca::{BoxFuture, Sender};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::desk::Action;
 use crate::world::{Desktop, Link, Server};
 
-/// How often the server may end within a minute before that is said.
-const TRIES: usize = 3;
-/// The pause before the next try.
-const PAUSE: Duration = Duration::from_secs(3);
-
-/// Reaches the server of a place, starts it where none runs, and joins it again when it is lost.
+/// Reaches the server of a place and those of other machines, starts them where none run, and joins
+/// them again when they are lost.
 pub struct LiveServer {
     place: Place,
-    log: Option<File>,
-    client: Arc<Mutex<Option<Client>>>,
-}
-
-fn whole(c: &Mutex<Option<Client>>) -> MutexGuard<'_, Option<Client>> {
-    c.lock().unwrap_or_else(PoisonError::into_inner)
+    user_home: PathBuf,
+    fleet: Fleet,
+    told: Mutex<Option<UnboundedReceiver<Told>>>,
 }
 
 impl LiveServer {
-    pub fn new(place: Place, log: Option<File>) -> Self {
+    /// `home` is cheaphand's folder here, and `program` its program, which other machines may lack.
+    pub fn new(
+        place: Place,
+        home: &Path,
+        program: PathBuf,
+        user_home: &str,
+        log: Option<File>,
+        runtime: &Handle,
+    ) -> Self {
+        let (fleet, told) = Fleet::new(home.to_owned(), program, None, log, runtime.clone());
         Self {
             place,
-            log,
-            client: Arc::default(),
+            user_home: user_home.into(),
+            fleet,
+            told: Mutex::new(Some(told)),
         }
     }
 
-    /// Leaves the server once everything that was asked for is said.
+    /// Leaves the servers once everything that was asked for is said.
     pub fn end(&self) -> impl Future<Output = ()> + Send + use<> {
-        let client = whole(&self.client).take();
-        async move {
-            if let Some(c) = client {
-                c.end().await;
-            }
-        }
+        let fleet = self.fleet.clone();
+        async move { fleet.end().await }
     }
 }
 
 impl Server for LiveServer {
     fn link(&self, tell: Sender<Action>) -> BoxFuture<()> {
-        let place = self.place.clone();
-        let log = self.log.as_ref().and_then(|l| l.try_clone().ok());
-        let slot = self.client.clone();
+        let told = self.told.lock().ok().and_then(|mut t| t.take());
+        let (fleet, place) = (self.fleet.clone(), self.place.clone());
+        let home = self.user_home.clone();
         Box::pin(async move {
-            let say = |l| tell.send(Action::Link(l));
-            let mut ends: Vec<Instant> = Vec::new();
-            loop {
-                let log = log.as_ref().and_then(|l| l.try_clone().ok());
-                match join(&place, None, false, log).await {
-                    Ok((client, mut events)) => {
-                        let mut cut = client.cut();
-                        let far = client.far().is_some();
-                        *whole(&slot) = Some(client);
-                        say(Link::Cut(None));
-                        say(Link::Up);
-                        loop {
-                            tokio::select! {
-                                biased;
-                                Ok(()) = cut.changed(), if far => {
-                                    let why = cut.borrow_and_update().clone();
-                                    say(Link::Cut(why));
-                                }
-                                e = events.recv() => {
-                                    let Some((session, h)) = e else { break };
-                                    tell.ready().await;
-                                    say(Link::Happened(session, h));
-                                }
-                            }
-                        }
-                        *whole(&slot) = None;
-                        say(Link::Lost);
-                    }
-                    Err(e) => {
-                        say(Link::Unreachable(e.to_string()));
-                        tokio::time::sleep(PAUSE).await;
-                    }
+            let Some(mut told) = told else { return };
+            fleet.join("", place, None, false);
+            tell.send(Action::Places {
+                last: fleet.last(),
+                names: ssh_names(&home),
+            });
+            while let Some(Told { machine, news }) = told.recv().await {
+                if matches!(news, News::Happened(..)) {
+                    tell.ready().await;
                 }
-                ends.retain(|t| t.elapsed() < Duration::from_mins(1));
-                ends.push(Instant::now());
-                if ends.len() > TRIES {
-                    let why = "The server keeps ending. Run `cheaphand serve` to see why.";
-                    say(Link::Unreachable(why.to_owned()));
-                    tokio::time::sleep(PAUSE).await;
+                if !machine.is_empty() {
+                    tell.send(Action::Far(machine, news));
+                    continue;
                 }
+                let l = match news {
+                    News::Up(_) => {
+                        tell.send(Action::Link(Link::Cut(None)));
+                        Link::Up
+                    }
+                    News::Happened(session, h) => Link::Happened(session, h),
+                    News::Cut(why, _) => Link::Cut(why),
+                    News::Lost => Link::Lost,
+                    News::Away(why) | News::Stuck(_, why) => Link::Unreachable(why),
+                    News::Known(_) | News::Joining | News::Doing(_) | News::Asks(_) => continue,
+                };
+                tell.send(Action::Link(l));
             }
         })
     }
 
-    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
-        let answer = whole(&self.client).as_ref().map(|c| c.call(method, params));
-        Box::pin(async move {
-            match answer {
-                Some(a) => a.await.map_err(|e| e.message),
-                None => Err("The server is gone.".to_owned()),
+    fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
+        let answer = self.fleet.call(machine, method, params);
+        Box::pin(async move { answer.await.map_err(|e| e.message) })
+    }
+
+    fn machines(&self, all: &[String], new: Option<&str>) {
+        for name in self.fleet.names() {
+            if !name.is_empty() && !all.contains(&name) {
+                self.fleet.part(&name, true);
             }
-        })
+        }
+        for name in all {
+            if let Ok(h) = name.parse()
+                && !self.fleet.has(name)
+            {
+                let asks = new == Some(name.as_str());
+                self.fleet.join(name, Place::Host(h), None, asks);
+            }
+        }
+    }
+
+    fn reach(&self, machine: &str, mend: bool) {
+        if mend {
+            self.fleet.mend(machine);
+        } else {
+            self.fleet.again(machine);
+        }
+    }
+
+    fn answer(&self, id: u64, says: Option<Hush>) {
+        self.fleet.answer(id, says);
     }
 }
 

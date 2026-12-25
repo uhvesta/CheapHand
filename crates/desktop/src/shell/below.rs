@@ -14,6 +14,7 @@ use super::talk::WIDE;
 use super::{Shell, icon};
 use crate::desk::{Action, Do};
 use crate::look::{Look, MONO};
+use crate::machines::short;
 
 /// Most lines of a list in view.
 const LIST: usize = 9;
@@ -526,6 +527,11 @@ impl Shell {
         let l = self.look;
         let more = c.questions.len() - 1;
         let who = q.agent.as_ref().and_then(|id| c.task_of(id));
+        let on = if c.host.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", short(&c.host))
+        };
         let (head, body, why, code) = match &q.subject {
             Subject::Permission {
                 tool, detail, why, ..
@@ -533,12 +539,12 @@ impl Shell {
                 let head = if tool == "sign-in" {
                     "Allow this?".to_owned()
                 } else {
-                    format!("Run {tool}?")
+                    format!("Run {tool}{on}?")
                 };
                 (head, plain_command(detail).into_owned(), why.as_str(), true)
             }
             Subject::Question { text, .. } => {
-                ("A question for you".to_owned(), text.clone(), "", false)
+                (format!("A question for you{on}"), text.clone(), "", false)
             }
         };
         let body = SelectableText::new("asked", body);
@@ -663,6 +669,12 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
     }
     if let Some(t) = c.flashed() {
         return (t.to_owned(), l.accent, false);
+    }
+    if c.cut.is_some() && !c.host.is_empty() {
+        // How far it is there meanwhile, nobody knows here.
+        let on = short(&c.host);
+        let text = format!("What you send goes once {on} is there again");
+        return (text, l.quiet, false);
     }
     if !c.questions.is_empty() {
         return ("Waiting for you".to_owned(), l.warn, false);

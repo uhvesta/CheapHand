@@ -360,6 +360,36 @@ async fn why_there_is_no_connection() {
     says(&b, &["--host", "box"], "box can't be reached");
 }
 
+/// A server that `ssh` started has no terminal, and must not get one from the user's own shells.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_there_leaves_the_server_alone() {
+    let Some(b) = Box::new(Script::new([])).await else {
+        return;
+    };
+    let ssh = format!("ssh -F {} box", b.at("ssh_config"));
+    let start = "'cd / && (exec setsid cheaphand serve > /dev/null 2>&1 < /dev/null &)'";
+    let line = format!("{ssh} \"PATH=\\$PATH:\\$HOME/.local/bin; sh -c {start}\"");
+    assert!(run(Command::new("sh").args(["-c", &line])).status.success());
+    let home = b.w.path("home");
+    let from = Instant::now();
+    let (client, mut events) = loop {
+        if let Ok(c) = cheaphand_client::connect(&home).await {
+            break c;
+        }
+        assert!(from.elapsed() < Duration::from_secs(10), "no server");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let cwd = b.w.path("work").display().to_string();
+    let open = json!({"session": "s", "cwd": cwd, "cols": 80, "rows": 20});
+    let shell = client.call("shell.open", open).await.unwrap();
+    let shell = json!({"shell": shell["id"]});
+    client.call("shell.close", shell).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(client.info().await.is_ok());
+    drop(client);
+    while events.recv().await.is_some() {}
+}
+
 /// A port that the user forwards by hand, as with `ssh -L`.
 #[tokio::test(flavor = "multi_thread")]
 async fn through_a_port_of_ones_own() {
@@ -403,4 +433,139 @@ async fn through_a_port_of_ones_own() {
     let mut t = open(&w.read("home/token"));
     t.sees("Hi there.");
     t.sees(&format!("on localhost:{port}"));
+}
+
+/// One window on this machine and two others: one that lets the user in at once, and one that is
+/// slow, that `ssh` doesn't know yet, and whose key has a passphrase.
+#[tokio::test(flavor = "multi_thread")]
+async fn several_machines_in_one_window() {
+    let counts = "for i in 1 2 3 4 5 6 7 8; do echo \"line $i\"; sleep 0.5; done";
+    let script = Script::new([bash(counts), says("It counted to **eight**.")]);
+    let (Some(a), Some(b), Some(mut here)) = (
+        Box::new(script).await,
+        Box::new(Script::new([says("Slowly, but I am here.")])).await,
+        World::new(Script::new([says("Here I am.")])).await,
+    ) else {
+        return;
+    };
+    here.set("details", json!("all"));
+    b.weather.speed.store(40_000, Ordering::Relaxed);
+    let locked = Command::new("ssh-keygen")
+        .args([
+            "-q",
+            "-p",
+            "-P",
+            "",
+            "-N",
+            "open sesame",
+            "-f",
+            &b.at("user"),
+        ])
+        .stdout(Stdio::null())
+        .status();
+    assert!(locked.unwrap().success());
+    fs::remove_file(b.at("known")).unwrap();
+    let read = |x: &Box| fs::read_to_string(x.at("ssh_config")).unwrap();
+    let slow = read(&b)
+        .replace("Host box", "Host slow")
+        .replace("accept-new", "ask");
+    fs::write(a.at("both"), read(&a) + &slow).unwrap();
+    let open = |args: &[&str]| {
+        let mut c = Command::new(program());
+        c.args(args)
+            .current_dir(here.path("work"))
+            .env_clear()
+            .envs(here.env())
+            .env("CHEAPHAND_SSH", format!("ssh -F {}", a.at("both")));
+        Window::of(c)
+    };
+    let mut t = open(&["hello"]);
+    t.sees("Here I am.");
+    t.press("/machine box\r");
+    let up = |t: &mut Window, name: &str| {
+        let from = Instant::now();
+        loop {
+            t.press("/machine\r");
+            t.sees("Machines");
+            let line = |l: &str| l.contains(name) && l.contains("connected");
+            let there = t.text().lines().any(line);
+            t.press("\u{1b}");
+            t.until("the list gone", |s| {
+                !s.contains("among") && !s.contains("Machines")
+            });
+            if there {
+                return;
+            }
+            assert!(from.elapsed() < Duration::from_secs(20), "{}", t.text());
+            sleep(Duration::from_millis(200));
+        }
+    };
+    up(&mut t, "box");
+    t.press("/machine slow\r");
+    t.sees("ssh asks, for slow");
+    t.sees("fingerprint is");
+    // Enter alone is no yes.
+    t.press("\r");
+    t.press("yes");
+    t.sees("> yes");
+    t.press("\r");
+    t.sees("Enter passphrase for key");
+    t.press("open sesame");
+    t.sees("> •••••••••••");
+    t.press("\r");
+    t.until("the way", |s| !s.contains("ssh asks"));
+    up(&mut t, "slow");
+    assert!(!String::from_utf8_lossy(&t.raw).contains("sesame"));
+    let list = here.read("home/config.json");
+    assert!(
+        list.contains("\"box\"") && list.contains("\"slow\""),
+        "{list}"
+    );
+
+    // A session there, whose wire is cut in the middle of a turn.
+    t.press("/machine box\r");
+    t.sees("New session there");
+    t.press("\r");
+    t.sees("on box");
+    t.sees("scripted");
+    t.press("count for me\r");
+    t.sees("line 2");
+    a.weather.there.send_replace(false);
+    t.sees("Connecting to box again");
+    sleep(Duration::from_secs(3));
+    a.weather.there.send_replace(true);
+    t.sees("It counted to eight.");
+    for n in 1..=8 {
+        let line = format!("line {n}");
+        assert!(t.text().matches(&line).count() <= 1, "{}", t.text());
+    }
+    // And one on the slow machine, straight from there.
+    t.press("/machine slow\r");
+    t.sees("New session there");
+    t.press("\r");
+    t.sees("on slow");
+    t.press("are you there?\r");
+    t.sees("Slowly, but I am here.");
+
+    // All are in one list, wherever the window is.
+    t.press("/resume hello\r");
+    t.sees("on this computer");
+    t.press("\r");
+    t.sees("Here I am.");
+    t.until("this machine", |s| !s.contains("on slow"));
+    t.press("\u{4}");
+    assert!(t.child.wait().unwrap().success());
+
+    // A machine that is away has its sessions in the list all the same.
+    a.weather.there.send_replace(false);
+    let mut t = open(&[]);
+    t.sees("scripted");
+    t.press("/resume count\r");
+    t.sees("on box");
+    t.press("\r");
+    t.sees("Connecting to box again");
+    a.weather.there.send_replace(true);
+    t.sees("It counted to eight.");
+    drop(t);
+    assert_eq!(b.w.model.asked().len(), 1);
 }

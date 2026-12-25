@@ -10,7 +10,8 @@ use cheaphand_view::{Body, Chat, Entry};
 use crate::beside::{Stands, What};
 use crate::changes::Changes;
 use crate::desk::{Action, Desk};
-use crate::tree::{Group, Reach, name_of, parents};
+use crate::machines::short;
+use crate::tree::{Group, name_of, parents};
 
 /// What the box over the window is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,10 @@ pub enum Purpose {
     Tag,
     Attach,
     New,
+    /// The other machines, adding one, and what to do with one.
+    Machines,
+    Machine,
+    OfMachine,
     /// The sub-agents of the session in view.
     Agents,
     /// What to add to the panel.
@@ -59,6 +64,17 @@ impl Purpose {
                 "Open one, to see what it does and talk to it",
             ),
             Self::Add => ("Add", "What", "Kept for you: the agent doesn't see it"),
+            Self::Machines => (
+                "Machines",
+                "A machine",
+                "Their sessions show in the tree, beside yours here",
+            ),
+            Self::Machine => (
+                "Add a machine",
+                "Its name, or user@box",
+                "It is reached with your own ssh",
+            ),
+            Self::OfMachine => ("Machine", "What to do", "Do something with this machine"),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
                 "Attach",
@@ -274,17 +290,27 @@ impl Desk {
         };
         let want = p.text.trim().to_lowercase();
         let here = &self.meant().to_owned();
+        let on = &self.host_of(here);
         let sessions = |go: &dyn Fn(&SessionEntry) -> Vec<Action>, but: &[&str]| -> Vec<Offer> {
             let fits = |s: &&SessionEntry| {
                 !but.contains(&s.id.as_str())
                     && s.about.standing != Standing::Archived
+                    // What is kept about a session can only name others on its own machine.
+                    && (p.purpose == Purpose::Go || s.host == *on)
                     && (self.title_of(&s.id).to_lowercase().contains(&want)
-                        || name_of(&s.cwd).to_lowercase().contains(&want))
+                        || name_of(&s.cwd).to_lowercase().contains(&want)
+                        || s.host.to_lowercase().contains(&want))
             };
             let all = self.sessions.iter().filter(fits).take(50);
             all.map(|s| Offer {
                 label: self.title_of(&s.id),
-                hint: self.path_of(&s.id).join(" / "),
+                hint: {
+                    let mut path = self.path_of(&s.id);
+                    if !s.host.is_empty() {
+                        path.insert(0, format!("on {}", short(&s.host)));
+                    }
+                    path.join(" / ")
+                },
                 icon: "",
                 group: Some(self.group_of(&s.id)),
                 go: go(s),
@@ -304,15 +330,17 @@ impl Desk {
                 })
                 .collect()
             }
-            Purpose::Go => sessions(
-                &|s| {
+            Purpose::Go => {
+                let go = |s: &SessionEntry| {
                     vec![Action::Go {
                         session: s.id.clone(),
                         cwd: s.cwd.clone(),
                     }]
-                },
-                &[],
-            ),
+                };
+                let mut out = sessions(&go, &[]);
+                out.extend(self.machine_offers(Purpose::Go, &p.text));
+                out
+            }
             Purpose::Stand => Standing::ALL
                 .into_iter()
                 .filter(|s| s.name().to_lowercase().contains(&want))
@@ -527,25 +555,8 @@ impl Desk {
                     })
                     .collect()
             }
-            Purpose::New => {
-                let machine = |name: &str, hint: &str, go: Action| Offer {
-                    label: name.to_owned(),
-                    hint: hint.to_owned(),
-                    icon: "machine",
-                    group: None,
-                    go: vec![go],
-                };
-                let mut out = vec![machine("This computer", "", Action::New(None))];
-                for m in &self.machines {
-                    let hint = match m.state {
-                        Reach::Up => "over ssh",
-                        Reach::Joining => "over ssh, connecting",
-                        Reach::Away => "over ssh, away right now",
-                    };
-                    out.push(machine(&m.name, hint, Action::On(m.name.clone())));
-                }
-                out.retain(|o| o.label.to_lowercase().contains(&want));
-                out
+            Purpose::New | Purpose::Machines | Purpose::Machine | Purpose::OfMachine => {
+                self.machine_offers(p.purpose, &p.text)
             }
             Purpose::Attach => {
                 let read = Attachment::read(&p.text);

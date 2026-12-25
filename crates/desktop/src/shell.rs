@@ -8,6 +8,7 @@ mod beside;
 mod cut;
 mod editor;
 mod entries;
+mod machines;
 mod pair;
 mod palette;
 mod panel;
@@ -192,6 +193,10 @@ pub struct Shell {
     seek: Entity<InputState>,
     search: Entity<InputState>,
     seek_archive: Entity<InputState>,
+    /// What `ssh` asks for, and the question that it is for.
+    secret: Entity<InputState>,
+    ssh_asks: u64,
+    ssh_box: FocusHandle,
     /// What is typed into the box over the window, and what that was for.
     ask: Entity<InputState>,
     asked: Option<Purpose>,
@@ -354,6 +359,9 @@ impl Shell {
             search,
             ask,
             seek_archive,
+            secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            ssh_asks: 0,
+            ssh_box: cx.focus_handle(),
             asked: None,
             focus: cx.focus_handle(),
             picker: cx.focus_handle(),
@@ -437,6 +445,12 @@ impl Shell {
         self.store.with_state(|d| d.in_view().chat.news())
     }
 
+    /// Whether the box over the window is there, for a test.
+    #[doc(hidden)]
+    pub fn has_palette(&self) -> bool {
+        self.store.with_state(|d| d.palette.is_some())
+    }
+
     /// The shells that are open, for a test.
     #[doc(hidden)]
     pub fn terminals(&self) -> Vec<u64> {
@@ -491,6 +505,7 @@ impl Shell {
             }
             self.mind_menu(d.picking().menu.as_ref(), window, cx);
             self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
+            self.mind_ssh(d.asked().map(|a| &a.1), window, cx);
             let look = (
                 c.setting("theme").to_owned(),
                 c.setting("colorblind") == "true",
@@ -793,6 +808,9 @@ impl Shell {
     }
 
     fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ssh_asks != 0 {
+            return self.answer_ssh(false, window, cx);
+        }
         if self.asked.is_some() {
             return self.send(Action::Palette(None), window, cx);
         }
@@ -905,8 +923,10 @@ impl Render for Shell {
             .on_action(move |_: &NextPermissions, window, cx| permissions(&(), window, cx))
             .on_action(move |_: &ToBackground, window, cx| behind(&(), window, cx))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| {
-                this.send(Action::New(None), window, cx);
-                this.write_on(window, cx);
+                this.send(Action::Add, window, cx);
+                if this.store.with_state(|d| d.palette.is_none()) {
+                    this.write_on(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
                 this.open_folder(window, cx);
@@ -972,5 +992,6 @@ impl Render for Shell {
                     .when(panel, |e| e.child(self.panel(window, cx))),
             )
             .children(self.palette(window, cx))
+            .children(self.ssh(cx))
     }
 }

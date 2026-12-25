@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cheaphand_client::Hush;
 use cheaphand_protocol::Happened;
 use cheaphand_view::Notice;
 use serde_json::Value;
@@ -27,9 +28,19 @@ pub trait Server: Send + Sync {
     /// polled.
     fn link(&self, tell: Sender<Action>) -> BoxFuture<()>;
 
-    /// Sends a request before it returns, so that requests keep their order. The answer comes with
-    /// what is returned.
-    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>>;
+    /// Sends a request to a machine, or with no name to this one, before it returns, so that
+    /// requests keep their order. The answer comes with what is returned.
+    fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>>;
+
+    /// Keeps up connections to these machines and no others, and tells what comes of them as
+    /// [`Action::Far`]. For the one that is new `ssh` may ask at once.
+    fn machines(&self, all: &[String], new: Option<&str>);
+
+    /// Tries a machine again, with `mend` after putting there what it lacks. `ssh` may ask.
+    fn reach(&self, machine: &str, mend: bool);
+
+    /// Gives `ssh` the answer to a question, or none.
+    fn answer(&self, id: u64, says: Option<Hush>);
 }
 
 /// The computer around the window.

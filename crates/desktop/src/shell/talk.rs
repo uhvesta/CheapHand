@@ -230,13 +230,14 @@ impl Shell {
     pub(super) fn talk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
-        let (front, place, bare, wrong) = store.with_state(|d| {
+        let (front, place, bare, wrong, away) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let bare = c.entries.iter().all(|e| matches!(e.body, Body::Hello));
             // A folder of cheaphand's own is nobody's to see.
             let own = c.cwd.contains("/.cheaphand/spaces/");
             let place = if own { String::new() } else { c.place() };
-            (d.front, place, bare, trouble(&d.linked, &l))
+            let away = self.out_of_reach(d, cx);
+            (d.front, place, bare, trouble(&d.linked, &l), away)
         });
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
@@ -264,6 +265,7 @@ impl Shell {
                     .child(icon("warning", 16.).text_color(color))
                     .child(div().flex_1().min_w_0().child(why))
             }))
+            .children(away)
             .children(self.over(cx))
             .child(
                 div()

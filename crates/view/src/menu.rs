@@ -20,7 +20,11 @@ pub enum Pick {
     Session {
         id: String,
         cwd: String,
+        /// The machine that it is on, if that is another one than this conversation's.
+        host: String,
     },
+    /// Something about the other machines.
+    Machine(MachineWish),
     /// The sessions of every folder.
     AllSessions,
     Copy(String),
@@ -73,6 +77,26 @@ pub enum Pick {
     Nothing,
 }
 
+/// The name of the machine that the window runs on, where others are named. It is none that `ssh`
+/// takes.
+pub const HERE: &str = "-";
+
+/// What the user wants of another machine. Only the front end knows which there are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MachineWish {
+    /// Shows them all, or with a name what can be done with that one. One that isn't known yet is
+    /// added.
+    Show(String),
+    Add(String),
+    Remove(String),
+    /// Begins a session there.
+    Begin(String),
+    /// Tries to reach it now.
+    Reach(String),
+    /// Puts there what it lacks.
+    Mend(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
@@ -122,7 +146,7 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub(crate) fn new(title: impl Into<String>, items: Vec<Item>) -> Self {
+    pub fn new(title: impl Into<String>, items: Vec<Item>) -> Self {
         Self {
             title: title.into(),
             items,

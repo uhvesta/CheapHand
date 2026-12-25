@@ -187,8 +187,8 @@ pub(crate) async fn run(env: Env, t: &Task) -> Result<ExitCode, Stop> {
         colorblind: config.raw["colorblind"] == true,
     })
     .await?;
-    if let Some(id) = session {
-        let short: String = id.chars().take(8).collect();
+    if let Some(l) = session {
+        let short: String = l.session.chars().take(8).collect();
         let to = match (&t.host, &t.connect) {
             (Some(_), _) => {
                 let (p, _) = place_of(&env, t)?;

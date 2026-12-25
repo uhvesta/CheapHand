@@ -12,6 +12,7 @@ use gpui::{
 use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
+use crate::machines::{Fleet, short};
 use crate::tree::{Group, Node, Row, rows};
 
 pub(super) const ROW: f32 = 28.;
@@ -308,19 +309,33 @@ impl Shell {
                 on,
             } => {
                 let only = name.clone();
+                let (up, on) = (*up, *on);
                 let here = name.is_empty();
                 line.cursor_pointer()
-                    .when(*on, |e| e.bg(l.line))
+                    .when(on, |e| e.bg(l.line))
                     .hover(move |s| s.bg(l.hover))
-                    .on_click(self.sends(move || Action::OnlyOn(only.clone()), cx))
-                    .child(icon("machine", 14.).text_color(if *up { l.quiet } else { l.faint }))
+                    .on_click(self.sends(
+                        move || {
+                            if up || on {
+                                Action::OnlyOn(only.clone())
+                            } else {
+                                Action::Fleet(Fleet::Menu(only.clone()))
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(icon("machine", 14.).text_color(if up { l.quiet } else { l.faint }))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(if *up { l.text } else { l.faint })
-                            .child(if here { "This computer" } else { name }.to_owned()),
+                            .text_color(if up { l.text } else { l.faint })
+                            .child(if here {
+                                "This computer".to_owned()
+                            } else {
+                                short(name)
+                            }),
                     )
                     .child(div().text_size(px(12.)).text_color(l.warn).child(*about))
                     .when(*n > 0, |e| e.child(count(*n)))
@@ -333,7 +348,7 @@ impl Shell {
     /// Puts what was dragged under another session, or with `-` at the top.
     fn move_under(&mut self, d: &Dragged, to: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (from, there) = self.store.with_state(|s| {
-            let host = |id: &str| s.entry_of(id).map(|e| e.host.clone()).unwrap_or_default();
+            let host = |id: &str| s.host_of(id);
             (host(&d.session), host(to))
         });
         if to != "-" && from != there {
@@ -542,6 +557,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .when(n.unseen, |e| e.font_weight(FontWeight::SEMIBOLD))
+                    .when(n.away && !n.front, |e| e.text_color(l.faint))
                     .child(SharedString::from(n.title.clone())),
             )
             .when(n.made, |e| {
@@ -560,7 +576,7 @@ impl Shell {
                         .line_height(px(16.))
                         .when(!n.front, |e| e.bg(l.line).text_color(l.quiet))
                         .when(n.front, |e| e.bg(l.on_accent.opacity(0.18)))
-                        .child(n.host.clone()),
+                        .child(short(&n.host)),
                 )
             })
             .child(

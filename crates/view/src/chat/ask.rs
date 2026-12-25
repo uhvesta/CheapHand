@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::Chat;
-use crate::menu::{Item, Menu, Pick};
+use crate::menu::{HERE, Item, Menu, Pick};
 
 /// What to tell of the folder once it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +117,17 @@ pub enum Ask {
 }
 
 impl Ask {
+    /// The session that it is about, if it is about one, which need not be the one that asks.
+    pub fn session(&self) -> Option<&str> {
+        match self {
+            Self::Unread { session, .. }
+            | Self::Archive { session, .. }
+            | Self::Losses { session, .. }
+            | Self::Delete { session } => Some(session),
+            _ => None,
+        }
+    }
+
     /// The method and its parameters.
     pub fn request(&self) -> (String, Value) {
         let (method, params) = match self {
@@ -375,10 +386,16 @@ impl Chat {
             } else {
                 format!("  {}", tilde(&s.cwd, &self.home))
             };
-            let hint = format!("{at_work}{}{folder}", origin_of(s));
+            let on = match s.host.as_str() {
+                "" => "",
+                HERE => ", on this computer",
+                host => &format!(", on {}", host.rsplit_once('@').map_or(host, |x| x.1)),
+            };
+            let hint = format!("{at_work}{}{on}{folder}", origin_of(s));
             let pick = Pick::Session {
                 id: s.id.clone(),
                 cwd: s.cwd.clone(),
+                host: s.host.clone(),
             };
             Item {
                 unread: s.about.unread > 0,

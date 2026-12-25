@@ -36,7 +36,7 @@ impl Screen {
             let who = who.map(|task| first_line(task, 40));
             let (lines, hits) = question(
                 q,
-                &self.chat.covers(),
+                (&self.chat.covers(), &self.chat.host),
                 who,
                 more,
                 self.chat.answer_at,
@@ -353,7 +353,7 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>,
 
 fn question(
     q: &Asked,
-    covers: &str,
+    (covers, host): (&str, &str),
     who: Option<String>,
     more: usize,
     at: usize,
@@ -370,7 +370,8 @@ fn question(
                 "edit" => "Change this file?".to_owned(),
                 "write" => "Write this file?".to_owned(),
                 "read" => "Read this file?".to_owned(),
-                _ => format!("Run {tool}?"),
+                _ if host.is_empty() => format!("Run {tool}?"),
+                _ => format!("Run {tool} on {host}?"),
             };
             let body = match detail.split_once("\n@@ ") {
                 Some((path, change)) if matches!(tool.as_str(), "edit" | "write") => {

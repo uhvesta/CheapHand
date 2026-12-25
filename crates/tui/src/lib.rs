@@ -8,6 +8,7 @@ mod clipboard;
 mod editor;
 mod keys;
 mod line;
+mod machines;
 mod markdown;
 mod notify;
 mod screen;
@@ -18,4 +19,4 @@ mod tests;
 mod theme;
 mod vim;
 
-pub use app::{CantShow, Start, run};
+pub use app::{CantShow, Left, Start, run};

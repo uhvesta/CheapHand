@@ -1,7 +1,11 @@
 //! Talks to the server of a cheaphand folder, here or on another machine, and starts it where none
 //! runs. Every front end is such a client.
 
+mod asks;
 mod far;
+mod fleet;
+mod known;
+mod names;
 mod said;
 mod wire;
 
@@ -24,10 +28,14 @@ use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::far::{After, Lost};
+use crate::asks::Asker;
+use crate::far::{After, Asks, Lost};
 use crate::wire::{Link, Shared, Wire, run_far, run_here};
 
+pub use asks::{ASKS, Asking, Hush, Kind as Asked, Question, pass_on};
 pub use far::{BRIDGE, Far, Host, NoHost, OWN_SETTINGS, Own, Place};
+pub use fleet::{Fleet, Need, News, Told};
+pub use names::ssh_names;
 pub use said::Said;
 
 /// There is no server to talk to; the text says what to do about it.
@@ -44,6 +52,18 @@ pub enum NoServer {
     /// One on another machine; the text is for the user.
     #[error("{0}")]
     Far(String),
+    /// The machine can't be reached now, and may be there again in a while.
+    #[error("{0}")]
+    Away(String),
+    /// Its user has to sign in, or to say that it is the right one.
+    #[error("{0}")]
+    Door(String),
+    /// It isn't the machine that `ssh` knows, or doesn't look like it.
+    #[error("{0}")]
+    Changed(String),
+    /// The one there and the one here don't understand each other. `older` is that one.
+    #[error("{why}")]
+    Version { older: bool, why: String },
     #[error(
         "cheaphand isn't on {0}, or not on the PATH there. Put the program into ~/.local/bin of {0}."
     )]
@@ -107,12 +127,26 @@ pub async fn join(
     asks: bool,
     log: Option<std::fs::File>,
 ) -> Result<(Client, Events), NoServer> {
+    let asks = if asks { Asks::Terminal } else { Asks::Nobody };
+    join_with(place, own, &asks, log).await
+}
+
+pub(crate) async fn join_with(
+    place: &Place,
+    own: Option<Arc<dyn Own>>,
+    asks: &Asks,
+    log: Option<std::fs::File>,
+) -> Result<(Client, Events), NoServer> {
     if let Place::Here { home, program } = place {
         return reach(home, program, log).await;
     }
     let link = Link::new(uuid::Uuid::new_v4().to_string());
     let (wire, made) = place.wire(&link, asks).await.map_err(|l| match l {
-        Lost::Cut(why) | Lost::Refused(why) => NoServer::Far(why),
+        Lost::Refused(why) => NoServer::Far(why),
+        Lost::Cut(why) => NoServer::Away(why),
+        Lost::Door(why) => NoServer::Door(why),
+        Lost::Changed(why) => NoServer::Changed(why),
+        Lost::Version { older, why } => NoServer::Version { older, why },
         Lost::NoProgram => NoServer::NoProgram(place.name()),
     })?;
     if !made.runtime {
@@ -223,6 +257,16 @@ impl Client {
     /// Requests wait meanwhile, and what happens there comes later.
     pub fn cut(&self) -> watch::Receiver<Option<String>> {
         self.cut.clone()
+    }
+
+    /// Tries now to take up a wire that is cut, for which `ssh` may ask in the window.
+    pub(crate) fn knock(&self, asker: Option<Arc<Asker>>) {
+        self.hold.shared.knock(asker);
+    }
+
+    /// Whether the wire is only taken up again once the user signs in.
+    pub(crate) fn at_the_door(&self) -> bool {
+        self.hold.shared.at_the_door()
     }
 
     /// Leaves, after all that was asked for is said. Dropping the client does the same, but a

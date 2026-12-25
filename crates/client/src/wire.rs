@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -14,7 +15,8 @@ use tokio::process::Child;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, interval, sleep, timeout};
 
-use crate::far::{Lost, Place};
+use crate::asks::Asker;
+use crate::far::{Asks, Lost, Place};
 
 /// How often a client far away says how many lines it has.
 const PINGS: Duration = Duration::from_secs(5);
@@ -30,6 +32,8 @@ const UNTOLD: usize = 1 << 20;
 const PIECE: usize = 16 << 10;
 /// The longest pause between two tries.
 const PAUSE: Duration = Duration::from_secs(15);
+/// That after a try that ended at the door.
+const DOOR: Duration = Duration::from_mins(5);
 /// How long the server may take to answer the first line.
 const HELLO: Duration = Duration::from_secs(20);
 /// How long it may take to let go of a client that leaves.
@@ -45,6 +49,9 @@ pub(crate) struct Shared {
     more: Notify,
     /// Who waits for the answer to which request, or nothing once the server is gone.
     waiting: Mutex<Option<HashMap<u64, Back>>>,
+    /// Whom `ssh` may ask at the next try, and whether the last one ended at the door.
+    asker: Mutex<Option<Arc<Asker>>>,
+    door: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -87,6 +94,16 @@ impl Shared {
     pub fn leave(&self) {
         whole(&self.out).leaves = true;
         self.more.notify_one();
+    }
+
+    /// Has a wire that is cut taken up again now.
+    pub fn knock(&self, asker: Option<Arc<Asker>>) {
+        *whole(&self.asker) = asker;
+        self.more.notify_one();
+    }
+
+    pub fn at_the_door(&self) -> bool {
+        self.door.load(Ordering::Relaxed)
     }
 
     fn leaves(&self) -> bool {
@@ -381,7 +398,11 @@ pub(crate) async fn run_far(
                 () = s.more.notified() => {}
             }
             pause = (pause * 2).clamp(Duration::from_secs(1), PAUSE);
-            match place.wire(&link, false).await {
+            let asks = whole(&s.asker).take().map_or(Asks::Nobody, Asks::Window);
+            let taken = place.wire(&link, &asks).await;
+            let door = matches!(taken, Err(Lost::Door(_) | Lost::Changed(_)));
+            s.door.store(door, Ordering::Relaxed);
+            match taken {
                 Ok((w, made)) => {
                     if made.known && whole(&s.out).lines.resume(made.got) {
                         break w;
@@ -390,6 +411,11 @@ pub(crate) async fn run_far(
                 }
                 Err(Lost::Cut(why)) => {
                     cut.send_replace(Some(why));
+                }
+                Err(Lost::Door(why) | Lost::Changed(why)) => {
+                    cut.send_replace(Some(why));
+                    // Nobody likes who knocks again and again with the wrong key.
+                    pause = DOOR;
                 }
                 Err(_) => break 'wires,
             }
