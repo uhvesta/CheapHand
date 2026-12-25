@@ -56,6 +56,12 @@ impl Ground {
         }
     }
 
+    fn without_keys(&self) {
+        for k in [".env", "conf"] {
+            fs::rename(self.project.join(k), self.home.join(k)).unwrap();
+        }
+    }
+
     fn runs(&self, trusted: bool, path: &str, s: &str) -> bool {
         let own = self.home.join("own");
         let here = Here {
@@ -489,6 +495,7 @@ fn what_is_done_all_day_is_not_asked_about() {
     for l in ["note", "vars", "theme"] {
         fs::rename(g.project.join(l), g.home.join(l)).unwrap();
     }
+    g.without_keys();
     let asked: Vec<_> = EVERYDAY
         .iter()
         .flat_map(|s| match s.strip_prefix('!') {
@@ -499,6 +506,94 @@ fn what_is_done_all_day_is_not_asked_about() {
         .filter(|(trusted, s)| !g.runs(*trusted, "/usr/bin:/bin", s))
         .collect();
     assert!(asked.is_empty(), "{asked:#?}");
+}
+
+/// Searches through a project that keeps keys: what each would show of them.
+#[test]
+fn a_search_leaves_keys_out() {
+    let g = Ground::new();
+    for l in ["note", "vars", "theme"] {
+        fs::rename(g.project.join(l), g.home.join(l)).unwrap();
+    }
+    let index = b"DIRC\0\0\0\x02..conf/id_rsa\0..src/lib.rs\0";
+    fs::write(g.project.join(".git/index"), index).unwrap();
+    let own = g.home.join("own");
+    let here = Here {
+        cwd: &g.project,
+        home: &g.home,
+        own: &own,
+        path: "/usr/bin:/bin",
+        trusted: true,
+    };
+    let all = ".env conf/credentials.json conf/id_rsa";
+    let conf = "conf/credentials.json conf/id_rsa";
+    for (s, keys) in [
+        ("grep -rn foo .", all),
+        ("grep -rn foo", all),
+        ("grep -rn -A 3 src", all),
+        ("grep -rn foo ./src .", all),
+        ("grep -rn foo . | head -5", all),
+        ("cd src && grep -rn foo ..", all),
+        ("grep -rn foo src conf", conf),
+        ("grep -rn foo --exclude='.env*'", conf),
+        ("grep -rn foo --include='*.json'", "conf/credentials.json"),
+        ("rg foo", conf),
+        ("rg -n --hidden foo", all),
+        ("rg -uu foo", all),
+        ("rg foo -g '!*.json'", "conf/id_rsa"),
+        ("diff -r . ../lib", all),
+        ("git grep foo", "conf/id_rsa"),
+        ("git grep foo HEAD", "conf/id_rsa"),
+        ("rg -l foo | xargs cat", conf),
+        ("find . -type f | xargs cat", all),
+        ("find . -name '*.json' | xargs cat", "conf/credentials.json"),
+        ("cat $(git ls-files)", "conf/id_rsa"),
+        ("cat $(git ls-files -o)", all),
+        ("for f in $(ls conf); do cat conf/$f; done", conf),
+    ] {
+        assert!(!g.runs(true, here.path, s), "{s}");
+        let mut shown = keys_shown(&parse(s), here);
+        for k in &mut shown {
+            *k = k
+                .trim_start_matches("./")
+                .trim_start_matches("../")
+                .to_owned();
+        }
+        shown.sort();
+        assert_eq!(shown.join(" "), keys, "{s}");
+    }
+    // One that names it means it, and is asked about.
+    for s in [
+        "rg foo -g '.env'",
+        "grep -rn foo --include=.env",
+        "grep -rn foo --exclude .env",
+        "grep -rn foo --exclude=.env .env",
+        "find . -name '.env' | xargs cat",
+        "rg foo -g '!.env' .env",
+        "git show ':!x' HEAD:.env",
+    ] {
+        assert!(!g.runs(true, here.path, s), "{s}");
+    }
+    for s in [
+        "grep -rn foo src docs",
+        "grep -rn foo --include='*.rs'",
+        "grep -rn foo --exclude=.env --exclude-dir=conf",
+        "grep -n foo README.md src/*.rs",
+        "rg foo src",
+        "rg foo -g '*.rs'",
+        "rg foo -g '!conf' -g '!credentials.json' -g '!id_rsa'",
+        "rg -l foo -g '*.rs' | xargs cat",
+        "git grep foo -- src",
+        "git grep foo -- ':!conf/id_rsa'",
+        "cat $(git ls-files '*.rs')",
+        "find . -name '*.rs' -type f | xargs head -3",
+        "find . -type f",
+        "ls -R",
+        "git ls-files",
+    ] {
+        assert!(g.runs(true, here.path, s), "{s}");
+        assert!(keys_shown(&parse(s), here).is_empty(), "{s}");
+    }
 }
 
 /// What a download that nobody vouches for may bring along.
@@ -518,6 +613,7 @@ fn an_untrusted_project_leads_nowhere() {
     for l in ["note", "vars", "theme"] {
         fs::rename(g.project.join(l), g.home.join(l)).unwrap();
     }
+    g.without_keys();
     for s in lists {
         assert!(runs(s), "{s}");
     }

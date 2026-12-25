@@ -418,6 +418,19 @@ impl Rules {
         if self.allowed(s, whole, ground) {
             return Judgement::Run;
         }
+        // A search that comes past a file with keys isn't worth a question: the model can leave that
+        // out, and where it means the file it names it.
+        if permissions != Permissions::All {
+            let keys = shell::keys_shown(s, ground.here());
+            if !keys.is_empty() {
+                return Judgement::Refuse {
+                    why: format!(
+                        "It would show what is in {}, where keys or passwords are kept. Leave that out (--exclude=NAME for grep, -g '!NAME' for rg, ! -name NAME for find, -- ':!NAME' for git), or, if you need it, read that file by its name; the user is asked then.",
+                        keys.join(", ")
+                    ),
+                };
+            }
+        }
         let secret = shell::names_secrets(s, whole);
         if mode == AgentMode::Plan {
             return ask(planning(mode));

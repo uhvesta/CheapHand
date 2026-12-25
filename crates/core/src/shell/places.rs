@@ -114,7 +114,7 @@ fn tidy(text: &str) -> String {
 }
 
 /// A pattern of the shell as one with only `*` in it, which fits all that the other does.
-fn loosen(pattern: &str) -> String {
+pub(super) fn loosen(pattern: &str) -> String {
     let p = pattern.replace('?', "*");
     match (p.find('['), p.rfind(']')) {
         (Some(a), Some(b)) if a < b => format!("{}*{}", &p[..a], &p[b + 1..]),
@@ -316,6 +316,58 @@ impl<'a> Places<'a> {
         !is_file(&text, false) || sensitive(&text) || self.is_own(&to)
     }
 
+    /// Whether a file of the project is one that keys are kept in.
+    pub fn is_key(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        !EXAMPLES.contains(&&*name) && self.closed(path)
+    }
+
+    /// The folders of the project that a search through `named` goes into, each with how it was
+    /// named. Without any it is where the script is.
+    pub fn searched(&self, named: &[String]) -> Vec<(String, PathBuf)> {
+        let here = [String::new()];
+        let there: Vec<&String> = named.iter().filter(|n| self.is_there(n)).collect();
+        let named = if there.is_empty() {
+            here.iter().collect()
+        } else {
+            there
+        };
+        let mut out = Vec::new();
+        for n in named {
+            for p in self.all(n, patterned(n)).unwrap_or_default() {
+                let p = real(&p);
+                if p.is_dir() && p.starts_with(&self.project) {
+                    out.push((n.clone(), p));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether there is anything where `text` leads to.
+    pub fn is_there(&self, text: &str) -> bool {
+        self.all(text, patterned(text))
+            .is_none_or(|all| all.iter().any(|p| p.exists()))
+    }
+
+    /// Whether Git has the file `path` of the project, as far as that can be told.
+    pub fn tracks(&self, path: &Path) -> bool {
+        let Ok(index) = fs::read(self.project.join(".git/index")) else {
+            // Without one there is nothing, and with a worktree it is somewhere else.
+            return self.project.join(".git").is_file();
+        };
+        let Ok(at) = path.strip_prefix(&self.project) else {
+            return true;
+        };
+        // From the fourth version on, names are only written out in part.
+        let whole = index
+            .get(4..8)
+            .is_some_and(|v| matches!(v, [0, 0, 0, 2 | 3]));
+        let mut name = at.to_string_lossy().into_owned().into_bytes();
+        name.push(0);
+        !whole || index.windows(name.len()).any(|w| w == name)
+    }
+
     /// Whether it is in cheaphand's own folder, with the conversations and the server's token.
     fn is_own(&self, to: &Path) -> bool {
         let own = self.here.own;
@@ -365,8 +417,8 @@ impl<'a> Places<'a> {
     /// Whether a search through what `text` names would open a place with keys. `follow` says that
     /// it goes after links.
     ///
-    /// In the project it is only links that count: a search there is what everybody does, and its
-    /// own `.env` is a part of it.
+    /// In the project it is only links that count here: a search there is what everybody does, and
+    /// its own `.env` is a matter for [`super::keys`].
     pub fn holds(&self, text: &str, many: bool, follow: bool) -> bool {
         self.all(text, many)
             .is_none_or(|all| all.iter().any(|p| self.holds_at(p, follow)))

@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::edits::{resolve, sed_script};
+use super::keys::{DIFF, FD, FIND_NAMES, GIT_GREP, GIT_NAMES, GIT_OTHERS, GREP, How, Keys, LS, RG};
 use super::places::{Places, finds_secrets, is_file, patterned, sensitive, spelled};
 use super::{Script, Simple, Word};
 
@@ -443,6 +444,9 @@ const SHOWABLE: [&str; 12] = [
     "TMPDIR", "USER",
 ];
 fn secret(w: &Word) -> bool {
+    if w.spares {
+        return false;
+    }
     let mut without = w.text.clone();
     for v in w.vars.iter().rev() {
         without.replace_range(v.at.clone(), "");
@@ -454,7 +458,20 @@ fn secret(w: &Word) -> bool {
 
 /// Whether the script names such a place, also where quotes hide it from who only looks at its text.
 pub(crate) fn names_secrets(s: &Script, text: &str) -> bool {
-    sensitive(text)
+    let mut text = text.to_owned();
+    for w in s
+        .commands
+        .iter()
+        .flat_map(|c| &c.words)
+        .filter(|w| w.spares)
+    {
+        // Whatever else names it is a word of its own.
+        let what = w
+            .text
+            .trim_start_matches(|c| !matches!(c, '=' | '!' | '^' | ')'));
+        text = text.replace(what.get(1..).unwrap_or(&w.text), "");
+    }
+    sensitive(&text)
         || s.commands.iter().any(|c| {
             c.words.iter().any(secret)
                 || c.redirects.iter().any(|r| secret(&r.target))
@@ -491,6 +508,17 @@ pub(crate) fn only_looks(s: &Script, here: Here<'_>) -> bool {
     r.settled() && !s.commands.is_empty() && s.commands.iter().all(|c| r.command(c))
 }
 
+/// The files with keys, by their names, that the script would show or search though it names none.
+pub(crate) fn keys_shown(s: &Script, here: Here<'_>) -> Vec<String> {
+    let r = Reader::of(s, here);
+    if r.finds_its_way() {
+        for c in &s.commands {
+            r.words(c);
+        }
+    }
+    r.keys.take()
+}
+
 /// A word of a command with its variables filled in.
 #[derive(Debug, Clone)]
 struct Arg {
@@ -501,6 +529,8 @@ struct Arg {
     unknown: bool,
     /// Some of it is in quotes.
     quoted: bool,
+    /// It says what is left out.
+    spares: bool,
     /// It could turn out as any text, or as several words.
     any: bool,
     /// It holds a pattern, so it may be several names.
@@ -530,6 +560,7 @@ pub(crate) struct Reader<'a> {
     places: Places<'a>,
     /// Places with secrets are no matter here.
     anywhere: bool,
+    keys: Keys,
 }
 
 impl<'a> Reader<'a> {
@@ -544,6 +575,7 @@ impl<'a> Reader<'a> {
             lost: false,
             places: Places::of(here, &[]),
             anywhere: false,
+            keys: Keys::default(),
         };
         for (name, words) in &script.loops {
             r.harmless &= own_name(name);
@@ -760,7 +792,8 @@ impl<'a> Reader<'a> {
                     .iter()
                     .any(|f| sensitive(&format!("{}/{t}", f.text)))
         });
-        (!secret || self.anywhere).then_some(Arg {
+        (!secret || self.anywhere || w.spares).then_some(Arg {
+            spares: w.spares,
             text,
             spelled,
             unknown,
@@ -798,6 +831,15 @@ impl<'a> Reader<'a> {
             })
     }
 
+    /// Whether a search that `args` say this to goes through a file of the project with keys.
+    fn finds_keys(&self, how: &How, args: &[Arg]) -> bool {
+        let words: Vec<&str> = args
+            .iter()
+            .flat_map(|a| a.spelled.iter().map(String::as_str))
+            .collect();
+        !self.anywhere && self.keys.shows(&self.places, how, &words)
+    }
+
     /// Whether the command that `args` are tells names of files and nothing else, or picks some of
     /// those it is `fed`.
     fn names(&self, args: &[Arg], fed: bool) -> bool {
@@ -814,13 +856,32 @@ impl<'a> Reader<'a> {
                     .all(|a| a.text.starts_with('-') || !self.places.holds(&a.text, a.many, follow))
         };
         match first.text.as_str() {
-            "find" => !texts.iter().any(|t| matches!(*t, "-printf" | "-ls")) && within(args),
-            "fd" | "ls" => within(args),
-            "rg" => names_files(&texts, "liIwFxvsuHSU.", "gteT") && within(args),
-            "grep" | "egrep" | "fgrep" if names_files(&texts, "lLrRiIwFExvsP", "e") => within(args),
+            "find" => {
+                !texts.iter().any(|t| matches!(*t, "-printf" | "-ls"))
+                    && within(args)
+                    && !self.finds_keys(&FIND_NAMES, args)
+            }
+            "fd" => within(args) && !self.finds_keys(&FD, args),
+            "ls" => within(args) && !self.finds_keys(&LS, args),
+            "rg" => {
+                names_files(&texts, "liIwFxvsuHSU.", "gteT")
+                    && within(args)
+                    && !self.finds_keys(&RG, args)
+            }
+            "grep" | "egrep" | "fgrep" if names_files(&texts, "lLrRiIwFExvsP", "e") => {
+                within(args) && !(recursive(&texts) && self.finds_keys(&GREP, args))
+            }
             "git" => match texts.split_first() {
                 Some((&"ls-files", rest)) => {
-                    !rest.iter().any(|t| t.starts_with("--format")) && within(&[])
+                    let others = ["-o", "--others", "-i", "--ignored"];
+                    let how = if rest.iter().any(|t| others.contains(t)) {
+                        &GIT_OTHERS
+                    } else {
+                        &GIT_NAMES
+                    };
+                    !rest.iter().any(|t| t.starts_with("--format"))
+                        && within(&[])
+                        && !self.finds_keys(how, &args[1..])
                 }
                 Some((&"diff", rest)) => {
                     rest.contains(&"--name-only")
@@ -829,8 +890,13 @@ impl<'a> Reader<'a> {
                                 || t.starts_with("--diff-filter=")
                         })
                         && within(&[])
+                        && !self.finds_keys(&GIT_NAMES, &args[1..])
                 }
-                Some((&"grep", rest)) => names_files(rest, "lLiIwFEvP", "e") && within(&[]),
+                Some((&"grep", rest)) => {
+                    names_files(rest, "lLiIwFEvP", "e")
+                        && within(&[])
+                        && !self.finds_keys(&GIT_GREP, &args[1..])
+                }
                 Some((&"rev-parse", rest)) => rest == ["--show-toplevel"],
                 _ => false,
             },
@@ -849,7 +915,7 @@ impl<'a> Reader<'a> {
     /// Whether `a`, a word of a command that prints what is in files, leads to one that is asked
     /// about or to one that nobody can tell.
     fn shows(&self, a: &Arg) -> bool {
-        if self.anywhere {
+        if self.anywhere || a.spares {
             return false;
         }
         let leads = |t: &str| {
@@ -910,13 +976,37 @@ impl<'a> Reader<'a> {
             ),
             _ => (false, false),
         };
+        let seeks = match name {
+            "rg" => (!fed || args.iter().filter(|a| !a.text.starts_with('-')).count() > 1)
+                .then_some((&RG, args)),
+            "diff" => Some((&DIFF, args)),
+            "git" => args
+                .iter()
+                .position(|a| matches!(a.text.as_str(), "grep" | "--no-index"))
+                .map(|i| {
+                    let how = if args[i].text == "grep" {
+                        &GIT_GREP
+                    } else {
+                        &DIFF
+                    };
+                    (how, &args[i + 1..])
+                }),
+            _ if grep && deep => Some((&GREP, args)),
+            _ => None,
+        };
+        if seeks.is_some_and(|(how, args)| self.finds_keys(how, args)) {
+            return true;
+        }
         if !deep {
             return false;
         }
         // The first word may be the pattern and no folder, unless an option brings that.
         let brought = has(&["--reg", "--f"], &['e', 'f']);
         let skip = usize::from((grep || name == "rg") && !brought);
-        let others = args.iter().filter(|a| !a.text.starts_with('-')).skip(skip);
+        let others = args
+            .iter()
+            .filter(|a| !a.text.starts_with('-') && !a.spares)
+            .skip(skip);
         let here = (grep || name == "rg") && !(fed && name == "rg");
         (here && self.places.holds(".", false, follow))
             || others
@@ -1263,6 +1353,15 @@ fn xargs_runs(args: &[Arg]) -> Option<(Option<&str>, &[Arg])> {
         };
     }
     Some((mark, rest))
+}
+
+/// Whether `grep` is told to go into folders.
+fn recursive(args: &[&str]) -> bool {
+    args.iter().any(|t| {
+        t.starts_with("--r")
+            || t.starts_with("--d")
+            || (t.starts_with('-') && !t.starts_with("--") && t.contains(['r', 'R', 'd']))
+    })
 }
 
 /// Whether `args`, those of `grep` or `rg`, have it name the files that fit and never show a line of

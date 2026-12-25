@@ -19,6 +19,8 @@ pub(crate) struct Word {
     pub braces: bool,
     /// Some of it is in quotes.
     pub quoted: bool,
+    /// It says what a search leaves out, so what it names isn't read.
+    pub spares: bool,
     /// The commands whose output stands in it, by where they are in the script: `$(…)`.
     pub from: Vec<Range<usize>>,
 }
@@ -106,7 +108,37 @@ pub(crate) fn parse(text: &str) -> Script {
         depth: 0,
     };
     p.list(None);
+    for c in &mut p.out.commands {
+        spare(&mut c.words);
+    }
     p.out
+}
+
+/// Marks what tells a search to leave something out. Only words that can't be taken for the name of
+/// a file with that text count: `--exclude .env` with a blank isn't one of them.
+fn spare(words: &mut [Word]) {
+    let name = words.first().map(|w| w.text.clone()).unwrap_or_default();
+    let mut before = String::new();
+    for w in &mut words[..] {
+        let t = w.text.as_str();
+        let glob = matches!(before.as_str(), "-g" | "--glob" | "--iglob");
+        w.spares = !w.dynamic
+            && match name.as_str() {
+                "grep" | "egrep" | "fgrep" | "diff" => {
+                    t.starts_with("--exclude=") || t.starts_with("--exclude-dir=")
+                }
+                "rg" => {
+                    (glob && t.starts_with('!'))
+                        || ["-g!", "--glob=!", "--iglob=!"]
+                            .iter()
+                            .any(|o| t.starts_with(o))
+                }
+                "git" => [":!", ":^", ":(exclude)"].iter().any(|o| t.starts_with(o)),
+                "find" => matches!(before.as_str(), "-name" | "-iname"),
+                _ => false,
+            };
+        before = w.text.clone();
+    }
 }
 
 /// Nesting beyond this isn't written by hand.

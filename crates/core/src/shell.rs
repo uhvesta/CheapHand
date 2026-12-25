@@ -5,6 +5,7 @@
 
 mod danger;
 mod edits;
+mod keys;
 mod pages;
 mod parse;
 mod places;
@@ -15,7 +16,7 @@ pub(crate) use edits::{changes_inside, only_edits, resolve};
 pub(crate) use pages::{is_page, without_pages};
 pub(crate) use parse::{Script, Simple, Word, parse};
 pub(crate) use places::opens_secret;
-pub(crate) use reads::{Here, Reader, names_secrets, only_looks, only_reads};
+pub(crate) use reads::{Here, Reader, keys_shown, names_secrets, only_looks, only_reads};
 
 /// Programs whose first word says little, because the second names what they do.
 const WITH_SUBCOMMANDS: [&str; 34] = [
