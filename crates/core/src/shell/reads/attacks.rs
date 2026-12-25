@@ -716,13 +716,15 @@ fn what_they_would_have_done() {
             .unwrap();
         list(t.path()) != before
     };
+    let linux = cfg!(target_os = "linux");
     for (s, files) in [
         ("x='*'; sort $x", &["-oMADE"][..]),
         ("x='*'; find $x", &["-fprint"]),
         ("cat <<E $(echo a\ntouch X\nE\n)", &[]),
         ("cat <<'ls'; for x in a\nls\ndo touch X\nls\ndone", &[]),
     ] {
-        assert!(marks(s, files), "{s:?} does nothing any more");
+        // Other systems have other programs, and an older bash.
+        assert!(!linux || marks(s, files), "{s:?} does nothing any more");
         assert!(ASKED.contains(&s), "{s:?}");
     }
 }

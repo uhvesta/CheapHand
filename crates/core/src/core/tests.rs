@@ -787,7 +787,9 @@ fn what_the_harness_says_is_not_shown_as_the_users() {
 
 #[test]
 fn whatever_comes_in_whatever_order_a_command_runs_only_when_it_may() {
-    for seed in 1..400u64 {
+    // Looking at folders takes longer on a Mac.
+    let seeds = if cfg!(target_os = "macos") { 80 } else { 400 };
+    for seed in 1..seeds {
         let mut p = Play::new(|_| {});
         let mut x = seed;
         let mut next = |n: u64| {

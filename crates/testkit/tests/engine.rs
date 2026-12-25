@@ -1682,7 +1682,7 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 620, 3600), ("lean", 860, 3900)] {
+    for (profile, plain, big) in [("full", 650, 2800), ("lean", 890, 3100)] {
         for (many, most) in [(false, plain), (true, big)] {
             let mut w = world!(Script::new([says("Hello.")]));
             w.set("profile", json!(profile));

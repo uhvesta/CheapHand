@@ -2,12 +2,14 @@
 //! machine, the repository's own instructions and one line for each skill.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::instructions::find_instructions;
 use crate::kit::Kit;
 use crate::plugins::AgentKind;
 use crate::profile::{Profile, Profiles, Unpicked, load_sizes};
+use crate::skills::Skill;
 use crate::text::cut;
 use crate::toolset::Toolset;
 
@@ -132,7 +134,21 @@ impl Prompts {
         if told().next().is_some() {
             skills.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
             let most = width(told().map(|s| s.description.as_str()));
-            for s in told() {
+            // The path to a folder with several of them is told once.
+            let folder = |s: &Skill| s.path.parent().and_then(Path::parent).map(Path::to_owned);
+            let mut shared: Vec<(PathBuf, usize)> = Vec::new();
+            for f in told().filter(|s| s.knows.is_empty()).filter_map(folder) {
+                match shared.iter_mut().find(|(g, _)| *g == f) {
+                    Some((_, n)) => *n += 1,
+                    None => shared.push((f, 1)),
+                }
+            }
+            shared.retain(|(_, n)| *n > 1);
+            let within = |s: &Skill| {
+                let f = folder(s).filter(|_| s.knows.is_empty())?;
+                shared.iter().position(|(g, _)| *g == f)
+            };
+            for s in told().filter(|s| within(s).is_none()) {
                 skills.push_str(&format!(
                     "\n- {}: {} ({}",
                     s.name,
@@ -143,6 +159,23 @@ impl Prompts {
                     skills.push_str(&format!("; ${name} in it is {}", at.display()));
                 }
                 skills.push(')');
+            }
+            for (i, (folder, _)) in shared.iter().enumerate() {
+                skills.push_str(&format!(
+                    "\nIn {}, each as NAME/SKILL.md:",
+                    folder.display()
+                ));
+                for s in told().filter(|s| within(s) == Some(i)) {
+                    skills.push_str(&format!("\n- {}: {}", s.name, cut(&s.description, most)));
+                    let name = s
+                        .path
+                        .parent()
+                        .and_then(Path::file_name)
+                        .unwrap_or_default();
+                    if name != s.name.as_str() {
+                        skills.push_str(&format!(" ({}/SKILL.md)", name.to_string_lossy()));
+                    }
+                }
             }
         }
         let mut agents = String::new();

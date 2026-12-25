@@ -623,15 +623,17 @@ async fn sessions_are_put_away_and_deleted() {
     let Some(mut f) = Front::new(Script::new([says("one"), says("two")])).await else {
         return;
     };
+    // Something else may stand behind it.
+    let told = |c: &Chat, what: &str| {
+        let is = |e: &Entry| matches!(&e.body, Body::Answer(t) if t == what);
+        c.entries.iter().any(is) && !c.busy
+    };
     f.submit("first");
-    f.until(|c| c.has_talk() && !c.busy).await;
+    f.until(|c| told(c, "one")).await;
     f.settle().await;
     let top = f.chat.session.clone();
     f.submit("/sub second");
-    // Something else may stand behind it.
-    let two = |e: &Entry| matches!(&e.body, Body::Answer(t) if t == "two");
-    let told = |c: &Chat| c.entries.iter().any(two);
-    f.until(|c| c.session != top && told(c) && !c.busy).await;
+    f.until(|c| c.session != top && told(c, "two")).await;
     f.settle().await;
     let under = f.chat.session.clone();
     f.submit("/links");

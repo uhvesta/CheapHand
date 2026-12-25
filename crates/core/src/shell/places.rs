@@ -739,8 +739,15 @@ pub(crate) fn opens_secret(path: &str, here: Here<'_>) -> bool {
 
 /// A path without links, or as it is where there is nothing.
 pub(super) fn real(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(tidy(&path.to_string_lossy())))
+    path.canonicalize().unwrap_or_else(|_| {
+        // Where a link leads counts, though nothing may be there now.
+        let mut at = path.to_owned();
+        for _ in 0..8 {
+            let Ok(to) = fs::read_link(&at) else { break };
+            at = at.parent().unwrap_or(Path::new("/")).join(to);
+        }
+        PathBuf::from(tidy(&at.to_string_lossy()))
+    })
 }
 
 #[cfg(test)]

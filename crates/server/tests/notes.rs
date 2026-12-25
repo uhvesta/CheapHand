@@ -110,8 +110,8 @@ async fn each_comment_is_answered_in_its_thread() {
     let script = Script::new([
         says("Hello."),
         // Lines move, and one that was spoken about is changed.
-        bash("sed -i '1i zero\\nhalf' a.txt"),
-        bash("sed -i s/five/FIVE/ a.txt"),
+        bash("{ printf 'zero\\nhalf\\n'; cat a.txt; } > b && mv b a.txt"),
+        bash("sed s/five/FIVE/ a.txt > b && mv b a.txt"),
         says("**#1:** It says two because it follows one.\n\n[#2] Done.\n\nIt shouts now."),
         says("It was so before."),
         says("I looked at other things."),
