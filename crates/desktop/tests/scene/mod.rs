@@ -749,6 +749,12 @@ impl Scene {
         item.and_then(|i| i.text()).unwrap_or_default()
     }
 
+    /// Puts something on the clipboard, as another program would.
+    pub fn copy(&mut self, text: &str) {
+        let item = gpui::ClipboardItem::new_string(text.to_owned());
+        self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
     pub fn asked(&self, method: &str) -> Vec<Value> {
         let all = whole(&self.outside.asked);
         let of = all.iter().filter(|(m, _)| m == method);

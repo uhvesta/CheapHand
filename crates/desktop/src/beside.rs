@@ -6,7 +6,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_view::{Ask, Chat, Effect as Wish};
 
-use crate::desk::Talk;
+use crate::desk::{Put, Talk};
 
 /// What the second conversation is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,9 +32,22 @@ pub struct Beside {
     /// The last one that the session told of.
     seen: String,
     pub refill: u64,
+    /// The same as for the box of the session.
+    pub put: Option<Put>,
+    pub puts: u64,
 }
 
 impl Beside {
+    /// What is to be put into the message box waits here for the window.
+    fn takes(&mut self, w: Wish) -> Option<Wish> {
+        let Wish::Put { at, text } = w else {
+            return Some(w);
+        };
+        self.put = Some(Put { at, text });
+        self.puts += 1;
+        None
+    }
+
     pub fn new(what: What, id: u64, chat: Chat, main: &str) -> Self {
         Self {
             main: main.to_owned(),
@@ -45,6 +58,8 @@ impl Beside {
             had: String::new(),
             seen: String::new(),
             refill: 0,
+            put: None,
+            puts: 0,
         }
     }
 
@@ -278,11 +293,15 @@ impl Talk {
                 if matches!(w, Wish::Draft(_)) {
                     b.refill += 1;
                 }
-                out.push((b.id, w));
+                out.extend(b.takes(w).map(|w| (b.id, w)));
             }
         }
-        let id = self.beside.as_ref().map_or(0, |b| b.id);
-        out.extend(self.wishes_of_agent().into_iter().map(|w| (id, w)));
+        let of_agent = self.wishes_of_agent();
+        if let Some(b) = &mut self.beside {
+            let id = b.id;
+            let of_agent = of_agent.into_iter().filter_map(|w| b.takes(w));
+            out.extend(of_agent.map(|w| (id, w)));
+        }
         out
     }
 

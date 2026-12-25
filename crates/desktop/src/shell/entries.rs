@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use cheaphand_protocol::{ContextPart, FileChange, Way};
-use cheaphand_text::{count, first_line, plural};
+use cheaphand_text::{count, first_line, plural, without_pastes};
 use cheaphand_view::{
     Body, Brief, Call, CallState, Entry, Pill, Shown, clean, plain_command, tail_lines,
 };
@@ -30,7 +30,11 @@ const MOST: usize = 400;
 const MOST_DIFF: usize = 1500;
 
 /// Text that can be selected along with the rest of the conversation.
-fn text(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> SelectableText {
+pub(super) fn text(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    color: Hsla,
+) -> SelectableText {
     SelectableText::new(id, t).text_style(TextStyleRefinement {
         color: Some(color),
         ..TextStyleRefinement::default()
@@ -38,7 +42,11 @@ fn text(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> Se
 }
 
 /// The same in the font for code.
-fn mono(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> SelectableText {
+pub(super) fn mono(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    color: Hsla,
+) -> SelectableText {
     SelectableText::new(id, t).text_style(TextStyleRefinement {
         color: Some(color),
         font_family: Some(MONO.into()),
@@ -207,7 +215,11 @@ impl Shell {
                         .py(px(9.))
                         .rounded(px(12.))
                         .bg(l.raised)
-                        .child(text(("said", key), clean(t).into_owned(), l.text)),
+                        .child(if e.folds() {
+                            self.said(e, open, cx)
+                        } else {
+                            text(("said", key), clean(t).into_owned(), l.text).into_any_element()
+                        }),
                 )
                 .into_any_element(),
             Body::Answer(t) => self.answer(talk, e, t, (0, e.rev), true, cx),
@@ -244,7 +256,11 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(text(("asked", key), question.clone(), l.accent))
+                    .child(text(
+                        ("asked", key),
+                        without_pastes(question).into_owned(),
+                        l.accent,
+                    ))
                     .child(reply)
                     .into_any_element()
             }
@@ -496,7 +512,7 @@ impl Shell {
     }
 
     /// What a click on a block does that opens in its place.
-    fn folds(&self, key: u64, cx: &Context<Self>) -> Click {
+    pub(super) fn folds(&self, key: u64, cx: &Context<Self>) -> Click {
         let beside = self.at_beside;
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
             let pane = this.store.with_state(|d| {
@@ -518,7 +534,7 @@ impl Shell {
     }
 
     /// The first thing to press of the entry that is drawn has the keys for it.
-    fn as_block(&self, e: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn as_block(&self, e: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
         match self.drawn.borrow_mut().take() {
             Some(f) => e

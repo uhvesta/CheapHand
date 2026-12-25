@@ -1,6 +1,6 @@
 //! What a session wrote down for its model to look things up in: what was said in the session that a
-//! chat is beside, what a compacted conversation held, and long texts that the user pasted. It lies in cheaphand's own folder, where
-//! everything else is asked about.
+//! chat is beside, what a compacted conversation held, and long texts that the user pasted. It lies
+//! in cheaphand's own folder, where everything else is asked about.
 
 use std::path::Path;
 

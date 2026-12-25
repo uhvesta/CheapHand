@@ -111,6 +111,16 @@ const FEW: &[(&str, &[Said])] = &[
                 ],
             ),
             (
+                "paste_pill",
+                "Fold what you paste",
+                "A click on the pill opens it. The model gets all of it.",
+                &[
+                    ("10", "From 10 lines"),
+                    ("50", "From 50 lines"),
+                    ("0", "Never"),
+                ],
+            ),
+            (
                 "pair",
                 "Follow what the agent writes",
                 "An editor beside the conversation.",

@@ -1,12 +1,14 @@
 //! What each entry of the conversation looks like.
 
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
-use cheaphand_text::{count, first_line, plural};
+use cheaphand_text::{Passage, count, first_line, has_pastes, lines_of, passages, plural};
 use cheaphand_view::{
     Body, Brief, Call, CallState, Entry, Shown, Step, clean, plain_command, tail_lines,
 };
 
-use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, TEXT, fit, marked, width_of, wrap};
+use crate::line::{
+    FAINT, Ground, Ink, Line, Look, PILL, QUIET, Span, TEXT, fit, flow, marked, width_of, wrap,
+};
 use crate::markdown::{finished, markdown};
 
 /// How much of a tool call shows until the user asks for all of it.
@@ -120,7 +122,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
     match &e.body {
         Body::Hello => greeting(place, width),
         Body::User(t) => {
-            let mut ls = marked("› ", ACCENT.bold(), wrap(t, w, TEXT.bold()));
+            let mut ls = marked("› ", ACCENT.bold(), said(t, w, TEXT.bold(), whole));
             for l in &mut ls {
                 l.ground = Ground::Said;
             }
@@ -165,7 +167,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             marked("▸ ", ACCENT.bold(), ls)
         }
         Body::Aside { question, answer } => {
-            let mut ls = wrap(question, w, ACCENT);
+            let mut ls = said(question, w, ACCENT, false);
             if answer.is_empty() {
                 ls.push(Line::of("…", FAINT));
             } else {
@@ -189,6 +191,55 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             marked("· ", QUIET, ls)
         }
     }
+}
+
+/// A message, with a pill for each long text that was pasted into it, or with `whole` that text.
+fn said(message: &str, w: usize, look: Look, whole: bool) -> Vec<Line> {
+    if !has_pastes(message) {
+        return wrap(message, w, look);
+    }
+    let mut out = Vec::new();
+    // The line that is being put together.
+    let mut line: Vec<Span> = Vec::new();
+    for p in passages(message) {
+        match p {
+            Passage::Typed(t) => {
+                for (i, part) in clean(t).split('\n').enumerate() {
+                    if i > 0 {
+                        out.extend(flow(&std::mem::take(&mut line), w));
+                    }
+                    let text = part.to_owned();
+                    line.push(Span { text, look });
+                }
+            }
+            Passage::Pasted(p) => {
+                // It isn't broken where there is a line for it.
+                let text = format!("[{}]", p.label()).replace(' ', "\u{a0}");
+                line.push(Span { text, look: PILL });
+                if whole {
+                    out.extend(flow(&std::mem::take(&mut line), w));
+                    let text = p.text.trim_end_matches('\n');
+                    let some = first_lines(text, MOST_OUTPUT);
+                    let some = &some[..some.floor_char_boundary(MOST_OUTPUT * 100)];
+                    out.extend(wrap(some, w, TEXT));
+                    if some.len() < text.len() {
+                        let more = lines_of(&text[some.len()..]);
+                        out.push(Line::of(format!("… {} more", plural(more, "line")), FAINT));
+                    }
+                }
+            }
+        }
+    }
+    if line.iter().any(|s| !s.text.is_empty()) {
+        out.extend(flow(&line, w));
+    }
+    out
+}
+
+/// The first `n` lines of `text`.
+fn first_lines(text: &str, n: usize) -> &str {
+    let end = text.match_indices('\n').nth(n - 1);
+    end.map_or(text, |(at, _)| &text[..at])
 }
 
 /// What a new session begins with, in the folder `place`.

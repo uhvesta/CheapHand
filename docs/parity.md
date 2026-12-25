@@ -87,6 +87,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 |---|---|---|
 | Markdown, tables, code, diffs, folding, mouse, copying, search | Yes |  |
 | Files with `@`, commands with `!`, history, editor, pictures | Yes | The model looks at pictures too, when a command names one in its output |
+| Long pastes as one pill | Yes | `paste_pill` |
 | Vim keys | Yes | `editor_mode: vim` |
 | Light, dark, colorblind, no colors | Yes | `theme`, `colorblind`, `NO_COLOR` |
 | Status line of your own | Yes | `status_command` |

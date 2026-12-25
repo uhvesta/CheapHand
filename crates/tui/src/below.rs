@@ -30,6 +30,10 @@ impl Screen {
             let (lines, hits) = list(m, self.chat.about_chosen(), width, room);
             self.hits.extend(hits);
             lines
+        } else if let Some(p) = self.chat.opened_paste() {
+            let (lines, hits) = self.peek.draw(p, width, room);
+            self.hits.extend(hits);
+            lines
         } else if let Some(q) = self.chat.questions.first() {
             let more = self.chat.questions.len() - 1;
             let who = q.agent.as_ref().and_then(|id| self.chat.task_of(id));

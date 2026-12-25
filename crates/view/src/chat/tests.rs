@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod pasted;
+
 const S: &str = "s1";
 
 /// A chat with an open session, and what the server was asked for since.

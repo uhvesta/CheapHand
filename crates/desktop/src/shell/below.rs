@@ -3,7 +3,7 @@
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
 use cheaphand_view::{Asked, Chat, Item, Menu, Pick, Subject, plain_command};
-use gpui::base::{Input, SelectableText, Textarea};
+use gpui::base::{Input, SelectableText};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
@@ -32,6 +32,8 @@ impl Shell {
             let c = &d.in_view().chat;
             let over = if let Some(m) = c.menu.as_ref().filter(|_| !d.picks_beside()) {
                 Some(self.menu(m, c.about_chosen(), cx))
+            } else if let Some(card) = self.paste_card(c, false, cx) {
+                Some(card)
             } else {
                 // One of the sub-agent that is open stands with that one.
                 let there = |q: &&Asked| {
@@ -194,7 +196,7 @@ impl Shell {
                 .group_hover("box", |s| s.visible())
                 .child(e)
         };
-        div()
+        Self::takes_pastes(div(), cx)
             .id("box")
             .group("box")
             .rounded(px(12.))
@@ -211,7 +213,7 @@ impl Shell {
                     .px(px(14.))
                     .pt(px(11.))
                     .pb(px(6.))
-                    .child(Textarea::new(&self.message)),
+                    .child(self.writing(false, cx)),
             )
             .child(
                 div()
@@ -339,7 +341,7 @@ impl Shell {
     // ------------------------------------------------------------ over the message box
 
     /// What a list or a question stands in.
-    fn card(&self) -> gpui::Div {
+    pub(super) fn card(&self) -> gpui::Div {
         let l = self.look;
         div()
             .mb_2()

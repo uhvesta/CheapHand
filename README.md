@@ -95,6 +95,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | Ctrl-X P, `/pair` | See what the agent writes beside the conversation, letter by letter, in a window that is 110 columns wide or more. A click on a file shows that one, the wheel leaves the agent, and Ctrl-X F goes along with it again. The setting `pair` opens it from the start |
+| Paste | A text of more than 10 lines or 1,000 characters shows as one pill, `[Pasted 60 lines]`, and the model gets all of it. Tab or a click opens it: there Enter puts it in the message as text, Delete takes it out and Esc closes it. Once it is sent, a click on it in the conversation opens it too. [How long is long](#long-pastes) is a setting |
 | Ctrl-S | Set the message aside for another one, and bring it back |
 | Alt-P | Pick the model |
 | `?` | With nothing typed: the keys at a glance |
@@ -106,6 +107,8 @@ What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 âˆ
 `/detach` leaves while the model goes on, and `cheaphand -c` comes back to it.
 
 A key or a click answers a question only once it has been there for a moment, so one that was meant for something else approves nothing.
+
+<a id="long-pastes"></a>**Long pastes** are one pill in the message box, in the terminal and in the desktop app. The caret steps over it, Backspace takes all of it, and undo brings it back. The setting `paste_pill` says from how many lines on, 10 unless you change it; a hundred characters count as a line, and `0` never makes one. The model gets the text in place, in a block that nothing in the text can end. One of more than 40,000 characters goes into a file of the session's folder instead, which only you can open, and the model gets its first 40 lines, how long it is and the path, and reads there what it needs without asking. A copy of the message, `/find` and `/export` have all of it.
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS).
 
@@ -243,6 +246,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 ```
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
+- `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
 - `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.

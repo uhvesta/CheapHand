@@ -585,7 +585,7 @@ impl Core {
         let said = if text.trim().is_empty() {
             "The user gave no answer.".to_owned()
         } else {
-            format!("The user answered: {text}")
+            format!("The user answered: {}", self.put_down(text))
         };
         fx.results.push((id.to_owned(), said, true));
     }

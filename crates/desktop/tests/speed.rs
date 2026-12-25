@@ -230,6 +230,36 @@ fn a_large_diff() {
     r.over();
 }
 
+/// Five megabytes: a day's log.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "only a release build keeps the limits")]
+fn a_huge_paste() {
+    let mut r = Report::default();
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    let text = "0123456789 abcdefgh\n".repeat(250_000);
+    s.copy(&text);
+    r.each("pasting it, and taking it out", &mut s, 10, 33., |s, i| {
+        s.press(if i % 2 == 0 { "ctrl-v" } else { "backspace" });
+    });
+    s.press("ctrl-v");
+    r.each("a letter beside it", &mut s, 20, 16., |s, _| s.write("a"));
+    s.press("home");
+    let from = Instant::now();
+    s.press("tab");
+    s.draw();
+    r.time("opening it", from.elapsed(), 60.);
+    s.press("escape");
+    s.press("enter");
+    let asked = s.asked("session.prompt");
+    let whole = asked[0]["text"].as_str().unwrap().to_owned();
+    assert!(whole.len() > text.len());
+    s.on(user(&whole));
+    r.each("a window with the message", &mut s, 20, 16., |s, i| {
+        s.on(scene::delta(&format!("word {i} ")));
+    });
+    r.over();
+}
+
 #[test]
 fn nothing_is_drawn_while_nothing_moves() {
     let mut s = Scene::sized(1280., 800., "light").readied();

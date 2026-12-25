@@ -1,8 +1,10 @@
 //! The message box: a text with a caret, and the keys that change it.
 
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::line::{Line, TEXT, width_of};
+use crate::line::{Line, PILL, TEXT, width_of};
 
 /// Most states that can be taken back.
 const MOST_UNDO: usize = 200;
@@ -36,6 +38,30 @@ impl Editor {
         self.remember();
         text.clone_into(&mut self.text);
         self.caret = text.len();
+    }
+
+    /// What the box holds in place of what a change left there, which broke something that goes as
+    /// one. It is taken back together with that change.
+    pub fn mend(&mut self, text: String, caret: usize) {
+        // What was cut is all that is gone.
+        if let Some((old, _)) = self.undo.last()
+            && !self.cut.is_empty()
+            && text != self.text
+        {
+            let behind = text.len() - caret;
+            let gone = old.get(caret..old.len().saturating_sub(behind));
+            if let Some(gone) = gone.filter(|g| g.contains(&self.cut)) {
+                gone.clone_into(&mut self.cut);
+            }
+        }
+        (self.text, self.caret) = (text, caret);
+    }
+
+    /// Puts `text` in the place of a part.
+    pub fn put_at(&mut self, at: Range<usize>, text: &str) {
+        self.remember();
+        self.caret = at.start + text.len();
+        self.text.replace_range(at, text);
     }
 
     fn remember(&mut self) {
@@ -439,13 +465,24 @@ impl Editor {
         out
     }
 
-    /// Its rows at `width` columns, and the row and the column of the caret.
-    pub fn view(&self, width: usize) -> (Vec<Line>, usize, usize) {
+    /// Its rows at `width` columns, and the row and the column of the caret. `pills` are the words
+    /// that stand for more.
+    pub fn view(&self, width: usize, pills: &[Range<usize>]) -> (Vec<Line>, usize, usize) {
         let rows = self.rows(width);
         let (row, col) = place(&self.text, &rows, self.caret);
         let lines = rows
             .iter()
-            .map(|(a, b)| Line::of(shown(&self.text[*a..*b]), TEXT))
+            .map(|(a, b)| {
+                let (mut l, mut at) = (Line::default(), *a);
+                for p in pills.iter().filter(|p| p.start < *b && p.end > *a) {
+                    let (from, to) = (p.start.max(*a), p.end.min(*b));
+                    l.add(shown(&self.text[at..from]), TEXT);
+                    l.add(shown(&self.text[from..to]), PILL);
+                    at = to;
+                }
+                l.add(shown(&self.text[at..*b]), TEXT);
+                l
+            })
             .collect();
         (lines, row, col)
     }
@@ -502,7 +539,7 @@ mod tests {
     }
 
     fn rows(e: &Editor, w: usize) -> Vec<String> {
-        e.view(w).0.iter().map(Line::text).collect()
+        e.view(w, &[]).0.iter().map(Line::text).collect()
     }
 
     #[test]
@@ -565,7 +602,7 @@ mod tests {
             for w in 1..14 {
                 let mut e = with(text);
                 loop {
-                    let (lines, row, col) = e.view(w);
+                    let (lines, row, col) = e.view(w, &[]);
                     assert!(row < lines.len() && col <= w.max(2), "{text:?} {w}");
                     if e.caret() == 0 {
                         break;
@@ -591,6 +628,6 @@ mod tests {
         assert_eq!(e.caret(), e.text().len());
         let mut e = with("aaa bbb ccc");
         e.click(0, 50, 8);
-        assert_eq!(e.view(8).1, 0);
+        assert_eq!(e.view(8, &[]).1, 0);
     }
 }

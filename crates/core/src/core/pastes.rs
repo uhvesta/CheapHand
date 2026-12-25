@@ -11,10 +11,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest as _, Sha256};
 
 use super::Core;
-use crate::text::{change_pastes, has_pastes, paste_block, paste_in_file};
+use crate::text::{LONG_PASTE, change_pastes, has_pastes, paste_block, paste_in_file};
 
-/// A text with more characters goes into a file.
-const LONG: usize = 40_000;
 /// What the message has of it then, in lines and in bytes.
 const LINES: usize = 40;
 const BYTES: usize = 4_000;
@@ -47,12 +45,12 @@ impl Core {
 
     /// A message with the texts that are too long for it put into files.
     pub(super) fn put_down<'a>(&self, message: &'a str) -> Cow<'a, str> {
-        if message.len() <= LONG || !has_pastes(message) {
+        if message.len() <= LONG_PASTE || !has_pastes(message) {
             return Cow::Borrowed(message);
         }
         let dir = self.pastes();
         Cow::Owned(change_pastes(message, |p| {
-            if p.file.is_some() || p.text.chars().count() <= LONG {
+            if p.file.is_some() || p.text.chars().count() <= LONG_PASTE {
                 return None;
             }
             let sum = Sha256::digest(p.text.as_bytes());

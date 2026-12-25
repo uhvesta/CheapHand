@@ -39,6 +39,8 @@ pub(crate) struct Look {
     pub underline: bool,
     pub strike: bool,
     pub reverse: bool,
+    /// It stands for more, which a click opens.
+    pub pill: bool,
 }
 
 impl Look {
@@ -50,11 +52,17 @@ impl Look {
             underline: false,
             strike: false,
             reverse: false,
+            pill: false,
         }
     }
 
     pub const fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+
+    pub const fn pill(mut self) -> Self {
+        self.pill = true;
         self
     }
 
@@ -66,6 +74,7 @@ impl Look {
 
 pub(crate) const TEXT: Look = Look::of(Ink::Text);
 pub(crate) const QUIET: Look = Look::of(Ink::Quiet);
+pub(crate) const PILL: Look = Look::of(Ink::Accent).pill();
 pub(crate) const FAINT: Look = Look::of(Ink::Faint);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -20,6 +20,8 @@ use crate::keys::Act;
 use crate::screen::Screen;
 use crate::theme::Theme;
 
+mod pasted;
+
 const S: &str = "s1";
 
 struct T {

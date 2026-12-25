@@ -1,5 +1,7 @@
 //! Looking for words in the conversation.
 
+use cheaphand_text::plain_message;
+
 use crate::chat::Chat;
 
 /// A place where the words are: the entry, and which of the places in it.
@@ -16,7 +18,7 @@ impl Chat {
         let (want, before) = match (&self.sought, what) {
             (None, "") => return self.write_find(),
             (Some((w, at)), "") => (w.clone(), Some(*at)),
-            _ => (what.to_lowercase(), None),
+            _ => (plain_message(what).to_lowercase(), None),
         };
         let mut places = Vec::new();
         for (entry, e) in self.entries.iter().enumerate() {

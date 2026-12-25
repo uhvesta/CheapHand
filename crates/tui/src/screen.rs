@@ -7,7 +7,8 @@ use ratatui_core::layout::{Position, Rect};
 
 use crate::blocks::Drawn;
 use crate::editor::Editor;
-use crate::line::{Line, Look, QUIET, TEXT, fit, width_of};
+use crate::line::{Line, Look, QUIET, fit, width_of};
+use crate::peek::Peek;
 use crate::select::{Hit, Press, Selection, Tap, Target};
 use crate::theme::Theme;
 use crate::vim::Vim;
@@ -46,6 +47,8 @@ pub(crate) struct Screen {
     pub just_cut: bool,
     /// A message that was set aside.
     pub aside: String,
+    /// The rows of the pasted text that is open.
+    pub peek: Peek,
 
     pub selection: Option<Selection>,
     pub pressed: Option<Press>,
@@ -91,6 +94,7 @@ impl Screen {
             begun: false,
             just_cut: false,
             aside: String::new(),
+            peek: Peek::default(),
             selection: None,
             pressed: None,
             hits: Vec::new(),
@@ -108,16 +112,35 @@ impl Screen {
         for e in self.chat.effects() {
             match e {
                 Effect::Draft(text) => self.editor.set(&text),
+                Effect::Put { at, text } => {
+                    self.editor.put_at(at, &text);
+                    self.typed();
+                }
                 e => out.push(e),
             }
         }
         out
     }
 
+    /// Puts a message into the box, with all that was pasted into it.
+    pub fn fill(&mut self, message: &str) {
+        self.chat.fill(message);
+        self.take_draft();
+    }
+
+    /// The box holds what the chat says that it does.
+    pub fn take_draft(&mut self) {
+        self.editor.set(self.chat.draft());
+        self.typed();
+    }
+
     /// The message box changed.
     pub fn typed(&mut self) {
         self.cursor = None;
-        self.chat.typed(self.editor.text(), self.editor.caret());
+        let (text, caret) = (self.editor.text(), self.editor.caret());
+        if let Some((text, caret)) = self.chat.typed(text, caret) {
+            self.editor.mend(text, caret);
+        }
     }
 
     // ------------------------------------------------------------ the transcript by line
@@ -399,7 +422,9 @@ impl Screen {
             }
         }
         let box_width = width - 3;
-        let (rows, caret_row, caret_col) = self.editor.view(box_width);
+        let pills = self.chat.pastes().spans(self.editor.text());
+        let pills: Vec<_> = pills.into_iter().map(|p| p.0).collect();
+        let (rows, caret_row, caret_col) = self.editor.view(box_width, &pills);
         let shown = rows.len().clamp(1, INPUT_ROWS.min(height / 3).max(1));
         // The row with the caret stays in view.
         let first = (caret_row + 1).saturating_sub(shown);
@@ -483,7 +508,7 @@ impl Screen {
                 l.add(self.placeholder(), crate::line::FAINT);
             }
             for s in &r.spans {
-                l.add(s.text.as_str(), TEXT);
+                l.add(s.text.as_str(), s.look);
             }
             self.put(buf, y + i, &l);
         }

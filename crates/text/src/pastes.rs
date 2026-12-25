@@ -18,6 +18,9 @@ const BLANK: &str = "\u{a0}";
 /// What each of them begins with.
 const WORD: &str = "[Pasted\u{a0}";
 
+/// A text with more characters goes into a file, and the model gets its beginning and the path.
+pub const LONG_PASTE: usize = 40_000;
+
 /// A part of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Passage<'a> {
@@ -36,10 +39,10 @@ pub struct Pasted<'a> {
 
 impl Pasted<'_> {
     pub fn label(&self) -> String {
-        match (self.file, self.lines) {
-            // What lies in a file has more lines than are here.
-            (Some(_), n) if n > 1 => format!("Pasted {n} lines"),
-            _ => paste_label(self.text),
+        // The end of the last line begins none. What is in a file has more than is here.
+        match self.lines - usize::from(self.file.is_none() && self.text.ends_with('\n')) {
+            0 | 1 => paste_label(self.text),
+            n => format!("Pasted {n} lines"),
         }
     }
 }
@@ -253,6 +256,11 @@ impl Pastes {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn word_of(&self, text: &str) -> Option<&str> {
+        let p = self.0.iter().find(|p| *p.text == *text);
+        p.map(|p| p.word.as_str())
     }
 
     pub fn of(&self, word: &str) -> Option<&Paste> {
@@ -496,6 +504,13 @@ mod tests {
     #[test]
     fn labels() {
         assert_eq!(paste_label("a\nb\n"), "Pasted 2 lines");
+        for t in ["", "\n", "a", "a\n", "a\nb", "a\nb\n", "a\n\n", "\n\n\n"] {
+            let m = paste_block(t);
+            let [Passage::Pasted(p)] = &passages(&m)[..] else {
+                panic!("{t:?}")
+            };
+            assert_eq!(p.label(), paste_label(t), "{t:?}");
+        }
         assert_eq!(paste_label(&"x".repeat(1200)), "Pasted 1.2k characters");
     }
 

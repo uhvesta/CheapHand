@@ -237,8 +237,7 @@ impl Both {
         if c.session.is_empty() || c.ended {
             c.flash("The session isn't open yet. Try again in a moment.");
             let line = format!("/{} {}", w.side.name(), w.text);
-            self.main.editor.set(line.trim());
-            return self.main.typed();
+            return self.main.fill(line.trim());
         }
         self.close();
         let kept = self.kept.iter().position(|p| p.side == w.side);
@@ -256,7 +255,7 @@ impl Both {
         }
         if !w.text.is_empty() {
             let had = p.screen.editor.text().to_owned();
-            c.typed(&w.text, w.text.len());
+            c.fill(&w.text);
             c.submit(false);
             c.typed(&had, had.len());
         }
@@ -321,10 +320,9 @@ impl Both {
         let Some(text) = { said }.next().map(str::to_owned) else {
             return self.front().chat.flash("Nothing was answered here yet.");
         };
-        let had = self.main.editor.text().trim_end().to_owned();
+        let had = self.main.chat.message().trim_end().to_owned();
         let sep = if had.is_empty() { "" } else { "\n\n" };
-        self.main.editor.set(&format!("{had}{sep}{text}"));
-        self.main.typed();
+        self.main.fill(&format!("{had}{sep}{text}"));
         self.at_side = false;
     }
 

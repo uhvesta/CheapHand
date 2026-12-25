@@ -18,6 +18,7 @@ pub(crate) struct Theme {
     string: Color,
     number: Color,
     said: Color,
+    pill: Color,
     added: Color,
     removed: Color,
     /// The terminal shows no colors, or the user wants none.
@@ -38,6 +39,7 @@ impl Theme {
             string: Color::Indexed(150),
             number: Color::Indexed(180),
             said: Color::Indexed(236),
+            pill: Color::Indexed(239),
             added: tint(exact, 0x12, 0x29, 0x1d),
             removed: tint(exact, 0x33, 0x1a, 0x1d),
             plain: false,
@@ -56,6 +58,7 @@ impl Theme {
             string: Color::Indexed(28),
             number: Color::Indexed(130),
             said: Color::Indexed(254),
+            pill: Color::Indexed(251),
             added: tint(exact, 0xdd, 0xf4, 0xe4),
             removed: tint(exact, 0xfb, 0xe3, 0xe4),
             plain: false,
@@ -114,7 +117,8 @@ impl Theme {
             Ink::Code(Token::Text) => self.string,
             Ink::Code(Token::Number) => self.number,
         };
-        s.fg(color)
+        let s = s.fg(color);
+        if l.pill { s.bg(self.pill) } else { s }
     }
 
     /// What is behind a whole line.

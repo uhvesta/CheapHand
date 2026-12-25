@@ -737,6 +737,9 @@ pub fn last_change<'a>(c: &'a Chat, path: &str) -> Option<&'a Entry> {
     })
 }
 
+/// How much of one text is looked through for pull requests.
+const MOST_SAID: usize = 100_000;
+
 /// Pull requests that came up in the conversation and aren't attached.
 pub fn pulls_said(c: &Chat, about: &About) -> Vec<Attachment> {
     let mut out: Vec<Attachment> = Vec::new();
@@ -751,6 +754,8 @@ pub fn pulls_said(c: &Chat, about: &About) -> Vec<Attachment> {
             _ => None,
         });
     for t in texts {
+        // This is looked through whenever it is drawn, and somebody may have pasted a day's log.
+        let t = &t[..t.floor_char_boundary(MOST_SAID)];
         for (at, _) in t.match_indices("https://github.com/") {
             let rest = &t[at..];
             let ends = |c: char| c.is_whitespace() || "()[]<>\"'`,".contains(c);

@@ -2,6 +2,8 @@
 //! open, each of which is a [`Chat`].
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_client::{News, Question};
@@ -38,14 +40,23 @@ pub const KEYS_HELP: &str = if cfg!(target_os = "macos") {
      Shift-Tab changes how it works, Cmd-Shift-P what runs without asking.\n\
      Esc stops the turn, twice it goes back to an earlier message.\n\
      Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
+     A long text that you paste is one pill, which Tab or a click opens and Backspace takes out.\n\
      Cmd-N starts a session, Cmd-O one in another folder, Cmd-B hides the sessions."
 } else {
     "Enter sends, Shift-Enter starts a line, Ctrl-Enter sends once the turn is over.\n\
      Shift-Tab changes how it works, Ctrl-Shift-P what runs without asking.\n\
      Esc stops the turn, twice it goes back to an earlier message.\n\
      Tab goes to what can be opened, Up and Down between, Enter opens, Esc goes back.\n\
+     A long text that you paste is one pill, which Tab or a click opens and Backspace takes out.\n\
      Ctrl-N starts a session, Ctrl-O one in another folder, Ctrl-B hides the sessions."
 };
+
+/// What a part of a message box is to be replaced with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Put {
+    pub at: Range<usize>,
+    pub text: String,
+}
 
 /// An open session.
 pub struct Talk {
@@ -53,6 +64,10 @@ pub struct Talk {
     pub chat: Chat,
     /// Changes when the message box is to be filled with the chat's draft.
     pub refill: u64,
+    /// What a part of the message box is to be replaced with, as the user could have done it, and
+    /// how often there was such a thing.
+    pub put: Option<Put>,
+    pub puts: u64,
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
     /// The second conversation, while there is one.
@@ -159,6 +174,18 @@ pub enum Do {
     Typed {
         text: String,
         caret: usize,
+    },
+    /// A long text is pasted, for which a word stands in the message box.
+    Pasted(Arc<str>),
+    /// Opens the pasted text of a word, which ends there in the box.
+    OpenPaste {
+        word: String,
+        at: usize,
+    },
+    ClosePaste,
+    /// Puts the text that is open into the message box, or takes it out.
+    PutPaste {
+        whole: bool,
     },
     Submit {
         queue: bool,
@@ -498,6 +525,8 @@ impl Desk {
             id: self.last,
             chat,
             refill: 1,
+            put: None,
+            puts: 0,
             parent: String::new(),
             beside: None,
             aside: None,
@@ -1227,10 +1256,11 @@ impl Desking {
                 let said = entries.and_then(|all| all.iter().find(|e| e.key == key));
                 if let Some((text, _)) = said.map(cheaphand_view::Entry::source) {
                     // Its owner sees it, and sends it.
-                    let had = t.chat.draft().trim_end();
+                    let had = t.chat.message();
+                    let had = had.trim_end();
                     let sep = if had.is_empty() { "" } else { "\n\n" };
                     let text = format!("{had}{sep}{text}");
-                    t.chat.typed(&text, text.len());
+                    t.chat.fill(&text);
                     t.refill += 1;
                 }
             }
@@ -1486,6 +1516,10 @@ impl Desking {
                 match w {
                     Wish::Ask(a) => asks.push((t.id, t.chat.host.clone(), a)),
                     Wish::Draft(_) => t.refill += 1,
+                    Wish::Put { at, text } => {
+                        t.put = Some(Put { at, text });
+                        t.puts += 1;
+                    }
                     Wish::Copy(text) => desktop.copy(text),
                     Wish::Notify(n) => desktop.notify(t.id, n),
                     Wish::Remember(text) => desktop.say(&t.chat.cwd, &text),
@@ -1774,7 +1808,7 @@ impl Desking {
         let Some(b) = t.beside.as_mut().filter(|b| b.what == what) else {
             // What was typed stays, to be sent again.
             let line = format!("/{} {}", w.side.name(), w.text);
-            t.chat.typed(line.trim(), line.trim().len());
+            t.chat.fill(line.trim());
             t.refill += 1;
             return;
         };
@@ -1783,7 +1817,7 @@ impl Desking {
         }
         if !w.text.is_empty() {
             let had = b.chat.draft().to_owned();
-            b.chat.typed(&w.text, w.text.len());
+            b.chat.fill(&w.text);
             b.chat.submit(false);
             b.chat.typed(&had, had.len());
             b.refill += 1;
@@ -1797,7 +1831,14 @@ impl Desking {
         }
         let c = &mut d.in_view_mut().chat;
         match it {
-            Do::Typed { text, caret } => c.typed(&text, caret),
+            Do::Typed { text, caret } => {
+                if typed(c, &text, caret) {
+                    d.in_view_mut().refill += 1;
+                }
+            }
+            Do::Pasted(_) | Do::OpenPaste { .. } | Do::ClosePaste | Do::PutPaste { .. } => {
+                with_paste(c, it);
+            }
             Do::Submit { queue } => {
                 if matches!(c.draft().trim(), "/archived" | "/unarchive") {
                     c.typed("", 0);
@@ -1924,12 +1965,35 @@ fn at_menu(c: &mut Chat, it: Do) {
     }
 }
 
+/// What is in a message box changed. Whether the box has to hold something else now.
+fn typed(c: &mut Chat, text: &str, caret: usize) -> bool {
+    c.typed(text, caret).is_some_and(|(t, _)| t != text)
+}
+
+/// Does something with a text that was pasted into a message box.
+fn with_paste(c: &mut Chat, it: Do) {
+    match it {
+        Do::Pasted(text) => drop(c.pasted(&text)),
+        // A second click closes it.
+        Do::OpenPaste { word, .. } if c.opened_paste().is_some_and(|p| p.word == word) => {
+            c.close_paste();
+        }
+        Do::OpenPaste { word, at } => c.open_paste(&word, at),
+        Do::PutPaste { whole: true } => c.put_in(),
+        Do::PutPaste { whole: false } => c.take_out(),
+        _ => drop(c.close_paste()),
+    }
+}
+
 /// Does something to the conversation beside the one in view.
 fn do_beside(t: &mut Talk, it: Do) {
     let Some(b) = &mut t.beside else { return };
     let c = &mut b.chat;
     match it {
-        Do::Typed { text, caret } => c.typed(&text, caret),
+        Do::Typed { text, caret } => b.refill += u64::from(typed(c, &text, caret)),
+        Do::Pasted(_) | Do::OpenPaste { .. } | Do::ClosePaste | Do::PutPaste { .. } => {
+            with_paste(c, it);
+        }
         Do::Submit { queue } => {
             c.submit(queue);
             b.refill += 1;
@@ -1965,7 +2029,7 @@ impl Desk {
     fn mind_drafts(&mut self) -> Effect<Action> {
         let mut new = std::mem::take(&mut self.jotted);
         // Those that nothing was said in are gone with the window, so one place does for all.
-        let mut fresh = String::new();
+        let mut fresh = (String::new(), Vec::new());
         for t in &mut self.talks {
             let known = t.chat.has_talk();
             let key = if known {
@@ -1978,27 +2042,31 @@ impl Desk {
             }
             if self.refilled.insert(key.clone())
                 && t.chat.draft().is_empty()
-                && refill(&mut t.chat, self.drafts.message(&key))
+                && refill(&mut t.chat, &self.drafts.message(&key))
             {
                 t.refill += 1;
             }
             if known {
-                new |= self.drafts.set_message(&key, t.chat.draft());
-            } else if fresh.is_empty() {
-                t.chat.draft().clone_into(&mut fresh);
+                new |= self
+                    .drafts
+                    .set_message(&key, t.chat.draft(), t.chat.pastes_in_draft());
+            } else if fresh.0.is_empty() {
+                fresh = (t.chat.draft().to_owned(), t.chat.pastes_in_draft());
             }
             for b in t.sides().filter(|b| !b.chat.session.is_empty()) {
                 let key = b.chat.session.clone();
                 if self.refilled.insert(key.clone())
                     && b.chat.draft().is_empty()
-                    && refill(&mut b.chat, self.drafts.message(&key))
+                    && refill(&mut b.chat, &self.drafts.message(&key))
                 {
                     b.refill += 1;
                 }
-                new |= self.drafts.set_message(&key, b.chat.draft());
+                new |= self
+                    .drafts
+                    .set_message(&key, b.chat.draft(), b.chat.pastes_in_draft());
             }
         }
-        new |= self.drafts.set_message("", &fresh);
+        new |= self.drafts.set_message("", &fresh.0, fresh.1);
         if !new || self.jots {
             return Effect::none();
         }
@@ -2015,8 +2083,7 @@ fn refill(c: &mut Chat, text: &str) -> bool {
     if text.is_empty() {
         return false;
     }
-    let text = text.to_owned();
-    c.typed(&text, text.len());
+    c.fill(text);
     c.menu = None;
     true
 }

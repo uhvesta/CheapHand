@@ -150,6 +150,58 @@ cheaphand 0.2.0
   fifteen
 ~/shop                                           gpt-x high · 12.3k/160k
 
+=== a long paste in the message box
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Why is the last one slow? [Pasted 60 lines] Only look.
+Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+
+=== a message with a paste
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Why is the last one slow? [Pasted 60 lines] Only look.
+
+  The last one waits for a lock.
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+
 === a model with how hard it thinks, for all new sessions
 cheaphand 0.2.0
 ~/shop
@@ -175,6 +227,58 @@ Model  deep
   Enter picks, Left and Right set the effort, Esc leaves it as it is
 › Ask for something, or / for commands
 ~/shop                                           GPT X high · 12.3k/160k
+
+=== a paste that is looked at
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+────────────────────────────────────────────────────────────────────────
+  [Pasted 60 lines]  15 to 28 of 60 rows, Up and Down scroll
+  │ 12:00:15 GET /cart/15 200
+  │ 12:00:16 GET /cart/16 200
+  │ 12:00:17 GET /cart/17 200
+  │ 12:00:18 GET /cart/18 200
+  │ 12:00:19 GET /cart/19 200
+  │ 12:00:20 GET /cart/20 200
+  │ 12:00:21 GET /cart/21 200
+  │ 12:00:22 GET /cart/22 200
+  │ 12:00:23 GET /cart/23 200
+  │ 12:00:24 GET /cart/24 200
+  │ 12:00:25 GET /cart/25 200
+  │ 12:00:26 GET /cart/26 200
+  │ 12:00:27 GET /cart/27 200
+  │ 12:00:28 GET /cart/28 200
+  Enter puts it in the message   Delete takes it out   Esc closes it
+› Why is the last one slow? [Pasted 60 lines] Only look.
+Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+
+=== a paste that is opened in the conversation
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Why is the last one slow? [Pasted 60 lines]
+  12:00:01 GET /cart/1 200
+  12:00:02 GET /cart/2 200
+  12:00:03 GET /cart/3 200
+  12:00:04 GET /cart/4 200
+  12:00:05 GET /cart/5 200
+  12:00:06 GET /cart/6 200
+  12:00:07 GET /cart/7 200
+  12:00:08 GET /cart/8 200
+  12:00:09 GET /cart/9 200
+  12:00:10 GET /cart/10 200
+  12:00:11 GET /cart/11 200
+── ↓ 52 lines below, End goes there ────────────────────────────────────
+› Ask for something, or / for commands
+Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
 
 === a permission
 cheaphand 0.2.0

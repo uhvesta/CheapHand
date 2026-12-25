@@ -6,6 +6,7 @@ mod events;
 mod extras;
 mod lists;
 mod models;
+mod pasting;
 mod pulls;
 pub(crate) mod questions;
 mod slash;
@@ -20,14 +21,14 @@ use cheaphand_protocol::{
     Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
     Thread, Way,
 };
-use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
+use cheaphand_text::{Pastes, first_line, plural, tilde};
 
 use self::ask::Ask;
 use self::models::Choosing;
 use self::questions::Asked;
 use self::travel::Trip;
 use crate::brief::Brief;
-use crate::entry::{Body, Call, CallState, Entry, Shown, Step};
+use crate::entry::{Body, Call, CallState, Entry, Part, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Wanted};
@@ -40,6 +41,12 @@ pub enum Effect {
     Ask(Ask),
     /// Put this into the message box, with the caret at its end.
     Draft(String),
+    /// Put this in the place of a part of what the message box holds, as one change that can be
+    /// taken back.
+    Put {
+        at: std::ops::Range<usize>,
+        text: String,
+    },
     /// Put this on the clipboard.
     Copy(String),
     Notify(Notice),
@@ -198,9 +205,13 @@ pub struct Chat {
     files: Vec<String>,
     files_since: Option<u64>,
 
-    /// The text of the message box, and where the caret is in it.
+    /// The text of the message box, and where the caret is in it. A word stands in it for each
+    /// long text that was pasted.
     draft: String,
     caret: usize,
+    pastes: Pastes,
+    /// The word of the one that is open.
+    opened: String,
     /// What was in it before a search took its place.
     set_aside: String,
     flash: Option<(String, u64)>,
@@ -320,6 +331,8 @@ impl Chat {
             files_since: None,
             draft: String::new(),
             caret: 0,
+            pastes: Pastes::default(),
+            opened: String::new(),
             set_aside: String::new(),
             flash: None,
             last_escape: None,
@@ -381,6 +394,7 @@ impl Chat {
             open: None,
             reads: false,
             apart: false,
+            parts: Part::all(&body),
             body,
         });
         let at = self.entries.len() - 1;
@@ -624,15 +638,16 @@ impl Chat {
 
     // ------------------------------------------------------------ the message box
 
+    /// What it holds, with a word for each long text that was pasted.
     pub fn draft(&self) -> &str {
         &self.draft
     }
 
-    /// Puts `text` into the message box.
-    fn write(&mut self, text: &str) {
-        text.clone_into(&mut self.draft);
-        self.caret = text.len();
-        self.effects.push(Effect::Draft(text.to_owned()));
+    /// Puts a message into the message box.
+    fn write(&mut self, message: &str) {
+        self.draft = self.pastes.boxed(message);
+        self.caret = self.draft.len();
+        self.effects.push(Effect::Draft(self.draft.clone()));
     }
 
     /// Begins a search in the message box. What was in there comes back after it.
@@ -649,28 +664,28 @@ impl Chat {
 
     /// Leaves the message box empty, or with what a search had taken the place of.
     fn emptied(&mut self) {
+        self.opened.clear();
         let text = std::mem::take(&mut self.set_aside);
         self.write(&text);
     }
 
-    /// The user changed what is in the message box, or moved the caret.
-    pub fn typed(&mut self, text: &str, caret: usize) {
-        let changed = self.draft != text;
-        if changed {
+    /// The user changed what is in the message box, or moved the caret. Where that would break the
+    /// word of a pasted text, or put the caret into it, what the box has to hold instead comes back.
+    pub fn typed(&mut self, text: &str, caret: usize) -> Option<(String, usize)> {
+        let caret = caret.min(text.len());
+        let mended = self.pastes.mend(&self.draft, text, caret);
+        let (text, went) = mended.as_ref().map_or((text, caret), |(t, c)| (t, *c));
+        let at = self.pastes.beside(text, self.caret, went);
+        let other = mended.is_some() || at != caret;
+        let other = other.then(|| (text.to_owned(), at));
+        if self.draft != text {
             self.calm();
             text.clone_into(&mut self.draft);
             self.history.rest();
         }
-        self.caret = caret.min(text.len());
+        self.caret = at;
         self.offer();
-    }
-
-    /// What pasting `text` puts into the message box.
-    pub fn pasted(text: &str) -> String {
-        match dropped_image(text) {
-            Some(path) => format!("{} ", image_word(&path)),
-            None => text.replace("\r\n", "\n").replace('\r', "\n"),
-        }
+        other
     }
 
     /// Brings back an earlier message, or a later one. `false` where there is none.
@@ -684,7 +699,7 @@ impl Chat {
             self.write(&q.text);
             return true;
         }
-        let Some(text) = self.history.step(back, &self.draft) else {
+        let Some(text) = self.history.step(back, &self.pastes.whole(&self.draft)) else {
             return false;
         };
         self.write(&text);
@@ -725,6 +740,11 @@ impl Chat {
             }
             return;
         }
+        let shell = t.starts_with('!');
+        let t = match shell {
+            true => self.pastes.plain(&t),
+            false => self.pastes.whole(&t),
+        };
         self.emptied();
         self.menu = None;
         if self.history.add(&t) {
@@ -807,7 +827,7 @@ impl Chat {
     /// Leaves the list, else stops the turn. Twice with nothing else to leave offers the earlier
     /// messages to go back to.
     pub fn escape(&mut self) {
-        if self.menu.take().is_some() {
+        if self.menu.take().is_some() || self.close_paste() {
             return;
         }
         if self.finds() {
@@ -852,7 +872,7 @@ impl Chat {
     /// Empties the message box. Up finds what was in it.
     fn put_away(&mut self) {
         let text = std::mem::take(&mut self.draft);
-        self.history.keep(&text);
+        self.history.keep(&self.pastes.whole(&text));
         self.emptied();
         self.menu = None;
     }
@@ -862,6 +882,7 @@ impl Chat {
     pub fn interrupt(&mut self) {
         if self.menu.as_ref().is_some_and(|m| !m.typed) {
             self.menu = None;
+        } else if self.close_paste() {
         } else if !self.draft.is_empty() {
             self.put_away();
         } else if self.busy && !self.warned() {

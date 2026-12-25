@@ -1,6 +1,6 @@
 //! What the keys do.
 
-use cheaphand_view::{Chat, Leaving, Pick};
+use cheaphand_view::{Leaving, Pick};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::screen::Screen;
@@ -13,6 +13,7 @@ Shift-Tab goes through chat, plan and autopilot. Ctrl-P switches what runs witho
 @ offers the project's files. A picture named that way is sent, and so is one that is dropped here or that Ctrl-V takes from the clipboard.
 Click a command or a thought to open or fold it, and drag over text to copy it. Tab goes from one to the next: Enter opens it, Ctrl-Y copies it. Ctrl-Y alone copies the last answer, and in a message puts back what Ctrl-U, Ctrl-K or Ctrl-W cut.
 Two clicks take a word and three a line. ? with nothing typed shows the keys.
+A long text that you paste is one pill: Tab or a click opens it, and Backspace takes it out. The setting paste_pill says what is long.
 Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
 Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
@@ -48,8 +49,12 @@ impl Screen {
         {
             return m.look_for(s + text.trim());
         }
-        self.editor.insert(&Chat::pasted(text));
+        let put = self.chat.pasted(text);
+        self.editor.insert(&put);
         self.typed();
+        if self.chat.pastes().of(&put).is_some() {
+            self.chat.flash("Tab opens it, Backspace takes it out.");
+        }
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Act {
@@ -62,6 +67,9 @@ impl Screen {
         if std::mem::take(&mut self.shows_keys)
             && matches!(k.code, KeyCode::Char('?') | KeyCode::Esc)
         {
+            return Act::Nothing;
+        }
+        if self.chat.opened_paste().is_some() && self.peek_key(k) {
             return Act::Nothing;
         }
         if ctrl && k.code == KeyCode::Char('y') {
@@ -137,6 +145,9 @@ impl Screen {
         if self.editor.is_empty() && !alt && self.empty_key(k) {
             return Act::Nothing;
         }
+        if k.code == KeyCode::Tab && self.chat.open_paste_here() {
+            return Act::Nothing;
+        }
         if self.chat.setting("editor_mode") == "vim" && !alt && self.vim_key(k) {
             return Act::Nothing;
         }
@@ -182,6 +193,32 @@ impl Screen {
                 self.chat.recall(up);
             }
             Went::Done => self.typed(),
+        }
+        true
+    }
+
+    /// A key while a pasted text is open. Others close it and do what they always do.
+    fn peek_key(&mut self, k: KeyEvent) -> bool {
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let page = self.peek.room.saturating_sub(1).max(1);
+        match k.code {
+            KeyCode::Up => self.peek.scroll(1, true),
+            KeyCode::Down => self.peek.scroll(1, false),
+            KeyCode::PageUp => self.peek.scroll(page, true),
+            KeyCode::PageDown => self.peek.scroll(page, false),
+            KeyCode::Home => self.peek.scroll(usize::MAX, true),
+            KeyCode::End => self.peek.scroll(usize::MAX, false),
+            KeyCode::Enter => self.chat.put_in(),
+            KeyCode::Delete | KeyCode::Backspace => self.chat.take_out(),
+            KeyCode::Esc | KeyCode::Tab => {
+                self.chat.close_paste();
+            }
+            _ => {
+                self.chat.close_paste();
+                return false;
+            }
         }
         true
     }

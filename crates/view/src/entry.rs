@@ -1,7 +1,9 @@
 //! One thing in the conversation.
 
+use std::ops::Range;
+
 use cheaphand_protocol::{ContextPart, FileChange};
-use cheaphand_text::{duration, first_line};
+use cheaphand_text::{Passage, duration, first_line, has_pastes, passages, plain_message};
 
 use crate::brief;
 use crate::show::clean;
@@ -245,7 +247,41 @@ pub struct Entry {
     pub(crate) reads: bool,
     /// The user took the line that it shared apart.
     pub(crate) apart: bool,
+    /// The parts of a message that a long text was pasted into, where that stands folded.
+    pub(crate) parts: Vec<Part>,
     pub body: Body,
+}
+
+/// A part of a message, and what the pill says where it is a text that was pasted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+    at: Range<usize>,
+    pill: Option<String>,
+}
+
+impl Part {
+    /// Those of a message, or none where nothing was pasted into it.
+    pub fn all(body: &Body) -> Vec<Self> {
+        let Body::User(message) = body else {
+            return Vec::new();
+        };
+        if !has_pastes(message) {
+            return Vec::new();
+        }
+        let from = message.as_ptr() as usize;
+        let one = |p: Passage<'_>| {
+            let (text, pill) = match p {
+                Passage::Typed(t) => (t, None),
+                Passage::Pasted(p) => (p.text, Some(p.label())),
+            };
+            let at = text.as_ptr() as usize - from;
+            Self {
+                at: at..at + text.len(),
+                pill,
+            }
+        };
+        passages(message).into_iter().map(one).collect()
+    }
 }
 
 impl Pill {
@@ -302,14 +338,26 @@ impl Entry {
 
     /// Whether there is more to it than what shows at first.
     pub fn folds(&self) -> bool {
-        matches!(
-            self.body,
-            Body::Call(_)
-                | Body::Thinking(_)
-                | Body::Changed { .. }
-                | Body::Summary { .. }
-                | Body::Pill(_)
-        )
+        !self.parts.is_empty()
+            || matches!(
+                self.body,
+                Body::Call(_)
+                    | Body::Thinking(_)
+                    | Body::Changed { .. }
+                    | Body::Summary { .. }
+                    | Body::Pill(_)
+            )
+    }
+
+    /// The parts of a message that a long text was pasted into, each with what its pill says where it
+    /// is such a text.
+    pub fn said(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let text = match &self.body {
+            Body::User(t) => t.as_str(),
+            _ => "",
+        };
+        let parts = self.parts.iter();
+        parts.map(move |p| (&text[p.at.clone()], p.pill.as_deref()))
     }
 
     pub fn call(&self) -> Option<&Call> {
@@ -340,9 +388,8 @@ impl Entry {
             },
             Body::Answer(t) => (t.clone(), "the answer"),
             Body::Aside { answer, .. } => (answer.clone(), "the answer"),
-            Body::User(t) | Body::Thinking(t) | Body::Note(t) | Body::Error(t) => {
-                (t.clone(), "the block")
-            }
+            Body::User(t) => (plain_message(t).into_owned(), "the block"),
+            Body::Thinking(t) | Body::Note(t) | Body::Error(t) => (t.clone(), "the block"),
             Body::Summary { text, .. } => (text.clone(), "the summary"),
             Body::Pill(p) => (p.source(), "what it holds"),
             Body::Hello => (String::new(), ""),

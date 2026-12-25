@@ -489,10 +489,9 @@ impl App {
         if !self.there {
             chat.cut = Some(self.machines.why(to).unwrap_or_default().to_owned());
         }
-        let text = self.both.main.editor.text().to_owned();
+        let text = self.both.main.chat.message().into_owned();
         self.both = Both::new(Screen::new(chat, self.both.main.theme));
-        self.both.main.editor.set(&text);
-        self.both.main.typed();
+        self.both.main.fill(&text);
     }
 
     /// Does what is wanted of the other machines.
@@ -663,6 +662,7 @@ impl App {
                 Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),
                 Effect::Machine(w) => self.with_machines(w),
                 Effect::Draft(_)
+                | Effect::Put { .. }
                 | Effect::Beside(_)
                 | Effect::Pull(_)
                 | Effect::PullChanges
@@ -701,11 +701,12 @@ impl App {
             // The signal may take a moment to arrive.
             sleep(Duration::from_millis(50)).await;
         } else {
-            let text = self.both.front().editor.text().to_owned();
+            let text = self.both.front().chat.message().into_owned();
             match edited(&self.st.home, &text).await {
                 Ok(new) => {
-                    self.both.front().editor.set(new.trim_end_matches('\n'));
-                    self.both.front().typed();
+                    let front = self.both.front();
+                    front.chat.fill_edited(new.trim_end_matches('\n'));
+                    front.take_draft();
                 }
                 Err(e) => self
                     .both

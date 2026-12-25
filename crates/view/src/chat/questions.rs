@@ -1,6 +1,7 @@
 //! What waits for the user's word.
 
 use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep};
+use cheaphand_text::without_pastes;
 
 use super::{Chat, NoticeKind};
 use crate::entry::CallState;
@@ -248,7 +249,7 @@ impl Chat {
             (&q.subject, &q.agent, feedback.is_empty())
         {
             let call = call.clone();
-            self.change_call(&call, |c| feedback.clone_into(&mut c.output));
+            self.change_call(&call, |c| c.output = without_pastes(feedback).into_owned());
         }
         self.settled(&id, decision != Decision::Deny);
         if decision == Decision::Always {

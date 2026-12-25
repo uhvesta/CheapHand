@@ -6,6 +6,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use cheaphand_text::{Paste, Pastes};
 use serde::{Deserialize, Serialize};
 
 /// Most of either that are kept; the oldest go first.
@@ -23,7 +24,10 @@ pub struct Drafts {
 #[serde(default)]
 pub struct Message {
     pub session: String,
+    /// In the file it has all of what was pasted into it, and here a word for each of that.
     pub text: String,
+    #[serde(skip)]
+    pub pastes: Pastes,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +59,11 @@ impl Drafts {
     /// Those of the last time. A file that can't be read holds none.
     pub fn load(home: &Path) -> Self {
         let text = fs::read(file(home)).unwrap_or_default();
-        serde_json::from_slice(&text).unwrap_or_default()
+        let mut d: Self = serde_json::from_slice(&text).unwrap_or_default();
+        for m in &mut d.messages {
+            m.text = m.pastes.boxed(&m.text);
+        }
+        d
     }
 
     pub fn save(&self, home: &Path) -> io::Result<()> {
@@ -74,27 +82,42 @@ impl Drafts {
             .truncate(true)
             .mode(0o600)
             .open(&new)?;
-        f.write_all(&serde_json::to_vec(self)?)?;
+        let mut whole = self.clone();
+        for m in &mut whole.messages {
+            m.text = m.pastes.whole(&m.text);
+        }
+        f.write_all(&serde_json::to_vec(&whole)?)?;
         f.sync_all()?;
         fs::rename(new, at)
     }
 
-    pub fn message(&self, session: &str) -> &str {
+    /// The message, with all of what was pasted into it.
+    pub fn message(&self, session: &str) -> String {
         let of = self.messages.iter().find(|m| m.session == session);
-        of.map_or("", |m| m.text.as_str())
+        of.map_or(String::new(), |m| m.pastes.whole(&m.text))
     }
 
     /// Whether that changes anything.
-    pub fn set_message(&mut self, session: &str, text: &str) -> bool {
+    pub fn set_message(&mut self, session: &str, text: &str, pastes: Vec<Paste>) -> bool {
+        let mut all = Pastes::default();
+        for p in pastes {
+            all.take(p);
+        }
         let at = self.messages.iter().position(|m| m.session == session);
         match at {
-            Some(at) if self.messages[at].text == text => return false,
+            Some(at) if self.messages[at].text == text && self.messages[at].pastes == all => {
+                return false;
+            }
             Some(at) if text.is_empty() => drop(self.messages.remove(at)),
-            Some(at) => text.clone_into(&mut self.messages[at].text),
+            Some(at) => {
+                text.clone_into(&mut self.messages[at].text);
+                self.messages[at].pastes = all;
+            }
             None if text.is_empty() => return false,
             None => self.messages.push(Message {
                 session: session.to_owned(),
                 text: text.to_owned(),
+                pastes: all,
             }),
         }
         let old = self.messages.len().saturating_sub(MOST);
@@ -154,16 +177,24 @@ mod tests {
             line: 3,
             ..Place::default()
         };
-        assert!(d.set_message("s", "half a thought") && !d.set_message("s", "half a thought"));
+        let mut c =
+            cheaphand_view::Chat::new("/w", "/h", cheaphand_protocol::OpenSession::default());
+        let log = "a line\n".repeat(30);
+        let text = format!("half a {}", c.pasted(&log));
+        c.typed(&text, text.len());
+        let keep = |d: &mut Drafts| d.set_message("s", &text, c.pastes_in_draft());
+        assert!(keep(&mut d) && !keep(&mut d));
         assert!(d.set_comment(&at, "why?") && !d.set_comment(&at, "why?"));
         d.save(dir.path()).unwrap();
         let mode = fs::metadata(file(dir.path())).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(Drafts::load(dir.path()), d);
+        assert_eq!(d.message("s"), c.message());
+        assert!(d.message("s").contains(&log));
         assert_eq!(d.last_comment("s", "").unwrap().text, "why?");
         assert!(d.last_comment("s", "/other").is_none());
 
-        assert!(d.set_message("s", "") && d.forget("s") && !d.forget("s"));
+        assert!(d.set_message("s", "", Vec::new()) && d.forget("s") && !d.forget("s"));
         d.save(dir.path()).unwrap();
         assert!(!file(dir.path()).exists());
         d.save(dir.path()).unwrap();
@@ -175,11 +206,11 @@ mod tests {
     fn the_oldest_go_first() {
         let mut d = Drafts::default();
         for n in 0..MOST + 5 {
-            d.set_message(&n.to_string(), "x");
+            d.set_message(&n.to_string(), "x", Vec::new());
         }
         assert_eq!(
             (d.messages.len(), d.message("4"), d.message("5")),
-            (MOST, "", "x")
+            (MOST, String::new(), "x".to_owned())
         );
     }
 }

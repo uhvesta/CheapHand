@@ -13,6 +13,7 @@ mod pair;
 mod palette;
 mod panel;
 mod parts;
+mod pasting;
 mod reach;
 mod review;
 mod room;
@@ -241,6 +242,10 @@ pub struct Shell {
     menu_beside: bool,
     /// Which draft the message box was last filled with.
     filled: (u64, u64),
+    /// What was put into a part of the message box last, and into the one beside.
+    put: [(u64, u64); 2],
+    /// The rows of the pasted texts that are open over the two.
+    peeks: [pasting::Peek; 2],
     titled: String,
     panes: HashMap<u64, Pane>,
     rows: Rc<Vec<Row>>,
@@ -338,6 +343,7 @@ impl Shell {
                     let m = m.read(cx);
                     let (text, caret) = (m.value().to_string(), m.cursor());
                     this.send(Action::DoBeside(Do::Typed { text, caret }), window, cx);
+                    this.mind_pills(true, cx);
                 }
             }),
             cx.subscribe_in(&intent, window, |this, m, e: &InputEvent, window, cx| {
@@ -351,6 +357,7 @@ impl Shell {
                     let m = m.read(cx);
                     let (text, caret) = (m.value().to_string(), m.cursor());
                     this.act(Do::Typed { text, caret }, window, cx);
+                    this.mind_pills(false, cx);
                 }
             }),
             cx.subscribe_in(&seek, window, |this, s, e: &InputEvent, window, cx| {
@@ -423,6 +430,8 @@ impl Shell {
             menu_beside: false,
             filled: (0, 0),
             titled: String::new(),
+            put: [(0, 0); 2],
+            peeks: Default::default(),
             panes: HashMap::new(),
             rows: Rc::default(),
             rows_of: 0,
@@ -601,12 +610,19 @@ impl Shell {
             let c = &t.chat;
             if self.filled != (t.id, t.refill) {
                 self.filled = (t.id, t.refill);
-                let text = c.draft().to_owned();
-                self.message.update(cx, |m, cx| {
-                    let end = text.len();
-                    m.set_value(text, window, cx);
-                    m.set_selected_range(end..end, cx);
-                });
+                self.fill_box(false, c, window, cx);
+            }
+            let beside = t.beside.as_ref().map(|b| (b.id, b.puts, &b.put));
+            let puts = [Some((t.id, t.puts, &t.put)), beside];
+            for (at, (id, n, put)) in puts
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, p)| Some((i, p?)))
+            {
+                let was = std::mem::replace(&mut self.put[at], (id, n));
+                if let Some(put) = put.as_ref().filter(|_| was.0 == id && was.1 != n) {
+                    self.put_in_box(at == 1, put, window, cx);
+                }
             }
             if d.picks_beside() {
                 self.menu_beside = true;
@@ -861,7 +877,7 @@ impl Shell {
             self.act(it, window, cx);
         } else if self.is_answering() {
             self.act(Do::StepAnswer { back: false }, window, cx);
-        } else {
+        } else if !self.open_paste_here(window, cx) {
             self.on_tab(false, window, cx);
         }
     }
@@ -1013,7 +1029,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &CloseBeside, window, cx| {
                 this.on_escape(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Next, window, cx| this.on_tab(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Next, window, cx| {
+                if !this.open_paste_here(window, cx) {
+                    this.on_tab(false, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Before, window, cx| this.on_tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &AgentBefore, window, cx| {
                 this.send(Action::NextTo { back: true }, window, cx);

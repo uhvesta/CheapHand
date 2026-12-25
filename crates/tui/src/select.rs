@@ -124,6 +124,10 @@ pub(crate) enum Target {
     Both,
     Answer(usize),
     Down,
+    /// What is done with the pasted text that is open.
+    PutIn,
+    TakeOut,
+    Close,
 }
 
 #[derive(Debug, Clone)]
@@ -258,7 +262,20 @@ impl Screen {
         } else if row >= input && self.target(col, row).is_none() && !self.editor.is_empty() {
             self.editor
                 .click(row - input + first, col.saturating_sub(2), width);
+            let at = self.editor.caret();
+            let on = self.chat.pastes().spans(self.editor.text()).into_iter();
+            let mut on = on.filter(|(r, _)| r.contains(&at));
+            let on = on.next().map(|(r, p)| (r.end, p.word.clone()));
+            if let Some((end, _)) = &on {
+                self.editor.go(*end);
+            }
+            let open = self.chat.opened_paste().map(|p| p.word.clone());
             self.typed();
+            self.chat.close_paste();
+            // A second click closes it.
+            if let Some((end, w)) = on.filter(|(_, w)| open.as_ref() != Some(w)) {
+                self.chat.open_paste(&w, end);
+            }
         }
     }
 
@@ -416,7 +433,7 @@ impl Screen {
             // A click opens what is folded, and one on its first line folds it again. In what is
             // open a click does nothing, so that words can be picked there.
             if let Some((i, n)) = on.filter(|_| !some)
-                && (n == 0 || !self.is_open(i))
+                && (n == 0 || !self.is_open(i) || self.on_a_pill(col, row))
             {
                 self.fold(i);
             }
@@ -437,6 +454,11 @@ impl Screen {
                 }
             }
             Some(Target::Down) => self.up = 0,
+            Some(Target::PutIn) => self.chat.put_in(),
+            Some(Target::TakeOut) => self.chat.take_out(),
+            Some(Target::Close) => {
+                self.chat.close_paste();
+            }
             Some(Target::Answer(i))
                 if p.question == asked(&self.chat) && self.editor.is_empty() =>
             {
@@ -444,6 +466,13 @@ impl Screen {
             }
             _ => {}
         }
+    }
+
+    /// Whether a cell of the transcript shows a pill.
+    fn on_a_pill(&self, col: usize, row: usize) -> bool {
+        let p = self.point(col, row);
+        let on = self.line(p.line).map(|l| l.cut(col, col + 1));
+        on.is_some_and(|[_, on, _]| on.spans.iter().any(|s| s.look.pill))
     }
 
     /// The selected text, without the margin and with wrapped lines whole again.

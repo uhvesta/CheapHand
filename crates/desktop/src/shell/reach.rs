@@ -237,7 +237,17 @@ impl Shell {
                 self.write_on(window, cx);
                 self.send(Action::ClosePage, window, cx);
             }
-            Leave::Beside => self.leave_beside(window, cx),
+            Leave::Beside => {
+                let opened = |d: &Desk| {
+                    let b = d.in_view().beside.as_ref();
+                    b.is_some_and(|b| b.chat.opened_paste().is_some())
+                };
+                if self.store.with_state(opened) {
+                    self.send(Action::DoBeside(Do::ClosePaste), window, cx);
+                } else {
+                    self.leave_beside(window, cx);
+                }
+            }
             Leave::Place => self.write_on(window, cx),
             Leave::Menu | Leave::Turn => {
                 self.write_on(window, cx);

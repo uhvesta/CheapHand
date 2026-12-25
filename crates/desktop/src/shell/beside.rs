@@ -105,11 +105,9 @@ impl Shell {
             What::Intent => "Say what you want",
             What::Agent(_) => "Message this sub-agent",
         };
-        let draft = b.chat.draft().to_owned();
-        self.words.update(cx, |m, cx| {
-            m.set_placeholder(hint, window, cx);
-            m.set_value(draft, window, cx);
-        });
+        self.words
+            .update(cx, |m, cx| m.set_placeholder(hint, window, cx));
+        self.fill_box(true, &b.chat, window, cx);
         let text = b.intent.clone();
         self.intent
             .update(cx, |m, cx| m.set_value(text, window, cx));
@@ -309,7 +307,7 @@ impl Shell {
     }
 
     /// The box for a message to the second conversation.
-    fn words(&self, t: &Talk, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn words(&mut self, t: &Talk, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
         // A sub-agent works as the session does that it belongs to, or as its own settings say;
         // any other conversation has its own model and permissions.
@@ -329,6 +327,7 @@ impl Shell {
         } else {
             self.how_it_runs(&b.chat, cx).into_any_element()
         };
+        let card = self.paste_card(&b.chat, true, cx);
         let empty = b.chat.draft().trim().is_empty();
         let stops = b.chat.busy && empty;
         let (picture, it) = if stops {
@@ -349,11 +348,12 @@ impl Shell {
                 .child(super::keys("[  ]", "before, after"))
                 .child(super::keys("Shift A", "all"))
         });
-        div()
+        Self::takes_pastes(div(), cx)
             .key_context("Beside")
             .flex_none()
             .px(px(24.))
             .pb(px(8.))
+            .children(card)
             .child(
                 div()
                     .pl(px(14.))
@@ -372,7 +372,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .py(px(3.))
-                            .child(Textarea::new(&self.words)),
+                            .child(self.writing(true, cx)),
                     )
                     .child(
                         div()
