@@ -74,7 +74,9 @@ impl Both {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.pane.as_ref().is_some_and(|p| p.screen.chat.busy)
+        self.pane
+            .as_ref()
+            .is_some_and(|p| p.screen.chat.busy || p.screen.chat.compacting)
     }
 
     pub fn set_now(&mut self, now: u64) {
@@ -647,6 +649,9 @@ mod tests {
             let main = |a: &&(String, Value)| a.1["session"] == "main" && a.0 != "session.look";
             assert_eq!(asks.iter().find(main), None);
         }
+        // It shows that it goes on, though no turn does.
+        b.happened("side", Event::Compacting.into());
+        assert!(b.is_moving() && window(&mut b, 120).contains("Summarizing 0"));
         write(&mut b, "/clear");
         let asks = b.effects();
         let mut opens = 0;

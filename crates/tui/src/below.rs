@@ -102,7 +102,7 @@ impl Screen {
                 s => Line::of(s, WARN),
             };
         }
-        if c.busy {
+        if c.busy || c.compacting {
             let took = c.now.saturating_sub(c.since) / 1000 * 1000;
             let what = if c.compacting {
                 "Summarizing"
@@ -114,7 +114,9 @@ impl Screen {
                 n => format!(", {}", plural(n, "agent")),
             };
             let time = duration(took).replace(".0s", "s");
-            let text = format!("{} {what} {time}{agents}, Esc stops", spin());
+            // One that was asked for goes on by itself.
+            let esc = if c.busy { ", Esc stops" } else { "" };
+            let text = format!("{} {what} {time}{agents}{esc}", spin());
             return Line::of(text, ACCENT);
         }
         if !c.session.is_empty() && !c.ready && !c.ended {

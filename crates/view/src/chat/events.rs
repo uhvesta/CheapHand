@@ -551,7 +551,12 @@ impl Chat {
                 count(before),
                 count(after)
             )),
-            Event::Compacting => self.compacting = true,
+            Event::Compacting => {
+                self.compacting = true;
+                if !self.busy {
+                    self.since = self.now;
+                }
+            }
             Event::Compacted {
                 before,
                 after,

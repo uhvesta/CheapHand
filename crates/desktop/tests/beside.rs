@@ -245,6 +245,9 @@ fn earlier_side_chats() {
     let compact = s.asked("session.compact").pop().unwrap();
     assert_eq!(compact["session"], "old");
     assert!(compact.to_string().contains("keep the numbers"));
+    s.happened("old", Event::Compacting.into());
+    s.wait(2_000);
+    s.check("side-compacting");
     // What was begun in the session's own box is still there.
     assert_eq!(s.drafts(), ("half a thought".into(), String::new()));
     assert_eq!(s.left().message(S), "half a thought");

@@ -6,6 +6,7 @@ mod scene;
 
 use cheaphand_client::{Asked, Asking, Need, News, Question};
 use cheaphand_desktop::aside::Purpose;
+use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::Action;
 use cheaphand_desktop::machines::Fleet;
 use cheaphand_protocol::Happened;
@@ -95,6 +96,21 @@ fn a_machine_is_added_and_its_sessions_stand_among_the_others() {
     s.write("go on");
     s.press("enter");
     assert_eq!(sent(&s, "session.prompt"), "buildbox");
+    // A chat beside it is there too, with all that is done in it.
+    s.send(Action::Beside(Some(What::Side)));
+    assert_eq!(s.asked("session.open").pop().unwrap()["beside"], "train");
+    let side = News::Happened("s2".into(), Happened::from(ready()));
+    far(&mut s, "buildbox", side);
+    s.write("/resume");
+    s.press("enter");
+    let list = s.asked("session.list").pop().unwrap();
+    assert_eq!(list, json!({"beside": "train"}));
+    s.write("/compact");
+    s.press("enter");
+    for method in ["session.open", "session.list", "session.compact"] {
+        assert_eq!(sent(&s, method), "buildbox", "{method}");
+    }
+    s.send(Action::Beside(None));
     s.send(Action::Terminals);
     assert_eq!(sent(&s, "shell.open"), "buildbox");
     s.send(Action::Terminals);
