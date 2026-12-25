@@ -11,7 +11,7 @@ mod reads;
 pub(crate) use danger::danger;
 pub(crate) use edits::{changes_inside, only_edits, resolve};
 pub(crate) use parse::{Script, Simple, Word, parse};
-pub(crate) use reads::{only_reads, sensitive};
+pub(crate) use reads::{Here, Reader, names_secrets, only_looks, only_reads, sensitive};
 
 /// Programs whose first word says little, because the second names what they do.
 const WITH_SUBCOMMANDS: [&str; 34] = [

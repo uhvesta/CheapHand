@@ -11,7 +11,7 @@ use cheaphand_protocol::{AgentMode, Keep, Permissions, Rule, Verdict};
 use thiserror::Error;
 
 use crate::glob::fits;
-use crate::shell::{self, Script, Simple};
+use crate::shell::{self, Here, Reader, Script, Simple};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RuleError {
@@ -135,6 +135,17 @@ pub struct Ground {
     pub user_home: PathBuf,
     /// The project's folder, and others that belong to the work.
     pub roots: Vec<PathBuf>,
+    /// The user has said that what is in the project may run.
+    pub trusted: bool,
+}
+
+impl Ground {
+    fn here(&self) -> Here<'_> {
+        Here {
+            cwd: &self.cwd,
+            trusted: self.trusted,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -327,21 +338,21 @@ impl Rules {
         if self.allowed(s, whole, ground) {
             return Judgement::Run;
         }
-        let secret = shell::sensitive(whole);
+        let secret = shell::names_secrets(s, whole);
         if mode == AgentMode::Plan {
             return ask(planning(mode));
         }
         match permissions {
             Permissions::All => Judgement::Run,
             Permissions::Edits | Permissions::Auto
-                if !secret && shell::only_edits(s, &ground.cwd, &ground.roots) =>
+                if !secret && shell::only_edits(s, ground.here(), &ground.roots) =>
             {
                 Judgement::Run
             }
             Permissions::Auto => Judgement::Judge {
                 suggest: self.suggest(s, whole, ground),
             },
-            _ if secret && shell::only_reads(s) => {
+            _ if shell::only_looks(s, ground.here()) => {
                 ask("It reads where keys or passwords are kept.".to_owned())
             }
             _ => ask(String::new()),
@@ -364,15 +375,17 @@ impl Rules {
         {
             return true;
         }
-        if s.opaque {
+        let reader = Reader::of(s, ground.here());
+        if !reader.understood() {
             return false;
         }
-        if !shell::sensitive(whole) && shell::only_reads(s) {
+        let open = !shell::names_secrets(s, whole);
+        if open && shell::only_reads(s, ground.here()) {
             return true;
         }
         s.commands
             .iter()
-            .all(|c| part_allowed(&rules, c, whole, ground))
+            .all(|c| part_allowed(&rules, &reader, c, open, ground))
     }
 
     /// The rules that would let this through: one for each part that isn't allowed yet, or the whole
@@ -386,9 +399,11 @@ impl Rules {
                 vec![format!("bash({t})")]
             }
         };
-        if s.opaque {
+        let reader = Reader::of(s, ground.here());
+        if !reader.understood() {
             return exact();
         }
+        let open = !shell::names_secrets(s, whole);
         let rules: Vec<_> = self
             .of(Verdict::Allow)
             .filter(|r| r.fits_tool("bash"))
@@ -397,7 +412,7 @@ impl Rules {
         for c in s
             .commands
             .iter()
-            .filter(|c| !part_allowed(&rules, c, whole, ground))
+            .filter(|c| !part_allowed(&rules, &reader, c, open, ground))
         {
             let outside = c.redirects.iter().any(|r| r.writes);
             let Some(stem) = shell::stem(c).filter(|_| !outside) else {
@@ -412,15 +427,16 @@ impl Rules {
     }
 }
 
-fn part_allowed(rules: &[&RuleText], c: &Simple, whole: &str, ground: &Ground) -> bool {
-    let one = Script {
-        commands: vec![Simple {
-            redirects: Vec::new(),
-            ..c.clone()
-        }],
-        opaque: false,
-    };
-    let own = !shell::sensitive(whole) && shell::only_reads(&one);
+/// Whether a rule fits the command `c`, or it only reads. `open` says that no place with secrets is
+/// named anywhere around it.
+fn part_allowed(
+    rules: &[&RuleText],
+    reader: &Reader<'_>,
+    c: &Simple,
+    open: bool,
+    ground: &Ground,
+) -> bool {
+    let own = open && reader.settled() && reader.variables(c) && reader.words(&c.words);
     if !(own
         || c.assigns.is_empty()
             && rules
@@ -435,11 +451,11 @@ fn part_allowed(rules: &[&RuleText], c: &Simple, whole: &str, ground: &Ground) -
             redirects: c.redirects.clone(),
             ..Simple::default()
         }],
-        opaque: false,
+        ..Script::default()
     };
     c.redirects.iter().all(|r| !r.writes)
-        || shell::only_reads(&writes)
-        || (!own && shell::only_edits(&writes, &ground.cwd, &ground.roots))
+        || shell::only_reads(&writes, ground.here())
+        || (!own && shell::only_edits(&writes, ground.here(), &ground.roots))
 }
 
 fn refused(r: &RuleText) -> Judgement {
@@ -479,6 +495,7 @@ mod tests {
             cwd: "/w/p".into(),
             user_home: "/home/me".into(),
             roots: vec!["/w/p".into()],
+            trusted: true,
         }
     }
 
@@ -608,6 +625,7 @@ mod tests {
             cwd: g.path().into(),
             user_home: "/home/me".into(),
             roots: vec![g.path().into()],
+            trusted: true,
         };
         let go = |m, p, s: &str| {
             r.judge(
@@ -667,6 +685,7 @@ mod tests {
             cwd: g.path().into(),
             user_home: "/home/me".into(),
             roots: vec![g.path().into()],
+            trusted: true,
         };
         let inside = g.path().join("src/a.rs").display().to_string();
         let go = |r: &Rules, m, p, tool: &str, path: &str| {

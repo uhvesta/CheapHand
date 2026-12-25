@@ -69,6 +69,8 @@ Ctrl-P or `/permissions` switches the mode:
 
 Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask bash(git push:*)`, `/deny bash(rm:*)`. They hold for the session, or with `project` or `everywhere` before the rule from now on. A question offers the rule that would let the command through. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`.
 
+What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run.
+
 `"sandbox": true` runs the model's commands so that they can write only inside the project and the temporary folder, with bubblewrap on Linux and `sandbox-exec` on macOS. `"sandbox_network": false` takes the network away as well.
 
 ## In the window

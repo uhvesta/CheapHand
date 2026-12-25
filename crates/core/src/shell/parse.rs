@@ -1,5 +1,7 @@
 //! A reader of the part of bash that commands are usually written in.
 
+use std::ops::Range;
+
 /// One word as the shell would see it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Word {
@@ -9,7 +11,23 @@ pub(crate) struct Word {
     pub dynamic: bool,
     /// It holds an unquoted `*`, `?` or `[`.
     pub glob: bool,
+    /// The variables in it, `$NAME` or `${NAME}`.
+    pub vars: Vec<Var>,
+    /// Some of it is only known when it runs, and is not one of `vars`: `$(…)`, `<(…)` or `$1`.
+    pub runs: bool,
+    /// It holds `{a,b}` or `{1..3}`.
+    pub braces: bool,
     quoted: bool,
+}
+
+/// A variable in the text of a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Var {
+    pub name: String,
+    /// Where it stands in the word's text.
+    pub at: Range<usize>,
+    /// It is in double quotes, so that it stays one word.
+    pub quoted: bool,
 }
 
 impl Word {
@@ -62,8 +80,12 @@ impl Simple {
 pub(crate) struct Script {
     /// Every command in it, those in substitutions included.
     pub commands: Vec<Simple>,
+    /// The variables that `for` sets, and to what.
+    pub loops: Vec<(String, Vec<Word>)>,
     /// There is something in it that wasn't understood.
     pub opaque: bool,
+    /// It may go on without an end, or in the background, or prints what isn't looked at here.
+    pub loose: bool,
 }
 
 pub(crate) fn parse(text: &str) -> Script {
@@ -115,6 +137,12 @@ impl Parser {
         self.at = self.s.len();
     }
 
+    /// Whether the line goes on right here, which joins what is on both sides of it. It is only
+    /// understood between words.
+    fn joined(&self) -> bool {
+        self.peek() == Some('\\') && self.after(1) == Some('\n')
+    }
+
     fn blanks(&mut self) {
         loop {
             match self.peek() {
@@ -152,11 +180,17 @@ impl Parser {
                 ';' | '&' | '|' => {
                     self.at += 1;
                     // The other half of `&&`, `||` or `|&`.
-                    let _ = (ch != ';' && self.eat(ch)) || (ch == '|' && self.eat('&'));
+                    let twice = ch != ';' && self.eat(ch);
+                    let _ = !twice && ch == '|' && self.eat('&');
+                    self.out.loose |= ch == '&' && !twice;
                     self.finish(&mut c);
                 }
                 ')' if end == Some(')') => {
                     self.at += 1;
+                    // The text of a heredoc would come after what it belongs to.
+                    if !self.heredocs.is_empty() {
+                        self.give_up();
+                    }
                     break;
                 }
                 '(' if c.is_empty() && self.after(1) != Some('(') => {
@@ -207,8 +241,13 @@ impl Parser {
             if !w.quoted && w.plain() {
                 match w.text.as_str() {
                     // What follows is a command again.
-                    "if" | "then" | "else" | "elif" | "fi" | "while" | "until" | "do" | "done"
-                    | "!" | "{" | "}" => return,
+                    "if" | "then" | "else" | "elif" | "fi" | "do" | "done" | "!" | "{" | "}" => {
+                        return;
+                    }
+                    "while" | "until" => {
+                        self.out.loose = true;
+                        return;
+                    }
                     "for" => return self.for_words(),
                     "case" | "select" | "function" | "coproc" | "[[" | "esac" => {
                         return self.give_up();
@@ -226,33 +265,47 @@ impl Parser {
 
     /// `NAME in WORDS` up to where `do` may come.
     fn for_words(&mut self) {
+        let mut words = Vec::new();
         loop {
             self.blanks();
             match self.peek() {
                 None => return self.give_up(),
                 Some(';' | '\n') => {
                     self.at += 1;
-                    return;
+                    break;
                 }
-                Some('&' | '|' | '(' | ')' | '<' | '>') => return self.give_up(),
+                Some('&' | '|' | '(' | ')' | '<' | '>' | '#') => return self.give_up(),
                 Some(_) => {
                     let from = self.at;
-                    self.word();
+                    let w = self.word();
                     if self.at == from {
                         return self.give_up();
                     }
+                    words.push(w);
                 }
             }
         }
+        if words.len() < 2 || !words[0].plain() || !words[1].plain() || words[1].text != "in" {
+            return self.give_up();
+        }
+        let name = words.remove(0).text;
+        words.remove(0);
+        self.out.loops.push((name, words));
     }
 
     fn redirect(&mut self, c: &mut Simple, both: bool) {
         let reads = self.peek() == Some('<');
         self.at += 1;
+        let operator = self.s[self.at..]
+            .iter()
+            .take_while(|c| "<>&|-".contains(**c))
+            .count();
+        self.out.opaque |=
+            self.after(operator) == Some('\\') && self.after(operator + 1) == Some('\n');
         if reads && self.eat('<') {
             if self.eat('<') {
                 self.blanks();
-                self.word();
+                self.out.loose |= self.word().dynamic;
                 return;
             }
             let tabs = self.eat('-');
@@ -297,6 +350,7 @@ impl Parser {
         for h in std::mem::take(&mut self.heredocs) {
             loop {
                 if self.at >= self.s.len() {
+                    self.out.opaque = true;
                     break;
                 }
                 let line: String = self.s[self.at..]
@@ -312,10 +366,15 @@ impl Parser {
                 if bare == h.end {
                     break;
                 }
-                // The shell runs what stands in one like this.
-                if !h.quoted && (line.contains("$(") || line.contains('`')) {
+                if h.quoted {
+                    continue;
+                }
+                // The shell runs or works out what stands in one like this, and joins its lines.
+                if ["$(", "${", "$[", "`"].iter().any(|s| line.contains(s)) || line.ends_with('\\')
+                {
                     self.out.opaque = true;
                 }
+                self.out.loose |= line.contains('$');
             }
         }
         self.at = self.at.min(self.s.len());
@@ -329,10 +388,13 @@ impl Parser {
                 ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' => break,
                 '<' | '>' => {
                     if self.after(1) != Some('(') {
+                        // `{NAME}>FILE` sets a variable.
+                        self.out.opaque |= w.text.starts_with('{') && w.text.ends_with('}');
                         break;
                     }
                     self.at += 2;
                     w.dynamic = true;
+                    w.runs = true;
                     w.text.push_str("<(…)");
                     self.list(Some(')'));
                 }
@@ -349,7 +411,7 @@ impl Parser {
                 '\\' => {
                     self.at += 1;
                     match self.peek() {
-                        Some('\n') => {}
+                        Some('\n') => self.out.opaque = true,
                         Some(e) => {
                             w.quoted = true;
                             w.text.push(e);
@@ -373,12 +435,15 @@ impl Parser {
         w.glob &= !matches!(w.text.as_str(), "[" | "[[");
         // `{a,b}` is two words.
         w.dynamic |= splits;
+        w.braces = splits;
         w
     }
 
     fn until_quote(&mut self, w: &mut Word) {
         loop {
             match self.peek() {
+                // Whether a heredoc begins here isn't worth knowing.
+                Some('\n') if !self.heredocs.is_empty() => return self.give_up(),
                 Some('\'') => {
                     self.at += 1;
                     return;
@@ -410,6 +475,7 @@ impl Parser {
                     self.at += 1;
                 }
                 Some('$') => self.dollar(w, true),
+                Some('\n') if !self.heredocs.is_empty() => return self.give_up(),
                 Some('`') | None => return self.give_up(),
                 Some(c) => {
                     w.text.push(c);
@@ -422,69 +488,94 @@ impl Parser {
     /// A `$` and what belongs to it.
     fn dollar(&mut self, w: &mut Word, quoted: bool) {
         self.at += 1;
+        self.out.opaque |= self.joined();
         match self.peek() {
             // `$((…))` may hold substitutions of its own.
             Some('(') if self.after(1) == Some('(') => self.give_up(),
             Some('(') => {
                 self.at += 1;
                 w.dynamic = true;
+                w.runs = true;
                 w.text.push_str("$(…)");
                 self.list(Some(')'));
             }
+            // Anything but `${NAME}` may work something out, and that can run commands.
             Some('{') => {
-                w.dynamic = true;
-                w.text.push('$');
-                loop {
-                    let Some(c) = self.peek() else {
-                        return self.give_up();
-                    };
-                    if c == '`' || (c == '$' && matches!(self.after(1), Some('(' | '{'))) {
-                        return self.give_up();
-                    }
-                    w.text.push(c);
-                    self.at += 1;
-                    if c == '}' {
-                        return;
-                    }
+                let name = self.name(1);
+                if name.is_empty() || self.after(1 + name.len()) != Some('}') {
+                    return self.give_up();
                 }
+                self.at += name.len() + 2;
+                self.variable(w, name, quoted, true);
             }
+            // An older way to write `$((…))`.
+            Some('[') => self.give_up(),
             // `$'\x41'` has escapes of its own, which could spell anything.
             Some('\'' | '"') if !quoted => self.give_up(),
-            Some(c) if c.is_ascii_alphanumeric() || "_@*#?$!-".contains(c) => {
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                let name = self.name(0);
+                self.at += name.len();
+                self.variable(w, name, quoted, false);
+            }
+            Some(c) if c.is_ascii_digit() || "@*#?$!-".contains(c) => {
                 w.dynamic = true;
-                w.text.push('$');
-                w.text.push(c);
+                w.runs = true;
+                w.text.extend(['$', c]);
                 self.at += 1;
-                if c.is_ascii_alphabetic() || c == '_' {
-                    while let Some(c) = self
-                        .peek()
-                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    {
-                        w.text.push(c);
-                        self.at += 1;
-                    }
-                }
             }
             _ => w.text.push('$'),
         }
+    }
+
+    /// The name of a variable that begins `skip` characters from here.
+    fn name(&self, skip: usize) -> String {
+        let rest = self.s.get(self.at + skip..).unwrap_or_default();
+        if rest.first().is_some_and(char::is_ascii_digit) {
+            return String::new();
+        }
+        rest.iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+            .collect()
+    }
+
+    fn variable(&mut self, w: &mut Word, name: String, quoted: bool, braced: bool) {
+        self.out.opaque |= self.joined();
+        w.dynamic = true;
+        let from = w.text.len();
+        if braced {
+            w.text.push_str(&format!("${{{name}}}"));
+        } else {
+            w.text.push_str(&format!("${name}"));
+        }
+        w.vars.push(Var {
+            name,
+            at: from..w.text.len(),
+            quoted,
+        });
     }
 }
 
 /// `NAME=value` as its parts.
 fn assignment(w: &Word) -> Option<(String, Word)> {
-    let (name, value) = w.text.split_once('=')?;
-    let name = name.strip_suffix('+').unwrap_or(name);
+    let (left, value) = w.text.split_once('=')?;
+    let name = left.strip_suffix('+').unwrap_or(left);
     let good = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    good.then(|| {
-        (
-            name.to_owned(),
-            Word {
-                text: value.to_owned(),
-                ..w.clone()
-            },
-        )
-    })
+    if !good {
+        return None;
+    }
+    let before = left.len() + 1;
+    let mut v = Word {
+        text: value.to_owned(),
+        ..w.clone()
+    };
+    for x in &mut v.vars {
+        x.at = x.at.start - before..x.at.end - before;
+    }
+    // What it is added to isn't known here.
+    v.runs |= name != left;
+    v.dynamic |= name != left;
+    Some((name.to_owned(), v))
 }
 
 #[cfg(test)]
@@ -532,6 +623,10 @@ mod tests {
         assert!(parse("echo $X").commands[0].words[1].dynamic);
         assert!(parse("echo {a,b}").commands[0].words[1].dynamic);
         assert!(!parse("echo '{a,b}' {}").commands[0].words[1].dynamic);
+        let w = &parse("cat \"a/$b\"${c}d").commands[0].words[1];
+        let vars: Vec<_> = w.vars.iter().map(|v| &w.text[v.at.clone()]).collect();
+        assert_eq!((w.text.as_str(), vars), ("a/$b${c}d", vec!["$b", "${c}"]));
+        assert!(w.vars[0].quoted && !w.vars[1].quoted && !w.runs);
     }
 
     #[test]
@@ -582,6 +677,27 @@ mod tests {
             "echo $((1+$(x)))",
             "echo $'\\x72m'",
             "echo ${a:-$(rm x)}",
+            "echo ${a@P}",
+            "echo ${a[b]}",
+            "echo ${!a}",
+            "echo ${a:b}",
+            "echo $[a]",
+            "echo \"$[a]\"",
+            "echo \"$\\\n(rm x)\"",
+            "echo $\\\n(rm x)",
+            "cat <<EOF\n$\\\n(rm x)\nEOF",
+            "cat <<EOF\nE\\\nOF\nrm x\nEOF",
+            "cat <<EOF\na \\\nEOF\ncat <<'X'\nEOF\nrm x\nX",
+            "cat <<EOF\n${a[b]}\nEOF",
+            "cat <<EOF\n$[a]\nEOF",
+            "cat <<EOF\nnever ends",
+            "cat <<EOF 'a\nEOF\nrm x'\nEOF",
+            "echo $(cat <<EOF)\nrm x\nEOF",
+            "for a in b # '\ndo rm x; done #'",
+            "for a do rm x; done",
+            "cat {PATH}>/dev/null",
+            "cat <<\\\n-E\n\tE\nE",
+            "echo \"$HO\\\nME\"",
             "( a",
             "a )",
             "echo \"$(rm x",

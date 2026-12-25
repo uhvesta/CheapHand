@@ -394,6 +394,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         cwd: s.cwd.clone(),
         user_home: c.user_home.clone(),
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
+        trusted: kit.place.trusted,
     };
     core.permissions = s.permissions.or(old.permissions).unwrap_or(c.permissions);
     let [allow, ask, deny] = project_rules(&c.home, &kit.place.main);

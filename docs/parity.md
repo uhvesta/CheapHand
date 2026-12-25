@@ -23,7 +23,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 |---|---|---|
 | Modes: ask, accept edits, judge, everything, never ask | Yes | `ask`, `edits`, `auto`, `all`, `never`; Ctrl-P, `/permissions`, `--permissions`, `--yolo` |
 | Allow, ask and deny rules | Yes | For a session, a project or everywhere, in the settings, on the command line and from the question itself. They come first in every mode |
-| Read-only commands without a question | Yes | A command line is parsed; what can't be parsed is asked about |
+| Read-only commands without a question | Yes | A command line is parsed and compared with a list of commands and options that only read; anything else is asked about |
 | Folders outside the project, `/add-dir` | Yes | Writing there is asked about |
 | Answer with a reason, edit the rule | Yes | Words refuse and say why |
 | Folder trust | Yes | Nothing a project brings is loaded before `/trust` |
