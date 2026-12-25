@@ -1,0 +1,57 @@
+# The same checks on a Mac. They are apart from those that a release waits for, because GitHub is
+# often short of Macs.
+name: Mac tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, platform: darwin-arm64 }
+    # Each machine finishes what it is at, and then takes only the newest push.
+    concurrency:
+      group: ${{ matrix.os }}-${{ github.ref }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BAZEL: npx --yes @bazel/bazelisk@1.26.0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: bazel-${{ matrix.platform }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            bazel-${{ matrix.platform }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
+            bazel-${{ matrix.platform }}-
+      - uses: actions/cache@v5
+        with:
+          path: ~/copilot-runtime
+          key: runtime-${{ matrix.platform }}-2.0.16
+      - name: Install the Copilot runtime
+        run: |
+          at="$HOME/copilot-runtime"
+          [ -d "$at" ] || npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-${{ matrix.platform }}@2.0.16
+          echo "CHEAPHAND_TEST_RUNTIME=$at/node_modules/@microsoft/copilot-sdk-${{ matrix.platform }}/prebuilds/${{ matrix.platform }}/copilot-runtime" >> "$GITHUB_ENV"
+      - name: Keep what Bazel makes
+        run: |
+          {
+            echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo"
+            echo "common --experimental_disk_cache_gc_max_size=4G"
+          } > user.bazelrc
+      - name: Check formatting, lints and tests
+        run: $BAZEL test --config=lint //crates/...
+      # The limits in the tests hold for a program that is built as a release is. A test that fails
+      # above is no reason not to know them.
+      - name: Check the speed
+        if: ${{ !cancelled() }}
+        run: $BAZEL test --compilation_mode=opt --test_output=all --test_arg=--nocapture --nocache_test_results //crates/tui:unit //crates/cli:speed

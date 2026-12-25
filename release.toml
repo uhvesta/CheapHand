@@ -1,0 +1,4 @@
+# The series that releases are in. Every push to main that passes the checks and changes what ships
+# goes out as the next one of it: with "0.2" and v0.2.1 out, that is 0.2.2. With "0.3" here the
+# next is 0.3.0. This line is all that a person changes for a release.
+series = "0.2"

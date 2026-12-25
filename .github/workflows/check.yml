@@ -1,4 +1,4 @@
-# Runs every check on Linux and macOS, with the real Copilot runtime and a scripted model, so that
+# Runs every check on Linux, with the real Copilot runtime and a scripted model, so that
 # no account is needed, and builds the program for every system.
 name: Check
 on:
@@ -14,7 +14,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, platform: linux-x64 }
-          - { os: macos-15, platform: darwin-arm64 }
     # Each machine finishes what it is at, and then takes only the newest push.
     concurrency:
       group: ${{ matrix.os }}-${{ github.ref }}

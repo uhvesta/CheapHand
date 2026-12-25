@@ -1,9 +1,13 @@
-# Packs a release of the program and of the desktop app, and installs both with Homebrew on Linux
-# and on Macs, from the files it has just packed. It runs when somebody starts it, and publishes
-# only if it is told to: then the release goes out on GitHub and, where the key to it is there,
-# into uhvesta/homebrew-tap. The version is the one in crates/protocol/src/lib.rs.
+# Every push to main that passes the checks and changes what ships goes out as a release: it is
+# packed, published on GitHub, and put into uhvesta/homebrew-tap, and then installed from there as
+# a check. release.toml has the series, and tools/release-version.sh the rules. Started by hand, it
+# packs the same files and tries them with Homebrew, and publishes only if it is told to.
 name: Release
 on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -15,38 +19,52 @@ on:
         default: ""
 permissions:
   contents: read
+# One at a time. One that waits gives way to a newer one, which has its changes too.
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'workflow_run' && 'release' || format('release-{0}', github.run_id) }}
+  cancel-in-progress: false
 env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   BAZEL: npx --yes @bazel/bazelisk@1.26.0
 jobs:
   version:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.what.outputs.build }}
+      publish: ${{ steps.what.outputs.publish }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
       - id: version
+        run: tools/release-version.sh "$SHA"
+      - id: what
         env:
-          GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ inputs.publish }}
+          RELEASE: ${{ steps.version.outputs.release }}
           RUN: ${{ inputs.run }}
         run: |
-          version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' crates/protocol/src/lib.rs)
-          echo "$version" | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$PUBLISH" = true ]; then
-            [ -z "$RUN" ] || { echo "Files of another run aren't published." >&2; exit 1; }
-            [ "$GITHUB_REF" = refs/heads/main ] || { echo "Only main is published." >&2; exit 1; }
-            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
-              echo "v$version is out already." >&2
-              exit 1
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            publish=$RELEASE build=$RELEASE
+          else
+            publish=${PUBLISH:-false} build=$([ -n "$RUN" ] && echo false || echo true)
+            if [ "$publish" = true ]; then
+              [ -z "$RUN" ] || { echo "Files of another run aren't published." >&2; exit 1; }
+              [ "$GITHUB_REF" = refs/heads/main ] || { echo "Only main is published." >&2; exit 1; }
+              [ "$RELEASE" = true ] || { echo "There is nothing new to publish." >&2; exit 1; }
             fi
           fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
   pack:
     needs: version
-    if: inputs.run == ''
+    if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         system: [linux_x86_64, linux_arm64, macos_arm64, macos_x86_64]
@@ -54,12 +72,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+      - run: tools/set-version.sh "${{ needs.version.outputs.version }}"
       - uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cache/bazel-disk
             ~/.cache/bazel-repo
-          key: pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          key: pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ env.SHA }}
           restore-keys: |
             pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
             pack-${{ matrix.system }}-
@@ -72,7 +93,7 @@ jobs:
           if-no-files-found: error
   window:
     needs: version
-    if: inputs.run == ''
+    if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -80,6 +101,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+      - run: tools/set-version.sh "${{ needs.version.outputs.version }}"
       - name: Install what a window needs on Linux
         run: |
           sudo apt-get update
@@ -98,17 +122,20 @@ jobs:
           if-no-files-found: error
   mac-app:
     needs: version
-    if: inputs.run == ''
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+      - run: tools/set-version.sh "${{ needs.version.outputs.version }}"
       - uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cache/bazel-disk
             ~/.cache/bazel-repo
-          key: mac-app-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          key: mac-app-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ env.SHA }}
           restore-keys: |
             mac-app-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
             mac-app-
@@ -129,7 +156,7 @@ jobs:
           if-no-files-found: error
   gather:
     needs: [version, pack, window, mac-app]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && (needs.version.outputs.build == 'true' || inputs.run) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -137,6 +164,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
       - uses: actions/download-artifact@v5
         with:
           pattern: dist-*
@@ -161,7 +190,7 @@ jobs:
   # release doesn't wait for one.
   try:
     needs: [version, gather]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,6 +204,8 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
       - uses: actions/download-artifact@v5
         with:
           name: release
@@ -239,7 +270,7 @@ jobs:
           path: pictures/*.png
           if-no-files-found: ignore
   publish:
-    if: ${{ inputs.publish && !failure() && !cancelled() }}
+    if: ${{ needs.version.outputs.publish == 'true' && !failure() && !cancelled() }}
     needs: [version, gather]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -254,13 +285,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "cheaphand $VERSION" --generate-notes
   tap:
     needs: [version, gather, publish]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ needs.version.outputs.publish == 'true' && !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      updated: ${{ steps.tap.outputs.updated }}
     steps:
       - uses: actions/download-artifact@v5
         with:
@@ -268,16 +301,15 @@ jobs:
           path: tap
       # The tap takes pushes from a deploy key, as the releases of uh and knowledge-base do it.
       - name: Update uhvesta/homebrew-tap
+        id: tap
         env:
           KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          PUBLISH: ${{ inputs.publish }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           if [ -z "$KEY" ]; then
             echo "::warning::HOMEBREW_TAP_DEPLOY_KEY isn't set, so the tap has to be updated by hand, with the files in the artifact named tap."
             exit 0
           fi
-          [ "$PUBLISH" = true ] || { echo "The key to the tap is there. Nothing is pushed."; exit 0; }
           ssh=$(mktemp -d)
           trap 'rm -rf "$ssh"' EXIT
           (umask 077 && printf '%s\n' "$KEY" > "$ssh/key")
@@ -291,3 +323,44 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/cheaphand.rb Casks/cheaphand-desktop.rb
           git diff --cached --quiet || { git commit -m "cheaphand $VERSION" && git push origin main; }
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+  # As anybody installs it. A Mac may be long in coming, and nothing waits for this.
+  installed:
+    needs: [version, tap]
+    if: ${{ needs.tap.outputs.updated == 'true' && !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Put Homebrew on the path
+        if: runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      - name: Install the program
+        run: |
+          brew update
+          brew tap uhvesta/tap
+          brew trust uhvesta/tap 2>/dev/null || true
+          brew install uhvesta/tap/cheaphand
+          brew test uhvesta/tap/cheaphand
+          cheaphand --version
+          # A newer release may have come out meanwhile.
+          is=$(cheaphand --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+          [ "$(printf '%s\n' "$VERSION" "$is" | sort -V | head -n 1)" = "$VERSION" ]
+          cheaphand setup
+      - name: Install the app, and open it
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask uhvesta/tap/cheaphand-desktop
+          app=/Applications/cheaphand.app
+          codesign --verify --deep --strict "$app"
+          if xattr -p com.apple.quarantine "$app" 2>/dev/null; then echo "It is still marked as a download." >&2; exit 1; fi
+          open "$app"
+          sleep 20
+          pgrep -fl cheaphand-desktop

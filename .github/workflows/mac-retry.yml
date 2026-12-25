@@ -4,7 +4,7 @@
 name: Ask for a Mac again
 on:
   workflow_run:
-    workflows: [Check]
+    workflows: [Mac tests]
     types: [completed]
     branches: [main]
 permissions:
