@@ -4,6 +4,8 @@
 use std::io::{BufRead, BufReader, Write, stdin};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The next message as it came, or `None` at the end.
 fn next(from: &mut impl BufRead) -> Option<Vec<u8>> {
@@ -45,17 +47,29 @@ fn ends(cut: &Path, message: &[u8]) -> bool {
 fn main() {
     let home = PathBuf::from(std::env::var_os("CHEAPHAND_HOME").expect("a home"));
     let beside = home.parent().expect("a folder");
-    let mut runtime = Command::new(beside.join("real"))
+    // The runtime looks for its other half beside itself, and not beside a link to it.
+    let real = std::fs::canonicalize(beside.join("real")).expect("the runtime");
+    let mut runtime = Command::new(real)
         .args(std::env::args_os().skip(1))
         .stdin(Stdio::piped())
         .spawn()
         .expect("the runtime");
     let mut to = runtime.stdin.take().expect("its input");
+    let runtime = Arc::new(Mutex::new(runtime));
+    // Whoever started this one is to see the end of that one.
+    let watched = Arc::clone(&runtime);
+    std::thread::spawn(move || {
+        while let Ok(None) = watched.lock().expect("it").try_wait() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::process::exit(1);
+    });
     let mut from = BufReader::new(stdin().lock());
     while let Some(m) = next(&mut from) {
         if ends(&beside.join("cut"), &m) {
-            runtime.kill().expect("its end");
+            let mut runtime = runtime.lock().expect("it");
             let _ = std::fs::remove_file(beside.join("cut"));
+            runtime.kill().expect("its end");
             break;
         }
         if to.write_all(&m).and_then(|()| to.flush()).is_err() {
@@ -63,5 +77,7 @@ fn main() {
         }
     }
     drop(to);
-    let _ = runtime.wait();
+    loop {
+        std::thread::park();
+    }
 }

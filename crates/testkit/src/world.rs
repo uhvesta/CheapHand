@@ -117,6 +117,7 @@ impl World {
         let mut s = Session {
             agent,
             seen: Vec::new(),
+            log: self.path("home/logs/runtime.log"),
         };
         s.until(|e| matches!(e, Event::Ready { .. })).await;
         s
@@ -127,6 +128,8 @@ impl World {
 pub struct Session {
     pub agent: Agent,
     pub seen: Vec<Happened>,
+    /// Where the runtime says what is wrong with it.
+    log: PathBuf,
 }
 
 impl Session {
@@ -149,7 +152,11 @@ impl Session {
         loop {
             let got = timeout(PATIENCE, self.agent.events.recv()).await;
             let Ok(Some(h)) = got else {
-                panic!("it never came. What did:\n{}", self.told())
+                let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+                panic!(
+                    "it never came. What did:\n{}The runtime's log:\n{log}",
+                    self.told()
+                )
             };
             self.seen.push(h.clone());
             if fits(&h.event) {

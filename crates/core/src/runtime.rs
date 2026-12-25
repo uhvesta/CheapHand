@@ -2,8 +2,10 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -22,8 +24,9 @@ use copilot_sdk::types::{
 use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
-use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::io::{AsyncRead, ReadBuf};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 
 use crate::config::{Config, Env};
@@ -37,6 +40,8 @@ pub const RUNTIME_VERSION: &str = "2.0.16";
 /// How long the runtime may take to say hello, and to write its files at the end.
 const HELLO: Duration = Duration::from_secs(30);
 const GOODBYE: Duration = Duration::from_secs(3);
+/// How long after its last word its end may come.
+const LAST_BREATH: Duration = Duration::from_secs(1);
 /// With more tools than this the model gets those of MCP servers by their names only, and a tool
 /// to look their schemas up with. Below it the look-up would cost more than it spares.
 const MANY_TOOLS: u32 = 20;
@@ -90,14 +95,46 @@ pub fn find_runtime(c: &Config, env: &Env) -> Option<PathBuf> {
     named.or_else(ours).or_else(on_path)
 }
 
+/// What the runtime says, and word of it when that ends: whoever reads it doesn't tell.
+struct Voice {
+    out: ChildStdout,
+    /// Goes away with the pipe.
+    open: Option<watch::Sender<()>>,
+}
+
+impl AsyncRead for Voice {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let had = buf.filled().len();
+        let r = Pin::new(&mut self.out).poll_read(cx, buf);
+        let over = match &r {
+            Poll::Ready(Ok(())) => buf.filled().len() == had && buf.remaining() > 0,
+            Poll::Ready(Err(_)) => true,
+            Poll::Pending => false,
+        };
+        if over {
+            self.open = None;
+        }
+        r
+    }
+}
+
 pub(crate) struct Runtime {
     pub client: Client,
     child: Child,
+    /// Closes with the pipe that the runtime speaks through.
+    voice: watch::Receiver<()>,
 }
 
 impl Runtime {
     pub async fn start(program: &Path, env: &Env, log: Option<File>) -> Result<Self, RuntimeError> {
-        let mut child = Command::new(program)
+        // It looks for its other half beside itself, and on macOS a program that is started by a link
+        // finds itself where the link is.
+        let real = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_owned());
+        let mut child = Command::new(real)
             .args(["--headless", "--no-auto-update", "--stdio"])
             .env_clear()
             .envs(env)
@@ -116,20 +153,56 @@ impl Runtime {
             return Err(RuntimeError::Hello("it has no pipes".to_owned()));
         };
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        let (open, voice) = watch::channel(());
+        let out = Voice {
+            out,
+            open: Some(open),
+        };
         let client = Client::from_streams(ClientMode::Empty, out, input, cwd)
             .map_err(|e| RuntimeError::Hello(plain(&e)))?;
-        match timeout(HELLO, client.verify_protocol_version()).await {
-            Ok(Ok(())) => Ok(Self { client, child }),
-            Ok(Err(e)) => Err(RuntimeError::Hello(plain(&e))),
+        let mut it = Self {
+            client,
+            child,
+            voice,
+        };
+        let client = it.client.clone();
+        let hello = tokio::select! {
+            biased;
+            r = timeout(HELLO, client.verify_protocol_version()) => r,
+            () = it.ended() => return Err(RuntimeError::Hello(it.how_it_ended())),
+        };
+        match hello {
+            Ok(Ok(())) => Ok(it),
+            // Where a pipe broke, its end says more, and comes in a moment.
+            Ok(Err(e)) => Err(RuntimeError::Hello(
+                match timeout(2 * LAST_BREATH, it.ended()).await {
+                    Ok(()) => it.how_it_ended(),
+                    Err(_) => plain(&e),
+                },
+            )),
             Err(_) => Err(RuntimeError::Hello(
                 "nothing came for 30 seconds".to_owned(),
             )),
         }
     }
 
-    /// Waits for the runtime to end by itself.
+    fn how_it_ended(&mut self) -> String {
+        match self.child.try_wait() {
+            Ok(Some(s)) => format!("it ended at once ({s}), and logs/runtime.log says why"),
+            _ => "it closed its output at once".to_owned(),
+        }
+    }
+
+    /// Waits for the runtime to end by itself. A program that it left behind may hold its pipe, and
+    /// one that it was started through may outlive it, so either end counts.
     pub async fn ended(&mut self) {
-        let _ = self.child.wait().await;
+        tokio::select! {
+            _ = self.child.wait() => return,
+            // Nothing is ever sent.
+            _ = self.voice.changed() => {}
+        }
+        // It is about to end itself, which says more.
+        let _ = timeout(LAST_BREATH, self.child.wait()).await;
     }
 
     /// Lets it write its session files, then ends it.

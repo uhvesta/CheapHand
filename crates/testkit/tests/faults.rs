@@ -1,7 +1,7 @@
 //! What goes wrong between the model, the runtime and a session, caused on purpose. Each time the
 //! user reads in plain words what happened and what helps, and the session goes on from there.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cheaphand_core::Start;
 use cheaphand_protocol::{Command, Event, Way};
@@ -291,6 +291,64 @@ async fn a_runtime_that_dies_in_a_turn() {
     s.tell(Command::Retry);
     s.idle().await;
     assert_eq!(answers(&s), ["back"]);
+}
+
+/// The runtime is started through `sh`, which does this around it.
+fn through(w: &mut World, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let real = cheaphand_testkit::runtime().unwrap();
+    let script = script.replace("RUNTIME", &format!("'{}' \"$@\"", real.display()));
+    w.write("through", &format!("#!/bin/sh\n{script}\n"));
+    let at = w.path("through");
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    w.set("runtime", json!(at));
+}
+
+#[tokio::test]
+async fn a_runtime_that_dies_is_noticed_whoever_holds_its_pipe() {
+    // What it left behind holds the pipe, or what started it is still there.
+    for script in [
+        "sleep 40 & exec RUNTIME",
+        "exec 3<&0; RUNTIME <&3 & echo $! >\"$CHEAPHAND_HOME/../pid\"; exec >&-; wait; sleep 40",
+    ] {
+        let mut w = world!(Script::new([
+            bash("sleep 1; kill -9 $(cat $CHEAPHAND_HOME/../pid)"),
+            says("back")
+        ]));
+        let script = script.replace(
+            "exec RUNTIME",
+            "echo $$ >\"$CHEAPHAND_HOME/../pid\"; exec RUNTIME",
+        );
+        through(&mut w, &script);
+        let mut s = w.open().await;
+        let since = Instant::now();
+        s.say("Break it");
+        s.until(|e| matches!(e, Event::Stopped)).await;
+        assert!(since.elapsed().as_secs() < 15, "{script}");
+        assert!(
+            errors(&s)
+                .pop()
+                .unwrap()
+                .0
+                .contains("What was said is kept")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_runtime_that_ends_before_it_says_hello() {
+    for script in ["sleep 40 & exit 3", "exec >&-; sleep 40"] {
+        let mut w = world!(Script::new([]));
+        through(&mut w, script);
+        let since = Instant::now();
+        let mut agent = cheaphand_core::start(w.begin()).unwrap();
+        let first = agent.events.recv().await.unwrap();
+        assert!(since.elapsed().as_secs() < 15, "{script}");
+        let Event::Error { text, .. } = first.event else {
+            panic!("{:?}", first.event)
+        };
+        assert!(text.contains("at once"), "{text}");
+    }
 }
 
 #[tokio::test]

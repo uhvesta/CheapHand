@@ -52,6 +52,11 @@ pub enum ServeError {
     Running,
     #[error("The port {port} can't be opened: {source}.")]
     Port { port: u16, source: io::Error },
+    /// A system allows the path of a socket about a hundred bytes, macOS a few less than Linux.
+    #[error(
+        "{} has too long a path for the server's socket. Set $CHEAPHAND_HOME to a shorter one.", home.display()
+    )]
+    TooLong { home: PathBuf },
     #[error("{}: {source}.", path.display())]
     Io { path: PathBuf, source: io::Error },
 }
@@ -171,7 +176,12 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     let old = umask(Mode::from_raw_mode(0o077));
     let bound = UnixListener::bind(&path);
     umask(old);
-    let listener = bound.map_err(at(&path))?;
+    let listener = bound.map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidInput => ServeError::TooLong {
+            home: s.home.clone(),
+        },
+        _ => at(&path)(e),
+    })?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
     let _socket = Socket(path.clone());
     let port = match s.port {
