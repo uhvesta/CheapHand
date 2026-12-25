@@ -94,6 +94,11 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     if matches!(cli.verb, Some(Verb::Bridge)) {
         return Ok(bridge::run(&env).await);
     }
+    if matches!(cli.verb, Some(Verb::Names)) {
+        // It has nothing else to do than to read code.
+        tokio::task::block_in_place(cheaphand_names::serve)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if cli.task.host.is_some() || cli.task.connect.is_some() {
         return far::run(env, &cli.task).await;
     }
@@ -169,7 +174,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
         Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,
-        Some(Verb::Doctor | Verb::Bridge | Verb::Completions { .. } | Verb::Review { .. }) => {}
+        Some(Verb::Doctor | Verb::Bridge | Verb::Names | Verb::Completions { .. } | Verb::Review { .. }) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

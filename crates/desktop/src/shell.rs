@@ -90,6 +90,9 @@ actions!(
         NextSession,
         LastSession,
         ToBackground,
+        ToDefinition,
+        PeekAtDefinition,
+        BackFromDefinition,
         CloseWindow,
         Quit,
     ]
@@ -190,6 +193,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("alt-up"), LastSession, SHELL),
         KeyBinding::new("ctrl-tab", NextSession, SHELL),
         KeyBinding::new("ctrl-shift-tab", LastSession, SHELL),
+        KeyBinding::new("f12", ToDefinition, SHELL),
+        KeyBinding::new("alt-f12", PeekAtDefinition, SHELL),
+        KeyBinding::new("alt-left", BackFromDefinition, SHELL),
+        KeyBinding::new("ctrl--", BackFromDefinition, SHELL),
         KeyBinding::new(with!("w"), CloseWindow, SHELL),
         KeyBinding::new(with!("q"), Quit, None),
     ]);
@@ -290,6 +297,13 @@ pub struct Shell {
     seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
     server: Arc<dyn crate::world::Server>,
     tickets: u64,
+    /// The last name whose definition the page was asked for.
+    defined: u64,
+    /// The checkout without changes whose files are looked at.
+    browses: Option<String>,
+    /// The name under the mouse in the pane that follows the agent, by its line and place there,
+    /// while a press goes to its definition.
+    over: Option<(usize, std::ops::Range<usize>)>,
     runtime: Handle,
     ticking: bool,
     _tasks: Vec<Task<()>>,
@@ -473,6 +487,9 @@ impl Shell {
             seen: HashMap::new(),
             server,
             tickets: 0,
+            defined: 0,
+            browses: None,
+            over: None,
             runtime: runtime.clone(),
             ticking: false,
             _tasks: tasks,
@@ -1219,6 +1236,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &LastSession, window, cx| {
                 this.on_session(true, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToDefinition, _, cx| this.on_definition(false, cx)))
+            .on_action(cx.listener(|this, _: &PeekAtDefinition, _, cx| {
+                this.on_definition(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &BackFromDefinition, _, cx| this.on_back(cx)))
             .on_action(cx.listener(|this, _: &TogglePair, window, cx| {
                 this.send(Action::Pair(Pairing::Toggle), window, cx);
             }))

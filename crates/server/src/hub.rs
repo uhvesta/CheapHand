@@ -25,6 +25,7 @@ use crate::Serving;
 use crate::beside::beside_of;
 use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
+use crate::names::Names;
 use crate::notes::Notes;
 use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
@@ -108,6 +109,7 @@ pub(crate) struct Hub {
     pub(crate) asks: HashMap<String, String>,
     pub(crate) shells: Shells,
     pub(crate) pulls: Pulls,
+    pub(crate) names: Arc<Names>,
     /// The commands at work that send a review with review-base.
     pub(crate) submits: HashSet<String>,
     /// The comments of the sessions that were asked for them.
@@ -164,6 +166,7 @@ pub(crate) async fn run(
         asks: HashMap::new(),
         shells: Shells::default(),
         pulls: Pulls::default(),
+        names: Arc::default(),
         submits: HashSet::new(),
         reviews: HashMap::new(),
         last_peer: 0,
@@ -635,6 +638,10 @@ impl Hub {
                 self.follow_notes();
                 Task::Checkout { root: text("root") }
             }
+            "code.names" => Task::Names {
+                ask: p,
+                names: self.names.clone(),
+            },
             "review.read" => {
                 self.follow_notes();
                 Task::Review {

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 cheaphand-client.workspace = true
 cheaphand-core.workspace = true
+cheaphand-names.workspace = true
 cheaphand-protocol.workspace = true
 cheaphand-server.workspace = true
 cheaphand-tui.workspace = true

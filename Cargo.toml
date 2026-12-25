@@ -13,6 +13,7 @@ cheaphand-client = { path = "crates/client" }
 cheaphand-core = { path = "crates/core" }
 cheaphand-server = { path = "crates/server" }
 cheaphand-testkit = { path = "crates/testkit" }
+cheaphand-names = { path = "crates/names" }
 cheaphand-protocol = { path = "crates/protocol" }
 cheaphand-text = { path = "crates/text" }
 cheaphand-tui = { path = "crates/tui" }
@@ -25,6 +26,7 @@ copilot-sdk = { version = "=2.0.16", default-features = false }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 futures-util = { version = "0.3", default-features = false }
 knowledge-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "0b835d18e354d72e58f01fc71546408ef9cb8f68" }
+review-names = { git = "https://github.com/uhvesta/knowledge-base", rev = "0b835d18e354d72e58f01fc71546408ef9cb8f68" }
 review-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "0b835d18e354d72e58f01fc71546408ef9cb8f68" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 gpui-fast-wgpu = "=0.1.22"

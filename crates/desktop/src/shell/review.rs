@@ -23,6 +23,8 @@ struct Said {
     /// The agent waits for an answer.
     asks: Option<String>,
     again: Option<Action>,
+    /// A checkout without changes, whose files can be looked at.
+    clean: Option<String>,
 }
 
 impl Shell {
@@ -65,6 +67,10 @@ impl Shell {
                     Subject::Permission { detail, .. } => one_line(detail),
                     Subject::Question { text, .. } => one_line(text),
                 }),
+                clean: match (&p.of, &p.state) {
+                    (PageOf::Checkout(root), Reading::There(_)) if none => Some(root.clone()),
+                    _ => None,
+                },
                 again,
             })
         })?;
@@ -73,8 +79,22 @@ impl Shell {
             Some(why) => div()
                 .flex_1()
                 .p_6()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_3()
                 .text_color(l.faint)
                 .child(why)
+                .children(said.clean.clone().map(|root| {
+                    bar_word("browse", "Look at the files", &l)
+                        .text_color(l.accent)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.browses = Some(root.clone());
+                            let store = this.store.clone();
+                            store.with_state(|d| this.mind_parts(d, window, cx));
+                            cx.notify();
+                        }))
+                }))
                 .into_any_element(),
             None => self.pieces(),
         };

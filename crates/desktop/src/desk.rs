@@ -87,6 +87,8 @@ pub struct Desk {
     pub talks: Vec<Talk>,
     /// The one in view, which always is one of them.
     pub front: u64,
+    /// The last name whose definition was asked for from elsewhere than the page with it.
+    pub define: Option<Define>,
     pub linked: Linked,
     pub sessions: Vec<SessionEntry>,
     /// Changes with the list, and when it was made.
@@ -257,8 +259,24 @@ impl Do {
     }
 }
 
+/// A name whose definition is wanted from elsewhere than the page with the code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Define {
+    /// Counts them.
+    pub at: u64,
+    pub root: String,
+    pub path: String,
+    pub line: u32,
+    /// Where it starts in the line, in bytes.
+    pub col: u32,
+    pub word: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Action {
+    /// Shows where a name is defined, on the page with the code of its checkout.
+    Define(Define),
+    DefineIn(Define, Result<Value, String>),
     Start,
     Link(Link),
     Answered {
@@ -502,6 +520,7 @@ impl Desk {
             own: Vec::new(),
             settings: None,
             page: None,
+            define: None,
             pair: Pair::default(),
             noted: Vec::new(),
             checkouts: Vec::new(),
@@ -1231,6 +1250,44 @@ impl Desking {
                     Ok(all) => {
                         d.checkouts = all;
                         return self.act(d, Action::Palette(Some(Purpose::Checkout)));
+                    }
+                    Err(why) => d.in_view_mut().chat.flash(why),
+                }
+            }
+            Action::Define(g) => {
+                let cwd = d.in_view().chat.cwd.clone();
+                let answer = self.call(d.host_in_view(), "review.list", json!({"cwd": cwd}));
+                return Effect::future(async move { Action::DefineIn(g, answer.await) });
+            }
+            Action::DefineIn(g, answer) => {
+                let all = answer.and_then(|v| {
+                    serde_json::from_value::<Vec<String>>(v["checkouts"].clone())
+                        .map_err(|e| e.to_string())
+                });
+                let at = std::path::Path::new(&d.in_view().chat.cwd).join(&g.path);
+                let within = |root: String| {
+                    let path = at.strip_prefix(&root).ok()?.to_str()?.to_owned();
+                    Some((root, path))
+                };
+                // The innermost one that it is in.
+                let found = all.map(|all| {
+                    let there = all.into_iter().filter_map(within);
+                    there.max_by_key(|f| f.0.len())
+                });
+                match found {
+                    Ok(Some((root, path))) => {
+                        let at = d.define.as_ref().map_or(1, |g| g.at + 1);
+                        d.define = Some(Define {
+                            at,
+                            root: root.clone(),
+                            path,
+                            ..g
+                        });
+                        return self.act(d, Action::Checkout(root));
+                    }
+                    Ok(None) => {
+                        let why = "This file is in no Git checkout, so nothing leads on from it.";
+                        d.in_view_mut().chat.flash(why);
                     }
                     Err(why) => d.in_view_mut().chat.flash(why),
                 }

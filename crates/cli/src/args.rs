@@ -187,6 +187,9 @@ pub(crate) enum Verb {
     /// Join the input and output to the server here, for a cheaphand on another machine
     #[command(hide = true)]
     Bridge,
+    /// Say where names in code are defined, for the server
+    #[command(hide = true)]
+    Names,
     /// End the server and every session in it
     Stop,
     /// Sign in to GitHub Copilot, if no GitHub sign-in is found by itself

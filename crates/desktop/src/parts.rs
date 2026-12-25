@@ -15,7 +15,7 @@ use rb_app::theme;
 use rb_app::ui::primer;
 use serde_json::{Value, json};
 use tca::BoxFuture;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::aside::Page;
 use crate::changes::{Changes, Kind};
@@ -64,6 +64,8 @@ pub struct Sides {
     pub gone: Vec<(u32, String)>,
     /// Lines are left out, and nobody looked for them yet.
     pub partly: bool,
+    /// It isn't the file of the checkout any more.
+    pub odd: bool,
     /// Tells one state of its changes from another.
     pub changes: u64,
 }
@@ -78,6 +80,7 @@ impl Sides {
     /// isn't the file of the diff any more.
     fn fill(&mut self, text: &str) {
         self.partly = false;
+        self.odd = true;
         // As the lines of the diff are written.
         let text = clean(text).replace('\t', "    ");
         let lines: Vec<&str> = text.lines().collect();
@@ -108,6 +111,7 @@ impl Sides {
         }
         self.here = (1..=lines.len() as u32).collect();
         (self.old, self.new) = (old, new);
+        self.odd = false;
     }
 }
 
@@ -207,6 +211,33 @@ fn drawn(f: &Sides, t: &Thread) -> (Side, u32, bool) {
 /// A file of the checkout as it is now, by its path in it.
 pub type Reader = Arc<dyn Fn(&str) -> BoxFuture<Result<String, String>> + Send + Sync>;
 
+/// What the server knows of the names in the code of the checkout, by a question for it.
+pub type Namer = Arc<dyn Fn(Value) -> BoxFuture<Result<Value, String>> + Send + Sync>;
+
+/// How the page gets at the checkout that its changes are in.
+#[derive(Clone)]
+pub struct Checkout {
+    pub read: Reader,
+    pub names: Namer,
+}
+
+/// The most text of files that goes along with a question, as they are other than on the disk.
+const MOST_OVER: usize = 8 << 20;
+
+/// What the page may ask about names. It asks as soon as it shows, and nothing is read for that
+/// before somebody goes to a definition.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Wanted {
+    /// Which reading of the changes this is about.
+    of: u64,
+    /// For the lines there are now, and for those that are gone.
+    names: [bool; 2],
+    /// All definitions by name, for where that doesn't tell.
+    symbols: [bool; 2],
+    /// The file with the name that they are wanted for.
+    about: String,
+}
+
 /// The files that were looked at, each with what it held then.
 pub type Seen = HashMap<String, String>;
 
@@ -285,13 +316,14 @@ impl Known {
 #[derive(Clone)]
 pub struct Feed {
     known: Arc<Mutex<Known>>,
-    reader: Option<Reader>,
+    checkout: Option<Checkout>,
+    wanted: Arc<watch::Sender<Wanted>>,
     posts: mpsc::UnboundedSender<Posted>,
 }
 
 impl Feed {
-    /// `reader` gives what the diff leaves out, where there is a checkout.
-    pub fn new(c: &Changes, reader: Option<Reader>) -> (Self, mpsc::UnboundedReceiver<Posted>) {
+    /// `checkout` gives what the diff leaves out, where there is one.
+    pub fn new(c: &Changes, checkout: Option<Checkout>) -> (Self, mpsc::UnboundedReceiver<Posted>) {
         let (posts, rx) = mpsc::unbounded_channel();
         let known = Known {
             files: sides(c),
@@ -301,7 +333,8 @@ impl Feed {
         let known = Arc::new(Mutex::new(known));
         let feed = Self {
             known,
-            reader,
+            checkout,
+            wanted: Arc::new(watch::Sender::new(Wanted::default())),
             posts,
         };
         (feed, rx)
@@ -346,6 +379,13 @@ impl Feed {
 
     /// Takes on another reading of the same changes.
     pub fn renew(&self, c: &Changes) {
+        // What was asked about the last reading is of no use any more.
+        self.wanted.send_modify(|w| {
+            *w = Wanted {
+                of: w.of + 1,
+                ..Wanted::default()
+            }
+        });
         let mut k = self.known();
         let mut old = std::mem::take(&mut k.files);
         k.files = sides(c);
@@ -356,6 +396,25 @@ impl Feed {
                 *f = old.swap_remove(at);
             }
         }
+    }
+
+    /// Somebody is about to go to a definition, or waits for one.
+    pub fn want(&self, base: bool) {
+        self.wanted
+            .send_if_modified(|w| !std::mem::replace(&mut w.names[usize::from(base)], true));
+    }
+
+    /// The names that are known don't tell of one in this file.
+    pub fn want_all(&self, base: bool, file: &str) {
+        self.wanted.send_if_modified(|w| {
+            let new = !w.symbols[usize::from(base)];
+            // What was there before is told with what is there now.
+            w.symbols = [true, w.symbols[1] || base];
+            if new {
+                file.clone_into(&mut w.about);
+            }
+            new
+        });
     }
 
     /// Takes on the comments as they are now.
@@ -384,6 +443,29 @@ impl Feed {
             .filter_map(|p| p.split_once('='))
             .map(|(k, v)| (k, decoded(v)))
             .collect();
+        let base = ask.get("side").is_some_and(|s| s == "base");
+        let text = |k: &str| ask.get(k).cloned().unwrap_or_default();
+        if self.checkout.is_some() {
+            let number = |k: &str| text(k).parse::<u32>().unwrap_or_default();
+            let ask = match what {
+                "/api/names" => {
+                    let paths = ask.get("p").map(|p| vec![p.clone()]);
+                    let changed = || {
+                        let k = self.known();
+                        k.files.iter().map(|f| f.name.clone()).collect()
+                    };
+                    json!({"get": "names", "paths": paths.unwrap_or_else(changed)})
+                }
+                "/api/uses" => json!({
+                    "get": "uses", "path": text("p"), "line": number("line"), "col": number("col"),
+                }),
+                "/api/symbols" => json!({"get": "symbols", "uh": text("uh") != "0"}),
+                _ => Value::Null,
+            };
+            if !ask.is_null() {
+                return Answer::Names(ask, base);
+            }
+        }
         let k = self.known();
         Answer::Is(match what {
             "/api/reviews" => ok(&json!({"reviews": [k.row]})),
@@ -405,15 +487,14 @@ impl Feed {
             }
             "/api/file" => {
                 let name = ask.get("p").map_or("", String::as_str);
-                let base = ask.get("side").is_some_and(|s| s == "base");
-                return match (k.files.iter().find(|f| f.name == name), &self.reader) {
+                return match (k.files.iter().find(|f| f.name == name), &self.checkout) {
                     (Some(f), None) => Answer::Is(f.side(base)),
                     (Some(f), _) if !f.partly => Answer::Is(f.side(base)),
                     (_, Some(_)) => Answer::Asks(name.to_owned(), base),
                     (None, None) => Answer::Is(no("There is no such file in the diff.")),
                 };
             }
-            // Nothing here looks names up.
+            // There is no code to look names up in.
             "/api/names" => ok(&json!({})),
             _ => no("That isn't kept here."),
         })
@@ -469,40 +550,125 @@ impl Feed {
     }
 }
 
+/// Reads a file of the checkout, and fills in what its diff leaves out. Gives its text if it isn't
+/// changed.
+async fn filled(
+    known: &Mutex<Known>,
+    read: &Reader,
+    name: &str,
+    posts: &mpsc::UnboundedSender<Posted>,
+) -> Option<Result<String, String>> {
+    let text = read(name).await;
+    let mut k = known.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(f) = k.files.iter_mut().find(|f| f.name == name) else {
+        // It is the same on both sides.
+        return Some(text.map(|t| clean(&t).replace('\t', "    ")));
+    };
+    if !f.partly {
+        return None;
+    }
+    f.fill(&text.unwrap_or_default());
+    // Now they can stand on their own lines.
+    if k.threads.iter().any(|t| t.at.file == name) {
+        let _ = posts.send((Post::Moved, oneshot::channel().0));
+    }
+    None
+}
+
+impl Feed {
+    /// Waits until somebody wants to know. Whether that is still about these changes.
+    async fn wanted(mut is: watch::Receiver<Wanted>, base: bool, all: bool) -> bool {
+        let of = is.borrow().of;
+        let ready = |w: &Wanted| {
+            w.of != of || if all { w.symbols } else { w.names }[usize::from(base)]
+        };
+        is.wait_for(ready).await.is_ok_and(|w| w.of == of)
+    }
+
+    /// Asks the server about names. The files that aren't on its disk as they are in the changes go
+    /// along.
+    fn names(&self, mut ask: Value, base: bool) -> Reply<Response> {
+        let Some(checkout) = self.checkout.clone() else {
+            return Box::pin(async { Ok(no("There is no code here.")) });
+        };
+        let (known, posts, is) = (
+            self.known.clone(),
+            self.posts.clone(),
+            self.wanted.subscribe(),
+        );
+        Box::pin(async move {
+            let all = ask["get"] == "symbols";
+            if ask["get"] != "uses" && !Self::wanted(is.clone(), base, all).await {
+                return Ok(ok(&json!({})));
+            }
+            if all {
+                ask["about"] = is.borrow().about.as_str().into();
+            }
+            let files = |partly: bool| {
+                let k = known.lock().unwrap_or_else(PoisonError::into_inner);
+                let those = k.files.iter().filter(|f| !partly || f.partly);
+                those.map(|f| f.name.clone()).collect::<Vec<_>>()
+            };
+            if base {
+                // What stood there before can only be told from what is there.
+                for name in files(true) {
+                    filled(&known, &checkout.read, &name, &posts).await;
+                }
+            }
+            let mut over = serde_json::Map::new();
+            {
+                let k = known.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut size = 0;
+                for f in &k.files {
+                    let gone = if base { "added" } else { "deleted" };
+                    let text = match f.status {
+                        "as it was" => continue,
+                        s if s == gone => Value::Null,
+                        "deleted" => f.old.as_str().into(),
+                        "added" => f.new.as_str().into(),
+                        _ if base => f.old.as_str().into(),
+                        _ if f.odd => f.new.as_str().into(),
+                        _ => continue,
+                    };
+                    size += text.as_str().map_or(0, str::len);
+                    if size > MOST_OVER {
+                        break;
+                    }
+                    over.insert(f.name.clone(), text);
+                }
+            }
+            ask["over"] = over.into();
+            Ok((checkout.names)(ask).await.map_or_else(|why| no(&why), |v| ok(&v)))
+        })
+    }
+}
+
 impl Transport for Feed {
     fn get(&self, path: String) -> Reply<Response> {
         let (name, base) = match self.read(&path) {
             Answer::Is(r) => return Box::pin(async move { Ok(r) }),
             Answer::Asks(name, base) => (name, base),
+            Answer::Names(ask, base) => return self.names(ask, base),
         };
         let (known, posts) = (self.known.clone(), self.posts.clone());
-        let text = self.reader.as_ref().map(|r| r(&name));
+        let checkout = self.checkout.clone();
         Box::pin(async move {
-            let text = match text {
-                Some(t) => t.await,
-                None => Err(String::new()),
+            let text = match checkout {
+                Some(c) => filled(&known, &c.read, &name, &posts).await,
+                None => None,
             };
-            let mut k = known.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(f) = k.files.iter_mut().find(|f| f.name == name) else {
-                // One that isn't changed, which is the same on both sides.
-                return Ok(match text {
-                    Ok(text) => Response {
-                        status: 200,
-                        body: clean(&text).into_owned().into_bytes(),
-                    },
-                    Err(why) => no(&why),
-                });
-            };
-            let filled = f.partly && {
-                f.fill(&text.unwrap_or_default());
-                true
-            };
-            let side = f.side(base);
-            // Now they can stand on their own lines.
-            if filled && k.threads.iter().any(|t| t.at.file == name) {
-                let _ = posts.send((Post::Moved, oneshot::channel().0));
-            }
-            Ok(side)
+            Ok(match text {
+                Some(Ok(text)) => Response {
+                    status: 200,
+                    body: text.into_bytes(),
+                },
+                Some(Err(why)) => no(&why),
+                None => {
+                    let k = known.lock().unwrap_or_else(PoisonError::into_inner);
+                    let f = k.files.iter().find(|f| f.name == name);
+                    f.map_or_else(|| no("There is no such file."), |f| f.side(base))
+                }
+            })
         })
     }
 
@@ -526,6 +692,8 @@ impl Transport for Feed {
 enum Answer {
     Is(Response),
     Asks(String, bool),
+    /// A question about names, about the lines that are gone with `true`.
+    Names(Value, bool),
 }
 
 impl Sides {

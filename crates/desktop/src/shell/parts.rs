@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cheaphand_protocol::{FolderFiles, NoteChange, Stands, Thread};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, Keystroke, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, Context, Entity, Keystroke, MouseMoveEvent, Subscription, Task, WeakEntity, Window, div, px,
 };
 use rb_app::api::{Api, Side};
 use rb_app::model;
@@ -18,7 +18,7 @@ use super::Shell;
 use crate::aside::{PageOf, Reading};
 use crate::desk::{Action, Desk};
 use crate::drafts::Place;
-use crate::parts::{Around, Feed, NAME, Post, Posted, Reader};
+use crate::parts::{Around, Checkout, Feed, NAME, Post, Posted};
 
 /// The pieces that are open.
 pub(super) struct Parts {
@@ -84,11 +84,14 @@ impl Shell {
             on.collect::<Vec<_>>()
         };
         let says = !p.head.body.is_empty() || !p.head.commits.is_empty();
-        if c.files.is_empty() && threads().is_empty() && !says {
+        let of = (p.of.clone(), chat.session.clone());
+        // Its files can be looked at all the same, once somebody wants to.
+        let looks = matches!(&p.of, PageOf::Checkout(r) if self.browses.as_ref() == Some(r))
+            || d.define.as_ref().is_some_and(|g| g.at > self.defined);
+        if c.files.is_empty() && threads().is_empty() && !says && !looks {
             self.parts = None;
             return;
         }
-        let of = (p.of.clone(), chat.session.clone());
         // Where the code is: for a turn, the checkout of the session.
         let dir = match (&p.of, p.root.as_str()) {
             (PageOf::Turn(_), "") => chat.folder.root.clone(),
@@ -100,8 +103,15 @@ impl Shell {
             folder: cheaphand_text::tilde(&dir, &chat.home),
         };
         if self.parts.as_ref().is_none_or(|p| p.of != of) {
-            let reader = (!dir.is_empty()).then(|| {
+            let checkout = (!dir.is_empty()).then(|| {
                 let (server, host) = (self.server.clone(), chat.host.clone());
+                let names = {
+                    let (server, host, dir) = (server.clone(), host.clone(), dir.clone());
+                    move |mut ask: serde_json::Value| {
+                        ask["root"] = json!(dir);
+                        server.call(&host, "code.names", ask)
+                    }
+                };
                 let dir = dir.clone();
                 let read = move |path: &str| -> tca::BoxFuture<Result<String, String>> {
                     let ask = json!({"cwd": dir, "path": path});
@@ -114,10 +124,13 @@ impl Shell {
                         }
                     })
                 };
-                Arc::new(read) as Reader
+                Checkout {
+                    read: Arc::new(read),
+                    names: Arc::new(names),
+                }
             });
-            let whole = reader.is_some();
-            let (feed, mut posts) = Feed::new(c, reader);
+            let whole = checkout.is_some();
+            let (feed, mut posts) = Feed::new(c, checkout);
             feed.tell(&threads());
             feed.say(p, &around);
             feed.see(self.seen.get(&of).cloned().unwrap_or_default());
@@ -130,10 +143,22 @@ impl Shell {
             let mac = cfg!(target_os = "macos");
             let view = if p.asks() {
                 model::View::Conversation
+            } else if c.files.is_empty() && looks {
+                model::View::Editor
             } else {
                 model::View::Files
             };
             let piece = cx.new(|cx| Workbench::piece(editor, NAME, view, mac, spawn, window, cx));
+            if whole {
+                // Go to definition, its peek and the uses, which take the code of the checkout.
+                let all = model::Action::Settings {
+                    terminal: false,
+                    uh: true,
+                    uh_extras: true,
+                    calls_panel: false,
+                };
+                piece.update(cx, |w, cx| w.send(all, cx));
+            }
             if !whole {
                 // The editor has nothing to show of the rest.
                 let only = model::DiffOptions {
@@ -152,6 +177,7 @@ impl Shell {
             });
             let watch = cx.observe_in(&piece, window, |this, _, window, cx| {
                 this.mind_comment(window, cx);
+                this.mind_names(cx);
             });
             self.parts = Some(Parts {
                 piece,
@@ -190,6 +216,90 @@ impl Shell {
                 None => parts.wait.push((ticket, tell)),
             }
         }
+    }
+
+    /// Has the code read once somebody waits for where a name is defined, and goes to the name that
+    /// was pressed elsewhere.
+    fn mind_names(&mut self, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else { return };
+        let (there, waits) = parts.piece.read(cx).read(|s| {
+            let waits = s.pending_def.as_ref().map(|(w, _)| {
+                let known = s.said_of(w) != rb_app::names::Said::Waiting;
+                (w.side == Side::Base, known.then(|| w.path.clone()))
+            });
+            (s.detail().is_some(), waits)
+        });
+        if let Some((base, known)) = waits {
+            parts.feed.want(base);
+            if let Some(file) = known {
+                parts.feed.want_all(base, &file);
+            }
+        }
+        let at = self.defined;
+        let go = self.store.with_state(|d| {
+            let g = d.define.as_ref().filter(|g| g.at > at)?;
+            let here = d.page.as_ref().is_some_and(|p| p.root() == g.root);
+            here.then(|| g.clone())
+        });
+        let Some(go) = go.filter(|_| there) else {
+            return;
+        };
+        self.defined = go.at;
+        let word = model::Word {
+            path: go.path.clone(),
+            line: go.line,
+            word: go.word,
+            side: Side::Head,
+            col: Some(go.col),
+        };
+        parts.piece.update(cx, |w, cx| {
+            w.send(model::Action::OpenInEditor(go.path.clone()), cx);
+            w.send(model::Action::GoToLine(go.path, go.line), cx);
+            w.send(model::Action::GoToDefinition(word), cx);
+        });
+    }
+
+    /// Goes to the definition of the name that was pressed last on the page, or shows it under its
+    /// line.
+    pub(super) fn on_definition(&mut self, peek: bool, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else { return };
+        let go = parts.piece.read(cx).read(|s| {
+            // What shows under a line is gone to next, unless another name was pressed since.
+            let shows = s.def_peek.as_ref().is_some_and(|p| {
+                let same = s.highlight.as_ref().is_none_or(|w| *w == p.word);
+                !p.places.is_empty() && same
+            });
+            match &s.highlight {
+                _ if shows && !peek => model::Action::DefPeekGo,
+                Some(w) if peek => model::Action::PeekDefinition(w.clone()),
+                Some(w) => model::Action::GoToDefinition(w.clone()),
+                None => model::Action::Notice("Press a name first, then F12.".into()),
+            }
+        });
+        parts.piece.update(cx, |w, cx| w.send(go, cx));
+    }
+
+    /// Back to where the last jump to a definition came from.
+    pub(super) fn on_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(parts) = &self.parts {
+            let go = model::Action::GoBack;
+            parts.piece.update(cx, |w, cx| w.send(go, cx));
+        }
+    }
+
+    /// Closes what shows a definition under a line. Whether there was one.
+    pub(super) fn close_peek(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(parts) = &self.parts else {
+            return false;
+        };
+        let open = |s: &model::State| (s.def_peek.is_some(), s.peek.is_some());
+        let go = match parts.piece.read(cx).read(open) {
+            (true, _) => model::Action::CloseDefPeek,
+            (_, true) => model::Action::ClosePeek,
+            _ => return false,
+        };
+        parts.piece.update(cx, |w, cx| w.send(go, cx));
+        true
     }
 
     /// Keeps what is being written on a line, and puts it into the box again when that opens.
@@ -404,9 +514,18 @@ impl Shell {
     }
 
     pub(super) fn pieces(&self) -> AnyElement {
+        let feed = self.parts.as_ref().map(|p| p.feed.clone());
         div()
             .flex_1()
             .min_h_0()
+            // With this key down a press goes to a definition: what leads somewhere is marked.
+            .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
+                if (e.modifiers.secondary(cx) || e.modifiers.alt)
+                    && let Some(feed) = &feed
+                {
+                    feed.want(false);
+                }
+            })
             .children(self.parts.as_ref().map(|p| p.piece.clone()))
             .into_any_element()
     }

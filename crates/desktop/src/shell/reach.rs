@@ -235,7 +235,9 @@ impl Shell {
             }
             Leave::Page => {
                 self.write_on(window, cx);
-                self.send(Action::ClosePage, window, cx);
+                if !self.close_peek(cx) {
+                    self.send(Action::ClosePage, window, cx);
+                }
             }
             Leave::Beside => {
                 let opened = |d: &Desk| {

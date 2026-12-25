@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -18,6 +19,7 @@ use cheaphand_protocol::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::names::Names;
 use crate::{files, plugins, pulls, reviews, tree};
 
 /// The folder in cheaphand's own for files that clients send.
@@ -62,6 +64,11 @@ pub(crate) enum Task {
     },
     Checkout {
         root: String,
+    },
+    /// Where names in the code of a checkout are defined and used.
+    Names {
+        ask: Value,
+        names: Arc<Names>,
     },
     /// What is in a review that a session's agent sent.
     Review {
@@ -200,6 +207,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         Task::Checkouts { cwd } => json!({"checkouts": checkouts(&folder_of(&cwd)?)}),
         Task::Checkout { root } => {
             json_of(review(&folder_of(&root)?, "", "").map_err(RpcError::failed)?)
+        }
+        Task::Names { mut ask, names } => {
+            let root = ask["root"].as_str().unwrap_or_default();
+            ask["root"] = json!(folder_of(root)?);
+            names.ask(env, &ask)?
         }
         Task::Review { session, id } => json_of(reviews::read(home, &session, id)?),
         Task::Plugins { cwd } => {
