@@ -24,7 +24,7 @@ async fn one_task_prints_its_answer() {
     let Some(mut w) = World::new(Script::new([
         bash("touch made"),
         says("Done."),
-        says("Again."),
+        says("Again.").costs(250),
     ]))
     .await
     else {
@@ -42,6 +42,13 @@ async fn one_task_prints_its_answer() {
     let o = cheaphand(&w, &["-c", "-p", "more", "--output", "json"]).await;
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!((&v["ok"], &v["result"]), (&json!(true), &json!("Again.")));
+    // What came before is still counted, though nothing told what it cost.
+    let (turn, all) = (&v["spending"]["turn"], &v["spending"]["session"]);
+    assert_eq!(turn["talk"]["requests"], 1, "{v}");
+    let talk = &all["talk"];
+    assert_eq!((&talk["requests"], &talk["untold"]), (&json!(3), &json!(2)));
+    assert_eq!(talk["nano"], 250_000_000);
+    assert_eq!(v["usage"]["millicredits"], 250, "{v}");
     assert!(
         w.model
             .asked()

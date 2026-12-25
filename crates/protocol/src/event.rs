@@ -252,7 +252,7 @@ pub enum Event {
     },
     /// An answer to [`crate::Command::Usage`].
     Spending {
-        spending: Spending,
+        spending: Box<Spending>,
     },
     /// An answer to [`crate::Command::Quota`].
     Quota {

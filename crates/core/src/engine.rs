@@ -829,7 +829,9 @@ impl Engine {
             Command::Usage => {
                 let c = &self.core;
                 let spending = c.ledger.told(&c.opts.home, &c.session, c.opts.own_provider);
-                self.tell(Event::Spending { spending });
+                self.tell(Event::Spending {
+                    spending: Box::new(spending),
+                });
             }
             Command::Pair { on } => self.writes.set(on),
             Command::Say { agent, text } => self.say_to_sub(&agent, text).await,

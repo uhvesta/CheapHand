@@ -52,7 +52,7 @@ fn what_was_used_survives_the_wire() {
         ..Parts::default()
     };
     let sent = Happened::from(Event::Spending {
-        spending: Spending {
+        spending: Box::new(Spending {
             turn: part,
             session: part,
             beside: vec![SessionUse {
@@ -76,7 +76,7 @@ fn what_was_used_survives_the_wire() {
             below: used,
             own_provider: false,
             partly: true,
-        },
+        }),
     });
     assert_eq!(over_the_wire(&sent), sent);
 }

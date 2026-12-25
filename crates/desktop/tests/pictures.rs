@@ -231,7 +231,7 @@ fn what_was_used() {
         ..took(8, 450, 44_100, 1_812)
     };
     s.on(Event::Spending {
-        spending: Spending {
+        spending: Box::new(Spending {
             turn: Parts {
                 talk: took(4, 1_840, 61_000, 2_100),
                 agents: took(3, 210, 21_000, 900),
@@ -262,7 +262,7 @@ fn what_was_used() {
             under: 2,
             below: took(12, 4_200, 160_000, 5_000),
             ..Spending::default()
-        },
+        }),
     });
     s.check("usage");
 }

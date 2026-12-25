@@ -17,7 +17,7 @@ macro_rules! world {
 async fn used(s: &mut Session) -> Spending {
     s.tell(Command::Usage);
     match s.until(|e| matches!(e, Event::Spending { .. })).await.event {
-        Event::Spending { spending } => spending,
+        Event::Spending { spending } => *spending,
         _ => unreachable!(),
     }
 }

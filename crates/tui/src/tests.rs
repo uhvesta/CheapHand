@@ -830,7 +830,7 @@ fn spending() -> Spending {
 fn what_was_used() {
     let mut t = T::new();
     t.size = (76, 40);
-    let spending = spending();
+    let spending = Box::new(spending());
     t.on(Event::Spending { spending });
     t.check("usage");
     t.size = (40, 40);
