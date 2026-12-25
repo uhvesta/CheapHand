@@ -300,9 +300,13 @@ impl Config {
         })
     }
 
-    /// Whether `dir`, or a folder above it, is trusted.
+    /// Whether `dir`, or a folder above it, is trusted, by whatever path either is named.
     pub fn trusts(&self, dir: &Path) -> bool {
-        self.trusted.iter().any(|t| dir.starts_with(t))
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        let there = real(dir);
+        self.trusted
+            .iter()
+            .any(|t| dir.starts_with(t) || there.starts_with(real(t)))
     }
 
     /// Trusts `dir` from now on, keeping everything else in the file.
@@ -519,5 +523,21 @@ mod tests {
         );
         assert!(!c.compact_rules.is_default());
         assert!(c.notes[0].contains("sets \"permissions\""), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn a_folder_is_trusted_by_any_path_to_it() {
+        let t = tempfile::tempdir().unwrap();
+        let (real, link) = (t.path().join("real"), t.path().join("link"));
+        fs::create_dir_all(real.join("in")).unwrap();
+        fs::create_dir(t.path().join("other")).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let env = [("CHEAPHAND_HOME".to_owned(), t.path().display().to_string())].into();
+        let mut c = Config::load(&env).unwrap();
+        for by in [&real, &link] {
+            c.trusted = vec![by.clone()];
+            assert!(c.trusts(&real.join("in")) && c.trusts(&link.join("in")));
+            assert!(!c.trusts(&t.path().join("other")) && !c.trusts(t.path()));
+        }
     }
 }

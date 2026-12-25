@@ -37,7 +37,9 @@ impl Window {
         c.args(args)
             .current_dir(w.path("work"))
             .env_clear()
-            .envs(w.env());
+            .envs(w.env())
+            // What is copied then goes to the terminal, and not to the clipboard of this machine.
+            .env("SSH_CONNECTION", "there");
         Self::of(c)
     }
 

@@ -46,7 +46,9 @@ impl World {
     pub async fn new(script: Script) -> Option<Self> {
         let runtime = runtime()?;
         let model = Model::start(script).await;
-        let dir = tempfile::tempdir().expect("a folder");
+        // By the path it really has: macOS keeps such folders behind a link.
+        let temp = std::env::temp_dir().canonicalize().expect("a folder");
+        let dir = tempfile::tempdir_in(temp).expect("a folder");
         for d in ["home", "work/.git"] {
             fs::create_dir_all(dir.path().join(d)).expect("folders");
         }
