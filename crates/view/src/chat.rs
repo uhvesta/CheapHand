@@ -19,7 +19,7 @@ use self::ask::Ask;
 use self::models::Choosing;
 use self::questions::Asked;
 use self::travel::Trip;
-use crate::entry::{Body, Entry};
+use crate::entry::{Body, Call, CallState, Entry, Step};
 use crate::find::Found;
 use crate::history::History;
 use crate::menu::{Item, Menu, Pick};
@@ -668,18 +668,22 @@ impl Chat {
 
     /// How many sub-agents are at work.
     pub fn agents_at_work(&self) -> usize {
-        let works = |e: &&Entry| {
-            e.call()
-                .is_some_and(|c| c.is_agent() && c.state == crate::CallState::Running)
+        let running = |s: CallState| s == CallState::Running;
+        let below = |c: &Call| {
+            let steps = Step::flat(&c.steps);
+            let works = |s: &&(usize, &Step)| s.1.is_agent() && running(s.1.state);
+            steps.iter().filter(works).count()
         };
-        self.entries.iter().filter(works).count()
+        let calls = self.entries.iter().filter_map(Entry::call);
+        let at_work = calls.filter(|c| c.is_agent() && running(c.state));
+        at_work.map(|c| 1 + below(c)).sum()
     }
 
     /// Moves the command that runs into the background.
     pub fn to_background(&mut self) {
         let running = self.entries.iter().rev().find_map(|e| {
             let c = e.call()?;
-            (c.tool == "bash" && c.state == crate::CallState::Running).then(|| c.id.clone())
+            (c.tool == "bash" && c.state == CallState::Running).then(|| c.id.clone())
         });
         match running {
             Some(call) => self.tell(Command::Background { call }),

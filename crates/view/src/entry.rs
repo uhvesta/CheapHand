@@ -25,6 +25,48 @@ pub struct Step {
     pub args: String,
     pub state: CallState,
     pub output: String,
+    /// What it did in turn, where this is a call that started another sub-agent.
+    pub steps: Vec<Step>,
+}
+
+impl Step {
+    pub fn is_agent(&self) -> bool {
+        self.tool == "agent"
+    }
+
+    /// The step `id` among these, or among those below them.
+    pub(crate) fn find<'a>(steps: &'a [Self], id: &str) -> Option<&'a Self> {
+        steps.iter().find_map(|s| {
+            if s.id == id {
+                Some(s)
+            } else {
+                Self::find(&s.steps, id)
+            }
+        })
+    }
+
+    pub(crate) fn find_mut<'a>(steps: &'a mut [Self], id: &str) -> Option<&'a mut Self> {
+        steps.iter_mut().find_map(|s| {
+            if s.id == id {
+                Some(s)
+            } else {
+                Self::find_mut(&mut s.steps, id)
+            }
+        })
+    }
+
+    /// The steps one after another, each followed by its own, with how many levels down it is.
+    pub fn flat(steps: &[Self]) -> Vec<(usize, &Self)> {
+        fn add<'a>(steps: &'a [Step], depth: usize, out: &mut Vec<(usize, &'a Step)>) {
+            for s in steps {
+                out.push((depth, s));
+                add(&s.steps, depth + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        add(steps, 0, &mut out);
+        out
+    }
 }
 
 /// A tool call, or a command of the user's, whose tool is `!`.

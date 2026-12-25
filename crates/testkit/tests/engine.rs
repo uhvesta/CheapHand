@@ -389,6 +389,172 @@ async fn sub_agents_work_side_by_side() {
     assert_eq!(child["tools"].as_array().unwrap().len(), 1);
 }
 
+fn hand_on(task: &str) -> Say {
+    call("agent", json!({"task": task}))
+}
+
+/// The calls of sub-agents, each with the one that started its caller.
+fn started(s: &cheaphand_testkit::Session) -> Vec<(Option<String>, String)> {
+    let agents = s.seen.iter().filter_map(|h| match &h.event {
+        Event::ToolStart { id, tool, .. } if tool == "agent" => Some((h.agent.clone(), id.clone())),
+        _ => None,
+    });
+    agents.collect()
+}
+
+/// Eight that each hand their task on would fill every place and wait for ever, if one that only
+/// waits kept its place.
+#[tokio::test]
+async fn those_that_wait_for_their_own_leave_their_place() {
+    const MANY: usize = 8;
+    let first = (1..MANY).fold(hand_on("upper 0."), |say, i| {
+        say.and("agent", json!({"task": format!("upper {i}.")}))
+    });
+    let mut script = Script::new([first, says("All done.")]);
+    for i in 0..MANY {
+        let below = format!("lower {i}.");
+        script = script
+            .when(
+                &format!("upper {i}."),
+                [hand_on(&below), says("from above")],
+            )
+            .when(
+                &below,
+                [
+                    bash("echo in >> log; sleep 0.4; echo out >> log"),
+                    says("from below"),
+                ],
+            );
+    }
+    let mut w = world!(script);
+    w.set("agent_depth", json!(2));
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    let last = w.model.asked().last().unwrap().to_string();
+    assert_eq!(last.matches("from above\\n[agent done").count(), MANY);
+    // Never more than six at once, but more than one.
+    let (mut now, mut most) = (0, 0);
+    for l in w.read("work/log").lines() {
+        now += if l == "in" { 1 } else { -1 };
+        most = most.max(now);
+    }
+    assert!(now == 0 && (2..=6).contains(&most), "{most} at once");
+
+    // Each says who started it, down to the last.
+    let started = started(&s);
+    assert_eq!(started.len(), 2 * MANY);
+    let (above, below): (Vec<_>, Vec<_>) = started.iter().partition(|(by, _)| by.is_none());
+    assert_eq!((above.len(), below.len()), (MANY, MANY));
+    for (by, _) in &below {
+        assert!(above.iter().any(|(_, id)| by.as_ref() == Some(id)));
+    }
+    let ran = s.seen.iter().filter(|h| {
+        matches!(&h.event, Event::ToolStart { tool, .. } if tool == "bash")
+            && below.iter().any(|(_, id)| h.agent.as_ref() == Some(id))
+    });
+    assert_eq!(ran.count(), MANY);
+
+    // The last level can't go deeper.
+    let tools = |text: &str| {
+        let asked = w.model.asked();
+        let r = asked.iter().find(|r| {
+            let task = r["messages"].as_array().unwrap();
+            task.iter()
+                .any(|m| m["role"] == "user" && m.to_string().contains(text))
+        });
+        r.unwrap()["tools"].as_array().unwrap().len()
+    };
+    assert_eq!((tools("upper 0."), tools("lower 0.")), (2, 1));
+
+    // What all of them used is the session's.
+    let used = s.seen.iter().rev().find_map(|h| match h.event {
+        Event::Usage { input, .. } => Some(input),
+        _ => None,
+    });
+    assert_eq!(used, Some(100 * w.model.asked().len() as u64));
+}
+
+#[tokio::test]
+async fn stopping_reaches_every_level() {
+    let mut w = world!(
+        Script::new([hand_on("upper"), says("on it again")])
+            .when("lower", [bash("sleep 2; touch late"), says("never")])
+            .when("upper", [hand_on("lower"), says("never")])
+    );
+    w.set("agent_depth", json!(3));
+    let mut s = w.open().await;
+    s.say("split it");
+    s.until(|e| matches!(e, Event::ToolStart { tool, .. } if tool == "bash"))
+        .await;
+    let from = std::time::Instant::now();
+    s.tell(Command::Abort);
+    s.until(|e| matches!(e, Event::Idle { aborted: true }))
+        .await;
+    assert!(from.elapsed() < Duration::from_secs(2));
+    let started = started(&s);
+    let ends: Vec<_> = s
+        .seen
+        .iter()
+        .filter_map(|h| match &h.event {
+            Event::ToolEnd {
+                id,
+                ok: false,
+                output,
+                ..
+            } if output == "stopped by the user" => Some((h.agent.clone(), id.clone())),
+            _ => None,
+        })
+        .collect();
+    // The one below ends first.
+    let mut both = started.clone();
+    both.reverse();
+    assert_eq!(ends, both, "{}", s.told());
+    s.turn("go on").await;
+    tokio::time::sleep(Duration::from_secs(2).saturating_sub(from.elapsed())).await;
+    assert!(!w.path("work/late").exists());
+    assert!(w.model.last("user", None).ends_with("go on"));
+}
+
+#[tokio::test]
+async fn the_deepest_asks_and_is_hooked_like_the_first() {
+    let mut w = world!(
+        Script::new([hand_on("upper"), says("ok")])
+            .when(
+                "lower",
+                [bash("touch one"), bash("touch two"), says("below")]
+            )
+            .when("upper", [hand_on("lower"), says("above")])
+    );
+    w.set("permissions", json!("ask"));
+    w.set("agent_depth", json!(2));
+    let hook = r#"{"hooks": {"preToolUse": [{"type": "command", "bash": "cat >> $CHEAPHAND_HOME/seen; echo '{}'"}]}}"#;
+    w.write("home/hooks/all.json", hook);
+    let mut s = w.open().await;
+    s.say("split it");
+    let asked = s.until(is_permission).await;
+    let started = started(&s);
+    assert_eq!(asked.agent.as_ref(), Some(&started[1].1), "{}", s.told());
+    let Event::Permission { id, suggest, .. } = asked.event else {
+        unreachable!()
+    };
+    // What is always allowed there holds from then on.
+    s.tell(Command::Answer {
+        id,
+        decision: Decision::Always,
+        feedback: String::new(),
+        rule: suggest.join("\n"),
+        keep: Keep::Session,
+    });
+    s.idle().await;
+    assert_eq!(s.seen.iter().filter(|h| is_permission(&h.event)).count(), 1);
+    assert!(w.path("work/one").exists() && w.path("work/two").exists());
+    let seen = w.read("home/seen");
+    assert!(
+        seen.contains("touch one") && seen.contains("touch two"),
+        "{seen}"
+    );
+}
+
 #[tokio::test]
 async fn going_back_takes_the_files_along() {
     let w = world!(Script::new([

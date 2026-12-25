@@ -15,7 +15,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Loops and later messages | Yes | `/every`, `/after`, `/schedules`. A model that paces its own loop is `/goal` |
 | Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
 | Task list tool, thinking keywords, prompt suggestions, recaps | No | Each costs tokens in every request or a model call that nobody asked for. A plan or a file does it when it is needed |
-| Fleet, dynamic workflows, agent teams, side agents | No | The model starts up to six sub-agents at once by itself |
+| Fleet, dynamic workflows, agent teams, side agents | No | The model starts up to six sub-agents at once by itself, and with `agent_depth` those start their own |
 
 ## What runs without asking
 
@@ -71,6 +71,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 |---|---|---|
 | Skills | Yes | The usual folders of Copilot CLI and the shared `.agents/skills`; the model gets one line for each |
 | Slash commands of your own | Yes | Markdown files with `$ARGUMENTS` and `$1` |
+| Sub-agents that start their own | Yes | `agent_depth`, off until you set it, up to 5 levels that share the six places |
 | Named agents | Yes | As sub-agents, or for the whole session with `--agent` or `/agents NAME` |
 | Hooks | Yes | Run by the Copilot runtime, in its format and in Claude Code's |
 | MCP servers | Yes | Local and over HTTP, sign-in, on and off; `cheaphand mcp import` copies yours from the other two |

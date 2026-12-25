@@ -55,29 +55,61 @@ impl Chat {
     /// Changes how a call stands, or a call of the sub-agent that `agent` started, if it stands
     /// as `from`.
     pub(super) fn mark(&mut self, agent: Option<&str>, call: &str, from: CallState, to: CallState) {
-        self.change_call(agent.unwrap_or(call), |c| match agent {
-            None if c.state == from => c.state = to,
-            None => {}
-            Some(_) => {
-                for s in &mut c.steps {
-                    if s.id == call && s.state == from {
-                        s.state = to;
-                    }
-                }
+        let mark = |state: &mut CallState| {
+            if *state == from {
+                *state = to;
             }
-        });
+        };
+        match agent {
+            None => self.change_call(call, |c| mark(&mut c.state)),
+            Some(id) => self.change_steps(id, |steps| {
+                if let Some(s) = steps.iter_mut().find(|s| s.id == call) {
+                    mark(&mut s.state);
+                }
+            }),
+        }
+    }
+
+    /// The entry whose sub-agent `id` started, or started one that did.
+    fn agent_at(&self, id: &str) -> Option<usize> {
+        self.entries.iter().rposition(|e| {
+            let c = e.call();
+            c.is_some_and(|c| c.id == id || Step::find(&c.steps, id).is_some())
+        })
+    }
+
+    /// Changes what the sub-agent that the call `id` started did.
+    fn change_steps(&mut self, id: &str, change: impl FnOnce(&mut Vec<Step>)) {
+        let Some(at) = self.agent_at(id) else { return };
+        let e = &mut self.entries[at];
+        e.rev += 1;
+        let Some(c) = e.call_mut() else { return };
+        if c.id == id {
+            change(&mut c.steps);
+        } else if let Some(s) = Step::find_mut(&mut c.steps, id) {
+            change(&mut s.steps);
+        }
+    }
+
+    /// The task of the sub-agent that the call `id` started.
+    pub fn task_of(&self, id: &str) -> Option<&str> {
+        let c = self.entries[self.agent_at(id)?].call()?;
+        if c.id == id {
+            Some(&c.args)
+        } else {
+            Step::find(&c.steps, id).map(|s| s.args.as_str())
+        }
     }
 
     /// Something a sub-agent did, kept under the call that started it.
     fn agent_did(&mut self, id: &str, e: Event) {
-        let Some(at) = self.call_at(id) else { return };
         match e {
             Event::ToolStart {
                 id: call,
                 tool,
                 args,
-            } => self.change_call(id, |c| {
-                c.steps.push(Step {
+            } => self.change_steps(id, |steps| {
+                steps.push(Step {
                     id: call,
                     tool,
                     args,
@@ -89,8 +121,8 @@ impl Chat {
                 ok,
                 output,
                 ..
-            } => self.change_call(id, |c| {
-                for s in c.steps.iter_mut().filter(|s| s.id == call) {
+            } => self.change_steps(id, |steps| {
+                for s in steps.iter_mut().filter(|s| s.id == call) {
                     if s.state != CallState::Denied {
                         s.state = if ok {
                             CallState::Done
@@ -109,8 +141,7 @@ impl Chat {
                 why,
                 suggest,
             } => {
-                let task = self.entries[at].call().map_or("", |c| &c.args);
-                let who = first_line(task, 40);
+                let who = first_line(self.task_of(id).unwrap_or_default(), 40);
                 self.asked(
                     Asked {
                         id: question,

@@ -345,6 +345,11 @@ impl Core {
         most > 0 && self.spent.nano.saturating_sub(self.landing.from) >= most
     }
 
+    /// Whether the credits for going on by itself are used up.
+    pub fn is_spent(&self) -> bool {
+        self.landing.told && self.over_credits()
+    }
+
     /// Has the model wrap up once the credits are used, instead of cutting it off.
     pub(super) fn mind_credits(&mut self, fx: &mut Fx) {
         let goal = self.goal.as_ref().is_some_and(|g| g.state == GoalState::On);

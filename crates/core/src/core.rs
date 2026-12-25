@@ -254,13 +254,25 @@ pub(crate) struct CoreOptions {
 }
 
 /// What a tool's command took of the context, and when.
-#[derive(Debug, Clone, Copy, Default)]
-struct Spent {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Spent {
     input: u64,
     output: u64,
     cached: u64,
     /// Billionths of an AI credit.
     nano: u64,
+}
+
+impl Spent {
+    /// What was used since `earlier`.
+    pub fn since(self, earlier: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(earlier.input),
+            output: self.output.saturating_sub(earlier.output),
+            cached: self.cached.saturating_sub(earlier.cached),
+            nano: self.nano.saturating_sub(earlier.nano),
+        }
+    }
 }
 
 /// A model and its effort.
@@ -421,13 +433,23 @@ impl Core {
         v
     }
 
+    pub fn spent(&self) -> Spent {
+        self.spent
+    }
+
     /// Counts what a sub-agent used as this session's.
-    pub fn add_usage(&mut self, other: &Self, fx: &mut Fx) {
-        self.spent.input += other.spent.input;
-        self.spent.output += other.spent.output;
-        self.spent.cached += other.spent.cached;
-        self.spent.nano += other.spent.nano;
+    pub fn add_usage(&mut self, more: Spent, fx: &mut Fx) {
+        self.spent.input += more.input;
+        self.spent.output += more.output;
+        self.spent.cached += more.cached;
+        self.spent.nano += more.nano;
         self.push_usage(fx);
+        self.mind_credits(fx);
+    }
+
+    /// The tool calls that wait for their result.
+    pub fn open_calls(&self) -> &[String] {
+        &self.open_calls
     }
 
     pub fn has_point(&self, id: &str) -> bool {

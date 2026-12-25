@@ -72,6 +72,8 @@ pub struct Config {
     pub compact_keep: String,
     /// Offer the model the `agent` tool, with which it hands tasks to sub-agents.
     pub agents: bool,
+    /// How many levels of sub-agents there may be. 1 keeps them from starting their own.
+    pub agent_depth: u64,
     /// Built-in Copilot tools to offer besides `bash`, by name.
     pub tools: Vec<String>,
     pub skill_dirs: Vec<PathBuf>,
@@ -110,6 +112,9 @@ const OF_PROJECTS: [&str; 11] = [
     "bash_timeout",
     "agents",
 ];
+
+/// Most levels of sub-agents.
+pub(crate) const DEEPEST: u64 = 5;
 
 pub fn home_dir(env: &Env) -> PathBuf {
     match env.get("CHEAPHAND_HOME").filter(|h| !h.is_empty()) {
@@ -262,6 +267,7 @@ impl Config {
                 .map_err(|e| bad(e.to_string()))?,
             compact_keep: named("compact_keep"),
             agents: flag("agents"),
+            agent_depth: num("agent_depth", 1, DEEPEST),
             tools: v.texts("tools"),
             skill_dirs: v.texts("skill_dirs").iter().map(|d| expand(d)).collect(),
             plugins: v.texts("plugins").iter().map(|d| expand(d)).collect(),

@@ -437,6 +437,33 @@ fn a_sub_agent_at_work() {
 }
 
 #[test]
+fn a_sub_agent_with_one_of_its_own() {
+    let mut t = T::new();
+    let agent = |id: &str, task: &str| Event::ToolStart {
+        id: id.into(),
+        tool: "agent".into(),
+        args: task.into(),
+    };
+    t.all([Event::Busy, agent("a", "Check every price")]);
+    t.by("a", bash("s1", "ls src"));
+    t.by("a", end("s1", true, "cart.rs", 1));
+    t.by("a", agent("b", "Check the prices in src/cart.rs"));
+    t.by("b", bash("s2", "sed -i s/1/2/ src/cart.rs"));
+    t.by(
+        "b",
+        Event::Permission {
+            id: "q".into(),
+            call: "s2".into(),
+            tool: "bash".into(),
+            detail: "sed -i s/1/2/ src/cart.rs".into(),
+            why: String::new(),
+            suggest: Vec::new(),
+        },
+    );
+    t.check("a sub-agent of a sub-agent asks");
+}
+
+#[test]
 fn settings_and_models() {
     let mut t = T::new();
     t.say("/settings");

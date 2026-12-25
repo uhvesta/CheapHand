@@ -27,7 +27,9 @@ use self::files::Files;
 use self::jobs::Running;
 use self::subs::Sub;
 use crate::config::{Config, Env, expand_home, make_home};
-use crate::core::{AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, rules_of, tier_of};
+use crate::core::{
+    AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, rules_of, tier_of,
+};
 use crate::job::News;
 use crate::json::Json;
 use crate::judge::judge;
@@ -180,6 +182,8 @@ struct Engine {
     mcp: Map<String, Value>,
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
+    /// The prompts of sub-agents that may start others, and of those that may not.
+    parent_system: String,
     child_system: String,
     origin: Origin,
     agent: String,
@@ -194,7 +198,8 @@ struct Engine {
     permits: Meeting<PermissionResult>,
     jobs: HashMap<u64, Running>,
     subs: Vec<Sub>,
-    waiting_subs: Vec<AgentSpec>,
+    /// Those that wait for a place, each with the session that asked for it.
+    waiting_subs: Vec<(String, AgentSpec)>,
     count: u64,
     files: Files,
     /// The model's commands, which wait until the files are copied.
@@ -367,6 +372,7 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
         .map(|t| (t.event.clone(), t.files.clone()))
         .collect();
     let files = Files::new(&c, &root, turns);
+    let parent_system = build_prompt(&c, &kit, &facts, false);
     let child_system = build_prompt(&c, &kit, &facts, true);
 
     let (commands, from_user) = mpsc::unbounded_channel();
@@ -400,6 +406,7 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
             mcp: kit.mcp.clone(),
             hook_dirs,
             kit: Arc::new(kit),
+            parent_system,
             child_system,
             origin: old.origin,
             agent,
@@ -488,17 +495,21 @@ impl Engine {
     async fn with(&mut self, who: &str, act: impl FnOnce(&mut Core, u64, &mut Fx)) {
         let mut fx = Fx::default();
         let now = self.now();
-        let core = if who == self.core.session {
-            Some(&mut self.core)
-        } else {
-            self.subs
-                .iter_mut()
-                .find(|s| s.core.session == who)
-                .map(|s| &mut s.core)
+        if who == self.core.session {
+            act(&mut self.core, now, &mut fx);
+            return self.apply(who, fx).await;
+        }
+        let Some(s) = self.subs.iter_mut().find(|s| s.core.session == who) else {
+            return;
         };
-        let Some(core) = core else { return };
-        act(core, now, &mut fx);
+        let before = s.core.spent();
+        act(&mut s.core, now, &mut fx);
+        let used = s.core.spent().since(before);
         self.apply(who, fx).await;
+        // What any of them uses is the session's, at once, so that its limit holds for all.
+        if used != Spent::default() {
+            self.with_core(|c, _, fx| c.add_usage(used, fx)).await;
+        }
     }
 
     async fn take(&mut self, m: Inbox) {
@@ -765,7 +776,7 @@ impl Engine {
             }
         }
         for spec in fx.agents {
-            Box::pin(self.start_sub(spec)).await;
+            Box::pin(self.start_sub(who, spec)).await;
         }
         if idle {
             self.tools.clear(who);

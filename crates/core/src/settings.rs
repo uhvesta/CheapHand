@@ -94,6 +94,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("questions", Flag, "true", &[], "Let the model put a question with choices to you."),
     setting("snapshots", Flag, "true", &[], "Remember the project's files before each message, so that /rewind can bring them back."),
     setting("agents", Flag, "true", &[], "Let the model hand tasks to sub-agents."),
+    setting("agent_depth", Number, "1", &[], "How many levels of sub-agents there may be, up to 5. 1 keeps a sub-agent from starting its own; 2 lets it, and so on. However deep, six work at once."),
     setting("bash_timeout", Number, "120", &[], "Seconds a command may run when the model names no limit."),
     setting("output_limit", Number, "30000", &[], "Most bytes of a command's output the model is given."),
     setting("tools", List, "", &[], "Tools of the Copilot runtime to offer besides bash, such as web_fetch."),
@@ -130,6 +131,11 @@ impl Setting {
         let each = || v.as_array().into_iter().flatten().filter_map(Value::as_str);
         let wrong = |e: String| SettingError::Value(self.key, e);
         match self.key {
+            "agent_depth"
+                if !(1..=crate::config::DEEPEST).contains(&v.as_u64().unwrap_or_default()) =>
+            {
+                Err(wrong(format!("it can be 1 to {}", crate::config::DEEPEST)))
+            }
             "notify_on" if each().any(|x| !NOTICES.contains(&x)) => {
                 Err(SettingError::Choice(self.key, NOTICES.join(", ")))
             }

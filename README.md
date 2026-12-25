@@ -129,7 +129,9 @@ This was checked by the bytes that are sent, not in cmux itself.
 
 ## Sub-agents
 
-The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has only `bash`, starts none itself, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
+The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has only `bash`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
+
+A sub-agent starts none itself unless you let it: `"agent_depth": 2` in the settings allows one more level below the first, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 
 Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
 

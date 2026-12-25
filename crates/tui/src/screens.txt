@@ -250,6 +250,32 @@ cheaphand 0.2.0
 › Steer it, Ctrl-Q to queue, or Esc to stop
 ⠸ Working 0s, 1 agent, Esc stops                 gpt-x high · 12.3k/160k
 
+=== a sub-agent of a sub-agent asks
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+@ Check every price
+    $ ls src
+    @ Check the prices in src/cart.rs
+      $ sed -i s/1/2/ src/cart.rs
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Run bash?  for the sub-agent: Check the prices in src/cart.rs
+  sed -i s/1/2/ src/cart.rs
+› y Yes
+  n No  or type what to do instead
+› Or say what to do instead
+Waiting for you                                  gpt-x high · 12.3k/160k
+
 === a sub-agent that is done
 cheaphand 0.2.0
 ~/shop

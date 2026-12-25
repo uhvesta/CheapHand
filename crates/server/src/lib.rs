@@ -8,6 +8,7 @@ mod peer;
 
 use std::fs::{self, File, TryLockError};
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{make_home, sweep_output};
@@ -70,11 +71,13 @@ pub async fn serve(s: Serving) -> Result<(), ServeError> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(&path)(e)),
         _ => {}
     }
-    // Whoever can open it can run commands as the user, so nobody else ever may.
-    let old = umask(Mode::from_raw_mode(0o177));
+    // Whoever can open it can run commands as the user, so nobody else ever may. The mask is the
+    // whole program's, so it leaves alone what a folder needs that another thread makes meanwhile.
+    let old = umask(Mode::from_raw_mode(0o077));
     let bound = UnixListener::bind(&path);
     umask(old);
     let listener = bound.map_err(at(&path))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
     let _socket = Socket(path.clone());
     let home = s.home.clone();
     tokio::task::spawn_blocking(move || sweep_output(&home));

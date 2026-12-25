@@ -4,7 +4,6 @@ use cheaphand_protocol::{
 use serde_json::{Value, json};
 
 use super::*;
-use crate::entry::CallState;
 
 const S: &str = "s1";
 
@@ -320,6 +319,65 @@ fn what_a_sub_agent_does_stays_under_its_call() {
         (CallState::Done, "x".into())
     );
     assert_eq!(t.0.agents_at_work(), 1);
+}
+
+#[test]
+fn a_sub_agent_of_a_sub_agent_shows_and_asks() {
+    let mut t = T::new();
+    let start = |id: &str, tool: &str, args: &str| Event::ToolStart {
+        id: id.into(),
+        tool: tool.into(),
+        args: args.into(),
+    };
+    t.on(start("a", "agent", "look"));
+    t.by("a", start("b", "agent", "look closer"));
+    t.by("b", start("s", "bash", "touch x"));
+    t.by("a", start("s2", "bash", "ls"));
+    t.by(
+        "b",
+        Event::Permission {
+            id: "q".into(),
+            call: "s".into(),
+            tool: "bash".into(),
+            detail: "touch x".into(),
+            why: String::new(),
+            suggest: Vec::new(),
+        },
+    );
+    assert_eq!(t.0.agents_at_work(), 2);
+    assert_eq!(t.0.task_of("b"), Some("look closer"));
+    let steps = |t: &T| {
+        let c = t.0.entries.last().unwrap().call().unwrap().clone();
+        let flat = Step::flat(&c.steps).into_iter();
+        flat.map(|(depth, s)| (depth, s.args.clone(), s.state))
+            .collect::<Vec<_>>()
+    };
+    let step = |depth, args: &str, state| (depth, args.to_owned(), state);
+    use CallState::{Asking, Done, Failed, Running};
+    assert_eq!(
+        steps(&t),
+        [
+            step(0, "look closer", Running),
+            step(1, "touch x", Asking),
+            step(0, "ls", Running)
+        ]
+    );
+    t.0.now += 1000;
+    assert!(t.0.answer_key('y'));
+    assert_eq!(steps(&t)[1].2, Running);
+    let end = |id: &str, ok| Event::ToolEnd {
+        id: id.into(),
+        ok,
+        output: "x".into(),
+        ms: 1,
+    };
+    t.by("b", end("s", true));
+    t.by("a", end("b", false));
+    assert_eq!((steps(&t)[1].2, steps(&t)[0].2), (Done, Failed));
+    assert_eq!(t.0.agents_at_work(), 1);
+    // What nobody started any more is nothing to show.
+    t.by("gone", start("s3", "bash", "ls"));
+    assert_eq!(steps(&t).len(), 3);
 }
 
 #[test]

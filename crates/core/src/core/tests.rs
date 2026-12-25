@@ -765,16 +765,24 @@ fn what_goes_on_by_itself_wraps_up_once_its_credits_are_used() {
         unreachable!()
     };
     assert_eq!(*millicredits, 2500);
+    assert!(p.core.is_spent());
     // The next message has as much to spend again.
     p.say("go on");
+    assert!(!p.core.is_spent());
     p.sent();
     p.turn("go on");
     spend(&mut p, 1.0);
     p.answer("More is done.");
     assert!(p.sent().contains("Is the task done"));
 
+    // What sub-agents use counts too, while they are at work.
+    let more = Spent {
+        nano: 1_000_000_000,
+        ..Spent::default()
+    };
     let mut p = start(Command::Goal { text: "go".into() });
-    spend(&mut p, 3.0);
+    spend(&mut p, 1.0);
+    p.act(|c, _, fx| c.add_usage(more, fx));
     p.sent();
     p.answer("Stopped.");
     let goal = |p: &Play| match p.last(|e| matches!(e, Event::Goal { .. })) {

@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
 use cheaphand_text::{count, first_line, plural};
-use cheaphand_view::{Body, Call, CallState, Entry, clean, plain_command, tail_lines};
+use cheaphand_view::{Body, Call, CallState, Entry, Step, clean, plain_command, tail_lines};
 
 use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, TEXT, fit, marked, width_of, wrap};
 use crate::markdown::{finished, markdown};
@@ -243,32 +243,34 @@ fn output(body: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
 
 /// The sub-agent's commands, the last ones unless all are asked for, each on one line.
 fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
+    let steps = Step::flat(&c.steps);
     let from = if whole {
         0
     } else {
-        c.steps.len().saturating_sub(FEW_STEPS)
+        steps.len().saturating_sub(FEW_STEPS)
     };
     if from > 0 {
         let text = format!("… {} before", plural(from, "command"));
         ls.push(Line::of(text, FAINT));
     }
-    let room = w.saturating_sub(6).max(1);
-    for s in &c.steps[from..] {
-        let bash = s.tool == "bash";
+    for (depth, s) in &steps[from..] {
+        // What a sub-agent's own did stands further in.
+        let pad = " ".repeat(2 + 2 * depth);
+        let room = w.saturating_sub(pad.len() + 4).max(1);
         let look = Look::of(ink_of(s.state)).bold();
-        let mut l = Line::of(if bash { "  $ " } else { "  * " }, look);
-        let text = if bash {
-            s.args.clone()
-        } else {
-            format!("{} {}", s.tool, s.args)
+        let (mark, text) = match s.tool.as_str() {
+            "bash" => ("$", s.args.clone()),
+            "agent" => ("@", s.args.clone()),
+            tool => ("*", format!("{tool} {}", s.args)),
         };
+        let mut l = Line::of(format!("{pad}{mark} "), look);
         let text = plain_command(&text).into_owned();
         l.add(fit(&first_line(&text, room), room), QUIET);
         ls.push(l);
         if whole && !s.output.trim().is_empty() {
             let rows = clean(s.output.trim_end());
             for o in tail_lines(&rows, MOST_OUTPUT).0.split('\n') {
-                ls.push(Line::of(format!("    {}", fit(o, room)), FAINT));
+                ls.push(Line::of(format!("{pad}  {}", fit(o, room)), FAINT));
             }
         }
     }

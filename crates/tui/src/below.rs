@@ -31,11 +31,8 @@ impl Screen {
             lines
         } else if let Some(q) = self.chat.questions.first() {
             let more = self.chat.questions.len() - 1;
-            let who = q.agent.as_ref().and_then(|id| {
-                let e = self.chat.entries.iter().rev();
-                let mut calls = e.filter_map(|e| e.call());
-                calls.find(|c| c.id == *id).map(|c| first_line(&c.args, 40))
-            });
+            let who = q.agent.as_ref().and_then(|id| self.chat.task_of(id));
+            let who = who.map(|task| first_line(task, 40));
             let (lines, hits) = question(q, who, more, self.chat.answer_at, width, room);
             self.hits.extend(hits);
             lines
