@@ -69,6 +69,13 @@ impl Chat {
         (u.past, u.turns, u.told) = (past, turns, false);
     }
 
+    /// Whether what was said last answers comments on the changes, so that it shows among those.
+    pub fn answers_comments(&self) -> bool {
+        let mut back = self.entries.iter().rev();
+        let last = back.find(|e| e.key == self.noted_in || matches!(e.body, Body::User(_)));
+        last.is_some_and(|e| matches!(e.body, Body::Summary { .. }))
+    }
+
     /// Tells the server whether the user has the end of the conversation before their eyes, which
     /// makes the session a read one. `end` says whether that shows at all.
     pub fn sees(&mut self, end: bool) {

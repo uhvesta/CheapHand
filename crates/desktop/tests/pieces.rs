@@ -6,7 +6,7 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_desktop::desk::Action;
-use cheaphand_protocol::{Event, Said, Spot, Stands};
+use cheaphand_protocol::{Event, Said, Spot, Stands, Thread, note_message};
 use scene::{Scene, answer, file, user, wide};
 
 const PULL: &str = include_str!("pull.diff");
@@ -252,4 +252,28 @@ fn a_large_diff() {
     s.on_all("api", [Event::Notes { threads: vec![] }]);
     s.calm();
     println!("a change of the comments takes {:?}", t.elapsed());
+}
+
+/// What answers a comment is read beside the changes, and nothing else that is said meanwhile.
+#[test]
+fn answers_beside_the_changes_are_read() {
+    let mut s = changed(wide());
+    s.image();
+    s.settle();
+    let looks = |s: &Scene| s.asked("session.look").last().unwrap()["on"].clone();
+    assert_eq!(looks(&s), true);
+    let key = s.last_changed();
+    s.send(Action::Changes(key));
+    s.settle();
+    assert_eq!(looks(&s), false);
+    let t = Thread {
+        id: 1,
+        ..Thread::default()
+    };
+    s.on_all("api", [user(&note_message(&[&t]))]);
+    s.settle();
+    assert_eq!(looks(&s), true);
+    s.on_all("api", [user("And now the invoice")]);
+    s.settle();
+    assert_eq!(looks(&s), false);
 }

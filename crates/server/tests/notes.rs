@@ -172,6 +172,13 @@ async fn each_comment_is_answered_in_its_thread() {
     let stands: Vec<_> = r.all().await.iter().map(|t| t.stands).collect();
     use Stands::{Answered, Open};
     assert_eq!(stands, [Answered, Answered, Open, Open]);
+    // The user changes the file by hand, and looks at all changes again.
+    let file = format!("begin\n{}", r.w.read("work/a.txt"));
+    r.w.write("work/a.txt", &file);
+    let root = json!({"root": r.w.path("work")});
+    let _ = r.client.call("review.diff", root).await;
+    let moved = |e: &Event| matches!(e, Event::Notes { threads } if threads[0].at.line == 5);
+    r.until(moved).await;
     // Its line goes away with the file.
     std::fs::remove_file(r.w.path("work/a.txt")).unwrap();
     assert!(r.all().await.iter().all(|t| t.gone));

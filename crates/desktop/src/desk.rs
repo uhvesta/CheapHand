@@ -613,8 +613,13 @@ impl Reducer for Desking {
         }
         let more = self.act(d, action);
         d.talks.iter_mut().for_each(Talk::mind_intent);
-        let shows = d.at_end && d.page.is_none() && d.archive.is_none();
         for t in &mut d.talks {
+            // Beside the changes only the answers to comments on them show.
+            let shows = d.archive.is_none()
+                && match d.page {
+                    None => d.at_end,
+                    Some(_) => t.chat.answers_comments(),
+                };
             t.chat.sees(shows && t.id == d.front);
         }
         let page = d

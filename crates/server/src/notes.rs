@@ -390,6 +390,22 @@ impl Hub {
         }
     }
 
+    /// Puts all comments that are known here where their lines are now: somebody is about to look at
+    /// the files as they are.
+    pub(crate) fn follow_notes(&mut self) {
+        let mut moved = Vec::new();
+        for (session, n) in &mut self.reviews {
+            if n.follow() {
+                moved.push(session.clone());
+            }
+        }
+        for session in moved {
+            // They are found again the same way if they can't be kept.
+            let _ = self.save_notes(&session);
+            self.tell_notes(&session);
+        }
+    }
+
     /// The comments for a client that opens a session, if there are any.
     pub(crate) fn notes_for(&mut self, session: &str) -> Option<Event> {
         let known = self.reviews.contains_key(session);

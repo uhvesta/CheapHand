@@ -567,7 +567,10 @@ impl Hub {
                 return Ok(());
             }
             "review.list" => Task::Checkouts { cwd: text("cwd") },
-            "review.diff" => Task::Checkout { root: text("root") },
+            "review.diff" => {
+                self.follow_notes();
+                Task::Checkout { root: text("root") }
+            }
             _ if method.starts_with("notes.") => {
                 let r = self.note(&method["notes.".len()..], p)?;
                 self.reply(peer, id, Ok(r));
