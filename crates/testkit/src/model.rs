@@ -296,6 +296,12 @@ async fn answer(
             let said = words.into_iter().find(|w| w.ends_with("/said.md"));
             args["command"] = c.replace("$SAID", said.unwrap_or_default()).into();
         }
+        // And for a file with a long text that was pasted.
+        if let Some(c) = args["command"].as_str().filter(|c| c.contains("$PASTE")) {
+            let mut words = body.split(['"', '\\']);
+            let file = words.rfind(|w| w.contains("/pastes/") && w.ends_with(".txt"));
+            args["command"] = c.replace("$PASTE", file.unwrap_or_default()).into();
+        }
     }
     tokio::time::sleep(say.after).await;
     let response = say.response(n);

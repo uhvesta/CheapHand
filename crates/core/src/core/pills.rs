@@ -507,7 +507,12 @@ impl Core {
             }
             match self.pill_event(e) {
                 Some(p) => then.events.push(p),
-                None => super::events::show(e.text("type"), e.at("data"), &mut then),
+                None => {
+                    super::events::show(e.text("type"), e.at("data"), &mut then);
+                    if let Some(Event::User { text }) = then.events.last_mut() {
+                        *text = self.picked_up(text);
+                    }
+                }
             }
         }
         then.events.extend(changed(turn));

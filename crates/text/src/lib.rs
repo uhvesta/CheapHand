@@ -3,11 +3,16 @@
 mod files;
 mod images;
 mod partial;
+mod pastes;
 mod words;
 
 pub use files::match_files;
 pub use images::{dropped_image, image_word, images_in, is_image};
 pub use partial::{Partial, Piece, Said};
+pub use pastes::{
+    Passage, Paste, Pasted, Pastes, change_pastes, has_pastes, lines_of, next_paste, passages,
+    paste_block, paste_in_file, paste_label, plain_message, recount_pastes, without_pastes,
+};
 pub use words::{
     count, credits, cut, cut_bytes, duration, first_line, one_line, plural, span, tilde,
 };

@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{Event, Happened};
 
-use crate::text::cut_bytes;
+use crate::text::{change_pastes, cut_bytes};
 
 /// What was said and done, as Markdown.
 pub fn markdown_of(title: &str, log: &[Happened]) -> String {
@@ -25,7 +25,9 @@ pub fn told_in(log: &[Happened]) -> String {
                     text.trim()
                 ));
             }
-            Event::User { text } => out.push_str(&format!("\n## You\n\n{}\n", text.trim())),
+            Event::User { text } => {
+                out.push_str(&format!("\n## You\n\n{}\n", pasted_out(text.trim())));
+            }
             Event::Answer { text } => out.push_str(&format!("\n{}\n", text.trim())),
             Event::ToolStart { tool, args, .. } => {
                 let shown = if tool == "bash" || tool == "!" {
@@ -72,6 +74,11 @@ pub fn told_in(log: &[Happened]) -> String {
 }
 
 /// A code block whose fence is longer than any in `text`.
+/// A message with what was pasted into it as blocks of text.
+fn pasted_out(message: &str) -> String {
+    change_pastes(message, |p| Some(fenced(p.text, "").trim_end().to_owned()))
+}
+
 fn fenced(text: &str, kind: &str) -> String {
     let mut fence = "```".to_owned();
     while text.contains(&fence) {

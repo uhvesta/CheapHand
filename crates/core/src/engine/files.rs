@@ -593,6 +593,12 @@ impl Engine {
             let _ = std::fs::create_dir_all(&to);
             let _ = std::fs::copy(f.path(), to.join(f.file_name()));
         }
+        let pastes = |id: &str| session_dir(&core.opts.home, id).join("pastes");
+        let (from, into) = (pastes(&core.session), pastes(&b.id));
+        for f in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            let _ = std::fs::create_dir_all(&into);
+            let _ = std::fs::copy(f.path(), into.join(f.file_name()));
+        }
         let intent = |id: &str| session_dir(&core.opts.home, id).join("intent.json");
         let _ = std::fs::copy(intent(&core.session), intent(&b.id));
         if let Some(start) = &b.start {

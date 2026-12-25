@@ -1,5 +1,7 @@
 //! Cutting and counting.
 
+use crate::pastes::without_pastes;
+
 /// `s` cut to at most `max` characters, with `…` in place of what went.
 pub fn cut(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
@@ -8,8 +10,10 @@ pub fn cut(s: &str, max: usize) -> String {
     }
 }
 
-/// The first line of `s`, cut to `max` characters; `…` also marks further lines.
+/// The first line of `s`, cut to `max` characters; `…` also marks further lines. For what was
+/// pasted a word stands in it.
 pub fn first_line(s: &str, max: usize) -> String {
+    let s = without_pastes(s);
     let t = s.trim();
     let Some((head, _)) = t.split_once('\n') else {
         return cut(t, max);

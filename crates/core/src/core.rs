@@ -7,6 +7,7 @@ mod events;
 mod intent;
 mod login;
 mod own;
+mod pastes;
 mod permit;
 mod pills;
 mod replies;
@@ -44,8 +45,7 @@ use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::store::{no_way_in, session_dir};
-use crate::text::images_in;
-use crate::text::{count, duration, first_line};
+use crate::text::{count, duration, first_line, images_in, next_paste, without_pastes};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
 
@@ -515,13 +515,35 @@ fn aside(text: &str) -> String {
 /// What the user said in a message, without what the harness added.
 pub(crate) fn said(text: &str) -> String {
     let mut out = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once(OPEN) {
-        out.push_str(before);
-        rest = after.split_once(CLOSE).map_or("", |(_, a)| a);
+    for (theirs, t) in by_whom(text) {
+        if theirs {
+            out.push_str(t);
+        }
     }
-    out.push_str(rest);
     out.trim().to_owned()
+}
+
+/// The parts of a message, and whether they are the user's. In what the user pasted a mark of the
+/// harness is only text.
+fn by_whom(text: &str) -> Vec<(bool, &str)> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    loop {
+        let open = rest.find(OPEN);
+        let paste = next_paste(rest).filter(|p| open.is_none_or(|o| p.start < o));
+        if let Some(p) = paste {
+            out.push((true, &rest[..p.end]));
+            rest = &rest[p.end..];
+        } else if let Some(o) = open {
+            out.push((true, &rest[..o]));
+            let own = &rest[o + OPEN.len()..];
+            let (own, after) = own.split_once(CLOSE).unwrap_or((own, ""));
+            out.push((false, own));
+            rest = after;
+        } else {
+            out.push((true, rest));
+            return out;
+        }
+    }
 }
 
 impl Core {
@@ -958,6 +980,7 @@ impl Core {
         if let Some(g) = &mut self.goal {
             g.idle_rounds = 0;
         }
+        let text = &*self.put_down(text);
         let mut notices = std::mem::take(&mut self.notices);
         if !self.hears.is_empty() {
             notices.insert(0, std::mem::take(&mut self.hears));
@@ -1005,7 +1028,7 @@ impl Core {
             None => prompt,
         };
         self.sent.clone_from(&prompt);
-        let named = images_in(&said(&prompt));
+        let named = images_in(&without_pastes(&said(&prompt)));
         let files: Vec<_> = named
             .iter()
             .filter_map(|n| self.images.get(n))

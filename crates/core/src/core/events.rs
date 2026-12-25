@@ -239,6 +239,15 @@ impl Core {
         ));
     }
 
+    /// The runtime names the session by the beginning of the first message. One that ends within
+    /// what was pasted says less than the name it has.
+    fn is_titled(&mut self, title: &str) {
+        let title = first_line(&said(title), 80);
+        if self.title.is_empty() || !title.contains("<pasted") {
+            self.title = title;
+        }
+    }
+
     /// Takes an event into the conversation. Answers `false` for one that is in it already.
     pub(super) fn known(&mut self, kind: &str, id: &str, data: &Value) -> bool {
         let lasts = matches!(
@@ -304,6 +313,7 @@ impl Core {
                         text: text.to_owned(),
                     });
                 } else if !text.is_empty() {
+                    let text = self.picked_up(&text);
                     fx.events.push(Event::User { text });
                 }
             }
@@ -317,7 +327,7 @@ impl Core {
             "session.title_changed"
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
-                self.title = first_line(&said(data.text("title")), 80)
+                self.is_titled(data.text("title"));
             }
             _ => show(kind, data, fx),
         }
@@ -394,7 +404,7 @@ impl Core {
             "session.title_changed"
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
-                self.title = first_line(&said(data.text("title")), 80);
+                self.is_titled(data.text("title"));
                 fx.events.push(Event::Title {
                     text: self.title.clone(),
                 });

@@ -11,6 +11,7 @@ use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::rules::{Call, Judgement};
 use crate::text::one_line;
+use crate::text::without_pastes;
 use crate::toolset::Doer;
 use crate::transcript::SUMMARY;
 
@@ -192,7 +193,8 @@ impl Core {
 
     /// The user said this, unless it comes from elsewhere.
     pub(super) fn heard(&mut self, text: &str) {
-        let text = said(text);
+        // What was pasted may be anybody's.
+        let text = without_pastes(&said(text)).into_owned();
         let theirs = !text.is_empty()
             && !self.opts.child
             && read_from_other(&text).is_none()
@@ -274,6 +276,7 @@ impl Core {
         fx: &mut Fx,
     ) {
         let allow = decision != Decision::Deny;
+        let feedback = &*self.put_down(feedback).into_owned();
         if id == PLAINTEXT {
             return self.plaintext(allow, fx);
         }

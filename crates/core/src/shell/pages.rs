@@ -1,5 +1,5 @@
 //! What a session wrote down for its model to look things up in: what was said in the session that a
-//! chat is beside, and what a compacted conversation held. It lies in cheaphand's own folder, where
+//! chat is beside, what a compacted conversation held, and long texts that the user pasted. It lies in cheaphand's own folder, where
 //! everything else is asked about.
 
 use std::path::Path;
@@ -19,12 +19,15 @@ pub(crate) fn is_page(text: &str, dir: &Path) -> bool {
     let pill = rest
         .strip_prefix("pills/")
         .and_then(|n| n.strip_suffix(".md"));
+    let paste = rest
+        .strip_prefix("pastes/")
+        .and_then(|n| n.strip_suffix(".txt"));
     let named = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     // Written out in full, and no link to anything else.
     dir.is_absolute()
         && path == dir.join(&*rest).as_path()
         && text.len() == dir.as_os_str().len() + 1 + rest.len()
-        && (rest == "said.md" || pill.is_some_and(named))
+        && (rest == "said.md" || pill.or(paste).is_some_and(named))
         && dir
             .canonicalize()
             .is_ok_and(|d| path.canonicalize().is_ok_and(|p| p == d.join(&*rest)))
@@ -60,12 +63,14 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join(".cheaphand/sessions/1");
         fs::create_dir_all(dir.join("pills")).unwrap();
-        for f in ["said.md", "pills/a1.md", "session.json"] {
+        fs::create_dir_all(dir.join("pastes")).unwrap();
+        for f in ["said.md", "pills/a1.md", "pastes/a1.txt", "session.json"] {
             fs::write(dir.join(f), "").unwrap();
         }
         symlink("/etc/shadow", dir.join("pills/b2.md")).unwrap();
         let at = |p: &str| format!("{}/{p}", dir.display());
         assert!(is_page(&at("said.md"), &dir) && is_page(&at("pills/a1.md"), &dir));
+        assert!(is_page(&at("pastes/a1.txt"), &dir) && !is_page(&at("pastes/a1.md"), &dir));
         for p in [
             "session.json",
             "pills/b2.md",

@@ -11,7 +11,7 @@ use cheaphand_protocol::{Event, IntentState, IntentTo};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{CLOSE, Core, Fx, OPEN, aside};
+use super::{Core, Fx, aside};
 use crate::config::write_whole;
 use crate::store::session_dir;
 use crate::transcript::Item;
@@ -185,9 +185,8 @@ pub(crate) fn intent_in(answer: &str) -> Option<String> {
 
 /// The asides of the harness in a message.
 fn asides(text: &str) -> impl Iterator<Item = &str> {
-    text.split(OPEN)
-        .skip(1)
-        .map(|p| p.split_once(CLOSE).map_or(p, |x| x.0))
+    let parts = super::by_whom(text).into_iter();
+    parts.filter(|(theirs, _)| !theirs).map(|(_, t)| t)
 }
 
 impl Core {

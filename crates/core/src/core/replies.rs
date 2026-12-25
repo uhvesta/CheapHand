@@ -306,7 +306,7 @@ impl Core {
                     .all_points()
                     .iter()
                     .find(|p| rewind && p.id == at)
-                    .map(|p| p.text.clone())
+                    .map(|p| self.picked_up(&p.text))
                     .unwrap_or_default();
                 fx.branched = Some(Branched {
                     id: id.clone(),
