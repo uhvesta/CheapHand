@@ -20,7 +20,7 @@ const SIDE: f32 = 16.;
 
 /// What the window keeps of the terminal in view.
 pub(super) struct Held {
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     /// Where its lines are drawn, and how wide a letter is.
     at: Bounds<Pixels>,
     letter: Pixels,

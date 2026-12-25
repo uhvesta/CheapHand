@@ -162,3 +162,18 @@ fn what_is_new_has_a_line_over_it() {
     s.on(user("Thanks"));
     assert!(s.news().is_none());
 }
+
+/// After a click on a button, or beside everything, the keys still go to the message box.
+#[test]
+fn what_is_typed_after_a_click_is_written() {
+    let mut s = Scene::ready();
+    s.click(700., 300.);
+    s.write("h");
+    // The list of sessions goes and comes back.
+    s.click(234., 24.);
+    s.click(234., 24.);
+    s.write("i");
+    s.press("enter");
+    let said = s.asked("session.prompt").last().cloned();
+    assert_eq!(said.unwrap()["text"], "hi");
+}

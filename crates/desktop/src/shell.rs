@@ -22,12 +22,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cheaphand_view::{Body, Entry, Menu};
-use gpui::base::input::{InputEvent, InputState, TextareaState};
+use gpui::base::input::{InputEvent, InputState, SelectAll, TextareaState};
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
-    SharedString, Subscription, Task, UniformListScrollHandle, Window, WindowAppearance, actions,
-    div, px, svg,
+    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
+    MouseUpEvent, PathPromptOptions, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window, WindowAppearance, actions, div, px, svg,
 };
 use tca::LocalStore;
 use tokio::runtime::Handle;
@@ -599,6 +599,44 @@ impl Shell {
         self.message.read(cx).focus_handle(cx).focus(window, cx);
     }
 
+    /// A button that was pressed with the mouse doesn't keep the keys, so that Enter doesn't press it
+    /// again.
+    fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(was) = window.focused(cx) else {
+            return;
+        };
+        let own = [&self.picker, &self.tree, &self.terminal.focus];
+        let takes = own.iter().any(|f| f.contains_focused(window, cx));
+        if takes || window.is_action_available(&SelectAll, cx) {
+            return;
+        }
+        let shell = self.focus.clone();
+        window.defer(cx, move |window, cx| {
+            if window.focused(cx) == Some(was) {
+                shell.focus(window, cx);
+            }
+        });
+    }
+
+    /// What is typed after a click on something that takes no keys goes to the message box.
+    fn stray_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let m = k.modifiers;
+        let writes = k.key_char.is_some() || matches!(k.key.as_str(), "enter" | "up" | "down");
+        if !writes || m.control || m.alt || m.platform || !self.focus.is_focused(window) {
+            return;
+        }
+        let there = |d: &Desk| d.page.is_none() && d.archive.is_none();
+        if self.store.with_state(there) {
+            cx.stop_propagation();
+            self.write_on(window, cx);
+            let k = k.clone();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(k, cx);
+            });
+        }
+    }
+
     /// Draws again after a moment, while something moves by itself.
     fn mind_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ticking || !self.store.with_state(Desk::moves) {
@@ -816,6 +854,8 @@ impl Render for Shell {
         div()
             .key_context("Shell")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::stray_key))
+            .capture_any_mouse_up(cx.listener(Self::let_go))
             .size_full()
             .relative()
             .flex()
