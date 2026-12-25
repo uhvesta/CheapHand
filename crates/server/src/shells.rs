@@ -17,6 +17,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::Env;
 use cheaphand_protocol::{Event, RpcError, ShellInfo, event_line};
+use rustix::fs::{Mode, OFlags};
 use rustix::process::{Pid, Signal, ioctl_tiocsctty, kill_process_group, setsid};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcgetpgrp, tcsetwinsize};
@@ -131,7 +132,10 @@ fn spawn(cwd: &Path, env: &Env, size: Winsize) -> io::Result<(OwnedFd, Child)> {
     unlockpt(&master)?;
     let name = ptsname(&master, Vec::new())?;
     let name = std::str::from_utf8(name.to_bytes()).map_err(io::Error::other)?;
-    let end = File::options().read(true).write(true).open(name)?;
+    // It is the shell's to control. A server that has no terminal itself would get this one by
+    // opening it, and end with it.
+    let how = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let end = File::from(rustix::fs::open(name, how, Mode::empty())?);
     tcsetwinsize(&end, size)?;
     let shell = env.get("SHELL").filter(|s| !s.is_empty());
     let shell = shell.map_or("/bin/sh", String::as_str);
