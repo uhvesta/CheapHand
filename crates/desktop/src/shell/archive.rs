@@ -5,6 +5,7 @@ use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div, px};
 
+use super::reach::Reach as _;
 use super::talk::WIDE;
 use super::{Shell, icon};
 use crate::desk::Action;
@@ -91,6 +92,7 @@ impl Shell {
                             },
                             cx,
                         ))
+                        .reach(&l)
                         .child("Unarchive"),
                 )
                 .child(

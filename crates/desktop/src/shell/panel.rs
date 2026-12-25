@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, ExternalPaths, FontWeight, Hsla, SharedString, Window, div, px,
 };
 
+use super::reach::Reach as _;
 use super::side::{color_of, dot};
 use super::{Click, Shell, icon};
 use crate::aside::{Purpose, files_of, last_change, pulls_said};
@@ -14,7 +15,7 @@ use crate::desk::{Action, Desk};
 use crate::look::Look;
 use crate::tree::{Group, ago};
 
-const WIDE: f32 = 272.;
+pub(super) const WIDE: f32 = 272.;
 /// Files and events that show in the panel.
 const FEW: usize = 8;
 
@@ -125,6 +126,7 @@ impl Shell {
                             .text_color(l.faint)
                             .cursor_pointer()
                             .on_click(self.sends(move || Action::Fold(key.to_owned()), cx))
+                            .reach(&l)
                             .child(self.arrow(open))
                             .child(name.into()),
                     )
@@ -137,6 +139,7 @@ impl Shell {
                             .cursor_pointer()
                             .hover(gpui::Styled::underline)
                             .on_click(click)
+                            .reach(&l)
                             .child(word)
                     })),
             )
@@ -199,6 +202,7 @@ impl Shell {
                 },
                 cx,
             ))
+            .reach(&l)
             .child(dot(Some(color), 7.))
             .when(!before.is_empty(), |e| {
                 e.child(
@@ -244,6 +248,7 @@ impl Shell {
                 .gap_2()
                 .cursor_pointer()
                 .on_click(self.asks_for(Purpose::Stand, cx))
+                .reach(&l)
                 .child(dot(Some(color_of(standing, &l)), 8.))
                 .child(standing.name());
             let status = vec![status.into_any_element()];
@@ -273,6 +278,7 @@ impl Shell {
                             .text_color(l.accent)
                             .cursor_pointer()
                             .on_click(self.sends(move || add.clone(), cx))
+                            .reach(&l)
                             .child("Attach"),
                     )
                     .into_any_element(),
@@ -297,6 +303,7 @@ impl Shell {
                         .gap_2()
                         .cursor_pointer()
                         .on_click(self.sends(move || Action::Changes(key), cx))
+                        .reach(&l)
                         .child(div().flex_1().min_w_0().truncate().child(f.path.clone()))
                         .child(plus_minus(f.add, f.del, &l))
                         .into_any_element(),
@@ -317,6 +324,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |s| s.text_color(l.text))
                     .on_click(self.sends(|| Action::AllChanges, cx))
+                    .reach(&l)
                     .child("All changes of the checkout")
                     .into_any_element(),
             );
@@ -410,6 +418,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.text_color(l.text))
             .on_click(self.asks_for(Purpose::Add, cx))
+            .reach(&l)
             .child(icon("plus", 13.).text_color(l.faint))
             .child("Add");
         out.push(add.into_any_element());
@@ -447,6 +456,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
             .on_click(open)
+            .reach(&l)
             .child(label(a.label(), label_color(a, &l)))
             .child(
                 div()

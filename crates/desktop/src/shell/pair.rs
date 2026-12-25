@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ScrollStrategy, div, px};
 
+use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk};
 use crate::editor::Doc;
@@ -52,6 +53,7 @@ impl Shell {
                     .when(on, |e| e.bg(l.field))
                     .when(!on, |e| e.hover(move |s| s.bg(l.hover)))
                     .on_click(self.sends(move || Action::Pair(Pairing::Front(i)), cx))
+                    .reach(&l)
                     .child(name)
                     // As long as something in it isn't saved.
                     .when(doc.pending(), |e| {
@@ -73,6 +75,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.hover))
                 .on_click(self.sends(move || Action::Pair(Pairing::Follow(!follow)), cx))
+                .reach(&l)
                 .text_color(if follow { l.faint } else { l.accent })
                 .when(!follow, |e| {
                     e.border_1().border_color(l.accent.opacity(0.5))
@@ -112,6 +115,7 @@ impl Shell {
                         .cursor_pointer()
                         .hover(move |s| s.bg(l.hover))
                         .on_click(self.sends(|| Action::Pair(Pairing::Toggle), cx))
+                        .reach(&l)
                         .child(icon("x", 13.).text_color(l.faint)),
                 );
             let body = p.doc().map_or_else(

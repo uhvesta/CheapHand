@@ -7,19 +7,12 @@ use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
 
+use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::beside::{Beside, Stands, What};
 use crate::desk::{Action, Do, Talk};
 
-/// A window must be this wide for two panes to stand side by side.
-const TWO: f32 = 960.;
-
 impl Shell {
-    /// Whether the pane takes the place of the conversation, since both have no room.
-    pub(super) fn alone(&self, window: &Window) -> bool {
-        window.viewport_size().width < px(TWO)
-    }
-
     #[allow(
         dead_code,
         reason = "the panes for pairing and the review come here too"
@@ -224,6 +217,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.text_color(l.text))
             .on_click(self.sends(to, cx))
+            .reach(&l)
             .child(
                 div()
                     .max_w(px(130.))
@@ -253,6 +247,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
             .on_click(self.sends(move || Action::NextTo { back }, cx))
+            .reach(&l)
             .child(icon(name, 13.).text_color(l.quiet))
             .into_any_element()
     }
@@ -266,6 +261,7 @@ impl Shell {
             n => format!("{} tokens, sent once", count(n)),
         };
         div()
+            .key_context("Intent")
             .mx(px(24.))
             .mb_3()
             .flex_none()
@@ -306,6 +302,7 @@ impl Shell {
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(self.sends(|| Action::PinIntent, cx))
+                            .reach_on(l.on_accent)
                             .child("Pin to this session")
                     })),
             )
@@ -393,6 +390,7 @@ impl Shell {
                                 () => l.accent,
                             })
                             .on_click(self.sends(move || Action::DoBeside(it.clone()), cx))
+                            .reach_on(l.on_accent)
                             .child(icon(picture, 16.).text_color(match () {
                                 () if stops => l.text,
                                 () if empty => l.faint,
@@ -442,6 +440,7 @@ impl Shell {
                     .text_color(l.accent)
                     .cursor_pointer()
                     .on_click(self.sends(a, cx))
+                    .reach(&l)
                     .child(text)
             };
             if let Some(p) = &t.chat.pull {
@@ -483,6 +482,7 @@ impl Shell {
                         .cursor_pointer()
                         .hover(move |s| s.bg(l.raised))
                         .on_click(self.sends(|| Action::Beside(Some(What::Intent)), cx))
+                        .reach(&l)
                         .child(icon("pin", 14.).text_color(l.faint))
                         .child(quiet("Intent, not pinned yet"))
                         .child(
@@ -521,6 +521,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.raised))
                 .on_click(self.sends(|| Action::ShowIntent, cx))
+                .reach(&l)
                 .when(open, |e| e.border_color(gpui::transparent_black()))
                 .child(icon("pin", 14.).text_color(if pinned { l.accent } else { l.faint }))
                 .child(quiet(if pinned {
@@ -560,6 +561,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.hover))
                 .on_click(click)
+                .reach(&l)
                 .child(
                     div()
                         .w(px(48.))

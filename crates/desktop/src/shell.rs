@@ -13,12 +13,15 @@ mod pair;
 mod palette;
 mod panel;
 mod parts;
+mod reach;
 mod review;
+mod room;
 mod settings;
 mod side;
 mod talk;
 mod terminal;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -36,6 +39,7 @@ use tca::LocalStore;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
+use self::room::Drawer;
 use self::talk::Pane;
 use crate::aside::Purpose;
 use crate::beside::What;
@@ -63,6 +67,8 @@ actions!(
         Up,
         Down,
         Escape,
+        Next,
+        Before,
         NextMode,
         NextPermissions,
         NewSession,
@@ -143,6 +149,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-u"), MarkUnread, TALK),
         KeyBinding::new("escape", Escape, SHELL),
         KeyBinding::new("escape", Escape, Some("Setting > Input")),
+        KeyBinding::new("tab", Next, SHELL),
+        KeyBinding::new("shift-tab", Before, SHELL),
+        KeyBinding::new("tab", Next, Some("Beside > Input")),
+        KeyBinding::new("shift-tab", Before, Some("Beside > Input")),
+        KeyBinding::new("escape", CloseBeside, Some("Intent > Input")),
+        // What runs there has its own use for them.
+        KeyBinding::new("tab", gpui::NoAction {}, Some("Terminal")),
+        KeyBinding::new("shift-tab", gpui::NoAction {}, Some("Terminal")),
+        KeyBinding::new("tab", Down, ASK),
+        KeyBinding::new("shift-tab", Up, ASK),
+        KeyBinding::new("up", Up, Some("Block")),
+        KeyBinding::new("down", Down, Some("Block")),
         KeyBinding::new(with!("n"), NewSession, SHELL),
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, SHELL),
@@ -230,6 +248,13 @@ pub struct Shell {
     at_side: bool,
     /// Sub-agents that wait for their user.
     asking: Vec<String>,
+    /// What the block that is drawn right now has the keys by.
+    drawn: RefCell<Option<FocusHandle>>,
+    /// The keys came to where they are by Tab.
+    by_tab: bool,
+    /// What lies over the conversation for want of room, and what was in view with it.
+    drawer: Option<Drawer>,
+    drawn_at: (u64, bool, bool),
     /// What is written there, the intent, and which ones the boxes were last filled with.
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
@@ -392,12 +417,16 @@ impl Shell {
             rows: Rc::default(),
             rows_of: 0,
             side_list: UniformListScrollHandle::new(),
-            tree: cx.focus_handle(),
+            tree: cx.focus_handle().tab_stop(true),
             tree_at: None,
             agent: None,
             at_beside: false,
             at_side: false,
             asking: Vec::new(),
+            drawn: RefCell::new(None),
+            by_tab: false,
+            drawer: None,
+            drawn_at: (0, false, false),
             words,
             intent,
             beside: (0, 0),
@@ -418,6 +447,9 @@ impl Shell {
 
     /// Has the store do something, and the window show it.
     pub fn send(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.takes_drawer(&action, window) {
+            return cx.notify();
+        }
         self.follow_sent(&action);
         self.store.send(action);
         self.keep_step(window, cx);
@@ -685,6 +717,7 @@ impl Shell {
             // There is none on that page.
             return self.focus.focus(window, cx);
         }
+        self.by_tab = false;
         self.message.read(cx).focus_handle(cx).focus(window, cx);
     }
 
@@ -812,6 +845,8 @@ impl Shell {
             self.act(it, window, cx);
         } else if self.is_answering() {
             self.act(Do::StepAnswer { back: false }, window, cx);
+        } else {
+            self.on_tab(false, window, cx);
         }
     }
 
@@ -849,7 +884,12 @@ impl Shell {
             let last = state.item_count().checked_sub(1);
             let end = last.and_then(|at| state.bounds_for_item(at));
             let bottom = state.viewport_bounds().bottom() + px(4.);
-            let shows = end.is_some_and(|b| b.bottom() <= bottom) || state.is_following_tail();
+            let shows = end.is_some_and(|b| b.bottom() <= bottom);
+            let front = this.store.with_state(|d| d.front);
+            if let Some(p) = this.panes.get_mut(&front) {
+                p.let_go(shows);
+            }
+            let shows = shows || state.is_following_tail();
             if this.store.with_state(|d| d.at_end) != shows {
                 this.send(Action::AtEnd(shows), window, cx);
             }
@@ -862,6 +902,9 @@ impl Shell {
         }
         if self.has_menu() {
             return self.act(Do::Step { back }, window, cx);
+        }
+        if self.step_block(back, window, cx) {
+            return;
         }
         if self.is_answering() {
             return self.act(Do::StepAnswer { back }, window, cx);
@@ -878,37 +921,6 @@ impl Shell {
         } else {
             cx.propagate();
         }
-    }
-
-    fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ssh_asks != 0 {
-            return self.answer_ssh(false, window, cx);
-        }
-        if self.asked.is_some() {
-            return self.send(Action::Palette(None), window, cx);
-        }
-        self.write_on(window, cx);
-        if let Some(writes) = self.store.with_state(|d| {
-            let s = d.settings.as_ref()?;
-            Some(s.writes.is_some())
-        }) {
-            let it = if self.has_menu() {
-                Action::Do(Do::CloseMenu)
-            } else if writes {
-                Action::WriteSetting(None)
-            } else {
-                Action::Settings
-            };
-            self.send(it, window, cx);
-            return self.write_on(window, cx);
-        }
-        if self.store.with_state(|d| d.archive.is_some()) {
-            return self.send(Action::Archive, window, cx);
-        }
-        if self.store.with_state(|d| d.page.is_some()) {
-            return self.send(Action::ClosePage, window, cx);
-        }
-        self.act(Do::Escape, window, cx);
     }
 
     /// Goes to the session under or over the one in view.
@@ -946,7 +958,8 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mind_time(window, cx);
         let l = self.look;
-        let (sidebar, panel) = self.store.with_state(|d| (d.sidebar, d.panel));
+        self.mind_drawer(window);
+        let (sidebar, panel, _) = self.split(window);
         let act = |it: Do| {
             cx.listener(move |this: &mut Self, (), window, cx| this.act(it.clone(), window, cx))
         };
@@ -976,11 +989,10 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_send))
             .on_action(cx.listener(Self::on_send_later))
             .on_action(cx.listener(|this, _: &CloseBeside, window, cx| {
-                this.send(Action::Back, window, cx);
-                if this.store.with_state(|d| d.in_view().beside.is_none()) {
-                    this.write_on(window, cx);
-                }
+                this.on_escape(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Next, window, cx| this.on_tab(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Before, window, cx| this.on_tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &AgentBefore, window, cx| {
                 this.send(Action::NextTo { back: true }, window, cx);
             }))
@@ -996,7 +1008,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::on_new_line))
             .on_action(cx.listener(Self::on_complete))
-            .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.on_escape(window, cx)))
             .on_action(cx.listener(|this, _: &Less, window, cx| this.on_turn(true, window, cx)))
             .on_action(cx.listener(|this, _: &More, window, cx| this.on_turn(false, window, cx)))
             .on_action(cx.listener(|this, _: &MarkUnread, window, cx| this.on_unread(window, cx)))
@@ -1053,6 +1065,7 @@ impl Render for Shell {
             .child(self.top(window, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1077,7 +1090,8 @@ impl Render for Shell {
                             .child(both.children(main).children(beside))
                             .children(self.terminal(window, cx))
                     })
-                    .when(panel, |e| e.child(self.panel(window, cx))),
+                    .when(panel, |e| e.child(self.panel(window, cx)))
+                    .children(self.drawer(window, cx)),
             )
             .children(self.palette(window, cx))
             .children(self.ssh(cx))

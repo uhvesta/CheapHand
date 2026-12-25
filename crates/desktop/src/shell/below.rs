@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
 };
 
+use super::reach::Reach as _;
 use super::side::ROW;
 use super::talk::WIDE;
 use super::{Shell, icon};
@@ -66,6 +67,7 @@ impl Shell {
                             .p_1()
                             .hover(move |s| s.bg(l.hover))
                             .on_click(self.does(Do::Unqueue(q.id), cx))
+                            .reach(&l)
                             .child(icon("x", 12.).text_color(l.faint)),
                     )
             });
@@ -182,6 +184,7 @@ impl Shell {
                 format!("Goal, turn {}", g.turns + 1)
             };
             self.pill("goal", text.into(), l.accent, Do::Slash("goal".into()), cx)
+                .reach(&l)
         });
         // What can wait shows once the hand is at the box; the commands show it too.
         let waits = |e: AnyElement| {
@@ -253,6 +256,7 @@ impl Shell {
                             })
                             .cursor_pointer()
                             .on_click(self.does(it, cx))
+                            .reach_on(l.on_accent)
                             .child(icon(picture, 16.).text_color(if empty {
                                 l.faint
                             } else {
@@ -297,8 +301,14 @@ impl Shell {
             .min_w_0()
             .items_center()
             .gap_1()
-            .child(self.pill("permissions", text.into(), color, runs, cx))
-            .child(self.pill("model", model_of(c).into(), l.quiet, models, cx))
+            .child(
+                self.pill("permissions", text.into(), color, runs, cx)
+                    .reach(&l),
+            )
+            .child(
+                self.pill("model", model_of(c).into(), l.quiet, models, cx)
+                    .reach(&l),
+            )
     }
 
     fn pill(
@@ -308,7 +318,7 @@ impl Shell {
         color: Hsla,
         it: Do,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
         div()
             .id(id)

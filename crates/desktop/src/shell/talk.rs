@@ -1,6 +1,6 @@
 //! The conversation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use cheaphand_view::{Body, Chat, Entry, Shown};
@@ -8,11 +8,12 @@ use gpui::base::Scrollbar;
 use gpui::base::text::TextViewState;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset, ListState,
-    Window, div, list, px,
+    AnyElement, Context, Entity, FocusHandle, FollowMode, FontWeight, ListAlignment, ListOffset,
+    ListState, Window, div, list, px,
 };
 
 use super::cut::{LONG, Part, parts_of};
+use super::reach::Reach as _;
 use super::side::trouble;
 use super::{Shell, icon};
 use crate::aside::Purpose;
@@ -43,6 +44,8 @@ struct Item {
     /// How many entries share its line, with 0 for one that is on another's.
     n: usize,
     at: usize,
+    /// It is a block that opens, or leads somewhere.
+    folds: bool,
 }
 
 /// What the window keeps for one session.
@@ -57,6 +60,10 @@ pub(super) struct Pane {
     pub sought: Option<u64>,
     /// The one with the line over it that says what is new.
     news: Option<u64>,
+    /// What has the keys when they are at a block, by the key of its entry.
+    pub blocks: HashMap<u64, FocusHandle>,
+    /// Something was opened or folded at the end, which the list was at until then.
+    held: bool,
 }
 
 impl Default for Pane {
@@ -71,6 +78,8 @@ impl Default for Pane {
             drawn: 0,
             sought: None,
             news: None,
+            blocks: HashMap::new(),
+            held: false,
         }
     }
 }
@@ -103,6 +112,7 @@ impl Pane {
                 shown,
                 n,
                 at,
+                folds: e.folds(),
             };
             let parts = self.split(e);
             if parts.len() < 2 {
@@ -160,6 +170,73 @@ impl Pane {
             return None;
         }
         Some((all.get(part)?.clone(), all.len()))
+    }
+
+    /// What takes the keys for the block of the entry `key`.
+    pub fn handle(&mut self, key: u64, cx: &mut Context<Shell>) -> FocusHandle {
+        if self.blocks.len() >= KEPT {
+            let there: HashSet<_> = self.items.iter().map(|i| i.key).collect();
+            let near = self.list.logical_scroll_top().item_ix;
+            let near = near.saturating_sub(KEPT / 4)..near + KEPT / 4;
+            let near: HashSet<_> = self.items[near.start.min(self.items.len())..]
+                .iter()
+                .take(near.len())
+                .map(|i| i.key)
+                .collect();
+            self.blocks
+                .retain(|k, _| there.contains(k) && (near.contains(k) || *k == key));
+        }
+        let new = || cx.focus_handle().tab_stop(true);
+        self.blocks.entry(key).or_insert_with(new).clone()
+    }
+
+    /// The block before or after that of the entry `key`.
+    pub fn block_after(&self, key: u64, back: bool) -> Option<u64> {
+        let at = self.items.iter().position(|i| i.key == key)?;
+        let is = |i: &&Item| i.folds && i.n > 0 && i.part == 0;
+        let to = if back {
+            self.items[..at].iter().rev().find(is)
+        } else {
+            self.items[at + 1..].iter().find(is)
+        };
+        to.map(|i| i.key)
+    }
+
+    /// How far down in the window an entry begins, if it is laid out.
+    pub fn top_of(&self, key: u64) -> Option<gpui::Pixels> {
+        let at = self.items.iter().position(|i| i.key == key)?;
+        self.list.bounds_for_item(at).map(|b| b.top())
+    }
+
+    /// Scrolls to a block, if it is out of view.
+    pub fn reveal(&self, key: u64) {
+        let Some(at) = self.items.iter().position(|i| i.key == key) else {
+            return;
+        };
+        let view = self.list.viewport_bounds();
+        let there = self.top_of(key);
+        if there.is_some_and(|top| top >= view.top() && top + px(44.) <= view.bottom()) {
+            return;
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: at,
+            offset_in_item: -view.size.height / 3.,
+        });
+    }
+
+    /// Something is about to open or fold: what was pressed stays where it is, also at the end.
+    pub fn hold(&mut self) {
+        if self.list.is_following_tail() {
+            self.list.scroll_to(self.list.logical_scroll_top());
+            self.held = true;
+        }
+    }
+
+    /// Follows the end again once that shows after all.
+    pub fn let_go(&mut self, shows: bool) {
+        if shows && std::mem::take(&mut self.held) {
+            self.list.set_follow_mode(FollowMode::Tail);
+        }
     }
 
     /// The line over what is new came, or went, which changes how high its entry is.
@@ -394,6 +471,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |s| s.text_color(l.accent))
                     .on_click(self.sends(|| Action::Do(Do::Slash("pr".to_owned())), cx))
+                    .reach(&l)
                     .child(icon("pull", 14.).text_color(l.faint))
                     .child("Open a pull request"),
             )

@@ -9,6 +9,8 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
 };
 
+use super::reach::Reach as _;
+use super::room::Drawer;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
@@ -186,6 +188,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.hover))
                     .on_click(settings)
+                    .reach(&l)
                     .child(icon("gear", 15.).text_color(l.faint))
                     .child(div().flex_1())
                     .children(state.map(|(text, color)| {
@@ -216,6 +219,7 @@ impl Shell {
             .when(on, |e| e.bg(l.line))
             .hover(move |s| s.bg(l.hover))
             .on_click(self.sends(action, cx))
+            .reach(&l)
             .child(icon(name, 16.).text_color(if on { l.text } else { l.quiet }))
     }
 
@@ -361,9 +365,15 @@ impl Shell {
 
     /// Puts the keys on the tree, at the session in view.
     pub(super) fn on_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.store.with_state(|d| !d.sidebar) {
+        if !self.split(window).0 && self.drawer != Some(Drawer::Sessions) {
             self.send(Action::Sidebar, window, cx);
         }
+        self.tree_at_front(cx);
+        self.tree.focus(window, cx);
+    }
+
+    /// The keys, when they come to the tree, begin at the session in view.
+    pub(super) fn tree_at_front(&mut self, cx: &mut Context<Self>) {
         let front = |r: &Row| matches!(r, Row::Session(n) if n.front);
         let first = |r: &Row| matches!(r, Row::Session(_));
         let at = self.rows.iter().position(front);
@@ -371,7 +381,6 @@ impl Shell {
         self.tree_at = at
             .and_then(|at| self.node_at(at))
             .map(|n| n.session.clone());
-        self.tree.focus(window, cx);
         cx.notify();
     }
 
@@ -491,6 +500,8 @@ impl Shell {
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
+                    // Or the tree would have the keys, and not the box that this opens.
+                    window.prevent_default();
                     this.send(Action::Row(menu.clone()), window, cx);
                 }),
             )

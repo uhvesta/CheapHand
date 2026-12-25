@@ -21,8 +21,8 @@ use cheaphand_protocol::{
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
     PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point, px, size,
 };
 use image::RgbaImage;
@@ -557,6 +557,39 @@ impl Scene {
         (f32::from(b.center().x), f32::from(b.center().y))
     }
 
+    /// How far down the block of an entry begins, if that is laid out.
+    pub fn top_of(&mut self, key: u64) -> Option<f32> {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).top_of(key))
+    }
+
+    /// Whether the end of the conversation is kept in view.
+    pub fn follows(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).follows())
+    }
+
+    /// Whether something stands beside the conversation, and what lies over it.
+    pub fn stands(&mut self) -> (bool, String) {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).stands())
+    }
+
+    /// Whether it says what a second Escape would do.
+    pub fn hints(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).hints())
+    }
+
+    /// What has the keys.
+    pub fn keys_at(&mut self) -> String {
+        let shell = self.shell.clone();
+        let at = |_, window: &mut gpui::Window, cx: &mut App| {
+            shell.update(cx, |s, cx| s.keys_at(window, cx))
+        };
+        self.cx.update_window(self.window, at).unwrap()
+    }
+
     pub fn notes(&mut self) -> Vec<(u64, Stands)> {
         let shell = self.shell.clone();
         self.cx.update(|cx| shell.read(cx).notes())
@@ -579,12 +612,19 @@ impl Scene {
     pub fn press(&mut self, keys: &'static str) {
         for k in keys.split(' ') {
             let k = Keystroke::parse(k).unwrap();
+            let up = KeyUpEvent {
+                keystroke: k.clone(),
+            };
             self.cx
                 .update_window(self.window, |_, window, cx| {
                     window.dispatch_keystroke(k, cx);
                 })
                 .unwrap();
             self.settle();
+            // Where the keys went, is known once it is drawn.
+            self.draw();
+            self.input(PlatformInput::KeyUp(up));
+            self.draw();
         }
     }
 
@@ -622,17 +662,25 @@ impl Scene {
     }
 
     pub fn click(&mut self, x: f32, y: f32) {
+        self.click_with(MouseButton::Left, x, y);
+    }
+
+    pub fn right_click(&mut self, x: f32, y: f32) {
+        self.click_with(MouseButton::Right, x, y);
+    }
+
+    fn click_with(&mut self, button: MouseButton, x: f32, y: f32) {
         self.point(x, y);
         let position = point(px(x), px(y));
         self.input(PlatformInput::MouseDown(MouseDownEvent {
             position,
-            button: MouseButton::Left,
+            button,
             click_count: 1,
             ..MouseDownEvent::default()
         }));
         self.input(PlatformInput::MouseUp(MouseUpEvent {
             position,
-            button: MouseButton::Left,
+            button,
             click_count: 1,
             ..MouseUpEvent::default()
         }));
@@ -742,6 +790,17 @@ impl Scene {
         while !all.is_finished() {
             self.settle();
         }
+        self.settle();
+    }
+
+    /// Makes the window as large as this.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        let to = size(px(width), px(height));
+        self.cx
+            .update_window(self.window, |_, window, _| window.resize(to))
+            .unwrap();
+        self.settle();
+        self.draw();
         self.settle();
     }
 

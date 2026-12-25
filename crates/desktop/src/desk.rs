@@ -1792,6 +1792,9 @@ impl Desking {
             d.in_view_mut().keep_intent();
         }
         let c = &mut d.in_view_mut().chat;
+        if !matches!(it, Do::Escape | Do::Typed { .. } | Do::Revealed) {
+            c.calm();
+        }
         match it {
             Do::Typed { text, caret } => c.typed(&text, caret),
             Do::Submit { queue } => {

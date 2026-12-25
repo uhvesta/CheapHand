@@ -657,6 +657,7 @@ impl Chat {
     pub fn typed(&mut self, text: &str, caret: usize) {
         let changed = self.draft != text;
         if changed {
+            self.calm();
             text.clone_into(&mut self.draft);
             self.history.rest();
         }
@@ -827,11 +828,20 @@ impl Chat {
             return self.travel(Trip::Rewind);
         }
         self.last_escape = Some(self.now);
-        self.flash(if typed {
+        let hint = if typed {
             "Esc again empties the message box. Up brings it back."
         } else {
             "Esc again goes back to an earlier message."
-        });
+        };
+        // For as long as it is true.
+        self.flash = Some((hint.to_owned(), self.now + TWICE));
+    }
+
+    /// Something else was done, so a second Escape isn't one any more, and nothing says that it is.
+    pub fn calm(&mut self) {
+        if self.last_escape.take().is_some() {
+            self.flash = None;
+        }
     }
 
     /// Empties the message box. Up finds what was in it.

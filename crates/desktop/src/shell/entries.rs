@@ -11,16 +11,17 @@ use gpui::base::SelectableText;
 use gpui::base::text::TextView;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString,
-    TextStyleRefinement, Window, div, px, relative,
+    AnyElement, ClickEvent, Context, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla,
+    SharedString, TextStyleRefinement, Window, div, px, relative,
 };
 
 use super::panel::plus_minus;
+use super::reach::Reach as _;
 use super::talk::WIDE;
 use super::{Click, Shell, icon};
 use crate::beside::{Stands, What};
 use crate::desk::{Action, Do};
-use crate::look::{Look, MONO};
+use crate::look::{Look, MONO, ring};
 
 /// Lines of output that show while a command runs or after it failed, and of one that is opened.
 const FEW: usize = 5;
@@ -133,6 +134,8 @@ impl Shell {
             if c.is_shared(at, false) {
                 return div().into_any_element();
             }
+            let block = part == 0 && e.folds();
+            self.drawn.replace(block.then(|| pane.handle(e.key, cx)));
             let n = c.sharing(at, false);
             let last = ends && at + n == c.entries.len();
             let news = c.news();
@@ -279,6 +282,7 @@ impl Shell {
                     }
                 })
                 .on_click(self.does(Do::Slash(command.to_owned()), cx))
+                .reach_on(if first { l.on_accent } else { l.accent })
                 .child(name)
         };
         let help = match way {
@@ -360,8 +364,7 @@ impl Shell {
             .items_center()
             .gap(px(10.))
             .child(
-                div()
-                    .id(("pill", key))
+                self.as_block(div().id(("pill", key)))
                     .h(px(26.))
                     .min_w_0()
                     .pl(px(8.))
@@ -375,7 +378,7 @@ impl Shell {
                     .text_color(l.accent)
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.accent.opacity(0.17)))
-                    .on_click(self.does(Do::Fold(key), cx))
+                    .on_click(self.folds(key, cx))
                     .child(icon("pill", 14.).text_color(l.accent))
                     .child(div().min_w_0().truncate().child(p.label.clone())),
             )
@@ -488,7 +491,41 @@ impl Shell {
         open: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        self.line_to(key, picture, color, open, self.does(Do::Fold(key), cx))
+        self.line_to(key, picture, color, open, self.folds(key, cx))
+    }
+
+    /// What a click on a block does that opens in its place.
+    fn folds(&self, key: u64, cx: &Context<Self>) -> Click {
+        let beside = self.at_beside;
+        Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let pane = this.store.with_state(|d| {
+                let t = d.in_view();
+                let b = t.beside.as_ref().filter(|_| beside);
+                b.map_or(t.id, |b| b.id)
+            });
+            if let Some(p) = this.panes.get_mut(&pane) {
+                p.hold();
+            }
+            let it = Do::Fold(key);
+            let a = if beside {
+                Action::DoBeside(it)
+            } else {
+                Action::Do(it)
+            };
+            this.send(a, window, cx);
+        }))
+    }
+
+    /// The first thing to press of the entry that is drawn has the keys for it.
+    fn as_block(&self, e: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        match self.drawn.borrow_mut().take() {
+            Some(f) => e
+                .key_context("Block")
+                .track_focus(&f)
+                .focus_visible(move |s| s.shadow(ring(l.accent))),
+            None => e,
+        }
     }
 
     /// The same for something that a click does something else to.
@@ -501,8 +538,7 @@ impl Shell {
         click: Click,
     ) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
-        div()
-            .id(("fold", key))
+        self.as_block(div().id(("fold", key)))
             .group("fold")
             .h(px(28.))
             .w_full()
@@ -736,8 +772,7 @@ impl Shell {
                 }
             })
             .collect();
-        div()
-            .id(("changed", key))
+        self.as_block(div().id(("changed", key)))
             .h(px(36.))
             .w_full()
             .px_3()

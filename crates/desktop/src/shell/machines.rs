@@ -6,6 +6,7 @@ use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent, Window, div, px};
 
+use super::reach::Reach as _;
 use super::{Click, Shell, icon};
 use crate::desk::{Action, Desk};
 use crate::look::MONO;
@@ -95,6 +96,7 @@ impl Shell {
                     .hover(move |s| s.bg(l.hover))
             })
             .on_click(does)
+            .reach(&l)
             .child(label.to_owned())
             .into_any_element()
     }

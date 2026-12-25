@@ -1,0 +1,406 @@
+//! Where the keys go: what Tab stops at, from block to block, and what Escape leaves.
+
+use gpui::prelude::*;
+use gpui::{Context, Div, FocusHandle, Focusable, Hsla, Stateful, Window};
+
+use super::Shell;
+use crate::desk::{Action, Desk, Do};
+use crate::look::{Look, ring};
+
+/// Something to press that Tab reaches as well. Enter or Space press it then.
+pub(super) trait Reach: Sized {
+    fn reach(self, l: &Look) -> Self {
+        self.reach_on(l.accent)
+    }
+
+    /// The same with a ring of a color that shows on what it is drawn on.
+    fn reach_on(self, ring: Hsla) -> Self;
+}
+
+impl Reach for Stateful<Div> {
+    fn reach_on(self, color: Hsla) -> Self {
+        self.tab_index(0)
+            .focus_visible(move |s| s.shadow(ring(color)))
+    }
+}
+
+/// Where the keys are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum At {
+    Message,
+    /// A box that finds something, and whether there is something in it.
+    Sessions(bool),
+    Archive(bool),
+    /// The boxes of the pane beside the conversation.
+    Beside,
+    /// A block, a button or the tree.
+    Thing,
+    Nowhere,
+}
+
+/// What there is to leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Open {
+    pub at: At,
+    pub ssh: bool,
+    pub palette: bool,
+    pub drawer: bool,
+    pub menu: bool,
+    /// A setting that is being written, and the page with all of them.
+    pub setting: bool,
+    pub settings: bool,
+    pub archive: bool,
+    pub page: bool,
+}
+
+/// What Escape does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leave {
+    Ssh,
+    Palette,
+    Drawer,
+    /// The words in the box that the keys are in.
+    Words,
+    Menu,
+    Setting,
+    Settings,
+    Archive,
+    Page,
+    Beside,
+    /// The keys go back to the message box, and that is all.
+    Place,
+    /// Nothing is nearer than the conversation: its turn stops, or its message box is emptied.
+    Turn,
+}
+
+/// The nearest thing that is open, from the top down.
+pub(super) const fn nearest(o: Open) -> Leave {
+    match o {
+        Open { ssh: true, .. } => Leave::Ssh,
+        Open { palette: true, .. } => Leave::Palette,
+        Open {
+            at: At::Sessions(true) | At::Archive(true),
+            ..
+        } => Leave::Words,
+        Open { menu: true, .. } => Leave::Menu,
+        Open { setting: true, .. } => Leave::Setting,
+        Open { drawer: true, .. } => Leave::Drawer,
+        Open {
+            at: At::Sessions(false),
+            ..
+        } => Leave::Place,
+        Open { settings: true, .. } => Leave::Settings,
+        Open { archive: true, .. } => Leave::Archive,
+        Open { page: true, .. } => Leave::Page,
+        Open { at: At::Beside, .. } => Leave::Beside,
+        Open { at: At::Thing, .. } => Leave::Place,
+        _ => Leave::Turn,
+    }
+}
+
+impl Shell {
+    /// What has the keys, for a test.
+    #[doc(hidden)]
+    pub fn keys_at(&self, window: &Window, cx: &Context<Self>) -> String {
+        if self.ask.read(cx).focus_handle(cx).is_focused(window) {
+            return "Palette".to_owned();
+        }
+        if self.tree.is_focused(window) {
+            return "Tree".to_owned();
+        }
+        match self.block(window) {
+            Some((_, key)) => format!("Block {key}"),
+            None => format!("{:?}", self.at(window, cx)),
+        }
+    }
+
+    /// How far down the block of an entry begins, for a test.
+    #[doc(hidden)]
+    pub fn top_of(&self, key: u64) -> Option<f32> {
+        let front = self.store.with_state(|d| d.front);
+        self.panes.get(&front)?.top_of(key).map(f32::from)
+    }
+
+    /// Whether the end of the conversation is kept in view, for a test.
+    #[doc(hidden)]
+    pub fn follows(&self) -> bool {
+        let front = self.store.with_state(|d| d.front);
+        let p = self.panes.get(&front);
+        p.is_some_and(|p| p.list.is_following_tail())
+    }
+
+    /// Whether something stands beside the conversation, and what lies over it, for a test.
+    #[doc(hidden)]
+    pub fn stands(&self) -> (bool, String) {
+        let beside = self.store.with_state(|d| d.in_view().beside.is_some());
+        let over = self.drawer.map(|d| format!("{d:?}"));
+        (beside, over.unwrap_or_default())
+    }
+
+    /// Whether it says what a second Escape would do, for a test.
+    #[doc(hidden)]
+    pub fn hints(&self) -> bool {
+        let says = |d: &Desk| {
+            d.in_view()
+                .chat
+                .flashed()
+                .is_some_and(|t| t.starts_with("Esc again"))
+        };
+        self.store.with_state(says)
+    }
+
+    fn at(&self, window: &Window, cx: &Context<Self>) -> At {
+        let on = |f: FocusHandle| f.is_focused(window);
+        let words = |i: &gpui::Entity<gpui::base::input::InputState>| {
+            let i = i.read(cx);
+            on(i.focus_handle(cx)).then(|| !i.value().is_empty())
+        };
+        if on(self.message.read(cx).focus_handle(cx)) {
+            return At::Message;
+        }
+        if let Some(some) = words(&self.search) {
+            return At::Sessions(some);
+        }
+        if let Some(some) = words(&self.seek_archive) {
+            return At::Archive(some);
+        }
+        let boxes = [&self.words, &self.intent];
+        if boxes.iter().any(|b| on(b.read(cx).focus_handle(cx))) {
+            return At::Beside;
+        }
+        match window.focused(cx) {
+            Some(f) if f != self.focus => At::Thing,
+            _ => At::Nowhere,
+        }
+    }
+
+    pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (menu, archive, page) = self.store.with_state(|d| {
+            (
+                d.picking().menu.is_some(),
+                d.archive.is_some(),
+                d.page.is_some(),
+            )
+        });
+        let (settings, setting) = self.store.with_state(|d| {
+            let s = d.settings.as_ref();
+            (s.is_some(), s.is_some_and(|s| s.writes.is_some()))
+        });
+        let at = self.at(window, cx);
+        let open = Open {
+            at,
+            ssh: self.ssh_asks != 0,
+            palette: self.asked.is_some(),
+            drawer: self.drawer.is_some(),
+            menu,
+            setting,
+            settings,
+            archive,
+            page,
+        };
+        match nearest(open) {
+            Leave::Ssh => self.answer_ssh(false, window, cx),
+            Leave::Palette => self.send(Action::Palette(None), window, cx),
+            Leave::Drawer => self.close_drawer(window, cx),
+            Leave::Words => {
+                let words = if at == At::Sessions(true) {
+                    &self.search
+                } else {
+                    &self.seek_archive
+                };
+                words
+                    .clone()
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+                let a = if at == At::Sessions(true) {
+                    Action::Search(String::new())
+                } else {
+                    Action::SeekArchive(String::new())
+                };
+                self.send(a, window, cx);
+            }
+            Leave::Setting | Leave::Settings => {
+                let it = if setting {
+                    Action::WriteSetting(None)
+                } else {
+                    Action::Settings
+                };
+                self.send(it, window, cx);
+                self.write_on(window, cx);
+            }
+            Leave::Archive => {
+                self.write_on(window, cx);
+                self.send(Action::Archive, window, cx);
+            }
+            Leave::Page => {
+                self.write_on(window, cx);
+                self.send(Action::ClosePage, window, cx);
+            }
+            Leave::Beside => self.leave_beside(window, cx),
+            Leave::Place => self.write_on(window, cx),
+            Leave::Menu | Leave::Turn => {
+                self.write_on(window, cx);
+                let it = if settings { Do::CloseMenu } else { Do::Escape };
+                self.act(it, window, cx);
+            }
+        }
+    }
+
+    /// Goes up from the pane beside the conversation, or closes it.
+    pub(super) fn leave_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Action::Back, window, cx);
+        if self.store.with_state(|d| d.in_view().beside.is_none()) {
+            self.write_on(window, cx);
+        }
+    }
+
+    // ------------------------------------------------------------ from one to the next
+
+    /// Goes on to the next thing that can be pressed or written in. From a message box that is to
+    /// the blocks over it first, and once it was come to like that, on to what follows it.
+    pub(super) fn on_tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(b) = self.block(window)
+            && self.next_block(b, back, window, cx)
+        {
+            return;
+        }
+        let writes = matches!(self.at(window, cx), At::Message | At::Beside);
+        let up = back || (writes && !self.by_tab);
+        if up {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        self.by_tab = true;
+        if self.tree.is_focused(window) {
+            self.tree_at_front(cx);
+        } else if let Some((pane, key)) = self.block(window)
+            && let Some(p) = self.panes.get(&pane)
+        {
+            p.reveal(key);
+        }
+        cx.notify();
+    }
+
+    /// Up and Down go from block to block too, while the keys are at one.
+    pub(super) fn step_block(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(b) = self.block(window) else {
+            return false;
+        };
+        if !self.next_block(b, back, window, cx) && !back {
+            self.leave_block(b.0, window, cx);
+        }
+        true
+    }
+
+    /// The keys go to the box under the conversation that has the block.
+    fn leave_block(&mut self, pane: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let beside = |d: &Desk| d.in_view().beside.as_ref().is_some_and(|b| b.id == pane);
+        if self.store.with_state(beside) {
+            self.words.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.write_on(window, cx);
+        }
+    }
+
+    /// The pane and the entry that the keys are at.
+    pub(super) fn block(&self, window: &Window) -> Option<(u64, u64)> {
+        let mut all = self.panes.iter();
+        all.find_map(|(id, p)| {
+            let mut blocks = p.blocks.iter();
+            let on = blocks.find(|(_, f)| f.is_focused(window))?;
+            Some((*id, *on.0))
+        })
+    }
+
+    fn next_block(
+        &mut self,
+        (pane, key): (u64, u64),
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(p) = self.panes.get_mut(&pane) else {
+            return false;
+        };
+        let Some(next) = p.block_after(key, back) else {
+            return false;
+        };
+        p.handle(next, cx).focus(window, cx);
+        p.reveal(next);
+        cx.notify();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_leaves_the_nearest_first() {
+        let all = Open {
+            at: At::Sessions(true),
+            ssh: true,
+            palette: true,
+            drawer: true,
+            menu: true,
+            setting: true,
+            settings: true,
+            archive: true,
+            page: true,
+        };
+        // Each time what was left is gone.
+        let mut o = all;
+        let mut left = Vec::new();
+        loop {
+            let l = nearest(o);
+            left.push(l);
+            match l {
+                Leave::Ssh => o.ssh = false,
+                Leave::Palette => o.palette = false,
+                Leave::Words => o.at = At::Sessions(false),
+                Leave::Menu => o.menu = false,
+                Leave::Setting => o.setting = false,
+                Leave::Settings => o.settings = false,
+                Leave::Drawer => o.drawer = false,
+                Leave::Place => o.at = At::Message,
+                Leave::Archive => o.archive = false,
+                Leave::Page => (o.page, o.at) = (false, At::Beside),
+                Leave::Beside => o.at = At::Message,
+                Leave::Turn => break,
+            }
+        }
+        use Leave::*;
+        let want = [
+            Ssh, Palette, Words, Menu, Setting, Drawer, Place, Settings, Archive, Page, Beside,
+            Turn,
+        ];
+        assert_eq!(left, want);
+        let bare = Open {
+            at: At::Thing,
+            ssh: false,
+            palette: false,
+            drawer: false,
+            menu: false,
+            setting: false,
+            settings: false,
+            archive: false,
+            page: false,
+        };
+        assert_eq!(nearest(bare), Place);
+        // On a page there is no message box to go back to.
+        assert_eq!(nearest(Open { page: true, ..bare }), Page);
+        assert_eq!(
+            nearest(Open {
+                at: At::Nowhere,
+                ..bare
+            }),
+            Turn
+        );
+    }
+}

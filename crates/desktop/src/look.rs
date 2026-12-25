@@ -52,6 +52,15 @@ pub struct Look {
     pub number: Hsla,
 }
 
+/// The ring around what the keys are at.
+pub fn ring(color: Hsla) -> Vec<gpui::BoxShadow> {
+    vec![
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), color)
+            .spread_radius(gpui::px(2.))
+            .inset(),
+    ]
+}
+
 impl Look {
     pub fn dark() -> Self {
         Self {

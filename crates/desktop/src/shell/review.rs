@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px};
 
 use super::panel::{label, plus_minus};
+use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::aside::{PageOf, Reading};
 use crate::desk::Action;
@@ -59,6 +60,7 @@ impl Shell {
                 .text_size(px(12.5))
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.hover))
+                .reach(&l)
                 .child(text)
         };
         let again = self.store.with_state(|d| {
@@ -89,6 +91,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |s| s.text_color(l.text))
                     .on_click(self.sends(|| Action::ClosePage, cx))
+                    .reach(&l)
                     .child(
                         icon("chevron-right", 12.)
                             .text_color(l.faint)
@@ -163,6 +166,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .on_click(self.sends(|| Action::SendNotes, cx))
+                    .reach_on(l.on_accent)
                     .child(format!("Send {n}"))
             }))
             .children(again.map(|a| {

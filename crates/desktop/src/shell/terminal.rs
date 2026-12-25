@@ -7,6 +7,7 @@ use gpui::{
     SharedString, StyledText, Window, canvas, div, font, px,
 };
 
+use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::Action;
 use crate::look::MONO;
@@ -178,6 +179,7 @@ impl Shell {
                 .when(on, |e| e.bg(l.line))
                 .when(!on, |e| e.hover(move |s| s.bg(l.hover)))
                 .on_click(self.sends(move || Action::FrontTerminal(id), cx))
+                .reach(&l)
                 .child(name)
                 .child(
                     div()
@@ -221,6 +223,7 @@ impl Shell {
                     .text_color(if yes { l.bad } else { l.text })
                     .hover(move |s| s.bg(l.hover))
                     .on_click(self.sends(move || Action::Terminal(Typing::Close(yes)), cx))
+                    .reach(&l)
                     .child(word)
             };
             div()
