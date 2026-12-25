@@ -50,10 +50,37 @@ jobs:
           } > user.bazelrc
       - name: Check formatting, lints and tests
         run: $BAZEL test --config=lint //crates/...
-      # Any machine builds for every system. Nothing is published.
-      - name: Pack a release for every system
-        if: runner.os == 'Linux'
+  # Any machine builds for every system. Nothing is published.
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux_x86_64, linux_arm64, macos_arm64, macos_x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BAZEL: npx --yes @bazel/bazelisk@1.26.0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            pack-${{ matrix.system }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
+            pack-${{ matrix.system }}-
+      - name: Keep what Bazel makes
         run: |
-          tools/release.sh
+          {
+            echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo"
+            echo "common --experimental_disk_cache_gc_max_size=2G"
+          } > user.bazelrc
+      - name: Pack a release
+        run: |
+          tools/release.sh ${{ matrix.system }}
           file dist/*/cheaphand
-          dist/cheaphand-*-linux_x86_64/cheaphand --version
+      - name: Run it
+        if: matrix.system == 'linux_x86_64'
+        run: dist/cheaphand-*/cheaphand --version

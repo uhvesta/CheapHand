@@ -33,7 +33,8 @@
 /goal resume
     always: · There is no goal to go on with. Set one with /goal.
 /permissions
-    always: [What runs without asking: 5 lines, ask]
+    new, after two turns, while it works, forked, rewound: [What runs without asking: 5 lines, all]
+    while it asks: [What runs without asking: 5 lines, ask]
 /permissions edits
     new, after two turns, while it works, forked, rewound: · Permissions: Change files in this project without asking.
     while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Change files in this project without asking.)
@@ -52,13 +53,15 @@
 /settings
     always: [Settings: 38 lines, model]
 /settings compact_at 60%
-    always: [Settings: 38 lines, model]
+    always: [Settings: 38 lines, compact_at]
 /settings compact_at much
     always: ! "compact_at": "much" is no limit; write a share such as 60%, or tokens such as 400k.
 /settings nothing 1
     always: ! There is no setting "nothing". /settings lists them.
 /settings theme
     always: [theme: 3 lines, auto]
+/settings sandbox
+    always: [Settings: 38 lines, sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]

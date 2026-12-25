@@ -185,7 +185,7 @@ impl Front {
             out.push(format!("({t})"));
         }
         if let Some(m) = self.chat.menu.take() {
-            let first = m.shown().first().map_or("", |i| &i.label).to_owned();
+            let first = m.chosen().map_or("", |i| &i.label).to_owned();
             out.push(format!("[{}: {} lines, {first}]", m.title, m.shown().len()));
         }
         let text = out.join(" | ");
@@ -229,6 +229,7 @@ const TYPED: &[&str] = &[
     "/settings compact_at much",
     "/settings nothing 1",
     "/settings theme",
+    "/settings sandbox",
     "/rewind",
     "/undo",
     "/fork",

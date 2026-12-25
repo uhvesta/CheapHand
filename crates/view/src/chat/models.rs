@@ -373,9 +373,13 @@ impl Chat {
             return self.ask(Ask::Settings { show: true });
         }
         let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
-        let known = self.settings.settings.iter().any(|s| s.key == key);
-        if known && !value.trim().is_empty() {
+        let known = self.settings.settings.iter().find(|s| s.key == key);
+        if known.is_some() && !value.trim().is_empty() {
             self.change_setting(key, value.trim());
+        } else if known.is_some_and(|s| s.kind == SettingKind::Flag) {
+            // Naming one shows it; only a key or a click on it turns it.
+            key.clone_into(&mut self.setting);
+            self.ask(Ask::Settings { show: true });
         } else {
             self.pick_setting(key);
         }
