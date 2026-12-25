@@ -1,0 +1,28 @@
+name: Mac try
+on:
+  push:
+    branches: [mac-try]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+      - run: cargo test --locked -p cheaphand-core --lib --no-run
+      - run: cargo test --locked -p cheaphand-core --lib -- attacks --nocapture 2>&1 | tail -150
+        timeout-minutes: 6
+        if: always()
+      - run: cargo test --locked -p cheaphand-core --lib -- searches --nocapture 2>&1 | tail -150
+        timeout-minutes: 8
+        if: always()
+      - run: |
+          cargo test --locked -p cheaphand-core --lib -- what_is_let_through whatever_comes_in --nocapture 2>&1 | tail -60 &
+          sleep 100; P=$(pgrep -f 'deps/cheaphand_core-' | head -1); ps -ax -o pid,ppid,time,command | grep -v "\[" | sort -k3 | tail -15; sample "$P" 3 2>/dev/null | head -80; wait
+        timeout-minutes: 8
+        if: always()
