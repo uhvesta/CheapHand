@@ -879,7 +879,9 @@ async fn long_texts_that_are_pasted() {
         s.told()
     );
     let out = w.model.last("tool", None);
-    assert!(out.starts_with("a line of 5 megabytes, é\n200000"), "{out}");
+    // The `wc` of a Mac puts spaces before it.
+    let out = out.replace("\n ", "\n").replace(' ', "");
+    assert!(out.starts_with("alineof5megabytes,é\n200000"), "{out}");
     let texts = |s: &cheaphand_testkit::Session| -> Vec<String> {
         s.seen
             .iter()
@@ -1719,7 +1721,9 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 #[tokio::test]
 async fn the_first_request_stays_small() {
     for (profile, plain, big) in [("full", 650, 2800), ("lean", 890, 3100)] {
-        for (many, most) in [(false, plain), (true, big)] {
+        // The folders of a test have long names on a Mac, and are told three times.
+        let more = if cfg!(target_os = "macos") { 60 } else { 0 };
+        for (many, most) in [(false, plain + more), (true, big + more)] {
             let mut w = world!(Script::new([says("Hello.")]));
             w.set("profile", json!(profile));
             if many {

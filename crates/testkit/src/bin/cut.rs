@@ -59,10 +59,14 @@ fn main() {
     // Whoever started this one is to see the end of that one.
     let watched = Arc::clone(&runtime);
     std::thread::spawn(move || {
-        while let Ok(None) = watched.lock().expect("it").try_wait() {
+        loop {
+            // Held while it sleeps, it might never be had to kill it.
+            let ended = watched.lock().expect("it").try_wait();
+            if !matches!(ended, Ok(None)) {
+                std::process::exit(1);
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::process::exit(1);
     });
     let mut from = BufReader::new(stdin().lock());
     while let Some(m) = next(&mut from) {

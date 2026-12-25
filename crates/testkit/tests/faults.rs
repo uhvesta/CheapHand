@@ -264,7 +264,8 @@ async fn output_without_end_and_output_that_is_no_text() {
                 .sum::<usize>()
         })
         .sum();
-    assert!(told < 2_000_000, "{told} bytes went to the window");
+    // Of 30 million, and the slower the machine is, the more looks at it there are.
+    assert!(told < 5_000_000, "{told} bytes went to the window");
 }
 
 /// Kills the runtime of this session, and not those of the tests beside it.
