@@ -1,16 +1,24 @@
 //! Keeps commands from writing outside the project, with what the system has for it: bubblewrap on
 //! Linux, `sandbox-exec` on macOS. They can still read, and use the network unless that is off.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
+use cheaphand_protocol::socket_path;
 use tokio::process::Command;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Sandbox {
+    /// Cheaphand's own folder. A server listens there that does anything for whoever reaches it,
+    /// outside of any sandbox, so its socket and the token for its port are out of reach.
+    pub home: PathBuf,
     /// Folders that may be written to, besides the temporary ones.
     pub roots: Vec<PathBuf>,
     pub network: bool,
 }
+
+/// The file in the home with the token for the server's port.
+pub const TOKEN: &str = "token";
 
 /// The program that a sandbox needs here.
 const PROGRAM: &str = if cfg!(target_os = "macos") {
@@ -53,7 +61,21 @@ pub(crate) fn available() -> Result<(), String> {
     }
 }
 
+/// The path without links in it, which is how both kinds of sandbox see one.
+fn real(at: &Path) -> PathBuf {
+    fs::canonicalize(at).unwrap_or_else(|_| at.to_owned())
+}
+
 impl Sandbox {
+    /// Cheaphand's folder, the roots around it or beside it, and those in it, which come after what
+    /// holds for the folder.
+    fn places(&self) -> (PathBuf, Vec<PathBuf>, Vec<PathBuf>) {
+        let home = real(&self.home);
+        let all = self.roots.iter().map(|r| real(r.as_path()));
+        let (within, around) = all.partition(|r| r.starts_with(&home));
+        (home, around, within)
+    }
+
     /// `bash -c COMMAND` inside it.
     pub fn wrap(&self, command: &str) -> Command {
         let mut c = Command::new(PROGRAM);
@@ -73,8 +95,23 @@ impl Sandbox {
                 "/tmp",
                 "--die-with-parent",
             ]);
-            for r in &self.roots {
-                c.arg("--bind-try").arg(r).arg(r);
+            // Without what it shares with other processes, theirs would lead around all this.
+            c.arg("--unshare-user-try");
+            let (home, around, within) = self.places();
+            for r in around {
+                c.arg("--bind-try").arg(&r).arg(&r);
+            }
+            // An empty folder in its place, so that a socket that comes later isn't there either.
+            if home.is_dir() {
+                c.arg("--tmpfs").arg(&home);
+                for at in fs::read_dir(&home).into_iter().flatten().flatten() {
+                    if at.file_name() != TOKEN && is_plain(&at.path()) {
+                        c.arg("--ro-bind-try").arg(at.path()).arg(at.path());
+                    }
+                }
+            }
+            for r in within {
+                c.arg("--bind-try").arg(&r).arg(&r);
             }
             if !self.network {
                 c.arg("--unshare-net");
@@ -85,22 +122,39 @@ impl Sandbox {
     }
 
     fn profile(&self) -> String {
-        let quoted = |p: &PathBuf| {
+        let named = |what: &str, p: &Path| {
             format!(
-                "(subpath \"{}\")",
+                "({what} \"{}\")",
                 p.display()
                     .to_string()
                     .replace('\\', "\\\\")
                     .replace('"', "\\\"")
             )
         };
-        let roots: Vec<_> = self.roots.iter().map(quoted).collect();
+        let (home, around, within) = self.places();
+        let [around, within] = [around, within].map(|r| {
+            let all = r.iter().map(|p| named("subpath", p));
+            all.collect::<Vec<_>>().join(" ")
+        });
+        // The last rule that fits holds.
+        let hidden = [socket_path(&home), home.join(TOKEN)].map(|p| named("literal", &p));
+        let hidden = hidden.join(" ");
+        let home = named("subpath", &home);
         let network = if self.network { "" } else { "(deny network*)" };
+        let within = if within.is_empty() {
+            within
+        } else {
+            format!("(allow file-write* {within})")
+        };
         format!(
-            "(version 1)(allow default)(deny file-write*)(allow file-write* {} (subpath \"/tmp\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/dev\")){network}",
-            roots.join(" ")
+            "(version 1)(allow default)(deny file-write*)(allow file-write* {around} (subpath \"/tmp\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/dev\")){network}(deny file-write* {home}){within}(deny file* network-outbound {hidden})"
         )
     }
+}
+
+/// Whether it is a file or a folder, and no socket.
+fn is_plain(at: &Path) -> bool {
+    fs::metadata(at).is_ok_and(|m| m.is_file() || m.is_dir())
 }
 
 #[cfg(test)]
@@ -119,6 +173,7 @@ mod tests {
         let root = base.join("project");
         std::fs::create_dir_all(&root).unwrap();
         let s = Sandbox {
+            home: base.join("home"),
             roots: vec![root.clone()],
             network: false,
         };
@@ -134,9 +189,59 @@ mod tests {
         assert!(!wrote_outside);
     }
 
+    #[tokio::test]
+    async fn the_server_is_out_of_reach() {
+        if let Err(why) = available() {
+            eprintln!("not tested here: {why}");
+            return;
+        }
+        let base = PathBuf::from(std::env::var("HOME").unwrap())
+            .join(format!(".cheaphand-test-server-{}", std::process::id()));
+        let home = base.join("home");
+        let mine = home.join("sessions/1");
+        fs::create_dir_all(&mine).unwrap();
+        fs::write(home.join(TOKEN), "t0ken").unwrap();
+        fs::write(home.join("config.json"), "{}").unwrap();
+        // The path of a socket can't be long, and that of a test's home may be. The token is hidden
+        // the same way.
+        let listener = std::os::unix::net::UnixListener::bind(socket_path(&home)).ok();
+        // Also where the project is a folder around it.
+        for roots in [vec![mine.clone()], vec![base.clone(), mine.clone()]] {
+            let s = Sandbox {
+                home: home.clone(),
+                roots,
+                network: true,
+            };
+            let line = format!(
+                "cd {0}; cat config.json; echo x > config.json; cat token; echo mine > sessions/1/a; cat sessions/1/a; test -S server.sock && echo socket; ls /proc/{1}/root{0}/token && echo around",
+                home.display(),
+                std::process::id()
+            );
+            let o = s.wrap(&line).output().await.unwrap();
+            let said = String::from_utf8_lossy(&o.stdout);
+            assert_eq!(said.trim(), "{}mine", "{o:?}");
+            assert_eq!(fs::read_to_string(home.join("config.json")).unwrap(), "{}");
+        }
+        drop(listener);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_profile_hides_the_server_last() {
+        let s = Sandbox {
+            home: "/no/h".into(),
+            roots: vec!["/no".into(), "/no/h/sessions/1".into()],
+            network: true,
+        };
+        assert!(s.profile().ends_with(
+            "(deny file-write* (subpath \"/no/h\"))(allow file-write* (subpath \"/no/h/sessions/1\"))(deny file* network-outbound (literal \"/no/h/server.sock\") (literal \"/no/h/token\"))"
+        ), "{}", s.profile());
+    }
+
     #[test]
     fn a_path_cant_change_the_profile() {
         let s = Sandbox {
+            home: "/h".into(),
             roots: vec![PathBuf::from("/a\") (allow file-write* (subpath \"/")],
             network: true,
         };

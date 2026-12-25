@@ -164,6 +164,7 @@ impl Engine {
         let job = self.count;
         let log = dir.join(format!("output-{}-{job}.txt", crate::store::now_ms()));
         let sandbox = self.c.sandbox.then(|| Sandbox {
+            home: self.c.home.clone(),
             roots: [roots, vec![dir]].concat(),
             network: self.c.sandbox_network,
         });

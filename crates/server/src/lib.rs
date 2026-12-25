@@ -71,7 +71,7 @@ impl Drop for Socket {
 
 /// Where the token for the port is kept. It stays the same from one start to the next.
 pub fn token_path(home: &Path) -> PathBuf {
-    home.join("token")
+    home.join(cheaphand_core::TOKEN)
 }
 
 /// Whoever is on this machine can reach a port, so only one who knows the token gets in.
