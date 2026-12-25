@@ -33,7 +33,8 @@ impl Play {
         let mut core = Core::new(opts, "s".into(), false);
         core.ground = Ground {
             cwd: dir.path().into(),
-            user_home: "/home/me".into(),
+            // A Mac asks around for a while about whatever is in its /home.
+            user_home: "/homes/me".into(),
             roots: vec![dir.path().into()],
             trusted: true,
             ..Ground::default()

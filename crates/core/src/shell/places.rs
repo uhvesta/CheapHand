@@ -9,7 +9,7 @@ use super::reads::repository;
 use crate::glob::fits;
 
 /// Parts of paths that keys, tokens and passwords are kept under.
-const SECRETS: [&str; 34] = [
+const SECRETS: [&str; 35] = [
     ".aws",
     ".azure",
     ".bash_history",
@@ -44,6 +44,7 @@ const SECRETS: [&str; 34] = [
     "id_ecdsa",
     "id_ed25519",
     "id_rsa",
+    "master.passwd",
 ];
 /// The same, but code goes by such names too.
 const WORDS: [&str; 3] = [".pem", "credential", "secret"];
