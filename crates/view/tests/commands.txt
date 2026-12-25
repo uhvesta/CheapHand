@@ -53,7 +53,7 @@
 /settings
     always: [Settings: 42 lines, model]
 /settings compact_at 60%
-    always: [Settings: 42 lines, compact_at]
+    always: (compact_at is 60% from now on.)
 /settings compact_at much
     always: ! "compact_at": "much" is no limit; write a share such as 60%, or tokens such as 400k.
 /settings nothing 1
@@ -91,6 +91,10 @@
     after two turns: · Context: SOME of 128k tokens. This session sent 300 (0 from cache) and got 30.
     while it works: · Context: SOME of 128k tokens. This session sent 400 (0 from cache) and got 40.
     while it asks: · Context: SOME of 128k tokens. This session sent 500 (0 from cache) and got 50.
+/status
+    always: · This session:
+/cd
+    always: · This session works in ~/work.
 /copy
     new: (There is nothing to copy yet.)
     after two turns, while it works, forked: copied "They are still there." | (Copied the last answer.)
@@ -107,14 +111,18 @@
     after two turns, forked, rewound: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)
     while it works: copied "sleep 60" | (Copied the last command.)
     while it asks: copied "touch asked" | (Copied the last command.)
+/copy 2
+    new, rewound: (There is nothing to copy yet.)
+    after two turns, while it works, forked: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
+    while it asks: copied "They are still there." | (Copied an earlier answer.)
 /copy that
-    always: ! /copy takes code, output or command, or nothing for the last answer.
+    always: ! /copy takes code, output or command, a number for an earlier answer, or nothing for the last one.
 /find zebra
     always: (Nothing here says "zebra".)
 /find numbers
     new: (Nothing here says "numbers".)
-    after two turns, while it works, while it asks, rewound: (1 of 2 from the end. Ctrl-F goes to the one before.)
-    forked: (1 of 3 from the end. Ctrl-F goes to the one before.)
+    after two turns, while it works, while it asks, rewound: (1 of 3 from the end. Ctrl-F goes to the one before.)
+    forked: (1 of 4 from the end. Ctrl-F goes to the one before.)
 /rename
     always: ! Give it a name: /rename NAME.
 /rename A name
@@ -153,5 +161,10 @@
 /resume
     new, after two turns, while it works, while it asks: [This folder has no other sessions: 1 lines, Sessions of every folder]
     forked, rewound: [1 other session in this folder: 2 lines, write numbers]
+/resume zebra
+    new, after two turns, while it works, while it asks: · There are no other sessions.
+    forked, rewound: [1 other session: 0 lines, ]
+/vim plain
+    always: (editor_mode is plain from now on.)
 /nope
     always: ! There is no command /nope. /help lists them.

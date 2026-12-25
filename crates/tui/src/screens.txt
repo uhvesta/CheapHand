@@ -435,7 +435,7 @@ cheaphand 0.2.0
 ────────────────────────────────────────────────────────────────────────
 › /compact      summarize to free up context
   /context      what fills the context
-  /copy         copy the last answer, or part of it
+  /copy         copy the last answer, part of it, or an earlier one
   Enter takes it, Tab writes it out, Esc closes the list
 › /co
 ~/shop                                           gpt-x high · 12.3k/160k
@@ -619,6 +619,32 @@ Settings  the
 › theme         auto
   The colors.
   Enter or a click picks, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== the keys
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+────────────────────────────────────────────────────────────────────────
+  /            commands               Up, Ctrl-R   earlier messages
+  @            name a file            Ctrl-G       write in your editor
+  !            run a command          Ctrl-V       paste a picture
+  Shift-Tab    chat, plan, autopilot  Ctrl-O       open or fold all
+  Ctrl-P       what runs unasked      Ctrl-T       open or fold thoughts
+  Alt-P        pick a model           Ctrl-F       look for words
+  Esc          stop                   Tab          the block before
+  Esc Esc      go back to a message   Ctrl-Y       copy the last answer
+  Ctrl-C twice leave                  Ctrl-B       to the background
+  Shift-Enter  new line, or Ctrl-J    PgUp, PgDn   scroll
+  Ctrl-Q       send after this turn   Ctrl-L       draw anew
+  Ctrl-S       set the message aside  Ctrl-Z       put cheaphand aside
 › Ask for something, or / for commands
 ~/shop                                           gpt-x high · 12.3k/160k
 

@@ -37,6 +37,8 @@ impl Screen {
             let (lines, hits) = question(q, who, more, self.chat.answer_at, width, room);
             self.hits.extend(hits);
             lines
+        } else if self.shows_keys {
+            keys(width)
         } else {
             let queue = &self.chat.queue;
             let mut out = Vec::new();
@@ -180,6 +182,51 @@ impl Screen {
         }
         l
     }
+}
+
+/// The keys at a glance, in as many columns as there is room for.
+fn keys(width: usize) -> Vec<Line> {
+    const KEYS: [(&str, &str); 24] = [
+        ("/", "commands"),
+        ("@", "name a file"),
+        ("!", "run a command"),
+        ("Shift-Tab", "chat, plan, autopilot"),
+        ("Ctrl-P", "what runs unasked"),
+        ("Alt-P", "pick a model"),
+        ("Esc", "stop"),
+        ("Esc Esc", "go back to a message"),
+        ("Ctrl-C twice", "leave"),
+        ("Shift-Enter", "new line, or Ctrl-J"),
+        ("Ctrl-Q", "send after this turn"),
+        ("Ctrl-S", "set the message aside"),
+        ("Up, Ctrl-R", "earlier messages"),
+        ("Ctrl-G", "write in your editor"),
+        ("Ctrl-V", "paste a picture"),
+        ("Ctrl-O", "open or fold all"),
+        ("Ctrl-T", "open or fold thoughts"),
+        ("Ctrl-F", "look for words"),
+        ("Tab", "the block before"),
+        ("Ctrl-Y", "copy the last answer"),
+        ("Ctrl-B", "to the background"),
+        ("PgUp, PgDn", "scroll"),
+        ("Ctrl-L", "draw anew"),
+        ("Ctrl-Z", "put cheaphand aside"),
+    ];
+    const WIDE: usize = 36;
+    let columns = (width / WIDE).clamp(1, 3);
+    let rows = KEYS.len().div_ceil(columns);
+    (0..rows)
+        .map(|r| {
+            let mut l = Line::default();
+            for (i, (key, about)) in KEYS.iter().skip(r).step_by(rows).enumerate() {
+                let pad = (i * WIDE).saturating_sub(l.width());
+                l.add(" ".repeat(pad), TEXT);
+                l.add(format!("  {key:<12} "), ACCENT);
+                l.add(*about, QUIET);
+            }
+            l
+        })
+        .collect()
 }
 
 fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>, Vec<Hit>) {

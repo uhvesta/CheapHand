@@ -97,6 +97,8 @@ pub struct Goal {
     pub why: String,
 }
 
+/// The title of the list of what was sent before.
+const EARLIER: &str = "Earlier messages";
 /// How long a word at the edge of the window stays, in milliseconds.
 const FLASH: u64 = 3000;
 /// How long after a first Escape or Ctrl-C a second one counts with it.
@@ -175,6 +177,10 @@ pub struct Chat {
     /// The event that is waited for to show it as a list.
     shows: Option<Shows>,
     choosing: Choosing,
+    /// Thoughts are open, or folded, whatever the rest is.
+    thoughts: Option<bool>,
+    /// Which session is looked for, once their list is there.
+    pub(crate) seeks: String,
     /// Where the settings list was left.
     setting: String,
     /// What was looked for last, and which place it was at.
@@ -264,6 +270,8 @@ impl Chat {
             can_back: String::new(),
             shows: None,
             choosing: Choosing::default(),
+            thoughts: None,
+            seeks: String::new(),
             setting: String::new(),
             sought: None,
             found: None,
@@ -505,8 +513,11 @@ impl Chat {
         true
     }
 
-    /// The list of earlier messages.
+    /// The list of earlier messages, or in it the one before.
     pub fn look_through_history(&mut self) {
+        if let Some(m) = self.menu.as_mut().filter(|m| m.title == EARLIER) {
+            return m.step(false);
+        }
         let items: Vec<_> = self
             .history
             .latest()
@@ -516,7 +527,7 @@ impl Chat {
         if items.is_empty() {
             return self.flash("There are no earlier messages here.");
         }
-        self.menu = Some(Menu::new("Earlier messages", items).searched());
+        self.menu = Some(Menu::new(EARLIER, items).searched());
     }
 
     /// Sends what is in the message box, or does what it says. With `queue` a message waits for
@@ -585,23 +596,43 @@ impl Chat {
         if self.busy {
             return self.tell(Command::Abort);
         }
-        if self.draft.is_empty() && self.has_talk() {
-            if self.last_escape.is_some_and(|t| self.now < t + TWICE) {
-                self.last_escape = None;
-                return self.travel(Trip::Rewind);
-            }
-            self.last_escape = Some(self.now);
-            self.flash("Esc again goes back to an earlier message.");
+        let typed = !self.draft.is_empty();
+        if !typed && !self.has_talk() {
+            return;
         }
+        if self.last_escape.is_some_and(|t| self.now < t + TWICE) {
+            self.last_escape = None;
+            if typed {
+                return self.put_away();
+            }
+            return self.travel(Trip::Rewind);
+        }
+        self.last_escape = Some(self.now);
+        self.flash(if typed {
+            "Esc again empties the message box. Up brings it back."
+        } else {
+            "Esc again goes back to an earlier message."
+        });
     }
 
-    /// Empties the message box, and with nothing in it leaves the second time.
+    /// Empties the message box. Up finds what was in it.
+    fn put_away(&mut self) {
+        let text = std::mem::take(&mut self.draft);
+        self.history.keep(&text);
+        self.write("");
+        self.menu = None;
+    }
+
+    /// Empties the message box, else stops the turn, and with nothing of that to do leaves the
+    /// second time.
     pub fn interrupt(&mut self) {
         if self.menu.as_ref().is_some_and(|m| !m.typed) {
             self.menu = None;
         } else if !self.draft.is_empty() {
-            self.write("");
-            self.menu = None;
+            self.put_away();
+        } else if self.busy && !self.warned() {
+            self.last_break = Some(self.now);
+            self.tell(Command::Abort);
         } else if self.warned() {
             self.leave(Leaving::Close);
         } else {
@@ -661,7 +692,13 @@ impl Chat {
             _ if usual == Shown::Some => Shown::Some,
             _ => Shown::Line,
         };
-        let open = e.open.unwrap_or((usual == Shown::All) != turned);
+        let thoughts = self
+            .thoughts
+            .filter(|_| matches!(e.body, Body::Thinking(_)));
+        let open = e
+            .open
+            .or(thoughts)
+            .unwrap_or((usual == Shown::All) != turned);
         if open { Shown::All } else { least }
     }
 
@@ -732,8 +769,30 @@ impl Chat {
         }
     }
 
+    /// Opens every thought, or folds them all again.
+    pub fn turn_thoughts(&mut self, turned: bool) {
+        let at = |e: &Entry| matches!(e.body, Body::Thinking(_));
+        let all: Vec<_> = (0..self.entries.len())
+            .filter(|i| at(&self.entries[*i]))
+            .collect();
+        let open = match all.last() {
+            Some(i) => self.shown(*i, turned) != Shown::All,
+            None => !self.thoughts.unwrap_or_default(),
+        };
+        self.thoughts = Some(open);
+        for i in all {
+            self.entries[i].open = None;
+        }
+        self.flash(if open {
+            "Thoughts are open."
+        } else {
+            "Thoughts are folded."
+        });
+    }
+
     /// The entries go with the rest again.
     pub fn unfold_all(&mut self) {
+        self.thoughts = None;
         for e in &mut self.entries {
             (e.open, e.apart) = (None, false);
         }

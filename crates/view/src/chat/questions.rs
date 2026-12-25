@@ -169,8 +169,19 @@ impl Chat {
 
     /// Gives the answer that `key` stands for. `false` when it stands for none, or it is too soon.
     pub fn answer_key(&mut self, key: char) -> bool {
-        let choices = self.questions.first().map(Asked::choices);
-        let at = choices.and_then(|c| c.iter().position(|c| c.key == key));
+        let q = self.questions.first();
+        let choices = q.map(Asked::choices).unwrap_or_default();
+        let at = match (q.map(|q| &q.subject), key.to_digit(10)) {
+            // Fingers that know other programs of this kind count: yes, yes for the session, no.
+            // The answer that holds for good has to be picked by its own key.
+            (Some(Subject::Permission { .. }), Some(n)) => choices
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.answer != Answer::Always(Keep::Project))
+                .nth((n as usize).wrapping_sub(1))
+                .map(|(i, _)| i),
+            _ => choices.iter().position(|c| c.key == key),
+        };
         at.is_some_and(|at| self.answer(at))
     }
 

@@ -16,6 +16,7 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use serde_json::json;
 
+use crate::keys::Act;
 use crate::screen::Screen;
 use crate::theme::Theme;
 
@@ -659,6 +660,219 @@ fn text_is_selected_with_its_wrapped_lines_whole() {
 }
 
 #[test]
+fn keys_known_from_shells_and_from_other_programs_of_this_kind() {
+    let mut t = T::new();
+    // ? shows the keys, and the next key goes on.
+    t.write("?");
+    t.check("the keys");
+    t.write("?");
+    assert_eq!((t.s.shows_keys, t.s.editor.text()), (false, ""));
+    t.write("?");
+    t.write("why?");
+    assert_eq!((t.s.shows_keys, t.s.editor.text()), (false, "why?"));
+    // Ctrl-S sets it aside for another message, and brings it back.
+    t.ctrl('s');
+    assert_eq!(t.s.editor.text(), "");
+    t.write("first");
+    t.ctrl('s');
+    assert_eq!(t.s.editor.text(), "why?");
+    t.ctrl('s');
+    assert_eq!(t.s.editor.text(), "first");
+    // What is cut comes back with Ctrl-Y.
+    t.write(" second");
+    t.ctrl('w');
+    t.ctrl('u');
+    assert_eq!(t.s.editor.text(), "");
+    t.ctrl('y');
+    assert_eq!(t.s.editor.text(), "first ");
+    assert!(t.copied.is_empty());
+    // Esc twice and Ctrl-C empty the box, and Up finds what was there.
+    t.press(KeyCode::Esc);
+    assert_eq!(t.s.editor.text(), "first ");
+    t.press(KeyCode::Esc);
+    assert_eq!(t.s.editor.text(), "");
+    t.write("third");
+    t.ctrl('c');
+    t.press(KeyCode::Up);
+    assert_eq!(t.s.editor.text(), "third");
+    t.press(KeyCode::Up);
+    assert_eq!(t.s.editor.text(), "first");
+    t.ctrl('n');
+    assert_eq!(t.s.editor.text(), "third");
+    t.ctrl('c');
+    // Ctrl-R goes on through what it lists.
+    t.ctrl('r');
+    t.ctrl('r');
+    t.press(KeyCode::Enter);
+    assert_eq!(t.s.editor.text(), "first");
+    t.ctrl('x');
+    let e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
+    assert_eq!(t.s.key(e), Act::Edit);
+    t.ctrl('c');
+    // Ctrl-T opens the thoughts.
+    a_task(&mut t);
+    t.ctrl('t');
+    t.row_with("The total is computed in cart.rs.");
+    t.ctrl('t');
+    t.row_with("Looking at the cart …");
+}
+
+const LEFT: MouseButton = MouseButton::Left;
+
+/// Presses the button on `col`, `row` as often as `times` says, and lets go.
+fn tap(t: &mut T, col: u16, row: u16, times: usize) {
+    t.s.chat.now += 1000;
+    for _ in 0..times {
+        t.s.chat.now += 90;
+        t.click(col, row);
+    }
+}
+
+#[test]
+fn words_and_lines_are_picked_with_more_clicks() {
+    let mut t = T::new();
+    t.size = (30, 20);
+    t.on(Event::Answer {
+        text: "See /home/me/shop/src/some/deeply/nested/cart.rs:12. It holds \"the total\", and more words."
+            .into(),
+    });
+    let row = t.row_with("/home/me");
+    tap(&mut t, 9, row, 2);
+    assert_eq!(
+        t.copied.pop().unwrap(),
+        "/home/me/shop/src/some/deeply/nested/cart.rs:12"
+    );
+    let row = t.row_with("the total");
+    let col = t.rows()[row as usize].find("total").unwrap() as u16;
+    tap(&mut t, col, row, 2);
+    assert_eq!(t.copied.pop().unwrap(), "total");
+    tap(&mut t, col, row, 3);
+    assert!(t.copied.pop().unwrap().ends_with("and more words."));
+    // Going on with the button down takes whole words.
+    t.s.chat.now += 1000;
+    t.click(col, row);
+    t.mouse(MouseEventKind::Down(LEFT), col, row);
+    t.mouse(MouseEventKind::Drag(LEFT), col + 14, row);
+    t.mouse(MouseEventKind::Up(LEFT), col + 14, row);
+    assert_eq!(t.copied.pop().unwrap(), "total\", and more");
+    // Two presses far apart are two clicks.
+    t.copied.clear();
+    tap(&mut t, col, row, 1);
+    tap(&mut t, col, row, 1);
+    assert!(t.copied.is_empty());
+}
+
+#[test]
+fn a_copy_is_what_was_written() {
+    let text = "Some words that go on over more than one line, 日本語のテキストも, and 👩‍💻 too.\n\n- one item that is longer than the window is wide\n  1. one below it\n\n```rust\nfn main() {\n    let a  =  1;      // blanks that are kept where it is wrapped\n\n    done();\n}\n```\n\n> said by another, which takes two lines at least";
+    for width in [24, 31, 44, 90] {
+        let mut t = T::new();
+        t.size = (width, 60);
+        t.on(Event::User { text: "go".into() });
+        t.on(Event::Answer { text: text.into() });
+        let from = t.row_with("Some words");
+        t.mouse(MouseEventKind::Down(LEFT), 0, from);
+        t.mouse(MouseEventKind::Drag(LEFT), width - 1, 55);
+        t.mouse(MouseEventKind::Up(LEFT), width - 1, 55);
+        let want = "Some words that go on over more than one line, 日本語のテキストも, and 👩‍💻 too.\n\n• one item that is longer than the window is wide\n  1. one below it\n\nfn main() {\n    let a  =  1;      // blanks that are kept where it is wrapped\n\n    done();\n}\n\nsaid by another, which takes two lines at least";
+        assert_eq!(t.copied.pop().unwrap(), want, "at {width}");
+    }
+}
+
+fn numbered(n: usize) -> String {
+    let lines: Vec<_> = (1..=n).map(|i| format!("Line {i} of it.")).collect();
+    lines.join("\n\n")
+}
+
+#[test]
+fn selecting_goes_on_past_the_edges() {
+    let mut t = T::new();
+    t.on(Event::Answer {
+        text: numbered(400),
+    });
+    t.draw();
+    let page = t.s.page as u16;
+    // From the end up to the first line, with the pointer held at the top.
+    let last = t.row_with("Line 400 ");
+    t.mouse(MouseEventKind::Down(LEFT), 71, last);
+    t.mouse(MouseEventKind::Drag(LEFT), 0, 0);
+    let mut turns = 0;
+    while t.s.top > 0 {
+        assert!(t.s.creeping());
+        t.s.chat.now += 60;
+        t.draw();
+        turns += 1;
+    }
+    assert!(turns < 600);
+    t.mouse(MouseEventKind::Up(LEFT), 0, 0);
+    let all = t.copied.pop().unwrap();
+    assert!(all.ends_with(&numbered(400)), "{}", &all[..200]);
+    // And down with the wheel, the button held.
+    let first = t.row_with("Line 1 ");
+    t.mouse(MouseEventKind::Down(LEFT), 0, first);
+    for _ in 0..400 {
+        t.mouse(MouseEventKind::ScrollDown, 71, page - 1);
+    }
+    t.mouse(MouseEventKind::Up(LEFT), 71, page - 1);
+    assert_eq!(t.copied.pop().unwrap(), numbered(400));
+}
+
+#[test]
+fn text_holds_still_while_it_is_selected() {
+    let mut t = T::new();
+    let mut text = numbered(60);
+    t.on(Event::Delta { text: text.clone() });
+    let row = t.row_with("Line 50 ");
+    t.mouse(MouseEventKind::Down(LEFT), 2, row);
+    for i in 61..90 {
+        let more = format!("\n\nLine {i} of it.");
+        text.push_str(&more);
+        t.on(Event::Delta { text: more });
+        assert_eq!(t.row_with("Line 50 "), row);
+    }
+    t.mouse(MouseEventKind::Drag(LEFT), 71, row + 4);
+    t.on(Event::Answer { text });
+    t.mouse(MouseEventKind::Up(LEFT), 71, row + 4);
+    assert_eq!(
+        t.copied.pop().unwrap(),
+        "Line 50 of it.\n\nLine 51 of it.\n\nLine 52 of it."
+    );
+    // Then it goes along with what is written again.
+    t.row_with("Line 89 ");
+    assert_eq!(t.s.up, 0);
+}
+
+#[test]
+fn what_is_read_stays_when_something_above_or_the_width_changes() {
+    let mut t = T::new();
+    t.on(Event::ToolStart {
+        id: "g".into(),
+        tool: "agent".into(),
+        args: "Look around".into(),
+    });
+    for i in 0..4 {
+        t.by("g", bash(&format!("s{i}"), "rg -n total src"));
+    }
+    t.on(Event::Answer { text: numbered(80) });
+    t.draw();
+    t.s.scroll(60, true);
+    let row = t.row_with("Line 45 ");
+    // The sub-agent's lines fold away once it is done.
+    t.on(end("g", true, "Done.\nagent done, 4 commands", 9));
+    assert_eq!(t.row_with("Line 45 "), row);
+    let top = t.rows()[0].clone();
+    for width in [40, 100, 60, 72] {
+        t.size.0 = width;
+        t.draw();
+    }
+    assert_eq!(t.rows()[0], top);
+    // The message box growing covers lines at the bottom and moves none.
+    let row = t.row_with("Line 45 ");
+    t.s.paste("a\nb\nc\nd");
+    assert_eq!(t.row_with("Line 45 "), row);
+}
+
+#[test]
 fn what_is_read_stays_in_view_while_more_comes() {
     let mut t = T::new();
     let text: Vec<_> = (0..60).map(|i| format!("Line {i} of it.\n")).collect();
@@ -921,21 +1135,35 @@ fn a_piece_of_a_long_answer_costs_no_more_than_one_of_a_short() {
     assert!(long < short * 6, "{short:?} and {long:?}");
 }
 
-/// How long the window takes in a long session: `cargo test --release -p cheaphand-tui -- --ignored
-/// --nocapture how_long`.
+/// What the window takes in a session of a thousand turns, each with its limit. `cargo test
+/// --release -p cheaphand-tui -- --nocapture a_long_session` tells the numbers.
 #[test]
-#[ignore = "measures"]
-fn how_long_it_takes() {
+fn a_long_session_stays_quick() {
+    const SLOWER: u32 = if cfg!(debug_assertions) { 30 } else { 1 };
     let mut t = T::new();
     t.size = (120, 50);
-    let timed = |name: &str, n: u32, f: &mut dyn FnMut(u32)| {
-        let from = std::time::Instant::now();
-        for i in 0..n {
-            f(i);
+    let turns = if SLOWER > 1 { 300 } else { 1000 };
+    let mut slow = Vec::new();
+    // The one in the middle counts, so that a pause of the machine's doesn't.
+    let mut timed = |name: &str, most: f64, n: u32, f: &mut dyn FnMut(u32)| {
+        let mut all: Vec<_> = (0..n)
+            .map(|i| {
+                let from = std::time::Instant::now();
+                f(i);
+                from.elapsed()
+            })
+            .collect();
+        all.sort_unstable();
+        let (is, most) = (
+            all[all.len() / 2],
+            std::time::Duration::from_secs_f64(most / 1000.) * SLOWER,
+        );
+        println!("{name:<40} {is:>10.1?}   at most {most:?}");
+        if is > most {
+            slow.push(format!("{name}: {is:?}"));
         }
-        println!("{name}: {:?}", from.elapsed() / n);
     };
-    timed("add a turn and draw", 1000, &mut |i| {
+    timed("adding a turn", 1.5, turns, &mut |i| {
         t.s.chat.now += 10;
         t.on(Event::User {
             text: format!("Turn {i}: fix the cart"),
@@ -953,10 +1181,10 @@ fn how_long_it_takes() {
         });
         t.draw();
     });
-    timed("draw with nothing new, 3,000 entries", 500, &mut |_| {
+    timed("drawing", 1., 200, &mut |_| {
         t.draw();
     });
-    timed("a piece of a long answer", 5000, &mut |i| {
+    timed("a piece of a long answer", 2., 1000, &mut |i| {
         t.on(Event::Delta {
             text: if i % 40 == 0 {
                 ".\n\nAnd ".into()
@@ -966,7 +1194,7 @@ fn how_long_it_takes() {
         });
         t.draw();
     });
-    timed("a line of output", 2000, &mut |i| {
+    timed("a line of output", 2., 500, &mut |i| {
         if i == 0 {
             t.on(bash("long", "make"));
         }
@@ -976,21 +1204,31 @@ fn how_long_it_takes() {
         });
         t.draw();
     });
-    timed("a key", 1000, &mut |_| t.press(KeyCode::Char('x')));
-    timed("scroll", 1000, &mut |i| {
-        t.mouse(
-            if i < 500 {
-                MouseEventKind::ScrollUp
-            } else {
-                MouseEventKind::ScrollDown
-            },
-            3,
-            3,
-        )
+    timed("a key", 1.5, 200, &mut |_| t.press(KeyCode::Char('x')));
+    timed("a step of the wheel", 1.5, 400, &mut |i| {
+        let up = i < 200;
+        let kind = [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp][usize::from(up)];
+        t.mouse(kind, 3, 3);
+        t.draw();
     });
-    timed("open everything", 2, &mut |_| t.ctrl('o'));
-    timed("another width", 4, &mut |i| {
+    let bottom = t.s.page as u16 - 1;
+    t.mouse(MouseEventKind::Down(LEFT), 3, bottom);
+    timed("a step of selecting up to the top", 3., 400, &mut |_| {
+        t.s.chat.now += 60;
+        t.mouse(MouseEventKind::Drag(LEFT), 3, 0);
+        t.draw();
+    });
+    timed("letting go of all that", 300., 1, &mut |_| {
+        t.mouse(MouseEventKind::Up(LEFT), 3, 0);
+    });
+    timed("opening everything", 200., 2, &mut |_| t.ctrl('o'));
+    timed("another width", 200., 4, &mut |i| {
         t.size.0 = 100 + i as u16;
         t.draw();
     });
+    timed("looking for a word", 100., 2, &mut |_| {
+        t.say("/find cart.rs");
+        t.draw();
+    });
+    assert!(slow.is_empty(), "{slow:?}");
 }

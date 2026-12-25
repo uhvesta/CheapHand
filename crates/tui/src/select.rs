@@ -6,8 +6,9 @@ use std::ops::Range;
 
 use cheaphand_view::Chat;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::line::{Join, width_of};
+use crate::line::{Join, Line, width_of};
 use crate::screen::Screen;
 
 /// How long the pointer stays at an edge between two steps of scrolling, in milliseconds.
@@ -20,12 +21,38 @@ pub(crate) struct Point {
     pub col: usize,
 }
 
+/// What a selection grows by: a second press takes a word, and a third a line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Unit {
+    #[default]
+    Cell,
+    Word,
+    Line,
+}
+
+/// How soon after another a press belongs to it, in milliseconds.
+const AGAIN: u64 = 400;
+
+/// The last press, for telling a second one on the same place from another.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Tap {
+    at: u64,
+    cell: (usize, usize),
+    unit: Unit,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Selection {
     from: Point,
     to: Point,
-    /// The button is still down.
+    /// What the first press took, which stays selected wherever the pointer goes.
+    first: (Point, Point),
+    unit: Unit,
+    /// The button is still down, and the pointer has moved since.
     held: bool,
+    moved: bool,
+    /// The window followed what is written when the button went down.
+    follows: bool,
     /// Where the pointer is now, for scrolling at the edges.
     row: usize,
     col: usize,
@@ -34,13 +61,16 @@ pub(crate) struct Selection {
 impl Selection {
     /// The columns `from` to `to` of a line.
     pub fn over(line: usize, from: usize, to: usize) -> Self {
+        let from = Point { line, col: from };
+        let col = to.saturating_sub(1);
         Self {
-            from: Point { line, col: from },
-            to: Point {
-                line,
-                col: to.saturating_sub(1),
-            },
+            from,
+            to: Point { line, col },
+            first: (from, from),
+            unit: Unit::Word,
             held: false,
+            moved: false,
+            follows: false,
             row: 0,
             col: 0,
         }
@@ -50,15 +80,39 @@ impl Selection {
         (self.from.min(self.to), self.from.max(self.to))
     }
 
+    /// Whether anything is selected, and not only a place pressed.
+    fn is_some(&self) -> bool {
+        self.unit != Unit::Cell || self.from != self.to
+    }
+
     /// The columns of line `n` that are selected. The cell under the pointer is one of them.
     pub fn span(&self, n: usize) -> Option<(usize, usize)> {
         let (a, b) = self.ends();
-        if (self.held && a == b) || n < a.line || n > b.line {
+        if !self.is_some() || n < a.line || n > b.line {
             return None;
         }
         let from = if n == a.line { a.col } else { 0 };
-        let to = if n == b.line { b.col + 1 } else { usize::MAX };
+        let to = if n == b.line {
+            b.col.saturating_add(1)
+        } else {
+            usize::MAX
+        };
         Some((from, to))
+    }
+
+    /// The button is down on the transcript, which then has to hold still.
+    pub fn holds(&self) -> bool {
+        self.held
+    }
+
+    /// The lines it is kept in, to move them with the text.
+    pub fn lines(&mut self) -> [&mut usize; 4] {
+        [
+            &mut self.from.line,
+            &mut self.to.line,
+            &mut self.first.0.line,
+            &mut self.first.1.line,
+        ]
     }
 }
 
@@ -104,12 +158,58 @@ fn amount(text: &str) -> String {
     }
 }
 
+/// The columns of the first and the last cell of the word at `col`. What belongs to a path, an
+/// address or a name in code is one word.
+fn word_at(l: &Line, col: usize) -> Option<(usize, usize)> {
+    let kind = |g: &str| {
+        let c = g.chars().next().unwrap_or(' ');
+        if c.is_alphanumeric() || "_-./~+@%:=?&#$".contains(c) {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut cells = Vec::new();
+    let mut at = 0;
+    for g in l.spans.iter().flat_map(|s| s.text.graphemes(true)) {
+        let w = width_of(g);
+        cells.push((at, at + w.max(1) - 1, kind(g), g));
+        at += w;
+    }
+    let on = cells.iter().position(|c| (c.0..=c.1).contains(&col))?;
+    if cells[on].0 < l.margin {
+        return None;
+    }
+    let same = |i: &usize| cells[*i].2 == cells[on].2 && cells[*i].0 >= l.margin;
+    let mut a = (0..=on).rev().take_while(same).last()?;
+    let mut b = (on..cells.len()).take_while(same).last()?;
+    // The end of a sentence isn't part of its last word.
+    if cells[on].2 == 0 {
+        let stop = |i: usize| matches!(cells[i].3, "." | ":" | "?" | "&" | "=");
+        while b > on && stop(b) {
+            b -= 1;
+        }
+        while a < on && matches!(cells[a].3, ":" | "=") {
+            a += 1;
+        }
+    }
+    Some((cells[a].0, cells[b].1))
+}
+
 impl Screen {
     pub fn mouse(&mut self, m: MouseEvent) {
         let (col, row) = (m.column as usize, m.row as usize);
         match m.kind {
-            MouseEventKind::ScrollUp => self.scroll(3, true),
-            MouseEventKind::ScrollDown => self.scroll(3, false),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                self.scroll(3, m.kind == MouseEventKind::ScrollUp);
+                // With the button down the selection goes along.
+                if let Some(s) = self.selection.as_mut().filter(|s| s.held) {
+                    (s.moved, s.row, s.col) = (true, row, col);
+                    s.follows = false;
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => self.press(col, row),
             MouseEventKind::Drag(MouseButton::Left) => self.drag(col, row),
             MouseEventKind::Up(MouseButton::Left) => self.release(col, row),
@@ -140,10 +240,16 @@ impl Screen {
         let (input, first, width) = self.input;
         if row < self.page && self.total > 0 {
             let p = self.point(col, row);
+            let unit = self.unit_of_press(col, row);
+            let first = self.around(p, unit);
             self.selection = Some(Selection {
-                from: p,
-                to: p,
+                from: first.0,
+                to: first.1,
+                first,
+                unit,
                 held: true,
+                moved: false,
+                follows: self.up == 0,
                 row,
                 col,
             });
@@ -154,57 +260,162 @@ impl Screen {
         }
     }
 
+    /// What this press takes: a word where it is the second one on this place, then a line.
+    fn unit_of_press(&mut self, col: usize, row: usize) -> Unit {
+        if row < self.page
+            && let Some((i, 0)) = self.entry_at(self.point(col, row).line)
+            && self.chat.entries[i].folds()
+        {
+            // Two quick clicks here open and fold.
+            self.tapped = Tap::default();
+            return Unit::Cell;
+        }
+        let t = self.tapped;
+        let near = t.cell.1 == row && t.cell.0.abs_diff(col) <= 1;
+        let again = t.at > 0 && self.chat.now < t.at + AGAIN && near;
+        let unit = match t.unit {
+            Unit::Cell if again => Unit::Word,
+            Unit::Word if again => Unit::Line,
+            _ => Unit::Cell,
+        };
+        self.tapped = Tap {
+            at: self.chat.now.max(1),
+            cell: (col, row),
+            unit,
+        };
+        unit
+    }
+
+    fn line(&self, n: usize) -> Option<&Line> {
+        self.lines(n, n + 1).into_iter().next().and_then(|l| l.1)
+    }
+
+    /// The first and the last of the lines that line `n` was broken into.
+    fn whole_line(&self, n: usize) -> (usize, usize) {
+        let goes_on = |n: usize| self.line(n).is_some_and(|l| l.join != Join::Not);
+        let (mut a, mut b) = (n, n);
+        while a > 0 && goes_on(a) {
+            a -= 1;
+        }
+        while goes_on(b + 1) {
+            b += 1;
+        }
+        (a, b)
+    }
+
+    /// The word or the line around a place.
+    fn around(&self, p: Point, unit: Unit) -> (Point, Point) {
+        let at = |line, col| Point { line, col };
+        match unit {
+            Unit::Cell => (p, p),
+            Unit::Line => {
+                let (a, b) = self.whole_line(p.line);
+                (at(a, 0), at(b, usize::MAX))
+            }
+            Unit::Word => {
+                let Some((a, b)) = self.line(p.line).and_then(|l| word_at(l, p.col)) else {
+                    return (p, p);
+                };
+                let (mut from, mut to) = (at(p.line, a), at(p.line, b));
+                // A long path may be broken in its middle.
+                while let Some(l) = self.line(from.line).filter(|l| l.join == Join::Tight) {
+                    if from.col > l.margin || from.line == 0 {
+                        break;
+                    }
+                    let n = from.line - 1;
+                    let end = self.line(n).map_or(0, Line::width).saturating_sub(1);
+                    let Some((a, _)) = self.line(n).and_then(|l| word_at(l, end)) else {
+                        break;
+                    };
+                    from = at(n, a);
+                }
+                while let Some(next) = self.line(to.line + 1).filter(|l| l.join == Join::Tight) {
+                    if to.col + 1 < self.line(to.line).map_or(0, Line::width) {
+                        break;
+                    }
+                    let Some((_, b)) = word_at(next, next.margin) else {
+                        break;
+                    };
+                    to = at(to.line + 1, b);
+                }
+                (from, to)
+            }
+        }
+    }
+
     fn drag(&mut self, col: usize, row: usize) {
-        let p = self.point(col, row);
         if let Some(s) = self.selection.as_mut().filter(|s| s.held) {
-            (s.to, s.row, s.col) = (p, row, col);
+            (s.moved, s.row, s.col) = (true, row, col);
+            self.stretch();
+        }
+    }
+
+    /// Selects up to where the pointer is, which may be over another text than before.
+    pub fn stretch(&mut self) {
+        let Some(s) = self.selection.as_ref().filter(|s| s.held && s.moved) else {
+            return;
+        };
+        let (unit, first) = (s.unit, s.first);
+        let (a, b) = self.around(self.point(s.col, s.row), unit);
+        if let Some(s) = &mut self.selection {
+            (s.from, s.to) = if a < first.0 {
+                (first.1, a)
+            } else {
+                (first.0, b.max(first.1))
+            };
         }
     }
 
     /// While the pointer is held at an edge, goes on in that direction.
     pub fn creep(&mut self) {
-        let Some(s) = self.selection.as_ref().filter(|s| s.held && s.from != s.to) else {
+        let Some(s) = self.selection.as_ref().filter(|s| s.held && s.moved) else {
             return;
         };
-        let back = s.row == 0 && self.top > 0;
-        let on = s.row + 1 >= self.page && self.up > 0;
+        let row = s.row;
+        let back = row == 0 && self.top > 0;
+        let on = row + 1 >= self.page && self.up > 0;
         if !(back || on) || self.chat.now < self.crept + CREEP {
             return;
         }
         self.crept = self.chat.now;
-        let col = s.col;
-        self.scroll(2, back);
-        let line = if back {
-            self.top.saturating_sub(2)
-        } else {
-            (self.top + self.page + 1).min(self.total.saturating_sub(1))
-        };
         if let Some(s) = &mut self.selection {
-            s.to = Point { line, col };
+            s.follows = false;
         }
+        // Further out goes faster.
+        let past = row.saturating_sub(self.page);
+        self.scroll(2 + past.min(6), back);
     }
 
     /// Whether the window has to be drawn again soon because the pointer is at an edge.
     pub fn creeping(&self) -> bool {
-        let held = self.selection.as_ref().is_some_and(|s| s.held);
-        held && self.total > self.page
+        let held = self.selection.as_ref();
+        held.is_some_and(|s| s.held && s.moved) && self.total > self.page
     }
 
     fn release(&mut self, col: usize, row: usize) {
         let Some(p) = self.pressed.take() else { return };
         if let Some(s) = &mut self.selection {
             s.held = false;
-            if s.from != s.to {
+            let (some, follows) = (s.is_some(), s.follows);
+            if some {
                 let text = self.selected();
                 if !text.trim().is_empty() {
                     let what = amount(&text);
                     self.chat.copy(text, &what);
                 }
-                return;
+            } else {
+                self.selection = None;
             }
-            self.selection = None;
-            // A click in the transcript opens or folds what is there.
-            if let Some((i, _)) = self.entry_at(self.point(col, row).line) {
+            let on = self.entry_at(self.point(col, row).line);
+            // The window held still while the button was down, and goes along again.
+            if follows {
+                self.up = 0;
+            }
+            // A click opens what is folded, and one on its first line folds it again. In what is
+            // open a click does nothing, so that words can be picked there.
+            if let Some((i, n)) = on.filter(|_| !some)
+                && (n == 0 || !self.is_open(i))
+            {
                 self.fold(i);
             }
             return;
@@ -239,18 +450,21 @@ impl Screen {
             let Some((from, to)) = s.span(n) else {
                 continue;
             };
-            if i > 0 {
-                out.push_str(match line.map_or(Join::Not, |l| l.join) {
-                    Join::Not => "\n",
-                    Join::Tight => "",
-                    Join::Spaced => " ",
-                });
+            match line.map_or(Join::Not, |l| l.join) {
+                _ if i == 0 => {}
+                Join::Not => {
+                    out.truncate(out.trim_end_matches(' ').len());
+                    out.push('\n');
+                }
+                Join::Tight => {}
+                Join::Spaced(n) => out.extend(std::iter::repeat_n(' ', n)),
             }
             if let Some(l) = line {
                 let [_, part, _] = l.cut(from.max(l.margin), to);
-                out.push_str(part.text().trim_end());
+                out.push_str(&part.text());
             }
         }
+        out.truncate(out.trim_end().len());
         out
     }
 

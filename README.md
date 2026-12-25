@@ -76,22 +76,25 @@ Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
-| Esc | Stop the model. Twice with nothing typed: go back to an earlier message |
-| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this project, refuse. Words instead refuse it and say why |
+| Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
+| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this project, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Ctrl-Q | Send once the turn is over. Up takes it back |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Earlier messages of this folder, one by one or to search |
 | `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
-| Drag | Select text and copy it. Hold the pointer at the top or bottom to go on past the edge |
-| Click | Open or fold a command, its output, a sub-agent or a thought; pick from a list; answer a question |
+| Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
+| Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
-| Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part |
+| Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part, and `/copy 2` the answer before. While you write, Ctrl-Y puts back what Ctrl-U, Ctrl-K or Ctrl-W cut |
 | Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first |
-| Ctrl-O | Show all that was done in full, or fold it again |
+| Ctrl-O, Ctrl-T | Show all that was done in full, or fold it again; the same for thoughts |
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
+| Ctrl-S | Set the message aside for another one, and bring it back |
+| Alt-P | Pick the model |
+| `?` | With nothing typed: the keys at a glance |
 | Ctrl-Z, Ctrl-C twice, Ctrl-D | Put it aside; end the session and leave |
 | `/` | Commands: [all of them](docs/commands.md) |
 

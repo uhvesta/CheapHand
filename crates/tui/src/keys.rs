@@ -7,11 +7,13 @@ use crate::screen::Screen;
 use crate::vim::{Vim, Went};
 
 pub(crate) const HELP: &str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages and Ctrl-R looks through them.
-Esc stops the model, and twice goes back to an earlier message. A message sent while it works reaches it at its next step; Ctrl-Q sends one once the turn is over.
+Esc or Ctrl-C stops the model, and Esc twice goes back to an earlier message. A message sent while it works reaches it at its next step; Ctrl-Q sends one once the turn is over.
 Shift-Tab goes through chat, plan and autopilot. Ctrl-P switches what runs without asking.
 !COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself. Ctrl-B moves the model's running command into the background.
 @ offers the project's files. A picture named that way is sent, and so is one that is dropped here or that Ctrl-V takes from the clipboard.
-Click a command or a thought to open or fold it, and drag over text to copy it. Tab goes from one to the next: Enter opens it, Ctrl-Y copies it. Ctrl-Y alone copies the last answer.
+Click a command or a thought to open or fold it, and drag over text to copy it. Tab goes from one to the next: Enter opens it, Ctrl-Y copies it. Ctrl-Y alone copies the last answer, and in a message puts back what Ctrl-U, Ctrl-K or Ctrl-W cut.
+Two clicks take a word and three a line. ? with nothing typed shows the keys.
+Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
 Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
 
@@ -41,17 +43,37 @@ impl Screen {
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // The keys go away with the next one, which does what it does unless it only asks that.
+        if std::mem::take(&mut self.shows_keys)
+            && matches!(k.code, KeyCode::Char('?') | KeyCode::Esc)
+        {
+            return Act::Nothing;
+        }
         if ctrl && k.code == KeyCode::Char('y') {
-            self.copy_best();
+            // As in a shell it puts back what was cut, where a message is being written.
+            let writes = !self.editor.is_empty() || self.just_cut;
+            if writes && self.editor.has_cut() && self.selection.is_none() {
+                self.editor.put_back();
+                self.typed();
+            } else {
+                self.copy_best();
+            }
             return Act::Nothing;
         }
         self.selection = None;
+        self.just_cut = ctrl && matches!(k.code, KeyCode::Char('u' | 'k' | 'w'));
+        if std::mem::take(&mut self.begun) {
+            return self.second_key(k);
+        }
         if ctrl && let KeyCode::Char(c) = k.code {
             match c {
                 'c' => self.chat.interrupt(),
                 'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
                 'f' => self.chat.find(""),
                 'o' => self.show_all(),
+                't' => self.chat.turn_thoughts(self.whole),
+                's' => self.set_aside(),
+                'x' => self.begun = true,
                 'p' => self.chat.next_permissions(),
                 'r' => self.chat.look_through_history(),
                 'q' => self.submit(true),
@@ -76,6 +98,22 @@ impl Screen {
                 self.chat.next_mode();
                 return Act::Nothing;
             }
+            KeyCode::Home if ctrl => {
+                self.up = self.total;
+                return Act::Nothing;
+            }
+            KeyCode::End if ctrl => {
+                self.up = 0;
+                return Act::Nothing;
+            }
+            KeyCode::Char('p') if alt => {
+                self.chat.command("model");
+                return Act::Nothing;
+            }
+            KeyCode::Up | KeyCode::Down if alt && self.editor.is_empty() => {
+                self.step(k.code == KeyCode::Up);
+                return Act::Nothing;
+            }
             _ => {}
         }
         if self.chat.menu.is_some() && self.menu_key(k) {
@@ -89,6 +127,33 @@ impl Screen {
         }
         self.edit(k, ctrl, alt);
         Act::Nothing
+    }
+
+    /// The key after Ctrl-X, which some know from their shell and other programs of this kind.
+    fn second_key(&mut self, k: KeyEvent) -> Act {
+        match k.code {
+            KeyCode::Char('e') => return Act::Edit,
+            KeyCode::Char('b') => self.chat.to_background(),
+            _ => {}
+        }
+        Act::Nothing
+    }
+
+    /// Puts the message aside for another one, or brings it back.
+    fn set_aside(&mut self) {
+        let text = self.editor.text().to_owned();
+        let back = std::mem::replace(&mut self.aside, text);
+        if self.aside.is_empty() && back.is_empty() {
+            return;
+        }
+        self.editor.set(&back);
+        self.typed();
+        self.chat
+            .flash(match (self.aside.is_empty(), back.is_empty()) {
+                (false, true) => "Set aside. Ctrl-S brings it back.",
+                (false, false) => "Took the other message. Ctrl-S brings this one back.",
+                _ => "Here it is again.",
+            });
     }
 
     fn vim_key(&mut self, k: KeyEvent) -> bool {
@@ -139,6 +204,9 @@ impl Screen {
             (KeyCode::Esc, Some(_)) => self.cursor = None,
             (KeyCode::End, _) if self.up > 0 => self.up = 0,
             (KeyCode::Home, _) if self.total > self.page => self.up = self.total,
+            (KeyCode::Char('?'), _) if self.chat.questions.is_empty() && !self.vim.normal => {
+                self.shows_keys = true;
+            }
             _ if self.chat.questions.is_empty() => return false,
             (KeyCode::Up, None) => self.chat.step_answer(true),
             (KeyCode::Down, None) => self.chat.step_answer(false),
@@ -199,6 +267,12 @@ impl Screen {
                 'd' => e.delete(),
                 'h' => e.delete_word_left(),
                 'j' => e.insert("\n"),
+                'n' => {
+                    if !e.vertical(false, width) {
+                        self.chat.recall(false);
+                        return;
+                    }
+                }
                 'k' => e.cut_to_end(),
                 'u' => e.cut_to_start(),
                 'w' => e.cut_word(),

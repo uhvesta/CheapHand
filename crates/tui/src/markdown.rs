@@ -163,7 +163,7 @@ impl Writer {
             Tag::BlockQuote(_) => {
                 self.gap();
                 self.frames.push(Frame {
-                    first: None,
+                    first: Some("│ ".to_owned()),
                     rest: "│ ".to_owned(),
                     look: FAINT,
                 });
@@ -340,16 +340,17 @@ impl Writer {
         };
         // A mark such as `1.` is text, and what stands before it isn't.
         let mut open = true;
+        // How far in an item stands belongs to a list; before a block it is only where it is drawn.
+        let quote = |f: &Frame| f.look == FAINT;
+        let marked = self.frames.iter().any(|f| f.first.is_some() && !quote(f));
         for f in &mut self.frames {
-            if let Some(mark) = f.first.take() {
+            let first = f.first.take();
+            if first.is_some() && !quote(f) {
                 open = false;
-                out.add(mark, f.look);
-            } else {
-                if open {
-                    out.margin += width_of(&f.rest);
-                }
-                out.add(&f.rest, f.look);
+            } else if open && (!marked || quote(f)) {
+                out.margin += width_of(&f.rest);
             }
+            out.add(first.unwrap_or_else(|| f.rest.clone()), f.look);
         }
         if open {
             out.margin += line.margin;
@@ -498,11 +499,11 @@ mod tests {
         );
         let all: Vec<_> = ls.iter().map(|l| (l.text(), l.join, l.margin)).collect();
         assert_eq!(all[0], ("one two".into(), Join::Not, 0));
-        assert_eq!(all[1], ("three four".into(), Join::Spaced, 0));
+        assert_eq!(all[1], ("three four".into(), Join::Spaced(1), 0));
         assert_eq!(all[3], ("• five six".into(), Join::Not, 0));
-        assert_eq!(all[4], ("  seven".into(), Join::Spaced, 2));
+        assert_eq!(all[4], ("  seven".into(), Join::Spaced(1), 2));
         assert_eq!(all[7], ("  nine ten".into(), Join::Not, 2));
-        assert_eq!(all[8], ("  eleven".into(), Join::Spaced, 2));
+        assert_eq!(all[8], ("  eleven".into(), Join::Spaced(1), 2));
     }
 
     #[test]

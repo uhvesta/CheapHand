@@ -36,6 +36,11 @@ impl History {
         new
     }
 
+    /// Keeps what was typed and not sent, so that going back finds it. It isn't written anywhere.
+    pub(crate) fn keep(&mut self, text: &str) {
+        self.add(text.trim());
+    }
+
     /// The user types something of their own again.
     pub(crate) fn rest(&mut self) {
         self.at = self.said.len();

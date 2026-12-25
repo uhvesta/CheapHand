@@ -135,18 +135,24 @@ impl Drop for Held {
     }
 }
 
-fn theme_of(name: &str, colorblind: bool) -> Theme {
+/// Whether the terminal's background is light. Only before the window has the terminal can it be
+/// asked, since its answer comes as if it were typed.
+fn is_light() -> bool {
+    let mut ask = QueryOptions::default();
+    ask.timeout = Duration::from_millis(300);
+    theme_mode(ask).is_ok_and(|m| m == ThemeMode::Light)
+}
+
+fn theme_of(name: &str, colorblind: bool, background: Option<bool>) -> Theme {
     if clipboard::set("NO_COLOR") {
         return Theme::plain();
     }
     let depth = std::env::var("COLORTERM").unwrap_or_default();
     let exact = depth.contains("truecolor") || depth.contains("24bit");
-    let mut ask = QueryOptions::default();
-    ask.timeout = Duration::from_millis(300);
     let light = match name {
         "light" => true,
         "dark" => false,
-        _ => theme_mode(ask).is_ok_and(|m| m == ThemeMode::Light),
+        _ => background.unwrap_or_default(),
     };
     let theme = if light {
         Theme::light(exact)
@@ -176,11 +182,16 @@ struct App {
     titled: String,
     leaving: Option<Leaving>,
     status: Status,
+    /// Whether the terminal's background is light, where it was asked.
+    background: Option<bool>,
 }
 
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
 pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
-    let theme = theme_of(&st.theme, st.colorblind);
+    let plain = clipboard::set("NO_COLOR");
+    let known = plain || matches!(st.theme.as_str(), "dark" | "light");
+    let background = (!known).then(is_light);
+    let theme = theme_of(&st.theme, st.colorblind, background);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     let (said, history) = Said::open(&st.home, &st.cwd);
     chat.history = History::new(history);
@@ -207,6 +218,7 @@ pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
         titled: String::new(),
         leaving: None,
         status: Status::default(),
+        background,
     };
     let done = app.turn(answered).await;
     drop(held);
@@ -253,6 +265,7 @@ impl App {
             self.screen.chat.now = self.from.elapsed().as_millis() as u64;
             self.carry_out()?;
             self.status.look(&self.screen.chat, &told);
+            self.recolor();
             if self.leaving.is_some() {
                 break;
             }
@@ -348,6 +361,22 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Takes on the colors that the settings name by now.
+    fn recolor(&mut self) {
+        let c = &self.screen.chat;
+        let (name, colorblind) = (c.setting("theme"), c.setting("colorblind") == "true");
+        if name.is_empty() || (name == self.st.theme && colorblind == self.st.colorblind) {
+            return;
+        }
+        // Where the terminal wasn't asked, the colors stay as they are.
+        if name == "auto" && self.background.is_none() && self.st.theme != "auto" {
+            self.background = Some(self.st.theme == "light");
+        }
+        name.clone_into(&mut self.st.theme);
+        self.st.colorblind = colorblind;
+        self.screen.theme = theme_of(&self.st.theme, colorblind, self.background);
     }
 
     /// How soon the window changes by itself, if it does.

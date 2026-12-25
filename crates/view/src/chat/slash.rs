@@ -6,7 +6,7 @@ use cheaphand_text::{count, credits, first_line, image_word, match_files};
 use super::ask::Says;
 use super::travel::Trip;
 use super::{Ask, Chat, Leaving, Shows};
-use crate::commands::{INIT, builtins, known, review};
+use crate::commands::{INIT, builtins, known, review, setting_of};
 use crate::entry::Body;
 use crate::menu::{Item, Menu, Pick};
 use crate::show::code_blocks;
@@ -229,6 +229,11 @@ impl Chat {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         let Some(command) = known(name) else {
+            // What the user keeps under a name comes before what others call something.
+            if let Some(key) = setting_of(name).filter(|_| !self.keeps(name)) {
+                self.name_setting(format!("{key} {rest}").trim_end());
+                return true;
+            }
             return self.kept(name, rest);
         };
         match command {
@@ -260,9 +265,24 @@ impl Chat {
                 self.send(Command::Permissions { mode });
             }
             "settings" => self.name_setting(rest),
-            "new" => self.open(""),
+            "new" => {
+                self.open("");
+                if !rest.is_empty() {
+                    self.send(Command::Prompt {
+                        text: rest.to_owned(),
+                        queue: false,
+                    });
+                }
+            }
+            "cd" => self.go_to_folder(rest),
             "resume" => {
-                let cwd = self.cwd.clone();
+                rest.clone_into(&mut self.seeks);
+                // One that is named may be of any folder.
+                let cwd = if rest.is_empty() {
+                    self.cwd.clone()
+                } else {
+                    String::new()
+                };
                 self.ask(Ask::Sessions { cwd });
             }
             "rewind" => self.travel(Trip::Rewind),
@@ -283,6 +303,11 @@ impl Chat {
             }),
             "context" => self.tell_open(Command::Context),
             "usage" => self.tell_usage(),
+            "status" => self.tell_status(),
+            "doctor" => self.send(Command::Shell {
+                command: "cheaphand doctor".to_owned(),
+                share: false,
+            }),
             "copy" => self.copy_named(rest),
             "find" => {
                 self.find(rest);
@@ -340,6 +365,66 @@ impl Chat {
             _ => return false,
         }
         true
+    }
+
+    fn keeps(&self, name: &str) -> bool {
+        let mut all = self.folder.commands.iter().chain(&self.folder.skills);
+        all.any(|k| k.name == name)
+    }
+
+    /// Starts a new session in `folder`, named from the one there is.
+    fn go_to_folder(&mut self, folder: &str) {
+        if folder.is_empty() {
+            return self.note(format!("This session works in {}.", self.place()));
+        }
+        let to = match folder.strip_prefix('~') {
+            Some(rest) => format!("{}{rest}", self.home),
+            None if folder.starts_with('/') => folder.to_owned(),
+            None => format!("{}/{folder}", self.cwd),
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for p in to.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                p => parts.push(p),
+            }
+        }
+        self.cwd = format!("/{}", parts.join("/"));
+        self.files_since = None;
+        self.open("");
+    }
+
+    fn tell_status(&mut self) {
+        let mut rows = vec![("Version", cheaphand_protocol::VERSION.to_owned())];
+        let session = if self.title.is_empty() {
+            self.session.clone()
+        } else {
+            format!("{}, {}", self.title, self.session)
+        };
+        rows.push(("Session", session));
+        rows.push(("Folder", self.place()));
+        rows.push(("Model", format!("{} {}", self.model, self.effort)));
+        rows.push(("Works as", self.mode.name().to_owned()));
+        rows.push(("Without asking", self.permissions.name().to_owned()));
+        let u = self.usage;
+        rows.push((
+            "Context",
+            format!("{} of {} tokens", count(u.context), count(u.limit)),
+        ));
+        if !self.servers.is_empty() {
+            let names: Vec<_> = self.servers.iter().map(|s| s.name.as_str()).collect();
+            rows.push(("MCP servers", names.join(", ")));
+        }
+        let path = cheaphand_text::tilde(&self.settings.path, &self.home);
+        rows.push(("Settings", path));
+        let mut text = "This session:".to_owned();
+        for (name, value) in rows {
+            text.push_str(&format!("\n  {name}: {}", value.trim()));
+        }
+        self.note(text);
     }
 
     /// What is in the folder is looked up anew each time it is told.
@@ -455,12 +540,19 @@ impl Chat {
         let latest = self.entries.iter().rev();
         let found = match what {
             "code" => return self.copy_code(),
-            "" => latest
-                .filter_map(|e| match &e.body {
-                    Body::Answer(t) => Some((t.clone(), "the last answer")),
+            n if n.is_empty() || n.parse::<usize>().is_ok_and(|n| n > 0) => {
+                let n = n.parse().unwrap_or(1);
+                let mut answers = latest.filter_map(|e| match &e.body {
+                    Body::Answer(t) => Some(t.clone()),
                     _ => None,
-                })
-                .next(),
+                });
+                let what = if n == 1 {
+                    "the last answer"
+                } else {
+                    "an earlier answer"
+                };
+                answers.nth(n - 1).map(|t| (t, what))
+            }
             "output" => latest
                 .filter_map(|e| e.call())
                 .map(|c| crate::clean(c.result().0).into_owned())
@@ -472,7 +564,7 @@ impl Chat {
                 .map(|c| (c.args.clone(), "the last command")),
             _ => {
                 return self
-                    .error("/copy takes code, output or command, or nothing for the last answer.");
+                    .error("/copy takes code, output or command, a number for an earlier answer, or nothing for the last one.");
             }
         };
         match found {

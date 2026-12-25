@@ -74,14 +74,14 @@ pub(crate) struct Span {
     pub look: Look,
 }
 
-/// How a line goes on from the one before: not at all, or because that was too long, with or
-/// without a space where it was broken.
+/// How a line goes on from the one before: not at all, or because that was too long, with so many
+/// spaces where it was broken as the text has there, or none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Join {
     #[default]
     Not,
     Tight,
-    Spaced,
+    Spaced(usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -221,11 +221,11 @@ pub(crate) fn breaks(text: &str, width: usize) -> Vec<(Range<usize>, Join)> {
                 };
                 out.push((from..stop, join));
                 from = at + text[at..].len() - text[at..].trim_start_matches(' ').len();
-                join = Join::Spaced;
+                join = Join::Spaced(from - stop);
             } else if let Some((stop, next)) = word {
                 out.push((from..stop, join));
                 from = next;
-                join = Join::Spaced;
+                join = Join::Spaced(next - stop);
             } else {
                 // One that is wider than all there is has to go somewhere.
                 let stop = if at == from { end } else { at };

@@ -155,6 +155,16 @@ impl Chat {
                 let list: SessionList = read(v)?;
                 self.offer_sessions(&list.sessions, &cwd);
             }
+            Ask::Set {
+                key,
+                value,
+                show: false,
+            } => {
+                self.settings = read::<SettingsView>(v)?;
+                if key == self.setting {
+                    self.flash(format!("{key} is {value} from now on."));
+                }
+            }
             Ask::Settings { show } | Ask::Set { show, .. } => {
                 self.settings = read::<SettingsView>(v)?;
                 if show {
@@ -280,7 +290,11 @@ impl Chat {
             (true, n) => format!("{} in this folder", plural(n, "other session")),
             (false, n) => plural(n, "other session"),
         };
-        self.menu = Some(Menu::new(title, items).searched());
+        let mut menu = Menu::new(title, items).searched();
+        for c in std::mem::take(&mut self.seeks).chars() {
+            menu.seek(Some(c));
+        }
+        self.menu = Some(menu);
     }
 }
 

@@ -762,3 +762,83 @@ fn a_rule_is_added_and_shown() {
     assert_eq!(t.labels().last().unwrap(), "allow bash(npm test:*)");
     assert!(t.say("/allow").is_empty());
 }
+
+#[test]
+fn numbers_answer_as_in_other_programs_but_never_for_good() {
+    let suggest = [vec!["bash(make:*)".to_owned()], Vec::new()];
+    for (suggest, keys) in suggest.into_iter().zip([
+        &[
+            ('1', "once", "session"),
+            ('2', "always", "session"),
+            ('3', "deny", "session"),
+        ][..],
+        &[('1', "once", "session"), ('2', "deny", "session")],
+    ]) {
+        for (key, decision, keep) in keys {
+            let mut t = T::new();
+            t.on(Event::Permission {
+                id: "q".into(),
+                call: "c".into(),
+                tool: "bash".into(),
+                detail: "make".into(),
+                why: String::new(),
+                suggest: suggest.clone(),
+            });
+            t.0.now += 5000;
+            assert!(!t.0.answer_key('9'));
+            assert!(t.0.answer_key(*key));
+            let a = t.asks();
+            assert_eq!(a[0].1["decision"], *decision, "{key}");
+            assert_eq!(a[0].1["keep"], *keep);
+        }
+    }
+}
+
+#[test]
+fn a_break_stops_the_turn_first() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.0.interrupt();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+    t.0.interrupt();
+    let left = |e: &Effect| matches!(e, Effect::Leave(Leaving::Close));
+    assert!(t.0.effects().iter().any(left));
+}
+
+#[test]
+fn names_from_elsewhere_do_what_they_do_there() {
+    let mut t = T::new();
+    t.say("/clear fix the build");
+    t.on(Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    let a = t.asks();
+    assert_eq!(a.last().unwrap().1["text"], "fix the build");
+    t.on(Event::Answer { text: "one".into() });
+    t.on(Event::Answer { text: "two".into() });
+    t.0.typed("/copy 2", 7);
+    t.0.submit(false);
+    let copied = |e: &Effect| matches!(e, Effect::Copy(t) if t == "one");
+    assert!(t.0.effects().iter().any(copied));
+    t.say("/status");
+    assert!(t.noted().contains("Folder: ~/shop"), "{}", t.noted());
+    let a = t.say("/notifications off");
+    assert_eq!(
+        (&a[0].1["key"], &a[0].1["value"]),
+        (&json!("notify"), &json!("off"))
+    );
+    // The user's own command of that name is the one that is meant.
+    t.0.folder.commands = vec![Kept {
+        name: "notifications".into(),
+        ..Kept::default()
+    }];
+    assert_eq!(method(&t.say("/notifications off")), ["session.run"]);
+    let a = t.say("/cd ../other/./x");
+    assert_eq!(a.last().unwrap().1["cwd"], "/home/me/other/x");
+    assert_eq!(t.0.cwd, "/home/me/other/x");
+}

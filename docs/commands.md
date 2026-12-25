@@ -17,8 +17,9 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/deny [project\|everywhere] RULE` | Never run this |
 | `/yolo` | Run everything without asking, or stop doing so |
 | `/settings [KEY VALUE]` | See and change the settings |
-| `/new` | Start a new session |
-| `/resume` | Go on with an earlier session |
+| `/new [MESSAGE]` | Start a new session |
+| `/cd [FOLDER]` | Start a new session in another folder |
+| `/resume [WORDS]` | Go on with an earlier session |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/undo` | Put back the files the last turn changed |
 | `/fork` | Go on in a copy, from here or an earlier message |
@@ -29,7 +30,9 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/compact [WHAT TO KEEP]` | Summarize to free up context |
 | `/context` | What fills the context |
 | `/usage` | Tokens of this session |
-| `/copy [code\|output\|command]` | Copy the last answer, or part of it |
+| `/status` | The version, the session and how it is set up |
+| `/doctor` | Check that everything it needs is there |
+| `/copy [code\|output\|command\|NUMBER]` | Copy the last answer, part of it, or an earlier one |
 | `/find WORDS` | Look for words in the conversation, the last first |
 | `/rename NAME` | Name this session |
 | `/export [FILE]` | Write the conversation to a Markdown file |
@@ -51,7 +54,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 
-Some answer to the names they have elsewhere: `/exit` for `/quit`, `/clear` for `/new`, `/reset` for `/new`, `/continue` for `/resume`, `/sessions` for `/resume`, `/branch` for `/fork`, `/config` for `/settings`, `/models` for `/model`, `/allow-all` for `/yolo`, `/cost` for `/usage`, `/stats` for `/usage`, `/loop` for `/every`, `/search` for `/find`, `/bashes` for `/tasks`, `/agent` for `/agents`, `/profiles` for `/profile`, `/signin` for `/login`, `/checkpoint` for `/rewind`.
+Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
 
 ## What was tried
 

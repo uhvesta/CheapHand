@@ -27,8 +27,9 @@ const BUILTINS: &[Builtin] = &[
     c("deny", "[project|everywhere] RULE", "never run this"),
     c("yolo", "", "run everything without asking, or stop doing so"),
     c("settings", "[KEY VALUE]", "see and change the settings"),
-    c("new", "", "start a new session"),
-    c("resume", "", "go on with an earlier session"),
+    c("new", "[MESSAGE]", "start a new session"),
+    c("cd", "[FOLDER]", "start a new session in another folder"),
+    c("resume", "[WORDS]", "go on with an earlier session"),
     c("rewind", "", "go back to an earlier message, with or without the files"),
     c("undo", "", "put back the files the last turn changed"),
     c("fork", "", "go on in a copy, from here or an earlier message"),
@@ -39,7 +40,9 @@ const BUILTINS: &[Builtin] = &[
     c("compact", "[WHAT TO KEEP]", "summarize to free up context"),
     c("context", "", "what fills the context"),
     c("usage", "", "tokens of this session"),
-    c("copy", "[code|output|command]", "copy the last answer, or part of it"),
+    c("status", "", "the version, the session and how it is set up"),
+    c("doctor", "", "check that everything it needs is there"),
+    c("copy", "[code|output|command|NUMBER]", "copy the last answer, part of it, or an earlier one"),
     c("find", "WORDS", "look for words in the conversation, the last first"),
     c("rename", "NAME", "name this session"),
     c("export", "[FILE]", "write the conversation to a Markdown file"),
@@ -80,7 +83,33 @@ const ALIASES: &[(&str, &str)] = &[
     ("profiles", "profile"),
     ("signin", "login"),
     ("checkpoint", "rewind"),
+    ("session", "resume"),
+    ("cwd", "cd"),
+    ("share", "export"),
+    ("plugin", "plugins"),
+    ("subagents", "agents"),
+    ("schedule", "schedules"),
+    ("background", "detach"),
+    ("bg", "detach"),
+    ("diagnose", "doctor"),
+    ("version", "status"),
 ];
+
+/// Commands from elsewhere that are a setting here, with its name.
+const SETTINGS: &[(&str, &str)] = &[
+    ("theme", "theme"),
+    ("sandbox", "sandbox"),
+    ("autocompact", "compact_at"),
+    ("statusline", "status_command"),
+    ("footer", "status_command"),
+    ("notifications", "notify"),
+    ("vim", "editor_mode"),
+];
+
+/// The setting that a command stands for.
+pub(crate) fn setting_of(name: &str) -> Option<&'static str> {
+    SETTINGS.iter().find(|a| a.0 == name).map(|a| a.1)
+}
 
 /// Every built-in command, in the order of the help.
 pub fn builtins() -> &'static [Builtin] {
@@ -113,7 +142,7 @@ mod tests {
     #[test]
     fn every_name_means_one_thing() {
         let mut names: Vec<_> = BUILTINS.iter().map(|b| b.name).collect();
-        names.extend(ALIASES.iter().map(|a| a.0));
+        names.extend(ALIASES.iter().chain(SETTINGS).map(|a| a.0));
         names.sort_unstable();
         let n = names.len();
         names.dedup();

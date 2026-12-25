@@ -374,6 +374,11 @@ impl Editor {
         self.cut = self.remove(self.caret, to);
     }
 
+    /// Whether something was taken away that can be put back.
+    pub fn has_cut(&self) -> bool {
+        !self.cut.is_empty()
+    }
+
     pub fn put_back(&mut self) {
         let s = self.cut.clone();
         self.insert(&s);

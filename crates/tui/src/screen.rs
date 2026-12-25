@@ -1,14 +1,14 @@
 //! The state behind the window: the chat, where the transcript is scrolled to, what is selected,
 //! and the message box.
 
-use cheaphand_view::{Body, Chat, Effect};
+use cheaphand_view::{Body, Chat, Effect, Shown};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
 use crate::blocks::Drawn;
 use crate::editor::Editor;
 use crate::line::{Line, Look, QUIET, TEXT, fit, width_of};
-use crate::select::{Hit, Press, Selection, Target};
+use crate::select::{Hit, Press, Selection, Tap, Target};
 use crate::theme::Theme;
 use crate::vim::Vim;
 
@@ -38,16 +38,36 @@ pub(crate) struct Screen {
     /// The entry that Tab is on.
     pub cursor: Option<usize>,
 
+    /// The keys are in view.
+    pub shows_keys: bool,
+    /// Ctrl-X was pressed, and the next key says what for.
+    pub begun: bool,
+    /// The last key cut something out of the message.
+    pub just_cut: bool,
+    /// A message that was set aside.
+    pub aside: String,
+
     pub selection: Option<Selection>,
     pub pressed: Option<Press>,
     pub hits: Vec<Hit>,
     pub crept: u64,
+    pub tapped: Tap,
 
     /// Where the message box is: its first row on screen, the first of its rows in view, and how
     /// wide it is.
     pub input: (usize, usize, usize),
     /// The question in view when this was drawn last.
     asked: String,
+    /// The last time everything was laid out for another width than before.
+    reflowed: bool,
+}
+
+/// A line of an entry, by the entry's key, and how many lines the entry had.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Spot {
+    key: u64,
+    line: usize,
+    of: usize,
 }
 
 impl Screen {
@@ -67,12 +87,18 @@ impl Screen {
             fresh: false,
             whole: false,
             cursor: None,
+            shows_keys: false,
+            begun: false,
+            just_cut: false,
+            aside: String::new(),
             selection: None,
             pressed: None,
             hits: Vec::new(),
             crept: 0,
+            tapped: Tap::default(),
             input: (0, 0, 1),
             asked: String::new(),
+            reflowed: false,
         }
     }
 
@@ -113,6 +139,54 @@ impl Screen {
         None
     }
 
+    /// The entry and the line in it that line `n` is, by the entry's key, so that it can be found
+    /// again after the entries were laid out anew. The empty lines after an entry are its own.
+    fn spot(&self, n: usize) -> Option<Spot> {
+        let mut at = 0;
+        for d in &self.drawn {
+            let all = d.lines.len() + d.gap;
+            if n < at + all {
+                return Some(Spot {
+                    key: d.key,
+                    line: n - at,
+                    of: d.lines.len(),
+                });
+            }
+            at += all;
+        }
+        None
+    }
+
+    /// Where a place is now.
+    fn line_of(&self, s: Spot) -> Option<usize> {
+        let mut i = self.chat.entries.iter().position(|e| e.key == s.key)?;
+        // It may share the line of one before it now.
+        while i > 0 && self.drawn[i].lines.is_empty() {
+            i -= 1;
+        }
+        let d = &self.drawn[i];
+        let now = d.lines.len();
+        // In a text that was laid out for another width it is as far down as it was.
+        let line = if now == s.of || s.line == 0 {
+            s.line
+        } else if self.reflowed {
+            s.line * now / s.of.max(1)
+        } else {
+            s.line
+        };
+        Some(self.first_line_of(i) + line.min((now + d.gap).saturating_sub(1)))
+    }
+
+    /// What has to stay where it is while the entries change: the first line in view, unless the
+    /// window goes along with what is written.
+    fn hold(&self) -> Option<Spot> {
+        let held = self.selection.as_ref().is_some_and(Selection::holds);
+        if self.up == 0 && !held {
+            return None;
+        }
+        self.spot((self.total.saturating_sub(self.up)).saturating_sub(self.page))
+    }
+
     pub fn first_line_of(&self, entry: usize) -> usize {
         self.drawn[..entry.min(self.drawn.len())]
             .iter()
@@ -140,7 +214,15 @@ impl Screen {
     }
 
     /// Lays out what changed, and keeps what is in view where it is while text is added below it.
-    pub fn lay_out(&mut self, width: usize) {
+    pub fn lay_out(&mut self, width: usize, hold: Option<Spot>) {
+        self.reflowed = width != self.width;
+        let mut ends = [None; 4];
+        if let Some(mut s) = self.selection.take() {
+            for (to, n) in ends.iter_mut().zip(s.lines()) {
+                *to = self.spot(*n);
+            }
+            self.selection = Some(s);
+        }
         let entries = &self.chat.entries;
         self.drawn.truncate(entries.len());
         self.drawn.resize_with(entries.len(), Drawn::default);
@@ -175,14 +257,22 @@ impl Screen {
             total += d.lines.len() + d.gap;
         }
         let total = total.saturating_sub(1);
-        if width != self.width {
-            self.selection = None;
-        } else if self.up > 0 && total > self.total {
-            self.up += total - self.total;
-            self.fresh = true;
-        }
+        self.fresh |= self.up > 0 && total > self.total && !self.reflowed;
         self.width = width;
         self.total = total;
+        if let Some(top) = hold.and_then(|h| self.line_of(h)) {
+            self.up = total.saturating_sub(top + self.page);
+        }
+        if let Some(mut s) = self.selection.take() {
+            let now = ends.map(|e| e.and_then(|e| self.line_of(e)));
+            // The columns say nothing any more once lines are broken elsewhere.
+            if !self.reflowed && now.iter().all(Option::is_some) {
+                for (n, now) in s.lines().into_iter().zip(now) {
+                    *n = now.unwrap_or(0);
+                }
+                self.selection = Some(s);
+            }
+        }
         self.cursor = self.cursor.filter(|i| *i < entries.len());
     }
 
@@ -195,10 +285,15 @@ impl Screen {
         let (total, first) = (self.total, self.first_line_of(entry));
         self.chat.fold(entry, self.whole);
         self.selection = None;
-        self.lay_out(self.width);
+        self.lay_out(self.width, None);
         let moved = self.first_line_of(entry);
         self.up = (up + self.total + first).saturating_sub(total + moved);
         self.fresh = fresh;
+    }
+
+    /// Whether all of an entry shows.
+    pub fn is_open(&self, entry: usize) -> bool {
+        self.chat.shown(entry, self.whole) == Shown::All
     }
 
     pub fn show_all(&mut self) {
@@ -301,9 +396,10 @@ impl Screen {
         let first = (caret_row + 1).saturating_sub(shown);
         let fixed = shown + 2;
         let below = self.below(width, height - fixed - 1);
-        self.page = height - fixed - below.len();
         self.creep();
-        self.lay_out(width);
+        let hold = self.hold();
+        self.page = height - fixed - below.len();
+        self.lay_out(width, hold);
         self.go_there();
         self.up = self.up.min(self.total.saturating_sub(self.page));
         if self.up == 0 {
@@ -311,6 +407,7 @@ impl Screen {
         }
         let end = self.total - self.up;
         self.top = end.saturating_sub(self.page);
+        self.stretch();
 
         self.draw_transcript(buf, end);
         let mut y = self.page;

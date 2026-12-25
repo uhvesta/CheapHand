@@ -243,10 +243,13 @@ const TYPED: &[&str] = &[
     "/btw what is this?",
     "/context",
     "/usage",
+    "/status",
+    "/cd",
     "/copy",
     "/copy code",
     "/copy output",
     "/copy command",
+    "/copy 2",
     "/copy that",
     "/find zebra",
     "/find numbers",
@@ -268,6 +271,8 @@ const TYPED: &[&str] = &[
     "/mcp",
     "/trust",
     "/resume",
+    "/resume zebra",
+    "/vim plain",
     "/nope",
 ];
 
@@ -415,6 +420,8 @@ fn every_builtin_is_typed() {
         "new",
         "detach",
         "quit",
+        // It runs the program in a shell.
+        "doctor",
         // It asks GitHub for a code.
         "login",
         // The same as /every, but it would come due.
