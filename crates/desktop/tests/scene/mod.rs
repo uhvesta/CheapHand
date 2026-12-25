@@ -293,6 +293,9 @@ impl Scene {
         });
         cx.update(|cx| {
             cx.text_system().add_fonts(fonts()).unwrap();
+            // What its components look for when they start, of which nothing is drawn here.
+            #[cfg(feature = "review-base")]
+            kb_app::fonts::register(cx);
             gpui::base::init(cx);
             bind_keys(cx);
         });
@@ -387,6 +390,38 @@ impl Scene {
         for e in es {
             self.on(e);
         }
+    }
+
+    /// Lets what another store started come to an end too, and draws it.
+    #[cfg(feature = "review-base")]
+    pub fn calm(&mut self) {
+        for _ in 0..6 {
+            self.settle();
+        }
+        self.image();
+        self.settle();
+    }
+
+    /// The middle of an element that is known by this name.
+    #[cfg(feature = "review-base")]
+    pub fn middle_of(&mut self, id: &str) -> (f32, f32) {
+        use gpui::test::TestWindowExt as _;
+        let id = gpui::SharedString::from(id.to_owned());
+        let of = |_, window: &mut gpui::Window, _: &mut gpui::App| window.find(id).bounds();
+        let b = self.cx.update_window(self.window, of).unwrap();
+        (f32::from(b.center().x), f32::from(b.center().y))
+    }
+
+    #[cfg(feature = "review-base")]
+    pub fn notes(&mut self) -> Vec<(u64, cheaphand_desktop::notes::Stands)> {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).notes())
+    }
+
+    #[cfg(feature = "review-base")]
+    pub fn has_page(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).has_page())
     }
 
     pub fn on_all(&mut self, session: &str, es: impl IntoIterator<Item = Event>) {

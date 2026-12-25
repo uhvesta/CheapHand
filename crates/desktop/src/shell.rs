@@ -10,6 +10,8 @@ mod entries;
 mod pair;
 mod palette;
 mod panel;
+#[cfg(feature = "review-base")]
+mod parts;
 mod review;
 mod side;
 mod talk;
@@ -99,6 +101,8 @@ macro_rules! with {
 
 /// Binds the keys. Later ones win over those of the text boxes.
 pub fn bind_keys(cx: &mut App) {
+    #[cfg(feature = "review-base")]
+    crate::parts::init(cx);
     const TALK: Option<&str> = Some("Composer > Input");
     const PICK: Option<&str> = Some("Picker");
     const ASK: Option<&str> = Some("Palette > Input");
@@ -219,6 +223,10 @@ pub struct Shell {
     diff_list: ListState,
     diff_rows: Rc<Vec<Item>>,
     diff_of: u64,
+    #[cfg(feature = "review-base")]
+    parts: Option<parts::Parts>,
+    #[cfg(feature = "review-base")]
+    runtime: Handle,
     /// What is written on a line, and which line that is.
     note: Entity<TextareaState>,
     noted: Option<(Place, Option<u64>)>,
@@ -382,6 +390,10 @@ impl Shell {
             diff_list: ListState::new(0, ListAlignment::Top, px(400.)),
             diff_rows: Rc::default(),
             diff_of: 0,
+            #[cfg(feature = "review-base")]
+            parts: None,
+            #[cfg(feature = "review-base")]
+            runtime: runtime.clone(),
             note,
             noted: None,
             ticking: false,

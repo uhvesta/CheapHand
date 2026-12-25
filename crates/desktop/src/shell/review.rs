@@ -1,5 +1,8 @@
 //! The page with a diff, line by line.
 
+// With review-base's pieces, most of this waits for a build without them.
+#![cfg_attr(feature = "review-base", allow(dead_code, unused_imports))]
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -60,6 +63,8 @@ fn items(c: &Changes, folded: &[usize], notes: &Notes, session: &str) -> Vec<Ite
 impl Shell {
     /// Puts the lines of the page and the box for a comment in step with the store.
     pub(super) fn mind_review(&mut self, d: &Desk, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "review-base")]
+        self.mind_parts(d, window, cx);
         let session = &d.in_view().chat.session;
         let there = d.page.as_ref().and_then(|p| match &p.state {
             Reading::There(c) => Some((p, c)),
@@ -234,6 +239,11 @@ impl Shell {
             )
             .children(counts.map(|(a, d)| plus_minus(a as u64, d as u64, &l)))
             .child(div().flex_1())
+            .map(|e| {
+                #[cfg(feature = "review-base")]
+                let e = e.children(self.split_word(cx));
+                e
+            })
             .when(!url.is_empty(), |e| {
                 e.child(
                     button("open-page", "Open on GitHub")
@@ -275,6 +285,9 @@ impl Shell {
                 .text_color(l.faint)
                 .child(why)
                 .into_any_element(),
+            #[cfg(feature = "review-base")]
+            Ok(_) => self.pieces(),
+            #[cfg(not(feature = "review-base"))]
             Ok(n) => {
                 let rows = list(
                     self.diff_list.clone(),

@@ -263,6 +263,16 @@ pub enum Action {
     Wrote(String),
     /// Puts what is written aside until all is sent, or drops it.
     KeepNote,
+    /// A whole comment on a line of the page.
+    AddNote {
+        at: Place,
+        text: String,
+    },
+    /// A whole answer in a thread, which goes to the agent by itself.
+    SendReply {
+        id: u64,
+        text: String,
+    },
     DropNote,
     /// Takes an unsent comment away.
     Unwrite(u64),
@@ -466,6 +476,24 @@ impl Desk {
     }
 
     /// Begins a comment on a line of the page, or on the thread that is there already.
+    /// The line of the page's diff that stands there.
+    fn code_at(&self, at: &Place) -> String {
+        let Some(Page {
+            state: Reading::There(c),
+            ..
+        }) = &self.page
+        else {
+            return String::new();
+        };
+        let is =
+            |l: &&crate::changes::Line| Place::of(&c.files[l.file].name, l).as_ref() == Some(at);
+        c.lines
+            .iter()
+            .find(is)
+            .map(|l| l.text.clone())
+            .unwrap_or_default()
+    }
+
     fn comment(&mut self, at: usize) {
         let Some(Page {
             state: Reading::There(c),
@@ -867,9 +895,33 @@ impl Desking {
                 d.notes.writing = None;
             }
             Action::Unwrite(id) => d.notes.drop_unsent(id),
-            Action::SendNotes => {
+            Action::AddNote { at, text } => {
                 let session = d.in_view().chat.session.clone();
-                let sent = d.notes.send(&session);
+                let code = d.code_at(&at);
+                d.notes.keep(&session);
+                d.notes.write(at, code, None);
+                if let Some(w) = &mut d.notes.writing {
+                    w.text = text;
+                }
+                d.notes.keep(&session);
+            }
+            Action::SendReply { .. } | Action::SendNotes => {
+                let session = d.in_view().chat.session.clone();
+                let only = match action {
+                    Action::SendReply { id, text } => {
+                        let of = d.notes.threads.iter().find(|t| t.id == id);
+                        if let Some((at, code)) = of.map(|t| (t.at.clone(), t.code.clone())) {
+                            d.notes.keep(&session);
+                            d.notes.write(at, code, Some(id));
+                            if let Some(w) = &mut d.notes.writing {
+                                w.text = text;
+                            }
+                        }
+                        Some(id)
+                    }
+                    _ => None,
+                };
+                let sent = d.notes.send_but(&session, only);
                 if sent.is_empty() {
                     return Effect::none();
                 }

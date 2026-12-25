@@ -12,6 +12,8 @@ pub mod live;
 pub mod look;
 pub mod notes;
 pub mod pair;
+#[cfg(feature = "review-base")]
+pub mod parts;
 pub mod screen;
 pub mod shell;
 pub mod shells;

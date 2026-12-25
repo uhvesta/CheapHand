@@ -140,9 +140,15 @@ impl Notes {
 
     /// Takes all that is unsent, and marks it as sent.
     pub fn send(&mut self, session: &str) -> Vec<Thread> {
+        self.send_but(session, None)
+    }
+
+    /// The same, or only this thread.
+    pub fn send_but(&mut self, session: &str, only: Option<u64>) -> Vec<Thread> {
         self.keep(session);
         let all = self.threads.iter_mut();
         let all = all.filter(|t| t.session == session && t.stands == Stands::Unsent);
+        let all = all.filter(|t| only.is_none_or(|id| t.id == id));
         all.map(|t| {
             t.stands = Stands::Sent;
             t.clone()
