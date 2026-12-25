@@ -13,6 +13,17 @@ The agent runs in a small local server. The terminal window talks to it over RPC
 
 **Commands run as you.** CheapHand asks before each one that may change something, unless you choose otherwise. `"sandbox": true` keeps them from writing outside the project.
 
+## Install
+
+With [Homebrew](https://brew.sh), on macOS and Linux:
+
+```sh
+brew install uhvesta/tap/cheaphand                  # the program for the terminal
+brew install --cask uhvesta/tap/cheaphand-desktop   # the desktop app, on macOS
+```
+
+The first start offers to fetch the Copilot runtime (about 250 MB) into `~/.cheaphand`. The desktop app brings a `cheaphand` program of its own, so it works without the first. Apple knows no developer of it, so its signature says nothing; the cask takes off the mark that would make macOS refuse it. For Linux the [releases](https://github.com/uhvesta/CheapHand/releases) have the desktop app as an archive. `brew upgrade` brings the next version, and `cheaphand setup` the runtime that goes with it.
+
 ## Build and run
 
 You need Linux or macOS, and [Bazelisk](https://github.com/bazelbuild/bazelisk). Bazel brings the compilers.
@@ -346,7 +357,7 @@ There are `macos_arm64`, `macos_x86_64`, `linux_arm64` and `linux_x86_64`; the L
 
 Every push to `main` that passes the checks and changes what ships is released, on GitHub and in the Homebrew tap, once its files install and start on Linux. The rules are in `release.toml` and `tools/release-version.sh`.
 
-A desktop window is on its way in `crates/desktop`, and not finished: some of what it shows does nothing yet. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/actions/cargo/action.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
+The desktop window is in `crates/desktop`. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/actions/cargo/action.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
 
 ## License
 
