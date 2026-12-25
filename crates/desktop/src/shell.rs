@@ -1,0 +1,795 @@
+//! The window: the sessions at the left, the conversation with the message box under it, and what
+//! is kept about the session at the right.
+
+mod archive;
+mod bars;
+mod below;
+mod beside;
+mod editor;
+mod entries;
+mod pair;
+mod palette;
+mod panel;
+mod review;
+mod side;
+mod talk;
+mod terminal;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cheaphand_view::{Body, Entry, Menu};
+use gpui::base::input::{InputEvent, InputState, TextareaState};
+use gpui::prelude::*;
+use gpui::{
+    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
+    PathPromptOptions, SharedString, Subscription, Task, UniformListScrollHandle, Window,
+    WindowAppearance, actions, div, px, svg,
+};
+use tca::LocalStore;
+use tokio::runtime::Handle;
+use tokio::sync::Notify;
+
+use self::review::Item;
+use self::talk::Pane;
+use crate::aside::Purpose;
+use crate::beside::What;
+use crate::desk::{Action, Desk, Desking, Do};
+use crate::look::{Look, SANS};
+use crate::notes::Place;
+use crate::tree::Row;
+use crate::world::World;
+
+actions!(
+    cheaphand,
+    [
+        Send,
+        SendBeside,
+        CloseBeside,
+        SendLater,
+        NewLine,
+        Complete,
+        Up,
+        Down,
+        Escape,
+        NextMode,
+        NextPermissions,
+        NewSession,
+        OpenFolder,
+        ToggleSessions,
+        TogglePanel,
+        GoTo,
+        ToggleTerminal,
+        SendNotes,
+        Settings,
+        Find,
+        Models,
+        Earlier,
+        NextSession,
+        LastSession,
+        ToBackground,
+        CloseWindow,
+        Quit,
+    ]
+);
+
+/// How often what moves is drawn while nothing happens.
+const TICK: Duration = Duration::from_millis(100);
+
+/// A key pressed along with Cmd on a Mac, and with Ctrl elsewhere.
+macro_rules! with {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+/// Binds the keys. Later ones win over those of the text boxes.
+pub fn bind_keys(cx: &mut App) {
+    const TALK: Option<&str> = Some("Composer > Input");
+    const PICK: Option<&str> = Some("Picker");
+    const ASK: Option<&str> = Some("Palette > Input");
+    const SHELL: Option<&str> = Some("Shell");
+    cx.bind_keys([
+        KeyBinding::new("enter", Send, TALK),
+        KeyBinding::new("enter", SendBeside, Some("Beside > Input")),
+        KeyBinding::new("escape", CloseBeside, Some("Beside > Input")),
+        KeyBinding::new(with!("enter"), SendLater, TALK),
+        KeyBinding::new("shift-enter", NewLine, TALK),
+        KeyBinding::new("alt-enter", NewLine, TALK),
+        KeyBinding::new("tab", Complete, TALK),
+        KeyBinding::new("shift-tab", NextMode, TALK),
+        KeyBinding::new("up", Up, TALK),
+        KeyBinding::new("down", Down, TALK),
+        KeyBinding::new("escape", Escape, TALK),
+        KeyBinding::new("enter", Send, PICK),
+        KeyBinding::new("up", Up, PICK),
+        KeyBinding::new("down", Down, PICK),
+        KeyBinding::new("escape", Escape, PICK),
+        KeyBinding::new("enter", Send, Some("Picker > Input")),
+        KeyBinding::new("up", Up, Some("Picker > Input")),
+        KeyBinding::new("down", Down, Some("Picker > Input")),
+        KeyBinding::new("escape", Escape, Some("Picker > Input")),
+        KeyBinding::new("escape", Escape, SHELL),
+        KeyBinding::new(with!("n"), NewSession, SHELL),
+        KeyBinding::new(with!("o"), OpenFolder, SHELL),
+        KeyBinding::new(with!("b"), ToggleSessions, SHELL),
+        KeyBinding::new(with!("b"), ToggleSessions, TALK),
+        KeyBinding::new(with!("k"), GoTo, SHELL),
+        KeyBinding::new(with!("k"), GoTo, TALK),
+        KeyBinding::new(with!("shift-i"), TogglePanel, SHELL),
+        KeyBinding::new(with!("shift-i"), TogglePanel, TALK),
+        KeyBinding::new("ctrl-`", ToggleTerminal, SHELL),
+        KeyBinding::new("ctrl-`", ToggleTerminal, TALK),
+        KeyBinding::new(with!("enter"), SendNotes, Some("Note > Input")),
+        KeyBinding::new("escape", Escape, Some("Note > Input")),
+        KeyBinding::new("enter", Send, ASK),
+        KeyBinding::new("up", Up, ASK),
+        KeyBinding::new("down", Down, ASK),
+        KeyBinding::new("escape", Escape, ASK),
+        KeyBinding::new(with!(","), Settings, SHELL),
+        KeyBinding::new(with!("f"), Find, SHELL),
+        KeyBinding::new(with!("f"), Find, TALK),
+        KeyBinding::new(with!("r"), Earlier, SHELL),
+        KeyBinding::new(with!("shift-m"), Models, SHELL),
+        KeyBinding::new(with!("shift-p"), NextPermissions, SHELL),
+        KeyBinding::new(with!("shift-b"), ToBackground, SHELL),
+        KeyBinding::new(with!("alt-down"), NextSession, SHELL),
+        KeyBinding::new(with!("alt-down"), NextSession, TALK),
+        KeyBinding::new(with!("alt-up"), LastSession, SHELL),
+        KeyBinding::new(with!("alt-up"), LastSession, TALK),
+        KeyBinding::new("ctrl-tab", NextSession, SHELL),
+        KeyBinding::new("ctrl-shift-tab", LastSession, SHELL),
+        KeyBinding::new(with!("w"), CloseWindow, SHELL),
+        KeyBinding::new(with!("q"), Quit, None),
+    ]);
+}
+
+pub struct Shell {
+    store: LocalStore<Desking>,
+    pub(crate) look: Look,
+    /// The settings the look was made of, and whether the system is dark.
+    looked: (String, bool, bool),
+    message: Entity<TextareaState>,
+    /// What is looked for in a list, and among the sessions.
+    seek: Entity<InputState>,
+    search: Entity<InputState>,
+    seek_archive: Entity<InputState>,
+    /// What is typed into the box over the window, and what that was for.
+    ask: Entity<InputState>,
+    asked: Option<Purpose>,
+    focus: FocusHandle,
+    picker: FocusHandle,
+    list: UniformListScrollHandle,
+    /// The list that was in view when everything was last put in step.
+    menu: Option<(String, bool)>,
+    /// Which draft the message box was last filled with.
+    filled: (u64, u64),
+    titled: String,
+    panes: HashMap<u64, Pane>,
+    rows: Rc<Vec<Row>>,
+    rows_of: u64,
+    side_list: UniformListScrollHandle,
+    /// The sub-agent that is open beside the conversation.
+    agent: Option<String>,
+    /// What is drawn right now belongs to the conversation beside the main one.
+    at_beside: bool,
+    /// What is written there, the intent, and which ones the boxes were last filled with.
+    words: Entity<TextareaState>,
+    intent: Entity<TextareaState>,
+    beside: (u64, u64),
+    code_list: UniformListScrollHandle,
+    pair_moved: u64,
+    /// The lines of the page and the comments between them, and what those were made of.
+    diff_list: ListState,
+    diff_rows: Rc<Vec<Item>>,
+    diff_of: u64,
+    /// What is written on a line, and which line that is.
+    note: Entity<TextareaState>,
+    noted: Option<(Place, Option<u64>)>,
+    ticking: bool,
+    _tasks: Vec<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// What a click does.
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+impl Shell {
+    /// A window on `desk`, whose effects run on `runtime`.
+    pub fn new(
+        desk: Desk,
+        world: World,
+        runtime: &Handle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let store = LocalStore::on(runtime, desk, Desking { world });
+        let changed = Arc::new(Notify::new());
+        let tell = changed.clone();
+        store
+            .observe(|d| d.rev, move |_| tell.notify_one())
+            .forever();
+        let run = store.run();
+        let tasks = vec![
+            cx.spawn_in(window, async move |_, _| run.await),
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    changed.notified().await;
+                    if this.update_in(cx, Self::keep_step).is_err() {
+                        return;
+                    }
+                }
+            }),
+        ];
+        let message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 12)
+                .placeholder("Ask for something, or / for commands")
+        });
+        let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
+        let ask = cx.new(|cx| InputState::new(window, cx));
+        let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
+        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14));
+        let note = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 12)
+                .placeholder("What about this line?")
+        });
+        let seek_archive =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search the archive"));
+        let subscriptions = vec![
+            cx.subscribe_in(&words, window, |this, m, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let m = m.read(cx);
+                    let (text, caret) = (m.value().to_string(), m.cursor());
+                    this.send(Action::DoBeside(Do::Typed { text, caret }), window, cx);
+                }
+            }),
+            cx.subscribe_in(&intent, window, |this, m, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = m.read(cx).value().to_string();
+                    this.send(Action::Intend { text, typed: true }, window, cx);
+                }
+            }),
+            cx.subscribe_in(&note, window, |this, m, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = m.read(cx).value().to_string();
+                    this.send(Action::Wrote(text), window, cx);
+                }
+            }),
+            cx.subscribe_in(&message, window, |this, m, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let m = m.read(cx);
+                    let (text, caret) = (m.value().to_string(), m.cursor());
+                    this.act(Do::Typed { text, caret }, window, cx);
+                }
+            }),
+            cx.subscribe_in(&seek, window, |this, s, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = s.read(cx).value().to_string();
+                    this.act(Do::Seek(text), window, cx);
+                }
+            }),
+            cx.subscribe_in(&search, window, |this, s, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = s.read(cx).value().to_string();
+                    this.send(Action::Search(text), window, cx);
+                }
+            }),
+            cx.subscribe_in(&ask, window, |this, s, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = s.read(cx).value().to_string();
+                    this.send(Action::Words(text), window, cx);
+                }
+            }),
+            cx.subscribe_in(
+                &seek_archive,
+                window,
+                |this, s, e: &InputEvent, window, cx| {
+                    if matches!(e, InputEvent::Change) {
+                        let text = s.read(cx).value().to_string();
+                        this.send(Action::SeekArchive(text), window, cx);
+                    }
+                },
+            ),
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.send(Action::Active(window.is_window_active()), window, cx);
+            }),
+            cx.observe_window_appearance(window, Self::keep_step),
+        ];
+        let dark = is_dark(window);
+        let look = if dark { Look::dark() } else { Look::light() };
+        look.install(cx);
+        let mut this = Self {
+            store,
+            look,
+            looked: (String::new(), false, dark),
+            message,
+            seek,
+            search,
+            ask,
+            seek_archive,
+            asked: None,
+            focus: cx.focus_handle(),
+            picker: cx.focus_handle(),
+            list: UniformListScrollHandle::new(),
+            menu: None,
+            filled: (0, 0),
+            titled: String::new(),
+            panes: HashMap::new(),
+            rows: Rc::default(),
+            rows_of: 0,
+            side_list: UniformListScrollHandle::new(),
+            agent: None,
+            at_beside: false,
+            words,
+            intent,
+            beside: (0, 0),
+            code_list: UniformListScrollHandle::new(),
+            pair_moved: 0,
+            diff_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            diff_rows: Rc::default(),
+            diff_of: 0,
+            note,
+            noted: None,
+            ticking: false,
+            _tasks: tasks,
+            _subscriptions: subscriptions,
+        };
+        this.message.read(cx).focus_handle(cx).focus(window, cx);
+        this.send(Action::Start, window, cx);
+        this
+    }
+
+    /// Has the store do something, and the window show it.
+    pub fn send(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.store.send(action);
+        self.keep_step(window, cx);
+    }
+
+    fn act(&mut self, it: Do, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Action::Do(it), window, cx);
+    }
+
+    /// What a click on something does to the session in view.
+    fn does(&self, it: Do, cx: &Context<Self>) -> Click {
+        if self.at_beside {
+            return self.sends(move || Action::DoBeside(it.clone()), cx);
+        }
+        self.sends(move || Action::Do(it.clone()), cx)
+    }
+
+    #[expect(clippy::unused_self, reason = "it reads as what this window does")]
+    fn sends(&self, action: impl Fn() -> Action + 'static, cx: &Context<Self>) -> Click {
+        Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.send(action(), window, cx);
+        }))
+    }
+
+    /// The session in view, for a test.
+    #[doc(hidden)]
+    pub fn in_view(&self) -> String {
+        self.store.with_state(|d| d.in_view().chat.session.clone())
+    }
+
+    /// The entry that lists what the last turn changed, for a test.
+    #[doc(hidden)]
+    pub fn last_changed(&self) -> Option<u64> {
+        self.store.with_state(|d| {
+            let mut all = d.in_view().chat.entries.iter().rev();
+            let changed = |e: &&Entry| matches!(e.body, Body::Changed { .. });
+            all.find(changed).map(|e| e.key)
+        })
+    }
+
+    /// The shells that are open, for a test.
+    #[doc(hidden)]
+    pub fn terminals(&self) -> Vec<u64> {
+        self.store
+            .with_state(|d| d.terminals.iter().map(|t| t.id).collect())
+    }
+
+    /// Which line of the tree has this title, for a test.
+    #[doc(hidden)]
+    pub fn row_of(&self, title: &str) -> Option<usize> {
+        self.rows.iter().position(|r| match r {
+            Row::Session(n) => n.title == title,
+            Row::Machine { name, .. } => name == title,
+            Row::Group { group, .. } => group.name() == title,
+            _ => false,
+        })
+    }
+
+    /// Puts what the window keeps itself in step with the store, and draws it.
+    fn keep_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        store.with_state(|d| {
+            self.go_along(d);
+            let t = d.in_view();
+            let c = &t.chat;
+            if self.filled != (t.id, t.refill) {
+                self.filled = (t.id, t.refill);
+                let text = c.draft().to_owned();
+                self.message.update(cx, |m, cx| {
+                    let end = text.len();
+                    m.set_value(text, window, cx);
+                    m.set_selected_range(end..end, cx);
+                });
+            }
+            self.mind_menu(c.menu.as_ref(), window, cx);
+            self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
+            let look = (
+                c.setting("theme").to_owned(),
+                c.setting("colorblind") == "true",
+                is_dark(window),
+            );
+            if self.looked != look {
+                let dark = match look.0.as_str() {
+                    "dark" => true,
+                    "light" => false,
+                    _ => look.2,
+                };
+                let mut l = if dark { Look::dark() } else { Look::light() };
+                if look.1 {
+                    l = l.without_red_and_green();
+                }
+                if l != self.look {
+                    self.look = l;
+                    l.install(cx);
+                }
+                self.looked = look;
+            }
+            let title = if c.title.is_empty() {
+                "cheaphand".to_owned()
+            } else {
+                cheaphand_text::one_line(&c.title)
+            };
+            if self.titled != title {
+                window.set_window_title(&title);
+                self.titled = title;
+            }
+            self.rows_in_step(d);
+            self.panes.retain(|id, _| d.has_pane(*id));
+            let agent = t.beside.as_ref().and_then(|b| match &b.what {
+                What::Agent(call) => Some(call.clone()),
+                _ => None,
+            });
+            if self.agent != agent {
+                self.agent = agent;
+                // Its line in the conversation takes less room now, or more again.
+                self.panes.entry(t.id).or_default().list.remeasure();
+            }
+            self.mind_beside(t.beside.as_ref(), window, cx);
+            self.mind_review(d, window, cx);
+            let pane = self.panes.entry(t.id).or_default();
+            pane.keep_step(c);
+            if c.found.is_some() || c.reveal.is_some() {
+                pane.show_place(c);
+                let store = self.store.clone();
+                window.defer(cx, move |_, _| store.send(Action::Do(Do::Revealed)));
+            }
+        });
+        cx.notify();
+    }
+
+    /// The keys go where the list wants them, and back to the message box after it.
+    fn mind_menu(&mut self, m: Option<&Menu>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = m.map(|m| (m.title.clone(), m.typed));
+        if let Some(m) = m {
+            self.list
+                .scroll_to_item(m.at, gpui::ScrollStrategy::Nearest);
+        }
+        if self.menu == now {
+            return;
+        }
+        let was = std::mem::replace(&mut self.menu, now);
+        match m {
+            Some(m) if !m.typed => {
+                if m.sought.is_some() {
+                    let text = m.sought.clone().unwrap_or_default();
+                    self.seek.update(cx, |s, cx| s.set_value(text, window, cx));
+                    self.seek.read(cx).focus_handle(cx).focus(window, cx);
+                } else {
+                    self.picker.focus(window, cx);
+                }
+            }
+            _ if was.is_some_and(|w| !w.1) => self.write_on(window, cx),
+            _ => {}
+        }
+    }
+
+    /// The keys go to the box over the window while it is there.
+    fn mind_ask(&mut self, now: Option<Purpose>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked == now {
+            return;
+        }
+        self.asked = now;
+        if let Some(p) = now {
+            self.ask.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                s.set_placeholder(p.words().1, window, cx);
+            });
+            self.ask.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.write_on(window, cx);
+        }
+    }
+
+    /// The keys go to the message box.
+    fn write_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.message.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// Draws again after a moment, while something moves by itself.
+    fn mind_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ticking || !self.store.with_state(Desk::moves) {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.ticking = false;
+                this.send(Action::Tick, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Work here".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(cwd) = paths.first().map(PathBuf::as_path) else {
+                return;
+            };
+            let cwd = cwd.display().to_string();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.send(Action::New(Some(cwd)), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------ keys
+
+    /// Whether nothing is written yet, so that keys may answer the question in view.
+    fn is_answering(&self) -> bool {
+        self.store.with_state(|d| {
+            let c = &d.in_view().chat;
+            !c.questions.is_empty() && c.draft().is_empty()
+        })
+    }
+
+    fn has_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    fn on_send(&mut self, _: &Send, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(at) = self.store.with_state(|d| d.palette.as_ref().map(|p| p.at)) {
+            return self.send(Action::Take(at), window, cx);
+        }
+        let it = if self.has_menu() {
+            Do::Choose
+        } else if self.is_answering() {
+            Do::Answer(self.store.with_state(|d| d.in_view().chat.answer_at))
+        } else {
+            Do::Submit { queue: false }
+        };
+        self.act(it, window, cx);
+    }
+
+    fn on_send_later(&mut self, _: &SendLater, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(Do::Submit { queue: true }, window, cx);
+    }
+
+    fn on_new_line(&mut self, _: &NewLine, window: &mut Window, cx: &mut Context<Self>) {
+        self.message.update(cx, |m, cx| m.insert("\n", window, cx));
+    }
+
+    fn on_complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_menu() {
+            self.act(Do::Complete, window, cx);
+        } else if self.is_answering() {
+            self.act(Do::StepAnswer { back: false }, window, cx);
+        }
+    }
+
+    fn on_step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked.is_some() {
+            return self.send(Action::StepOffer { back }, window, cx);
+        }
+        if self.has_menu() {
+            return self.act(Do::Step { back }, window, cx);
+        }
+        if self.is_answering() {
+            return self.act(Do::StepAnswer { back }, window, cx);
+        }
+        let m = self.message.read(cx);
+        let (text, caret) = (m.value(), m.cursor());
+        let edge = if back {
+            !text[..caret].contains('\n')
+        } else {
+            !text[caret..].contains('\n')
+        };
+        if edge {
+            self.act(Do::Recall { back }, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked.is_some() {
+            return self.send(Action::Palette(None), window, cx);
+        }
+        if self.noted.is_some() {
+            return self.send(Action::DropNote, window, cx);
+        }
+        self.write_on(window, cx);
+        if self.store.with_state(|d| d.archive.is_some()) {
+            return self.send(Action::Archive, window, cx);
+        }
+        if self.store.with_state(|d| d.page.is_some()) {
+            return self.send(Action::ClosePage, window, cx);
+        }
+        self.act(Do::Escape, window, cx);
+    }
+
+    /// Goes to the session under or over the one in view.
+    fn on_session(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let session = |r: &Row| match r {
+            Row::Session(n) => Some((n.go(), n.front)),
+            _ => None,
+        };
+        let rows: Vec<_> = self.rows.iter().filter_map(session).collect();
+        let Some(at) = rows.iter().position(|r| r.1) else {
+            return;
+        };
+        let n = rows.len();
+        let next = (at + if back { n - 1 } else { 1 }) % n;
+        self.send(rows[next].0.clone(), window, cx);
+    }
+}
+
+fn is_dark(window: &Window) -> bool {
+    matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// A picture of the program's own, in the color of the text around it unless it gets another.
+fn icon(name: &'static str, size: f32) -> gpui::Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .size(px(size))
+        .flex_none()
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mind_time(window, cx);
+        let l = self.look;
+        let (sidebar, panel) = self.store.with_state(|d| (d.sidebar, d.panel));
+        let act = |it: Do| {
+            cx.listener(move |this: &mut Self, (), window, cx| this.act(it.clone(), window, cx))
+        };
+        let (settings, models) = (
+            act(Do::Slash("settings".into())),
+            act(Do::Slash("model".into())),
+        );
+        let (find, earlier) = (act(Do::Find), act(Do::Earlier));
+        let (mode, permissions) = (act(Do::NextMode), act(Do::NextPermissions));
+        let behind = act(Do::Background);
+        div()
+            .key_context("Shell")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(l.ground)
+            .text_color(l.text)
+            .font_family(SANS)
+            // Code is shown by the letters that are in it.
+            .font_features(gpui::FontFeatures::disable_ligatures())
+            .text_size(px(14.))
+            .line_height(px(22.))
+            .on_action(cx.listener(Self::on_send))
+            .on_action(cx.listener(Self::on_send_later))
+            .on_action(cx.listener(|this, _: &CloseBeside, window, cx| {
+                this.send(Action::Beside(None), window, cx);
+                this.write_on(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SendBeside, window, cx| {
+                let it = Do::Submit { queue: false };
+                this.send(Action::DoBeside(it), window, cx);
+            }))
+            .on_action(cx.listener(Self::on_new_line))
+            .on_action(cx.listener(Self::on_complete))
+            .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(|this, _: &Up, window, cx| this.on_step(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Down, window, cx| this.on_step(false, window, cx)))
+            .on_action(move |_: &Settings, window, cx| settings(&(), window, cx))
+            .on_action(move |_: &Models, window, cx| models(&(), window, cx))
+            .on_action(move |_: &Find, window, cx| find(&(), window, cx))
+            .on_action(move |_: &Earlier, window, cx| earlier(&(), window, cx))
+            .on_action(move |_: &NextMode, window, cx| mode(&(), window, cx))
+            .on_action(move |_: &NextPermissions, window, cx| permissions(&(), window, cx))
+            .on_action(move |_: &ToBackground, window, cx| behind(&(), window, cx))
+            .on_action(cx.listener(|this, _: &NewSession, window, cx| {
+                this.send(Action::New(None), window, cx);
+                this.write_on(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
+                this.open_folder(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSessions, window, cx| {
+                this.send(Action::Sidebar, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TogglePanel, window, cx| {
+                this.send(Action::Panel, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoTo, window, cx| {
+                this.send(Action::Palette(Some(Purpose::Go)), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextSession, window, cx| {
+                this.on_session(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastSession, window, cx| {
+                this.on_session(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                this.send(Action::Terminals, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SendNotes, window, cx| {
+                this.send(Action::SendNotes, window, cx);
+            }))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .child(self.top(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(sidebar, |e| e.child(self.sidebar(window, cx)))
+                    .child({
+                        let beside = self.beside(window, cx).or_else(|| self.pair(cx));
+                        let main = if beside.is_some() && self.alone(window) {
+                            None
+                        } else {
+                            let main = self.archive(window, cx);
+                            let main = main.or_else(|| self.review(window, cx));
+                            Some(main.unwrap_or_else(|| self.talk(window, cx)))
+                        };
+                        let both = div().flex_1().min_h_0().flex();
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(both.children(main).children(beside))
+                            .children(self.terminal(window, cx))
+                    })
+                    .when(panel, |e| e.child(self.panel(window, cx))),
+            )
+            .children(self.palette(window, cx))
+    }
+}

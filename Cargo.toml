@@ -24,6 +24,10 @@ clap_complete = "4.6"
 copilot-sdk = { version = "=2.0.16", default-features = false }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 futures-util = { version = "0.3", default-features = false }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
+gpui-fast-wgpu = "=0.1.22"
+vt100 = "0.18"
+image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 ratatui-core = "0.1"
@@ -32,6 +36,7 @@ rustix = { version = "1", features = ["fs", "process", "system"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
+tca-rust = { git = "https://github.com/uhvesta/tca-rs", rev = "555fa8622ec806aab4c21433f4c9c5165e3b1dc9" }
 tempfile = "3"
 terminal-colorsaurus = "1.0"
 thiserror = "2.0.21"
@@ -39,4 +44,10 @@ tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "
 unicode-segmentation = "1.14"
 unicode-width = "0.2.2"
 uuid = { version = "1", features = ["v4"] }
-vt100 = "0.18"
+
+# The window as it is packed.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

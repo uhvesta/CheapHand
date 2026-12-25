@@ -1,0 +1,446 @@
+//! What stands beside the conversation: what its owner keeps about a session, the box that asks for
+//! more of it, and the page with a diff.
+
+use cheaphand_protocol::{
+    About, AboutChange, Attachment, AttachmentKind, FileChange, SessionEntry, Standing,
+};
+use cheaphand_text::one_line;
+use cheaphand_view::{Body, Chat, Entry};
+
+use crate::changes::Changes;
+use crate::desk::{Action, Desk};
+use crate::tree::{Group, Reach, name_of, parents};
+
+/// What the box over the window is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Go,
+    Stand,
+    Move,
+    Link,
+    Tag,
+    Attach,
+    New,
+    /// What to add to the panel.
+    Add,
+}
+
+impl Purpose {
+    /// The word before what is typed, what the box says while it is empty, and at the bottom.
+    pub const fn words(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Go => ("", "Search sessions", "Go to a session"),
+            Self::Stand => ("Status", "Pick one", "Where this session stands"),
+            Self::Move => (
+                "Move under",
+                "A session",
+                "Pick the session to put this one under",
+            ),
+            Self::Link => ("Link to", "A session", "Pick the session to link to"),
+            Self::Tag => ("Tag", "A word", "Pick a tag, or write a new one"),
+            Self::Add => ("Add", "What", "Kept for you: the agent doesn't see it"),
+            Self::New => ("New session on", "A machine", "Pick where the session runs"),
+            Self::Attach => (
+                "Attach",
+                "A pull request, a link or a file's path",
+                "Paste a link, like a pull request",
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    pub purpose: Purpose,
+    pub text: String,
+    pub at: usize,
+}
+
+/// A line of the box.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub label: String,
+    pub hint: String,
+    pub icon: &'static str,
+    pub group: Option<Group>,
+    pub go: Vec<Action>,
+}
+
+/// A page in place of the conversation.
+pub struct Page {
+    pub title: String,
+    pub about: String,
+    pub label: &'static str,
+    /// The attachment or the entry that it shows, and where it can be opened.
+    pub of: PageOf,
+    pub url: String,
+    pub state: Reading,
+    /// Files that are folded.
+    pub folded: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PageOf {
+    Pull(u64),
+    /// What the turn changed whose entry has this key.
+    Turn(u64),
+}
+
+pub enum Reading {
+    Waits,
+    There(Changes),
+    Failed(String),
+}
+
+impl Desk {
+    /// What is kept about a session.
+    pub fn about(&self, session: &str) -> &About {
+        static NOTHING: std::sync::LazyLock<About> = std::sync::LazyLock::new(About::default);
+        let saved = self.sessions.iter().find(|s| s.id == session);
+        let saved = saved.map(|s| &s.about);
+        saved
+            .or_else(|| self.fresh.iter().find(|f| f.0 == session).map(|f| &f.1))
+            .unwrap_or(&NOTHING)
+    }
+
+    pub fn entry_of(&self, session: &str) -> Option<&SessionEntry> {
+        self.sessions.iter().find(|s| s.id == session)
+    }
+
+    /// The title of a session, as it shows.
+    pub fn title_of(&self, session: &str) -> String {
+        let open = self.talks.iter().find(|t| t.chat.session == session);
+        let title = open.map_or("", |t| t.chat.title.as_str());
+        let saved = || self.entry_of(session).map(|s| s.title.as_str());
+        let title = if title.is_empty() {
+            saved().unwrap_or("New session")
+        } else {
+            title
+        };
+        one_line(title)
+    }
+
+    /// The session that this one stands under.
+    pub fn parent_of(&self, session: &str) -> Option<&str> {
+        parents(&self.sessions).get(session).copied()
+    }
+
+    /// The sessions over this one, the top one first.
+    pub fn path_of(&self, session: &str) -> Vec<String> {
+        let up = parents(&self.sessions);
+        let mut out = Vec::new();
+        let mut at = up.get(session).copied();
+        while let Some(p) = at {
+            out.push(self.title_of(p));
+            at = up.get(p).copied();
+        }
+        out.reverse();
+        out
+    }
+
+    /// The archived sessions that fit what is looked for, each with how many went along with it.
+    /// One that went along with another only shows by itself when it is looked for.
+    pub fn put_away(&self) -> Vec<(&SessionEntry, usize)> {
+        let sought = self.archive.as_deref().unwrap_or_default();
+        let sought = sought.trim().to_lowercase();
+        let up = parents(&self.sessions);
+        let away = |id: &str| {
+            let s = self.entry_of(id);
+            s.is_some_and(|s| s.about.standing == Standing::Archived)
+        };
+        let along = |s: &str| {
+            let mut n = 0;
+            let mut above = vec![s];
+            while let Some(p) = above.pop() {
+                let kids = up.iter().filter(|(k, v)| **v == p && away(k));
+                for (k, _) in kids {
+                    n += 1;
+                    above.push(k);
+                }
+            }
+            n
+        };
+        let shows = |s: &&SessionEntry| {
+            let with_other = up.get(s.id.as_str()).is_some_and(|p| away(p));
+            away(&s.id)
+                && if sought.is_empty() {
+                    !with_other
+                } else {
+                    self.title_of(&s.id).to_lowercase().contains(&sought)
+                }
+        };
+        let all = self.sessions.iter().filter(shows);
+        all.map(|s| (s, along(&s.id))).collect()
+    }
+
+    /// What links here: the session, its title and what it calls this one.
+    pub fn links_to(&self, session: &str) -> Vec<(String, String, String)> {
+        let with = |s: &SessionEntry| {
+            let l = s.about.links.iter().find(|l| l.session == session)?;
+            Some((s.id.clone(), self.title_of(&s.id), l.label.clone()))
+        };
+        self.sessions.iter().filter_map(with).collect()
+    }
+
+    pub fn group_of(&self, session: &str) -> Group {
+        let open = self.talks.iter().find(|t| t.chat.session == session);
+        Group::now(self.entry_of(session), open)
+    }
+
+    fn change(&self, change: AboutChange) -> Action {
+        Action::Change {
+            session: self.in_view().chat.session.clone(),
+            change,
+        }
+    }
+
+    /// What the box offers for what is typed.
+    pub fn offers(&self) -> Vec<Offer> {
+        let Some(p) = &self.palette else {
+            return Vec::new();
+        };
+        let want = p.text.trim().to_lowercase();
+        let here = &self.in_view().chat.session;
+        let sessions = |go: &dyn Fn(&SessionEntry) -> Vec<Action>, but: &[&str]| -> Vec<Offer> {
+            let fits = |s: &&SessionEntry| {
+                !but.contains(&s.id.as_str())
+                    && (self.title_of(&s.id).to_lowercase().contains(&want)
+                        || name_of(&s.cwd).to_lowercase().contains(&want))
+            };
+            let all = self.sessions.iter().filter(fits).take(50);
+            all.map(|s| Offer {
+                label: self.title_of(&s.id),
+                hint: self.path_of(&s.id).join(" / "),
+                icon: "",
+                group: Some(self.group_of(&s.id)),
+                go: go(s),
+            })
+            .collect()
+        };
+        match p.purpose {
+            Purpose::Go => sessions(
+                &|s| {
+                    vec![Action::Go {
+                        session: s.id.clone(),
+                        cwd: s.cwd.clone(),
+                    }]
+                },
+                &[],
+            ),
+            Purpose::Stand => Standing::ALL
+                .into_iter()
+                .filter(|s| s.name().to_lowercase().contains(&want))
+                .map(|standing| Offer {
+                    label: standing.name().to_owned(),
+                    hint: String::new(),
+                    icon: "",
+                    group: Some(match standing {
+                        Standing::Open => Group::Open,
+                        Standing::Shelved => Group::Shelved,
+                        Standing::Done => Group::Done,
+                        Standing::Archived => Group::Archived,
+                    }),
+                    go: vec![self.change(AboutChange::Stand { standing })],
+                })
+                .collect(),
+            Purpose::Move => {
+                let up = parents(&self.sessions);
+                // Not under itself or what stands under it.
+                let mut but = vec![here.as_str()];
+                loop {
+                    let more = up.iter().find(|(s, p)| but.contains(p) && !but.contains(s));
+                    let Some((s, _)) = more else { break };
+                    but.push(s);
+                }
+                let to = |parent: &str| {
+                    let parent = parent.to_owned();
+                    vec![self.change(AboutChange::Move { parent })]
+                };
+                let mut out = sessions(&|s| to(&s.id), &but);
+                if up.contains_key(here.as_str()) && "the top".contains(&want) {
+                    out.insert(
+                        0,
+                        Offer {
+                            label: "The top".to_owned(),
+                            hint: "under no other session".to_owned(),
+                            icon: "",
+                            group: None,
+                            go: to("-"),
+                        },
+                    );
+                }
+                out
+            }
+            Purpose::Link => {
+                let mut but = vec![here.as_str()];
+                but.extend(self.about(here).links.iter().map(|l| l.session.as_str()));
+                sessions(
+                    &|s| {
+                        vec![self.change(AboutChange::Link {
+                            session: s.id.clone(),
+                            label: String::new(),
+                        })]
+                    },
+                    &but,
+                )
+            }
+            Purpose::Tag => {
+                let has = &self.about(here).tags;
+                let mut all: Vec<&String> =
+                    self.sessions.iter().flat_map(|s| &s.about.tags).collect();
+                all.sort();
+                all.dedup();
+                let tag = |t: &str, hint: &str| Offer {
+                    label: format!("#{t}"),
+                    hint: hint.to_owned(),
+                    icon: "",
+                    group: None,
+                    go: vec![self.change(AboutChange::Tag {
+                        tag: t.to_owned(),
+                        on: true,
+                    })],
+                };
+                let word = want
+                    .trim_start_matches('#')
+                    .replace(char::is_whitespace, "-");
+                let fits = |t: &&&String| !has.contains(t) && t.contains(&word);
+                let mut out: Vec<_> = all.iter().filter(fits).map(|t| tag(t, "")).collect();
+                if !word.is_empty() && !all.iter().any(|t| **t == word) {
+                    out.push(tag(&word, "a new tag"));
+                }
+                out
+            }
+            Purpose::Add => {
+                let all = [
+                    (
+                        "Attachment",
+                        "a pull request, a link or a file",
+                        Purpose::Attach,
+                    ),
+                    ("Link", "to another session", Purpose::Link),
+                    ("Tag", "", Purpose::Tag),
+                    ("Status", "open, shelved, done or archived", Purpose::Stand),
+                    (
+                        "Parent",
+                        "the session that this one stands under",
+                        Purpose::Move,
+                    ),
+                ];
+                let fits = |a: &(&str, &str, Purpose)| a.0.to_lowercase().contains(&want);
+                all.into_iter()
+                    .filter(fits)
+                    .map(|(label, hint, p)| Offer {
+                        label: label.to_owned(),
+                        hint: hint.to_owned(),
+                        icon: "",
+                        group: None,
+                        go: vec![Action::Palette(Some(p))],
+                    })
+                    .collect()
+            }
+            Purpose::New => {
+                let machine = |name: &str, hint: &str, go: Action| Offer {
+                    label: name.to_owned(),
+                    hint: hint.to_owned(),
+                    icon: "machine",
+                    group: None,
+                    go: vec![go],
+                };
+                let mut out = vec![machine("This computer", "", Action::New(None))];
+                for m in &self.machines {
+                    let hint = match m.state {
+                        Reach::Up => "over ssh",
+                        Reach::Joining => "over ssh, connecting",
+                        Reach::Away => "over ssh, away right now",
+                    };
+                    out.push(machine(&m.name, hint, Action::On(m.name.clone())));
+                }
+                out.retain(|o| o.label.to_lowercase().contains(&want));
+                out
+            }
+            Purpose::Attach => {
+                let read = Attachment::read(&p.text);
+                read.into_iter()
+                    .map(|a| Offer {
+                        label: a.name.clone(),
+                        hint: match a.kind {
+                            AttachmentKind::Pull => a.about,
+                            AttachmentKind::Web => "Link".to_owned(),
+                            AttachmentKind::File => "File".to_owned(),
+                        },
+                        icon: "",
+                        group: None,
+                        go: vec![self.change(AboutChange::Attach { target: a.target })],
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+/// The files that a conversation changed, each with all that was added and taken away.
+pub fn files_of(c: &Chat) -> Vec<FileChange> {
+    let mut out: Vec<FileChange> = Vec::new();
+    for e in &c.entries {
+        let Body::Changed { files, .. } = &e.body else {
+            continue;
+        };
+        for f in files {
+            if let Some(o) = out.iter_mut().find(|o| o.path == f.path) {
+                o.add += f.add;
+                o.del += f.del;
+                if o.kind != "added" || f.kind == "deleted" {
+                    o.kind.clone_from(&f.kind);
+                }
+            } else {
+                out.push(f.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The entry of the last turn that changed `path`.
+pub fn last_change<'a>(c: &'a Chat, path: &str) -> Option<&'a Entry> {
+    c.entries.iter().rev().find(|e| match &e.body {
+        Body::Changed { files, .. } => files.iter().any(|f| f.path == path),
+        _ => false,
+    })
+}
+
+/// Pull requests that came up in the conversation and aren't attached.
+pub fn pulls_said(c: &Chat, about: &About) -> Vec<Attachment> {
+    let mut out: Vec<Attachment> = Vec::new();
+    let texts = c
+        .entries
+        .iter()
+        .rev()
+        .take(400)
+        .filter_map(|e| match &e.body {
+            Body::Answer(t) | Body::User(t) => Some(t.as_str()),
+            Body::Call(c) => Some(c.output.as_str()),
+            _ => None,
+        });
+    for t in texts {
+        for (at, _) in t.match_indices("https://github.com/") {
+            let rest = &t[at..];
+            let ends = |c: char| c.is_whitespace() || "()[]<>\"'`,".contains(c);
+            let word = &rest[..rest.find(ends).unwrap_or(rest.len())];
+            let Some(a) = Attachment::read(word.trim_end_matches(['.', ':', ';'])) else {
+                continue;
+            };
+            let same = |o: &Attachment| o.target == a.target;
+            if a.kind == AttachmentKind::Pull
+                && !about.attachments.iter().any(same)
+                && !out.iter().any(same)
+            {
+                out.push(a);
+            }
+        }
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out.truncate(3);
+    out
+}

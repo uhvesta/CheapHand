@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=cheaphand
+Comment=A coding agent on the Copilot runtime
+Exec=cheaphand-desktop
+Icon=cheaphand
+Terminal=false
+Categories=Development;
+StartupWMClass=dev.cheaphand.desktop

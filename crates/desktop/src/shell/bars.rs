@@ -1,0 +1,95 @@
+//! The bars over and under everything.
+
+use cheaphand_text::plural;
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
+
+use super::Shell;
+use super::side::SIDE;
+use crate::desk::Action;
+
+const TOP: f32 = 50.;
+/// Room for the buttons of a window on a Mac.
+const LIGHTS: f32 = 78.;
+
+impl Shell {
+    pub(super) fn top(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = self.look;
+        let store = self.store.clone();
+        let (title, under, sidebar, panel) = store.with_state(|d| {
+            let c = &d.in_view().chat;
+            let title = if c.session.is_empty() {
+                "New session".to_owned()
+            } else {
+                d.title_of(&c.session)
+            };
+            let mut under = d.path_of(&c.session).join(" / ");
+            let about = d.about(&c.session);
+            if !about.attachments.is_empty() {
+                let dot = if under.is_empty() { "" } else { " · " };
+                let n = plural(about.attachments.len(), "attachment");
+                under.push_str(&format!("{dot}{n}"));
+            }
+            let host = d.entry_of(&c.session).map_or("", |s| s.host.as_str());
+            if !host.is_empty() {
+                let dot = if under.is_empty() { "" } else { " · " };
+                under = format!("on {host}{dot}{under}");
+            }
+            let title = if d.archive.is_some() {
+                under = "Sessions that you put away. Nothing of them is deleted.".to_owned();
+                "Archive".to_owned()
+            } else {
+                title
+            };
+            (title, under, d.sidebar, d.panel)
+        });
+        div()
+            .h(px(TOP))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pr_3()
+            .bg(l.bar)
+            .border_b_1()
+            .border_color(l.line)
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .when(sidebar, |e| e.w(px(SIDE)))
+                    .when(!sidebar && cfg!(target_os = "macos"), |e| e.pl(px(LIGHTS)))
+                    .when(!sidebar && !cfg!(target_os = "macos"), |e| e.pl_3())
+                    .pr_2()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .child(self.button("sidebar", "panel", false, cx, || Action::Sidebar)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.5))
+                            .line_height(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .when(!under.is_empty(), |e| {
+                        e.child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .line_height(px(15.))
+                                .text_color(l.faint)
+                                .child(under),
+                        )
+                    }),
+            )
+            .child(self.button("panel", "panel-right", panel, cx, || Action::Panel))
+            .into_any_element()
+    }
+}

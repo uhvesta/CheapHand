@@ -1,0 +1,32 @@
+[package]
+name = "cheaphand-desktop"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cheaphand-client.workspace = true
+cheaphand-protocol.workspace = true
+cheaphand-text.workspace = true
+cheaphand-view.workspace = true
+futures-util.workspace = true
+gpui-kit.workspace = true
+serde_json.workspace = true
+tca-rust.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+vt100.workspace = true
+
+[dev-dependencies]
+cheaphand-testkit.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-kit = { workspace = true, features = ["x11"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-fast-wgpu = { workspace = true, features = ["test-support"] }

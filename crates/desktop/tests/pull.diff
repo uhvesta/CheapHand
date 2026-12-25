@@ -1,0 +1,37 @@
+diff --git a/src/cart.rs b/src/cart.rs
+index 4f1c2aa..8d20b1e 100644
+--- a/src/cart.rs
++++ b/src/cart.rs
+@@ -1,11 +1,12 @@
+ //! The cart, and what it costs.
+ 
+ use crate::coupon::Coupon;
+ 
+-/// What the customer pays.
++/// What the customer pays, which is never less than nothing.
+ pub fn total(items: &[u32], coupon: &Coupon) -> u32 {
+     let sum: u32 = items.iter().sum();
+-    let sum = sum - coupon.worth;
+-    sum - coupon.worth
++    // Taken off here and nowhere else.
++    sum.saturating_sub(coupon.worth)
+ }
+ 
+ pub fn count(items: &[u32]) -> usize {
+diff --git a/tests/cart.rs b/tests/cart.rs
+index 91be0c1..c7720d4 100644
+--- a/tests/cart.rs
++++ b/tests/cart.rs
+@@ -8,3 +8,12 @@ fn a_cart_without_a_coupon() {
+     assert_eq!(total(&[10, 10], &Coupon::none()), 20);
+ }
+ 
++#[test]
++fn a_coupon_comes_off_once() {
++    assert_eq!(total(&[20], &Coupon { worth: 5 }), 15);
++}
++
++#[test]
++fn a_coupon_worth_more_than_the_cart() {
++    assert_eq!(total(&[3], &Coupon { worth: 5 }), 0);
++}

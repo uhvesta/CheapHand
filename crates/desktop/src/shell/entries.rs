@@ -1,0 +1,844 @@
+//! What each entry of the conversation looks like.
+
+use std::ops::Range;
+
+use cheaphand_protocol::{ContextPart, FileChange};
+use cheaphand_text::{count, first_line, plural};
+use cheaphand_view::{
+    Body, Brief, Call, CallState, Entry, Pill, Shown, Step, clean, plain_command, tail_lines,
+};
+use gpui::base::SelectableText;
+use gpui::base::text::TextView;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, Context, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString,
+    TextStyleRefinement, Window, div, px, relative,
+};
+
+use super::panel::plus_minus;
+use super::talk::WIDE;
+use super::{Click, Shell, icon};
+use crate::beside::What;
+use crate::desk::{Action, Do};
+use crate::look::{Look, MONO};
+
+/// Lines of output that show while a command runs or after it failed, and of one that is opened.
+const FEW: usize = 5;
+const MOST: usize = 400;
+/// Lines of a diff worth laying out.
+const MOST_DIFF: usize = 1500;
+/// Steps of a sub-agent that show until all are asked for.
+const FEW_STEPS: usize = 4;
+
+/// Text that can be selected along with the rest of the conversation.
+fn text(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> SelectableText {
+    SelectableText::new(id, t).text_style(TextStyleRefinement {
+        color: Some(color),
+        ..TextStyleRefinement::default()
+    })
+}
+
+/// The same in the font for code.
+fn mono(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> SelectableText {
+    SelectableText::new(id, t).text_style(TextStyleRefinement {
+        color: Some(color),
+        font_family: Some(MONO.into()),
+        font_size: Some(px(12.5).into()),
+        line_height: Some(px(19.).into()),
+        ..TextStyleRefinement::default()
+    })
+}
+
+fn color_of(s: CallState, l: &Look) -> Hsla {
+    match s {
+        CallState::Asking => l.warn,
+        CallState::Running => l.accent,
+        CallState::Done => l.faint,
+        CallState::Failed | CallState::Denied => l.bad,
+    }
+}
+
+fn picture_of(tool: &str) -> &'static str {
+    match tool {
+        "read" => "file",
+        "edit" | "write" => "pen",
+        "bash" | "!" => "terminal",
+        "agent" => "bot",
+        "ask" => "note",
+        _ => "gear",
+    }
+}
+
+impl Shell {
+    /// The entry at `at`, with the room above it.
+    pub(super) fn entry(
+        &mut self,
+        at: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.entry_of(at, cx)
+    }
+
+    /// The same in the conversation beside it.
+    pub(super) fn entry_beside(
+        &mut self,
+        at: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.at_beside = true;
+        let e = self.entry_of(at, cx);
+        self.at_beside = false;
+        e
+    }
+
+    fn entry_of(&mut self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.clone();
+        let beside = self.at_beside;
+        store.with_state(|d| {
+            let t = d.in_view();
+            let (front, c) = match &t.beside {
+                Some(b) if beside => (b.id, &b.chat),
+                None if beside => return div().into_any_element(),
+                _ => (t.id, &t.chat),
+            };
+            let Some(e) = c.entries.get(at) else {
+                return div().into_any_element();
+            };
+            if c.is_shared(at, false) {
+                return div().into_any_element();
+            }
+            let n = c.sharing(at, false);
+            let last = at + n == c.entries.len();
+            let near = at > 0 && e.call().is_some() && c.entries[at - 1].call().is_some();
+            let inner = match e.call() {
+                Some(call) if n > 1 => {
+                    let b = c.shared_line(at, n);
+                    self.brief(e.key, &b, call, false, cx).into_any_element()
+                }
+                _ => self.body(front, e, c.shown(at, false), cx),
+            };
+            let sought = self.panes.get(&front).and_then(|p| p.sought) == Some(e.key);
+            let l = self.look;
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(WIDE))
+                        .px(px(24.))
+                        .pt(px(if near { 2. } else { 14. }))
+                        .when(last, |e| e.pb(px(20.)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .rounded(px(8.))
+                                .when(sought, |e| e.border_1().border_color(l.accent).p_2())
+                                .child(inner),
+                        ),
+                )
+                .into_any_element()
+        })
+    }
+
+    fn body(&mut self, talk: u64, e: &Entry, shown: Shown, cx: &mut Context<Self>) -> AnyElement {
+        let l = self.look;
+        let key = e.key;
+        let open = shown == Shown::All;
+        match &e.body {
+            Body::Hello => div().into_any_element(),
+            Body::User(t) => div()
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .max_w(relative(0.85))
+                        .px(px(14.))
+                        .py(px(9.))
+                        .rounded(px(12.))
+                        .bg(l.raised)
+                        .child(text(("said", key), clean(t).into_owned(), l.text)),
+                )
+                .into_any_element(),
+            Body::Answer(t) => self.formatted(talk, e, t, cx).into_any_element(),
+            Body::Thinking(t) => self.thinking(e, t, open, cx),
+            Body::Call(c) => self.call(e, c, shown, cx),
+            Body::Note(t) => self.remark(key, "note", l.faint, l.quiet, t),
+            Body::Error(t) => self.remark(key, "warning", l.bad, l.text, t),
+            Body::Changed { files, .. } => self.changed(key, files, cx),
+            Body::Summary { head, text } => {
+                let row = self.line(key, "note", l.faint, open, cx).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(l.quiet)
+                        .child(head.clone()),
+                );
+                let whole =
+                    open.then(|| div().pl(px(28.)).child(self.formatted(talk, e, text, cx)));
+                div().child(row).children(whole).into_any_element()
+            }
+            Body::Pill(p) => self.pill_entry(talk, e, p, open, true, cx),
+            Body::Aside { question, answer } => {
+                let reply = if answer.is_empty() {
+                    text(("aside", key), "…", l.faint).into_any_element()
+                } else {
+                    self.formatted(talk, e, answer, cx).into_any_element()
+                };
+                div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(l.line)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(text(("asked", key), question.clone(), l.accent))
+                    .child(reply)
+                    .into_any_element()
+            }
+            Body::Context {
+                parts,
+                limit,
+                compact_at,
+                profile,
+            } => self
+                .context(parts, *limit, *compact_at, profile)
+                .into_any_element(),
+        }
+    }
+
+    /// The line that stands for what was put aside, what it holds once it is opened, and what
+    /// was written in its place.
+    fn pill_entry(
+        &mut self,
+        talk: u64,
+        e: &Entry,
+        p: &Pill,
+        open: bool,
+        top: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = self.look;
+        let key = e.key;
+        let held = format!("{} tokens put aside", count(p.before));
+        let word = |id: &'static str, name: &'static str, it: Do| {
+            div()
+                .id((id, key))
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(l.faint)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(l.text))
+                .on_click(self.does(it, cx))
+                .child(name)
+        };
+        let line = div()
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .id(("pill", key))
+                    .h(px(26.))
+                    .min_w_0()
+                    .pl(px(8.))
+                    .pr(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded_full()
+                    .bg(l.accent.opacity(0.1))
+                    .text_size(px(13.))
+                    .text_color(l.accent)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(l.accent.opacity(0.17)))
+                    .on_click(self.does(Do::Fold(key), cx))
+                    .child(icon("pill", 14.).text_color(l.accent))
+                    .child(div().min_w_0().truncate().child(p.label.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .text_color(l.faint)
+                    .child(held),
+            )
+            .when(open && top, |e| {
+                let id = p.id.clone();
+                e.child(word("pill-copy", "Copy", Do::CopyEntry(key)))
+                    .child(word("pill-back", "Uncompact", Do::Uncompact(id)))
+            });
+        let inner = open.then(|| {
+            let body = div()
+                .mt_2()
+                .ml(px(12.))
+                .pl(px(16.))
+                .py_1()
+                .border_l_2()
+                .border_color(l.accent.opacity(0.25))
+                .flex()
+                .flex_col()
+                .gap(px(10.));
+            let Some(inner) = &p.inner else {
+                return body.child(faint("Reading it…".to_owned(), &l));
+            };
+            let mut rows = Vec::new();
+            for e in inner {
+                let open = e.open == Some(true);
+                rows.push(match &e.body {
+                    Body::Pill(p) => self.pill_entry(talk, e, p, open, false, cx),
+                    _ => {
+                        let shown = if open { Shown::All } else { Shown::Line };
+                        self.body(talk, e, shown, cx)
+                    }
+                });
+            }
+            body.children(rows)
+        });
+        let instead = (!p.text.is_empty()).then(|| {
+            div()
+                .mt(px(10.))
+                .child(self.formatted(talk, e, &p.text, cx))
+        });
+        div()
+            .child(line)
+            .children(inner)
+            .children(instead)
+            .into_any_element()
+    }
+
+    /// Markdown.
+    fn formatted(
+        &mut self,
+        talk: u64,
+        e: &Entry,
+        t: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let l = self.look;
+        let pane = self.panes.entry(talk).or_default();
+        let state = pane.text(e.key, e.rev, t, cx);
+        TextView::new(&state)
+            .code_block_actions(move |block, _, _| {
+                let code = block.code();
+                div()
+                    .id("copy-code")
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(l.hover))
+                    .on_click(move |_, _, cx| {
+                        let item = gpui::ClipboardItem::new_string(code.to_string());
+                        cx.write_to_clipboard(item);
+                    })
+                    .child(icon("copy", 14.).text_color(l.faint))
+            })
+            .on_link_click(|url, _, _, cx| {
+                // What the model writes opens nothing but pages.
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    cx.open_url(url);
+                }
+            })
+    }
+
+    /// The row of something that folds, up to where its words begin.
+    fn line(
+        &self,
+        key: u64,
+        picture: &'static str,
+        color: Hsla,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        self.line_to(key, picture, color, open, self.does(Do::Fold(key), cx))
+    }
+
+    /// The same for something that a click does something else to.
+    fn line_to(
+        &self,
+        key: u64,
+        picture: &'static str,
+        color: Hsla,
+        open: bool,
+        click: Click,
+    ) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        div()
+            .id(("fold", key))
+            .group("fold")
+            .h(px(28.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(7.))
+            .text_size(px(13.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.raised))
+            .on_click(click)
+            .child(icon(picture, 16.).text_color(color).ml(px(4.)))
+            .when(open, |e| e.bg(l.raised))
+    }
+
+    fn remark(
+        &self,
+        key: u64,
+        picture: &'static str,
+        color: Hsla,
+        words: Hsla,
+        t: &str,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .gap(px(8.))
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .child(icon(picture, 16.).text_color(color).ml(px(4.)).mt(px(2.)))
+            .child(div().flex_1().min_w_0().child(text(
+                ("remark", key),
+                clean(t).into_owned(),
+                words,
+            )))
+            .into_any_element()
+    }
+
+    fn thinking(&self, e: &Entry, t: &str, open: bool, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let t = clean(t.trim()).replace("**", "");
+        // The latest line while it thinks, and how it began afterwards.
+        let shown = if e.live {
+            t.rsplit('\n').next().unwrap_or_default().to_owned()
+        } else {
+            first_line(&t, 300)
+        };
+        let row = self.line(e.key, "chevron-right", l.faint, open, cx).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(l.faint)
+                .italic()
+                .child(if open {
+                    "Thinking".to_owned()
+                } else if shown.is_empty() {
+                    "Thinking…".to_owned()
+                } else {
+                    shown
+                }),
+        );
+        let whole = open.then(|| {
+            let look = TextStyleRefinement {
+                color: Some(l.quiet),
+                font_style: Some(FontStyle::Italic),
+                ..TextStyleRefinement::default()
+            };
+            div()
+                .pl(px(28.))
+                .py_1()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .child(SelectableText::new(("thought", e.key), t).text_style(look))
+        });
+        div().child(row).children(whole).into_any_element()
+    }
+
+    /// A call on its line, and under it as much as shows.
+    fn call(&self, e: &Entry, c: &Call, shown: Shown, cx: &Context<Self>) -> AnyElement {
+        let key = e.key;
+        let l = self.look;
+        let open = shown == Shown::All;
+        let row = self.brief(key, &c.brief(), c, open, cx);
+        if shown == Shown::Line || self.agent.as_ref() == Some(&c.id) {
+            return row.into_any_element();
+        }
+        let (body, _) = c.result();
+        let mut under = Vec::new();
+        let command = plain_command(&c.args).into_owned();
+        let known = matches!(c.tool.as_str(), "read" | "edit" | "write");
+        if open && !known && (c.is_shell() || command.chars().count() > 80) {
+            under.push(mono(("command", key), command, l.text).into_any_element());
+        }
+        if c.is_agent() && !c.steps.is_empty() {
+            under.push(steps(key, &c.steps, open, &l).into_any_element());
+        }
+        if c.is_diff() {
+            return div()
+                .child(row)
+                .child(draw_diff(key, body, &l))
+                .into_any_element();
+        }
+        let most = if open { MOST } else { FEW };
+        if !body.trim().is_empty() {
+            let rows = clean(body.trim_end());
+            let (tail, hidden) = tail_lines(&rows, most);
+            if hidden > 0 {
+                let more = format!("… {} above", plural(hidden, "line"));
+                under.push(faint(more, &l));
+            }
+            let out = if c.is_agent() {
+                text(("output", key), tail.to_owned(), l.quiet).into_any_element()
+            } else {
+                mono(("output", key), tail.to_owned(), l.quiet).into_any_element()
+            };
+            under.push(out);
+        }
+        div()
+            .child(row)
+            .when(!under.is_empty(), |e| {
+                e.child(
+                    div()
+                        .ml(px(28.))
+                        .mt_1()
+                        .mb_2()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.))
+                        .bg(l.raised)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .children(under),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// What a call did, on one line.
+    fn brief(
+        &self,
+        key: u64,
+        b: &Brief,
+        c: &Call,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        let color = if c.state == CallState::Running {
+            l.accent.opacity(self.pulse())
+        } else {
+            color_of(c.state, &l)
+        };
+        let picture = match b.verb {
+            "" => picture_of(&c.tool),
+            "Read" | "Reading" => "file",
+            _ => "pen",
+        };
+        let code = b.verb.is_empty() && !c.is_agent() && c.tool != "ask";
+        let bad = matches!(c.state, CallState::Failed | CallState::Denied);
+        let shown = self.agent.as_ref() == Some(&c.id);
+        let line = if c.is_agent() && !self.at_beside {
+            // Its whole conversation opens beside this one, and closes again.
+            let to = (!shown).then(|| What::Agent(c.id.clone()));
+            let click = self.sends(move || Action::Beside(to.clone()), cx);
+            self.line_to(key, picture, color, open || shown, click)
+        } else {
+            self.line(key, picture, color, open, cx)
+        };
+        line.when(!b.verb.is_empty(), |e| {
+            e.child(div().flex_none().text_color(l.faint).child(b.verb))
+        })
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(code, |e| e.font_family(MONO).text_size(px(12.5)))
+                .child(b.what.clone()),
+        )
+        .children(
+            b.change
+                .map(|(add, del)| plus_minus(add as u64, del as u64, &l)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(relative(if b.note.is_empty() { 0. } else { 0.25 }))
+                .truncate()
+                .pr_2()
+                .text_size(px(12.))
+                .text_color(match () {
+                    () if bad => l.bad,
+                    () if c.state == CallState::Asking => l.warn,
+                    () => l.faint,
+                })
+                .child(b.note.clone()),
+        )
+    }
+
+    /// What a turn changed. A click shows the diff on a page of its own.
+    fn changed(&self, key: u64, files: &[FileChange], cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let (add, del) = files
+            .iter()
+            .fold((0, 0), |(a, d), f| (a + f.add, d + f.del));
+        let names: Vec<_> = files
+            .iter()
+            .take(30)
+            .map(|f| {
+                let path = plain_command(&f.path).replace('\n', "↵");
+                match f.kind.as_str() {
+                    "added" => format!("{path} (new)"),
+                    "deleted" => format!("{path} (deleted)"),
+                    _ => path,
+                }
+            })
+            .collect();
+        div()
+            .id(("changed", key))
+            .h(px(36.))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(9.))
+            .border_1()
+            .border_color(l.line)
+            .text_size(px(13.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.raised))
+            .on_click(self.sends(move || Action::Changes(key), cx))
+            .child(icon("diff", 15.).text_color(l.accent))
+            .child(
+                div()
+                    .flex_none()
+                    .child(format!("{} changed", plural(files.len(), "file"))),
+            )
+            .child(plus_minus(add, del, &l))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(l.faint)
+                    .child(names.join(", ")),
+            )
+            .child(div().flex_none().text_color(l.accent).child("View diff"))
+            .into_any_element()
+    }
+
+    /// What fills the context, each kind with a bar as long as its share.
+    fn context(
+        &self,
+        parts: &[ContextPart],
+        limit: u64,
+        compact_at: u64,
+        profile: &str,
+    ) -> impl IntoElement + use<> {
+        let l = self.look;
+        let used: u64 = parts.iter().map(|p| p.tokens).sum();
+        let share = (used * 100).checked_div(limit).unwrap_or(0);
+        let mut head = format!(
+            "{} of {} tokens in use, {share}%.",
+            count(used),
+            count(limit)
+        );
+        if compact_at > 0 && compact_at < limit {
+            head.push_str(&format!(" It is summarized at {}.", count(compact_at)));
+        }
+        let most = parts.iter().map(|p| p.tokens).max().unwrap_or(0).max(1);
+        div()
+            .p_3()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(l.line)
+            .text_size(px(13.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().pb_1().text_color(l.quiet).child(head))
+            .children(parts.iter().map(|p| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_none()
+                            .truncate()
+                            .child(p.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .flex_none()
+                            .text_right()
+                            .text_color(l.quiet)
+                            .child(count(p.tokens)),
+                    )
+                    .child(
+                        div().flex_1().child(
+                            div()
+                                .h(px(8.))
+                                .rounded(px(4.))
+                                .bg(l.accent)
+                                .w(relative(p.tokens as f32 / most as f32)),
+                        ),
+                    )
+            }))
+            .when(!profile.is_empty(), |e| {
+                let text = format!("This session goes by the profile {profile}.");
+                e.child(div().pt_1().text_color(l.faint).child(text))
+            })
+    }
+}
+
+fn faint(t: String, l: &Look) -> AnyElement {
+    div()
+        .text_size(px(12.))
+        .text_color(l.faint)
+        .child(t)
+        .into_any_element()
+}
+
+/// The sub-agent's commands, and further in those of its own.
+fn steps(key: u64, steps: &[Step], open: bool, l: &Look) -> impl IntoElement + use<> {
+    let all = Step::flat(steps);
+    let from = if open {
+        all.len().saturating_sub(MOST)
+    } else {
+        all.len().saturating_sub(FEW_STEPS)
+    };
+    let l = *l;
+    let rows = all[from..].iter().enumerate().map(|(i, (depth, s))| {
+        let line = first_line(&plain_command(&s.line()), 300);
+        let output = clean(s.output.trim_end()).into_owned();
+        let shows = open && !output.trim().is_empty();
+        div()
+            .pl(px(16. * *depth as f32))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(picture_of(&s.tool), 14.).text_color(color_of(s.state, &l)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(!s.is_agent(), |e| e.font_family(MONO).text_size(px(12.5)))
+                            .child(line),
+                    ),
+            )
+            .when(shows, |e| {
+                let tail = tail_lines(&output, FEW * 4).0.to_owned();
+                let id = SharedString::from(format!("step-{key}-{}", from + i));
+                e.child(div().pl(px(22.)).child(mono(id, tail, l.faint)))
+            })
+    });
+    let before = (from > 0).then(|| faint(format!("… {} before", plural(from, "command")), &l));
+    div().children(before).children(rows)
+}
+
+/// A diff, with lines of a kind that follow each other in one piece.
+fn draw_diff(key: u64, diff: &str, l: &Look) -> impl IntoElement + use<> {
+    const HEADERS: [&str; 7] = [
+        "new file",
+        "deleted file",
+        "rename from",
+        "rename to",
+        "Binary files",
+        "old mode",
+        "new mode",
+    ];
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Name,
+        Hunk,
+        Head,
+        Same,
+        Added,
+        Removed,
+    }
+    let mut pieces: Vec<(Kind, String)> = Vec::new();
+    // Until its first change a file's part is headers, of which its names are enough.
+    let mut head = true;
+    let diff = clean(diff);
+    let mut lines = diff.lines();
+    for line in lines.by_ref().take(MOST_DIFF) {
+        let (kind, line) = if let Some(names) = line.strip_prefix("diff --git ") {
+            head = true;
+            (Kind::Name, names.rsplit_once(" b/").map_or(names, |x| x.1))
+        } else if line.starts_with("@@") {
+            head = false;
+            (Kind::Hunk, line)
+        } else if head {
+            if !HEADERS.iter().any(|h| line.starts_with(h)) {
+                continue;
+            }
+            (Kind::Head, line)
+        } else {
+            match line.as_bytes().first() {
+                Some(b'+') => (Kind::Added, line),
+                Some(b'-') => (Kind::Removed, line),
+                _ => (Kind::Same, line),
+            }
+        };
+        match pieces.last_mut() {
+            Some((k, t)) if *k == kind && !matches!(kind, Kind::Name | Kind::Hunk) => {
+                t.push('\n');
+                t.push_str(line);
+            }
+            _ => pieces.push((kind, line.to_owned())),
+        }
+    }
+    let more = lines.count();
+    let l = *l;
+    let shown = pieces.into_iter().enumerate().map(move |(i, (kind, t))| {
+        let id = SharedString::from(format!("diff-{key}-{i}"));
+        let (color, ground) = match kind {
+            Kind::Name => (l.text, None),
+            Kind::Hunk => (l.accent, None),
+            Kind::Head => (l.faint, None),
+            Kind::Same => (l.quiet, None),
+            Kind::Added => (l.good, Some(l.added)),
+            Kind::Removed => (l.bad, Some(l.removed)),
+        };
+        div()
+            .px_3()
+            .when(kind == Kind::Name, |e| {
+                e.pt_2()
+                    .pb_1()
+                    .when(i > 0, |e| e.mt_2().border_t_1().border_color(l.line))
+            })
+            .when_some(ground, |e, g| e.bg(g))
+            .child(if kind == Kind::Name {
+                let bold: Range<usize> = 0..t.len();
+                let look = HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..HighlightStyle::default()
+                };
+                mono(id, t, color).highlights([(bold, look)])
+            } else {
+                mono(id, t, color)
+            })
+    });
+    div()
+        .ml(px(28.))
+        .mt_1()
+        .pb_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(l.line)
+        .overflow_hidden()
+        .children(shown)
+        .when(more > 0, |e| {
+            e.child(
+                div()
+                    .px_3()
+                    .child(faint(format!("… {}", plural(more, "more line")), &l)),
+            )
+        })
+}

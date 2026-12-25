@@ -1,0 +1,348 @@
+//! The sessions as a tree. There is nothing else in it: each stands at the top or under another.
+
+use std::collections::{HashMap, HashSet};
+
+use cheaphand_protocol::{SessionEntry, Standing};
+use cheaphand_text::one_line;
+
+use crate::desk::{Action, Desk, Talk};
+
+/// How a session stands: what goes on in it, or else what its owner says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    Asks,
+    Works,
+    Failed,
+    Open,
+    Shelved,
+    Done,
+    Archived,
+}
+
+impl Group {
+    pub const ALL: [Self; 7] = [
+        Self::Asks,
+        Self::Works,
+        Self::Failed,
+        Self::Open,
+        Self::Shelved,
+        Self::Done,
+        Self::Archived,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Asks => "Waiting for you",
+            Self::Works => "Working",
+            Self::Failed => "Failed",
+            Self::Open => "Open",
+            Self::Shelved => "Shelved",
+            Self::Done => "Done",
+            Self::Archived => "Archive",
+        }
+    }
+
+    /// Whether it has something to say to its owner.
+    pub const fn calls(self) -> bool {
+        matches!(self, Self::Asks | Self::Works | Self::Failed)
+    }
+
+    const fn of(standing: Standing) -> Self {
+        match standing {
+            Standing::Open => Self::Open,
+            Standing::Shelved => Self::Shelved,
+            Standing::Done => Self::Done,
+            Standing::Archived => Self::Archived,
+        }
+    }
+
+    /// Of a session as the server and, where it is open here, its conversation tell.
+    pub fn now(s: Option<&SessionEntry>, t: Option<&Talk>) -> Self {
+        let live = t.map(|t| (!t.chat.questions.is_empty(), t.chat.busy));
+        let (asks, works) =
+            live.unwrap_or_else(|| s.map_or((false, false), |s| (s.asks, s.working)));
+        let standing = s.map(|s| s.about.standing).unwrap_or_default();
+        match () {
+            () if asks => Self::Asks,
+            () if works => Self::Works,
+            () if standing == Standing::Open && s.is_some_and(|s| s.failed) => Self::Failed,
+            () => Self::of(standing),
+        }
+    }
+}
+
+/// Another computer whose sessions show here too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    pub name: String,
+    pub state: Reach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Up,
+    Joining,
+    Away,
+}
+
+impl Reach {
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Up => "",
+            Self::Joining => "connecting",
+            Self::Away => "away",
+        }
+    }
+}
+
+impl Machine {
+    /// This one.
+    const fn here() -> Self {
+        Self {
+            name: String::new(),
+            state: Reach::Up,
+        }
+    }
+}
+
+/// A line of the tree. All are as high.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    /// The name of a part, which folds.
+    Head {
+        key: &'static str,
+        name: &'static str,
+        open: bool,
+    },
+    Group {
+        group: Group,
+        count: usize,
+        on: bool,
+    },
+    /// A machine that sessions are on; the empty name is this one.
+    Machine {
+        name: String,
+        about: &'static str,
+        up: bool,
+        count: usize,
+        on: bool,
+    },
+    Session(Node),
+    /// Room between two parts.
+    Gap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub talk: Option<u64>,
+    pub session: String,
+    pub cwd: String,
+    pub title: String,
+    /// It was forked from another.
+    pub forked: bool,
+    /// An agent started it.
+    pub made: bool,
+    /// The machine that it is on, or nothing for this one.
+    pub host: String,
+    pub group: Group,
+    pub depth: usize,
+    pub front: bool,
+    pub unseen: bool,
+    /// Whether there is something under it, and whether that shows.
+    pub under: bool,
+    pub open: bool,
+}
+
+impl Node {
+    /// What goes there.
+    pub fn go(&self) -> Action {
+        match self.talk {
+            Some(id) => Action::Front(id),
+            None => Action::Go {
+                session: self.session.clone(),
+                cwd: self.cwd.clone(),
+            },
+        }
+    }
+}
+
+/// The last part of a folder's path.
+pub fn name_of(cwd: &str) -> &str {
+    cwd.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(cwd)
+}
+
+/// Which session each stands under, without those that aren't there, and without circles.
+pub fn parents(sessions: &[SessionEntry]) -> HashMap<&str, &str> {
+    let known: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+    let mut up: HashMap<&str, &str> = HashMap::new();
+    for s in sessions {
+        let parent = match s.about.parent.as_str() {
+            "" => s.from.as_str(),
+            "-" => continue,
+            p => p,
+        };
+        if !known.contains(parent) || parent == s.id {
+            continue;
+        }
+        let mut at = parent;
+        let round = loop {
+            match up.get(at) {
+                Some(p) if *p == s.id => break true,
+                Some(p) => at = p,
+                None => break false,
+            }
+        };
+        if !round {
+            up.insert(&s.id, parent);
+        }
+    }
+    up
+}
+
+pub fn rows(d: &Desk) -> Vec<Row> {
+    let mut nodes: Vec<(Node, usize)> = Vec::new();
+    // What isn't saved yet is the newest.
+    for t in d.talks.iter().rev() {
+        let c = &t.chat;
+        let known = d.sessions.iter().any(|s| s.id == c.session);
+        if known || !(c.has_talk() || t.id == d.front) {
+            continue;
+        }
+        nodes.push((node(d, None, Some(t)), usize::MAX));
+    }
+    for (i, s) in d.sessions.iter().enumerate() {
+        let t = d.talks.iter().find(|t| t.chat.session == s.id);
+        nodes.push((node(d, Some(s), t), i));
+    }
+    let mut out = Vec::new();
+    // Only what there is something to say about takes room: the rest is found by looking for it.
+    for group in Group::ALL {
+        let count = nodes.iter().filter(|n| n.0.group == group).count();
+        if (group.calls() && count > 0) || d.only == Some(group) {
+            let on = d.only == Some(group);
+            out.push(Row::Group { group, count, on });
+        }
+    }
+    let here = Machine::here();
+    for m in std::iter::once(&here).chain(&d.machines) {
+        let there = |n: &&(Node, usize)| n.0.host == m.name && n.0.group != Group::Archived;
+        let on = d.machine.as_ref() == Some(&m.name);
+        if on || m.state != Reach::Up {
+            out.push(Row::Machine {
+                count: nodes.iter().filter(there).count(),
+                on,
+                name: m.name.clone(),
+                about: m.state.words(),
+                up: m.state == Reach::Up,
+            });
+        }
+    }
+    if !out.is_empty() {
+        out.push(Row::Gap);
+    }
+    head(d, &mut out, "sessions", "Sessions");
+    if d.shows("sessions") {
+        sessions(d, nodes, &mut out);
+    }
+    out
+}
+
+fn head(d: &Desk, out: &mut Vec<Row>, key: &'static str, name: &'static str) {
+    let open = d.shows(key);
+    out.push(Row::Head { key, name, open });
+}
+
+fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
+    let title = t.map_or("", |t| t.chat.title.as_str());
+    let title = if title.is_empty() {
+        s.map_or("New session", |s| s.title.as_str())
+    } else {
+        title
+    };
+    let chat = t.map(|t| &t.chat);
+    let session = s.map_or_else(|| chat.map(|c| c.session.clone()), |s| Some(s.id.clone()));
+    let cwd = s.map_or_else(|| chat.map(|c| c.cwd.clone()), |s| Some(s.cwd.clone()));
+    let session = session.unwrap_or_default();
+    let title = one_line(title);
+    // That it is a fork shows beside its title, which has no room to lose.
+    let bare = title.rsplit_once(" (fork").map(|x| x.0.to_owned());
+    let forked = bare.is_some() && s.is_some_and(|s| s.how == "fork");
+    let group = Group::now(s, t);
+    let made = s.is_some_and(|s| s.how == "agent");
+    Node {
+        made,
+        host: s.map(|s| s.host.clone()).unwrap_or_default(),
+        open: d.shows(&session),
+        talk: t.map(|t| t.id),
+        cwd: cwd.unwrap_or_default(),
+        title: bare.filter(|_| forked).unwrap_or(title),
+        forked,
+        group,
+        depth: 0,
+        front: d.archive.is_none() && t.is_some_and(|t| t.id == d.front),
+        unseen: t.is_some_and(|t| t.unseen),
+        under: false,
+        session,
+    }
+}
+
+fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, out: &mut Vec<Row>) {
+    let sought = d.sought.trim().to_lowercase();
+    let flat = !sought.is_empty() || d.only.is_some();
+    let fits = |n: &Node| {
+        let has = |t: &str| t.to_lowercase().contains(&sought);
+        d.only.map_or(n.group != Group::Archived, |g| n.group == g)
+            && d.machine.as_ref().is_none_or(|m| n.host == *m)
+            && (sought.is_empty() || has(&n.title) || has(&n.host) || has(name_of(&n.cwd)))
+    };
+    let nodes: Vec<Node> = nodes.into_iter().map(|n| n.0).filter(fits).collect();
+    let up = if flat {
+        HashMap::new()
+    } else {
+        let mut up = parents(&d.sessions);
+        for t in d.talks.iter().filter(|t| !t.parent.is_empty()) {
+            up.entry(&t.chat.session).or_insert(&t.parent);
+        }
+        up
+    };
+    let here: HashSet<&str> = nodes.iter().map(|n| n.session.as_str()).collect();
+    // One whose own is put away moves up to the next that shows.
+    let above = |id: &str| {
+        let mut at = up.get(id).copied()?;
+        while !here.contains(at) {
+            at = up.get(at).copied()?;
+        }
+        Some(at)
+    };
+    let mut under: Under<'_> = HashMap::new();
+    let mut tops = Vec::new();
+    for n in &nodes {
+        match above(&n.session) {
+            Some(p) => under.entry(p).or_default().push(n),
+            None => tops.push(n),
+        }
+    }
+    for n in tops {
+        put(&under, n, 0, out);
+    }
+}
+
+type Under<'a> = HashMap<&'a str, Vec<&'a Node>>;
+
+fn put(under: &Under<'_>, n: &Node, depth: usize, out: &mut Vec<Row>) {
+    let kids = under.get(n.session.as_str()).map_or(&[][..], Vec::as_slice);
+    out.push(Row::Session(Node {
+        depth,
+        under: !kids.is_empty(),
+        ..n.clone()
+    }));
+    if n.open {
+        for k in kids {
+            put(under, k, depth + 1, out);
+        }
+    }
+}

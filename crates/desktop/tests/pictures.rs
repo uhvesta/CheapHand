@@ -1,0 +1,229 @@
+//! What the window looks like, compared with the pictures beside this file.
+
+extern crate gpui_kit as gpui;
+
+mod scene;
+
+use cheaphand_protocol::Event;
+use scene::{Scene, answer, delta, done, end, permission, start, user, wide};
+
+const DIFF: &str = "diff --git a/src/cart.rs b/src/cart.rs
+index 1..2 100644
+--- a/src/cart.rs
++++ b/src/cart.rs
+@@ -1,6 +1,5 @@
+ /// What the customer pays.
+ pub fn total(items: &[u32], coupon: u32) -> u32 {
+     let sum: u32 = items.iter().sum();
+-    let sum = sum - coupon;
+-    sum - coupon
++    sum.saturating_sub(coupon) // never below 0
+ }
+diff --git a/tests/cart.rs b/tests/cart.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/cart.rs
+@@ -0,0 +1,3 @@
++#[test]
++fn a_big_coupon() {
++}
+";
+
+#[test]
+fn a_new_session() {
+    let mut s = Scene::ready();
+    s.check("new");
+}
+
+#[test]
+fn a_task_that_is_done() {
+    let mut s = Scene::ready();
+    done(&mut s);
+    s.check("done");
+}
+
+#[test]
+fn a_question_waits() {
+    let mut s = Scene::ready();
+    s.all([
+        user("run the checks and fix what fails"),
+        Event::Busy,
+        delta("I'll run the tests"),
+        delta(" of the cart first."),
+        answer("I'll run the tests of the cart first."),
+        start("1", "bash", "cargo test -q cart 2>&1 | tail -20"),
+        permission(
+            "1",
+            "cargo test -q cart 2>&1 | tail -20",
+            &["bash(cargo test:*)"],
+        ),
+    ]);
+    s.check("question");
+}
+
+#[test]
+fn a_diff_in_the_light() {
+    let mut s = Scene::sized(1180., 760., "light").readied();
+    done(&mut s);
+    s.on(Event::Diff {
+        turn: "t".into(),
+        text: DIFF.into(),
+    });
+    s.check("diff-light");
+}
+
+#[test]
+fn commands_are_offered() {
+    let mut s = Scene::ready();
+    s.write("/re");
+    s.check("commands");
+}
+
+#[test]
+fn the_settings() {
+    let mut s = Scene::ready();
+    s.press("ctrl-,");
+    s.check("settings");
+}
+
+#[test]
+fn the_tree() {
+    use cheaphand_desktop::desk::Action;
+    let mut s = wide();
+    s.send(Action::Go {
+        session: "api".into(),
+        cwd: "/home/me/work".into(),
+    });
+    let api = |e: Event| (String::from("api"), e);
+    for (id, e) in [
+        api(scene::ready()),
+        api(user(
+            "Rework the payment API so that a card can be charged twice only on purpose. Split the work.",
+        )),
+        api(Event::Busy),
+        api(answer(
+            "I'll have somebody look up who calls it. The two big parts get a session of their own.",
+        )),
+        api(start("1", "agent", "Find who calls the old API")),
+        api(start("2", "agent", "Move the callers over")),
+        api(start("3", "agent", "Update the API docs")),
+    ] {
+        s.happened(&id, e.into());
+    }
+    s.check("tree");
+    s.on_all(
+        "api",
+        [
+            end("1", true, "Three places call the old API: the cart, the invoice and the admin page. None of them handles a card that is refused.", 74_000),
+            answer("Only three places call it. I'll have the callers moved, then run all the tests here."),
+        ],
+    );
+    s.check("children");
+}
+
+#[test]
+fn nothing_is_open_yet() {
+    let mut s = wide();
+    s.check("opening");
+}
+
+#[test]
+fn a_session_under_another() {
+    let mut s = wide();
+    let (x, y) = s.row("Ship the new checkout");
+    s.point(x, y);
+    s.check("tree-add");
+    s.click(238., y);
+    s.check("tree-under");
+    s.send(cheaphand_desktop::desk::Action::Add);
+    s.check("tree-where");
+}
+
+const CART: &str = r#"//! What a customer has picked, and what it costs.
+
+use crate::card::Card;
+use crate::error::Refused;
+
+/// A thing in the cart and how often it was put there.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub name: String,
+    pub price: u32,
+    pub count: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Cart {
+    items: Vec<Item>,
+    coupon: u32,
+    paid: bool,
+}
+
+impl Cart {
+    pub fn add(&mut self, item: Item) {
+        self.items.push(item);
+    }
+
+    /// What the customer pays, in cents.
+    pub fn total(&self) -> u32 {
+        let sum: u32 = self.items.iter().map(|i| i.price * i.count).sum();
+        sum - self.coupon
+    }
+
+    /// Charges the card.
+    pub fn pay(&mut self, card: &Card) -> Result<(), Refused> {
+        card.charge(self.total())?;
+        self.paid = true;
+        Ok(())
+    }
+}
+"#;
+
+#[test]
+fn pairing() {
+    use cheaphand_desktop::desk::Action;
+    use cheaphand_desktop::pair::Pairing;
+    let mut s = wide();
+    s.send(Action::Go {
+        session: "api".into(),
+        cwd: "/home/me/work".into(),
+    });
+    s.on_all(
+        "api",
+        [
+            scene::ready(),
+            user("A card must not be charged twice unless somebody means it."),
+            Event::Busy,
+            answer("`pay` never looks at whether the cart was paid. I'll have it refuse the second time, and add a way to charge again on purpose."),
+            start("1", "bash", "rg -n 'charge\\(' src"),
+            end("1", true, "src/cart.rs:34\nexit 0", 12),
+            start("2", "read", "src/cart.rs"),
+            end("2", true, CART, 3),
+        ],
+    );
+    let file = |path: &str, text: &str| {
+        Action::Pair(Pairing::File {
+            path: path.into(),
+            text: text.into(),
+        })
+    };
+    s.send(Action::Pair(Pairing::Toggle));
+    s.send(file("src/error.rs", "pub enum Refused {\n    Card,\n}\n"));
+    s.send(file("src/cart.rs", CART));
+    // As the agent's words come in, some letters at a time.
+    let old = "    /// Charges the card.\n    pub fn pay(&mut self, card: &Card) -> Result<(), Refused> {\n        card.charge(self.total())?;\n";
+    let new = "    /// Charges the card, once.\n    pub fn pay(&mut self, card: &Card) -> Result<(), Refused> {\n        if self.paid {\n            return Err(Refused::Paid);\n        }\n        card.cha";
+    let edits = serde_json::json!({"path": "src/cart.rs", "edits": [{"old": old, "new": new}]});
+    let args = edits.to_string();
+    let args: Vec<char> = args.trim_end_matches("\"}]}").chars().collect();
+    for piece in args.chunks(9) {
+        s.send(Action::Pair(Pairing::Piece {
+            call: "3".into(),
+            tool: "edit".into(),
+            piece: piece.iter().collect(),
+        }));
+    }
+    s.check("pair");
+    s.send(Action::Pair(Pairing::Follow(false)));
+    s.check("pair-stays");
+}

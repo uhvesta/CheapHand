@@ -1,0 +1,46 @@
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+# Bazel builds the window for the Mac only. On Linux it loads the system's X11 and Vulkan, which a
+# program without a libc of its own can't, so there Cargo builds it, and its tests, which draw it.
+MAC_ONLY = select({
+    "@platforms//os:macos": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+OURS = [
+    "//crates/client",
+    "//crates/protocol",
+    "//crates/text",
+    "//crates/view",
+]
+
+rust_library(
+    name = "desktop",
+    # The packs build it (tools/desktop.sh), and not everything that asks for all there is.
+    tags = ["manual"],
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    aliases = aliases(),
+    compile_data = glob([
+        "fonts/**",
+        "icons/**",
+    ]),
+    crate_name = "cheaphand_desktop",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    target_compatible_with = MAC_ONLY,
+    deps = all_crate_deps(normal = True) + OURS,
+)
+
+rust_binary(
+    name = "cheaphand-desktop",
+    tags = ["manual"],
+    srcs = ["src/main.rs"],
+    aliases = aliases(),
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    target_compatible_with = MAC_ONLY,
+    visibility = ["//visibility:public"],
+    deps = all_crate_deps(normal = True) + OURS + [":desktop"],
+)

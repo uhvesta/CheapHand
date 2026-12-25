@@ -1,0 +1,1232 @@
+//! What the app is at, and what changes it: a reducer over the saved sessions and those that are
+//! open, each of which is a [`Chat`].
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use cheaphand_protocol::{
+    About, AboutChange, AgentMode, Attachment, Command, OpenSession, Permissions, SessionEntry,
+    SessionList,
+};
+use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick};
+use serde_json::{Value, json};
+use tca::{Effect, Reducer};
+
+use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
+use crate::beside::{Beside, Intent, Pulled, What};
+use crate::changes::Changes;
+use crate::notes::{Notes, Place, message};
+use crate::pair::{Pair, Pairing};
+use crate::screen::{Screen, Terminal};
+use crate::tree::{Group, Machine, name_of};
+use crate::world::{Link, World};
+
+/// How many sessions stay open that nobody looks at and that have nothing to do.
+const WARM: usize = 6;
+/// How often the list of sessions is asked for again, since other windows make some too.
+const RELIST: Duration = Duration::from_secs(15);
+
+/// What the message box says of this front end's keys.
+pub const KEYS_HELP: &str = if cfg!(target_os = "macos") {
+    "Enter sends, Shift-Enter starts a line, Cmd-Enter sends once the turn is over.\n\
+     Shift-Tab changes how it works, Cmd-Shift-P what runs without asking.\n\
+     Esc stops the turn, twice it goes back to an earlier message.\n\
+     Cmd-N starts a session, Cmd-O one in another folder, Cmd-B hides the sessions."
+} else {
+    "Enter sends, Shift-Enter starts a line, Ctrl-Enter sends once the turn is over.\n\
+     Shift-Tab changes how it works, Ctrl-Shift-P what runs without asking.\n\
+     Esc stops the turn, twice it goes back to an earlier message.\n\
+     Ctrl-N starts a session, Ctrl-O one in another folder, Ctrl-B hides the sessions."
+};
+
+/// An open session.
+pub struct Talk {
+    pub id: u64,
+    pub chat: Chat,
+    /// Changes when the message box is to be filled with the chat's draft.
+    pub refill: u64,
+    /// The session that this one is to stand under, until the server knows.
+    pub parent: String,
+    /// Something ended or asks here since the user last looked.
+    pub unseen: bool,
+    /// The second conversation, while there is one, what is wanted here, and the pull request that
+    /// it is about.
+    pub beside: Option<Beside>,
+    pub intent: Option<Intent>,
+    pub pull: Option<Pulled>,
+    /// When the user last looked, counted in switches.
+    shown: u64,
+}
+
+/// How things stand with the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Linked {
+    Starting,
+    Up,
+    Failed(String),
+}
+
+pub struct Desk {
+    pub talks: Vec<Talk>,
+    /// The one in view, which always is one of them.
+    pub front: u64,
+    pub linked: Linked,
+    pub sessions: Vec<SessionEntry>,
+    /// Changes with the list, and when it was made.
+    pub listed: u64,
+    pub listed_at: u64,
+    pub sidebar: bool,
+    pub panel: bool,
+    pub sought: String,
+    /// Only sessions that stand like this show.
+    pub only: Option<Group>,
+    /// The other machines whose sessions show, and the one that only shows; this one has no name.
+    pub machines: Vec<Machine>,
+    pub machine: Option<String>,
+    /// Parts and sessions whose insides don't show.
+    folded: HashSet<String>,
+    /// Changes with those.
+    pub folds: u64,
+    pub palette: Option<Palette>,
+    /// What is looked for among the archived sessions, while those are in view.
+    pub archive: Option<String>,
+    pub page: Option<Page>,
+    pub pair: Pair,
+    pub notes: Notes,
+    /// The person's own shells, and which of them shows of each session.
+    pub terminals: Vec<Terminal>,
+    pub terminal: HashMap<String, u64>,
+    /// What is kept about sessions that aren't saved yet.
+    pub(crate) fresh: Vec<(String, About)>,
+    /// Changes with everything.
+    pub rev: u64,
+    active: bool,
+    opening: OpenSession,
+    home: String,
+    held: Vec<(u64, Ask)>,
+    last: u64,
+    shows: u64,
+}
+
+/// Something done to the session in view.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Do {
+    Typed {
+        text: String,
+        caret: usize,
+    },
+    Submit {
+        queue: bool,
+    },
+    Complete,
+    Choose,
+    PickAt(usize),
+    Step {
+        back: bool,
+    },
+    /// What is looked for in the list.
+    Seek(String),
+    Escape,
+    /// Leaves the list, and nothing else.
+    CloseMenu,
+    Stop,
+    Recall {
+        back: bool,
+    },
+    Earlier,
+    Answer(usize),
+    StepAnswer {
+        back: bool,
+    },
+    /// Opens or folds the entry with this key.
+    Fold(u64),
+    NextMode,
+    NextPermissions,
+    Mode(AgentMode),
+    Permissions(Permissions),
+    /// A slash command, without the message box.
+    Slash(String),
+    Unqueue(u64),
+    CopyEntry(u64),
+    /// Puts back what a pill holds.
+    Uncompact(String),
+    Copy(String, String),
+    Background,
+    /// Puts the beginning of a search into the message box.
+    Find,
+    /// The place that was found is in view.
+    Revealed,
+}
+
+#[derive(Debug, Clone)]
+pub enum Action {
+    Start,
+    Link(Link),
+    Answered {
+        talk: u64,
+        ask: Box<Ask>,
+        answer: Result<Value, String>,
+    },
+    Relist,
+    Listed(Result<Value, String>),
+    Deleted(Result<Value, String>),
+    /// Time went by.
+    Tick,
+    /// The user looks at the window, or away from it.
+    Active(bool),
+    /// A new session, in this folder or the one in view.
+    New(Option<String>),
+    /// The button for a new session at the top: asks where, if there is a choice.
+    Add,
+    /// A new session under this one, with nothing in it yet, where that one works.
+    Under(String),
+    /// A new session on this machine.
+    On(String),
+    /// A saved session.
+    Go {
+        session: String,
+        cwd: String,
+    },
+    /// An open one.
+    Front(u64),
+    Delete(Vec<String>),
+    Sidebar,
+    Panel,
+    Search(String),
+    /// Shows the archived sessions in place of the conversation, or closes them.
+    Archive,
+    SeekArchive(String),
+    Only(Group),
+    /// The other machines, and how they can be reached.
+    Machines(Vec<Machine>),
+    /// Shows only what is on this machine, or everything again.
+    OnlyOn(String),
+    /// Folds or opens a part or a session of the tree, or a part of the panel.
+    Fold(String),
+    Change {
+        session: String,
+        change: AboutChange,
+    },
+    Changed {
+        session: String,
+        answer: Result<Value, String>,
+    },
+    /// Opens the box, or closes it.
+    Palette(Option<Purpose>),
+    Words(String),
+    StepOffer {
+        back: bool,
+    },
+    Take(usize),
+    /// Shows the diff of a pull request, read again if it was.
+    Pull {
+        attachment: Attachment,
+        again: bool,
+    },
+    PullRead {
+        id: u64,
+        answer: Result<Value, String>,
+    },
+    /// Shows what a turn changed, by the key of its entry.
+    Changes(u64),
+    FoldFile(usize),
+    ClosePage,
+    Pair(Pairing),
+    /// Begins a comment on this line of the page.
+    Comment(usize),
+    /// Begins an answer in this thread.
+    Reply(u64),
+    Wrote(String),
+    /// Puts what is written aside until all is sent, or drops it.
+    KeepNote,
+    DropNote,
+    /// Takes an unsent comment away.
+    Unwrite(u64),
+    /// Gives the session's agent all comments that it doesn't have yet.
+    SendNotes,
+    NotesSent {
+        ids: Vec<u64>,
+        answer: Result<Value, String>,
+    },
+    /// The agent answered in a thread.
+    NoteSaid {
+        id: u64,
+        text: String,
+        changed: Option<Place>,
+    },
+    /// Is done with a thread, or takes that back.
+    Resolve(u64),
+    /// Opens the shells of the session in view, or folds them away.
+    Terminals,
+    NewTerminal,
+    FrontTerminal(u64),
+    CloseTerminal(u64),
+    /// A shell wrote this.
+    Shell {
+        id: u64,
+        bytes: Vec<u8>,
+    },
+    Do(Do),
+    /// Opens a second conversation beside the one in view, or closes it.
+    Beside(Option<What>),
+    /// Something done to that one.
+    DoBeside(Do),
+    /// The intent that is being worked out reads like this now, and whether the box knows it.
+    Intend {
+        text: String,
+        typed: bool,
+    },
+    /// Holds the session in view to the intent beside it, and closes that.
+    PinIntent,
+    /// Whether the intent is put back after compacting.
+    KeepIntent(bool),
+    /// The intent no longer holds.
+    ClearIntent,
+    /// Shows the whole intent, or its line.
+    ShowIntent,
+    /// The pull request that the session in view is about.
+    About(Pulled),
+}
+
+impl Desk {
+    pub fn new(cwd: &str, home: &str, opening: OpenSession) -> Self {
+        let mut d = Self {
+            talks: Vec::new(),
+            front: 0,
+            linked: Linked::Starting,
+            sessions: Vec::new(),
+            listed: 0,
+            listed_at: 0,
+            sidebar: true,
+            panel: false,
+            sought: String::new(),
+            only: None,
+            machines: Vec::new(),
+            machine: None,
+            folded: HashSet::new(),
+            folds: 0,
+            palette: None,
+            archive: None,
+            page: None,
+            pair: Pair::default(),
+            notes: Notes::default(),
+            terminals: Vec::new(),
+            terminal: HashMap::new(),
+            fresh: Vec::new(),
+            rev: 0,
+            active: true,
+            opening,
+            home: home.to_owned(),
+            held: Vec::new(),
+            last: 0,
+            shows: 0,
+        };
+        let talk = d.make(cwd);
+        d.front = talk;
+        d
+    }
+
+    /// Adds a talk that has no session yet.
+    fn make(&mut self, cwd: &str) -> u64 {
+        self.last += 1;
+        self.shows += 1;
+        let mut chat = Chat::new(cwd, &self.home, self.opening.clone());
+        chat.keys_help = KEYS_HELP;
+        self.talks.push(Talk {
+            id: self.last,
+            chat,
+            refill: 1,
+            parent: String::new(),
+            unseen: false,
+            beside: None,
+            intent: None,
+            pull: None,
+            shown: self.shows,
+        });
+        self.last
+    }
+
+    /// Whether what is inside of something shows.
+    pub fn shows(&self, key: &str) -> bool {
+        !self.folded.contains(key)
+    }
+
+    pub fn talk(&self, id: u64) -> Option<&Talk> {
+        self.talks.iter().find(|t| t.id == id)
+    }
+
+    fn talk_mut(&mut self, id: u64) -> Option<&mut Talk> {
+        self.talks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Whether this is the id of a conversation that is open, on its own or beside another.
+    pub fn has_pane(&self, id: u64) -> bool {
+        let beside = |t: &Talk| t.beside.as_ref().is_some_and(|b| b.id == id);
+        self.talks.iter().any(|t| t.id == id || beside(t))
+    }
+
+    /// The session in view.
+    pub fn in_view(&self) -> &Talk {
+        self.talk(self.front).unwrap_or(&self.talks[0])
+    }
+
+    fn in_view_mut(&mut self) -> &mut Talk {
+        let at = self.talks.iter().position(|t| t.id == self.front);
+        &mut self.talks[at.unwrap_or(0)]
+    }
+
+    /// The user looks at `id`.
+    fn show(&mut self, id: u64) {
+        self.front = id;
+        self.page = None;
+        self.archive = None;
+        self.shows += 1;
+        let shows = self.shows;
+        if let Some(t) = self.talk_mut(id) {
+            t.shown = shows;
+        }
+        self.look();
+    }
+
+    /// Tells each chat whether it is looked at.
+    fn look(&mut self) {
+        let (front, active) = (self.front, self.active);
+        for t in &mut self.talks {
+            let looked = active && t.id == front;
+            t.chat.focused = Some(looked);
+            t.unseen &= !looked;
+        }
+    }
+
+    /// Takes over what is kept about a session.
+    fn keep(&mut self, session: &str, about: About) {
+        self.listed += 1;
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session) {
+            s.about = about;
+        } else if let Some(f) = self.fresh.iter_mut().find(|f| f.0 == session) {
+            f.1 = about;
+        } else {
+            self.fresh.push((session.to_owned(), about));
+        }
+    }
+
+    /// Begins a comment on a line of the page, or on the thread that is there already.
+    fn comment(&mut self, at: usize) {
+        let Some(Page {
+            state: Reading::There(c),
+            ..
+        }) = &self.page
+        else {
+            return;
+        };
+        let Some(line) = c.lines.get(at) else { return };
+        if let Some(place) = Place::of(&c.files[line.file].name, line) {
+            let code = line.text.clone();
+            let session = self.in_view().chat.session.clone();
+            self.notes.keep(&session);
+            self.notes.write(place, code, None);
+        }
+    }
+
+    // TODO: have the server start the shell, and give it what is typed.
+    fn new_terminal(&mut self) {
+        let c = &self.in_view().chat;
+        let (session, mut name) = (c.session.clone(), name_of(&c.cwd).to_owned());
+        let n = self.terminals.iter().filter(|t| t.session == session);
+        let n = n.count();
+        if n > 0 {
+            name = format!("{name} {}", n + 1);
+        }
+        self.last += 1;
+        self.terminals.push(Terminal {
+            id: self.last,
+            session: session.clone(),
+            name,
+            screen: Screen::new(100, 12),
+        });
+        self.terminal.insert(session, self.last);
+    }
+
+    /// Gives the page its diff once the conversation has it.
+    fn mind_page(&mut self) {
+        let Some(Page {
+            of: PageOf::Turn(key),
+            state: Reading::Waits,
+            ..
+        }) = self.page
+        else {
+            return;
+        };
+        let entry = self.in_view().chat.entries.iter().find(|e| e.key == key);
+        if let Some(Body::Changed { diff, .. }) = entry.map(|e| &e.body)
+            && !diff.is_empty()
+        {
+            let changes = Changes::read(diff);
+            if let Some(p) = &mut self.page {
+                p.state = Reading::There(changes);
+            }
+        }
+    }
+
+    /// Whether something in view moves by itself, so that it is to be drawn again soon.
+    pub fn moves(&self) -> bool {
+        let c = &self.in_view().chat;
+        let starts = !c.ready && !c.ended && !c.session.is_empty();
+        let beside = self.in_view().beside.as_ref().is_some_and(|b| b.chat.busy);
+        beside
+            || c.busy
+            || starts
+            || c.compacting
+            || c.flashed().is_some()
+            || !c.questions.is_empty()
+    }
+}
+
+/// Carries out what is done to a [`Desk`].
+pub struct Desking {
+    pub world: World,
+}
+
+impl Reducer for Desking {
+    type State = Desk;
+    type Action = Action;
+
+    fn reduce(&self, d: &mut Desk, action: Action) -> Effect<Action> {
+        d.rev += 1;
+        let now = self.world.desktop.now();
+        for t in &mut d.talks {
+            t.chat.now = now;
+            if let Some(b) = &mut t.beside {
+                b.chat.now = now;
+            }
+        }
+        let more = self.act(d, action);
+        d.mind_page();
+        let wishes = self.carry_out(d);
+        Effect::merge([more, wishes])
+    }
+}
+
+impl Desking {
+    fn act(&self, d: &mut Desk, action: Action) -> Effect<Action> {
+        match action {
+            Action::Start => {
+                d.look();
+                self.begin(d, d.front, "");
+                let server = self.world.server.clone();
+                return Effect::run(move |tell| server.link(tell));
+            }
+            Action::Link(l) => return self.link(d, l),
+            Action::Answered { talk, ask, answer } => {
+                // What an old connection didn't answer was asked again.
+                if d.linked == Linked::Up
+                    && let Some(t) = d.talk_mut(talk)
+                {
+                    let opens = matches!(*ask, Ask::Open(_));
+                    t.chat.answered(*ask, answer);
+                    if opens {
+                        return self.list(d);
+                    }
+                }
+            }
+            Action::Relist => {
+                if d.active {
+                    return self.list(d);
+                }
+                return again();
+            }
+            Action::Listed(r) => {
+                // A list that can't be had stays as it was.
+                if let Some(l) = r.ok().and_then(|v| serde_json::from_value(v).ok()) {
+                    let SessionList { mut sessions } = l;
+                    sessions.retain(|s| !s.left);
+                    if d.sessions != sessions {
+                        d.listed += 1;
+                        d.sessions = sessions;
+                    }
+                    d.listed_at = self.world.desktop.now();
+                }
+                return again();
+            }
+            Action::Deleted(r) => {
+                if let Err(why) = r {
+                    d.in_view_mut().chat.error(why);
+                }
+                return self.list(d);
+            }
+            Action::Tick => {}
+            Action::Active(on) => {
+                d.active = on;
+                d.look();
+                if on {
+                    return self.list(d);
+                }
+            }
+            Action::New(cwd) => self.new_talk(d, cwd, ""),
+            Action::Add => {
+                if d.machines.is_empty() {
+                    self.new_talk(d, None, "");
+                } else {
+                    return self.act(d, Action::Palette(Some(Purpose::New)));
+                }
+            }
+            Action::Under(session) => {
+                let open = d.talks.iter().find(|t| t.chat.session == session);
+                let cwd = open.map(|t| t.chat.cwd.clone());
+                let cwd = cwd.or_else(|| d.entry_of(&session).map(|s| s.cwd.clone()));
+                self.new_talk(d, cwd, &session);
+                if !d.shows(&session) {
+                    return self.act(d, Action::Fold(session));
+                }
+            }
+            // TODO: open it there.
+            Action::On(_) => self.new_talk(d, None, ""),
+            Action::Go { session, cwd } => self.go(d, &session, &cwd),
+            Action::Front(id) => {
+                if d.talk(id).is_some() {
+                    d.show(id);
+                }
+            }
+            Action::Delete(sessions) => {
+                let open = |t: &Talk| sessions.contains(&t.chat.session);
+                let shut: Vec<_> = d.talks.iter().filter(|t| open(t)).map(|t| t.id).collect();
+                for id in shut {
+                    self.shut(d, id);
+                }
+                d.sessions.retain(|s| !sessions.contains(&s.id));
+                d.listed += 1;
+                let gone = json!({"sessions": sessions});
+                let answer = self.world.server.call("session.delete", gone);
+                return Effect::future(async move { Action::Deleted(answer.await) });
+            }
+            Action::Sidebar => d.sidebar = !d.sidebar,
+            Action::Panel => d.panel = !d.panel,
+            Action::Search(text) => d.sought = text,
+            Action::Archive => {
+                d.archive = if d.archive.is_none() {
+                    Some(String::new())
+                } else {
+                    None
+                };
+            }
+            Action::SeekArchive(text) => {
+                if d.archive.is_some() {
+                    d.archive = Some(text);
+                }
+            }
+            Action::Only(group) => {
+                d.only = if d.only == Some(group) {
+                    None
+                } else {
+                    Some(group)
+                };
+            }
+            Action::Fold(key) => {
+                d.folds += 1;
+                if !d.folded.remove(&key) {
+                    d.folded.insert(key);
+                }
+            }
+            Action::Machines(all) => {
+                d.folds += 1;
+                d.machines = all;
+            }
+            Action::OnlyOn(name) => {
+                d.folds += 1;
+                d.machine = if d.machine.as_ref() == Some(&name) {
+                    None
+                } else {
+                    Some(name)
+                };
+            }
+            Action::Change { session, change } => {
+                if session.is_empty() {
+                    let c = &mut d.in_view_mut().chat;
+                    c.flash("This session is still starting. Try again in a moment.");
+                    return Effect::none();
+                }
+                let params = json!({"session": session, "change": change});
+                let answer = self.world.server.call("about.change", params);
+                return Effect::future(async move {
+                    Action::Changed {
+                        session,
+                        answer: answer.await,
+                    }
+                });
+            }
+            Action::Changed { session, answer } => {
+                let read = answer.and_then(|v| {
+                    serde_json::from_value::<About>(v).map_err(|e| format!("about.change: {e}."))
+                });
+                match read {
+                    Ok(about) => d.keep(&session, about),
+                    Err(why) => d.in_view_mut().chat.flash(why),
+                }
+            }
+            Action::Palette(purpose) => {
+                d.palette = purpose.map(|purpose| Palette {
+                    purpose,
+                    text: String::new(),
+                    at: 0,
+                });
+            }
+            Action::Words(text) => {
+                if let Some(p) = &mut d.palette
+                    && p.text != text
+                {
+                    (p.text, p.at) = (text, 0);
+                }
+            }
+            Action::StepOffer { back } => {
+                let n = d.offers().len();
+                if let Some(p) = &mut d.palette
+                    && n > 0
+                {
+                    p.at = (p.at + if back { n - 1 } else { 1 }) % n;
+                }
+            }
+            Action::Take(at) => {
+                let mut offers = d.offers();
+                if at < offers.len() {
+                    d.palette = None;
+                    let todo = offers.swap_remove(at).go.into_iter();
+                    return Effect::merge(todo.map(|a| self.act(d, a)).collect::<Vec<_>>());
+                }
+            }
+            Action::Pull { attachment, again } => {
+                let id = attachment.id;
+                let params = json!({"url": attachment.target, "again": again});
+                d.page = Some(Page {
+                    title: attachment.name,
+                    about: attachment.about,
+                    label: "PR",
+                    of: PageOf::Pull(id),
+                    url: attachment.target,
+                    state: Reading::Waits,
+                    folded: Vec::new(),
+                });
+                let answer = self.world.server.call("pull.read", params);
+                return Effect::future(async move {
+                    Action::PullRead {
+                        id,
+                        answer: answer.await,
+                    }
+                });
+            }
+            Action::PullRead { id, answer } => {
+                if let Some(p) = &mut d.page
+                    && p.of == PageOf::Pull(id)
+                {
+                    match answer {
+                        Ok(v) => {
+                            let text = |k: &str| v[k].as_str().unwrap_or_default();
+                            p.state = Reading::There(Changes::read(text("diff")));
+                            if !text("about").is_empty() {
+                                text("about").clone_into(&mut p.about);
+                            }
+                        }
+                        Err(why) => p.state = Reading::Failed(why),
+                    }
+                }
+            }
+            Action::Changes(key) => {
+                let c = &mut d.in_view_mut().chat;
+                if let Some(at) = c.entries.iter().position(|e| e.key == key) {
+                    c.want_diff(at);
+                    d.page = Some(Page {
+                        title: "What changed".to_owned(),
+                        about: String::new(),
+                        label: "DIFF",
+                        of: PageOf::Turn(key),
+                        url: String::new(),
+                        state: Reading::Waits,
+                        folded: Vec::new(),
+                    });
+                }
+            }
+            Action::FoldFile(file) => {
+                if let Some(p) = &mut d.page {
+                    if let Some(at) = p.folded.iter().position(|f| *f == file) {
+                        p.folded.remove(at);
+                    } else {
+                        p.folded.push(file);
+                    }
+                }
+            }
+            Action::ClosePage => d.page = None,
+            Action::Pair(it) => d.pair.act(it),
+            Action::Comment(at) => d.comment(at),
+            Action::Reply(id) => {
+                if let Some(t) = d.notes.threads.iter().find(|t| t.id == id) {
+                    let (at, code) = (t.at.clone(), t.code.clone());
+                    d.notes.write(at, code, Some(id));
+                }
+            }
+            Action::Wrote(text) => {
+                if let Some(w) = &mut d.notes.writing {
+                    w.text = text;
+                }
+            }
+            Action::KeepNote => {
+                let session = d.in_view().chat.session.clone();
+                d.notes.keep(&session);
+            }
+            Action::DropNote => {
+                d.notes.rev += 1;
+                d.notes.writing = None;
+            }
+            Action::Unwrite(id) => d.notes.drop_unsent(id),
+            Action::SendNotes => {
+                let session = d.in_view().chat.session.clone();
+                let sent = d.notes.send(&session);
+                if sent.is_empty() {
+                    return Effect::none();
+                }
+                let ids = sent.iter().map(|t| t.id).collect();
+                let params = json!({"session": session, "text": message(&sent)});
+                let answer = self.world.server.call("notes.send", params);
+                return Effect::future(async move {
+                    Action::NotesSent {
+                        ids,
+                        answer: answer.await,
+                    }
+                });
+            }
+            Action::NotesSent { ids, answer } => {
+                if let Err(why) = answer {
+                    d.notes.unsend(&ids);
+                    d.in_view_mut().chat.flash(why);
+                }
+            }
+            Action::NoteSaid { id, text, changed } => d.notes.answer(id, text, changed),
+            Action::Resolve(id) => d.notes.resolve(id),
+            Action::Terminals => {
+                let session = d.in_view().chat.session.clone();
+                if d.terminal.remove(&session).is_none() {
+                    match d.terminals.iter().find(|t| t.session == session) {
+                        Some(t) => {
+                            d.terminal.insert(session, t.id);
+                        }
+                        None => d.new_terminal(),
+                    }
+                }
+            }
+            Action::NewTerminal => d.new_terminal(),
+            Action::FrontTerminal(id) => {
+                let session = d.in_view().chat.session.clone();
+                d.terminal.insert(session, id);
+            }
+            Action::CloseTerminal(id) => {
+                let session = d.in_view().chat.session.clone();
+                d.terminals.retain(|t| t.id != id);
+                if d.terminal.get(&session) == Some(&id) {
+                    match d.terminals.iter().rev().find(|t| t.session == session) {
+                        Some(t) => d.terminal.insert(session, t.id),
+                        None => d.terminal.remove(&session),
+                    };
+                }
+            }
+            Action::Shell { id, bytes } => {
+                if let Some(t) = d.terminals.iter_mut().find(|t| t.id == id) {
+                    t.screen.write(&bytes);
+                }
+            }
+            Action::Do(it) => self.do_it(d, it),
+            Action::Beside(what) => self.put_beside(d, what),
+            Action::DoBeside(it) => do_beside(d.in_view_mut(), it),
+            Action::Intend { text, typed } => {
+                if let Some(b) = &mut d.in_view_mut().beside {
+                    b.intent = text;
+                    b.refill += u64::from(!typed);
+                }
+            }
+            Action::PinIntent => {
+                let t = d.in_view_mut();
+                if let Some(b) = &t.beside
+                    && !b.intent.trim().is_empty()
+                {
+                    t.intent = Some(Intent {
+                        text: b.intent.trim().to_owned(),
+                        pinned: true,
+                        open: false,
+                    });
+                    t.beside = None;
+                }
+            }
+            Action::KeepIntent(pinned) => {
+                if let Some(i) = &mut d.in_view_mut().intent {
+                    i.pinned = pinned;
+                }
+            }
+            Action::ClearIntent => d.in_view_mut().intent = None,
+            Action::ShowIntent => {
+                if let Some(i) = &mut d.in_view_mut().intent {
+                    i.open = !i.open;
+                }
+            }
+            Action::About(pull) => d.in_view_mut().pull = Some(pull),
+        }
+        Effect::none()
+    }
+
+    fn link(&self, d: &mut Desk, l: Link) -> Effect<Action> {
+        match l {
+            Link::Up => {
+                d.linked = Linked::Up;
+                let held = std::mem::take(&mut d.held);
+                let asked = held.into_iter().map(|(talk, a)| self.send(talk, a));
+                let asked = Effect::merge(asked.collect::<Vec<_>>());
+                return Effect::merge([asked, self.list(d)]);
+            }
+            Link::Happened(session, h) => {
+                let front = d.front;
+                let mut ended = false;
+                for t in &mut d.talks {
+                    let (busy, asked) = (t.chat.busy, t.chat.questions.len());
+                    t.pass_on(&session, &h);
+                    t.chat.happened(&session, h.clone());
+                    let over = busy && !t.chat.busy;
+                    ended |= over;
+                    let looked = t.id == front && t.chat.focused == Some(true);
+                    if (over || t.chat.questions.len() > asked) && !looked {
+                        t.unseen = true;
+                    }
+                }
+                if ended {
+                    return self.list(d);
+                }
+            }
+            Link::Lost => {
+                d.linked = Linked::Starting;
+                d.held.clear();
+                for t in &mut d.talks {
+                    t.chat.lost();
+                    t.chat.reconnect();
+                }
+            }
+            Link::Cut(why) => {
+                for t in &mut d.talks {
+                    t.chat.cut.clone_from(&why);
+                }
+            }
+            Link::Unreachable(why) => d.linked = Linked::Failed(why),
+        }
+        Effect::none()
+    }
+
+    /// Does what the chats want done.
+    fn carry_out(&self, d: &mut Desk) -> Effect<Action> {
+        let mut out = Vec::new();
+        let mut leaves = Vec::new();
+        let desktop = &self.world.desktop;
+        let mut asks = Vec::new();
+        for t in &mut d.talks {
+            for w in t.chat.effects() {
+                match w {
+                    Wish::Ask(a) => asks.push((t.id, a)),
+                    Wish::Draft(_) => t.refill += 1,
+                    Wish::Copy(text) => desktop.copy(text),
+                    Wish::Notify(n) => desktop.notify(t.id, n),
+                    Wish::Remember(text) => desktop.say(&t.chat.cwd, &text),
+                    Wish::Leave(how) => leaves.push((t.id, how)),
+                }
+            }
+        }
+        for (id, how) in leaves {
+            let gone = d.talk(id).map(|t| t.chat.session.clone());
+            match (how, gone) {
+                (Leaving::Close, _) => self.shut(d, id),
+                (Leaving::Detach, Some(s)) if !s.is_empty() => {
+                    asks.push((id, Ask::Leave(s)));
+                    self.forget(d, id);
+                }
+                _ => {}
+            }
+        }
+        // Shutting one down asks for more.
+        for t in &mut d.talks {
+            for w in t.chat.effects() {
+                match w {
+                    Wish::Ask(a) => asks.push((t.id, a)),
+                    Wish::Draft(_) => t.refill += 1,
+                    _ => {}
+                }
+            }
+        }
+        for (talk, a) in asks {
+            if d.linked == Linked::Up {
+                out.push(self.send(talk, a));
+            } else {
+                d.held.push((talk, a));
+            }
+        }
+        Effect::merge(out)
+    }
+
+    fn send(&self, talk: u64, a: Ask) -> Effect<Action> {
+        let (method, params) = a.request();
+        let answer = self.world.server.call(&method, params);
+        let ask = Box::new(a);
+        Effect::future(async move {
+            Action::Answered {
+                talk,
+                ask,
+                answer: answer.await,
+            }
+        })
+    }
+
+    fn list(&self, d: &Desk) -> Effect<Action> {
+        if d.linked != Linked::Up {
+            return Effect::none();
+        }
+        let answer = self.world.server.call("session.list", json!({"cwd": ""}));
+        Effect::future(async move { Action::Listed(answer.await) }).cancellable("list", true)
+    }
+
+    // ------------------------------------------------------------ sessions
+
+    fn begin(&self, d: &mut Desk, id: u64, resume: &str) {
+        let Some(t) = d.talk_mut(id) else { return };
+        t.chat.history = History::new(self.world.desktop.said(&t.chat.cwd));
+        t.chat.open(resume);
+    }
+
+    fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str) {
+        let cwd = cwd.unwrap_or_else(|| d.in_view().chat.cwd.clone());
+        // One that nothing was said in is as good as new.
+        let unused = |t: &&Talk| t.chat.cwd == cwd && !t.chat.has_talk() && !t.chat.busy;
+        if let Some(id) = d.talks.iter().find(unused).map(|t| t.id) {
+            if let Some(t) = d.talk_mut(id) {
+                parent.clone_into(&mut t.parent);
+            }
+            return d.show(id);
+        }
+        let id = d.make(&cwd);
+        if let Some(t) = d.talk_mut(id) {
+            parent.clone_into(&mut t.parent);
+        }
+        self.begin(d, id, "");
+        d.show(id);
+        self.let_go(d);
+    }
+
+    fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
+        let open = |t: &&Talk| t.chat.session == session;
+        if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
+            return d.show(id);
+        }
+        let id = d.make(cwd);
+        self.begin(d, id, session);
+        d.show(id);
+        self.let_go(d);
+    }
+
+    /// Leaves sessions that are open for nothing, those first that weren't looked at for longest.
+    fn let_go(&self, d: &mut Desk) {
+        let front = d.front;
+        let idle = |t: &&Talk| {
+            let c = &t.chat;
+            t.id != front && !c.busy && c.questions.is_empty() && c.draft().is_empty() && !t.unseen
+        };
+        // A new one that nothing was said in isn't worth keeping at all.
+        let empty = |t: &&Talk| idle(t) && c_is_new(&t.chat);
+        while let Some(id) = d.talks.iter().find(empty).map(|t| t.id) {
+            self.shut(d, id);
+        }
+        while d.talks.len() > WARM {
+            let oldest = d.talks.iter().filter(idle).min_by_key(|t| t.shown);
+            let Some(id) = oldest.map(|t| t.id) else {
+                return;
+            };
+            self.shut(d, id);
+        }
+    }
+
+    /// Closes a session here; one that somebody else watches goes on.
+    fn shut(&self, d: &mut Desk, id: u64) {
+        if let Some(t) = d.talk(id)
+            && !t.chat.session.is_empty()
+        {
+            let ask = Ask::Leave(t.chat.session.clone());
+            if d.linked == Linked::Up {
+                let (method, params) = ask.request();
+                drop(self.world.server.call(&method, params));
+            }
+        }
+        self.forget(d, id);
+    }
+
+    /// Takes a talk away, and shows another if it was in view.
+    fn forget(&self, d: &mut Desk, id: u64) {
+        let cwd = d.talk(id).map(|t| t.chat.cwd.clone()).unwrap_or_default();
+        d.talks.retain(|t| t.id != id);
+        d.held.retain(|h| h.0 != id);
+        if d.front != id {
+            return;
+        }
+        let next = d.talks.iter().max_by_key(|t| t.shown).map(|t| t.id);
+        let next = next.unwrap_or_else(|| {
+            let new = d.make(&cwd);
+            self.begin(d, new, "");
+            new
+        });
+        d.show(next);
+    }
+
+    // ------------------------------------------------------------ the session in view
+
+    fn put_beside(&self, d: &mut Desk, what: Option<What>) {
+        let Some(what) = what else {
+            d.in_view_mut().beside = None;
+            return;
+        };
+        d.last += 1;
+        let id = d.last;
+        let mut chat = Chat::new(&d.in_view().chat.cwd, &d.home, d.opening.clone());
+        chat.now = self.world.desktop.now();
+        let t = d.in_view_mut();
+        let intent = t.intent.as_ref().map(|i| i.text.clone());
+        t.beside = Some(Beside {
+            what,
+            id,
+            chat,
+            intent: intent.unwrap_or_default(),
+            refill: 1,
+        });
+        if let Some(b) = &mut t.beside {
+            // TODO: a session of the server's own, which may start sub-agents and no sessions.
+            b.chat.session = format!("{}/beside", t.chat.session);
+        }
+        t.begin_agent();
+    }
+
+    fn do_it(&self, d: &mut Desk, it: Do) {
+        let c = &mut d.in_view_mut().chat;
+        match it {
+            Do::Typed { text, caret } => c.typed(&text, caret),
+            Do::Submit { queue } => {
+                if matches!(c.draft().trim(), "/new" | "/clear") {
+                    c.typed("", 0);
+                    d.in_view_mut().refill += 1;
+                    return self.new_talk(d, None, "");
+                }
+                c.submit(queue);
+            }
+            Do::Complete => c.complete(),
+            Do::Choose => self.choose(d),
+            Do::PickAt(at) => {
+                if let Some(m) = &mut c.menu {
+                    m.at = at;
+                }
+                self.choose(d);
+            }
+            Do::Step { back } => {
+                if let Some(m) = &mut c.menu {
+                    m.step(back);
+                }
+            }
+            Do::Seek(text) => {
+                if let Some(m) = &mut c.menu
+                    && m.sought.is_some()
+                {
+                    m.sought = Some(text);
+                    m.at = 0;
+                }
+            }
+            Do::Escape => c.escape(),
+            Do::CloseMenu => c.menu = None,
+            Do::Stop => {
+                if c.busy {
+                    c.tell(Command::Abort);
+                }
+            }
+            Do::Recall { back } => {
+                c.recall(back);
+            }
+            Do::Earlier => c.look_through_history(),
+            Do::Answer(at) => {
+                c.answer(at);
+            }
+            Do::StepAnswer { back } => c.step_answer(back),
+            Do::Fold(key) => {
+                if let Some(at) = c.entries.iter().position(|e| e.key == key) {
+                    c.fold(at, false);
+                } else {
+                    c.fold_inside(key);
+                }
+            }
+            Do::NextMode => c.next_mode(),
+            Do::NextPermissions => c.next_permissions(),
+            Do::Mode(m) => c.pick(Pick::Mode(m)),
+            Do::Permissions(p) => c.pick(Pick::Permissions(p)),
+            Do::Slash(line) => c.command(&line),
+            Do::Unqueue(id) => c.pick(Pick::Unqueue(id)),
+            Do::CopyEntry(key) => {
+                let e = c.entries.iter().find(|e| e.key == key);
+                if let Some((text, what)) = e.map(cheaphand_view::Entry::source) {
+                    c.copy(text, what);
+                }
+            }
+            Do::Uncompact(id) => c.tell(Command::Uncompact { id }),
+            Do::Copy(text, what) => c.copy(text, &what),
+            Do::Background => c.to_background(),
+            Do::Find => c.find(""),
+            Do::Revealed => {
+                c.found = None;
+                c.reveal = None;
+            }
+        }
+    }
+
+    fn choose(&self, d: &mut Desk) {
+        let c = &mut d.in_view_mut().chat;
+        let picked = c.menu.as_ref().and_then(Menu::chosen).map(|i| &i.pick);
+        if let Some(Pick::Session { id, cwd }) = picked {
+            // Another session doesn't take the place of this one.
+            let (id, cwd) = (id.clone(), cwd.clone());
+            c.menu = None;
+            return self.go(d, &id, &cwd);
+        }
+        c.choose();
+    }
+}
+
+/// Does something to the conversation beside the one in view.
+fn do_beside(t: &mut Talk, it: Do) {
+    let Some(b) = &mut t.beside else { return };
+    let c = &mut b.chat;
+    match it {
+        Do::Typed { text, caret } => c.typed(&text, caret),
+        Do::Submit { queue } => {
+            c.submit(queue);
+            b.refill += 1;
+        }
+        Do::Stop => c.tell(Command::Abort),
+        Do::Fold(key) => {
+            if let Some(at) = c.entries.iter().position(|e| e.key == key) {
+                c.fold(at, false);
+            }
+        }
+        Do::CopyEntry(key) => {
+            let e = c.entries.iter().find(|e| e.key == key);
+            if let Some((text, what)) = e.map(cheaphand_view::Entry::source) {
+                c.copy(text, what);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn c_is_new(c: &Chat) -> bool {
+    !c.has_talk() && c.ready
+}
+
+/// Asks for the list again after a while.
+fn again() -> Effect<Action> {
+    Effect::run(|send| async move {
+        tokio::time::sleep(RELIST).await;
+        send.send(Action::Relist);
+    })
+    .cancellable("relist", true)
+}

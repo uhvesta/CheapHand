@@ -244,6 +244,8 @@ There are `macos_arm64`, `macos_x86_64`, `linux_arm64` and `linux_x86_64`; the L
 
 `tools/release.sh` builds and packs a release for each system into `dist/`. It publishes nothing. Windows isn't supported.
 
+A desktop window is on its way in `crates/desktop`, and not finished: some of what it shows does nothing yet. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/workflows/check.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
+
 ## License
 
 [MIT](LICENSE). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) names what comes from others. The Copilot runtime that `cheaphand setup` downloads is a separate program from GitHub, with its own license.

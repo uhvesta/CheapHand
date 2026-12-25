@@ -28,9 +28,17 @@ The system prompt in `crates/core/profiles/full.md` is adapted from [FreeHand](h
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+## Fonts
+
+The desktop window holds the fonts [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font License 1.1 (see [OFL.txt](crates/desktop/fonts/OFL.txt)).
+
+## Bazel patches
+
+The patches in `bazel/patches` come from [knowledge-base](https://github.com/uhvesta/knowledge-base), under the Apache License 2.0 (see [LICENSE-APACHE](bazel/patches/LICENSE-APACHE)). They change files of [gpui-fast](https://crates.io/crates/gpui-fast-apple) and [rules_rust](https://github.com/bazelbuild/rules_rust), which are under the same license, and of [the LLVM toolchain for Bazel](https://github.com/hermeticbuild/hermetic-llvm), which is under the MIT License. They are used to build and are no part of the program.
+
 ## Rust crates
 
-A built program contains the crates that `Cargo.lock` names, under the MIT License, the Apache License 2.0 and others that ask for no more than to be named. `tools/licenses.py` writes the text of each, and a release made with `tools/release.sh` carries them in `LICENSES-OF-CRATES.txt`. Among them is GitHub's Copilot SDK for Rust, under the MIT License.
+A built program contains the crates that `Cargo.lock` names, under the MIT License, the Apache License 2.0 and others that ask for no more than to be named. `tools/licenses.py` writes the text of each, and what `tools/release.sh` and `tools/desktop.sh` pack carries them in `LICENSES-OF-CRATES.txt`. Among them is GitHub's Copilot SDK for Rust, under the MIT License.
 
 ## GitHub Copilot runtime
 

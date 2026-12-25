@@ -1,0 +1,819 @@
+//! The window without a screen: a server that answers from a script, a clock that stands still, and
+//! pictures of what it all looks like.
+
+#![allow(dead_code, reason = "each test uses a part of it")]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cheaphand_desktop::aside::Purpose;
+use cheaphand_desktop::desk::{Action, Desk};
+use cheaphand_desktop::look::{Assets, fonts};
+use cheaphand_desktop::shell::{Shell, bind_keys};
+use cheaphand_desktop::world::{Desktop, Link, Server, World};
+use cheaphand_protocol::{
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
+    OpenSession, Permissions, SessionEntry, SettingKind, SettingView, SettingsView, Standing,
+};
+use cheaphand_view::Notice;
+use gpui::base::Root;
+use gpui::{
+    AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point, px, size,
+};
+use image::RgbaImage;
+use serde_json::{Value, json};
+use tca::{BoxFuture, Sender};
+use tokio::runtime::Runtime;
+
+pub const S: &str = "s1";
+pub const HOUR: u64 = 3_600_000;
+/// When the list of sessions is asked for, in Unix time.
+pub const NOW: u64 = 1_800_000_000_000;
+
+fn whole<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the window asked for and did outside itself.
+#[derive(Default)]
+pub struct Outside {
+    pub asked: Mutex<Vec<(String, Value)>>,
+    pub copied: Mutex<Vec<String>>,
+    pub told: Mutex<Vec<(u64, Notice)>>,
+    pub said: Mutex<Vec<String>>,
+    settings: Mutex<Vec<SettingView>>,
+    pub sessions: Mutex<Vec<SessionEntry>>,
+    pub diff: Mutex<String>,
+    tell: Mutex<Option<Sender<Action>>>,
+    now: AtomicU64,
+    opened: AtomicU64,
+}
+
+impl Outside {
+    fn answer(&self, method: &str, params: &Value) -> Value {
+        match method {
+            "session.open" => {
+                let resume = params["resume"].as_str().unwrap_or_default();
+                let id = if resume.is_empty() {
+                    format!("s{}", self.opened.fetch_add(1, Ordering::Relaxed) + 1)
+                } else {
+                    resume.to_owned()
+                };
+                json!({"session": id})
+            }
+            "session.list" => json!({"sessions": *whole(&self.sessions)}),
+            "folder.info" => json!({"trusted": true}),
+            "folder.files" => json!({"files": ["src/cart.rs", "src/card.rs", "README.md"]}),
+            "settings.set" => {
+                let mut all = whole(&self.settings);
+                for s in all.iter_mut().filter(|s| params["key"] == s.key.as_str()) {
+                    params["value"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .clone_into(&mut s.value);
+                    s.set = true;
+                }
+                drop(all);
+                self.view()
+            }
+            "settings.get" => self.view(),
+            "about.change" => {
+                let id = params["session"].as_str().unwrap_or_default();
+                let change = serde_json::from_value(params["change"].clone()).unwrap();
+                let mut all = whole(&self.sessions);
+                let titles: Vec<_> = all
+                    .iter()
+                    .map(|s| (s.id.clone(), s.title.clone()))
+                    .collect();
+                let title = |id: &str| {
+                    let t = titles.iter().find(|t| t.0 == id);
+                    t.map(|t| t.1.clone()).unwrap_or_default()
+                };
+                let mut other = About::default();
+                let about = match all.iter_mut().find(|s| s.id == id) {
+                    Some(s) => &mut s.about,
+                    None => &mut other,
+                };
+                about.apply(change, NOW, title).unwrap();
+                for a in &mut about.attachments {
+                    if a.kind == AttachmentKind::Pull {
+                        a.about = "Open · Take the coupon off once".into();
+                    }
+                }
+                serde_json::to_value(about).unwrap()
+            }
+            "pull.read" => json!({"about": "Open · Take the coupon off once", "diff": self.diff()}),
+            _ => json!({}),
+        }
+    }
+
+    fn diff(&self) -> String {
+        whole(&self.diff).clone()
+    }
+
+    fn view(&self) -> Value {
+        let v = SettingsView {
+            path: "/home/me/.cheaphand/config.json".into(),
+            settings: whole(&self.settings).clone(),
+        };
+        serde_json::to_value(v).unwrap()
+    }
+}
+
+/// The same for the app to hold.
+struct Seen(Arc<Outside>);
+
+impl std::ops::Deref for Seen {
+    type Target = Outside;
+
+    fn deref(&self) -> &Outside {
+        &self.0
+    }
+}
+
+impl Server for Seen {
+    fn link(&self, tell: Sender<Action>) -> BoxFuture<()> {
+        tell.send(Action::Link(Link::Up));
+        *whole(&self.tell) = Some(tell);
+        Box::pin(std::future::pending())
+    }
+
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
+        let answer = self.answer(method, &params);
+        whole(&self.asked).push((method.to_owned(), params));
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+impl Desktop for Seen {
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::Relaxed)
+    }
+
+    fn copy(&self, text: String) {
+        whole(&self.copied).push(text);
+    }
+
+    fn notify(&self, talk: u64, notice: Notice) {
+        whole(&self.told).push((talk, notice));
+    }
+
+    fn said(&self, _: &str) -> Vec<String> {
+        vec!["an earlier message".into()]
+    }
+
+    fn say(&self, _: &str, text: &str) {
+        whole(&self.said).push(text.to_owned());
+    }
+}
+
+fn setting(key: &str, value: &str, choices: &[&str], about: &str) -> SettingView {
+    SettingView {
+        key: key.into(),
+        kind: SettingKind::Text,
+        value: value.into(),
+        default: value.into(),
+        set: false,
+        choices: choices.iter().map(|c| (*c).to_owned()).collect(),
+        about: about.into(),
+    }
+}
+
+pub fn session(id: &str, folder: &str, title: &str, ago: u64) -> SessionEntry {
+    SessionEntry {
+        id: id.into(),
+        cwd: format!("/home/me/{folder}"),
+        title: title.into(),
+        ago,
+        used: NOW - ago,
+        ..SessionEntry::default()
+    }
+}
+
+pub struct Scene {
+    pub cx: HeadlessAppContext,
+    pub window: AnyWindowHandle,
+    pub shell: Entity<Shell>,
+    pub outside: Arc<Outside>,
+    runtime: Runtime,
+}
+
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    #[cfg(target_os = "linux")]
+    {
+        // The fonts of this machine would make the pictures differ from others'.
+        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            "Inter",
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    gpui::platform::current_platform(true).text_system()
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self::sized(1180., 760., "dark")
+    }
+
+    pub fn sized(width: f32, height: f32, theme: &str) -> Self {
+        let outside = Arc::new(Outside::default());
+        outside.now.store(100_000, Ordering::Relaxed);
+        *whole(&outside.settings) = vec![
+            setting(
+                "model",
+                "",
+                &[],
+                "The model new sessions use. Empty leaves it to Copilot.",
+            ),
+            setting(
+                "permissions",
+                "ask",
+                &["ask", "edits", "auto", "all"],
+                "What runs without asking in new sessions.",
+            ),
+            setting(
+                "compact_at",
+                "60%",
+                &["50%", "65%", "80%"],
+                "How full the context may get before it is summarized: a share such as 60%, or tokens such as 400k. Empty keeps the runtime's own limit.",
+            ),
+            setting(
+                "notify",
+                "away",
+                &["away", "always", "off"],
+                "When to tell you: while the window isn't in front, always, or never.",
+            ),
+            setting(
+                "notify_on",
+                "done, question, error",
+                &[],
+                "What to tell you of.",
+            ),
+            setting("theme", theme, &["auto", "dark", "light"], "The colors."),
+            setting(
+                "colorblind",
+                "false",
+                &[],
+                "Blue and orange in place of green and red.",
+            ),
+        ];
+        *whole(&outside.sessions) = vec![
+            session("a", "shop", "Fix the rounding of prices", HOUR / 6),
+            session("b", "shop", "Move the tests to Bazel", 5 * HOUR),
+            session(
+                "c",
+                "shop",
+                "Why does the build take four minutes on the runner?",
+                30 * HOUR,
+            ),
+            session("d", "notes", "Search in titles", 50 * HOUR),
+            session("e", "notes", "Export to Markdown", 400 * HOUR),
+        ];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(Assets), || {
+            gpui::platform::current_headless_renderer()
+        });
+        cx.update(|cx| {
+            cx.text_system().add_fonts(fonts()).unwrap();
+            gpui::base::init(cx);
+            bind_keys(cx);
+        });
+        let world = World {
+            server: Arc::new(Seen(outside.clone())),
+            desktop: Arc::new(Seen(outside.clone())),
+        };
+        let desk = Desk::new("/home/me/shop", "/home/me", OpenSession::default());
+        let handle = runtime.handle().clone();
+        let mut shell = None;
+        let window = cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                let s = cx.new(|cx| Shell::new(desk, world, &handle, window, cx));
+                shell = Some(s.clone());
+                cx.new(|cx| Root::new(s, window, cx))
+            })
+            .unwrap();
+        // The pictures that are shown to people are finer than those that are compared.
+        let fine = if std::env::var_os("FINE").is_some() {
+            2.
+        } else {
+            1.
+        };
+        cx.simulate_window_scale_factor_change(window.into(), fine);
+        let mut s = Self {
+            cx,
+            window: window.into(),
+            shell: shell.unwrap(),
+            outside,
+            runtime,
+        };
+        s.settle();
+        s
+    }
+
+    /// One whose session is ready.
+    pub fn ready() -> Self {
+        Self::new().readied()
+    }
+
+    pub fn readied(mut self) -> Self {
+        self.on(ready());
+        self.on(usage(12_300));
+        self
+    }
+
+    /// Lets everything that was started come to an end.
+    pub fn settle(&mut self) {
+        for _ in 0..4 {
+            self.runtime.block_on(async {
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+            });
+            self.cx.run_until_parked();
+        }
+    }
+
+    pub fn wait(&mut self, ms: u64) {
+        self.outside.now.fetch_add(ms, Ordering::Relaxed);
+        self.send(Action::Tick);
+    }
+
+    pub fn send(&mut self, a: Action) {
+        let shell = self.shell.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                shell.update(cx, |s, cx| s.send(a, window, cx));
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    pub fn happened(&mut self, session: &str, h: Happened) {
+        self.send(Action::Link(Link::Happened(session.to_owned(), h)));
+    }
+
+    pub fn on(&mut self, e: Event) {
+        self.happened(S, e.into());
+    }
+
+    pub fn by(&mut self, agent: &str, event: Event) {
+        let agent = Some(agent.to_owned());
+        self.happened(S, Happened { agent, event });
+    }
+
+    pub fn all(&mut self, es: impl IntoIterator<Item = Event>) {
+        for e in es {
+            self.on(e);
+        }
+    }
+
+    pub fn on_all(&mut self, session: &str, es: impl IntoIterator<Item = Event>) {
+        for e in es {
+            self.happened(session, e.into());
+        }
+    }
+
+    // ------------------------------------------------------------ hands
+
+    /// Presses keys such as `cmd-n` or `enter`, one after another.
+    pub fn press(&mut self, keys: &'static str) {
+        for k in keys.split(' ') {
+            let k = Keystroke::parse(k).unwrap();
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_keystroke(k, cx);
+                })
+                .unwrap();
+            self.settle();
+        }
+    }
+
+    pub fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = Keystroke {
+                modifiers: Modifiers::default(),
+                key: c.to_string(),
+                key_char: Some(c.to_string()),
+            };
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_keystroke(key, cx);
+                })
+                .unwrap();
+        }
+        self.settle();
+    }
+
+    fn input(&mut self, e: PlatformInput) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(e, cx);
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    pub fn point(&mut self, x: f32, y: f32) {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    pub fn click(&mut self, x: f32, y: f32) {
+        self.point(x, y);
+        let position = point(px(x), px(y));
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        }));
+    }
+
+    /// Selects from one place to the other with the mouse.
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let at = |(x, y): (f32, f32)| point(px(x), px(y));
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            position: at(from),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        }));
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(to),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            position: at(to),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        }));
+    }
+
+    pub fn scroll(&mut self, lines: f32) {
+        let position = self.middle();
+        self.input(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(Point { x: 0., y: lines }),
+            touch_phase: TouchPhase::Moved,
+            ..ScrollEvent::default()
+        }));
+    }
+
+    fn middle(&mut self) -> Point<Pixels> {
+        let s: Size<Pixels> = self
+            .cx
+            .update_window(self.window, |_, window, _| window.viewport_size())
+            .unwrap();
+        point(s.width * 0.6, s.height * 0.4)
+    }
+
+    // ------------------------------------------------------------ eyes
+
+    pub fn asked(&self, method: &str) -> Vec<Value> {
+        let all = whole(&self.outside.asked);
+        let of = all.iter().filter(|(m, _)| m == method);
+        of.map(|(_, p)| p.clone()).collect()
+    }
+
+    pub fn image(&mut self) -> RgbaImage {
+        self.settle();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        self.cx.capture_screenshot(self.window).unwrap()
+    }
+
+    /// Where the text of a line of the tree stands, by its title.
+    pub fn row(&mut self, title: &str) -> (f32, f32) {
+        let shell = self.shell.clone();
+        let at = self.cx.update(|cx| shell.read(cx).row_of(title));
+        let at = at.unwrap_or_else(|| panic!("{title} isn't in the tree"));
+        (130., 94. + at as f32 * 28. + 14.)
+    }
+
+    /// The key of the last entry that lists changed files.
+    pub fn last_changed(&mut self) -> u64 {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).last_changed()).unwrap()
+    }
+
+    pub fn terminals(&mut self) -> Vec<u64> {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).terminals())
+    }
+
+    fn change(&mut self, change: AboutChange) {
+        let shell = self.shell.clone();
+        let session = self.cx.update(|cx| shell.read(cx).in_view());
+        self.send(Action::Change { session, change });
+    }
+
+    pub fn send_attach(&mut self, target: &str) {
+        let target = target.to_owned();
+        self.change(AboutChange::Attach { target });
+    }
+
+    pub fn stand(&mut self, standing: Standing) {
+        self.change(AboutChange::Stand { standing });
+    }
+
+    pub fn open_attach(&mut self) {
+        self.send(Action::Palette(Some(Purpose::Attach)));
+    }
+
+    /// Opens the first pull request that is attached.
+    pub fn open_pull(&mut self) {
+        let mut attachment = Attachment::read("acme/shop#142").unwrap();
+        attachment.id = 1;
+        self.send(Action::Pull {
+            attachment,
+            again: false,
+        });
+    }
+
+    pub fn set_sessions(&mut self, sessions: Vec<SessionEntry>) {
+        *whole(&self.outside.sessions) = sessions;
+        self.send(Action::Active(true));
+    }
+
+    /// Compares the window with `pictures/NAME.png`.
+    pub fn check(&mut self, name: &str) {
+        let now = self.image();
+        compare(name, &now);
+    }
+}
+
+fn pictures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/pictures")
+}
+
+/// How much the three colors of a pixel may differ, and how many pixels of a thousand may differ by
+/// more: another processor rounds a little differently.
+const NEAR: u8 = 12;
+const FEW: usize = 1;
+
+fn compare(name: &str, now: &RgbaImage) {
+    let colors: std::collections::HashSet<_> = now.pixels().map(|p| p.0).collect();
+    assert!(colors.len() > 20, "{name}: the picture is empty");
+    if !cfg!(target_os = "linux") {
+        // Other systems draw letters their own way. What there is to see is the same.
+        return;
+    }
+    let at = pictures().join(format!("{name}.png"));
+    if std::env::var_os("UPDATE_PICTURES").is_some() {
+        now.save(&at).unwrap();
+        return;
+    }
+    let out = std::env::var_os("TEST_UNDECLARED_OUTPUTS_DIR")
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    let is = out.join(format!("{name}.png"));
+    let Ok(was) = image::open(&at).map(|i| i.to_rgba8()) else {
+        now.save(&is).unwrap();
+        panic!(
+            "{name}: there is no picture to compare with. What it is now: {}",
+            is.display()
+        );
+    };
+    let differs = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| {
+        a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > NEAR)
+    };
+    let count = if was.dimensions() == now.dimensions() {
+        was.pixels()
+            .zip(now.pixels())
+            .filter(|(a, b)| differs(a, b))
+            .count()
+    } else {
+        usize::MAX
+    };
+    if count.saturating_mul(1000) > now.pixels().len() * FEW {
+        now.save(&is).unwrap();
+        let mut marked = now.clone();
+        if was.dimensions() == now.dimensions() {
+            for (p, was) in marked.pixels_mut().zip(was.pixels()) {
+                if differs(p, was) {
+                    p.0 = [255, 0, 120, 255];
+                }
+            }
+        }
+        let shown = out.join(format!("{name}-differs.png"));
+        marked.save(&shown).unwrap();
+        panic!(
+            "{name}: {count} pixels differ. What it is now: {}; where: {}. After a change that is meant, UPDATE_PICTURES=1 writes the pictures anew; look at them before you commit them.",
+            is.display(),
+            shown.display()
+        );
+    }
+}
+
+// ------------------------------------------------------------ events
+
+pub fn ready() -> Event {
+    Event::Ready {
+        model: "gpt-x".into(),
+        effort: "high".into(),
+        cwd: "/home/me/shop".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    }
+}
+
+pub fn usage(context: u64) -> Event {
+    Event::Usage {
+        millicredits: 0,
+        context,
+        limit: 200_000,
+        compact_at: 160_000,
+        input: 0,
+        output: 0,
+        cached: 0,
+    }
+}
+
+pub fn user(text: &str) -> Event {
+    Event::User { text: text.into() }
+}
+
+pub fn answer(text: &str) -> Event {
+    Event::Answer { text: text.into() }
+}
+
+pub fn delta(text: &str) -> Event {
+    Event::Delta { text: text.into() }
+}
+
+pub fn start(id: &str, tool: &str, args: &str) -> Event {
+    Event::ToolStart {
+        id: id.into(),
+        tool: tool.into(),
+        args: args.into(),
+    }
+}
+
+pub fn end(id: &str, ok: bool, output: &str, ms: u64) -> Event {
+    Event::ToolEnd {
+        id: id.into(),
+        ok,
+        output: output.into(),
+        ms,
+    }
+}
+
+pub fn permission(call: &str, detail: &str, suggest: &[&str]) -> Event {
+    Event::Permission {
+        id: format!("q-{call}"),
+        call: call.into(),
+        tool: "bash".into(),
+        detail: detail.into(),
+        why: String::new(),
+        suggest: suggest.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+pub fn file(path: &str, kind: &str, add: u64, del: u64) -> FileChange {
+    FileChange {
+        path: path.into(),
+        kind: kind.into(),
+        add,
+        del,
+        mine: false,
+    }
+}
+
+// ------------------------------------------------------------ scenes
+
+pub const REPLY: &str = "The coupon was taken off **twice**: once when `sum` was made again, and once more in the last line. It is fixed in [src/cart.rs](https://example.com):
+
+```rust
+/// What the customer pays.
+pub fn total(items: &[u32], coupon: u32) -> u32 {
+    let sum: u32 = items.iter().sum();
+    sum.saturating_sub(coupon) // never below 0
+}
+```
+
+- A coupon worth more than the cart now makes it **0**
+- The check passes with and without a coupon
+
+| Cart | Coupon | Before | Now |
+|------|-------:|-------:|----:|
+| 20   | 5      | 10     | 15  |
+| 3    | 5      | wraps  | 0   |
+";
+
+pub fn a_turn(s: &mut Scene) {
+    s.all([
+        Event::Title {
+            text: "Fix the coupon".into(),
+        },
+        user("the coupon is taken off twice, can you fix that?"),
+        Event::Busy,
+        Event::Thinking {
+            text: "I have to find where the total is made.".into(),
+        },
+        answer("I'll look at the code first."),
+        start("1", "bash", "cat src/cart.rs"),
+        end("1", true, "pub fn total() {}\nexit 0", 12),
+        start("2", "bash", "cargo test -q cart 2>&1 | tail -20"),
+        end(
+            "2",
+            false,
+            "test cart::twice ... FAILED\n\ntest result: FAILED. 11 passed; 1 failed\nexit 101",
+            4200,
+        ),
+        start(
+            "3",
+            "bash",
+            "sed -i '4d; s/sum - coupon/sum.saturating_sub(coupon)/' src/cart.rs",
+        ),
+        end("3", true, "exit 0", 8),
+    ]);
+}
+
+pub fn done(s: &mut Scene) {
+    a_turn(s);
+    s.all([
+        answer(REPLY),
+        Event::Changed {
+            turn: "t".into(),
+            files: vec![
+                file("src/cart.rs", "modified", 1, 2),
+                file("tests/cart.rs", "added", 3, 0),
+            ],
+        },
+        Event::Idle { aborted: false },
+    ]);
+}
+
+/// Every session in one tree: three levels, made by hand and by agents, here and elsewhere.
+pub fn forest() -> Vec<cheaphand_protocol::SessionEntry> {
+    use cheaphand_protocol::Standing;
+    // id, parent, how, title, host
+    let all = [
+        ("ship", "", "", "Ship the new checkout", ""),
+        ("api", "ship", "", "Rework the payment API", ""),
+        ("move", "api", "agent", "Move the callers over", ""),
+        ("docs", "api", "agent", "Update the API docs", ""),
+        ("page", "ship", "", "Checkout page", ""),
+        ("mail", "ship", "", "Order e-mails in German", ""),
+        ("flaky", "", "", "Why is the build flaky?", ""),
+        ("train", "", "", "Nightly benchmarks", "buildbox"),
+        ("prof", "train", "agent", "Profile the slow run", "buildbox"),
+        ("blog", "", "", "Release notes", ""),
+    ];
+    let mut out = Vec::new();
+    for (i, (id, parent, how, title, host)) in all.into_iter().enumerate() {
+        let mut s = session(id, "work", title, HOUR / 6 * (i as u64 + 1));
+        s.about.parent = parent.into();
+        s.how = how.into();
+        s.host = host.into();
+        match id {
+            "train" => s.working = true,
+            "move" => s.asks = true,
+            "docs" => s.working = true,
+            "page" => s.asks = true,
+            "flaky" => s.failed = true,
+            "mail" => s.about.standing = Standing::Done,
+            "blog" => s.about.standing = Standing::Shelved,
+            _ => {}
+        }
+        out.push(s);
+    }
+    out
+}
+
+pub fn machines() -> Vec<cheaphand_desktop::tree::Machine> {
+    use cheaphand_desktop::tree::{Machine, Reach};
+    let m = |name: &str, state| Machine {
+        name: name.into(),
+        state,
+    };
+    vec![m("buildbox", Reach::Up), m("studio", Reach::Away)]
+}
+
+pub fn wide() -> Scene {
+    use cheaphand_desktop::desk::Action;
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.set_sessions(forest());
+    s.send(Action::Machines(machines()));
+    s
+}
