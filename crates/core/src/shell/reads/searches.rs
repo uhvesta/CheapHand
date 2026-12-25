@@ -756,7 +756,9 @@ fn is_real(s: &str) -> bool {
         !matches!(first, "rg" | "fd") || has(first)
     };
     // Newer ones of Git leave out everything here, and older ones nothing.
-    let same = !s.contains("':(top,exclude)'");
+    let same = ![")'", ")**'"]
+        .iter()
+        .any(|e| s.contains(&format!("(top,exclude{e}")));
     cfg!(target_os = "linux") && same && s.split([';', '|', '&', '(']).all(known)
 }
 

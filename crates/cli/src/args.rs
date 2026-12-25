@@ -191,7 +191,7 @@ pub(crate) enum Verb {
     Stop,
     /// Sign in to GitHub Copilot, if no GitHub sign-in is found by itself
     Login,
-    /// Install the Copilot runtime cheaphand needs (uses npm)
+    /// Install the Copilot runtime cheaphand needs (from npm)
     Setup,
     /// Look for what is missing, and print what a bug report needs
     Doctor,

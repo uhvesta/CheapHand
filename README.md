@@ -15,12 +15,12 @@ The agent runs in a small local server. The terminal window talks to it over RPC
 
 ## Build and run
 
-You need Linux or macOS, npm for the setup step, and [Bazelisk](https://github.com/bazelbuild/bazelisk). Bazel brings the compilers.
+You need Linux or macOS, and [Bazelisk](https://github.com/bazelbuild/bazelisk). Bazel brings the compilers.
 
 ```sh
 bazel build --config=release //crates/cli:cheaphand
 cp bazel-bin/crates/cli/cheaphand ~/.local/bin/      # or anywhere on your PATH
-cheaphand setup     # fetches the Copilot runtime (about 250 MB) into ~/.cheaphand; the first start offers it too
+cheaphand setup     # fetches the Copilot runtime (about 250 MB) from npm, or with curl, into ~/.cheaphand; the first start offers it too
 ```
 
 With Rust 1.100 or newer, `cargo build --release -p cheaphand` works as well.

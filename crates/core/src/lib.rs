@@ -5,6 +5,7 @@ mod config;
 mod core;
 mod engine;
 mod export;
+mod fetch;
 mod files;
 mod filetools;
 mod glob;
@@ -47,6 +48,7 @@ pub use config::{
 };
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::{markdown_of, told_in};
+pub use fetch::download_runtime;
 pub use files::project_files;
 pub use filetools::{change_near, stamp, stamp_of};
 pub use install::{

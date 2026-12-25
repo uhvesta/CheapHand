@@ -1,0 +1,115 @@
+//! Gets the Copilot runtime without npm: the same package, from the same place, by its checksum.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::Path;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha512};
+use tokio::process::Command;
+
+use crate::runtime::{RUNTIME_VERSION, platform};
+
+/// What npm's registry gives as the SHA-512 of each package of `RUNTIME_VERSION`.
+const SUMS: [(&str, &str); 4] = [
+    (
+        "darwin-arm64",
+        "u4HI+WyZCZh80S/hYpiTzsBZ0yzkjFEz2vhLcCJIYHVZDcJ8QkMmEFlCFnBT5byGc0VctrPBr9wzc3pGBpv4nQ==",
+    ),
+    (
+        "darwin-x64",
+        "yStb+HwFXHv8p9zAQVKC0wd4syI/7MeKbwxqYUeDffP1wTIN95Q7STb7nJoD3YMsqwPKH+tvEpSIr1H2PrDssQ==",
+    ),
+    (
+        "linux-arm64",
+        "PziGp6fVYlRs9Ab76Ct8zP41QsIdu6IQK+0CVMKEahCSVMG5zwnGgDIFv5RkvzTiWfkk2w3UjGQ6OZBZ9lufgw==",
+    ),
+    (
+        "linux-x64",
+        "GOMrPzcwbcKgehRsRuCJXEU1YnMLvYC2RWq9ZYOFnXg2kur0cAkv2uH8a6jRvnOy9Ot3qXiima+gkloNUDARXw==",
+    ),
+];
+
+async fn run(program: &str, args: &[&str]) -> Result<(), String> {
+    let done = Command::new(program).args(args).status().await;
+    match done {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(format!("{program} isn't here")),
+        Err(e) => Err(format!("{program}: {e}")),
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{program} stopped with {s}")),
+    }
+}
+
+fn is_ours(file: &Path, sum: &str) -> io::Result<bool> {
+    let mut h = Sha512::new();
+    io::copy(&mut File::open(file)?, &mut h)?;
+    Ok(STANDARD.encode(h.finalize()) == sum)
+}
+
+/// Puts the package under `dir`, where npm would have put it. Nothing of it is there before all
+/// of it is.
+pub async fn download_runtime(dir: &Path) -> Result<(), String> {
+    let part = dir.join(format!(".part-{}", std::process::id()));
+    let done = download(dir, &part).await;
+    let _ = fs::remove_dir_all(&part);
+    done
+}
+
+async fn download(dir: &Path, part: &Path) -> Result<(), String> {
+    let p = platform();
+    let sum = SUMS.iter().find(|(name, _)| *name == p);
+    let (_, sum) = sum.ok_or("There is no runtime for this machine")?;
+    let name = format!("copilot-sdk-{p}");
+    let from =
+        format!("https://registry.npmjs.org/@microsoft/{name}/-/{name}-{RUNTIME_VERSION}.tgz");
+    let why = |e: io::Error| e.to_string();
+    let within = dir.join("node_modules/@microsoft");
+    fs::create_dir_all(&within).map_err(why)?;
+    fs::create_dir_all(part).map_err(why)?;
+    let file = part.join("runtime.tgz");
+    let (to, into) = (file.display().to_string(), part.display().to_string());
+    let get = [
+        "--fail",
+        "--location",
+        "--proto",
+        "=https",
+        "--retry",
+        "3",
+        "--progress-bar",
+        "--output",
+    ];
+    run("curl", &[&get[..], &[&to, &from]].concat()).await?;
+    if !is_ours(&file, sum).map_err(why)? {
+        return Err(format!("What came from {from} isn't what it should be"));
+    }
+    run("tar", &["-xzf", &to, "-C", &into]).await?;
+    let at = within.join(&name);
+    if at.exists() {
+        fs::rename(&at, part.join("old")).map_err(why)?;
+    }
+    fs::rename(part.join("package"), &at).map_err(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_machine_has_a_sum() {
+        assert!(SUMS.iter().any(|(name, _)| *name == platform()));
+        for (_, sum) in SUMS {
+            assert_eq!(STANDARD.decode(sum).unwrap().len(), 64);
+        }
+    }
+
+    #[test]
+    fn another_file_is_told_apart() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("f");
+        fs::write(&f, "abc").unwrap();
+        let abc = "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==";
+        assert!(is_ours(&f, abc).unwrap());
+        assert!(!is_ours(&f, SUMS[0].1).unwrap());
+    }
+}

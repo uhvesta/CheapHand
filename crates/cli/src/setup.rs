@@ -4,8 +4,8 @@ use std::io::{BufRead, Write, stdin, stdout};
 use std::process::ExitCode;
 
 use cheaphand_core::{
-    RUNTIME_VERSION, SignIn, Start, find_runtime, find_sign_in, installed_runtime, make_home,
-    platform, start,
+    RUNTIME_VERSION, SignIn, Start, download_runtime, find_runtime, find_sign_in,
+    installed_runtime, make_home, platform, start,
 };
 use cheaphand_protocol::{Command, Decision, Event, Keep};
 
@@ -44,21 +44,17 @@ pub(crate) async fn install(h: &Here) -> Result<(), Stop> {
         .status()
         .await;
     let at = installed_runtime(&c.home);
-    match done {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let path = h.short(&c.path());
-            let or = format!("Or unpack {name} yourself and set \"runtime\" in {path}.");
-            return Err(Stop::usage(format!(
-                "Setup needs npm, which comes with Node.js. {or}"
-            )));
-        }
-        Ok(s) if s.success() && at.exists() => {}
-        _ => {
-            return Err(Stop {
-                code: 1,
-                why: "npm didn't install the runtime".to_owned(),
-            });
-        }
+    let done = match done {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => download_runtime(&dir).await,
+        Ok(s) if s.success() => Ok(()),
+        _ => Err("npm didn't install the runtime".to_owned()),
+    };
+    if let Err(why) = done {
+        return Err(Stop { code: 1, why });
+    }
+    if !at.exists() {
+        let why = format!("The package holds no {}", h.short(&at));
+        return Err(Stop { code: 1, why });
     }
     if !c.provider.is_null() {
         say("Done.");

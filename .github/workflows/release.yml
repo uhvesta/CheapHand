@@ -192,11 +192,13 @@ jobs:
           brew install cheaphand/try/cheaphand
           brew test cheaphand/try/cheaphand
           cheaphand --version | grep -F "$VERSION"
-          command -v npm
       - name: Set it up, with nobody signed in
         env:
           GH_TOKEN: ""
         run: |
+          # Without npm first.
+          mkdir "$RUNNER_TEMP/bare"
+          CHEAPHAND_HOME="$RUNNER_TEMP/bare" PATH=/usr/bin:/bin "$(command -v cheaphand)" setup
           cheaphand setup
           cheaphand doctor || true
       - name: Install the app

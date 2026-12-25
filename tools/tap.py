@@ -22,9 +22,6 @@ class Cheaphand < Formula
   version "@VERSION@"
   license "MIT"
 
-  # Its npm fetches the Copilot runtime.
-  depends_on "node"
-
   on_macos do
     on_arm do
       url "@URL@/cheaphand-@VERSION@-macos_arm64.tar.gz"
@@ -80,8 +77,6 @@ cask "cheaphand-desktop" do
   desc "Desktop app of the cheaphand coding agent"
   homepage "@HOME@"
 
-  # Its npm fetches the Copilot runtime.
-  depends_on formula: "node"
   depends_on :macos
 
   app "cheaphand.app"
