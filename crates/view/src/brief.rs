@@ -45,6 +45,18 @@ const LONG: usize = 400;
 
 impl Call {
     pub fn brief(&self) -> Brief {
+        if let Some(m) = &self.session {
+            return Brief {
+                verb: match (self.state, m.new) {
+                    (CallState::Asking, true) => "Make a session",
+                    (CallState::Asking, false) => "Write to",
+                    (_, true) => "Made the session",
+                    (_, false) => "Wrote to",
+                },
+                what: first_line(&m.title, LONG),
+                ..Brief::default()
+            };
+        }
         let named = named(&self.tool, &self.args, self.state);
         let change = self.is_diff().then(|| changed_lines(&self.output));
         let (verb, what) = match named {

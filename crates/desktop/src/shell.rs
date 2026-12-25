@@ -40,6 +40,7 @@ use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
 use crate::notes::Place;
+use crate::pair::Pairing;
 use crate::tree::Row;
 use crate::world::World;
 
@@ -49,6 +50,9 @@ actions!(
         Send,
         SendBeside,
         CloseBeside,
+        AgentBefore,
+        AgentAfter,
+        Agents,
         SendLater,
         NewLine,
         Complete,
@@ -65,6 +69,7 @@ actions!(
         ToTree,
         OpenArchive,
         ToggleTerminal,
+        TogglePair,
         SendNotes,
         Settings,
         Find,
@@ -102,6 +107,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Send, TALK),
         KeyBinding::new("enter", SendBeside, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Beside > Input")),
+        KeyBinding::new(with!("["), AgentBefore, Some("Beside > Input")),
+        KeyBinding::new(with!("]"), AgentAfter, Some("Beside > Input")),
+        KeyBinding::new(with!("["), AgentBefore, SHELL),
+        KeyBinding::new(with!("]"), AgentAfter, SHELL),
+        KeyBinding::new(with!("shift-a"), Agents, SHELL),
+        KeyBinding::new(with!("shift-a"), Agents, TALK),
+        KeyBinding::new(with!("shift-a"), Agents, Some("Beside > Input")),
         KeyBinding::new(with!("enter"), SendLater, TALK),
         KeyBinding::new("shift-enter", NewLine, TALK),
         KeyBinding::new("alt-enter", NewLine, TALK),
@@ -125,14 +137,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("b"), ToggleSessions, TALK),
         KeyBinding::new(with!("0"), ToTree, SHELL),
         KeyBinding::new(with!("0"), ToTree, TALK),
-        KeyBinding::new(with!("shift-a"), OpenArchive, SHELL),
-        KeyBinding::new(with!("shift-a"), OpenArchive, TALK),
+        KeyBinding::new(with!("shift-x"), OpenArchive, SHELL),
+        KeyBinding::new(with!("shift-x"), OpenArchive, TALK),
         KeyBinding::new(with!("k"), GoTo, SHELL),
         KeyBinding::new(with!("k"), GoTo, TALK),
         KeyBinding::new(with!("shift-i"), TogglePanel, SHELL),
         KeyBinding::new(with!("shift-i"), TogglePanel, TALK),
         KeyBinding::new("ctrl-`", ToggleTerminal, SHELL),
         KeyBinding::new("ctrl-`", ToggleTerminal, TALK),
+        KeyBinding::new("ctrl-`", ToggleTerminal, Some("Terminal")),
+        KeyBinding::new(with!("shift-e"), TogglePair, SHELL),
+        KeyBinding::new(with!("shift-e"), TogglePair, TALK),
         KeyBinding::new(with!("enter"), SendNotes, Some("Note > Input")),
         KeyBinding::new("escape", Escape, Some("Note > Input")),
         KeyBinding::new("enter", Send, ASK),
@@ -189,12 +204,17 @@ pub struct Shell {
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
     at_beside: bool,
+    /// And that one is the side chat.
+    at_side: bool,
+    /// Sub-agents that wait for their user.
+    asking: Vec<String>,
     /// What is written there, the intent, and which ones the boxes were last filled with.
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
     beside: (u64, u64),
     code_list: UniformListScrollHandle,
     pair_moved: u64,
+    terminal: terminal::Held,
     /// The lines of the page and the comments between them, and what those were made of.
     diff_list: ListState,
     diff_rows: Rc<Vec<Item>>,
@@ -209,6 +229,16 @@ pub struct Shell {
 
 /// What a click does.
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Keys along with Cmd or Ctrl, and what they do.
+fn keys(with: &str, what: &str) -> String {
+    let first = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl "
+    };
+    format!("{first}{with} {what}")
+}
 
 impl Shell {
     /// A window on `desk`, whose effects run on `runtime`.
@@ -341,11 +371,14 @@ impl Shell {
             tree_at: None,
             agent: None,
             at_beside: false,
+            at_side: false,
+            asking: Vec::new(),
             words,
             intent,
             beside: (0, 0),
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
+            terminal: terminal::Held::new(cx),
             diff_list: ListState::new(0, ListAlignment::Top, px(400.)),
             diff_rows: Rc::default(),
             diff_of: 0,
@@ -725,8 +758,19 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_send))
             .on_action(cx.listener(Self::on_send_later))
             .on_action(cx.listener(|this, _: &CloseBeside, window, cx| {
-                this.send(Action::Beside(None), window, cx);
-                this.write_on(window, cx);
+                this.send(Action::Back, window, cx);
+                if this.store.with_state(|d| d.in_view().beside.is_none()) {
+                    this.write_on(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &AgentBefore, window, cx| {
+                this.send(Action::NextTo { back: true }, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AgentAfter, window, cx| {
+                this.send(Action::NextTo { back: false }, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Agents, window, cx| {
+                this.send(Action::Palette(Some(Purpose::Agents)), window, cx);
             }))
             .on_action(cx.listener(|this, _: &SendBeside, window, cx| {
                 let it = Do::Submit { queue: false };
@@ -770,8 +814,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &LastSession, window, cx| {
                 this.on_session(true, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &TogglePair, window, cx| {
+                this.send(Action::Pair(Pairing::Toggle), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                this.send(Action::Terminals, window, cx);
+                this.toggle_terminal(window, cx);
             }))
             .on_action(cx.listener(|this, _: &SendNotes, window, cx| {
                 this.send(Action::SendNotes, window, cx);

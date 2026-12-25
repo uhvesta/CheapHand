@@ -55,6 +55,9 @@ pub fn told_in(log: &[Happened]) -> String {
             Event::Compacted { .. } => {
                 out.push_str("\n*The conversation was summarized here to free up context.*\n")
             }
+            Event::Pill { label, text, .. } => {
+                out.push_str(&format!("\n*Put aside here: {label}*\n\n{}\n", text.trim()))
+            }
             Event::Aside { question, answer } => out.push_str(&format!(
                 "\n> On the side: {question}\n>\n> {}\n",
                 answer.trim().replace('\n', "\n> ")

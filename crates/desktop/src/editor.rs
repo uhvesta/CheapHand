@@ -87,6 +87,11 @@ impl Doc {
         self.lines.len() + self.changes.iter().map(|c| c.lines.len()).sum::<usize>()
     }
 
+    /// Nothing is known of what the file holds.
+    pub const fn is_blank(&self) -> bool {
+        self.lines.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -285,6 +290,27 @@ impl Doc {
             self.lines.splice(c.of, c.lines);
         }
         self.caret = None;
+        self.measure();
+    }
+
+    /// The file holds `text` now, whoever put it there. What differs counts as new, and what is
+    /// being written goes over it once more comes.
+    pub fn renewed(&mut self, text: &str) {
+        let lines = split(text);
+        self.changes.clear();
+        self.caret = None;
+        if lines == self.lines {
+            return;
+        }
+        let same = |(a, b): &(&String, &String)| a == b;
+        let front = self.lines.iter().zip(&lines).take_while(same).count();
+        let ends = self.lines[front..]
+            .iter()
+            .rev()
+            .zip(lines[front..].iter().rev());
+        let back = ends.take_while(same).count();
+        self.new = vec![front..lines.len() - back];
+        self.lines = lines;
         self.measure();
     }
 

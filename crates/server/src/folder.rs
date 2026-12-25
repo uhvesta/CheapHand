@@ -18,7 +18,7 @@ use cheaphand_protocol::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{plugins, tree};
+use crate::{files, plugins, tree};
 
 /// The folder in cheaphand's own for files that clients send.
 pub(crate) const RECEIVED: &str = "received";
@@ -63,6 +63,16 @@ pub(crate) enum Task {
     Worktree {
         cwd: String,
         name: String,
+    },
+    Read {
+        cwd: String,
+        path: String,
+    },
+    Write {
+        cwd: String,
+        path: String,
+        text: String,
+        stamp: String,
     },
     Plugins {
         cwd: String,
@@ -145,6 +155,13 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
                 .map_err(|e| RpcError::failed(format!("{e}.")))?;
             json!({"cwd": w.at.display().to_string(), "known": w.known})
         }
+        Task::Read { cwd, path } => json_of(files::read(&cwd, &path)?),
+        Task::Write {
+            cwd,
+            path,
+            text,
+            stamp,
+        } => json_of(files::write(&cwd, &path, &text, &stamp)?),
         Task::Plugins { cwd } => {
             let k = Kit::gather(&load(env)?, env, &folder_of(&cwd)?);
             json_of(plugins::plugins(home, &k))

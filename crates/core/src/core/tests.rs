@@ -446,20 +446,25 @@ fn a_summary_is_written_before_the_message_that_would_pass_the_limit() {
     p.answer("ok");
     p.say("three");
     assert!(p.nothing_sent() && p.core.busy);
+    kept(&mut p);
     let c = p.calls.iter().find(|c| c.ask == Ask::Compact).unwrap();
     assert_eq!(c.params["customInstructions"], "The numbers.");
+    p.calls.retain(|c| c.ask != Ask::Compact);
     p.event("session.compaction_complete", json!({"success": true, "summaryContent": "S", "preCompactionTokens": 100_000, "postCompactionTokens": 3000}));
+    put_in(&mut p);
     assert_eq!(p.sent(), "three");
-    assert_eq!(p.core.context, 3000);
+    assert!((3000..3100).contains(&p.core.context));
     p.turn("three");
     // A summary that is itself past the limit isn't summarized again and again.
     p.usage(120_000, 200_000);
     p.answer("ok");
     p.say("four");
+    kept(&mut p);
     p.event(
         "session.compaction_complete",
         json!({"success": true, "summaryContent": "S", "postCompactionTokens": 110_000}),
     );
+    put_in(&mut p);
     assert_eq!(p.sent(), "four");
     p.turn("four");
     p.usage(112_000, 200_000);
@@ -468,10 +473,20 @@ fn a_summary_is_written_before_the_message_that_would_pass_the_limit() {
     assert_eq!(p.sent(), "five");
 }
 
+/// Tells the conversation that is to be put aside.
+fn kept(p: &mut Play) {
+    let said = json!({"type": "user.message", "id": "u", "data": {"content": "one"}});
+    p.reply(|a| matches!(a, Ask::PillKeep(_)), json!({"events": [said]}));
+}
+
 /// Plays the runtime while another context goes in, up to where the model goes on.
 fn place(p: &mut Play) {
     p.reply(|a| *a == Ask::SwapAbort, json!({}));
     p.event("session.idle", json!({"aborted": true}));
+    put_in(p);
+}
+
+fn put_in(p: &mut Play) {
     p.reply(|a| *a == Ask::SwapEmpty, json!({}));
     let import = p.reply(|a| *a == Ask::SwapImport, json!({}));
     let mut events = import.params["events"].as_array().unwrap().clone();
@@ -503,6 +518,7 @@ fn a_long_turn_is_summarized_at_the_next_result() {
     p.reply(|a| *a == Ask::SwapCompact, json!({}));
     assert!(!p.calls.iter().any(|c| c.ask == Ask::SwapGo));
     p.event("session.compaction_complete", json!({"success": true, "summaryContent": "S", "preCompactionTokens": 150_000, "postCompactionTokens": 2000}));
+    put_in(&mut p);
     assert!(p.calls.iter().any(|c| c.ask == Ask::SwapGo));
     assert!(p.core.busy && p.idles() == 0);
     p.event("assistant.turn_start", json!({}));

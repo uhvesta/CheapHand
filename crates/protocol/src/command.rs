@@ -89,13 +89,23 @@ pub enum Command {
         with: String,
         #[serde(default)]
         label: String,
+        /// Only a part: from this message of [`crate::Event::Points`] up to before that one. Empty
+        /// is the beginning and the end.
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        to: String,
+        /// Only writes the summary, answered by [`crate::Event::Draft`], and leaves the rest as it is.
+        #[serde(default)]
+        show: bool,
     },
     /// What the pill `id` holds, answered by [`crate::Event::PillRead`].
     ReadPill {
         id: String,
     },
-    /// Puts back what the pill `id` holds.
+    /// Puts back what the pill `id` holds, or the last one without it.
     Uncompact {
+        #[serde(default)]
         id: String,
     },
     /// What fills the context, answered by [`crate::Event::Context`].
@@ -193,6 +203,11 @@ pub enum Command {
     /// Stops a sub-agent, and those under it.
     Halt {
         agent: String,
+    },
+    /// Whether anybody wants [`crate::Event::Writing`] and [`crate::Event::Wrote`]. A client says it
+    /// for itself with `session.pair`.
+    Pair {
+        on: bool,
     },
     /// Another folder that belongs to the work.
     AddDir {

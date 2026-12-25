@@ -25,6 +25,8 @@ use drive::{Landing, Timer};
 pub(crate) use events::PROVIDER_NAME;
 use login::Login;
 use permit::Pending;
+use pills::Put;
+pub(crate) use pills::{START, Want};
 use swap::{Stage, Withheld};
 
 use crate::between::{find_session, from_other};
@@ -84,14 +86,22 @@ pub(crate) enum Ask {
         at: String,
         title: String,
         rewind: bool,
+        /// What it begins with, when that isn't what the runtime copies.
+        start: Option<Vec<Value>>,
+    },
+    /// The conversation, to go back to a message that is put aside.
+    BranchIn {
+        at: String,
+        title: String,
+        rewind: bool,
     },
     /// The steps that put another context in place.
     SwapAbort,
     /// The whole conversation, to put it aside or to put back what was.
-    PillKeep {
-        label: String,
-        text: String,
-    },
+    PillKeep(Want),
+    /// A summary of a part, and one that is only to be looked at.
+    PillWords,
+    PillDraft,
     PillBack {
         id: String,
     },
@@ -204,6 +214,8 @@ pub(crate) struct Branched {
     pub at: String,
     pub title: String,
     pub rewind: bool,
+    /// What it begins with, when that isn't what the runtime copied.
+    pub start: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,6 +252,8 @@ pub(crate) struct Fx {
     pub start_without: Vec<String>,
     /// Messages that have another id now.
     pub renamed: Vec<(String, String)>,
+    /// The conversation was put in again, so its messages are counted anew.
+    pub repointed: bool,
     pub branched: Option<Branched>,
     /// Rules to write down, or to take out where the flag says so.
     pub keep: Vec<(Rule, bool)>,
@@ -383,7 +397,11 @@ pub(crate) struct Core {
     /// The records to put in place, where they are known better than `items` has them.
     raw: Option<Value>,
     /// What to tell once it is in place.
-    placed: Option<Event>,
+    placed: Vec<Event>,
+    /// It begins with a conversation that another session had put aside.
+    starting: bool,
+    /// What a summary is being written of.
+    put: Option<Put>,
     /// The context file as it was last written.
     written: String,
     edited: Option<Vec<Item>>,
@@ -592,7 +610,7 @@ impl Core {
     }
 
     pub fn has_point(&self, id: &str) -> bool {
-        self.points.iter().any(|p| p.id == id)
+        self.all_points().iter().any(|p| p.id == id)
     }
 
     pub fn has_tasks(&self) -> bool {
@@ -645,11 +663,25 @@ impl Core {
             Command::Models => self.list_models(fx),
             Command::Quota if self.opts.own_provider => {}
             Command::Quota => fx.call("account.getQuota", json!({}), Ask::Quota),
-            Command::Compact { focus, with, label } => {
-                if with.trim().is_empty() {
-                    self.compact_now(&focus, fx);
+            Command::Compact {
+                focus,
+                with,
+                label,
+                from,
+                to,
+                show,
+            } => {
+                let want = Want {
+                    focus,
+                    with,
+                    label,
+                    from,
+                    to,
+                };
+                if show {
+                    self.draft_summary(&want, fx);
                 } else {
-                    self.begin_pill(label, with, fx);
+                    self.compact_now(want, fx);
                 }
             }
             Command::ReadPill { id } => self.read_pill(&id, fx),
@@ -708,7 +740,10 @@ impl Core {
             Command::Background { call } => fx.detach.push(call),
             Command::Kill { id } => fx.kill_tasks.push(id),
             // The engine has them.
-            Command::Say { .. } | Command::Report { .. } | Command::Halt { .. } => {}
+            Command::Say { .. }
+            | Command::Report { .. }
+            | Command::Halt { .. }
+            | Command::Pair { .. } => {}
             Command::AddDir { path } => self.add_dir(&path, fx),
             Command::Mcp if self.ready => fx.call(
                 "session.mcp.list",
@@ -853,7 +888,7 @@ impl Core {
         if !steer && self.wants_summary() {
             self.running = false;
             self.parked.push(prompt);
-            return self.begin_summary("", fx);
+            return self.begin_pill(Want::default(), fx);
         }
         let named = images_in(&said(&prompt));
         let files: Vec<_> = named
@@ -966,6 +1001,11 @@ impl Core {
     }
 
     pub fn branch(&self, at: &str, title: &str, rewind: bool, fx: &mut Fx) {
+        if !at.is_empty() && !self.points.iter().any(|p| p.id == at) {
+            let (at, title) = (at.to_owned(), title.to_owned());
+            let ask = Ask::BranchIn { at, title, rewind };
+            return fx.call("session.getMessages", self.of(json!({})), ask);
+        }
         let mut p = self.of(json!({}));
         for (key, value) in [("toEventId", at), ("name", title)] {
             if !value.is_empty() {
@@ -979,6 +1019,7 @@ impl Core {
                 at: at.to_owned(),
                 title: title.to_owned(),
                 rewind,
+                start: None,
             },
         );
     }

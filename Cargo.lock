@@ -1074,6 +1074,7 @@ dependencies = [
 name = "cheaphand-desktop"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "cheaphand-client",
  "cheaphand-protocol",
  "cheaphand-testkit",
@@ -1116,6 +1117,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "uuid",
+ "vt100",
 ]
 
 [[package]]

@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use super::{Ask, Core, Fx};
 use crate::json::Json;
 use crate::limits::CompactRules;
-use crate::transcript::{BadTranscript, Item, decode, encode, fold, import_events, mend};
+use crate::transcript::{
+    BadTranscript, Item, decode, encode, fold, import_events, mend, with_files,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Stage {
@@ -32,8 +34,9 @@ pub(super) struct Withheld {
     text: String,
 }
 
-fn read_edit(file: &str) -> Result<Vec<Item>, BadTranscript> {
-    let items = decode(file)?;
+fn read_edit(file: &str, was: &[Item]) -> Result<Vec<Item>, BadTranscript> {
+    let mut items = decode(file)?;
+    with_files(&mut items, was);
     mend(&items, &[])?;
     Ok(items)
 }
@@ -52,18 +55,15 @@ impl Core {
             .unwrap_or_else(|| CompactRules::runtime_threshold(self.limit))
     }
 
-    /// Whether the user's own limit is reached. Without one, and with nothing that a summary has to
-    /// keep, the runtime sees to it by itself.
+    /// Whether the limit is reached. The runtime only sees to it by itself when a single step runs
+    /// far past it.
     pub(super) fn wants_summary(&self) -> bool {
         let at = self.compact_at();
-        let own = !(self.opts.compact_rules.is_default()
-            && self.opts.compact_keep.trim().is_empty())
-            && at > 0;
         // Right after a summary there is nothing to gain from another.
-        own && self.context >= at && self.context > self.floor && !self.items.is_empty()
+        at > 0 && self.context >= at && self.context > self.floor && !self.items.is_empty()
     }
 
-    fn summary_params(&self, focus: &str) -> Value {
+    pub(super) fn summary_params(&self, focus: &str) -> Value {
         let keep = [self.opts.compact_keep.trim(), focus.trim()]
             .into_iter()
             .filter(|t| !t.is_empty())
@@ -76,29 +76,7 @@ impl Core {
         self.of(p)
     }
 
-    /// Summarizes between turns. What is to be sent waits for it.
-    pub(super) fn begin_summary(&mut self, focus: &str, fx: &mut Fx) {
-        self.compacting = true;
-        fx.events.push(Event::Compacting);
-        fx.call(
-            "session.history.compact",
-            self.summary_params(focus),
-            Ask::Compact,
-        );
-    }
-
-    /// `/compact`.
-    pub(super) fn compact_now(&mut self, focus: &str, fx: &mut Fx) {
-        if self.busy {
-            fx.note("The model is working; compact once it is done.");
-        } else if self.items.is_empty() {
-            fx.note("There is nothing to compact yet.");
-        } else if self.ready && !self.compacting {
-            self.begin_summary(focus, fx);
-        }
-    }
-
-    /// The summary is there, or `Err` says why it isn't.
+    /// The runtime's summary is there, or `Err` says why it isn't.
     pub(super) fn summarized(&mut self, r: Result<&Value, &str>, now: u64, fx: &mut Fx) {
         if !self.compacting && self.stage != Stage::Squeezing && r.is_err() {
             return;
@@ -109,28 +87,46 @@ impl Core {
                     data.num("preCompactionTokens"),
                     data.num("postCompactionTokens"),
                 );
-                fx.events.push(Event::Compacted {
-                    before,
-                    after,
-                    summary: data.text("summaryContent").to_owned(),
-                });
+                let summary = data.text("summaryContent");
                 if after > 0 {
                     self.context = after;
                 }
                 self.floor = self.context + self.context / 10;
+                if let Some(mut put) = self.put.take()
+                    && !summary.is_empty()
+                {
+                    put.before = put.before.max(before);
+                    return self.put_aside(put, summary, now, fx);
+                }
+                // The runtime did it by itself.
+                fx.events.push(Event::Compacted {
+                    before,
+                    after,
+                    summary: summary.to_owned(),
+                });
                 fold(&mut self.items, "session.compaction_complete", data);
             }
-            Err(why) => {
-                // Not again until there is clearly more of it.
-                self.floor = self.context + self.context / 10;
-                let why = if why.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {why}")
-                };
-                fx.error(format!("The conversation couldn't be summarized{why}"));
-            }
+            Err(why) => return self.not_compacted(why, now, fx),
         }
+        self.compacted(now, fx);
+    }
+
+    /// The conversation stays as it is.
+    pub(super) fn not_compacted(&mut self, why: &str, now: u64, fx: &mut Fx) {
+        self.put = None;
+        // Not again until there is clearly more of it.
+        self.floor = self.context + self.context / 10;
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(": {why}")
+        };
+        fx.error(format!("The conversation couldn't be summarized{why}"));
+        self.compacted(now, fx);
+    }
+
+    /// Goes on after a summary, whatever came of it.
+    pub(super) fn compacted(&mut self, now: u64, fx: &mut Fx) {
         if self.stage == Stage::Squeezing {
             return self.swapped(now, fx);
         }
@@ -149,7 +145,7 @@ impl Core {
         if self.edited.is_none() && !self.written.is_empty() {
             let file = std::fs::read_to_string(self.context_path()).unwrap_or_default();
             if file != self.written {
-                match read_edit(&file) {
+                match read_edit(&file, &self.items) {
                     Ok(items) => {
                         self.edited = Some(items);
                         self.squeeze = false;
@@ -247,7 +243,9 @@ impl Core {
             }
         }
         self.old_points.clear();
+        fx.repointed = true;
         if std::mem::take(&mut self.squeeze) && !self.stopping {
+            self.put = self.all_of(r);
             self.stage = Stage::Squeezing;
             fx.events.push(Event::Compacting);
             fx.call(
@@ -263,9 +261,13 @@ impl Core {
     /// The model goes on in its new context.
     fn swapped(&mut self, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
-        if !self.busy {
-            fx.events.extend(self.placed.take());
-            self.compacting = false;
+        fx.events.append(&mut self.placed);
+        self.begun();
+        if std::mem::take(&mut self.compacting) {
+            if self.stopping {
+                self.turn_over(true, now, fx);
+            }
+
             for p in std::mem::take(&mut self.parked) {
                 self.deliver(p, fx);
             }
@@ -283,8 +285,9 @@ impl Core {
 
     pub(super) fn swap_failed(&mut self, why: &str, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
-        self.compacting &= self.busy;
-        self.placed = None;
+        self.compacting = false;
+        self.placed.clear();
+        self.put = None;
         fx.error(format!("The changed context can't be put in place: {why}"));
         self.turn_over(true, now, fx);
         self.flush_waiting(now, fx);

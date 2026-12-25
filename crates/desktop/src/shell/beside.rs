@@ -1,13 +1,12 @@
 //! What stands beside the conversation, and the quiet lines over it.
 
 use cheaphand_text::{count, plural};
-use cheaphand_view::CallState;
 use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
 
 use super::{Shell, icon};
-use crate::beside::{Beside, What, agents};
+use crate::beside::{Beside, Stands, What};
 use crate::desk::{Action, Do};
 
 /// A window must be this wide for two panes to stand side by side.
@@ -19,10 +18,27 @@ impl Shell {
         window.viewport_size().width < px(TWO)
     }
 
+    #[allow(
+        dead_code,
+        reason = "the panes for pairing and the review come here too"
+    )]
     /// The pane beside the conversation. All that opens there stands in one: its head has a title,
     /// what there is to say of it, its own buttons, and the one that closes it.
     pub(super) fn pane(
         &self,
+        title: impl Into<SharedString>,
+        about: impl Into<SharedString>,
+        buttons: Vec<AnyElement>,
+        inner: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        self.pane_under(None, title, about, buttons, inner, cx)
+    }
+
+    /// The same with the way up from it before its title.
+    fn pane_under(
+        &self,
+        path: Option<AnyElement>,
         title: impl Into<SharedString>,
         about: impl Into<SharedString>,
         buttons: Vec<AnyElement>,
@@ -48,6 +64,7 @@ impl Shell {
                     .items_center()
                     .gap_2()
                     .text_size(px(13.))
+                    .children(path)
                     .child(
                         div()
                             .min_w_0()
@@ -57,13 +74,12 @@ impl Shell {
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
+                            .flex_none()
                             .text_size(px(12.))
                             .text_color(l.faint)
                             .child(about.into()),
                     )
+                    .child(div().flex_1())
                     .children(buttons)
                     .child(self.button("close-beside", "x", false, cx, || Action::Beside(None))),
             )
@@ -78,7 +94,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(b) = b else {
-            self.beside = (0, 0);
+            if std::mem::take(&mut self.beside) != (0, 0) {
+                self.write_on(window, cx);
+            }
             return;
         };
         self.panes.entry(b.id).or_default().keep_step(&b.chat);
@@ -115,20 +133,21 @@ impl Shell {
             let b = t.beside.as_ref()?;
             let state = self.panes.entry(b.id).or_default().list.clone();
             let mut buttons = Vec::new();
+            let mut path = None;
             let (title, about) = match &b.what {
                 What::Side => ("Side chat".to_owned(), "This session doesn't see it"),
                 What::Intent => ("Intent".to_owned(), "This session sees it once you pin it"),
                 What::Agent(call) => {
-                    let all: Vec<_> = agents(&t.chat).collect();
-                    let at = all.iter().position(|a| a.call == call).unwrap_or(0);
+                    let k = t.kid(call)?;
+                    let above = k.above.as_deref();
+                    let all: Vec<_> = t.beneath(above).collect();
+                    let at = all.iter().position(|a| a.call == *call).unwrap_or(0);
+                    if let Some(up) = above.and_then(|a| t.kid(a)) {
+                        path = Some(self.way_up(&up.call, &up.task, cx));
+                    }
                     if all.len() > 1 {
-                        let go = |back: bool| {
-                            let n = all.len();
-                            let to = (at + if back { n - 1 } else { 1 }) % n;
-                            What::Agent(all[to].call.to_owned())
-                        };
                         let of = format!("{} of {}", at + 1, all.len());
-                        buttons.push(self.step("agent-before", true, go(true), cx));
+                        buttons.push(self.step("agent-before", true, cx));
                         buttons.push(
                             div()
                                 .flex_none()
@@ -137,18 +156,21 @@ impl Shell {
                                 .child(of)
                                 .into_any_element(),
                         );
-                        buttons.push(self.step("agent-after", false, go(false), cx));
+                        buttons.push(self.step("agent-after", false, cx));
                     }
-                    let task = all.get(at).map_or("", |a| a.task);
-                    let about = match all.get(at).map(|a| a.state) {
-                        Some(CallState::Running) => "",
-                        Some(CallState::Asking) => "waits for you",
-                        Some(CallState::Failed | CallState::Denied) => "failed",
-                        _ => "done",
+                    let about = match t.stands(k) {
+                        Stands::Works => "",
+                        Stands::Asks => "waits for you",
+                        Stands::Done => "done",
                     };
-                    (cheaphand_text::first_line(task, 120), about)
+                    (cheaphand_text::first_line(&k.task, 120), about)
                 }
             };
+            self.at_beside = true;
+            let asked = b.chat.questions.first();
+            let asked = asked.map(|q| self.question(&b.chat, q, cx));
+            self.at_beside = false;
+            let asked = asked.map(|q| div().flex_none().px(px(24.)).child(q));
             let bar = Scrollbar::vertical(&state).id("beside-bar");
             let talk = div()
                 .relative()
@@ -165,16 +187,42 @@ impl Shell {
                 .flex_col()
                 .child(talk)
                 .children(intent)
+                .children(asked)
                 .child(self.words(b, cx));
             Some(
-                self.pane(title, about, buttons, inner, cx)
+                self.pane_under(path, title, about, buttons, inner, cx)
                     .into_any_element(),
             )
         })
     }
 
+    /// The sub-agent that started the one that is open.
+    fn way_up(&self, call: &str, task: &str, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let call = call.to_owned();
+        let to = move || Action::Beside(Some(What::Agent(call.clone())));
+        div()
+            .id("way-up")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .text_color(l.quiet)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(l.text))
+            .on_click(self.sends(to, cx))
+            .child(
+                div()
+                    .max_w(px(130.))
+                    .truncate()
+                    .child(cheaphand_text::first_line(task, 80)),
+            )
+            .child(icon("chevron-right", 11.).text_color(l.faint))
+            .into_any_element()
+    }
+
     /// Goes to the sub-agent before or after.
-    fn step(&self, id: &'static str, back: bool, to: What, cx: &Context<Self>) -> AnyElement {
+    fn step(&self, id: &'static str, back: bool, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let name = if back {
             "chevron-left"
@@ -191,7 +239,7 @@ impl Shell {
             .rounded(px(6.))
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
-            .on_click(self.sends(move || Action::Beside(Some(to.clone())), cx))
+            .on_click(self.sends(move || Action::NextTo { back }, cx))
             .child(icon(name, 13.).text_color(l.quiet))
             .into_any_element()
     }
@@ -260,11 +308,23 @@ impl Shell {
         } else {
             ("arrow-up", Do::Submit { queue: false })
         };
+        let keys = matches!(b.what, What::Agent(_)).then(|| {
+            div()
+                .pt(px(6.))
+                .px_1()
+                .flex()
+                .gap_4()
+                .text_size(px(11.5))
+                .text_color(l.faint)
+                .child("Esc back")
+                .child(super::keys("[  ]", "before, after"))
+                .child(super::keys("Shift A", "all"))
+        });
         div()
             .key_context("Beside")
             .flex_none()
             .px(px(24.))
-            .pb(px(18.))
+            .pb(px(if keys.is_some() { 8. } else { 18. }))
             .child(
                 div()
                     .pl(px(14.))
@@ -308,6 +368,7 @@ impl Shell {
                             })),
                     ),
             )
+            .children(keys)
     }
 
     // ------------------------------------------------------------ lines over the conversation
@@ -370,14 +431,58 @@ impl Shell {
                         .into_any_element(),
                 );
             }
+            let quiet = |what: &'static str| div().flex_none().text_color(l.faint).child(what);
+            if t.intent_waits() && t.beside.is_none() {
+                let text = t
+                    .worked
+                    .as_ref()
+                    .map(|b| b.intent.lines().next().unwrap_or_default());
+                let text = text
+                    .unwrap_or_default()
+                    .trim_start_matches("What: ")
+                    .to_owned();
+                out.push(
+                    line("intent-draft")
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(l.raised))
+                        .on_click(self.sends(|| Action::Beside(Some(What::Intent)), cx))
+                        .child(icon("pin", 14.).text_color(l.faint))
+                        .child(quiet("Intent, not pinned yet"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(l.quiet)
+                                .child(text),
+                        )
+                        .child(self.arrow(false))
+                        .into_any_element(),
+                );
+            }
             let Some(i) = &t.intent else { return out };
+            if i.cleared {
+                out.push(
+                    line("intent-cleared")
+                        .child(quiet("The intent no longer holds."))
+                        .child(word("intent-undo", "Undo", || Action::UnclearIntent))
+                        .child(div().flex_1())
+                        .child(self.button("intent-gone", "x", false, cx, || Action::DropIntent))
+                        .into_any_element(),
+                );
+                return out;
+            }
             let row = line("intent-line")
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.raised))
                 .on_click(self.sends(|| Action::ShowIntent, cx))
                 .when(i.open, |e| e.border_color(gpui::transparent_black()))
                 .child(icon("pin", 14.).text_color(if i.pinned { l.accent } else { l.faint }))
-                .child(div().flex_none().text_color(l.faint).child("Intent"))
+                .child(quiet(if i.pinned {
+                    "Intent"
+                } else {
+                    "Intent, not pinned"
+                }))
                 .child(
                     div()
                         .flex_1()
@@ -436,7 +541,7 @@ impl Shell {
             act(
                 "pin-again",
                 "Pin",
-                "Put it back after compacting, and give it to new children",
+                "Put it back after compacting, and give it to sub-agents",
                 Action::KeepIntent(true),
             )
         };

@@ -111,7 +111,9 @@ A key or a click answers a question only once it has been there for a moment, so
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
-- **`/compact WHAT TO KEEP`** summarizes the conversation to free up context. A click shows the summary, and you can still rewind to before it. `/context` shows what fills it.
+- **`/compact WHAT TO KEEP`** puts the conversation aside to free up context, with a summary in its place. `/compact with TEXT` puts your own words there, `/compact show` lets you look over the summary first, and `/compact part` takes only a part.
+  - Nothing is lost: one line says where the conversation is, word for word. A click opens it, `/uncompact` puts it back, `/rewind` reaches the messages in it, and the model can look things up there.
+  - The same happens by itself when the context gets full. `/context` shows what fills it.
 - `/rename` names a session, and `/export` writes it to a Markdown file. `cheaphand sessions remove ID` deletes one, and `--older 30` what wasn't used for 30 days.
 
 A conversation is also summed up by itself before it gets too long. When, is up to you:

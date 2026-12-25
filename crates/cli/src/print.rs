@@ -207,7 +207,13 @@ fn narrate(e: &Happened) {
             count(*before),
             count(*after)
         )),
-        Event::Compacted { before, after, .. } => say(format!(
+        Event::Compacted { before, after, .. }
+        | Event::Pill {
+            before,
+            after,
+            place: Some(_),
+            ..
+        } => say(format!(
             "  the conversation was summarized: {} to {} tokens",
             count(*before),
             count(*after)

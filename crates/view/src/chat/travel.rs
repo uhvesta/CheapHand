@@ -8,11 +8,14 @@ use crate::entry::Body;
 use crate::menu::{Item, Menu, Pick};
 
 /// What the list of messages was asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Trip {
     Rewind,
     Fork,
     Undo,
+    /// Which part to compact: where it begins, and then where it ends.
+    From,
+    To(String),
 }
 
 /// Stands for the last rewind in place of a message.
@@ -49,6 +52,9 @@ impl Chat {
             };
             self.undoing = true;
             return self.look_back(&p.id, &p.text);
+        }
+        if let Trip::From | Trip::To(_) = trip {
+            return self.offer_part(list, &trip);
         }
         let fork = trip == Trip::Fork;
         if list.is_empty() && self.can_back.is_empty() {
@@ -91,6 +97,93 @@ impl Chat {
             "Go back to before which message?"
         };
         self.menu = Some(Menu::new(title, items).searched());
+    }
+
+    // ------------------------------------------------------------ compacting
+
+    /// `/compact`, with what stands after it.
+    pub(super) fn compact(&mut self, rest: &str) {
+        let (word, more) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let more = more.trim();
+        let (from, to) = self.part.take().unwrap_or_default();
+        let mut focus = rest.to_owned();
+        let (mut with, mut show) = (String::new(), false);
+        match word {
+            "part" if more.is_empty() => return self.travel(Trip::From),
+            "with" if more.is_empty() => {
+                return self
+                    .error("Say what is to stand for the conversation: /compact with TEXT.");
+            }
+            "with" => (focus, with) = (String::new(), more.to_owned()),
+            "show" => {
+                (focus, show) = (more.to_owned(), true);
+                self.part = Some((from.clone(), to.clone()));
+            }
+            _ => {}
+        }
+        self.tell_open(Command::Compact {
+            focus,
+            with,
+            label: String::new(),
+            from,
+            to,
+            show,
+        });
+    }
+
+    fn offer_part(&mut self, list: &[Point], trip: &Trip) {
+        let mut items = Vec::new();
+        let mut after = matches!(trip, Trip::From);
+        for p in list {
+            if after {
+                let pick = match trip {
+                    Trip::To(from) => Pick::Part {
+                        from: from.clone(),
+                        to: Some(p.id.clone()),
+                    },
+                    _ => Pick::Part {
+                        from: p.id.clone(),
+                        to: None,
+                    },
+                };
+                items.push(Item::new(first_line(&p.text, 60), "", pick));
+            }
+            after |= matches!(trip, Trip::To(from) if *from == p.id);
+        }
+        let title = if let Trip::To(from) = trip {
+            let all = Pick::Part {
+                from: from.clone(),
+                to: Some(String::new()),
+            };
+            items.insert(0, Item::new("Up to the end", "", all));
+            "Up to before which message?"
+        } else {
+            "Compact from which message on?"
+        };
+        if items.is_empty() {
+            return self.note("There is nothing to compact yet.");
+        }
+        self.menu = Some(Menu::new(title, items).searched());
+    }
+
+    /// One end of the part is picked, or both.
+    pub(super) fn pick_part(&mut self, from: String, to: Option<String>) {
+        let Some(to) = to else {
+            return self.travel(Trip::To(from));
+        };
+        self.part = Some((from, to));
+        let way = |label: &str, hint: &str, pick| Item::new(label, hint, pick);
+        let run = |t: &str| Pick::Command(t.to_owned());
+        let items = vec![
+            way("Summarize it", "", run("compact")),
+            way("Show me the summary first", "", run("compact show")),
+            way(
+                "Write it myself",
+                "",
+                Pick::Say("/compact with ".to_owned()),
+            ),
+        ];
+        self.menu = Some(Menu::new("What is to stand for this part?", items));
     }
 
     /// Asks what going back to `at` would do.

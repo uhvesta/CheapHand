@@ -10,9 +10,9 @@ use tokio::time::{Instant, timeout_at};
 
 use super::{Engine, Inbox};
 use crate::config::Config;
-use crate::core::{Branched, Fx};
+use crate::core::{Branched, Fx, START};
 use crate::snapshot::{TurnFiles, off_mark, read_mark};
-use crate::store::{Origin, SessionInfo, list_sessions, now_ms, save_session};
+use crate::store::{Origin, SessionInfo, list_sessions, now_ms, save_session, session_dir};
 use crate::text::first_line;
 use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
 
@@ -48,6 +48,10 @@ pub(super) enum What {
     Diff {
         turn: String,
     },
+    /// What a command of session `who` changed, for somebody who looks on.
+    Seen {
+        who: String,
+    },
 }
 
 /// What the user was last shown about going back to `at`.
@@ -71,6 +75,8 @@ pub(super) struct Files {
     /// Counts the pieces of work, to know the result of one that nobody waits for any more.
     work: u64,
     planned: Option<Planned>,
+    /// The files as they were last looked at.
+    seen: String,
     /// What a rewind did to the files, until its session is there.
     done: Option<TurnFiles>,
     /// A copy of the conversation that waits for those of the files, or it would go without the
@@ -96,6 +102,7 @@ impl Files {
             now: None,
             work: 0,
             planned: None,
+            seen: String::new(),
             done: None,
             branch: None,
         }
@@ -130,12 +137,23 @@ impl Files {
         }
     }
 
+    /// The conversation went in anew. The message of a turn that has no name yet is still to come.
+    pub fn recount(&mut self, points: usize) {
+        let unnamed = |t: &Turn| t.event.is_empty();
+        if self.turns.turns.last().is_some_and(unnamed) {
+            self.points = points;
+        }
+    }
+
     /// The task for a piece of work, or nothing when there is nothing to do.
     fn task(&self, w: &What) -> Option<Task> {
         let t = &self.turns;
         Some(match w {
             What::Warm | What::Before { .. } => Task::Take {
                 since: String::new(),
+            },
+            What::Seen { .. } => Task::Take {
+                since: Some(self.seen.clone()).filter(|s| !s.is_empty())?,
             },
             What::After { turn } => Task::Take {
                 since: t.turns[*turn].before.tree.clone(),
@@ -255,6 +273,13 @@ impl Engine {
         }
     }
 
+    /// The same, unless it waits to be done already or can't be.
+    pub(super) fn look_at(&mut self, w: What) {
+        if self.files.off.is_empty() && !self.files.queue.contains(&w) {
+            self.copy(w);
+        }
+    }
+
     fn copy(&mut self, w: What) {
         self.files.queue.push_back(w);
         self.next_copy();
@@ -322,7 +347,14 @@ impl Engine {
     }
 
     async fn use_copy(&mut self, w: What, o: Outcome) {
+        if let Outcome::Took { now, .. } = &o {
+            self.files.seen.clone_from(&now.tree);
+        }
         match (w, o) {
+            (What::Seen { who }, Outcome::Took { files, .. }) if !files.is_empty() => {
+                let root = self.files.root.display().to_string();
+                self.show(&who, Event::Wrote { root, files });
+            }
             (What::Before { turn }, Outcome::Took { now, .. }) => {
                 self.files.turns.turns[turn].before = now;
                 // Kept at once, for a turn that is cut off.
@@ -398,7 +430,7 @@ impl Engine {
     fn not_copied(&mut self, w: &What, why: &str) {
         match w {
             What::Warm | What::Before { .. } => self.no_copies(why),
-            What::After { .. } => {}
+            What::After { .. } | What::Seen { .. } => {}
             What::Plan { at } => {
                 self.files.planned = None;
                 self.tell(Event::Plan {
@@ -486,7 +518,7 @@ impl Engine {
     pub(super) fn branched(&mut self, b: Branched) {
         let core = &self.core;
         let at = core
-            .points
+            .all_points()
             .iter()
             .find(|p| p.id == b.at)
             .map(|p| first_line(&p.text, 60))
@@ -512,6 +544,17 @@ impl Engine {
             },
         };
         let _ = save_session(&core.opts.home, &info);
+        // What is put aside goes along: the copy may outlive this one.
+        let pills = |id: &str| session_dir(&core.opts.home, id).join("pills");
+        let (from, to) = (pills(&core.session), pills(&b.id));
+        for f in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            let _ = std::fs::create_dir_all(&to);
+            let _ = std::fs::copy(f.path(), to.join(f.file_name()));
+        }
+        if let Some(start) = &b.start {
+            let _ = std::fs::create_dir_all(&to);
+            let _ = std::fs::write(to.join(START), serde_json::json!(start).to_string());
+        }
         let back = b.rewind.then(|| Back {
             session: core.session.clone(),
             files: self.files.done.take(),
@@ -535,7 +578,7 @@ impl Engine {
                 };
                 let list = self
                     .core
-                    .points
+                    .all_points()
                     .iter()
                     .map(|p| Point {
                         files: files(&p.id),

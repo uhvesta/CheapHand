@@ -29,6 +29,8 @@ pub(crate) struct Live {
     written: Option<usize>,
     /// What it hears from other sessions.
     pub words: mpsc::UnboundedSender<Word>,
+    /// Somebody follows what it writes.
+    pub paired: bool,
     pub env: Env,
     /// Something went wrong since the last message.
     pub wrong: bool,
@@ -75,6 +77,7 @@ impl Live {
         Self {
             cwd,
             words,
+            paired: false,
             env,
             coming: false,
             written: None,

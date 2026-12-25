@@ -39,6 +39,26 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
 
+## Beside a session
+
+| Method | Parameters | Result |
+|---|---|---|
+| `session.pair` | `session`, `on` | This client gets the events `writing` and `wrote` of the session, or no longer. Nothing is sent or worked out for them while nobody asks |
+| `file.read` | `cwd`, `path` | `path`, `text`, `stamp` (what it held, in short) and `gone` for one that isn't there. Only text, of 8 MB at most |
+| `file.write` | `cwd`, `path`, `text`, `stamp` as it was read, or empty for a new file | the same after writing. If the file holds something else than `stamp` stands for, it stays as it is: `changed` is `true`, with what it holds now |
+| `shell.open` | `cwd` or `session`, `cols`, `rows` | `id`: a shell of the user's own on a terminal of its own. No session and no model hears of it |
+| `shell.list` | `session` (optional) | `shells`: `id`, `session`, `cwd`, and `runs`, the program in front if it isn't the shell |
+| `shell.watch` | `shell` | Gets what it wrote so far (1 MB at most) and what it writes |
+| `shell.write` | `shell`, `data` in Base64 | |
+| `shell.size` | `shell`, `cols`, `rows` | |
+| `shell.got` | `shell`, `at` | Says how much of it was taken in. A program that writes faster waits for it, for two seconds at most |
+| `shell.close` | `shell` | Ends it with all that runs in it. The same happens once no client has it open |
+
+The events, which come like those of a session:
+
+- `writing`: `call`, `tool`, `piece`, the next part of the JSON that the model writes as a call's arguments, before the call is made. `wrote`: `root` and `files`, what a command changed.
+- `shell_output`: `shell`, `data` in Base64, `at` (all that was written up to here), and `anew` if it doesn't go on from the last piece. `shell_ended`: `shell`.
+
 ## Plugins and skills
 
 What these change holds for the sessions that are opened from then on. An open one keeps what it began with, until it is closed and resumed.
@@ -123,7 +143,9 @@ Commands all take `session`:
 | `session.models` | | Asks for a `models` event |
 | `session.quota` | | Asks for a `quota` event: what the account has used |
 | `session.model` | `id`, `effort` (optional) | Changes the model. `:long` behind the `id` means its long context |
-| `session.compact` | `focus` (optional) | Summarizes the conversation, with what `focus` says kept |
+| `session.compact` | `focus`, `with`, `label`, `from`, `to`, `show` (all optional) | Puts the conversation aside, with a summary that keeps what `focus` says, or with the text `with`, in its place. `from` and `to` are messages of `points`: the part begins with the one and ends before the other. With `show` the summary is only written, and comes as `draft` |
+| `session.read_pill` | `id` | What a pill holds, answered by `pill_read` |
+| `session.uncompact` | `id` (optional) | Puts back what a pill holds, or the last one |
 | `session.context` | | Asks for a `context` event: what fills the context |
 | `session.rename` | `title` | |
 | `session.points` | | Asks for a `points` event: the messages to go back to |
@@ -177,7 +199,11 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `context` | `parts` (each a `name` and `tokens`), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
-| `compacted` | `before`, `after`, `summary` | |
+| `pill` | `id`, `label`, `before`, `after`, `text`, `place` | A part of the conversation was put aside. `text` stands for it; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
+| `pill_read` | `id`, `events` | What it holds, as it happened |
+| `pill_gone` | `id` | What it held is back in its place |
+| `draft` | `text` | A summary to look over |
+| `compacted` | `before`, `after`, `summary` | The runtime summarized by itself, because a single step ran far past the limit |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
 | `note`, `error` | `text` | For the user to read |

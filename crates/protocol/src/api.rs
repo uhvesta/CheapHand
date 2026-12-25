@@ -56,6 +56,33 @@ pub struct SessionList {
     pub sessions: Vec<SessionEntry>,
 }
 
+/// A file as `file.read` gives it, and what came of `file.write`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileText {
+    /// Its full path.
+    pub path: String,
+    pub text: String,
+    /// What it held, in short: to write it again only if it is still the same.
+    pub stamp: String,
+    /// It isn't there.
+    pub gone: bool,
+    /// Somebody else changed it, so that it wasn't written. The rest is as it stands now.
+    pub changed: bool,
+}
+
+/// A shell of the user's own, as `shell.list` and `shell.open` give it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellInfo {
+    pub id: String,
+    /// The session that it was opened beside.
+    pub session: String,
+    pub cwd: String,
+    /// What runs in it, or empty while it waits for a command.
+    pub runs: String,
+}
+
 /// What `session.open` takes: a folder for a new session, or a session to resume. With neither, a
 /// new session works where its `parent` does, or in a folder that is made for it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

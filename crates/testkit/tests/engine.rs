@@ -837,7 +837,7 @@ fn summarizing(rest: Vec<Say>) -> Script {
 fn compactions(s: &cheaphand_testkit::Session) -> usize {
     s.seen
         .iter()
-        .filter(|h| matches!(h.event, Event::Compacted { .. }))
+        .filter(|h| matches!(h.event, Event::Pill { place: Some(_), .. }))
         .count()
 }
 
@@ -1203,6 +1203,169 @@ async fn a_session_follows_a_named_agent_and_a_deleted_one_is_gone() {
     assert!(names.filter(|n| **n == *id).count() == 0);
 }
 
+/// `/compact with`, or a summary without words.
+fn compact(with: &str) -> Command {
+    Command::Compact {
+        focus: String::new(),
+        with: with.into(),
+        label: String::new(),
+        from: String::new(),
+        to: String::new(),
+        show: false,
+    }
+}
+
+async fn pill(s: &mut cheaphand_testkit::Session) -> String {
+    let Event::Pill { id, .. } = s.until(|e| matches!(e, Event::Pill { .. })).await.event else {
+        unreachable!()
+    };
+    id
+}
+
+async fn points(s: &mut cheaphand_testkit::Session) -> Vec<cheaphand_protocol::Point> {
+    s.tell(Command::Points);
+    let Event::Points { list, .. } = s.until(|e| matches!(e, Event::Points { .. })).await.event
+    else {
+        unreachable!()
+    };
+    list
+}
+
+#[tokio::test]
+async fn one_goes_back_into_a_pill_after_a_restart() {
+    let w = world!(summarizing(vec![
+        bash("seq 1 3000"),
+        says("Counted."),
+        says("Two."),
+        says("Three."),
+        says("Four."),
+        says("Other."),
+    ]));
+    let mut s = w.open().await;
+    s.turn("first").await;
+    s.turn("second").await;
+    // One in the other.
+    s.tell(compact("Just the two."));
+    let inner = pill(&mut s).await;
+    s.turn("third").await;
+    s.tell(compact("All three."));
+    let outer = pill(&mut s).await;
+    assert_ne!(inner, outer);
+    let id = s.close().await;
+
+    let resume = |id: &str| Start {
+        resume: id.into(),
+        ..w.begin()
+    };
+    let mut s = w.open_with(resume(&id)).await;
+    let told = s.told();
+    assert!(!told.contains("Counted."), "{told}");
+    s.turn("fourth").await;
+    let last = w.model.asked().last().unwrap()["messages"].to_string();
+    assert!(last.contains("All three.") && last.len() < 6000, "{last}");
+    let list = points(&mut s).await;
+    let texts: Vec<_> = list.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(texts, ["first", "second", "third", "fourth"]);
+
+    s.tell(Command::Rewind {
+        at: list[1].id.clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    });
+    let Event::Moved { to, text, .. } = s.until(|e| matches!(e, Event::Moved { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(text, "second");
+    s.close().await;
+    let mut s = w.open_with(resume(&to)).await;
+    s.turn("another second").await;
+    let last = w.model.asked().last().unwrap()["messages"].to_string();
+    assert!(last.contains("2999") && last.contains("another second"));
+    assert!(
+        !last.contains("Two.") && !last.contains("{{compacted:"),
+        "{last}"
+    );
+    s.close().await;
+    // What it began with is its own by now.
+    let mut s = w.open_with(resume(&to)).await;
+    let texts: Vec<_> = points(&mut s).await.into_iter().map(|p| p.text).collect();
+    assert_eq!(texts, ["first", "another second"]);
+}
+
+#[tokio::test]
+async fn a_part_is_put_aside_where_it_stood() {
+    let w = world!(
+        Script::new([
+            says("One."),
+            bash("seq 1 3000"),
+            says("Counted."),
+            says("Three."),
+            says("Four."),
+        ])
+        .when("Summarize only the part", [says("It counted.")])
+        .when("Summarize this conversation", [says("All of it.")])
+    );
+    let mut s = w.open().await;
+    for t in ["first", "second", "third"] {
+        s.turn(t).await;
+    }
+    s.tell(Command::Compact {
+        focus: String::new(),
+        with: String::new(),
+        label: String::new(),
+        from: String::new(),
+        to: String::new(),
+        show: true,
+    });
+    let draft = s.until(|e| matches!(e, Event::Draft { .. })).await.event;
+    assert_eq!(
+        draft,
+        Event::Draft {
+            text: "All of it.".into()
+        }
+    );
+    let list = points(&mut s).await;
+    s.tell(Command::Compact {
+        focus: "the numbers".into(),
+        with: String::new(),
+        label: String::new(),
+        from: list[1].id.clone(),
+        to: list[2].id.clone(),
+        show: false,
+    });
+    let Event::Pill { place, label, .. } = s.until(|e| matches!(e, Event::Pill { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!((place, label.as_str()), (Some((1, 1)), "second"));
+    s.turn("fourth").await;
+    let last = w.model.asked().last().unwrap()["messages"].to_string();
+    let at = |t: &str| last.find(t).unwrap_or_else(|| panic!("no {t} in {last}"));
+    assert!(at("first") < at("It counted.") && at("It counted.") < at("third"));
+    assert!(!last.contains("2999"));
+}
+
+#[tokio::test]
+async fn a_picture_survives_an_edit_of_the_context() {
+    let w = world!(Script::new([
+        bash(
+            "echo a long line; sed -i 's/a long line/short/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
+        ),
+        bash(
+            "sed -i 's/look at/see/;s/echo a long line/true/' $CHEAPHAND_HOME/sessions/*/context.jsonl"
+        ),
+        says("Done."),
+    ]));
+    std::fs::write(w.path("work/dot.png"), DOT).unwrap();
+    let mut s = w.open().await;
+    s.turn("see @dot.png and tidy up").await;
+    assert!(s.told().contains("context_edited"), "{}", s.told());
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(last.contains("data:image/png;base64,iVBOR"), "{last}");
+}
+
 #[tokio::test]
 async fn a_conversation_becomes_a_pill_and_comes_back() {
     let w = world!(Script::new([
@@ -1224,11 +1387,7 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     s.idle().await;
     let before = w.model.asked().last().unwrap()["messages"].clone();
 
-    s.tell(Command::Compact {
-        focus: String::new(),
-        with: "We counted to 3000. Next: the invoice.".into(),
-        label: "Counting".into(),
-    });
+    s.tell(compact("We counted to 3000. Next: the invoice."));
     let Event::Pill { id, .. } = s.until(|e| matches!(e, Event::Pill { .. })).await.event else {
         unreachable!()
     };
@@ -1236,10 +1395,9 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     let now = w.model.asked().last().unwrap()["messages"].clone();
     let (was, is) = (before.to_string().len(), now.to_string().len());
     assert!(is < 4000 && was > 14_000, "{now}");
-    assert!(
-        now.to_string()
-            .contains(&format!("{{{{compacted:{id}|Counting}}}}"))
-    );
+    assert!(now.to_string().contains(&format!(
+        "{{{{compacted:{id}|count, and look at @dot.png}}}}"
+    )));
 
     // The model can look into it with what it has.
     s.turn("was 2999 there?").await;
@@ -1262,9 +1420,9 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     s.turn("and now?").await;
     let back = w.model.asked().last().unwrap()["messages"].clone();
     let (was, is) = (before.as_array().unwrap(), back.as_array().unwrap());
-    assert!(was.len() <= is.len());
-    for (a, b) in was.iter().zip(is) {
-        assert_eq!(a["role"], b["role"]);
+    // The runtime writes the time before each message anew; the rest is the same.
+    for (m, now) in was.iter().zip(is).filter(|(m, _)| m["role"] != "user") {
+        assert_eq!(m, now);
     }
     assert!(back.to_string().contains("data:image/png;base64,iVBOR"));
     assert!(back.to_string().contains("2999"));

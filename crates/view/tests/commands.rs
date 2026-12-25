@@ -517,6 +517,7 @@ fn every_builtin_is_typed() {
         "review",
         "init",
         "compact",
+        "uncompact",
         "new",
         "sub",
         "archive",
@@ -572,12 +573,16 @@ async fn commands_that_begin_a_turn_or_leave() {
     let compacts = f.types("/compact the numbers").await;
     f.until(|c| !c.compacting).await;
     f.settle().await;
-    let summed = |e: &cheaphand_view::Entry| matches!(e.body, Body::Summary { .. });
+    let summed = |e: &cheaphand_view::Entry| matches!(&e.body, Body::Pill(p) if p.text.contains("The gist.") && p.inner.is_some());
     assert!(
         f.chat.entries.iter().any(summed),
         "{compacts} {:#?}",
         f.chat.entries
     );
+    f.types("/uncompact").await;
+    f.until(|c| !c.entries.iter().any(|e| matches!(e.body, Body::Pill(_))))
+        .await;
+    f.settle().await;
     assert_eq!(f.types("/detach").await, "left: Detach");
     assert_eq!(f.types("/exit").await, "left: Close");
     let s = f.chat.session.clone();

@@ -92,21 +92,23 @@ fn the_tree() {
     let mut s = wide();
     s.send(Action::Go {
         session: "api".into(),
-        cwd: "/home/me/work".into(),
+        cwd: scene::OWN.into(),
     });
     let api = |e: Event| (String::from("api"), e);
     for (id, e) in [
         api(scene::ready()),
         api(user(
-            "Rework the payment API so that a card can be charged twice only on purpose. Split the work.",
+            "Rework the payment API so that a card can be charged twice only on purpose. Make a session for moving the callers and one for the docs.",
         )),
         api(Event::Busy),
         api(answer(
-            "I'll have somebody look up who calls it. The two big parts get a session of their own.",
+            "I'll make the two sessions, and have who calls it looked up here.",
         )),
         api(start("1", "agent", "Find who calls the old API")),
         api(start("2", "agent", "Move the callers over")),
+        api(made("2", "move", "Move the callers over")),
         api(start("3", "agent", "Update the API docs")),
+        api(made("3", "docs", "Update the API docs")),
     ] {
         s.happened(&id, e.into());
     }
@@ -115,10 +117,18 @@ fn the_tree() {
         "api",
         [
             end("1", true, "Three places call the old API: the cart, the invoice and the admin page. None of them handles a card that is refused.", 74_000),
-            answer("Only three places call it. I'll have the callers moved, then run all the tests here."),
+            answer("Only three places call it. The two sessions are in the tree, and go their own way."),
         ],
     );
     s.check("children");
+}
+
+fn made(call: &str, session: &str, title: &str) -> Event {
+    Event::Child {
+        call: call.into(),
+        child: session.into(),
+        title: title.into(),
+    }
 }
 
 #[test]
@@ -186,7 +196,7 @@ fn pairing() {
     let mut s = wide();
     s.send(Action::Go {
         session: "api".into(),
-        cwd: "/home/me/work".into(),
+        cwd: scene::OWN.into(),
     });
     s.on_all(
         "api",

@@ -177,8 +177,12 @@ impl Core {
                 }
             }
             Ask::History => {
-                for e in r.list("events") {
-                    self.replay(e.text("type"), e.text("id"), e.at("data"), fx);
+                let start = self.begins_with();
+                for e in start.as_deref().unwrap_or_else(|| r.list("events")) {
+                    self.replay(e, fx);
+                }
+                if let Some(all) = start {
+                    self.begin_with(&all, fx);
                 }
                 self.open_done(now, fx);
             }
@@ -267,10 +271,28 @@ impl Core {
                     self.sized(now, fx);
                 }
             }
-            Ask::Branch { at, title, rewind } => {
+            Ask::BranchIn { at, title, rewind } => {
+                let Some(start) = self.up_to(r, &at) else {
+                    return fx.error("There is no such message to go back to.");
+                };
+                let p = self.of(json!({"toEventId": self.first, "name": title}));
+                let ask = Ask::Branch {
+                    at,
+                    title,
+                    rewind,
+                    start: Some(start).filter(|s| !s.is_empty()),
+                };
+                fx.call("sessions.fork", p, ask);
+            }
+            Ask::Branch {
+                at,
+                title,
+                rewind,
+                start,
+            } => {
                 let id = r.text("sessionId").to_owned();
                 let text = self
-                    .points
+                    .all_points()
                     .iter()
                     .find(|p| rewind && p.id == at)
                     .map(|p| p.text.clone())
@@ -280,6 +302,7 @@ impl Core {
                     at,
                     title,
                     rewind,
+                    start,
                 });
                 fx.events.push(Event::Moved {
                     to: id,
@@ -287,8 +310,12 @@ impl Core {
                     text,
                 });
             }
-            Ask::PillKeep { label, text } => self.keep_pill(r, label, &text, fx),
-            Ask::PillBack { id } => self.put_back(r, &id, fx),
+            Ask::PillKeep(want) => self.keep_pill(r, &want, now, fx),
+            Ask::PillWords => self.pill_words(r.text("answer"), now, fx),
+            Ask::PillDraft => fx.events.push(Event::Draft {
+                text: r.text("answer").trim().to_owned(),
+            }),
+            Ask::PillBack { id } => self.put_back(r, &id, now, fx),
             Ask::SwapEmpty => self.swap_emptied(fx),
             Ask::SwapImport => fx.call("session.getMessages", self.of(json!({})), Ask::SwapPoints),
             Ask::SwapPoints => self.swap_placed(r, now, fx),
@@ -354,9 +381,8 @@ impl Core {
                 self.failed = true;
                 self.turn_over(false, now, fx);
             }
-            Ask::PillKeep { .. } | Ask::PillBack { .. } => {
-                self.compacting = false;
-                fx.error(why);
+            Ask::PillKeep(_) | Ask::PillWords | Ask::PillBack { .. } => {
+                self.not_compacted(why, now, fx)
             }
             Ask::Compact | Ask::SwapCompact => self.summarized(Err(why), now, fx),
             Ask::Tools { show } => self.room(show, fx),
@@ -373,6 +399,8 @@ impl Core {
             Ask::Models
             | Ask::Quota
             | Ask::Branch { .. }
+            | Ask::BranchIn { .. }
+            | Ask::PillDraft
             | Ask::LoginBegin
             | Ask::Aside { .. }
             | Ask::McpLogin { .. }

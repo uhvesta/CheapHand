@@ -86,6 +86,17 @@ pub struct Call {
     pub ms: u64,
     /// What the sub-agent did, where this is the call that started it.
     pub steps: Vec<Step>,
+    /// The session that this call made or wrote to. It goes its own way, so nothing more is heard
+    /// of it here.
+    pub session: Option<Made>,
+}
+
+/// A session that a call made, or wrote to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub id: String,
+    pub title: String,
+    pub new: bool,
 }
 
 impl Call {
@@ -93,8 +104,9 @@ impl Call {
         self.tool == "bash" || self.tool == "!"
     }
 
+    /// Whether it started a sub-agent.
     pub fn is_agent(&self) -> bool {
-        self.tool == "agent"
+        self.tool == "agent" && self.session.is_none()
     }
 
     /// Whether the output is a diff of the file that it changed.

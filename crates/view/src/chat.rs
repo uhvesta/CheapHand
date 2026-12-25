@@ -183,6 +183,8 @@ pub struct Chat {
     /// This front end asked to go on in another session.
     moving: bool,
     trip: Option<Trip>,
+    /// The part of the conversation that the next `/compact` is about.
+    part: Option<(String, String)>,
     back_to: String,
     back_text: String,
     undoing: bool,
@@ -283,6 +285,7 @@ impl Chat {
             opens: false,
             moving: false,
             trip: None,
+            part: None,
             back_to: String::new(),
             back_text: String::new(),
             undoing: false,
@@ -439,6 +442,7 @@ impl Chat {
         self.moving = false;
         self.stale = false;
         self.trip = None;
+        self.part = None;
         self.shows = None;
         self.sought = None;
         self.early.clear();

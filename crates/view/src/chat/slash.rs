@@ -144,6 +144,7 @@ impl Chat {
             Pick::Value { key, value } => self.change_setting(&key, &value),
             Pick::Point { id, text } => self.look_back(&id, &text),
             Pick::Fork(at) => self.fork(at),
+            Pick::Part { from, to } => self.pick_part(from, to),
             Pick::Rewind { talk, files, mine } => self.go_back(talk, files, mine),
             Pick::Mode(mode) => self.set_mode(mode),
             Pick::Permissions(mode) => self.send(Command::Permissions { mode }),
@@ -317,11 +318,8 @@ impl Chat {
                 queue: false,
             }),
             "btw" => self.ask_aside(rest),
-            "compact" => self.tell_open(Command::Compact {
-                focus: rest.to_owned(),
-                with: String::new(),
-                label: String::new(),
-            }),
+            "compact" => self.compact(rest),
+            "uncompact" => self.tell_open(Command::Uncompact { id: String::new() }),
             "context" => self.tell_open(Command::Context),
             "usage" => self.tell_usage(),
             "status" => self.tell_status(),
@@ -493,7 +491,7 @@ impl Chat {
     }
 
     /// Gives a command that only makes sense in an open session.
-    fn tell_open(&mut self, c: Command) {
+    pub(super) fn tell_open(&mut self, c: Command) {
         if self.ready {
             self.tell(c);
         } else {

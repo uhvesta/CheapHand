@@ -14,6 +14,7 @@ pub mod notes;
 pub mod pair;
 pub mod screen;
 pub mod shell;
+pub mod shells;
 pub mod start;
 pub mod tree;
 pub mod world;

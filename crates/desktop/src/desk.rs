@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
 use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
-use crate::beside::{Beside, Intent, Pulled, What};
+use crate::beside::{Beside, Intent, Kid, Pulled, What};
 use crate::changes::Changes;
 use crate::notes::{Notes, Place, message};
 use crate::pair::{Pair, Pairing};
-use crate::screen::{Screen, Terminal};
-use crate::tree::{Group, Machine, name_of};
+use crate::screen::Terminal;
+use crate::shells::Typing;
+use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 
 /// How many sessions stay open that nobody looks at and that have nothing to do.
@@ -52,6 +53,10 @@ pub struct Talk {
     /// The second conversation, while there is one, what is wanted here, and the pull request that
     /// it is about.
     pub beside: Option<Beside>,
+    /// The side chat and the one about the intent, while they are closed, and all sub-agents.
+    pub aside: Option<Beside>,
+    pub worked: Option<Beside>,
+    pub kids: Vec<Kid>,
     pub intent: Option<Intent>,
     pub pull: Option<Pulled>,
     /// When the user last looked, counted in switches.
@@ -96,6 +101,10 @@ pub struct Desk {
     /// The person's own shells, and which of them shows of each session.
     pub terminals: Vec<Terminal>,
     pub terminal: HashMap<String, u64>,
+    /// What came of a shell before the answer that it is there.
+    pub(crate) early: Vec<Event>,
+    /// A terminal that is only closed if the user says so, since something runs in it.
+    pub closing: Option<(u64, String)>,
     /// What is kept about sessions that aren't saved yet.
     pub(crate) fresh: Vec<(String, About)>,
     /// Changes with everything.
@@ -104,7 +113,7 @@ pub struct Desk {
     opening: OpenSession,
     home: String,
     held: Vec<(u64, Ask)>,
-    last: u64,
+    pub(crate) last: u64,
     shows: u64,
 }
 
@@ -276,6 +285,8 @@ pub enum Action {
     NewTerminal,
     FrontTerminal(u64),
     CloseTerminal(u64),
+    /// Something of the terminal in view, or of the server about one.
+    Terminal(Typing),
     /// A shell wrote this.
     Shell {
         id: u64,
@@ -284,6 +295,20 @@ pub enum Action {
     Do(Do),
     /// Opens a second conversation beside the one in view, or closes it.
     Beside(Option<What>),
+    /// Goes to a session by its id.
+    Visit(String),
+    /// Leaves it: from a sub-agent of a sub-agent up to that one, and otherwise altogether.
+    Back,
+    /// The sub-agent before or after the one that is open.
+    NextTo {
+        back: bool,
+    },
+    /// The intent holds again after all.
+    UnclearIntent,
+    /// Lets go of a cleared intent for good, and of one that was never pinned.
+    DropIntent,
+    /// Gives the session in view an answer of the side chat, by the key of its entry.
+    SendOver(u64),
     /// Something done to that one.
     DoBeside(Do),
     /// The intent that is being worked out reads like this now, and whether the box knows it.
@@ -327,6 +352,8 @@ impl Desk {
             notes: Notes::default(),
             terminals: Vec::new(),
             terminal: HashMap::new(),
+            early: Vec::new(),
+            closing: None,
             fresh: Vec::new(),
             rev: 0,
             active: true,
@@ -354,6 +381,9 @@ impl Desk {
             parent: String::new(),
             unseen: false,
             beside: None,
+            aside: None,
+            worked: None,
+            kids: Vec::new(),
             intent: None,
             pull: None,
             shown: self.shows,
@@ -370,13 +400,23 @@ impl Desk {
         self.talks.iter().find(|t| t.id == id)
     }
 
+    /// The chat with this id beside another, open or put away.
+    fn chat_beside(&mut self, id: u64) -> Option<&mut Chat> {
+        let all = self.talks.iter_mut();
+        let all = all.flat_map(|t| [&mut t.beside, &mut t.aside, &mut t.worked]);
+        let b = all.flatten().find(|b| b.id == id)?;
+        Some(&mut b.chat)
+    }
+
     fn talk_mut(&mut self, id: u64) -> Option<&mut Talk> {
         self.talks.iter_mut().find(|t| t.id == id)
     }
 
     /// Whether this is the id of a conversation that is open, on its own or beside another.
     pub fn has_pane(&self, id: u64) -> bool {
-        let beside = |t: &Talk| t.beside.as_ref().is_some_and(|b| b.id == id);
+        let is = |b: &Option<Beside>| b.as_ref().is_some_and(|b| b.id == id);
+        let kid = |t: &Talk| t.kids.iter().any(|k| k.id == id);
+        let beside = |t: &Talk| [&t.beside, &t.aside, &t.worked].into_iter().any(is) || kid(t);
         self.talks.iter().any(|t| t.id == id || beside(t))
     }
 
@@ -443,25 +483,6 @@ impl Desk {
         }
     }
 
-    // TODO: have the server start the shell, and give it what is typed.
-    fn new_terminal(&mut self) {
-        let c = &self.in_view().chat;
-        let (session, mut name) = (c.session.clone(), name_of(&c.cwd).to_owned());
-        let n = self.terminals.iter().filter(|t| t.session == session);
-        let n = n.count();
-        if n > 0 {
-            name = format!("{name} {}", n + 1);
-        }
-        self.last += 1;
-        self.terminals.push(Terminal {
-            id: self.last,
-            session: session.clone(),
-            name,
-            screen: Screen::new(100, 12),
-        });
-        self.terminal.insert(session, self.last);
-    }
-
     /// Gives the page its diff once the conversation has it.
     fn mind_page(&mut self) {
         let Some(Page {
@@ -511,14 +532,17 @@ impl Reducer for Desking {
         let now = self.world.desktop.now();
         for t in &mut d.talks {
             t.chat.now = now;
-            if let Some(b) = &mut t.beside {
-                b.chat.now = now;
+            for b in [&mut t.beside, &mut t.aside, &mut t.worked] {
+                if let Some(b) = b {
+                    b.chat.now = now;
+                }
             }
         }
         let more = self.act(d, action);
         d.mind_page();
         let wishes = self.carry_out(d);
-        Effect::merge([more, wishes])
+        let looks = self.mind_pair(d);
+        Effect::merge([more, wishes, looks])
     }
 }
 
@@ -554,6 +578,10 @@ impl Desking {
                     if opens {
                         return self.list(d);
                     }
+                } else if d.linked == Linked::Up
+                    && let Some(c) = d.chat_beside(talk)
+                {
+                    c.answered(*ask, answer);
                 }
             }
             Action::Relist => {
@@ -870,25 +898,17 @@ impl Desking {
                         Some(t) => {
                             d.terminal.insert(session, t.id);
                         }
-                        None => d.new_terminal(),
+                        None => return self.new_terminal(d),
                     }
                 }
             }
-            Action::NewTerminal => d.new_terminal(),
+            Action::NewTerminal => return self.new_terminal(d),
             Action::FrontTerminal(id) => {
                 let session = d.in_view().chat.session.clone();
                 d.terminal.insert(session, id);
             }
-            Action::CloseTerminal(id) => {
-                let session = d.in_view().chat.session.clone();
-                d.terminals.retain(|t| t.id != id);
-                if d.terminal.get(&session) == Some(&id) {
-                    match d.terminals.iter().rev().find(|t| t.session == session) {
-                        Some(t) => d.terminal.insert(session, t.id),
-                        None => d.terminal.remove(&session),
-                    };
-                }
-            }
+            Action::CloseTerminal(id) => return self.close_terminal(d, id),
+            Action::Terminal(it) => return self.with_terminal(d, it),
             Action::Shell { id, bytes } => {
                 if let Some(t) = d.terminals.iter_mut().find(|t| t.id == id) {
                     t.screen.write(&bytes);
@@ -896,6 +916,41 @@ impl Desking {
             }
             Action::Do(it) => self.do_it(d, it),
             Action::Beside(what) => self.put_beside(d, what),
+            Action::Visit(session) => {
+                let cwd = d.entry_of(&session).map(|s| s.cwd.clone());
+                let cwd = cwd.unwrap_or_else(|| d.in_view().chat.cwd.clone());
+                self.go(d, &session, &cwd);
+            }
+            Action::Back => {
+                let t = d.in_view();
+                let up = match t.beside.as_ref().map(|b| &b.what) {
+                    Some(What::Agent(call)) => t.kid(call).and_then(|k| k.above.clone()),
+                    _ => None,
+                };
+                self.put_beside(d, up.map(What::Agent));
+            }
+            Action::NextTo { back } => {
+                let t = d.in_view();
+                if let Some(What::Agent(call)) = t.beside.as_ref().map(|b| &b.what)
+                    && let Some(k) = t.next_to(call, back)
+                {
+                    let to = What::Agent(k.call.clone());
+                    self.put_beside(d, Some(to));
+                }
+            }
+            Action::SendOver(key) => {
+                let t = d.in_view_mut();
+                let entries = t.beside.as_ref().map(|b| &b.chat.entries);
+                let said = entries.and_then(|all| all.iter().find(|e| e.key == key));
+                if let Some((text, _)) = said.map(cheaphand_view::Entry::source) {
+                    // Its owner sees it, and sends it.
+                    let had = t.chat.draft().trim_end();
+                    let sep = if had.is_empty() { "" } else { "\n\n" };
+                    let text = format!("{had}{sep}{text}");
+                    t.chat.typed(&text, text.len());
+                    t.refill += 1;
+                }
+            }
             Action::DoBeside(it) => do_beside(d.in_view_mut(), it),
             Action::Intend { text, typed } => {
                 if let Some(b) = &mut d.in_view_mut().beside {
@@ -911,9 +966,10 @@ impl Desking {
                     t.intent = Some(Intent {
                         text: b.intent.trim().to_owned(),
                         pinned: true,
+                        cleared: false,
                         open: false,
                     });
-                    t.beside = None;
+                    t.close_beside();
                 }
             }
             Action::KeepIntent(pinned) => {
@@ -921,7 +977,20 @@ impl Desking {
                     i.pinned = pinned;
                 }
             }
-            Action::ClearIntent => d.in_view_mut().intent = None,
+            Action::ClearIntent => {
+                if let Some(i) = &mut d.in_view_mut().intent {
+                    (i.cleared, i.open) = (true, false);
+                }
+            }
+            Action::UnclearIntent => {
+                if let Some(i) = &mut d.in_view_mut().intent {
+                    i.cleared = false;
+                }
+            }
+            Action::DropIntent => {
+                let t = d.in_view_mut();
+                (t.intent, t.worked) = (None, None);
+            }
             Action::ShowIntent => {
                 if let Some(i) = &mut d.in_view_mut().intent {
                     i.open = !i.open;
@@ -945,11 +1014,23 @@ impl Desking {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d);
                 }
+                if let Some(more) = self.shell_said(d, &h.event) {
+                    return more;
+                }
+                if d.pair.session == session {
+                    let talk = d.talks.iter().find(|t| t.chat.session == session);
+                    let cwd = talk.map(|t| t.chat.cwd.clone()).unwrap_or_default();
+                    d.pair.happened(&h, &cwd);
+                }
+                if matches!(h.event, Event::Writing { .. } | Event::Wrote { .. }) {
+                    return Effect::none();
+                }
                 let front = d.front;
+                let mut last = d.last;
                 let mut ended = false;
                 for t in &mut d.talks {
                     let (busy, asked) = (t.chat.busy, t.chat.questions.len());
-                    t.pass_on(&session, &h);
+                    t.pass_on(&session, &h, &mut last);
                     t.chat.happened(&session, h.clone());
                     let over = busy && !t.chat.busy;
                     ended |= over;
@@ -958,6 +1039,7 @@ impl Desking {
                         t.unseen = true;
                     }
                 }
+                d.last = last;
                 if ended {
                     return self.list(d);
                 }
@@ -965,6 +1047,10 @@ impl Desking {
             Link::Lost => {
                 d.linked = Linked::Starting;
                 d.held.clear();
+                d.pair.session.clear();
+                for t in &mut d.terminals {
+                    t.over = true;
+                }
                 for t in &mut d.talks {
                     t.chat.lost();
                     t.chat.reconnect();
@@ -987,6 +1073,19 @@ impl Desking {
         let desktop = &self.world.desktop;
         let mut asks = Vec::new();
         for t in &mut d.talks {
+            let id = t.beside.as_ref().map_or(t.id, |b| b.id);
+            for w in t.wishes_beside() {
+                match w {
+                    Wish::Ask(a) => asks.push((id, a)),
+                    Wish::Copy(text) => desktop.copy(text),
+                    Wish::Draft(_) => {
+                        if let Some(b) = &mut t.beside {
+                            b.refill += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             for w in t.chat.effects() {
                 match w {
                     Wish::Ask(a) => asks.push((t.id, a)),
@@ -1147,27 +1246,61 @@ impl Desking {
 
     fn put_beside(&self, d: &mut Desk, what: Option<What>) {
         let Some(what) = what else {
-            d.in_view_mut().beside = None;
-            return;
+            return d.in_view_mut().close_beside();
         };
         d.last += 1;
         let id = d.last;
         let mut chat = Chat::new(&d.in_view().chat.cwd, &d.home, d.opening.clone());
         chat.now = self.world.desktop.now();
         let t = d.in_view_mut();
-        let intent = t.intent.as_ref().map(|i| i.text.clone());
-        t.beside = Some(Beside {
-            what,
+        let new = what.clone();
+        // TODO: a session of the server's own, which may start sub-agents and no sessions.
+        chat.session = format!("{}/beside", t.chat.session);
+        t.open_beside(what, || Beside {
+            what: new,
             id,
             chat,
-            intent: intent.unwrap_or_default(),
-            refill: 1,
+            intent: String::new(),
+            refill: 0,
         });
-        if let Some(b) = &mut t.beside {
-            // TODO: a session of the server's own, which may start sub-agents and no sessions.
-            b.chat.session = format!("{}/beside", t.chat.session);
+        if let Some(i) = &mut t.intent {
+            i.open = false;
         }
-        t.begin_agent();
+        if let Some(b) = &mut t.beside
+            && b.what == What::Intent
+            && b.intent.is_empty()
+            && let Some(i) = &t.intent
+        {
+            b.intent.clone_from(&i.text);
+        }
+    }
+
+    /// Carries out the commands that open something beside the conversation.
+    fn opens_beside(&self, d: &mut Desk, line: &str) -> bool {
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        let a = match (word, rest) {
+            ("/agents" | "/subagents" | "/tasks", "") if !d.in_view().kids.is_empty() => {
+                Action::Palette(Some(Purpose::Agents))
+            }
+            ("/intent", "clear") => Action::ClearIntent,
+            ("/intent", "unpin") => Action::KeepIntent(false),
+            ("/intent", "pin") if d.in_view().intent.is_some() => Action::KeepIntent(true),
+            ("/intent", _) => Action::Beside(Some(What::Intent)),
+            ("/side", _) => Action::Beside(Some(What::Side)),
+            _ => return false,
+        };
+        let t = d.in_view_mut();
+        t.chat.typed("", 0);
+        t.refill += 1;
+        let opened = matches!(a, Action::Beside(_)) && !rest.is_empty();
+        drop(self.act(d, a));
+        if opened && let Some(b) = &mut d.in_view_mut().beside {
+            b.chat.typed(rest, rest.len());
+            b.chat.submit(false);
+            b.refill += 1;
+        }
+        true
     }
 
     fn do_it(&self, d: &mut Desk, it: Do) {
@@ -1187,6 +1320,11 @@ impl Desking {
                     d.in_view_mut().refill += 1;
                     return self.new_talk(d, Some(cwd), &parent);
                 }
+                let line = c.draft().trim().to_owned();
+                if self.opens_beside(d, &line) {
+                    return;
+                }
+                let c = &mut d.in_view_mut().chat;
                 if matches!(c.draft().trim(), "/new" | "/clear") {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
@@ -1284,6 +1422,9 @@ fn do_beside(t: &mut Talk, it: Do) {
             b.refill += 1;
         }
         Do::Stop => c.tell(Command::Abort),
+        Do::Answer(at) => {
+            c.answer(at);
+        }
         Do::Fold(key) => {
             if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                 c.fold(at, false);

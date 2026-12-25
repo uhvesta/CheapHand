@@ -29,7 +29,13 @@ impl Shell {
             let over = if let Some(m) = &c.menu {
                 Some(self.menu(m, c.about_chosen(), cx))
             } else {
-                c.questions.first().map(|q| self.question(c, q, cx))
+                // One of the sub-agent that is open stands with that one.
+                let there = |q: &&Asked| {
+                    let b = d.in_view().beside.as_ref();
+                    b.is_none_or(|b| !b.chat.questions.iter().any(|o| o.id == q.id))
+                };
+                let q = c.questions.first().filter(there);
+                q.map(|q| self.question(c, q, cx))
             };
             let queue = c.queue.iter().take(QUEUE).map(|q| {
                 div()
@@ -411,7 +417,7 @@ impl Shell {
             )
     }
 
-    fn question(&self, c: &Chat, q: &Asked, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn question(&self, c: &Chat, q: &Asked, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let more = c.questions.len() - 1;
         let who = q.agent.as_ref().and_then(|id| c.task_of(id));

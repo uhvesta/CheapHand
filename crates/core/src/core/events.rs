@@ -189,7 +189,8 @@ impl Core {
     }
 
     /// One event of a resumed session: into the conversation, and shown.
-    pub(super) fn replay(&mut self, kind: &str, id: &str, data: &Value, fx: &mut Fx) {
+    pub(super) fn replay(&mut self, e: &Value, fx: &mut Fx) {
+        let (kind, id, data) = (e.text("type"), e.text("id"), e.at("data"));
         if !data.text("parentToolCallId").is_empty() || !self.known(kind, id, data) {
             return;
         }
@@ -197,6 +198,9 @@ impl Core {
         match kind {
             "user.message" => {
                 self.show_due(id, fx);
+                if let Some(pill) = self.pill_event(e) {
+                    return fx.events.push(pill);
+                }
                 let text = said(data.text("content"));
                 if let Some((title, text)) = crate::between::read_from_other(&text) {
                     fx.events.push(Event::Told {

@@ -41,6 +41,7 @@ pub use config::{Config, ConfigError, Env, home_dir, make_home, own_env};
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::{markdown_of, told_in};
 pub use files::project_files;
+pub use filetools::{stamp, stamp_of};
 pub use install::{
     AddedPlugin, InstallError, Offer, add_plugin, is_own_plugin, plugin_source, remove_plugin,
     switch_plugin, switch_skill, updatable_plugins, update_plugin,

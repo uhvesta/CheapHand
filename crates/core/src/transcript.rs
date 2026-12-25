@@ -2,6 +2,7 @@
 //! edit it: folded from session events, written as one JSON item per line, read back, checked and
 //! turned into the events that the runtime imports.
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
 use thiserror::Error;
 
@@ -16,9 +17,19 @@ pub(crate) struct ToolCall {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
-    User { text: String },
-    Assistant { text: String, calls: Vec<ToolCall> },
-    Tool { call: String, text: String },
+    /// `files` are its pictures, as the runtime has them.
+    User {
+        text: String,
+        files: Vec<Value>,
+    },
+    Assistant {
+        text: String,
+        calls: Vec<ToolCall>,
+    },
+    Tool {
+        call: String,
+        text: String,
+    },
 }
 
 /// The edited conversation can't be used. The text is for the model.
@@ -46,6 +57,7 @@ pub(crate) fn fold(items: &mut Vec<Item>, kind: &str, data: &Value) {
     match kind {
         "user.message" => items.push(Item::User {
             text: first(data.text("content"), data.text("transformedContent")),
+            files: data.list("attachments").to_vec(),
         }),
         "assistant.message" => {
             let call = |r: &Value| ToolCall {
@@ -78,6 +90,7 @@ pub(crate) fn fold(items: &mut Vec<Item>, kind: &str, data: &Value) {
                     "Summary of the conversation so far:\n\n{}",
                     data.text("summaryContent")
                 ),
+                files: Vec::new(),
             });
         }
         _ => {}
@@ -88,7 +101,7 @@ pub(crate) fn encode(items: &[Item]) -> String {
     let mut out = String::new();
     for it in items {
         let line = match it {
-            Item::User { text } => json!({"role": "user", "content": text}),
+            Item::User { text, .. } => json!({"role": "user", "content": text}),
             Item::Tool { call, text } => {
                 json!({"role": "tool", "tool_call_id": call, "content": text})
             }
@@ -121,7 +134,10 @@ pub(crate) fn decode(text: &str) -> Result<Vec<Item>, BadTranscript> {
             serde_json::from_str(line).map_err(|e| BadTranscript::Json(n, e.to_string()))?;
         let text = v.text("content").to_owned();
         out.push(match v.text("role") {
-            "user" => Item::User { text },
+            "user" => Item::User {
+                text,
+                files: Vec::new(),
+            },
             "tool" => Item::Tool {
                 call: v.text("tool_call_id").to_owned(),
                 text,
@@ -160,7 +176,7 @@ pub(crate) fn mend(edited: &[Item], results: &[Item]) -> Result<Vec<Item>, BadTr
     let mut out = Vec::new();
     for it in edited {
         match it {
-            Item::User { text } if !text.trim().is_empty() => out.push(it.clone()),
+            Item::User { text, .. } if !text.trim().is_empty() => out.push(it.clone()),
             Item::Assistant { text, calls } if !(text.is_empty() && calls.is_empty()) => {
                 out.push(it.clone());
                 for c in calls {
@@ -182,6 +198,7 @@ pub(crate) fn mend(edited: &[Item], results: &[Item]) -> Result<Vec<Item>, BadTr
     if let Some(Item::Assistant { .. }) = out.last() {
         out.push(Item::User {
             text: "Your context now holds your edited version. Go on.".to_owned(),
+            files: Vec::new(),
         });
     }
     Ok(out)
@@ -194,15 +211,57 @@ fn result_of<'a>(items: &'a [Item], call: &str) -> Option<&'a str> {
     })
 }
 
+/// What a user's messages had with them goes along with those that an edit kept.
+pub(crate) fn with_files(edited: &mut [Item], was: &[Item]) {
+    let mut had: Vec<_> = was
+        .iter()
+        .filter_map(|it| match it {
+            Item::User { text, files } if !files.is_empty() => Some((text, files)),
+            _ => None,
+        })
+        .collect();
+    for it in edited {
+        if let Item::User { text, files } = it
+            && let Some(at) = had.iter().position(|h| h.0 == text)
+        {
+            files.clone_from(had.remove(at).1);
+        }
+    }
+}
+
+/// Pictures with their bytes, since the runtime takes no others back, and a file may be another by
+/// now. What else was attached goes.
+pub(crate) fn pictures(files: &[Value]) -> Vec<Value> {
+    let blob = |a: &Value| {
+        if a.text("type") == "blob" {
+            return Some(
+                json!({"type": "blob", "data": a.text("data"), "mimeType": a.text("mimeType"), "displayName": a.text("displayName")}),
+            );
+        }
+        let path = a.text("path");
+        let kind = match path.rsplit('.').next()?.to_lowercase().as_str() {
+            "jpg" => "jpeg".to_owned(),
+            k @ ("png" | "jpeg" | "gif" | "webp") => k.to_owned(),
+            _ => return None,
+        };
+        let bytes = std::fs::read(path).ok()?;
+        let name = path.rsplit('/').next().unwrap_or_default();
+        Some(
+            json!({"type": "blob", "data": BASE64_STANDARD.encode(bytes), "mimeType": format!("image/{kind}"), "displayName": name}),
+        )
+    };
+    files.iter().filter_map(blob).collect()
+}
+
 /// The records that `session.history.importConversation` takes.
 pub(crate) fn import_events(items: &[Item]) -> Value {
     let record = |kind: &str, data: Value| json!({"type": kind, "data": data});
     let mut out = Vec::new();
     for (n, it) in items.iter().enumerate() {
         match it {
-            Item::User { text } => out.push(record(
+            Item::User { text, files } => out.push(record(
                 "user.message",
-                json!({"content": text, "attachments": []}),
+                json!({"content": text, "attachments": pictures(files)}),
             )),
             Item::Assistant { text, calls } => {
                 let reqs: Vec<_> = calls
@@ -241,7 +300,10 @@ mod tests {
     }
 
     fn user(t: &str) -> Item {
-        Item::User { text: t.into() }
+        Item::User {
+            text: t.into(),
+            files: Vec::new(),
+        }
     }
 
     fn tool(c: &str, t: &str) -> Item {

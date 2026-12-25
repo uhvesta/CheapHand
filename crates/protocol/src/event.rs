@@ -278,6 +278,14 @@ pub enum Event {
         before: u64,
         after: u64,
         text: String,
+        /// Where it stands, when it was made just now: after how many of the user's messages and
+        /// other pills, and before how many. Without it, it stands where it is told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<(usize, usize)>,
+    },
+    /// A summary to look over before it stands for anything.
+    Draft {
+        text: String,
     },
     /// What a pill holds, as it happened.
     PillRead {
@@ -295,6 +303,32 @@ pub enum Event {
         /// The profile that the session goes by.
         #[serde(default)]
         profile: String,
+    },
+    /// The model writes the arguments of a call that isn't made yet: the next `piece` of their
+    /// JSON. Like [`Event::Wrote`] it only goes to a client that asked for it with `session.pair`.
+    Writing {
+        call: String,
+        tool: String,
+        piece: String,
+    },
+    /// Files that a command changed, by their paths from `root`.
+    Wrote {
+        root: String,
+        files: Vec<FileChange>,
+    },
+    /// What a shell of the user's own wrote, in Base64, up to the byte `at` of all it ever wrote.
+    /// With `anew` it doesn't go on from the last piece: what was there before is gone. It only goes
+    /// to a client that has the shell open.
+    ShellOutput {
+        shell: String,
+        at: u64,
+        #[serde(default)]
+        anew: bool,
+        data: String,
+    },
+    /// The shell is over.
+    ShellEnded {
+        shell: String,
     },
     /// Files that a turn changed.
     Changed {

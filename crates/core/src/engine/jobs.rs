@@ -1,5 +1,6 @@
 //! The commands in flight.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use cheaphand_protocol::Event;
@@ -9,7 +10,7 @@ use tokio::time::Instant;
 
 use super::{Engine, Inbox};
 use crate::core::{JobDone, JobSpec, Runner, Started, Work};
-use crate::filetools::{FileCall, Worked};
+use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::sandbox::Sandbox;
 use crate::shell::resolve;
@@ -44,6 +45,8 @@ pub(super) struct FileJob {
 pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
     let (to, mut from) = mpsc::unbounded_channel::<FileJob>();
     tokio::spawn(async move {
+        // What the files held when the model last saw or wrote them.
+        let mut known: HashMap<PathBuf, u64> = HashMap::new();
         while let Some(mut j) = from.recv().await {
             // It was stopped before it began.
             if !matches!(j.orders.try_recv(), Err(TryRecvError::Empty)) {
@@ -53,8 +56,29 @@ pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
             let from = Instant::now();
             let cwd = j.cwd.clone();
             let writes = j.call.writes();
-            let did = tokio::task::spawn_blocking(move || j.run()).await;
+            let path = j.call.path().to_owned();
+            let had = known.get(&path).copied();
+            let did = tokio::task::spawn_blocking(move || {
+                // One that is written whole would lose what somebody else put there meanwhile.
+                if j.call.replaces() && had.is_some() && stamp_of(&path) != had {
+                    return Err(format!(
+                        "{} was changed since you last read it. Read it again, and keep what is new",
+                        path.display()
+                    ));
+                }
+                let did = j.run();
+                let now = did.is_ok().then(|| stamp_of(&path)).flatten();
+                did.map(|w| (w, path, now))
+            })
+            .await;
             let did = did.unwrap_or_else(|_| Err("it failed".to_owned()));
+            let did = did.map(|(w, path, now)| {
+                match now {
+                    Some(now) => known.insert(path, now),
+                    None => known.remove(&path),
+                };
+                w
+            });
             let ok = did.is_ok();
             // What was read stays as it is.
             let short = |t: String| {

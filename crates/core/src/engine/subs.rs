@@ -267,6 +267,8 @@ impl Engine {
             | Event::ToolStart { .. }
             | Event::ToolOutput { .. }
             | Event::ToolEnd { .. }
+            | Event::Writing { .. }
+            | Event::Wrote { .. }
             | Event::Permission { .. }
             | Event::Settled { .. }
             | Event::Note { .. }

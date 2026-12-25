@@ -29,6 +29,8 @@ use tca::{BoxFuture, Sender};
 use tokio::runtime::Runtime;
 
 pub const S: &str = "s1";
+/// A folder that cheaphand made for a session.
+pub const OWN: &str = "/home/me/.cheaphand/spaces/brave-otter";
 pub const HOUR: u64 = 3_600_000;
 /// When the list of sessions is asked for, in Unix time.
 pub const NOW: u64 = 1_800_000_000_000;
@@ -65,6 +67,12 @@ impl Outside {
                 json!({"session": id})
             }
             "session.list" => json!({"sessions": *whole(&self.sessions)}),
+            "shell.open" => json!({"id": "shell-1"}),
+            "shell.list" => json!({"shells": [{"id": "shell-1", "runs": "cargo"}]}),
+            "file.read" => {
+                let path = params["path"].as_str().unwrap_or_default();
+                json!({"path": path, "text": "let a = 1;\nlet b = 2;\nlet d = 4;\n", "stamp": "1"})
+            }
             "folder.info" => json!({"trusted": true}),
             "folder.files" => json!({"files": ["src/cart.rs", "src/card.rs", "README.md"]}),
             "settings.set" => {
@@ -185,7 +193,11 @@ fn setting(key: &str, value: &str, choices: &[&str], about: &str) -> SettingView
 pub fn session(id: &str, folder: &str, title: &str, ago: u64) -> SessionEntry {
     SessionEntry {
         id: id.into(),
-        cwd: format!("/home/me/{folder}"),
+        cwd: match folder {
+            // One that cheaphand made by itself.
+            "work" => OWN.to_owned(),
+            _ => format!("/home/me/{folder}"),
+        },
         title: title.into(),
         ago,
         used: NOW - ago,
@@ -288,7 +300,11 @@ impl Scene {
             server: Arc::new(Seen(outside.clone())),
             desktop: Arc::new(Seen(outside.clone())),
         };
-        let desk = Desk::new("/home/me/shop", "/home/me", OpenSession::default());
+        let desk = Desk::new(
+            if width > 1200. { OWN } else { "/home/me/shop" },
+            "/home/me",
+            OpenSession::default(),
+        );
         let handle = runtime.handle().clone();
         let mut shell = None;
         let window = cx
@@ -630,7 +646,7 @@ pub fn ready() -> Event {
     Event::Ready {
         model: "gpt-x".into(),
         effort: "high".into(),
-        cwd: "/home/me/shop".into(),
+        cwd: String::new(),
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,

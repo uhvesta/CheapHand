@@ -5,6 +5,7 @@ mod files;
 mod jobs;
 mod others;
 mod subs;
+mod writes;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -27,6 +28,7 @@ use uuid::Uuid;
 use self::files::Files;
 use self::jobs::Running;
 use self::subs::Sub;
+use self::writes::Writes;
 use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
@@ -222,6 +224,7 @@ struct Engine {
     held: Vec<(String, JobSpec)>,
     /// Work on files, which goes one after another in the order it was asked for.
     files_work: mpsc::UnboundedSender<jobs::FileJob>,
+    writes: Writes,
     ended: bool,
 }
 
@@ -498,6 +501,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             files,
             held: Vec::new(),
             files_work: jobs::work_on_files(),
+            writes: Writes::default(),
             ended: false,
             c,
         };
@@ -535,6 +539,7 @@ impl Engine {
                 .core
                 .next_due()
                 .map(|ms| self.from + Duration::from_millis(ms));
+            let pieces = self.writes.due();
             tokio::select! {
                 biased;
                 Some((who, w)) = asks.recv() => match w {
@@ -547,6 +552,7 @@ impl Engine {
                     None => break,
                 },
                 Some(w) = words.recv() => self.word(w).await,
+                () = tokio::time::sleep_until(pieces.unwrap_or(self.from)), if pieces.is_some() => self.tell_pieces(),
                 () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
                 () = self.runtime.ended() => {
                     self.tell(Event::Error { text: "The Copilot runtime ended.".to_owned() });
@@ -602,6 +608,9 @@ impl Engine {
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;
             }
             Inbox::Event { who, event } => {
+                if self.writing(&who, &event) {
+                    return;
+                }
                 self.with(&who, |c, now, fx| {
                     c.event(&event.event_type, &event.id, &event.data, now, fx)
                 })
@@ -706,6 +715,7 @@ impl Engine {
                 })
                 .await;
             }
+            Command::Pair { on } => self.writes.set(on),
             Command::Say { agent, text } => self.say_to_sub(&agent, text).await,
             Command::Report { agent } => self.report_sub(&agent).await,
             Command::Halt { agent } => self.halt_sub(&agent).await,
@@ -804,6 +814,11 @@ impl Engine {
             self.call(who, c).await;
         }
         for e in fx.events {
+            if self.writes.on()
+                && let Event::ToolEnd { .. } = &e
+            {
+                self.look_for_changes(who);
+            }
             self.show(who, e);
         }
         if fx.kill && mine {
@@ -854,6 +869,9 @@ impl Engine {
         }
         if mine {
             self.files.rename(&fx.renamed);
+            if fx.repointed {
+                self.files.recount(self.core.points.len());
+            }
             if let Some(b) = fx.branched {
                 self.branched(b);
             }

@@ -842,3 +842,47 @@ fn names_from_elsewhere_do_what_they_do_there() {
     assert_eq!(a.last().unwrap().1["cwd"], "/home/me/other/x");
     assert_eq!(t.0.cwd, "/home/me/other/x");
 }
+
+#[test]
+fn a_part_of_the_screen_folds_into_its_pill() {
+    let mut t = T::new();
+    for q in ["one", "two", "three"] {
+        t.on(Event::User { text: q.into() });
+        t.on(Event::Answer {
+            text: format!("to {q}"),
+        });
+    }
+    let pill = |id: &str, place| Event::Pill {
+        id: id.into(),
+        label: "l".into(),
+        before: 9,
+        after: 1,
+        text: "short".into(),
+        place,
+    };
+    let said = |t: &T| {
+        let mut out = Vec::new();
+        for e in &t.0.entries {
+            match &e.body {
+                Body::User(t) | Body::Answer(t) => out.push(t.clone()),
+                Body::Pill(p) => out.push(format!(
+                    "<{} {}>",
+                    p.id,
+                    p.inner.as_ref().map_or(0, Vec::len)
+                )),
+                _ => {}
+            }
+        }
+        out.join(", ")
+    };
+    t.on(pill("a", Some((1, 1))));
+    assert_eq!(said(&t), "one, to one, <a 2>, three, to three");
+    t.on(Event::User {
+        text: "four".into(),
+    });
+    // It was sent already, and waits for this.
+    t.on(pill("b", Some((0, 1))));
+    assert_eq!(said(&t), "<b 5>, four");
+    t.on(Event::PillGone { id: "b".into() });
+    assert_eq!(said(&t), "one, to one, <a 2>, three, to three, four");
+}

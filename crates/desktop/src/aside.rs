@@ -4,9 +4,10 @@
 use cheaphand_protocol::{
     About, AboutChange, Attachment, AttachmentKind, FileChange, SessionEntry, Standing,
 };
-use cheaphand_text::one_line;
+use cheaphand_text::{first_line, one_line};
 use cheaphand_view::{Body, Chat, Entry};
 
+use crate::beside::{Stands, What};
 use crate::changes::Changes;
 use crate::desk::{Action, Desk};
 use crate::tree::{Group, Reach, name_of, parents};
@@ -21,6 +22,8 @@ pub enum Purpose {
     Tag,
     Attach,
     New,
+    /// The sub-agents of the session in view.
+    Agents,
     /// What to add to the panel.
     Add,
     /// What to do with a session of the tree.
@@ -43,6 +46,11 @@ impl Purpose {
             Self::Tag => ("Tag", "A word", "Pick a tag, or write a new one"),
             Self::Row => ("Session", "What to do", "Do something with this session"),
             Self::Rename => ("Rename", "A new name", "Write the name it should have"),
+            Self::Agents => (
+                "Sub-agents",
+                "Its task",
+                "Open one, to see what it does and talk to it",
+            ),
             Self::Add => ("Add", "What", "Kept for you: the agent doesn't see it"),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
@@ -392,6 +400,31 @@ impl Desk {
                         title,
                     }],
                 }]
+            }
+            Purpose::Agents => {
+                let t = self.in_view();
+                let all = t.family().into_iter();
+                all.filter(|(_, k)| k.task.to_lowercase().contains(&want))
+                    .map(|(depth, k)| {
+                        let (group, hint) = match t.stands(k) {
+                            Stands::Asks => (Group::Asks, "waits for you"),
+                            Stands::Works => (Group::Works, "working"),
+                            Stands::Done => (Group::Archived, "done"),
+                        };
+                        Offer {
+                            // Those of a sub-agent stand further in.
+                            label: format!(
+                                "{}{}",
+                                "\u{2003}".repeat(depth),
+                                first_line(&k.task, 90)
+                            ),
+                            hint: hint.to_owned(),
+                            icon: "",
+                            group: Some(group),
+                            go: vec![Action::Beside(Some(What::Agent(k.call.clone())))],
+                        }
+                    })
+                    .collect()
             }
             Purpose::Add => {
                 let all = [

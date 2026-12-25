@@ -4,15 +4,16 @@
 //! What was there is kept twice in the session's folder: `pills/ID.json` has the runtime's own
 //! records, from which it is put back exactly, and `pills/ID.md` is for reading, by the model too.
 
-use base64::prelude::{BASE64_STANDARD, Engine as _};
-use cheaphand_protocol::Event;
+use std::path::PathBuf;
+
+use cheaphand_protocol::{Event, Point};
 use serde_json::{Value, json};
 
 use super::swap::Stage;
-use super::{Ask, Core, Fx};
+use super::{Ask, Core, Fx, said};
 use crate::json::Json;
 use crate::text::first_line;
-use crate::transcript::{Item, fold};
+use crate::transcript::{Item, encode, fold, pictures};
 
 /// The records that make up a conversation.
 fn lasts(kind: &str) -> bool {
@@ -31,7 +32,7 @@ fn readable(events: &[Value]) -> String {
     let mut out = String::new();
     for it in items {
         match it {
-            Item::User { text } => out.push_str(&format!("## user\n\n{text}\n\n")),
+            Item::User { text, .. } => out.push_str(&format!("## user\n\n{text}\n\n")),
             Item::Assistant { text, calls } => {
                 if !text.is_empty() {
                     out.push_str(&format!("## assistant\n\n{text}\n\n"));
@@ -48,39 +49,6 @@ fn readable(events: &[Value]) -> String {
         }
     }
     out
-}
-
-/// A message whose pictures came from files gets their bytes, since the runtime only takes those
-/// back, and the file may be another by then.
-fn with_bytes(mut e: Value) -> Value {
-    let Some(all) = e
-        .pointer_mut("/data/attachments")
-        .and_then(Value::as_array_mut)
-    else {
-        return e;
-    };
-    for a in all.iter_mut().filter(|a| a["type"] == "file") {
-        let path = a.text("path").to_owned();
-        let kind = match path
-            .rsplit('.')
-            .next()
-            .unwrap_or_default()
-            .to_lowercase()
-            .as_str()
-        {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            _ => continue,
-        };
-        if let Ok(bytes) = std::fs::read(&path) {
-            let name = path.rsplit('/').next().unwrap_or_default();
-            *a = json!({"type": "blob", "data": BASE64_STANDARD.encode(bytes), "mimeType": kind, "displayName": name});
-        }
-    }
-    all.retain(|a| a["type"] == "blob");
-    e
 }
 
 /// The runtime's records as it takes them back, which is with fewer fields than it gives them.
@@ -100,7 +68,7 @@ fn records(events: &[Value]) -> Value {
         match e.text("type") {
             "user.message" => put(
                 "user.message",
-                json!({"content": d.text("content"), "attachments": d.list("attachments")}),
+                json!({"content": d.text("content"), "attachments": pictures(d.list("attachments"))}),
             ),
             "assistant.message" => {
                 let calls: Vec<_> = d
@@ -140,119 +108,347 @@ fn records(events: &[Value]) -> Value {
     json!(out)
 }
 
+/// What `/compact` was asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Want {
+    pub focus: String,
+    pub with: String,
+    pub label: String,
+    /// The messages that the part begins and ends before.
+    pub from: String,
+    pub to: String,
+}
+
+/// A part of the conversation that a few words are to stand for.
+#[derive(Debug, Clone)]
+pub(super) struct Put {
+    label: String,
+    now: Vec<Value>,
+    from: usize,
+    to: usize,
+    pub before: u64,
+}
+
+/// What the file of a pill holds.
+struct Kept {
+    label: String,
+    before: u64,
+    after: u64,
+    events: Vec<Value>,
+}
+
+const MARK: &str = "{{compacted:";
+
+/// The id of the pill that a message is, and what was written in its place.
+pub(super) fn pill_in(message: &str) -> Option<(&str, &str)> {
+    let rest = message.trim_start().strip_prefix(MARK)?;
+    let id = rest.get(..6)?;
+    let hex = id.bytes().all(|b| b.is_ascii_hexdigit()) && rest[6..].starts_with('|');
+    hex.then(|| {
+        let text = rest.split_once("\n\n").map_or("", |t| t.1);
+        (id, text.trim())
+    })
+}
+
+fn is_message(e: &Value) -> bool {
+    let text = said(e.at("data").text("content"));
+    // What another session said isn't the user's.
+    e.text("type") == "user.message"
+        && !text.is_empty()
+        && crate::between::read_from_other(&text).is_none()
+}
+
+fn conversation(r: &Value) -> Vec<Value> {
+    let own =
+        |e: &&Value| lasts(e.text("type")) && e.at("data").text("parentToolCallId").is_empty();
+    r.list("events").iter().filter(own).cloned().collect()
+}
+
+fn question(want: &Want, keep: &str, part: Option<(&str, &str)>) -> String {
+    let which = match part {
+        None => "Summarize this conversation".to_owned(),
+        Some((from, "")) => format!(
+            "Summarize the part of this conversation that begins with my message \"{from}\""
+        ),
+        Some((from, to)) => format!(
+            "Summarize only the part of this conversation from my message \"{from}\" up to before my message \"{to}\""
+        ),
+    };
+    let mut q = format!(
+        "{which}. Your summary takes its place, so say what was asked, found, decided and changed, with the names of files, and what is still open. Reply with the summary and nothing else."
+    );
+    for k in [keep.trim(), want.focus.trim()] {
+        if !k.is_empty() {
+            q.push_str(&format!(" It has to keep: {k}"));
+        }
+    }
+    q
+}
+
 impl Core {
-    fn pill_path(&self, id: &str, kind: &str) -> std::path::PathBuf {
-        let name = format!("pills/{id}.{kind}");
-        self.context_path().with_file_name(name)
+    fn pill_path(&self, name: &str) -> PathBuf {
+        self.context_path().with_file_name("pills").join(name)
     }
 
-    /// `/compact` with the words that are to stand for the conversation.
-    pub(super) fn begin_pill(&mut self, label: String, text: String, fx: &mut Fx) {
+    fn idle_for_pills(&self, fx: &mut Fx) -> bool {
         if self.busy {
             fx.note("The model is working; compact once it is done.");
         } else if self.items.is_empty() {
             fx.note("There is nothing to compact yet.");
-        } else if self.ready && !self.compacting && self.stage == Stage::None {
-            self.compacting = true;
-            fx.events.push(Event::Compacting);
-            let ask = Ask::PillKeep { label, text };
-            fx.call("session.getMessages", self.of(json!({})), ask);
+        } else {
+            return self.ready && !self.compacting && self.stage == Stage::None;
+        }
+        false
+    }
+
+    /// `/compact`.
+    pub(super) fn compact_now(&mut self, want: Want, fx: &mut Fx) {
+        if self.idle_for_pills(fx) {
+            self.begin_pill(want, fx);
         }
     }
 
-    /// The conversation is known: it is kept, and the pill takes its place.
-    pub(super) fn keep_pill(&mut self, r: &Value, label: String, text: &str, fx: &mut Fx) {
-        let events: Vec<Value> = r
-            .list("events")
-            .iter()
-            .filter(|e| lasts(e.text("type")) && e.at("data").text("parentToolCallId").is_empty())
-            .cloned()
-            .map(with_bytes)
-            .collect();
-        let whole = json!(events).to_string();
-        // The same conversation gives the same id.
-        let id = format!("{:06x}", crc(whole.as_bytes()) & 0x00ff_ffff);
-        let path = self.pill_path(&id, "md");
-        let wrote = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(self.pill_path(&id, "json"), &whole))
-            .and_then(|()| std::fs::write(&path, readable(&events)));
-        if let Err(e) = wrote {
-            self.compacting = false;
-            return fx.error(format!(
-                "The conversation stays as it is, since {} can't be written: {e}",
-                path.display()
-            ));
+    /// Between turns. What is to be sent waits for it.
+    pub(super) fn begin_pill(&mut self, want: Want, fx: &mut Fx) {
+        self.compacting = true;
+        fx.events.push(Event::Compacting);
+        fx.call(
+            "session.getMessages",
+            self.of(json!({})),
+            Ask::PillKeep(want),
+        );
+    }
+
+    /// The conversation is known, and with it the part that is meant.
+    pub(super) fn keep_pill(&mut self, r: &Value, want: &Want, now: u64, fx: &mut Fx) {
+        let Some(mut put) = self.all_of(r) else {
+            return self.not_compacted("there is nothing in it", now, fx);
+        };
+        let at = |id: &str| put.now.iter().position(|e| e.text("id") == id);
+        let ends = (
+            if want.from.is_empty() {
+                Some(0)
+            } else {
+                at(&want.from)
+            },
+            if want.to.is_empty() {
+                Some(put.to)
+            } else {
+                at(&want.to)
+            },
+        );
+        let (Some(from), Some(to)) = ends else {
+            return self.not_compacted("there is no such message any more", now, fx);
+        };
+        if from >= to {
+            return self.not_compacted("it would end before it begins", now, fx);
         }
-        let label = if label.is_empty() {
-            first_line(text, 60)
+        let whole = from == 0 && to == put.now.len();
+        (put.from, put.to) = (from, to);
+        want.label.clone_into(&mut put.label);
+        if !whole {
+            put.before = json!(put.now[from..to]).to_string().len() as u64 / 5;
+        }
+        if !want.with.trim().is_empty() {
+            return self.put_aside(put, &want.with, now, fx);
+        }
+        let say = |e: Option<&Value>| {
+            e.map(|e| first_line(&said(e.at("data").text("content")), 100))
+                .unwrap_or_default()
+        };
+        let part = (say(put.now.get(from)), say(put.now.get(to)));
+        self.put = Some(put);
+        if whole {
+            fx.call(
+                "session.history.compact",
+                self.summary_params(&want.focus),
+                Ask::Compact,
+            );
         } else {
-            label
+            let q = question(want, &self.opts.compact_keep, Some((&part.0, &part.1)));
+            fx.call(
+                "session.ui.ephemeralQuery",
+                self.of(json!({"question": q})),
+                Ask::PillWords,
+            );
+        }
+    }
+
+    /// The summary of a part is written.
+    pub(super) fn pill_words(&mut self, text: &str, now: u64, fx: &mut Fx) {
+        match self.put.take() {
+            Some(put) if !text.trim().is_empty() => self.put_aside(put, text, now, fx),
+            _ => self.not_compacted("", now, fx),
+        }
+    }
+
+    /// `/compact show`: writes the summary for the user to look over, and changes nothing.
+    pub(super) fn draft_summary(&mut self, want: &Want, fx: &mut Fx) {
+        if !self.idle_for_pills(fx) {
+            return;
+        }
+        let say = |id: &str| {
+            let p = self.points.iter().find(|p| p.id == id);
+            p.map(|p| first_line(&p.text, 100)).unwrap_or_default()
+        };
+        let (from, to) = (say(&want.from), say(&want.to));
+        let first = || self.points.first().map(|p| first_line(&p.text, 100));
+        let from = if from.is_empty() && !to.is_empty() {
+            first().unwrap_or_default()
+        } else {
+            from
+        };
+        let part = (!from.is_empty()).then_some((from.as_str(), to.as_str()));
+        let q = question(want, &self.opts.compact_keep, part);
+        fx.note("Writing a summary for you to look over.");
+        fx.call(
+            "session.ui.ephemeralQuery",
+            self.of(json!({"question": q})),
+            Ask::PillDraft,
+        );
+    }
+
+    /// All that the runtime has of the conversation, to be put aside.
+    pub(super) fn all_of(&self, r: &Value) -> Option<Put> {
+        let now = conversation(r);
+        (!now.is_empty()).then(|| Put {
+            label: String::new(),
+            from: 0,
+            to: now.len(),
+            now,
+            before: self.context,
+        })
+    }
+
+    /// Keeps the part, and puts a line that says where it is and `text` in its place.
+    pub(super) fn put_aside(&mut self, put: Put, text: &str, now: u64, fx: &mut Fx) {
+        let mut part = put.now[put.from..put.to].to_vec();
+        for e in &mut part {
+            if let Some(a) = e.pointer_mut("/data/attachments").filter(|a| a.is_array()) {
+                *a = json!(pictures(a.as_array().map_or(&[], Vec::as_slice)));
+            }
+        }
+        // The same conversation gives the same id.
+        let id = format!(
+            "{:06x}",
+            crc(json!(part).to_string().as_bytes()) & 0x00ff_ffff
+        );
+        let text = text.trim();
+        let label = match put.label.trim() {
+            // What was asked says best what it was about.
+            "" => part
+                .iter()
+                .filter(|e| is_message(e))
+                .map(|e| said(e.at("data").text("content")))
+                .find(|t| pill_in(t).is_none())
+                .map_or_else(|| first_line(text, 60), |t| first_line(&t, 60)),
+            label => first_line(label, 80),
         };
         let label = label.replace(['|', '{', '}'], " ");
-        let text = text.trim();
+        let path = self.pill_path(&format!("{id}.md"));
+        let read = readable(&part);
         let line = format!(
-            "{{{{compacted:{id}|{label}}}}} (what was said before, in {})",
+            "{MARK}{id}|{label}}}}} (what was said here, word for word in {} lines: {})",
+            read.lines().count(),
             path.display()
         );
-        let before = self.context;
-        self.items = vec![Item::User {
-            text: format!("{line}\n\n{text}").trim().to_owned(),
-        }];
-        self.raw = None;
-        self.placed = Some(Event::Pill {
+        let new = (line.len() + text.len()) as u64 / 4;
+        let whole = put.from == 0 && put.to == put.now.len();
+        let after = match self.context {
+            // The runtime counted what its summary leaves.
+            c if whole && c < put.before => c + line.len() as u64 / 4,
+            c if whole => {
+                let held = encode(&self.items).len() as u64 / 4;
+                c.saturating_sub(held) + new
+            }
+            c => c.saturating_sub(put.before) + new,
+        };
+        let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part});
+        let wrote = std::fs::create_dir_all(self.pill_path(""))
+            .and_then(|()| std::fs::write(self.pill_path(&format!("{id}.json")), file.to_string()))
+            .and_then(|()| std::fs::write(&path, read));
+        if let Err(e) = wrote {
+            let why = format!("{} can't be written: {e}", path.display());
+            return self.not_compacted(&why, now, fx);
+        }
+        let count = |l: &[Value]| l.iter().filter(|e| is_message(e)).count();
+        // What waits to be sent shows already.
+        let waits = self.parked.iter().filter(|p| !said(p).is_empty()).count();
+        self.placed = vec![Event::Pill {
             id,
             label,
-            before,
-            after: (line.len() + text.len()) as u64 / 4,
+            before: put.before,
+            after: if whole { after } else { new },
             text: text.to_owned(),
-        });
-        self.place(fx);
+            place: Some((
+                count(&put.now[..put.from]),
+                count(&put.now[put.to..]) + waits,
+            )),
+        }];
+        let stands = json!({"type": "user.message", "data": {"content": format!("{line}\n\n{text}").trim(), "attachments": []}});
+        let mut all = put.now[..put.from].to_vec();
+        all.push(stands);
+        all.extend_from_slice(&put.now[put.to..]);
+        self.context = after;
+        self.floor = after + after / 10;
+        self.place(&all, fx);
     }
 
-    /// Puts back what the pill at the beginning holds, and what was said after it.
+    /// Puts back what the pill holds, in its place.
     pub(super) fn uncompact(&mut self, id: &str, fx: &mut Fx) {
-        if self.busy || self.stage != Stage::None {
+        if self.busy || self.compacting || self.stage != Stage::None {
             return fx.note("The model is working; uncompact once it is done.");
         }
-        if self.kept(id).is_none() {
+        let id = if id.is_empty() {
+            let last = self.points.iter().rev().find_map(|p| pill_in(&p.text));
+            last.map(|p| p.0.to_owned()).unwrap_or_default()
+        } else {
+            id.to_owned()
+        };
+        if id.is_empty() {
+            return fx.note("Nothing is compacted here.");
+        }
+        if self.kept(&id).is_none() {
             return fx.note("What this pill holds can't be read any more.");
         }
-        let ask = Ask::PillBack { id: id.to_owned() };
-        fx.call("session.getMessages", self.of(json!({})), ask);
+        self.compacting = true;
+        fx.call(
+            "session.getMessages",
+            self.of(json!({})),
+            Ask::PillBack { id },
+        );
     }
 
-    fn kept(&self, id: &str) -> Option<Vec<Value>> {
+    fn kept(&self, id: &str) -> Option<Kept> {
         let known = id.len() == 6 && id.bytes().all(|b| b.is_ascii_hexdigit());
-        let text = known.then(|| std::fs::read_to_string(self.pill_path(id, "json")).ok())??;
-        serde_json::from_str(&text).ok()
+        let path = self.pill_path(&format!("{id}.json"));
+        let text = known.then(|| std::fs::read_to_string(path).ok())??;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        Some(Kept {
+            label: v.text("label").to_owned(),
+            before: v.num("before"),
+            after: v.num("after"),
+            events: v.list("events").to_vec(),
+        })
     }
 
-    pub(super) fn put_back(&mut self, r: &Value, id: &str, fx: &mut Fx) {
-        let mark = format!("{{{{compacted:{id}|");
-        let now: Vec<Value> = r
-            .list("events")
-            .iter()
-            .filter(|e| lasts(e.text("type")))
-            .cloned()
-            .collect();
-        let at = now
-            .iter()
-            .position(|e| e.at("data").text("content").starts_with(&mark));
+    pub(super) fn put_back(&mut self, r: &Value, id: &str, now: u64, fx: &mut Fx) {
+        let mut all = conversation(r);
+        let at = all.iter().position(|e| holds(e) == Some(id));
         let (Some(at), Some(kept)) = (at, self.kept(id)) else {
-            return fx.note("This pill isn't in the conversation any more.");
+            fx.note("This pill isn't in the conversation any more.");
+            return self.compacted(now, fx);
         };
-        let mut all = now[..at].to_vec();
-        all.extend(kept);
-        all.extend_from_slice(&now[at + 1..]);
-        self.items.clear();
-        for e in &all {
-            fold(&mut self.items, e.text("type"), e.at("data"));
-        }
-        self.raw = Some(records(&all));
-        self.placed = Some(Event::PillGone { id: id.to_owned() });
-        self.place(fx);
+        self.placed = vec![
+            Event::PillRead {
+                id: id.to_owned(),
+                events: self.events_of(&kept.events),
+            },
+            Event::PillGone { id: id.to_owned() },
+        ];
+        all.splice(at..=at, kept.events);
+        self.context += kept.before;
+        self.place(&all, fx);
     }
 
     /// Shows what a pill holds.
@@ -260,27 +456,131 @@ impl Core {
         let Some(kept) = self.kept(id) else {
             return fx.note("What this pill holds can't be read any more.");
         };
-        let mut then = Fx::default();
-        for e in &kept {
-            super::events::show(e.text("type"), e.at("data"), &mut then);
-        }
         fx.events.push(Event::PillRead {
             id: id.to_owned(),
-            events: then.events,
+            events: self.events_of(&kept.events),
         });
     }
 
-    /// Between turns: empties the session's history, and puts the new context in.
-    fn place(&mut self, fx: &mut Fx) {
-        // Messages wait until it is there.
-        self.compacting = true;
+    fn events_of(&self, events: &[Value]) -> Vec<Event> {
+        let mut then = Fx::default();
+        for e in events {
+            match self.pill_event(e) {
+                Some(p) => then.events.push(p),
+                None => super::events::show(e.text("type"), e.at("data"), &mut then),
+            }
+        }
+        then.events
+    }
+
+    /// The pill that a message of an earlier conversation is.
+    pub(super) fn pill_event(&self, e: &Value) -> Option<Event> {
+        let id = holds(e)?;
+        let kept = self.kept(id)?;
+        let (_, text) = pill_in(e.at("data").text("content"))?;
+        Some(Event::Pill {
+            id: id.to_owned(),
+            label: kept.label,
+            before: kept.before,
+            after: kept.after,
+            text: text.to_owned(),
+            place: None,
+        })
+    }
+
+    /// Between turns or in one: empties the session's history, and puts this in.
+    fn place(&mut self, all: &[Value], fx: &mut Fx) {
+        self.items.clear();
+        for e in all {
+            fold(&mut self.items, e.text("type"), e.at("data"));
+        }
+        self.raw = Some(records(all));
         self.stage = Stage::Placing;
+        if self.first.is_empty() {
+            return self.swap_emptied(fx);
+        }
         fx.call(
             "session.history.truncate",
             self.of(json!({"eventId": self.first})),
             Ask::SwapEmpty,
         );
     }
+
+    // ------------------------------------------------------------ going back into one
+
+    /// The messages to go back to, those that are put aside too.
+    pub fn all_points(&self) -> Vec<Point> {
+        let mut out = Vec::new();
+        for p in &self.points {
+            match pill_in(&p.text) {
+                Some((id, _)) => self.points_in(id, &mut out),
+                None => out.push(p.clone()),
+            }
+        }
+        out
+    }
+
+    fn points_in(&self, id: &str, out: &mut Vec<Point>) {
+        for e in self.kept(id).iter().flat_map(|k| &k.events) {
+            if let Some(inner) = holds(e) {
+                self.points_in(inner, out);
+            } else if is_message(e) {
+                out.push(Point {
+                    id: e.text("id").to_owned(),
+                    text: said(e.at("data").text("content")),
+                    files: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// The conversation before the message `at`, which may be put aside.
+    pub(super) fn up_to(&self, r: &Value, at: &str) -> Option<Vec<Value>> {
+        self.cut(conversation(r), at)
+    }
+
+    fn cut(&self, mut all: Vec<Value>, at: &str) -> Option<Vec<Value>> {
+        if let Some(i) = all.iter().position(|e| e.text("id") == at) {
+            all.truncate(i);
+            return Some(all);
+        }
+        all.iter().enumerate().find_map(|(i, e)| {
+            let inner = self.cut(self.kept(holds(e)?)?.events, at)?;
+            Some(all[..i].iter().cloned().chain(inner).collect())
+        })
+    }
+
+    /// The conversation that this session is to begin with, since it went back into a pill.
+    pub(super) fn begins_with(&self) -> Option<Vec<Value>> {
+        let path = self.pill_path(START);
+        let text = std::fs::read_to_string(&path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub(super) fn begin_with(&mut self, all: &[Value], fx: &mut Fx) {
+        self.first.clear();
+        self.compacting = true;
+        self.starting = true;
+        self.place(all, fx);
+    }
+
+    /// It is in place, so the next one who opens the session finds it there.
+    pub(super) fn begun(&mut self) {
+        if std::mem::take(&mut self.starting) {
+            let _ = std::fs::remove_file(self.pill_path(START));
+        }
+    }
+}
+
+/// The file with the conversation that a session begins with.
+pub(crate) const START: &str = "start.json";
+
+/// The id of the pill that a record is.
+fn holds(e: &Value) -> Option<&str> {
+    if e.text("type") != "user.message" {
+        return None;
+    }
+    pill_in(e.at("data").text("content")).map(|p| p.0)
 }
 
 /// CRC-32, which is enough to tell the pills of a session apart.

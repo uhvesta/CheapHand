@@ -1,6 +1,7 @@
 //! The tools of a lean session that work on files: `read`, `edit` and `write`.
 
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,22 @@ pub(crate) struct Replace {
 pub(crate) struct Worked {
     pub text: String,
     pub shown: String,
+}
+
+/// What a file holds, in short, unless it isn't there or is too long to be compared.
+pub fn stamp_of(path: &Path) -> Option<u64> {
+    let short = fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MOST_FILE);
+    short
+        .then(|| fs::read(path).ok())
+        .flatten()
+        .map(|b| stamp(&b))
+}
+
+/// The same for what it holds.
+pub fn stamp(bytes: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    h.write(bytes);
+    h.finish()
 }
 
 /// The first of these that there is: small models write a name in more than one way.
@@ -128,6 +145,11 @@ impl FileCall {
         match self {
             Self::Read { path, .. } | Self::Edit { path, .. } | Self::Write { path, .. } => path,
         }
+    }
+
+    /// Whether nothing stays of what the file held.
+    pub fn replaces(&self) -> bool {
+        matches!(self, Self::Write { .. })
     }
 
     /// What it says with paths as they are in the folder `cwd`, which is shorter.

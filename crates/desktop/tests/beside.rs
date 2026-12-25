@@ -6,9 +6,9 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_desktop::beside::{Pulled, What};
-use cheaphand_desktop::desk::Action;
+use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_protocol::Event;
-use scene::{HOUR, S, Scene, answer, end, session, start, usage, user};
+use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
 const INTENT: &str = "What: A card can be charged twice only on purpose
 Why: Three customers paid twice last week after a slow answer
@@ -67,49 +67,153 @@ fn an_intent() {
     });
     s.check("intent-split");
 
+    // Closed before it is pinned, it leaves a way back.
+    s.send(Action::Beside(None));
+    s.check("intent-draft");
+    s.click(600., 67.);
+    s.check("intent-split");
+
     s.send(Action::PinIntent);
     s.check("intent-line");
-    s.send(Action::ShowIntent);
+    s.click(600., 67.);
     s.check("intent-pinned");
+    // Edit goes on in the same chat.
+    s.click(300., 219.);
+    s.check("intent-edit");
+    s.send(Action::Beside(None));
+    s.send(Action::KeepIntent(false));
+    s.send(Action::ShowIntent);
+    s.check("intent-unpinned");
+    s.write("/intent clear");
+    s.press("enter");
+    s.check("intent-cleared");
 }
 
 #[test]
-fn a_sub_agent() {
+fn a_side_chat() {
+    let mut s = scene("Rework the payment API");
+    at_work(&mut s);
+    s.write("/side");
+    s.press("enter");
+    let beside = format!("{S}/beside");
+    s.on_all(
+        &beside,
+        [
+            user("How do other shops tell orders apart when they charge a card?"),
+            Event::Busy,
+            answer("They send a key with each charge, made from the order. The bank answers a second charge with the same key with what came of the first, so a retry is safe."),
+            user("What would that look like here?"),
+            answer("`charge` would take the order's id as the key, and `again` in the admin page a new one."),
+            Event::Idle { aborted: false },
+        ],
+    );
+    s.check("side");
+}
+
+#[test]
+fn sub_agents() {
     let mut s = scene("Rework the payment API");
     s.all([
         user("Rework the payment API so that a card can be charged twice only on purpose."),
         Event::Busy,
-        answer("Two things to look up first."),
+        answer("Three things to look up first."),
         start("a", "agent", "Find every place that charges a card"),
         start("b", "agent", "Read how the bank tells orders apart"),
+        start("c", "agent", "Check whether a retry is ever wanted"),
     ]);
-    // A click on its line.
-    s.click(500., 182.);
     for e in [
+        user("Find every place that charges a card"),
         Event::Thinking {
             text: "The name of the function is the best place to start.".into(),
         },
-        start("c", "bash", "rg -n 'charge\\(' src tests"),
+        start("a1", "bash", "rg -n 'charge\\(' src tests"),
         end(
-            "c",
+            "a1",
             true,
             "src/cart.rs:88\nsrc/admin.rs:41\ntests/pay.rs:12\nexit 0",
             11,
         ),
         answer(
-            "Two callers and a test. The admin page may do it on purpose, so I'll read that one.",
+            "Two callers and a test. The admin page may do it on purpose, so somebody reads that one.",
         ),
-        start("d", "read", "src/admin.rs"),
-        end("d", true, "fn again() {}\n", 2),
-        start("e", "bash", "cargo test -q pay 2>&1 | tail -20"),
+        start("a2", "agent", "Read what the admin page charges for"),
+        start("a3", "bash", "cargo test -q pay 2>&1 | tail -20"),
     ] {
         s.by("a", e);
     }
+    for e in [
+        user("Read what the admin page charges for"),
+        start("n1", "read", "src/admin.rs"),
+        end("n1", true, "fn again() {}\n", 2),
+        answer("`again` charges a second time, and only an admin can press it. It is on purpose."),
+        Event::Idle { aborted: false },
+    ] {
+        s.by("a2", e);
+    }
+    s.by("a", end("a2", true, "It is on purpose.", 6_000));
+    for e in [
+        user("Read how the bank tells orders apart"),
+        start(
+            "b1",
+            "bash",
+            "curl -s https://bank.example/docs/charges | head -80",
+        ),
+        permission(
+            "b1",
+            "curl -s https://bank.example/docs/charges | head -80",
+            &["bash(curl:*)"],
+        ),
+    ] {
+        s.by("b", e);
+    }
+    for e in [
+        user("Check whether a retry is ever wanted"),
+        start("c1", "bash", "rg -n retry src"),
+        end("c1", true, "src/payment.rs:52\nexit 0", 9),
+        answer("Only after a time-out, and then for the same order."),
+        Event::Idle { aborted: false },
+    ] {
+        s.by("c", e);
+    }
+    s.on(end(
+        "c",
+        true,
+        "Only after a time-out, and then for the same order.",
+        5_000,
+    ));
     s.wait(8_000);
-    s.check("sub-agent");
+    s.check("agents-line");
+    s.point(420., 182.);
+    s.check("agents-point");
+    s.click(420., 182.);
+    s.check("agents-open");
+    // The one that waits for a word, and it can have it here.
+    s.press("ctrl-]");
+    s.check("agents-asks");
+    // What is said, stopped and answered here goes through the session that it works for.
+    s.write("Take the page of last year too");
+    s.press("enter");
+    s.wait(1_000);
+    s.send(Action::DoBeside(Do::Stop));
+    s.send(Action::DoBeside(Do::Answer(0)));
+    let said = s.asked("session.say");
+    assert_eq!(said.len(), 0, "words while it asks are the answer");
+    assert_eq!(s.asked("session.halt")[0]["agent"], "b");
+    let answers = s.asked("session.answer");
+    assert_eq!((answers.len(), &answers[0]["session"]), (1, &S.into()));
+    s.press("ctrl-]");
+    s.check("agents-done");
+    s.write("And after a refusal?");
+    s.press("enter");
+    let said = &s.asked("session.say")[0];
+    assert_eq!((&said["agent"], &said["session"]), (&"c".into(), &S.into()));
+    s.press("ctrl-shift-a");
+    s.check("agents-all");
+    s.press("down enter");
+    s.check("agents-inner");
     s.press("escape");
-    s.on(end("a", true, "Two callers and a test.", 9_000));
-    s.check("sub-agent-closed");
+    s.press("escape");
+    s.check("agents-line");
 }
 
 #[test]

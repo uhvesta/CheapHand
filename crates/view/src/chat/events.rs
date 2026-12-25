@@ -5,7 +5,7 @@ use cheaphand_text::{count, first_line, plural};
 
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
-use crate::entry::{Body, Call, CallState, Entry, Pill, Step};
+use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
 
@@ -33,6 +33,44 @@ impl Chat {
         match h.agent {
             Some(call) => self.agent_did(&call, h.event),
             None => self.did(h.event),
+        }
+    }
+
+    /// Folds what is on the screen into a pill: all but the first `past` messages with what
+    /// belongs to them, and the last `rest`.
+    fn put_aside(&mut self, mut pill: Pill, past: usize, rest: usize) {
+        let says = |e: &Entry| matches!(e.body, Body::User(_) | Body::Pill(_));
+        let at: Vec<_> = (0..self.entries.len())
+            .filter(|i| says(&self.entries[*i]))
+            .collect();
+        let top = self
+            .entries
+            .iter()
+            .take_while(|e| matches!(e.body, Body::Hello))
+            .count();
+        let end = self.entries.len();
+        let from = match past {
+            0 => top,
+            n => at.get(n).copied().unwrap_or(end),
+        };
+        let to = match rest {
+            0 => end,
+            n => at[at.len().saturating_sub(n)..]
+                .first()
+                .copied()
+                .unwrap_or(end),
+        };
+        let (text, to) = (std::mem::take(&mut pill.text), to.max(from));
+        let mut inner: Vec<_> = self.entries.drain(from..to).collect();
+        for e in &mut inner {
+            e.live = false;
+            e.open = None;
+        }
+        pill.inner = (!inner.is_empty()).then_some(inner);
+        pill.text = text;
+        self.add(Body::Pill(pill));
+        if let Some(e) = self.entries.pop() {
+            self.entries.insert(from.min(self.entries.len()), e);
         }
     }
 
@@ -137,6 +175,17 @@ impl Chat {
         }
     }
 
+    /// Whether the sub-agent that `call` started, or one under it, asks something.
+    pub fn agent_asks(&self, call: &str) -> bool {
+        let below = |id: &str| {
+            let c = self.entries.iter().filter_map(Entry::call);
+            c.filter(|c| c.id == call)
+                .any(|c| Step::find(&c.steps, id).is_some())
+        };
+        let agents = self.questions.iter().filter_map(|q| q.agent.as_deref());
+        agents.into_iter().any(|a| a == call || below(a))
+    }
+
     /// Something a sub-agent did, kept under the call that started it.
     fn agent_did(&mut self, id: &str, e: Event) {
         match e {
@@ -235,6 +284,11 @@ impl Chat {
 
     fn did(&mut self, e: Event) {
         match e {
+            // For those who look on beside the conversation.
+            Event::Writing { .. }
+            | Event::Wrote { .. }
+            | Event::ShellOutput { .. }
+            | Event::ShellEnded { .. } => {}
             Event::Ready {
                 model,
                 effort,
@@ -255,7 +309,23 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Child { .. } | Event::Sessions => {}
+            Event::Sessions => {}
+            Event::Child {
+                call,
+                child: session,
+                title,
+            } => {
+                let is = |c: &Call| c.session.as_ref().is_some_and(|m| m.id == session);
+                let new = !self.entries.iter().filter_map(Entry::call).any(is);
+                self.change_call(&call, |c| {
+                    c.steps.clear();
+                    c.session = Some(Made {
+                        id: session,
+                        title,
+                        new,
+                    });
+                });
+            }
             Event::Told { title, text, .. } => {
                 self.note(format!("From the session {title:?}: {text}"));
             }
@@ -439,16 +509,27 @@ impl Chat {
                 before,
                 after,
                 text,
+                place,
             } => {
                 self.compacting = false;
-                self.add(Body::Pill(Pill {
+                let pill = Pill {
                     id,
                     label,
                     before,
                     after,
                     text,
                     inner: None,
-                }));
+                };
+                match place {
+                    None => {
+                        self.add(Body::Pill(pill));
+                    }
+                    Some((past, rest)) => self.put_aside(pill, past, rest),
+                }
+            }
+            Event::Draft { text } => {
+                self.write(&format!("/compact with {text}"));
+                self.flash("Change it as you like. Enter puts it in place of the conversation.");
             }
             Event::PillRead { id, events } => self.pill_read(&id, events),
             Event::PillGone { id } => self.pill_gone(&id),

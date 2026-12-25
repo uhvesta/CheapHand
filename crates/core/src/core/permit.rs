@@ -195,7 +195,7 @@ impl Core {
             Judgement::Judge { .. } => {
                 let mine = |it: &Item| match it {
                     // What another session said is no word of the user's.
-                    Item::User { text } => {
+                    Item::User { text, .. } => {
                         Some(said(text)).filter(|t| !t.is_empty() && read_from_other(t).is_none())
                     }
                     _ => None,

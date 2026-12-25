@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 cheaphand-client.workspace = true
 cheaphand-protocol.workspace = true
 cheaphand-text.workspace = true

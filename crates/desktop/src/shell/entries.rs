@@ -5,7 +5,7 @@ use std::ops::Range;
 use cheaphand_protocol::{ContextPart, FileChange};
 use cheaphand_text::{count, first_line, plural};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, Entry, Pill, Shown, Step, clean, plain_command, tail_lines,
+    Body, Brief, Call, CallState, Entry, Pill, Shown, clean, plain_command, tail_lines,
 };
 use gpui::base::SelectableText;
 use gpui::base::text::TextView;
@@ -18,7 +18,7 @@ use gpui::{
 use super::panel::plus_minus;
 use super::talk::WIDE;
 use super::{Click, Shell, icon};
-use crate::beside::What;
+use crate::beside::{Stands, What};
 use crate::desk::{Action, Do};
 use crate::look::{Look, MONO};
 
@@ -27,8 +27,6 @@ const FEW: usize = 5;
 const MOST: usize = 400;
 /// Lines of a diff worth laying out.
 const MOST_DIFF: usize = 1500;
-/// Steps of a sub-agent that show until all are asked for.
-const FEW_STEPS: usize = 4;
 
 /// Text that can be selected along with the rest of the conversation.
 fn text(id: impl Into<ElementId>, t: impl Into<SharedString>, color: Hsla) -> SelectableText {
@@ -98,6 +96,13 @@ impl Shell {
         let beside = self.at_beside;
         store.with_state(|d| {
             let t = d.in_view();
+            self.at_side = beside && matches!(&t.beside, Some(b) if b.what == What::Side);
+            self.asking = t
+                .kids
+                .iter()
+                .filter(|k| t.stands(k) == Stands::Asks)
+                .map(|k| k.call.clone())
+                .collect();
             let (front, c) = match &t.beside {
                 Some(b) if beside => (b.id, &b.chat),
                 None if beside => return div().into_any_element(),
@@ -163,6 +168,25 @@ impl Shell {
                         .child(text(("said", key), clean(t).into_owned(), l.text)),
                 )
                 .into_any_element(),
+            Body::Answer(t) if self.at_side && !e.live => {
+                let said = self.formatted(talk, e, t, cx).into_any_element();
+                let over = self.sends(move || Action::SendOver(key), cx);
+                div()
+                    .child(said)
+                    .child(
+                        div().mt_1().flex().child(
+                            div()
+                                .id(("send-over", key))
+                                .text_size(px(12.))
+                                .text_color(l.faint)
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(l.accent))
+                                .on_click(over)
+                                .child("Send to the session"),
+                        ),
+                    )
+                    .into_any_element()
+            }
             Body::Answer(t) => self.formatted(talk, e, t, cx).into_any_element(),
             Body::Thinking(t) => self.thinking(e, t, open, cx),
             Body::Call(c) => self.call(e, c, shown, cx),
@@ -457,7 +481,8 @@ impl Shell {
         let l = self.look;
         let open = shown == Shown::All;
         let row = self.brief(key, &c.brief(), c, open, cx);
-        if shown == Shown::Line || self.agent.as_ref() == Some(&c.id) {
+        // What a sub-agent does shows once it is opened.
+        if shown == Shown::Line || c.is_agent() {
             return row.into_any_element();
         }
         let (body, _) = c.result();
@@ -466,9 +491,6 @@ impl Shell {
         let known = matches!(c.tool.as_str(), "read" | "edit" | "write");
         if open && !known && (c.is_shell() || command.chars().count() > 80) {
             under.push(mono(("command", key), command, l.text).into_any_element());
-        }
-        if c.is_agent() && !c.steps.is_empty() {
-            under.push(steps(key, &c.steps, open, &l).into_any_element());
         }
         if c.is_diff() {
             return div()
@@ -484,12 +506,7 @@ impl Shell {
                 let more = format!("… {} above", plural(hidden, "line"));
                 under.push(faint(more, &l));
             }
-            let out = if c.is_agent() {
-                text(("output", key), tail.to_owned(), l.quiet).into_any_element()
-            } else {
-                mono(("output", key), tail.to_owned(), l.quiet).into_any_element()
-            };
-            under.push(out);
+            under.push(mono(("output", key), tail.to_owned(), l.quiet).into_any_element());
         }
         div()
             .child(row)
@@ -524,20 +541,28 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
-        let color = if c.state == CallState::Running {
-            l.accent.opacity(self.pulse())
-        } else {
-            color_of(c.state, &l)
+        let asks = c.is_agent() && self.asking.contains(&c.id);
+        let color = match c.state {
+            _ if asks => l.warn,
+            _ if c.session.is_some() => l.faint,
+            CallState::Running => l.accent.opacity(self.pulse()),
+            s => color_of(s, &l),
         };
         let picture = match b.verb {
+            _ if c.session.is_some() => "session",
             "" => picture_of(&c.tool),
             "Read" | "Reading" => "file",
             _ => "pen",
         };
-        let code = b.verb.is_empty() && !c.is_agent() && c.tool != "ask";
+        let opens = c.is_agent() || c.session.is_some();
+        let code = b.verb.is_empty() && !opens && c.tool != "ask";
         let bad = matches!(c.state, CallState::Failed | CallState::Denied);
         let shown = self.agent.as_ref() == Some(&c.id);
-        let line = if c.is_agent() && !self.at_beside {
+        let line = if let Some(m) = &c.session {
+            let to = m.id.clone();
+            let click = self.sends(move || Action::Visit(to.clone()), cx);
+            self.line_to(key, picture, color, false, click)
+        } else if c.is_agent() {
             // Its whole conversation opens beside this one, and closes again.
             let to = (!shown).then(|| What::Agent(c.id.clone()));
             let click = self.sends(move || Action::Beside(to.clone()), cx);
@@ -553,8 +578,15 @@ impl Shell {
                 .min_w_0()
                 .truncate()
                 .when(code, |e| e.font_family(MONO).text_size(px(12.5)))
+                // It leads somewhere, which shows before the pointer is there.
+                .when(opens, |e| {
+                    e.border_b_1().border_color(l.faint.opacity(0.55))
+                })
                 .child(b.what.clone()),
         )
+        .when(opens, |e| {
+            e.child(icon("chevron-right", 11.).text_color(l.faint).ml(px(-4.)))
+        })
         .children(
             b.change
                 .map(|(add, del)| plus_minus(add as u64, del as u64, &l)),
@@ -568,10 +600,16 @@ impl Shell {
                 .text_size(px(12.))
                 .text_color(match () {
                     () if bad => l.bad,
-                    () if c.state == CallState::Asking => l.warn,
+                    () if asks || c.state == CallState::Asking => l.warn,
                     () => l.faint,
                 })
-                .child(b.note.clone()),
+                .child(if asks {
+                    "waits for you".to_owned()
+                } else if let (CallState::Running, Some(s)) = (c.state, c.steps.last()) {
+                    first_line(&plain_command(&s.line()), 200)
+                } else {
+                    b.note.clone()
+                }),
         )
     }
 
@@ -701,45 +739,6 @@ fn faint(t: String, l: &Look) -> AnyElement {
         .text_color(l.faint)
         .child(t)
         .into_any_element()
-}
-
-/// The sub-agent's commands, and further in those of its own.
-fn steps(key: u64, steps: &[Step], open: bool, l: &Look) -> impl IntoElement + use<> {
-    let all = Step::flat(steps);
-    let from = if open {
-        all.len().saturating_sub(MOST)
-    } else {
-        all.len().saturating_sub(FEW_STEPS)
-    };
-    let l = *l;
-    let rows = all[from..].iter().enumerate().map(|(i, (depth, s))| {
-        let line = first_line(&plain_command(&s.line()), 300);
-        let output = clean(s.output.trim_end()).into_owned();
-        let shows = open && !output.trim().is_empty();
-        div()
-            .pl(px(16. * *depth as f32))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(picture_of(&s.tool), 14.).text_color(color_of(s.state, &l)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .when(!s.is_agent(), |e| e.font_family(MONO).text_size(px(12.5)))
-                            .child(line),
-                    ),
-            )
-            .when(shows, |e| {
-                let tail = tail_lines(&output, FEW * 4).0.to_owned();
-                let id = SharedString::from(format!("step-{key}-{}", from + i));
-                e.child(div().pl(px(22.)).child(mono(id, tail, l.faint)))
-            })
-    });
-    let before = (from > 0).then(|| faint(format!("… {} before", plural(from, "command")), &l));
-    div().children(before).children(rows)
 }
 
 /// A diff, with lines of a kind that follow each other in one piece.

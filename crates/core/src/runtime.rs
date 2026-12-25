@@ -301,16 +301,13 @@ pub(crate) fn provider_of(v: &Value, key: Option<String>) -> Option<NamedProvide
     Some(p)
 }
 
-/// When the runtime summarizes by itself. Where the user's limits hold, it only steps in when a
-/// single turn runs past them.
+/// When the runtime summarizes by itself: cheaphand does it before, so only when a single step
+/// runs past the limit.
 pub(crate) fn compaction(c: &Config) -> InfiniteSessionConfig {
-    let base = InfiniteSessionConfig::new().with_enabled(c.compact);
-    if c.compact_rules.is_default() && c.compact_keep.trim().is_empty() {
-        base
-    } else {
-        base.with_background_compaction_threshold(0.95)
-            .with_buffer_exhaustion_threshold(0.98)
-    }
+    InfiniteSessionConfig::new()
+        .with_enabled(c.compact)
+        .with_background_compaction_threshold(0.95)
+        .with_buffer_exhaustion_threshold(0.98)
 }
 
 /// A session can't be opened.

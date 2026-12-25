@@ -13,9 +13,21 @@ pub struct Terminal {
     pub session: String,
     pub name: String,
     pub screen: Screen,
+    /// What the server calls it, once it is there, and whether it is over.
+    pub shell: String,
+    pub over: bool,
 }
 
-pub struct Screen(vt100::Parser);
+pub struct Screen(vt100::Parser, bool);
+
+/// How a program wants keys to come.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ways {
+    /// Arrow keys as full-screen programs ask for them.
+    pub arrows: bool,
+    /// What is pasted between two marks.
+    pub paste: bool,
+}
 
 pub struct Row {
     pub text: String,
@@ -28,18 +40,62 @@ fn some(n: u16) -> std::num::NonZeroU16 {
 
 impl Screen {
     pub fn new(columns: u16, rows: u16) -> Self {
-        Self(vt100::Parser::new(some(rows), some(columns), BACK))
+        Self(vt100::Parser::new(some(rows), some(columns), BACK), false)
     }
 
     pub fn write(&mut self, bytes: &[u8]) {
+        self.1 = true;
         self.0.process(bytes);
+    }
+
+    /// Whether anything was ever written.
+    pub const fn used(&self) -> bool {
+        self.1
+    }
+
+    pub fn columns_and_rows(&self) -> (u16, u16) {
+        let (rows, columns) = self.0.screen().size();
+        (columns.get(), rows.get())
+    }
+
+    /// Goes back through what went off the top, by lines, or with less than 0 forward again.
+    pub fn scroll(&mut self, lines: isize) {
+        let now = self.0.screen().scrollback();
+        self.0
+            .screen_mut()
+            .set_scrollback(now.saturating_add_signed(lines));
+    }
+
+    pub fn scrolled(&self) -> usize {
+        self.0.screen().scrollback()
+    }
+
+    pub fn ways(&self) -> Ways {
+        let s = self.0.screen();
+        Ways {
+            arrows: s.application_cursor(),
+            paste: s.bracketed_paste(),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        self.0.screen().contents()
+    }
+
+    /// The text between two places, each a line and a column, whichever comes first.
+    pub fn between(&self, a: (u16, u16), b: (u16, u16)) -> String {
+        let (from, to) = if a <= b { (a, b) } else { (b, a) };
+        let s = self.0.screen();
+        s.contents_between(from.0, from.1, to.0, to.1)
     }
 
     pub fn resize(&mut self, columns: u16, rows: u16) {
         self.0.set_size(some(rows), some(columns));
     }
 
-    pub fn rows(&self, l: &Look, cursor: bool) -> Vec<Row> {
+    /// The lines, with what is between two places marked.
+    pub fn rows(&self, l: &Look, cursor: bool, marked: Option<[(u16, u16); 2]>) -> Vec<Row> {
+        let marked = marked.map(|[a, b]| if a <= b { a..b } else { b..a });
         let s = self.0.screen();
         let (rows, columns) = s.size();
         let at = (cursor && !s.hide_cursor() && s.scrollback() == 0).then(|| s.cursor_position());
@@ -59,6 +115,9 @@ impl Screen {
                 let mut ground = color(cell.bgcolor(), l);
                 if cell.inverse() != (at == Some((r, c))) {
                     (ink, ground) = (ground.unwrap_or(l.ground), Some(ink));
+                }
+                if marked.as_ref().is_some_and(|m| m.contains(&(r, c))) {
+                    ground = Some(l.accent.opacity(0.3));
                 }
                 let look = HighlightStyle {
                     color: Some(ink),

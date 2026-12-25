@@ -143,7 +143,10 @@ impl Shell {
         let (front, place, bare, wrong) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let bare = c.entries.iter().all(|e| matches!(e.body, Body::Hello));
-            (d.front, c.place(), bare, trouble(&d.linked, &l))
+            // A folder of cheaphand's own is nobody's to see.
+            let own = c.cwd.contains("/.cheaphand/spaces/");
+            let place = if own { String::new() } else { c.place() };
+            (d.front, place, bare, trouble(&d.linked, &l))
         });
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
@@ -219,15 +222,17 @@ impl Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("What should we work on?"),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_color(l.quiet)
-                    .child(icon("folder", 15.).text_color(l.faint))
-                    .child(place.to_owned()),
-            )
+            .when(!place.is_empty(), |e| {
+                e.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(l.quiet)
+                        .child(icon("folder", 15.).text_color(l.faint))
+                        .child(place.to_owned()),
+                )
+            })
             .child(
                 div()
                     .mt_4()

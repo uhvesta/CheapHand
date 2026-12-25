@@ -244,6 +244,7 @@ icons!(
     "plus",
     "pull",
     "search",
+    "session",
     "stop",
     "terminal",
     "trash",

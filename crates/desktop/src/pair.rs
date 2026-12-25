@@ -1,8 +1,15 @@
 //! The editor beside the conversation that goes along with what the agent writes.
 
+use std::collections::HashSet;
+
+use cheaphand_protocol::{Event, FileText, Happened};
 use cheaphand_text::Partial;
+use serde_json::Value;
 
 use crate::editor::Doc;
+
+/// Files of one command that are opened.
+const MOST: usize = 12;
 
 #[derive(Debug, Clone)]
 pub enum Pairing {
@@ -22,6 +29,15 @@ pub enum Pairing {
     },
     /// The call ended: what it wrote is in the file, or it isn't.
     Over { call: String, saved: bool },
+    /// The turn is over, and nothing that was only on its way comes any more.
+    Still,
+    /// Goes along with this sub-agent, or with the session's own agent.
+    Of(Option<String>),
+    /// What the server says of a file.
+    Read {
+        path: String,
+        answer: Result<Value, String>,
+    },
 }
 
 /// A call whose arguments come in.
@@ -43,6 +59,12 @@ pub struct Pair {
     pub docs: Vec<Doc>,
     pub at: usize,
     calls: Vec<Writing>,
+    /// The session whose writing the server sends, and the sub-agent that is followed.
+    pub session: String,
+    pub agent: Option<String>,
+    /// Files to read, and those that were asked for.
+    pub wants: Vec<String>,
+    asked: HashSet<String>,
     /// Changes when the place that the agent is at is to be in view.
     pub moved: u64,
 }
@@ -67,6 +89,60 @@ impl Pair {
         }
     }
 
+    /// Has a file read, unless that is on its way.
+    fn want(&mut self, at: usize) {
+        let path = &self.docs[at].path;
+        if self.asked.insert(path.clone()) {
+            self.wants.push(path.clone());
+        }
+    }
+
+    /// Takes in what happened in the session. `cwd` is the folder that paths count from.
+    pub fn happened(&mut self, h: &Happened, cwd: &str) {
+        if h.agent != self.agent {
+            return;
+        }
+        match &h.event {
+            Event::Writing { call, tool, piece } => self.act(Pairing::Piece {
+                call: call.clone(),
+                tool: tool.clone(),
+                piece: piece.clone(),
+            }),
+            Event::ToolEnd { id, ok, .. } => self.act(Pairing::Over {
+                call: id.clone(),
+                saved: *ok,
+            }),
+            Event::Idle { .. } => self.act(Pairing::Still),
+            Event::Wrote { root, files } => {
+                for f in files.iter().filter(|f| f.kind != "deleted").take(MOST) {
+                    let full = format!("{root}/{}", f.path);
+                    let path = full.strip_prefix(&format!("{cwd}/")).unwrap_or(&full);
+                    let at = self.of(path);
+                    self.want(at);
+                    self.went(at);
+                }
+                for f in files.iter().filter(|f| f.kind == "deleted") {
+                    let full = format!("{root}/{}", f.path);
+                    self.docs
+                        .retain(|d| !full.ends_with(&format!("/{}", d.path)) && d.path != full);
+                    self.at = self.at.min(self.docs.len().saturating_sub(1));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Begins with nothing, for another session.
+    pub fn turn_to(&mut self, session: &str) {
+        *self = Self {
+            open: self.open,
+            follow: true,
+            session: session.to_owned(),
+            moved: self.moved,
+            ..Self::default()
+        };
+    }
+
     pub fn act(&mut self, it: Pairing) {
         match it {
             Pairing::Toggle => {
@@ -87,11 +163,47 @@ impl Pair {
                 }
             }
             Pairing::File { path, text } => {
+                let known = self.docs.iter().position(|d| d.path == path);
                 let at = self.of(&path);
-                self.docs[at] = Doc::new(&path, &text);
+                let was = self.docs[at].place();
+                if known.is_some_and(|at| !self.docs[at].is_blank()) {
+                    self.docs[at].renewed(&text);
+                } else {
+                    self.docs[at] = Doc::new(&path, &text);
+                }
                 for i in 0..self.calls.len() {
                     self.write(i);
                 }
+                if self.at == at && self.docs[at].place() != was {
+                    self.went(at);
+                }
+            }
+            Pairing::Read { path, answer } => {
+                self.asked.remove(&path);
+                let f = answer
+                    .and_then(|v| serde_json::from_value::<FileText>(v).map_err(|e| e.to_string()));
+                match f {
+                    Ok(f) if !f.gone => self.act(Pairing::File { path, text: f.text }),
+                    // One that is only on its way, or that can't be shown.
+                    _ => {
+                        let at = self
+                            .docs
+                            .iter()
+                            .position(|d| d.path == path && !d.pending());
+                        if let Some(at) = at {
+                            self.docs.remove(at);
+                            self.at = self.at.min(self.docs.len().saturating_sub(1));
+                        }
+                    }
+                }
+            }
+            Pairing::Still => {
+                self.calls.clear();
+                self.docs.iter_mut().for_each(Doc::dropped);
+            }
+            Pairing::Of(agent) => {
+                self.act(Pairing::Still);
+                self.agent = agent;
             }
             Pairing::Piece { call, tool, piece } => {
                 let at = self.calls.iter().position(|c| c.call == call);
@@ -124,6 +236,7 @@ impl Pair {
                     let at = self.of(path);
                     if saved {
                         self.docs[at].saved();
+                        self.want(at);
                     } else {
                         self.docs[at].dropped();
                     }
@@ -136,19 +249,21 @@ impl Pair {
     fn write(&mut self, call: usize) {
         let c = &mut self.calls[call];
         c.shown = c.came;
-        let c = &self.calls[call];
         let Some(path) = c.args.path().map(str::to_owned) else {
             return;
         };
+        if !self.docs.iter().any(|d| d.path == path) {
+            let at = self.of(&path);
+            self.want(at);
+        }
+        let c = &self.calls[call];
         let writes = c.args.writes(&c.tool);
         if writes.is_empty() {
             return;
         }
-        let at = self.docs.iter().position(|d| d.path == path);
-        let at = at.unwrap_or_else(|| {
-            self.docs.push(Doc::new(&path, ""));
-            self.docs.len() - 1
-        });
+        let Some(at) = self.docs.iter().position(|d| d.path == path) else {
+            return;
+        };
         let doc = &mut self.docs[at];
         let mut found = false;
         for (nth, w) in writes.iter().enumerate() {

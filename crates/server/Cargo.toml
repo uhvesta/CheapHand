@@ -21,3 +21,4 @@ uuid.workspace = true
 cheaphand-client.workspace = true
 cheaphand-testkit.workspace = true
 tempfile.workspace = true
+vt100.workspace = true

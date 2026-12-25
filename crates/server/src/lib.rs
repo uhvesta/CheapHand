@@ -2,11 +2,13 @@
 //! the user can open.
 
 mod between;
+mod files;
 mod folder;
 mod hub;
 mod live;
 mod peer;
 mod plugins;
+mod shells;
 mod tree;
 
 use std::fs::{self, File, TryLockError};

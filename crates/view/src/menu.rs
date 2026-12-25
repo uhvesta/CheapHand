@@ -35,6 +35,11 @@ pub enum Pick {
         text: String,
     },
     Fork(String),
+    /// The messages that a part of the conversation begins and ends before.
+    Part {
+        from: String,
+        to: Option<String>,
+    },
     Rewind {
         talk: bool,
         files: bool,

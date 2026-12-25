@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space,
-    find_runtime, make_space, remove_space, save_about, space_of,
+    Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
+    make_space, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -25,6 +25,7 @@ use crate::Serving;
 use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::peer::Peer;
+use crate::shells::Shells;
 use crate::tree::{lost_with, pull};
 
 /// How long a server that may leave waits for a client.
@@ -64,11 +65,15 @@ pub(crate) enum Note {
     },
     /// Work elsewhere changed what the list of sessions says.
     Changed,
+    /// A shell of the user's wrote something, or is over.
+    Shell {
+        id: String,
+    },
 }
 
 pub(crate) struct Hub {
     pub(crate) s: Serving,
-    env: Env,
+    pub(crate) env: Env,
     peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
@@ -79,10 +84,11 @@ pub(crate) struct Hub {
     pub(crate) held: Vec<(String, Errand)>,
     /// Questions that wait, each with the session that asks.
     pub(crate) asks: HashMap<String, String>,
+    pub(crate) shells: Shells,
     last_peer: u64,
     /// What whoever comes by the port has to say.
     token: String,
-    notes: mpsc::UnboundedSender<Note>,
+    pub(crate) notes: mpsc::UnboundedSender<Note>,
     stopping: bool,
 }
 
@@ -129,6 +135,7 @@ pub(crate) async fn run(
         leaving: Vec::new(),
         held: Vec::new(),
         asks: HashMap::new(),
+        shells: Shells::default(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
@@ -179,7 +186,10 @@ pub(crate) async fn run(
         let Ok(Some(n)) = timeout_at(until, inbox.recv()).await else {
             break;
         };
-        if !matches!(n, Note::Line { .. } | Note::Left { .. }) {
+        if !matches!(
+            n,
+            Note::Line { .. } | Note::Left { .. } | Note::Shell { .. }
+        ) {
             h.take(n);
         }
     }
@@ -247,6 +257,7 @@ impl Hub {
                 }
             }
             Note::Wants { session, want } => self.reach(&session, want),
+            Note::Shell { id } => self.shell_wrote(&id),
             Note::Ended { session } => {
                 if let Some(l) = self.live.remove(&session) {
                     let same = |o: &Live| o.cwd == l.cwd;
@@ -273,8 +284,14 @@ impl Hub {
 
     pub(crate) fn publish(&mut self, session: &str, h: &Happened) {
         let line: Arc<str> = event_line(session, h).into();
-        self.peers
-            .retain(|_, p| !p.watching.iter().any(|w| w == session) || p.send(&line));
+        // What only matters to those who look on goes to nobody else.
+        let on = matches!(h.event, Event::Writing { .. } | Event::Wrote { .. });
+        let to = |p: &Peer| {
+            if on { &p.pairing } else { &p.watching }
+                .iter()
+                .any(|w| w == session)
+        };
+        self.peers.retain(|_, p| !to(p) || p.send(&line));
     }
 
     /// Tells those who show the list of sessions that it isn't what it was.
@@ -283,7 +300,7 @@ impl Hub {
         self.peers.retain(|_, p| !p.lists || p.send(&line));
     }
 
-    fn send(&mut self, peer: u64, line: String) {
+    pub(crate) fn send(&mut self, peer: u64, line: String) {
         if self.peers.get(&peer).is_some_and(|p| !p.send(&line.into())) {
             self.peers.remove(&peer);
         }
@@ -297,10 +314,18 @@ impl Hub {
             .flat_map(|p| p.watching.iter())
             .collect();
         for (id, l) in &mut self.live {
+            let on = self.peers.values().any(|p| p.pairing.contains(id));
+            if on != std::mem::replace(&mut l.paired, on)
+                && let Some(to) = &l.commands
+            {
+                let _ = to.send(Command::Pair { on });
+            }
             if !l.working() && !watched.contains(&id) {
                 l.commands = None;
             }
         }
+        let peers = &self.peers;
+        self.shells.sweep(|p| peers.contains_key(&p));
     }
 
     fn answer(&mut self, peer: u64, text: &str) {
@@ -351,6 +376,9 @@ impl Hub {
                 for l in self.later.iter_mut().filter(|l| Some(l.0) == old) {
                     l.0 = peer;
                 }
+                if let Some(old) = old {
+                    self.shells.moved(old, peer);
+                }
                 let known = before.is_some();
                 let there = p.link(&begin, before, |got| made(&self.env, &self.s, got, known));
                 // Without all of its lines a client can't go on, and it is told by being let go.
@@ -369,7 +397,7 @@ impl Hub {
         }
     }
 
-    fn reply(&mut self, peer: u64, id: &Value, r: Result<Value, RpcError>) {
+    pub(crate) fn reply(&mut self, peer: u64, id: &Value, r: Result<Value, RpcError>) {
         // A request with no id wants no answer.
         if !id.is_null() {
             self.send(peer, reply_of(id, r));
@@ -452,6 +480,16 @@ impl Hub {
                 cwd: text("cwd"),
                 name: text("name"),
             },
+            "file.read" => Task::Read {
+                cwd: text("cwd"),
+                path: text("path"),
+            },
+            "file.write" => Task::Write {
+                cwd: text("cwd"),
+                path: text("path"),
+                text: text("text"),
+                stamp: text("stamp"),
+            },
             "settings.get" => Task::Settings,
             "settings.set" => Task::Set {
                 key: text("key"),
@@ -490,6 +528,9 @@ impl Hub {
                     .map_err(|e| RpcError::bad(format!("session.open: {e}.")))?;
                 self.open(peer, id.clone(), o);
                 return Ok(());
+            }
+            _ if method.starts_with("shell.") => {
+                return self.in_shell(peer, id, &method["shell.".len()..], &p);
             }
             _ => {
                 let Some(name) = method.strip_prefix("session.") else {
@@ -644,6 +685,15 @@ impl Hub {
                 }
                 if let Some(p) = self.peers.get_mut(&peer) {
                     p.watching.retain(|w| *w != session);
+                    p.pairing.retain(|w| *w != session);
+                }
+            }
+            "pair" => {
+                if let Some(q) = self.peers.get_mut(&peer) {
+                    q.pairing.retain(|w| *w != session);
+                    if p["on"] == true {
+                        q.pairing.push(session);
+                    }
                 }
             }
             "export" => {
