@@ -54,6 +54,7 @@ fn state_of(e: &Event) -> Option<&'static str> {
         Event::Goal { .. } => "goal",
         Event::Intent { .. } => "intent",
         Event::Title { .. } => "title",
+        Event::Proposed { .. } => "proposed",
         _ => return None,
     })
 }

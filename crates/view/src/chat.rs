@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use cheaphand_protocol::{
     AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo,
     OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
-    SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
+    SettingsView, SkillEntry, Tally, TaskInfo, Thread, TodoNew, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
@@ -178,6 +178,8 @@ pub struct Chat {
     reviews: Vec<Attachment>,
     /// The entry that says that it is on its way.
     getting: u64,
+    /// Items for the todo tree that the agent proposes, and the item that they are for or 0.
+    pub proposed: Option<(u64, Vec<TodoNew>)>,
     pub queue: Vec<Queued>,
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
@@ -310,6 +312,7 @@ impl Chat {
             pull: None,
             reviews: Vec::new(),
             getting: 0,
+            proposed: None,
             queue: Vec::new(),
             tasks: Vec::new(),
             schedules: Vec::new(),

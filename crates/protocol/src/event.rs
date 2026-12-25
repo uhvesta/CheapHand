@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     AgentMode, Command, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally, Thread,
-    Verdict,
+    TodoNew, Verdict,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,6 +481,16 @@ pub enum Event {
     Sessions,
     /// A setting was changed, here or in another window. It comes to the same people.
     Settings,
+    /// Something in the todo tree is different now. It comes to everybody who asked for it, with no
+    /// session.
+    Todo,
+    /// The agent proposes these items for the todo tree, into the item `parent` or at the top with
+    /// 0. Without any, what it had proposed is dealt with.
+    Proposed {
+        #[serde(default)]
+        parent: u64,
+        items: Vec<TodoNew>,
+    },
 }
 
 impl Event {

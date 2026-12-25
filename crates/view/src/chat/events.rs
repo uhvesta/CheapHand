@@ -356,7 +356,10 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Sessions | Event::Settings => {}
+            Event::Sessions | Event::Settings | Event::Todo => {}
+            Event::Proposed { parent, items } => {
+                self.proposed = (!items.is_empty()).then_some((parent, items));
+            }
             Event::Child {
                 call,
                 child: session,

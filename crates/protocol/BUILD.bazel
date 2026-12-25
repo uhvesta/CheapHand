@@ -17,3 +17,9 @@ rust_test(
         ":protocol",
     ],
 )
+
+rust_test(
+    name = "unit",
+    crate = ":protocol",
+    deps = all_crate_deps(normal_dev = True),
+)

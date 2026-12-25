@@ -50,6 +50,15 @@ pub struct SessionEntry {
     pub host: String,
     #[serde(skip_serializing_if = "About::is_empty")]
     pub about: About,
+    /// The item of the todo tree that it is the chat of, or 0. Such a session is only in the list if
+    /// `session.list` was asked for `todo` too, or its item says that it shows.
+    #[serde(skip_serializing_if = "no_item")]
+    pub todo: u64,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
+fn no_item(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +103,9 @@ pub struct OpenSession {
     pub cwd: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub resume: String,
+    /// The item of the todo tree whose chat it is. One that has none yet gets one, in its folder.
+    #[serde(skip_serializing_if = "no_item")]
+    pub todo: u64,
     /// The pull request that a new session is about, by its address or as `owner/repo#142`. It is
     /// checked out in a folder made for the session, which works there.
     #[serde(skip_serializing_if = "String::is_empty")]
