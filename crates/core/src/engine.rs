@@ -880,7 +880,8 @@ impl Engine {
         if fx.open {
             self.open(who, fx.anew);
         }
-        for j in fx.judge {
+        for mut j in fx.judge {
+            j.said = self.core.words().to_vec();
             let (client, provider, inbox) = (
                 self.runtime.client.clone(),
                 self.provider.clone(),

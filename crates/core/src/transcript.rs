@@ -86,10 +86,7 @@ pub(crate) fn fold(items: &mut Vec<Item>, kind: &str, data: &Value) {
         {
             items.clear();
             items.push(Item::User {
-                text: format!(
-                    "Summary of the conversation so far:\n\n{}",
-                    data.text("summaryContent")
-                ),
+                text: format!("{SUMMARY}\n\n{}", data.text("summaryContent")),
                 files: Vec::new(),
             });
         }
@@ -252,6 +249,9 @@ pub(crate) fn pictures(files: &[Value]) -> Vec<Value> {
     };
     files.iter().filter_map(blob).collect()
 }
+
+/// How a summary begins, which stands as a message of the user's.
+pub(crate) const SUMMARY: &str = "Summary of the conversation so far:";
 
 /// The records that `session.history.importConversation` takes.
 pub(crate) fn import_events(items: &[Item]) -> Vec<Value> {

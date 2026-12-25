@@ -35,7 +35,7 @@ fn question(s: &JudgeSpec, cwd: &Path) -> String {
         "The user said, the latest last:\n{said}\nThe folder: {}\nThe tool: {}\nThe call:\n{}",
         cwd.display(),
         s.tool,
-        cut_bytes(&s.detail, 20_000)
+        s.detail
     )
 }
 

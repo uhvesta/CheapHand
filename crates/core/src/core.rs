@@ -401,6 +401,9 @@ pub(crate) struct Core {
     old_points: Vec<Point>,
     /// The conversation as the model sees it.
     items: Vec<Item>,
+    /// What the user said, the latest last. Not from `items`: the model edits those, and what a
+    /// sub-agent or a pill begins with is the model's own.
+    words: Vec<String>,
     /// Events that are in it already.
     seen: HashSet<String>,
     /// The first event of the conversation: truncating there empties it.
@@ -472,7 +475,8 @@ const OPEN: &str = "<harness>";
 const CLOSE: &str = "</harness>";
 
 fn aside(text: &str) -> String {
-    let text = text.replace(CLOSE, "</ harness>");
+    // It can hold what a command printed, which mustn't pass for the user's.
+    let text = text.replace(CLOSE, "< /harness>");
     format!("{OPEN}{text}{CLOSE}")
 }
 
@@ -814,6 +818,7 @@ impl Core {
             return self.push_queue(fx);
         }
         self.guest = false;
+        self.heard(&text);
         fx.events.push(Event::User { text: text.clone() });
         if !self.ready
             || self.stage != Stage::None

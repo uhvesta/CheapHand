@@ -192,7 +192,7 @@ fn asides(text: &str) -> impl Iterator<Item = &str> {
 
 impl Core {
     /// The intent as the agent has it in its conversation.
-    fn heard(&self) -> Option<String> {
+    fn heard_intent(&self) -> Option<String> {
         let mut now = None;
         for i in &self.items {
             match i {
@@ -221,7 +221,7 @@ impl Core {
 
     /// The conversation isn't what it was: what the agent knows is read off it again.
     pub(super) fn mind_intent(&mut self) {
-        self.told_intent = self.heard();
+        self.told_intent = self.heard_intent();
         self.oriented = self.items.iter().any(|i| {
             matches!(i, Item::User { text, .. } if asides(text).any(|a| a.starts_with(ORIENTED)))
         });

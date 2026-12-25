@@ -186,6 +186,9 @@ impl Core {
                 for e in all {
                     self.replay(e, fx);
                 }
+                for p in self.all_points() {
+                    self.heard(&p.text);
+                }
                 if let Some(m) = start {
                     self.begin_with(m, r, fx);
                 }

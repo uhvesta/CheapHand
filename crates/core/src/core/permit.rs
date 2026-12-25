@@ -4,6 +4,7 @@ use cheaphand_protocol::{AgentMode, Decision, Event, Keep, Permissions, Rule, Ve
 use serde_json::Value;
 
 use super::login::PLAINTEXT;
+use super::pills::pill_in;
 use super::{Core, Fx, JudgeSpec, said};
 use crate::between::{find_session, looser, read_from_other};
 use crate::filetools::FileCall;
@@ -11,7 +12,7 @@ use crate::json::Json;
 use crate::rules::{Call, Judgement};
 use crate::text::one_line;
 use crate::toolset::Doer;
-use crate::transcript::Item;
+use crate::transcript::SUMMARY;
 
 /// A tool call that waits for an answer.
 #[derive(Debug, Clone)]
@@ -31,6 +32,8 @@ pub(super) struct Pending {
 
 /// How much of the user's own words a second model gets to see.
 const MOST_SAID: usize = 12;
+/// What a second model can look at whole. Of a longer call the end could say anything.
+const MOST_JUDGED: usize = 20_000;
 
 /// The tool a question is about. The runtime names an MCP tool `server-tool`; here it is `server/tool`.
 fn tool_name(kind: &str, r: &Value) -> String {
@@ -187,32 +190,41 @@ impl Core {
         Ok(format!("\"{own}\" tells \"{title}\"{more}:\n\n{task}"))
     }
 
+    /// The user said this, unless it comes from elsewhere.
+    pub(super) fn heard(&mut self, text: &str) {
+        let text = said(text);
+        let theirs = !text.is_empty()
+            && !self.opts.child
+            && read_from_other(&text).is_none()
+            && pill_in(&text).is_none()
+            && !text.starts_with(SUMMARY);
+        if theirs {
+            if self.words.len() == MOST_SAID {
+                self.words.remove(0);
+            }
+            self.words.push(text);
+        }
+    }
+
+    /// What the user said, for a sub-agent's calls too: its task is the model's word.
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
     fn weigh(&mut self, mut p: Pending, fx: &mut Fx) {
         match self.judge(&p) {
             Judgement::Run => fx.permits.push((p.id, true, String::new())),
             Judgement::Refuse { why } => fx.permits.push((p.id, false, why)),
             Judgement::Ask { why, suggest } => self.put(p, why, suggest, fx),
+            Judgement::Judge { suggest } if p.detail.len() > MOST_JUDGED => {
+                self.put(p, "It is too long to be checked.".to_owned(), suggest, fx)
+            }
             Judgement::Judge { .. } => {
-                let mine = |it: &Item| match it {
-                    // What another session said is no word of the user's.
-                    Item::User { text, .. } => {
-                        Some(said(text)).filter(|t| !t.is_empty() && read_from_other(t).is_none())
-                    }
-                    _ => None,
-                };
-                let mut said: Vec<_> = self
-                    .items
-                    .iter()
-                    .rev()
-                    .filter_map(mine)
-                    .take(MOST_SAID)
-                    .collect();
-                said.reverse();
                 fx.judge.push(JudgeSpec {
                     id: p.id.clone(),
                     tool: p.tool.clone(),
                     detail: p.detail.clone(),
-                    said,
+                    said: self.words.clone(),
                 });
                 p.judged = true;
                 self.pending.push(p);
