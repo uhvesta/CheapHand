@@ -353,24 +353,27 @@ async fn servers_that_dont_start_are_named() {
 #[tokio::test]
 async fn a_server_that_ends_in_a_call_starts_again() {
     let sum = |a: u32| call("sums-add", json!({"a": a, "b": 3}));
-    let mut w = world!(Script::new([
-        sum(13),
-        // As long as a model takes, in which it starts.
-        sum(2).after(Duration::from_secs(2)),
-        says("5"),
-        sum(14),
-        says("fine")
-    ]));
+    // It comes back in its own time, and until then the model finds no such tool.
+    let tries = (0..20).flat_map(|_| [sum(2).after(Duration::from_millis(300)), says("5")]);
+    let mut w = world!(
+        Script::new([sum(13), says("It broke off.")].into_iter().chain(tries))
+            .when("Now the slow one", [sum(14), says("fine")])
+    );
     let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
     w.set("mcp_servers", json!({"sums": {"command": sums}}));
     let mut s = w.open().await;
     s.turn("Go").await;
     let again = |e: &Event| matches!(e, Event::Note { text } if text.contains("It starts again"));
     assert_eq!(s.seen.iter().filter(|h| again(&h.event)).count(), 1);
-    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    let mut tries = 0;
+    while !w.model.last("tool", None).contains("sum=5") {
+        tries += 1;
+        assert!(tries < 20, "{}", s.told());
+        s.turn("Try again").await;
+    }
     // One that never answers holds nothing up that the user can't stop.
-    s.say("Again");
-    s.until(|e| matches!(e, Event::ToolStart { id, .. } if id == "call_4_0"))
+    s.say("Now the slow one");
+    s.until(|e| matches!(e, Event::ToolStart { args, .. } if args.contains("14")))
         .await;
     s.tell(Command::Abort);
     timeout(Duration::from_secs(5), s.idle()).await.unwrap();

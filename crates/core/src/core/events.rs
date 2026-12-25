@@ -222,9 +222,14 @@ impl Core {
                 "The MCP server {name} ended again. /mcp turns it off and on."
             ));
         }
-        for method in ["session.mcp.disable", "session.mcp.enable"] {
-            fx.call(method, self.of(json!({"serverName": name})), Ask::Other);
-        }
+        let off = Ask::McpOff {
+            name: name.to_owned(),
+        };
+        fx.call(
+            "session.mcp.disable",
+            self.of(json!({"serverName": name})),
+            off,
+        );
         fx.note(format!(
             "The MCP server {name} ended by itself. It starts again."
         ));

@@ -355,7 +355,14 @@ impl Core {
             | Ask::SwapGo
             | Ask::Tell
             | Ask::Other => {}
+            Ask::McpOff { name } => self.server_on(&name, fx),
         }
+    }
+
+    /// The runtime answers calls in no order, so this one waits for that which turned it off.
+    fn server_on(&self, name: &str, fx: &mut Fx) {
+        let params = self.of(json!({"serverName": name}));
+        fx.call("session.mcp.enable", params, Ask::Other);
     }
 
     /// Which models Copilot calls small, for the sessions to come as well.
@@ -436,6 +443,7 @@ impl Core {
             | Ask::McpLogin { .. }
             | Ask::Tell => fx.error(friendly(why)),
             Ask::Mcp { show: true } => fx.error(why),
+            Ask::McpOff { name } => self.server_on(&name, fx),
             Ask::Mcp { show: false } | Ask::Other => {}
         }
     }

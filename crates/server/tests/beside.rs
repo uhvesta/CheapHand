@@ -400,7 +400,10 @@ async fn a_flood_neither_stops_nor_fills_it() {
     let lines = s
         .all
         .split(|b| *b == b'\n')
-        .filter(|l| l.starts_with(b"0123456789"))
+        .filter(|l| {
+            l.trim_ascii_end()
+                .ends_with(b"0123456789012345678901234567890123456789")
+        })
         .count();
     assert_eq!((lines, s.anew), (400_000, 1));
 

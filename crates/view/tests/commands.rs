@@ -151,6 +151,7 @@ impl Front {
         self.chat.now += 10_000;
         let session = self.chat.session.clone();
         let asked = !self.chat.questions.is_empty();
+        let rested = !self.chat.busy;
         let last = self.chat.entries.last().map_or(0, |e| e.key);
         self.submit(text);
         self.did.clear();
@@ -171,8 +172,9 @@ impl Front {
             self.pump().await;
         }
         self.settle().await;
-        if asked && self.chat.questions.is_empty() {
-            // The turn that waited goes on, and what waited for its end happens now.
+        if rested || (asked && self.chat.questions.is_empty()) {
+            // A turn that it began comes to its end. The one that waited goes on, and what waited
+            // for its end happens now.
             self.until(|c| !c.busy).await;
             self.settle().await;
         }
@@ -626,8 +628,9 @@ async fn sessions_are_put_away_and_deleted() {
     f.settle().await;
     let top = f.chat.session.clone();
     f.submit("/sub second");
-    f.until(|c| c.session != top && c.has_talk() && !c.busy && c.ready)
-        .await;
+    let told =
+        |c: &Chat| matches!(c.entries.last().map(|e| &e.body), Some(Body::Answer(t)) if t == "two");
+    f.until(|c| c.session != top && told(c) && !c.busy).await;
     f.settle().await;
     let under = f.chat.session.clone();
     f.submit("/links");

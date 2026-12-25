@@ -125,6 +125,10 @@ pub(crate) enum Ask {
     McpLogin {
         name: String,
     },
+    /// This MCP server is off, to be turned on again.
+    McpOff {
+        name: String,
+    },
     /// Only a failure matters, and is shown.
     Tell,
     /// Nothing depends on the reply.
