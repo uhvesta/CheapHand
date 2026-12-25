@@ -10,6 +10,7 @@ mod modes;
 mod notes;
 mod setting;
 mod spending;
+mod todo;
 mod wire;
 
 pub use about::{
@@ -33,6 +34,11 @@ pub use notes::{
 };
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use spending::{AgentUse, ModelUse, Parts, SessionUse, Spending, Tally};
+pub use todo::{
+    Act, Actor, AskKind, DRAFTS_HOLD_BACK, FOLLOW_UPS_ARE, FORMAT as TODO_FORMAT, Mark, Progress,
+    Refused, Suggestion, TodoAsk, TodoChange, TodoItem, TodoNew, TodoStep, TodoTree, allowed,
+    items_in, next_state,
+};
 pub use wire::{
     Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
     socket_path,
