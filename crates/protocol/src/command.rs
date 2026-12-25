@@ -150,7 +150,7 @@ pub enum Command {
         mine: bool,
     },
     /// The changes of a turn as text, answered by [`crate::Event::Diff`]. With `since`, also those
-    /// of all turns after it.
+    /// of all turns after it; with that and no turn, all that the session changed.
     Diff {
         turn: String,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -309,7 +309,7 @@ impl Command {
             Self::Shell { command, .. } if command.trim().is_empty() => "command",
             Self::Answer { id, .. } | Self::Model { id, .. } if id.is_empty() => "id",
             Self::Plan { at } | Self::Rewind { at, .. } if at.is_empty() => "at",
-            Self::Diff { turn, .. } if turn.is_empty() => "turn",
+            Self::Diff { turn, since: false } if turn.is_empty() => "turn",
             Self::Rename { title } if title.trim().is_empty() => "title",
             Self::Rule { rule, .. } if rule.trim().is_empty() => "rule",
             _ => "",

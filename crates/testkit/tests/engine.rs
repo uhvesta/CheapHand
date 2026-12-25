@@ -1821,6 +1821,15 @@ async fn what_the_user_ran_and_what_failed_is_there_again() {
         unreachable!()
     };
     assert_eq!(last(points(&mut s).await), Some(1));
+    // Also all that the session changed, which needs the name of no turn.
+    s.tell(Command::Diff {
+        turn: String::new(),
+        since: true,
+    });
+    let Event::Diff { text, .. } = s.until(|e| matches!(e, Event::Diff { .. })).await.event else {
+        unreachable!()
+    };
+    assert!(text.contains("+one"), "{text}");
     s.tell(Command::Uncompact { id: pill });
     let Event::PillRead { events, .. } =
         s.until(|e| matches!(e, Event::PillRead { .. })).await.event

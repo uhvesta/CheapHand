@@ -164,7 +164,7 @@ Commands all take `session`:
 | `session.fork` | `at` (optional) | Copies the conversation, all of it or up to before the message `at`. A `moved` event names the copy |
 | `session.plan` | `at` | Asks for a `plan` event: what going back would do to the files. `at` is a message, or `back` for the last rewind |
 | `session.rewind` | `at`, `talk`, `files`, `mine` | Goes back to before the message `at`. With `files`, the files become what the last plan for `at` said, but not those marked `mine` unless `mine` is true. With `talk`, the conversation goes on in a copy that a `moved` event names |
-| `session.diff` | `turn`, `since` | Asks for a `diff` event. With `since` it has what came after the turn too |
+| `session.diff` | `turn`, `since` | Asks for a `diff` event. With `since` it has what came after the turn too, and with no `turn` then all that the session changed |
 | `session.add_dir` | `path` | Another folder that belongs to the work |
 | `session.mcp` | | Asks for an `mcp` event: the MCP servers and how they are |
 | `session.mcp_login` | `name` | Signs in to a server that wants it: a `device` event has the address |

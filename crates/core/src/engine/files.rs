@@ -176,7 +176,13 @@ impl Files {
             },
             What::Diff { turn, since: true } => {
                 let (a, b) = t.since(turn)?;
-                Task::Diff { a, b }
+                // Of the whole session only what it changed itself counts.
+                let of = if turn.is_empty() {
+                    Some(t.touched()).filter(|of| !of.is_empty())?
+                } else {
+                    Vec::new()
+                };
+                Task::Diff { a, b, of }
             }
             What::Diff { turn, .. } => {
                 let t = &t.turns[t.find(turn)?];
@@ -186,6 +192,7 @@ impl Files {
                 Task::Diff {
                     a: t.before.tree.clone(),
                     b: t.after.tree.clone(),
+                    of: Vec::new(),
                 }
             }
         })

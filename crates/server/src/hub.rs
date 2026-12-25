@@ -85,6 +85,8 @@ pub(crate) enum Note {
     },
     /// Work elsewhere changed what the list of sessions says.
     Changed,
+    /// And this what a setting is.
+    Set,
     /// A shell of the user's wrote something, or is over.
     Shell {
         id: String,
@@ -251,6 +253,7 @@ impl Hub {
                 }
             }
             Note::Changed => self.announce(),
+            Note::Set => self.tell_all(Event::Settings),
             Note::Clear(c) => self.clear(c),
             Note::Pull(p) => self.pulled(p),
             Note::Posted { session, ids } => self.posted(&session, &ids),
@@ -363,7 +366,11 @@ impl Hub {
 
     /// Tells those who show the list of sessions that it isn't what it was.
     fn announce(&mut self) {
-        let line: Arc<str> = event_line("", &Event::Sessions.into()).into();
+        self.tell_all(Event::Sessions);
+    }
+
+    fn tell_all(&mut self, e: Event) {
+        let line: Arc<str> = event_line("", &e.into()).into();
         self.peers.retain(|_, p| !p.lists || p.send(&line));
     }
 
@@ -775,6 +782,7 @@ impl Hub {
             } => pull_of(target).is_some().then(|| target.clone()),
             _ => None,
         };
+        let sets = matches!(t, Task::Set { .. });
         let notes = self.notes.clone();
         tokio::task::spawn_blocking(move || {
             let r = work(&home, &env, t);
@@ -784,6 +792,9 @@ impl Hub {
             }
             if changes && done {
                 let _ = notes.send(Note::Changed);
+            }
+            if sets && done {
+                let _ = notes.send(Note::Set);
             }
             if let Some(url) = attached.filter(|_| done) {
                 let _ = pulls::read(&home, &env, &url, false);

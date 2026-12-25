@@ -61,6 +61,10 @@ fn a_command_survives_the_wire() {
             mode: Permissions::Edits,
         },
         Command::Abort,
+        Command::Diff {
+            turn: String::new(),
+            since: true,
+        },
     ];
     for sent in all {
         let (name, params) = sent.to_params();
@@ -86,6 +90,10 @@ fn a_bad_command_says_what_is_wrong() {
     assert_eq!(
         why("prompt", json!({"text": "  "})),
         Err("\"text\" is missing.".into())
+    );
+    assert_eq!(
+        why("diff", json!({"turn": ""})),
+        Err("\"turn\" is missing.".into())
     );
     assert_eq!(
         why("rewind", json!({"at": "m"})),

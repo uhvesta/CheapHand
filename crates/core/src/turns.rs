@@ -1,6 +1,7 @@
 //! The turns of a session: which message began each, and the project's files before and after it.
 //! Kept in the session's folder, so that a session that is resumed can still go back.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -114,13 +115,25 @@ impl Turns {
             .collect()
     }
 
-    /// The tree before the turn `at`, and the one after the last turn since then that has one.
+    /// The tree before the turn `at`, or before the first one, and the one after the last turn since
+    /// then that has one.
     pub fn since(&self, at: &str) -> Option<(String, String)> {
+        if at.is_empty() {
+            let first = self.turns.iter().position(|t| !t.before.tree.is_empty())?;
+            return self.since(&self.name(first));
+        }
         let turns = &self.turns[self.find(at)?..];
         let a = &turns.first()?.before.tree;
         let b = turns.iter().rev().map(|t| &t.after.tree);
         let b = b.into_iter().find(|t| !t.is_empty())?;
         (!a.is_empty()).then(|| (a.clone(), b.clone()))
+    }
+
+    /// The files that some turn changed, each once.
+    pub fn touched(&self) -> Vec<String> {
+        let all = self.turns.iter().flat_map(|t| &t.files);
+        let all: BTreeSet<_> = all.map(|f| f.path.clone()).collect();
+        all.into_iter().collect()
     }
 
     /// The tree that going back to `at` makes the files into.
@@ -154,9 +167,11 @@ pub(crate) enum Task {
         seen: String,
         paths: Vec<String>,
     },
+    /// What differs between two trees, of these files only if there are any.
     Diff {
         a: String,
         b: String,
+        of: Vec<String>,
     },
 }
 
@@ -211,7 +226,7 @@ pub(crate) fn work(home: &Path, root: &Path, task: Task) -> Result<Outcome, Snap
                 failed: r.failed,
             }
         }
-        Task::Diff { a, b } => Outcome::Diffed(s.diff(&a, &b)?),
+        Task::Diff { a, b, of } => Outcome::Diffed(s.diff(&a, &b, &of)?),
     })
 }
 
@@ -242,6 +257,9 @@ mod tests {
             (t.target("a"), t.target("#1"), t.target("b"), t.target("x")),
             ("1".into(), "2".into(), "3".into(), String::new())
         );
+        let from = |at: &str| t.since(at).map(|s| s.0 + &s.1);
+        assert_eq!(from("#1").as_deref(), Some("23"));
+        assert_eq!(from("").as_deref(), Some("13"), "all turns");
         assert_eq!(
             (
                 t.taken_back("a").len(),

@@ -85,6 +85,8 @@ pub(crate) struct Shadow {
 const MOST_FILE: u64 = 10_485_760;
 /// More of a diff than this isn't shown.
 const MOST_DIFF: usize = 1_048_576;
+/// And of the names of files that Git is given on its command line.
+const MOST_ARGS: usize = 100_000;
 /// A project that has more to copy at once is left alone.
 const MOST_FILES: usize = 100_000;
 const MOST_BYTES: u64 = 2_147_483_648;
@@ -414,25 +416,29 @@ impl Shadow {
         Ok(read_changes(&self.git(&args, "")?))
     }
 
-    /// The changes as text.
-    pub fn diff(&self, a: &str, b: &str) -> Result<String, SnapError> {
+    /// The changes as text, of the files `of` if there are any.
+    pub fn diff(&self, a: &str, b: &str, of: &[String]) -> Result<String, SnapError> {
         if a == b {
             return Ok(String::new());
         }
-        let text = self.git(
-            &[
-                "diff-tree",
-                "-r",
-                "-p",
-                "-M",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                a,
-                b,
-            ],
-            "",
-        )?;
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff-tree",
+            "-r",
+            "-p",
+            "-M",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            a,
+            b,
+            "--",
+        ];
+        // More than a command line holds are not told apart.
+        if of.iter().map(String::len).sum::<usize>() < MOST_ARGS {
+            args.extend(of.iter().map(String::as_str));
+        }
+        let text = self.git(&args, "")?;
         Ok(cut_bytes(&text, MOST_DIFF))
     }
 
@@ -744,7 +750,11 @@ mod tests {
             names(&changes),
             "changed a +1 -0, deleted d/deep +0 -1, added new/f +1 -0, changed odd name\n\"é +1 -1"
         );
-        assert!(s.diff(&before.tree, &after.tree).unwrap().contains("+two"));
+        assert!(
+            s.diff(&before.tree, &after.tree, &[])
+                .unwrap()
+                .contains("+two")
+        );
         let p = s.plan(&[turn(&before, &after)]).unwrap();
         assert!(own(&p).len() == 4 && p.left.is_empty());
         let r = s.restore(&before.tree, &p.now.tree, &own(&p)).unwrap();
@@ -923,7 +933,9 @@ mod tests {
         let before = s.take().unwrap();
         fs::write(y.root.join("a"), "2\n").unwrap();
         let after = s.take().unwrap();
-        assert!(s.diff(&before.tree, &after.tree).unwrap().contains("+2"));
+        let text = |of: &[String]| s.diff(&before.tree, &after.tree, of).unwrap();
+        assert!(text(&[]).contains("+2"));
+        assert!(!text(&["no such file".into()]).contains("+2"));
         assert_eq!(
             s.restore(&before.tree, &after.tree, &["a".into()])
                 .unwrap()

@@ -355,7 +355,7 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Sessions => {}
+            Event::Sessions | Event::Settings => {}
             Event::Child {
                 call,
                 child: session,

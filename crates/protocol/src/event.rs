@@ -462,6 +462,8 @@ pub enum Event {
     /// began or ended to work or to wait, or its owner changed what is kept about it. It comes to
     /// everybody who asked for the list, with no session.
     Sessions,
+    /// A setting was changed, here or in another window. It comes to the same people.
+    Settings,
 }
 
 impl Event {

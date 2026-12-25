@@ -195,9 +195,14 @@ impl Chat {
 
     /// Gives the answer that `key` stands for. `false` when it stands for none, or it is too soon.
     pub fn answer_key(&mut self, key: char) -> bool {
+        self.answer_of(key).is_some_and(|at| self.answer(at))
+    }
+
+    /// Which answer to the question in view `key` stands for.
+    pub fn answer_of(&self, key: char) -> Option<usize> {
         let q = self.questions.first();
         let choices = q.map(|q| q.choices("")).unwrap_or_default();
-        let at = match (q.map(|q| &q.subject), key.to_digit(10)) {
+        match (q.map(|q| &q.subject), key.to_digit(10)) {
             // Fingers that know other programs of this kind count: yes, yes for the session, no.
             // The answer that holds for good has to be picked by its own key.
             (Some(Subject::Permission { .. }), Some(n)) => choices
@@ -207,8 +212,7 @@ impl Chat {
                 .nth((n as usize).wrapping_sub(1))
                 .map(|(i, _)| i),
             _ => choices.iter().position(|c| c.key == key),
-        };
-        at.is_some_and(|at| self.answer(at))
+        }
     }
 
     /// The answer to whether a tool may run that the message box holds as a word, by where it is and

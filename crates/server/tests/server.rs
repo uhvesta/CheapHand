@@ -1139,7 +1139,11 @@ async fn new_sessions_begin_as_the_settings_say() {
     let client = f.client.clone();
     let set =
         |key: &str, value: &str| client.call("settings.set", json!({"key": key, "value": value}));
+    // Another window looks as it is told to look here.
+    let mut other = r.front().await;
+    other.client.sessions("").await.unwrap();
     set("permissions", "ask").await.unwrap();
+    other.until(|e| matches!(e, Event::Settings)).await;
     let (old, was, asks) = began(&mut f, &r.new_session()).await;
     assert_eq!(asks, Permissions::Ask);
     set("permissions", "edits").await.unwrap();

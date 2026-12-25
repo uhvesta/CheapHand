@@ -22,7 +22,7 @@ const BUILTINS: &[Builtin] = &[
     c("autopilot", "[TASK]", "go on until the task is done"),
     c("intent", "[pin [TEXT]|unpin|clear|undo]", "work out what you want in a chat beside this one, and pin it to the session"),
     c("goal", "[GOAL|intent|resume|off]", "work until a check finds this met"),
-    c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the rules; Ctrl-P switches"),
+    c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the rules"),
     c("allow", "[project|everywhere] RULE", "let this run without asking"),
     c("ask", "[project|everywhere] RULE", "always ask about this"),
     c("deny", "[project|everywhere] RULE", "never run this"),
