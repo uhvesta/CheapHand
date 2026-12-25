@@ -60,8 +60,9 @@ pub(super) struct Pane {
     pub sought: Option<u64>,
     /// The one with the line over it that says what is new.
     news: Option<u64>,
-    /// What has the keys when they are at a block, by the key of its entry.
-    pub blocks: HashMap<u64, FocusHandle>,
+    /// What has the keys when they are at a block, by the key of its entry, and when it was last
+    /// drawn.
+    pub blocks: HashMap<u64, (u64, FocusHandle)>,
     /// Something was opened or folded at the end, which the list was at until then.
     held: bool,
 }
@@ -172,22 +173,25 @@ impl Pane {
         Some((all.get(part)?.clone(), all.len()))
     }
 
-    /// What takes the keys for the block of the entry `key`.
-    pub fn handle(&mut self, key: u64, cx: &mut Context<Shell>) -> FocusHandle {
-        if self.blocks.len() >= KEPT {
-            let there: HashSet<_> = self.items.iter().map(|i| i.key).collect();
-            let near = self.list.logical_scroll_top().item_ix;
-            let near = near.saturating_sub(KEPT / 4)..near + KEPT / 4;
-            let near: HashSet<_> = self.items[near.start.min(self.items.len())..]
-                .iter()
-                .take(near.len())
-                .map(|i| i.key)
-                .collect();
-            self.blocks
-                .retain(|k, _| there.contains(k) && (near.contains(k) || *k == key));
+    /// What takes the keys for the block of the entry `key`. This is asked for while the list is
+    /// drawn, so nothing can be asked of the list here.
+    pub fn handle(&mut self, key: u64, window: &Window, cx: &mut Context<Shell>) -> FocusHandle {
+        self.drawn += 1;
+        let used = self.drawn;
+        if let Some(b) = self.blocks.get_mut(&key) {
+            b.0 = used;
+            return b.1.clone();
         }
-        let new = || cx.focus_handle().tab_stop(true);
-        self.blocks.entry(key).or_insert_with(new).clone()
+        if self.blocks.len() >= KEPT {
+            let mut old: Vec<_> = self.blocks.iter().map(|(k, b)| (b.0, *k)).collect();
+            old.sort_unstable();
+            let old: HashSet<_> = old.into_iter().take(KEPT / 2).map(|o| o.1).collect();
+            self.blocks
+                .retain(|k, b| !old.contains(k) || b.1.is_focused(window));
+        }
+        let new = cx.focus_handle().tab_stop(true);
+        self.blocks.insert(key, (used, new.clone()));
+        new
     }
 
     /// The block before or after that of the entry `key`.

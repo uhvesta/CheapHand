@@ -299,6 +299,21 @@ impl Shell {
         true
     }
 
+    /// What had the keys isn't drawn any more: a block that was scrolled out of view, or a button
+    /// that went once it was pressed. Until something else has them no key would do anything.
+    pub(super) fn on_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((pane, _)) = self.block(window) {
+            self.leave_block(pane, window, cx);
+        } else if self
+            .store
+            .with_state(|d| d.page.is_none() && d.archive.is_none())
+        {
+            self.write_on(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+    }
+
     /// The keys go to the box under the conversation that has the block.
     fn leave_block(&mut self, pane: u64, window: &mut Window, cx: &mut Context<Self>) {
         let beside = |d: &Desk| d.in_view().beside.as_ref().is_some_and(|b| b.id == pane);
@@ -314,7 +329,7 @@ impl Shell {
         let mut all = self.panes.iter();
         all.find_map(|(id, p)| {
             let mut blocks = p.blocks.iter();
-            let on = blocks.find(|(_, f)| f.is_focused(window))?;
+            let on = blocks.find(|(_, b)| b.1.is_focused(window))?;
             Some((*id, *on.0))
         })
     }
@@ -332,7 +347,7 @@ impl Shell {
         let Some(next) = p.block_after(key, back) else {
             return false;
         };
-        p.handle(next, cx).focus(window, cx);
+        p.handle(next, window, cx).focus(window, cx);
         p.reveal(next);
         cx.notify();
         true

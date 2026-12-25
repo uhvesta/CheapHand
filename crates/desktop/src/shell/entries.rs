@@ -88,26 +88,26 @@ impl Shell {
     pub(super) fn entry(
         &mut self,
         at: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.entry_of(at, cx)
+        self.entry_of(at, window, cx)
     }
 
     /// The same in the conversation beside it.
     pub(super) fn entry_beside(
         &mut self,
         at: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.at_beside = true;
-        let e = self.entry_of(at, cx);
+        let e = self.entry_of(at, window, cx);
         self.at_beside = false;
         e
     }
 
-    fn entry_of(&mut self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn entry_of(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.clone();
         let beside = self.at_beside;
         store.with_state(|d| {
@@ -135,7 +135,8 @@ impl Shell {
                 return div().into_any_element();
             }
             let block = part == 0 && e.folds();
-            self.drawn.replace(block.then(|| pane.handle(e.key, cx)));
+            self.drawn
+                .replace(block.then(|| pane.handle(e.key, window, cx)));
             let n = c.sharing(at, false);
             let last = ends && at + n == c.entries.len();
             let news = c.news();

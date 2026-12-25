@@ -607,10 +607,8 @@ impl Shell {
                     .min_h(px(ROW))
                     .px_2()
                     .py(px(4.))
-                    // What it covers goes under it where there is no room beside it.
                     .flex()
-                    .flex_wrap()
-                    .gap_x_3()
+                    .gap_2()
                     .rounded(px(7.))
                     .text_size(px(13.))
                     .cursor_pointer()

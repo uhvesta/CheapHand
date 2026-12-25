@@ -385,6 +385,7 @@ impl Shell {
                 this.send(Action::Active(window.is_window_active()), window, cx);
             }),
             cx.observe_window_appearance(window, Self::keep_step),
+            cx.on_focus_lost(window, Self::on_lost),
         ];
         let setting_box = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = subscriptions;

@@ -215,3 +215,27 @@ fn what_is_marked_stays_marked_while_words_come_in() {
     more(&mut s, 10);
     assert_eq!(tops(&mut s), at);
 }
+
+#[test]
+fn a_long_session_has_many_blocks() {
+    let mut s = Scene::sized(900., 760., "light").readied();
+    s.all((0..400).flat_map(|i| {
+        let id = i.to_string();
+        [
+            answer("And."),
+            start(&id, "bash", "cargo test"),
+            end(&id, true, "tested\nexit 0", 900),
+        ]
+    }));
+    s.calm();
+    s.press("tab");
+    assert!(s.keys_at().starts_with("Block"));
+    // All of them come into view, and once the one with the keys is far away they aren't lost.
+    for _ in 0..90 {
+        s.scroll(12.);
+        s.image();
+    }
+    assert_eq!(s.keys_at(), "Message");
+    s.press("tab");
+    assert!(s.keys_at().starts_with("Block"));
+}
