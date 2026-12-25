@@ -566,14 +566,30 @@ impl Far {
                 }
             }
             After::Export(path) => {
-                let name = v["name"].as_str().unwrap_or("conversation.md");
-                let path = if path.is_empty() { name } else { &path };
+                let path = if path.is_empty() {
+                    export_name(v["name"].as_str().unwrap_or_default())
+                } else {
+                    &path
+                };
                 let at = std::env::current_dir().unwrap_or_default().join(path);
                 write_new(&at, v["text"].as_str().unwrap_or_default())?;
                 v = json!({"path": at.display().to_string()});
             }
         }
         Ok(v)
+    }
+}
+
+/// The name that the other machine gives a conversation, unless it would put it elsewhere than in
+/// this folder, or make it a file that something reads by itself.
+fn export_name(theirs: &str) -> &str {
+    let stem = theirs.strip_suffix(".md").unwrap_or_default();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let read = ["agents", "claude", "gemini"].contains(&stem.to_lowercase().as_str());
+    if stem.is_empty() || read || !stem.chars().all(plain) {
+        "conversation.md"
+    } else {
+        theirs
     }
 }
 
@@ -634,6 +650,24 @@ mod tests {
             ..Made::default()
         };
         Far::new("box".into(), made, None)
+    }
+
+    #[test]
+    fn another_machine_doesnt_say_where_a_conversation_goes() {
+        assert_eq!(export_name("Fix-the-tax.md"), "Fix-the-tax.md");
+        for bad in [
+            "",
+            ".md",
+            "/home/me/.zshenv",
+            "/home/me/x.md",
+            "../../x.md",
+            ".zshenv",
+            "Makefile",
+            "AGENTS.md",
+            "a\u{1b}[2J.md",
+        ] {
+            assert_eq!(export_name(bad), "conversation.md", "{bad:?}");
+        }
     }
 
     #[test]
