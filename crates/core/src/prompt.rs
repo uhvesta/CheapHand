@@ -15,6 +15,9 @@ pub(crate) const BASH: &str = "Run a bash command in the working directory, in a
 
 pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context in the same folder. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
 
+pub(crate) const SESSION: &str =
+    "\"new\" for a session of its own that the user can follow, or the id of one to send it this";
+
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 
 pub(crate) const READ: &str = "Read a file: its text, or a picture to look at. Of a long file you get the first lines and are told how to go on.";

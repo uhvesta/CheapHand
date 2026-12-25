@@ -4,10 +4,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_core::{Agent, CantStart, Config, Env, Start, delete_sessions, find_runtime};
+use cheaphand_core::{
+    Agent, CantStart, Config, Env, Errand, Start, Want, delete_sessions, find_runtime, save_about,
+};
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
-    BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
+    About, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
     ServerInfo, VERSION, event_line, fault_line, read_frame, reply_line,
 };
 use serde_json::{Value, json};
@@ -49,19 +51,27 @@ pub(crate) enum Note {
         session: String,
         h: Happened,
     },
+    Wants {
+        session: String,
+        want: Want,
+    },
     /// The session is over, and its files are written.
     Ended {
         session: String,
     },
 }
 
-struct Hub {
-    s: Serving,
+pub(crate) struct Hub {
+    pub(crate) s: Serving,
     env: Env,
     peers: HashMap<u64, Peer>,
-    live: HashMap<String, Live>,
+    pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
     later: Vec<(u64, Value, OpenSession)>,
+    /// What sessions want of others that are just closing.
+    pub(crate) held: Vec<(String, Errand)>,
+    /// Questions that wait, each with the session that asks.
+    pub(crate) asks: HashMap<String, String>,
     last_peer: u64,
     /// What whoever comes by the port has to say.
     token: String,
@@ -109,6 +119,8 @@ pub(crate) async fn run(
         peers: HashMap::new(),
         live: HashMap::new(),
         later: Vec::new(),
+        held: Vec::new(),
+        asks: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
@@ -150,13 +162,16 @@ pub(crate) async fn run(
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
         }
     }
+    // From here on nobody is taken in. One that knocks meanwhile, such as a client that was just let
+    // go of, would wait for an answer, and not every system tells it when the door is taken away.
+    drop((listener, port));
     h.live.values_mut().for_each(|l| l.commands = None);
     let until = Instant::now() + GOODBYE;
     while !h.live.is_empty() {
         let Ok(Some(n)) = timeout_at(until, inbox.recv()).await else {
             break;
         };
-        if matches!(n, Note::Happened { .. } | Note::Ended { .. }) {
+        if !matches!(n, Note::Line { .. } | Note::Left { .. }) {
             h.take(n);
         }
     }
@@ -192,6 +207,7 @@ impl Hub {
                 }
             }
             Note::Happened { session, h } => {
+                self.mind(&session, &h);
                 let Some(l) = self.live.get_mut(&session) else {
                     return;
                 };
@@ -205,9 +221,16 @@ impl Hub {
                 {
                     l.commands = None;
                 }
+                self.pass_up(&session, &h);
+                self.settle(&session, &h);
             }
+            Note::Wants { session, want } => self.wants(&session, want),
             Note::Ended { session } => {
                 self.live.remove(&session);
+                self.asks.retain(|_, s| *s != session);
+                for (by, e) in std::mem::take(&mut self.held) {
+                    self.wants(&by, Want::Child(e));
+                }
                 for (peer, id, o) in std::mem::take(&mut self.later) {
                     self.open(peer, id, o);
                 }
@@ -215,7 +238,7 @@ impl Hub {
         }
     }
 
-    fn publish(&mut self, session: &str, h: &Happened) {
+    pub(crate) fn publish(&mut self, session: &str, h: &Happened) {
         let line: Arc<str> = event_line(session, h).into();
         self.peers
             .retain(|_, p| !p.watching.iter().any(|w| w == session) || p.send(&line));
@@ -346,7 +369,7 @@ impl Hub {
                 let open = self.live.iter().filter(|(_, l)| l.open());
                 Task::List {
                     cwd: text("cwd"),
-                    open: open.map(|(i, l)| (i.clone(), l.working())).collect(),
+                    open: open.map(|(i, l)| self.here(i, l)).collect(),
                 }
             }
             "session.delete" => {
@@ -504,6 +527,16 @@ impl Hub {
                     },
                     message: e.to_string(),
                 })?;
+                self.may(&session, &c)?;
+                // What a session below asks can be answered here too.
+                let to = match &c {
+                    Command::Answer { id, .. } | Command::Reply { id, .. } => self.asks.get(id),
+                    _ => None,
+                };
+                let to = to
+                    .filter(|t| self.works_for(t, &session))
+                    .unwrap_or(&session);
+                let l = self.live.get(to).ok_or_else(closed)?;
                 if l.commands.as_ref().is_none_or(|t| t.send(c).is_err()) {
                     return Err(closed());
                 }
@@ -525,29 +558,53 @@ impl Hub {
             lines.into_iter().for_each(|l| self.send(peer, l));
             return self.watch(peer, o.resume);
         }
-        match self.start(&o) {
-            Ok((cwd, agent)) => {
-                let Agent {
-                    id: session,
-                    commands,
-                    mut events,
-                } = agent;
+        let started = self.start(&o).and_then(|s| self.launch(s));
+        match started {
+            Ok(session) => {
+                if !o.parent.is_empty() && o.resume.is_empty() {
+                    let about = About {
+                        parent: o.parent.clone(),
+                        ..About::default()
+                    };
+                    let _ = save_about(&self.s.home, &session, &about);
+                }
                 self.reply(peer, &id, Ok(opened(&session, false)));
-                self.live.insert(session.clone(), Live::new(cwd, commands));
-                self.watch(peer, session.clone());
-                let notes = self.notes.clone();
-                tokio::spawn(async move {
-                    while let Some(h) = events.recv().await {
-                        let _ = notes.send(Note::Happened {
-                            session: session.clone(),
-                            h,
-                        });
-                    }
-                    let _ = notes.send(Note::Ended { session });
-                });
+                self.watch(peer, session);
             }
             Err(e) => self.reply(peer, &id, Err(e)),
         }
+    }
+
+    /// Starts a session and passes on what comes from it.
+    pub(crate) fn launch(&mut self, mut s: Start) -> Result<String, RpcError> {
+        let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
+        let family = s.family.get_or_insert_default().clone();
+        let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
+        let Agent {
+            id: session,
+            commands,
+            mut events,
+            mut wants,
+            words,
+        } = agent;
+        let l = Live::new(cwd, commands, words, env, family);
+        self.live.insert(session.clone(), l);
+        let (notes, id) = (self.notes.clone(), session.clone());
+        tokio::spawn(async move {
+            loop {
+                let note = tokio::select! {
+                    biased;
+                    Some(want) = wants.recv() => Note::Wants { session: id.clone(), want },
+                    h = events.recv() => match h {
+                        Some(h) => Note::Happened { session: id.clone(), h },
+                        None => break,
+                    },
+                };
+                let _ = notes.send(note);
+            }
+            let _ = notes.send(Note::Ended { session: id });
+        });
+        Ok(session)
     }
 
     fn watch(&mut self, peer: u64, session: String) {
@@ -560,7 +617,7 @@ impl Hub {
         }
     }
 
-    fn start(&self, o: &OpenSession) -> Result<(String, Agent), RpcError> {
+    fn start(&self, o: &OpenSession) -> Result<Start, RpcError> {
         let cwd = if o.resume.is_empty() {
             folder_of(&o.cwd)?
         } else {
@@ -578,9 +635,13 @@ impl Hub {
             "CHEAPHAND_HOME".to_owned(),
             self.s.home.display().to_string(),
         );
-        let start = Start {
+        Ok(Start {
             env,
             cwd: cwd.clone(),
+            family: None,
+            side: false,
+            maker: String::new(),
+            depth: 0,
             resume: o.resume.clone(),
             model: o.model.clone(),
             effort: o.effort.clone(),
@@ -596,9 +657,7 @@ impl Hub {
             most_credits: o.most_credits,
             unattended: o.unattended,
             copilot: false,
-        };
-        let agent = cheaphand_core::start(start).map_err(|CantStart(why)| RpcError::failed(why))?;
-        Ok((cwd.display().to_string(), agent))
+        })
     }
 }
 

@@ -158,8 +158,14 @@ impl Session {
         }
     }
 
+    /// Waits for the end of the session's own turn, and not only of a sub-agent's.
     pub async fn idle(&mut self) {
-        self.until(|e| matches!(e, Event::Idle { .. })).await;
+        while self
+            .until(|e| matches!(e, Event::Idle { .. }))
+            .await
+            .agent
+            .is_some()
+        {}
     }
 
     /// Says something and waits for the end of the turn.
@@ -182,6 +188,7 @@ impl Session {
             id,
             commands,
             mut events,
+            ..
         } = self.agent;
         drop(commands);
         while timeout(PATIENCE, events.recv())

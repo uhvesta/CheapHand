@@ -269,6 +269,25 @@ pub enum Event {
         after: u64,
         summary: String,
     },
+    /// A part of the conversation was put aside: `text` stands for it, after a line that says where
+    /// it is. What was there is kept word for word under `id`.
+    Pill {
+        id: String,
+        label: String,
+        /// About how many tokens it held, and how many stand for it now.
+        before: u64,
+        after: u64,
+        text: String,
+    },
+    /// What a pill holds, as it happened.
+    PillRead {
+        id: String,
+        events: Vec<Event>,
+    },
+    /// What a pill held is back in its place.
+    PillGone {
+        id: String,
+    },
     Context {
         parts: Vec<ContextPart>,
         limit: u64,
@@ -318,6 +337,18 @@ pub enum Event {
         text: String,
     },
     Error {
+        text: String,
+    },
+    /// The call `call` of the `agent` tool is about the session `session`.
+    Child {
+        call: String,
+        session: String,
+        title: String,
+    },
+    /// A message from the session above, which this one works for.
+    Told {
+        session: String,
+        title: String,
         text: String,
     },
     /// The session is closed; nothing more comes.

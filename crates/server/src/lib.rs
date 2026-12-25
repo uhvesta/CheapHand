@@ -1,6 +1,7 @@
 //! The local server: sessions that any number of front ends can watch, behind a socket that only
 //! the user can open.
 
+mod family;
 mod folder;
 mod hub;
 mod live;

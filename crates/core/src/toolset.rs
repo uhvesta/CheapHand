@@ -29,6 +29,8 @@ pub(crate) struct Toolset {
     named: Vec<String>,
     /// MCP servers with their tools, `*` for all; `None` for every server there is.
     mcp: Option<Vec<(String, String)>>,
+    /// The tool `agent` can start sessions, and send them messages.
+    pub sessions: bool,
 }
 
 impl Toolset {
@@ -150,7 +152,16 @@ impl Toolset {
     pub fn declared(&self, timeout: u64) -> Vec<Tool> {
         self.own
             .iter()
-            .map(|(name, by)| declare(name, by, timeout))
+            .map(|(name, by)| {
+                let mut t = declare(name, by, timeout);
+                if self.sessions && *by == Doer::Agent {
+                    let session = json!({"type": "string", "description": prompt::SESSION});
+                    if let Some(p) = t.parameters.get_mut("properties") {
+                        p["session"] = session;
+                    }
+                }
+                t
+            })
             .collect()
     }
 }
@@ -167,7 +178,7 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
         ),
         (_, Doer::Agent) => (
             prompt::AGENT,
-            json!({"task": text(), "agent": {"type": "string", "description": "a named sub-agent, if one fits"}}),
+            json!({"task": text(), "agent": {"type": "string", "description": "a named sub-agent, if one fits"}, "background": {"type": "boolean"}}),
             &["task"],
         ),
         (_, Doer::Ask) => (

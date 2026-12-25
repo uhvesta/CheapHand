@@ -21,6 +21,8 @@ pub struct Say {
     after: Duration,
     /// The time between its words.
     pace: Duration,
+    /// How many letters of a call's arguments come at once; all of them for 0.
+    letters: usize,
 }
 
 pub fn says(text: &str) -> Say {
@@ -68,6 +70,11 @@ impl Say {
         Self { pace, ..self }
     }
 
+    /// Its calls come in piece by piece, so many letters at a time.
+    pub fn in_pieces(self, letters: usize) -> Self {
+        Self { letters, ..self }
+    }
+
     fn response(&self, n: usize) -> String {
         if self.status != 0 {
             let body = json!({"error": {"message": self.text, "type": "error"}}).to_string();
@@ -91,11 +98,21 @@ impl Say {
             out += &chunk(json!({"content": w}), Value::Null);
         }
         for (i, (tool, args)) in self.calls.iter().enumerate() {
-            let f = json!({"name": tool, "arguments": args.to_string()});
-            out += &chunk(
-                json!({"tool_calls": [{"index": i, "id": format!("call_{n}_{i}"), "type": "function", "function": f}]}),
-                Value::Null,
-            );
+            let args: Vec<char> = args.to_string().chars().collect();
+            let letters = if self.letters == 0 {
+                args.len()
+            } else {
+                self.letters
+            };
+            for (at, piece) in args.chunks(letters.max(1)).enumerate() {
+                let piece: String = piece.iter().collect();
+                let call = if at == 0 {
+                    json!({"index": i, "id": format!("call_{n}_{i}"), "type": "function", "function": {"name": tool, "arguments": piece}})
+                } else {
+                    json!({"index": i, "function": {"arguments": piece}})
+                };
+                out += &chunk(json!({"tool_calls": [call]}), Value::Null);
+            }
         }
         out += &chunk(
             json!({}),
@@ -237,7 +254,15 @@ async fn answer(
         l.push(serde_json::from_str(&body).unwrap_or_default());
         l.len()
     };
-    let say = whole(&script).next(&body);
+    let mut say = whole(&script).next(&body);
+    // The session that the request names last, which no script can know.
+    let last = body.rsplit("[session ").next().unwrap_or_default();
+    let last = last.split(' ').next().unwrap_or_default();
+    for (_, args) in &mut say.calls {
+        if args["session"] == "$SESSION" {
+            args["session"] = last.into();
+        }
+    }
     tokio::time::sleep(say.after).await;
     let response = say.response(n);
     if say.pace.is_zero() {

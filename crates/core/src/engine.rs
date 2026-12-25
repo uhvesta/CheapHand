@@ -3,6 +3,7 @@
 
 mod files;
 mod jobs;
+mod kids;
 mod subs;
 
 use std::collections::{HashMap, HashSet};
@@ -25,11 +26,13 @@ use uuid::Uuid;
 
 use self::files::Files;
 use self::jobs::Running;
+use self::kids::Kid;
 use self::subs::Sub;
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, rules_of, tier_of,
 };
+use crate::family::{Family, Want, Word};
 use crate::job::News;
 use crate::json::Json;
 use crate::judge::judge;
@@ -85,6 +88,14 @@ pub struct Start {
     pub unattended: bool,
     /// Copilot, also where the settings name another provider: to sign in to it.
     pub copilot: bool,
+    /// Those that it shares the places for agents with. Without one it can't start sessions,
+    /// because nobody is there to open them.
+    pub family: Option<Family>,
+    /// A chat beside another session, which starts none of its own.
+    pub side: bool,
+    /// The session whose agent started this one, and how many levels of agents are above it.
+    pub maker: String,
+    pub depth: u64,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -98,6 +109,9 @@ pub struct Agent {
     pub id: String,
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::UnboundedReceiver<Happened>,
+    /// What it wants of the sessions around it, and what it hears from them.
+    pub wants: mpsc::UnboundedReceiver<Want>,
+    pub words: mpsc::UnboundedSender<Word>,
 }
 
 impl Agent {
@@ -203,6 +217,16 @@ struct Engine {
     subs: Vec<Sub>,
     /// Those that wait for a place, each with the session that asked for it.
     waiting_subs: Vec<(String, AgentSpec)>,
+    /// Sessions that do something for this one.
+    kids: Vec<Kid>,
+    family: Option<Family>,
+    wants: mpsc::UnboundedSender<Want>,
+    /// How many levels of agents are above this session.
+    depth: u64,
+    /// It works for the session above.
+    hired: bool,
+    /// What it used when that was last told.
+    reported: Option<Spent>,
     count: u64,
     files: Files,
     /// The model's commands, which wait until the files are copied.
@@ -336,6 +360,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         })?;
         Some(p.clone())
     };
+    let depth = if known.is_some() { old.depth } else { s.depth };
     let opts = CoreOptions {
         home: c.home.clone(),
         profiles: Arc::new(profiles),
@@ -350,7 +375,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         most_credits: s.most_credits.unwrap_or(c.most_credits),
         plan_model: c.plan_model.clone(),
         builtins: c.tools.clone(),
-        agents: c.agents,
+        agents: c.agents && depth < c.agent_depth,
+        sessions: s.family.is_some() && !s.side,
         questions: c.questions && !s.unattended,
         child: false,
         own_provider: provider.is_some(),
@@ -421,6 +447,17 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
 
     let (commands, from_user) = mpsc::unbounded_channel();
     let (out, events) = mpsc::unbounded_channel();
+    let (wants, from_agent) = mpsc::unbounded_channel();
+    let (words, to_agent) = mpsc::unbounded_channel();
+    let origin = if s.maker.is_empty() {
+        old.origin
+    } else {
+        Origin {
+            from: s.maker,
+            how: "agent".to_owned(),
+            at: String::new(),
+        }
+    };
     for text in &kit.notes {
         let _ = out.send(Event::Note { text: text.clone() }.into());
     }
@@ -455,7 +492,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             mcp: kit.mcp.clone(),
             hook_dirs,
             kit: Arc::new(kit),
-            origin: old.origin,
+            origin,
             agent,
             from: Instant::now(),
             inbox,
@@ -467,6 +504,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             jobs: HashMap::new(),
             subs: Vec::new(),
             waiting_subs: Vec::new(),
+            kids: Vec::new(),
+            family: s.family,
+            wants,
+            depth,
+            hired: false,
+            // What an earlier run used was counted then.
+            reported: s.resume.is_empty().then(Spent::default),
             count: 0,
             files,
             held: Vec::new(),
@@ -474,12 +518,14 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             ended: false,
             c,
         };
-        e.run(from_user, news, asks).await;
+        e.run(from_user, news, asks, to_agent).await;
     });
     Ok(Agent {
         id,
         commands,
         events,
+        wants: from_agent,
+        words,
     })
 }
 
@@ -497,7 +543,9 @@ impl Engine {
         mut commands: mpsc::UnboundedReceiver<Command>,
         mut inbox: mpsc::UnboundedReceiver<Inbox>,
         mut asks: mpsc::UnboundedReceiver<(String, Wanted)>,
+        mut words: mpsc::UnboundedReceiver<Word>,
     ) {
+        let mut places = self.family.as_ref().map(Family::news);
         self.with_core(|c, _, fx| c.start(fx)).await;
         self.begin_files();
         while !self.ended {
@@ -516,6 +564,8 @@ impl Engine {
                     Some(c) => self.command(c).await,
                     None => break,
                 },
+                Some(w) = words.recv() => self.word(w).await,
+                () = freed(&mut places) => self.end_subs().await,
                 () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
                 () = self.runtime.ended() => {
                     self.tell(Event::Error { text: "The Copilot runtime ended.".to_owned() });
@@ -523,9 +573,16 @@ impl Engine {
                 }
             }
         }
+        if let Some(f) = &self.family {
+            f.set(&self.core.session, 0);
+        }
         self.stop_jobs("ended with the session", |_| true).await;
         self.finish_files(&mut inbox).await;
         self.sessions.clear();
+        for s in &self.subs {
+            let id = s.core.session.as_str();
+            let _ = self.runtime.client.delete_session(&id.into()).await;
+        }
         self.runtime.stop().await;
         let _ = self.out.send(Event::Stopped.into());
     }
@@ -671,6 +728,12 @@ impl Engine {
                 })
                 .await;
             }
+            Command::Say { agent, text } => self.say_to_sub(&agent, text).await,
+            Command::Report { agent } => self.report_sub(&agent).await,
+            Command::Halt { agent } => {
+                self.halt_kid(&agent);
+                self.halt_sub(&agent).await;
+            }
             Command::Points
             | Command::Fork { .. }
             | Command::Plan { .. }
@@ -799,9 +862,16 @@ impl Engine {
         }
         for id in fx.kill_tasks {
             self.kill_task(&id);
+            if let Some(call) = self.sub_named(&id) {
+                Box::pin(self.halt_sub(&call)).await;
+            } else if let Some(call) = self.kid_named(&id) {
+                self.halt_kid(&call);
+            }
         }
         for call in fx.detach {
             self.detach(&call);
+            Box::pin(self.sub_goes_on(&call)).await;
+            Box::pin(self.kid_goes_on(&call)).await;
         }
         for (rule, remove) in fx.keep {
             if let Err(e) = keep_rule(&self.c, &self.kit.place.main, &rule, remove) {
@@ -861,6 +931,7 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
+            depth: self.depth,
         };
         // It works all the same; it only won't be in the list.
         let _ = save_session(&core.opts.home, &info);
@@ -1008,6 +1079,16 @@ impl Engine {
             }
         }
     }
+}
+
+/// A place may have become free in another session.
+async fn freed(news: &mut Option<tokio::sync::watch::Receiver<HashMap<String, usize>>>) {
+    if let Some(n) = news
+        && n.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, String> {

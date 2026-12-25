@@ -287,6 +287,8 @@ impl Core {
                     text,
                 });
             }
+            Ask::PillKeep { label, text } => self.keep_pill(r, label, &text, fx),
+            Ask::PillBack { id } => self.put_back(r, &id, fx),
             Ask::SwapEmpty => self.swap_emptied(fx),
             Ask::SwapImport => fx.call("session.getMessages", self.of(json!({})), Ask::SwapPoints),
             Ask::SwapPoints => self.swap_placed(r, now, fx),
@@ -351,6 +353,10 @@ impl Core {
                 fx.error(why);
                 self.failed = true;
                 self.turn_over(false, now, fx);
+            }
+            Ask::PillKeep { .. } | Ask::PillBack { .. } => {
+                self.compacting = false;
+                fx.error(why);
             }
             Ask::Compact | Ask::SwapCompact => self.summarized(Err(why), now, fx),
             Ask::Tools { show } => self.room(show, fx),

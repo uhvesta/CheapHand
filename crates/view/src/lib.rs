@@ -16,7 +16,7 @@ pub use brief::Brief;
 pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};
 pub use code::{Token, highlight};
 pub use commands::{Builtin, builtins};
-pub use entry::{Body, Call, CallState, Entry, Shown, Step};
+pub use entry::{Body, Call, CallState, Entry, Pill, Shown, Step};
 pub use find::Found;
 pub use history::History;
 pub use menu::{Item, Menu, Pick};

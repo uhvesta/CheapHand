@@ -16,6 +16,9 @@ pub fn markdown_of(title: &str, log: &[Happened]) -> String {
     );
     for h in log.iter().filter(|h| h.agent.is_none()) {
         match &h.event {
+            Event::Told { title, text, .. } => {
+                out.push_str(&format!("\n## From {title}\n\n{}\n", text.trim()));
+            }
             Event::User { text } => out.push_str(&format!("\n## You\n\n{}\n", text.trim())),
             Event::Answer { text } => out.push_str(&format!("\n{}\n", text.trim())),
             Event::ToolStart { tool, args, .. } => {

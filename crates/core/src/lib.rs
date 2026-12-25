@@ -3,6 +3,7 @@ mod config;
 mod core;
 mod engine;
 mod export;
+mod family;
 mod files;
 mod filetools;
 mod glob;
@@ -37,6 +38,7 @@ pub use cheaphand_text as text;
 pub use config::{Config, ConfigError, Env, home_dir, make_home, own_env};
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::markdown_of;
+pub use family::{Errand, Family, Want, Word, looser};
 pub use files::project_files;
 pub use install::{
     AddedPlugin, InstallError, Offer, add_plugin, is_own_plugin, plugin_source, remove_plugin,
@@ -53,6 +55,7 @@ pub use settings::{SettingError, describe as describe_settings, set as set_setti
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};
 pub use store::{
-    Origin, SessionInfo, list_sessions, load_session, log_path, now_ms, open_log, sweep_output,
+    Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
+    save_about, sweep_output,
 };
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

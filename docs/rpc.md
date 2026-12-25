@@ -186,3 +186,16 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 `code` is JSON-RPC's: `-32700` for a line that isn't JSON, `-32601` for an unknown method, `-32602` for bad parameters, and `1` for anything else, with a `message` a user can read.
 
 In Rust, the crate `cheaphand-client` is a client, `cheaphand-protocol` has every method and event as a type, and `cheaphand-view` keeps what a front end shows of a session.
+
+## Sessions that work for others
+
+The model's tool `agent` starts a sub-agent, or with `session` a session of its own that stands
+under the one that asked. What either does comes in the asking session with `agent`, the id of the
+call. `child` says which session a call is about, and `told` in that session is a message from the
+one above. A question from below can be answered in any session above it by its id.
+
+- `session.say {agent, text}`: to a sub-agent. While it works it hears it at its next step;
+  afterwards it goes on with its conversation, and whoever started it isn't told.
+- `session.report {agent}`: tells whoever started it what the sub-agent said last.
+- `session.halt {agent}`: stops it, and those under it.
+- `session.open` with `parent`: an empty session under that one.

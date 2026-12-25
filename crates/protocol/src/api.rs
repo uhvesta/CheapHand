@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentMode, Permissions};
+use crate::{About, AgentMode, Permissions};
 
 /// The answer to `server.info`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,8 +30,8 @@ pub struct SessionEntry {
     /// When it was last used, in milliseconds of Unix time, and how long ago that is.
     pub used: u64,
     pub ago: u64,
-    /// For one that was made from another: that one's id, `fork` or `rewind`, and the message it
-    /// stops before.
+    /// For one that was made from another: that one's id, `fork`, `rewind` or `agent`, and the
+    /// message it stops before.
     pub from: String,
     pub how: String,
     pub at: String,
@@ -39,6 +39,15 @@ pub struct SessionEntry {
     pub left: bool,
     pub open: bool,
     pub working: bool,
+    /// It waits for an answer.
+    pub asks: bool,
+    /// Its last turn ended with an error.
+    pub failed: bool,
+    /// The machine that it is on, which a front end that knows several fills in.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    #[serde(skip_serializing_if = "About::is_empty")]
+    pub about: About,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +64,9 @@ pub struct OpenSession {
     pub cwd: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub resume: String,
+    /// The session that a new one is to stand under.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub parent: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
     #[serde(skip_serializing_if = "String::is_empty")]

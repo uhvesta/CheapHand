@@ -56,11 +56,13 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         most_credits: t.max_credits,
         unattended: true,
         copilot: false,
+        ..Start::default()
     };
     let Agent {
         id,
         commands,
         mut events,
+        ..
     } = start(s)?;
     let format = t.format();
     // "/goal X" works toward a goal, as it does in a session.

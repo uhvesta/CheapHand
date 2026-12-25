@@ -6,6 +6,7 @@ mod drive;
 mod events;
 mod login;
 mod permit;
+mod pills;
 mod replies;
 mod swap;
 
@@ -85,6 +86,14 @@ pub(crate) enum Ask {
     },
     /// The steps that put another context in place.
     SwapAbort,
+    /// The whole conversation, to put it aside or to put back what was.
+    PillKeep {
+        label: String,
+        text: String,
+    },
+    PillBack {
+        id: String,
+    },
     SwapEmpty,
     SwapImport,
     SwapPoints,
@@ -170,6 +179,10 @@ pub(crate) struct AgentSpec {
     pub task: String,
     /// The named agent that is asked for, or empty.
     pub kind: String,
+    /// Whoever asks goes on, and hears of it when it is done.
+    pub background: bool,
+    /// Empty for a sub-agent, `new` for a session of its own, or the id of one to send it to.
+    pub session: String,
 }
 
 /// A tool call for a second model to look at.
@@ -270,6 +283,8 @@ pub(crate) struct CoreOptions {
     /// Offer the model the tools `agent` and `ask`.
     pub agents: bool,
     pub questions: bool,
+    /// The tool `agent` can start sessions too.
+    pub sessions: bool,
     /// It works for another agent.
     pub child: bool,
     /// The models come from a provider with the user's own key.
@@ -286,7 +301,7 @@ pub(crate) struct CoreOptions {
 
 /// What a tool's command took of the context, and when.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Spent {
+pub struct Spent {
     input: u64,
     output: u64,
     cached: u64,
@@ -364,6 +379,10 @@ pub(crate) struct Core {
     seen: HashSet<String>,
     /// The first event of the conversation: truncating there empties it.
     first: String,
+    /// The records to put in place, where they are known better than `items` has them.
+    raw: Option<Value>,
+    /// What to tell once it is in place.
+    placed: Option<Event>,
     /// The context file as it was last written.
     written: String,
     edited: Option<Vec<Item>>,
@@ -505,6 +524,7 @@ impl Core {
             o.questions,
             &o.builtins,
         );
+        self.tools.sessions = o.sessions;
         self.profile = Some(p);
     }
 
@@ -620,7 +640,15 @@ impl Core {
             Command::Models => self.list_models(fx),
             Command::Quota if self.opts.own_provider => {}
             Command::Quota => fx.call("account.getQuota", json!({}), Ask::Quota),
-            Command::Compact { focus } => self.compact_now(&focus, fx),
+            Command::Compact { focus, with, label } => {
+                if with.trim().is_empty() {
+                    self.compact_now(&focus, fx);
+                } else {
+                    self.begin_pill(label, with, fx);
+                }
+            }
+            Command::ReadPill { id } => self.read_pill(&id, fx),
+            Command::Uncompact { id } => self.uncompact(&id, fx),
             Command::Context if self.ready => self.ask_room(true, fx),
             Command::Rename { title } => {
                 self.title = first_line(&title, 80);
@@ -674,6 +702,8 @@ impl Core {
             }
             Command::Background { call } => fx.detach.push(call),
             Command::Kill { id } => fx.kill_tasks.push(id),
+            // The engine has them.
+            Command::Say { .. } | Command::Report { .. } | Command::Halt { .. } => {}
             Command::AddDir { path } => self.add_dir(&path, fx),
             Command::Mcp if self.ready => fx.call(
                 "session.mcp.list",
@@ -974,6 +1004,8 @@ impl Core {
                     call,
                     task: args.text("task").to_owned(),
                     kind: args.text("agent").to_owned(),
+                    background: args.flag("background"),
+                    session: args.text("session").trim().to_owned(),
                 });
             }
             Doer::Ask => return self.ask_user(call, args, fx),
@@ -1130,10 +1162,14 @@ impl Core {
         self.push_tasks(fx);
         let d = JobDone {
             text: so_far.to_owned(),
-            status: format!(
-                "running in the background as {}; its output goes to {}",
-                t.id, t.log
-            ),
+            status: if t.log.is_empty() {
+                format!("at work as {}; you are told when it is done", t.id)
+            } else {
+                format!(
+                    "running in the background as {}; its output goes to {}",
+                    t.id, t.log
+                )
+            },
             ok: true,
             ..JobDone::default()
         };
@@ -1164,7 +1200,12 @@ impl Core {
             d.status,
             duration(d.ms)
         );
-        // The model hears of it at once, unless the user has stopped it or it is somewhere in between.
+        self.hear(text, now, fx);
+    }
+
+    /// The model hears of something at once, unless the user has stopped it or it is somewhere in
+    /// between. Then it comes with the next message.
+    pub fn hear(&mut self, text: String, now: u64, fx: &mut Fx) {
         if self.ready
             && self.stage == Stage::None
             && !self.stopping

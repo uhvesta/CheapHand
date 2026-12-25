@@ -5,13 +5,17 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{Engine, ask_only};
-use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner};
+use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::store::session_dir;
+use crate::text::first_line;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
 /// its own doesn't count, or six that each hand something on would wait for ever.
-const MOST: usize = 6;
+pub(super) const MOST: usize = 6;
+
+/// How many that are done can still be talked to. Of others only what was said stays.
+const KEPT: usize = 12;
 
 pub(super) struct Sub {
     pub core: Core,
@@ -24,12 +28,22 @@ pub(super) struct Sub {
     pub commands: u64,
     /// How it ended, once it has, and whether well.
     ended: Option<(String, bool)>,
+    /// Whoever started it has its answer. It goes on only if somebody talks to it.
+    told: bool,
+    /// Its name among what runs in the background, if whoever started it goes on meanwhile.
+    pub task: Option<String>,
+}
+
+impl Sub {
+    fn works(&self) -> bool {
+        !self.told || self.core.busy
+    }
 }
 
 impl Engine {
     /// Starts a sub-agent for the session `parent`, or keeps it for later when many are at work.
     pub(super) async fn start_sub(&mut self, parent: &str, spec: AgentSpec) {
-        if self.subs_at_work() >= MOST {
+        if !self.has_place() {
             return self.waiting_subs.push((parent.to_owned(), spec));
         }
         self.begin_sub(parent, spec).await;
@@ -40,6 +54,13 @@ impl Engine {
         if self.core.is_spent() {
             let text = "The credits for this are used up.".to_owned();
             return self.refuse_sub(parent, &spec, text).await;
+        }
+        if !spec.session.is_empty() {
+            if parent != self.core.session || !self.core.opts.sessions {
+                let text = "Only a sub-agent can be started here.".to_owned();
+                return self.refuse_sub(parent, &spec, text).await;
+            }
+            return self.begin_kid(spec);
         }
         let kind = self
             .kit
@@ -59,6 +80,7 @@ impl Engine {
             role: of_child(kind.as_ref()),
             agents: nests,
             questions: false,
+            sessions: false,
             child: true,
             shared_tokens: Vec::new(),
             ..self.core.opts.clone()
@@ -84,6 +106,7 @@ impl Engine {
             &mut fx,
         );
         let who = core.session.clone();
+        let (call, background) = (spec.call.clone(), spec.background);
         self.subs.push(Sub {
             core,
             parent: parent.to_owned(),
@@ -93,18 +116,28 @@ impl Engine {
             answer: String::new(),
             commands: 0,
             ended: None,
+            told: false,
+            task: None,
         });
         Box::pin(self.apply(&who, fx)).await;
+        if background {
+            self.sub_goes_on(&call).await;
+        }
     }
 
     /// How many levels a session is below the main one.
     fn depth_of(&self, who: &str) -> u64 {
         let sub = self.subs.iter().find(|s| s.core.session == who);
-        sub.map_or(0, |s| s.depth)
+        sub.map_or(self.depth, |s| s.depth)
+    }
+
+    pub(super) fn is_sub(&self, call: &String) -> bool {
+        self.subs.iter().any(|s| s.spec.call == *call)
+            || self.waiting_subs.iter().any(|w| w.1.call == *call)
     }
 
     /// How many hold a place: all but those whose every open call is a sub-agent of their own.
-    fn subs_at_work(&self) -> usize {
+    pub(super) fn subs_at_work(&self) -> usize {
         let theirs = |who: &str, call: &String| {
             let started = self.subs.iter().map(|s| (&s.parent, &s.spec.call));
             let waiting = self.waiting_subs.iter().map(|(p, s)| (p, &s.call));
@@ -114,7 +147,82 @@ impl Engine {
             let open = s.core.open_calls();
             !open.is_empty() && open.iter().all(|c| theirs(&s.core.session, c))
         };
-        self.subs.len() - self.subs.iter().filter(rests).count()
+        self.subs.iter().filter(|s| s.works() && !rests(s)).count()
+    }
+
+    /// Whoever started a sub-agent goes on, and hears of it when it is done.
+    pub(super) async fn sub_goes_on(&mut self, call: &str) {
+        let waits = |s: &&mut Sub| s.spec.call == call && !s.told && s.task.is_none();
+        let Some(s) = self.subs.iter_mut().find(waits) else {
+            return;
+        };
+        self.count += 1;
+        let id = format!("agent-{}", self.count);
+        s.task = Some(id.clone());
+        let parent = s.parent.clone();
+        let t = Started {
+            call: call.to_owned(),
+            id,
+            command: first_line(&s.spec.task, 60),
+            log: String::new(),
+        };
+        Box::pin(self.with(&parent, |c, now, fx| c.task_started(&t, "", now, fx))).await;
+    }
+
+    /// Says something to a sub-agent: at its next step while it works, and otherwise it goes on
+    /// with its conversation.
+    pub(super) async fn say_to_sub(&mut self, call: &str, text: String) {
+        let Some(who) = self.sub_of(call) else {
+            return self.tell(Event::Error {
+                text: "That sub-agent can't be talked to any more.".to_owned(),
+            });
+        };
+        let c = Command::Prompt { text, queue: false };
+        self.with(&who, |core, now, fx| core.command(c, now, fx))
+            .await;
+    }
+
+    /// Gives whoever started a sub-agent what it said last.
+    pub(super) async fn report_sub(&mut self, call: &str) {
+        let Some(s) = self.subs.iter().find(|s| s.spec.call == call && s.told) else {
+            return;
+        };
+        let text = format!(
+            "The sub-agent for `{}` was asked more, and now says:\n\n{}",
+            first_line(&s.spec.task, 60),
+            s.answer
+        );
+        // The conversation it was started from may have gone on as a copy.
+        let parent = if self.core_of(&s.parent).is_some() {
+            s.parent.clone()
+        } else {
+            self.core.session.clone()
+        };
+        self.with(&parent, |c, now, fx| c.hear(text, now, fx)).await;
+    }
+
+    /// Stops one sub-agent, with what is under it.
+    pub(super) async fn halt_sub(&mut self, call: &str) {
+        const WHY: &str = "stopped by the user";
+        let Some(who) = self.sub_of(call) else { return };
+        self.stop_below(who.clone(), Some(call.to_owned()), WHY, true);
+        self.with(&who, |c, now, fx| c.command(Command::Abort, now, fx))
+            .await;
+        self.stop_jobs(WHY, |j| j.who == who).await;
+    }
+
+    fn sub_of(&self, call: &str) -> Option<String> {
+        let s = self.subs.iter().find(|s| s.spec.call == call)?;
+        Some(s.core.session.clone())
+    }
+
+    /// The sub-agent with this name in the background.
+    pub(super) fn sub_named(&self, task: &str) -> Option<String> {
+        let s = self
+            .subs
+            .iter()
+            .find(|s| !s.told && s.task.as_deref() == Some(task))?;
+        Some(s.spec.call.clone())
     }
 
     async fn refuse_sub(&mut self, parent: &str, spec: &AgentSpec, text: String) {
@@ -128,7 +236,7 @@ impl Engine {
         self.answer_for(parent, spec, d).await;
     }
 
-    async fn answer_for(&mut self, parent: &str, spec: &AgentSpec, d: JobDone) {
+    pub(super) async fn answer_for(&mut self, parent: &str, spec: &AgentSpec, d: JobDone) {
         Box::pin(self.with(parent, |c, now, fx| {
             c.job_done(&spec.call, Runner::Model, &spec.task, d, now, fx)
         }))
@@ -149,7 +257,6 @@ impl Engine {
             Event::Idle { aborted } => {
                 let how = if *aborted { "stopped" } else { "done" };
                 s.ended.get_or_insert((how.to_owned(), !aborted));
-                return;
             }
             Event::Error { text } => {
                 // Its session didn't open, or the model failed.
@@ -158,7 +265,11 @@ impl Engine {
                 }
                 s.ended.get_or_insert(("failed".to_owned(), false));
             }
-            Event::ToolStart { .. }
+            Event::User { .. }
+            | Event::Delta { .. }
+            | Event::Thinking { .. }
+            | Event::Busy
+            | Event::ToolStart { .. }
             | Event::ToolOutput { .. }
             | Event::ToolEnd { .. }
             | Event::Permission { .. }
@@ -175,63 +286,94 @@ impl Engine {
 
     /// Gives the answers of sub-agents that are done to the agent that asked, and lets go of them.
     pub(super) async fn end_subs(&mut self) {
-        while let Some(at) = self.subs.iter().position(|s| s.ended.is_some()) {
-            let s = self.subs.remove(at);
-            let (how, ok) = s.ended.unwrap_or_default();
+        while let Some(s) = self.subs.iter_mut().find(|s| s.ended.is_some()) {
+            let (how, ok) = s.ended.take().unwrap_or_default();
+            if std::mem::replace(&mut s.told, true) {
+                continue;
+            }
+            let (who, parent, spec) = (s.core.session.clone(), s.parent.clone(), s.spec.clone());
+            let (task, answer) = (s.task.take(), s.answer.clone());
+            let (commands, ms) = (s.commands, s.from.elapsed().as_millis() as u64);
             // It may have failed while its own were at work.
             let why = format!("stopped, since the sub-agent above {how}");
-            self.stop_below(s.core.session.clone(), Some(s.spec.call.clone()), &why);
-            self.let_go_of(&s.core.session);
+            self.stop_below(who.clone(), Some(spec.call.clone()), &why, true);
+            if how == "failed" {
+                self.subs.retain(|s| s.core.session != who);
+                self.let_go_of(&who);
+            } else {
+                self.rest(&who);
+            }
             let status = format!(
                 "agent {how}, {} command{}",
-                s.commands,
-                if s.commands == 1 { "" } else { "s" }
+                commands,
+                if commands == 1 { "" } else { "s" }
             );
             let d = JobDone {
-                text: s.answer,
+                text: answer,
                 status,
                 ok,
-                ms: s.from.elapsed().as_millis() as u64,
+                ms,
                 ..JobDone::default()
             };
-            self.answer_for(&s.parent, &s.spec, d).await;
+            match task {
+                Some(id) => {
+                    Box::pin(self.with(&parent, |c, now, fx| c.task_ended(&id, &d, now, fx))).await;
+                }
+                None => self.answer_for(&parent, &spec, d).await,
+            }
         }
-        while self.subs_at_work() < MOST {
+        while self.subs.iter().filter(|s| !s.works()).count() > KEPT {
+            let Some(at) = self.subs.iter().position(|s| !s.works()) else {
+                break;
+            };
+            let s = self.subs.remove(at);
+            self.let_go_of(&s.core.session);
+        }
+        while self.has_place() {
             // The deepest first: what is begun ends before more is begun.
             let deepest = self.waiting_subs.iter().map(|w| self.depth_of(&w.0)).max();
-            let Some(deepest) = deepest else { return };
+            let Some(deepest) = deepest else { break };
             let next = |w: &(String, AgentSpec)| self.depth_of(&w.0) == deepest;
             let Some(at) = self.waiting_subs.iter().position(next) else {
-                return;
+                break;
             };
             let (parent, spec) = self.waiting_subs.remove(at);
             self.begin_sub(&parent, spec).await;
         }
+        self.count_in();
+    }
+
+    /// Its turn is over, but it can still be talked to.
+    fn rest(&mut self, session: &str) {
+        self.drop_jobs(session);
+        self.held.retain(|h| h.0 != session);
+        self.tools.clear(session);
+        self.permits.clear(session);
     }
 
     fn let_go_of(&mut self, session: &str) {
-        self.drop_jobs(session);
-        self.held.retain(|h| h.0 != session);
+        self.rest(session);
         self.sessions.remove(session);
-        self.tools.clear(session);
-        self.permits.clear(session);
         ask_only(&self.runtime.client, "session.delete", session);
     }
 
     pub(super) fn stop_subs(&mut self, why: &str) {
-        self.stop_below(self.core.session.clone(), None, why);
+        self.stop_below(self.core.session.clone(), None, why, false);
+        self.stop_kids(why);
     }
 
     /// Stops the sub-agents of a session, and theirs with them. `call` is what started it, if it
-    /// is a sub-agent itself.
-    fn stop_below(&mut self, session: String, call: Option<String>, why: &str) {
+    /// is a sub-agent itself. Those in the background are only stopped with `all`.
+    fn stop_below(&mut self, session: String, call: Option<String>, why: &str, all: bool) {
         let mut above = vec![(session, call)];
         let mut ends = Vec::new();
         while let Some((who, agent)) = above.pop() {
             for (_, s) in self.waiting_subs.extract_if(.., |w| w.0 == who) {
                 ends.push((agent.clone(), s.call, 0));
             }
-            while let Some(at) = self.subs.iter().position(|s| s.parent == who) {
+            while let Some(at) = self.subs.iter().position(|s| {
+                s.parent == who && !s.told && (all || agent.is_some() || s.task.is_none())
+            }) {
                 let s = self.subs.remove(at);
                 self.let_go_of(&s.core.session);
                 let ms = s.from.elapsed().as_millis() as u64;

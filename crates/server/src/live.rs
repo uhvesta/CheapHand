@@ -2,11 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use cheaphand_protocol::{Command, Event, Happened};
+use cheaphand_core::{Env, Family, Word};
+use cheaphand_protocol::{Command, Event, Happened, Permissions};
 use tokio::sync::mpsc;
 
 /// How much of a running command's output is kept.
 const MOST_OUTPUT: usize = 256 << 10;
+
+/// How far back the last word of a sub-agent is looked for.
+const NEAR: usize = 64;
 
 pub(crate) struct Live {
     pub cwd: String,
@@ -19,6 +23,25 @@ pub(crate) struct Live {
     tasks: bool,
     /// The user's own commands that run.
     own: Vec<String>,
+    /// The sessions that wait for what this one does, each with its call.
+    pub errands: Vec<Errand>,
+    /// What it hears from other sessions.
+    pub words: mpsc::UnboundedSender<Word>,
+    /// Its environment, and its share of the places for agents.
+    pub env: Env,
+    pub family: Family,
+    pub permissions: Permissions,
+    /// The last answer, and what went wrong since the last message.
+    pub answer: String,
+    pub wrong: String,
+}
+
+/// Something that a session does for the one above.
+pub(crate) struct Errand {
+    pub to: String,
+    pub call: String,
+    /// It has the message. Before that an end is that of an earlier turn.
+    pub heard: bool,
 }
 
 /// The name of an event that only matters until the next of its kind.
@@ -53,9 +76,22 @@ fn momentary(e: &Event) -> bool {
 }
 
 impl Live {
-    pub fn new(cwd: String, commands: mpsc::UnboundedSender<Command>) -> Self {
+    pub fn new(
+        cwd: String,
+        commands: mpsc::UnboundedSender<Command>,
+        words: mpsc::UnboundedSender<Word>,
+        env: Env,
+        family: Family,
+    ) -> Self {
         Self {
             cwd,
+            words,
+            env,
+            family,
+            errands: Vec::new(),
+            permissions: Permissions::default(),
+            answer: String::new(),
+            wrong: String::new(),
             commands: Some(commands),
             log: Vec::new(),
             state: BTreeMap::new(),
@@ -67,7 +103,7 @@ impl Live {
 
     /// Whether the model or a command is at work.
     pub fn working(&self) -> bool {
-        self.busy || self.tasks || !self.own.is_empty()
+        self.busy || self.tasks || !self.own.is_empty() || !self.errands.is_empty()
     }
 
     /// Whether it still takes commands.
@@ -100,7 +136,13 @@ impl Live {
         match &h.event {
             Event::Busy if main => self.busy = true,
             Event::Idle { .. } if main => self.busy = false,
-            Event::Tasks { list } => self.tasks = !list.is_empty(),
+            Event::Ready { permissions, .. } | Event::Mode { permissions, .. } if main => {
+                self.permissions = *permissions;
+            }
+            Event::User { .. } | Event::Told { .. } if main => self.wrong.clear(),
+            Event::Answer { text } if main => self.answer.clone_from(text),
+            Event::Error { text } if main => self.wrong.clone_from(text),
+            Event::Tasks { list } if main => self.tasks = !list.is_empty(),
             Event::ToolStart { id, tool, .. } if tool == "!" => self.own.push(id.clone()),
             Event::ToolEnd { id, .. } => self.own.retain(|o| o != id),
             _ => {}
@@ -112,7 +154,9 @@ impl Live {
             self.state.insert(name, h.clone());
             return;
         }
-        if let Some(last) = self.log.last_mut().filter(|l| l.agent == h.agent) {
+        // Several may write at the same time.
+        let near = self.log.iter_mut().rev().take(NEAR);
+        if let Some(last) = { near }.find(|l| l.agent == h.agent) {
             match (&mut last.event, &h.event) {
                 (Event::Delta { text: had }, Event::Delta { text })
                 | (Event::Thinking { text: had }, Event::Thinking { text }) => {
@@ -154,7 +198,13 @@ mod tests {
     use super::*;
 
     fn live(events: impl IntoIterator<Item = Event>) -> Live {
-        let mut l = Live::new("/w".into(), mpsc::unbounded_channel().0);
+        let mut l = Live::new(
+            "/w".into(),
+            mpsc::unbounded_channel().0,
+            mpsc::unbounded_channel().0,
+            Env::default(),
+            Family::default(),
+        );
         events.into_iter().for_each(|e| l.remember(&e.into()));
         l
     }

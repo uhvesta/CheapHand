@@ -308,6 +308,8 @@ impl Chat {
             "btw" => self.ask_aside(rest),
             "compact" => self.tell_open(Command::Compact {
                 focus: rest.to_owned(),
+                with: String::new(),
+                label: String::new(),
             }),
             "context" => self.tell_open(Command::Context),
             "usage" => self.tell_usage(),

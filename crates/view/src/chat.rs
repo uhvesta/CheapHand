@@ -794,12 +794,44 @@ impl Chat {
         let open = self.shown(at, turned) != Shown::All;
         let e = &mut self.entries[at];
         e.open = Some(open);
-        if let Body::Changed { turn, diff, .. } = &e.body
-            && open
-            && diff.is_empty()
+        if open {
+            self.want_diff(at);
+            self.want_pill(at);
+        }
+    }
+
+    /// Asks for what the pill at `at` holds, unless that is known.
+    fn want_pill(&mut self, at: usize) {
+        if let Body::Pill(p) = &self.entries[at].body
+            && p.inner.is_none()
         {
-            let turn = turn.clone();
-            self.tell(Command::Diff { turn });
+            let id = p.id.clone();
+            self.tell(Command::ReadPill { id });
+        }
+    }
+
+    /// Opens or folds something in a pill, which goes by its key alone.
+    pub fn fold_inside(&mut self, key: u64) {
+        let mut wants = None;
+        for e in &mut self.entries {
+            if !matches!(e.body, Body::Pill(_)) || e.key == key {
+                continue;
+            }
+            if let Some(inner) = e.find_mut(key) {
+                let open = inner.open != Some(true);
+                inner.open = Some(open);
+                if let Body::Pill(p) = &inner.body
+                    && open
+                    && p.inner.is_none()
+                {
+                    wants = Some(p.id.clone());
+                }
+                e.rev += 1;
+                break;
+            }
+        }
+        if let Some(id) = wants {
+            self.tell(Command::ReadPill { id });
         }
     }
 
@@ -822,6 +854,16 @@ impl Chat {
         } else {
             "Thoughts are folded."
         });
+    }
+
+    /// Asks for the diff of the turn whose files the entry `at` lists, if it isn't there.
+    pub fn want_diff(&mut self, at: usize) {
+        if let Some(Body::Changed { turn, diff, .. }) = self.entries.get(at).map(|e| &e.body)
+            && diff.is_empty()
+        {
+            let turn = turn.clone();
+            self.tell(Command::Diff { turn });
+        }
     }
 
     /// The entries go with the rest again.

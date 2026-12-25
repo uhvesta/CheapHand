@@ -8,7 +8,7 @@ use cheaphand_protocol::{
     Command, Decision, Event, Happened, Keep, OpenSession, PROTOCOL, RpcError, socket_path,
 };
 use cheaphand_server::{Serving, serve, serve_in};
-use cheaphand_testkit::{Script, World, bash, says};
+use cheaphand_testkit::{Script, World, bash, call, says};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -105,7 +105,12 @@ impl Front {
     }
 
     async fn idle(&mut self) -> String {
-        self.until(|e| matches!(e, Event::Idle { .. })).await.0
+        loop {
+            let (session, _) = self.until(|e| matches!(e, Event::Idle { .. })).await;
+            if self.seen.last().is_some_and(|(_, h)| h.agent.is_none()) {
+                return session;
+            }
+        }
     }
 
     async fn say(&self, session: &str, text: &str) {
@@ -616,5 +621,154 @@ async fn plugins_are_managed_from_afar() {
     f.say(&id, "hello").await;
     f.idle().await;
     assert!(!r.w.model.last("system", None).contains("- tidy: "));
+    r.end(&f).await;
+}
+
+/// The scripted model's word for the session that it was told of last.
+const THAT: &str = "$SESSION";
+const BELOW: &str = "which this one works for";
+
+fn errand(session: &str, task: &str) -> cheaphand_testkit::Say {
+    call("agent", json!({"task": task, "session": session}))
+}
+
+/// The agent starts a session, which stands in the tree under its own, and sends it more later.
+#[tokio::test]
+async fn an_agent_starts_a_session_and_sends_it_more() {
+    let script = Script::new([
+        errand("new", "Look around."),
+        says("Good."),
+        errand(THAT, "And once more."),
+        says("Fine."),
+    ])
+    .when(BELOW, [bash("echo seen"), says("all quiet"), says("still")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    f.say(&main, "split it").await;
+    let (_, e) = f.until(|e| matches!(e, Event::Child { .. })).await;
+    let Event::Child { call, session, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(f.idle().await, main);
+    let told = r.w.model.last("tool", None);
+    assert!(
+        told.starts_with(&format!("all quiet\n[session {session} done")),
+        "{told}"
+    );
+    // What it did showed where it was asked for.
+    let seen = |f: &Front, fits: fn(&Event) -> bool| {
+        let of = |(s, h): &&(String, Happened)| {
+            *s == main && h.agent.as_ref() == Some(&call) && fits(&h.event)
+        };
+        f.seen.iter().filter(of).count()
+    };
+    assert_eq!(seen(&f, |e| matches!(e, Event::Told { .. })), 1);
+    assert_eq!(seen(&f, |e| matches!(e, Event::ToolStart { .. })), 1);
+
+    // It is a session like any other.
+    let list = f.client.sessions("").await.unwrap().sessions;
+    let entry = list.iter().find(|s| s.id == session).unwrap();
+    assert_eq!(
+        (
+            entry.title.as_str(),
+            entry.how.as_str(),
+            &entry.about.parent
+        ),
+        ("Look around.", "agent", &main)
+    );
+    f.say(&main, "again").await;
+    f.idle().await;
+    let last = r.w.model.last("tool", None);
+    assert!(last.starts_with("still\n[session "), "{last}");
+    let asked = r.w.model.asked();
+    let below: Vec<_> = asked
+        .iter()
+        .filter(|a| a.to_string().contains(BELOW))
+        .collect();
+    // It went on with what it knew.
+    assert_eq!(below.len(), 3);
+    let last = below[2].to_string();
+    assert!(last.contains("Look around.") && last.contains("And once more."));
+    // What it used is counted above.
+    let used = f.seen.iter().rev().find_map(|(s, h)| match h.event {
+        Event::Usage { input, .. } if *s == main => Some(input),
+        _ => None,
+    });
+    assert_eq!(used, Some(100 * asked.len() as u64));
+
+    // A person opens it and goes on.
+    f.client.open(&r.again(&session)).await.unwrap();
+    let (_, e) = f.until(|e| matches!(e, Event::Told { .. })).await;
+    let Event::Told { text, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(text, "Look around.");
+    r.end(&f).await;
+}
+
+/// What a session below asks can be answered above, it can't be made to let more happen, and
+/// stopping the one above stops it.
+#[tokio::test]
+async fn a_session_below_asks_above_and_ends_with_it() {
+    let script = Script::new([errand("new", "Touch it."), says("Good."), says("more")])
+        .when(BELOW, [bash("touch one"), bash("sleep 5; touch two")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let o = OpenSession {
+        permissions: Some(cheaphand_protocol::Permissions::Ask),
+        ..r.new_session()
+    };
+    let main = f.client.open(&o).await.unwrap().session;
+    f.ready().await;
+    f.say(&main, "split it").await;
+    let (_, e) = f.until(|e| matches!(e, Event::Child { .. })).await;
+    let Event::Child { session, .. } = e else {
+        unreachable!()
+    };
+    let answer = |id: String| Command::Answer {
+        id,
+        decision: Decision::Once,
+        feedback: String::new(),
+        rule: String::new(),
+        keep: Keep::Session,
+    };
+    let ask = |e: &Event| matches!(e, Event::Permission { .. });
+    let (_, Event::Permission { id, .. }) = f.until(ask).await else {
+        unreachable!()
+    };
+    let list = f.client.sessions("").await.unwrap().sessions;
+    let asks: Vec<_> = list.iter().filter(|s| s.asks).map(|s| &s.id).collect();
+    assert_eq!(asks, [&session]);
+    f.client.command(&main, &answer(id)).await.unwrap();
+    let all = Command::Permissions {
+        mode: cheaphand_protocol::Permissions::All,
+    };
+    f.client.open(&r.again(&session)).await.unwrap();
+    let e = f.client.command(&session, &all).await.unwrap_err();
+    assert!(e.message.contains("can't let more happen"), "{}", e.message);
+    f.until(|e| matches!(e, Event::Permission { detail, .. } if detail.contains("two")))
+        .await;
+    f.client.command(&main, &Command::Abort).await.unwrap();
+    let below = f
+        .until(|e| matches!(e, Event::Idle { aborted: true }))
+        .await;
+    drop(below);
+    let work = |s: &cheaphand_protocol::SessionEntry| s.working;
+    for _ in 0..100 {
+        let list = f.client.sessions("").await.unwrap().sessions;
+        if !list.iter().any(work) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let list = f.client.sessions("").await.unwrap().sessions;
+    assert!(!list.iter().any(work), "{list:?}");
+    assert!(r.w.path("work/one").exists() && !r.w.path("work/two").exists());
     r.end(&f).await;
 }

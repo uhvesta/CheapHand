@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, Place, describe_settings, list_sessions, markdown_of, now_ms, open_worktree,
-    project_files, set_setting,
+    Config, Env, Kit, Place, describe_settings, list_sessions, load_about, markdown_of, now_ms,
+    open_worktree, project_files, set_setting,
 };
 use cheaphand_protocol::{
     FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -28,7 +28,7 @@ pub(crate) enum Task {
     /// The saved sessions, with those that are open here and whether each is at work.
     List {
         cwd: String,
-        open: Vec<(String, bool)>,
+        open: Vec<Here>,
     },
     Settings,
     Set {
@@ -151,8 +151,16 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     })
 }
 
+/// An open session, for the list.
+pub(crate) struct Here {
+    pub id: String,
+    pub working: bool,
+    pub asks: bool,
+    pub failed: bool,
+}
+
 /// The sessions of one folder or of all, latest first.
-fn list(home: &Path, cwd: &str, open: &[(String, bool)]) -> SessionList {
+fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
     let all = list_sessions(home);
     let now = now_ms();
     let rewound = all.iter().filter(|s| s.origin.how == "rewind");
@@ -161,7 +169,7 @@ fn list(home: &Path, cwd: &str, open: &[(String, bool)]) -> SessionList {
         .into_iter()
         .filter(|s| cwd.is_empty() || s.cwd == Path::new(cwd));
     let entry = |s: cheaphand_core::SessionInfo| {
-        let here = open.iter().find(|(id, _)| *id == s.id);
+        let here = open.iter().find(|h| h.id == s.id);
         SessionEntry {
             cwd: s.cwd.display().to_string(),
             title: s.title,
@@ -173,8 +181,12 @@ fn list(home: &Path, cwd: &str, open: &[(String, bool)]) -> SessionList {
             at: s.origin.at,
             left: left.contains(&s.id),
             open: here.is_some(),
-            working: here.is_some_and(|(_, w)| *w),
+            working: here.is_some_and(|h| h.working),
+            asks: here.is_some_and(|h| h.asks),
+            failed: here.is_some_and(|h| h.failed),
+            about: load_about(home, &s.id),
             id: s.id,
+            ..SessionEntry::default()
         }
     };
     SessionList {

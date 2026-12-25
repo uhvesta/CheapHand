@@ -144,6 +144,26 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             }
             marked("· ", QUIET, ls)
         }
+        Body::Pill(p) => {
+            let head = format!(
+                "{} · {} tokens put aside",
+                p.label,
+                cheaphand_text::count(p.before)
+            );
+            let mut ls = wrap(&head, w, ACCENT);
+            if let Some(inner) = p.inner.as_ref().filter(|_| whole) {
+                for e in inner {
+                    let shown = if e.open == Some(true) {
+                        Shown::All
+                    } else {
+                        Shown::Line
+                    };
+                    ls.extend(draw(e, w, shown, ""));
+                }
+            }
+            ls.extend(markdown(&p.text, w));
+            marked("▸ ", ACCENT.bold(), ls)
+        }
         Body::Aside { question, answer } => {
             let mut ls = wrap(question, w, ACCENT);
             if answer.is_empty() {

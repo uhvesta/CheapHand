@@ -1,6 +1,7 @@
 //! What passes between the agent and a front end: [`Command`] in, [`Event`] out, and the
 //! JSON-RPC frames that carry them. A front end needs nothing else of cheaphand.
 
+mod about;
 mod api;
 mod command;
 mod event;
@@ -9,6 +10,7 @@ mod modes;
 mod setting;
 mod wire;
 
+pub use about::{About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, Standing, pull_of};
 pub use api::{
     FolderFiles, FolderInfo, Kept, OpenSession, Opened, PluginAdded, PluginEntry, PluginList,
     PluginOffer, PluginsUpdated, ServerInfo, SessionEntry, SessionList, SkillEntry, SkillList,

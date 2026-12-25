@@ -178,6 +178,8 @@ pub enum Body {
         head: String,
         text: String,
     },
+    /// A part of the conversation that was put aside, and what stands for it.
+    Pill(Pill),
     /// A question on the side.
     Aside {
         question: String,
@@ -190,6 +192,18 @@ pub enum Body {
         compact_at: u64,
         profile: String,
     },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pill {
+    pub id: String,
+    pub label: String,
+    /// About how many tokens it held, and how many stand for it now.
+    pub before: u64,
+    pub after: u64,
+    pub text: String,
+    /// What it holds, once that was asked for.
+    pub inner: Option<Vec<Entry>>,
 }
 
 /// How much of an entry there is to see.
@@ -220,12 +234,62 @@ pub struct Entry {
     pub body: Body,
 }
 
+impl Pill {
+    /// The texts of what it holds, or what stands for that while it wasn't read.
+    fn source(&self) -> String {
+        let Some(inner) = &self.inner else {
+            return self.text.clone();
+        };
+        let texts = inner.iter().map(|e| e.source().0);
+        texts
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// The entry with this key among what it holds, or what the pills in it hold.
+    pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Entry> {
+        self.inner
+            .iter_mut()
+            .flatten()
+            .find_map(|e| e.find_mut(key))
+    }
+
+    /// The pill `id` among what it holds.
+    pub(crate) fn pill_mut(&mut self, id: &str) -> Option<&mut Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.inner
+            .iter_mut()
+            .flatten()
+            .find_map(|e| match &mut e.body {
+                Body::Pill(p) => p.pill_mut(id),
+                _ => None,
+            })
+    }
+}
+
 impl Entry {
+    pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Self> {
+        if self.key == key {
+            return Some(self);
+        }
+        match &mut self.body {
+            Body::Pill(p) => p.find_mut(key),
+            _ => None,
+        }
+    }
+
     /// Whether there is more to it than what shows at first.
     pub fn folds(&self) -> bool {
         matches!(
             self.body,
-            Body::Call(_) | Body::Thinking(_) | Body::Changed { .. } | Body::Summary { .. }
+            Body::Call(_)
+                | Body::Thinking(_)
+                | Body::Changed { .. }
+                | Body::Summary { .. }
+                | Body::Pill(_)
         )
     }
 
@@ -261,6 +325,7 @@ impl Entry {
                 (t.clone(), "the block")
             }
             Body::Summary { text, .. } => (text.clone(), "the summary"),
+            Body::Pill(p) => (p.source(), "what it holds"),
             Body::Hello => (String::new(), ""),
             Body::Context { parts, .. } => {
                 let rows: Vec<_> = parts
@@ -287,6 +352,7 @@ impl Entry {
             }
             Body::Changed { diff, .. } => vec![diff],
             Body::Summary { text, .. } => vec![text],
+            Body::Pill(p) => vec![&p.label, &p.text],
             Body::Aside { question, answer } => vec![question, answer],
         }
     }

@@ -104,7 +104,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("questions", Flag, "true", &[], "Let the model put a question with choices to you."),
     setting("snapshots", Flag, "true", &[], "Remember the project's files before each message, so that /rewind can bring them back."),
     setting("agents", Flag, "true", &[], "Let the model hand tasks to sub-agents."),
-    setting("agent_depth", Number, "1", &[], "How many levels of sub-agents there may be, up to 5. 1 keeps a sub-agent from starting its own; 2 lets it, and so on. However deep, six work at once."),
+    setting("agent_depth", Number, "3", &[], "How many levels of agents a session may start, up to 5: 1 keeps those from starting their own. However deep, six work at once. What you start yourself doesn't count."),
     setting("bash_timeout", Number, "120", &[], "Seconds a command may run when the model names no limit."),
     setting("output_limit", Number, "30000", &[], "Most bytes of a command's output the model is given."),
     setting("tools", List, "", &[], "Tools of the Copilot runtime to offer with every profile, such as web_fetch."),

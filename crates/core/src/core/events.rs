@@ -198,19 +198,16 @@ impl Core {
             "user.message" => {
                 self.show_due(id, fx);
                 let text = said(data.text("content"));
-                if !text.is_empty() {
+                if let Some((title, text)) = crate::family::read_from_above(&text) {
+                    fx.events.push(Event::Told {
+                        session: String::new(),
+                        title: title.to_owned(),
+                        text: text.to_owned(),
+                    });
+                } else if !text.is_empty() {
                     fx.events.push(Event::User { text });
                 }
             }
-            "assistant.message" if !data.text("content").is_empty() => {
-                let text = data.text("content").to_owned();
-                // It was a word to the harness.
-                if text.trim() != "DONE" {
-                    fx.events.push(Event::Answer { text });
-                }
-            }
-            "tool.execution_start" => fx.events.push(tool_start(data)),
-            "tool.execution_complete" => fx.events.push(tool_end(data)),
             "session.compaction_complete" if data.flag("success") => {
                 fx.events.push(Event::Compacted {
                     before: data.num("preCompactionTokens"),
@@ -218,10 +215,12 @@ impl Core {
                     summary: data.text("summaryContent").to_owned(),
                 })
             }
-            "session.title_changed" if !self.named => {
+            "session.title_changed"
+                if !self.named && !crate::family::is_from_above(data.text("title")) =>
+            {
                 self.title = first_line(&said(data.text("title")), 80)
             }
-            _ => {}
+            _ => show(kind, data, fx),
         }
     }
 
@@ -291,7 +290,9 @@ impl Core {
                 self.push_usage(fx);
             }
             "session.idle" => self.turn_over(data.flag("aborted"), now, fx),
-            "session.title_changed" if !self.named => {
+            "session.title_changed"
+                if !self.named && !crate::family::is_from_above(data.text("title")) =>
+            {
                 self.title = first_line(&said(data.text("title")), 80);
                 fx.events.push(Event::Title {
                     text: self.title.clone(),
@@ -346,5 +347,27 @@ impl Core {
         } else {
             self.summarized(Err(data.text("error")), now, fx);
         }
+    }
+}
+
+/// Shows one record of a conversation as it did when it happened.
+pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
+    match kind {
+        "user.message" => {
+            let text = said(data.text("content"));
+            if !text.is_empty() {
+                fx.events.push(Event::User { text });
+            }
+        }
+        "assistant.message" if !data.text("content").is_empty() => {
+            let text = data.text("content").to_owned();
+            // It was a word to the harness.
+            if text.trim() != "DONE" {
+                fx.events.push(Event::Answer { text });
+            }
+        }
+        "tool.execution_start" => fx.events.push(tool_start(data)),
+        "tool.execution_complete" => fx.events.push(tool_end(data)),
+        _ => {}
     }
 }

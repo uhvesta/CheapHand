@@ -7,7 +7,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cheaphand_protocol::{AgentMode, Permissions};
+use cheaphand_protocol::{About, AgentMode, Permissions};
 use serde::{Deserialize, Serialize};
 
 use crate::config::write_whole;
@@ -18,7 +18,7 @@ use crate::config::write_whole;
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork` or `rewind`.
+    /// `fork`, `rewind`, or `agent` for one that the agent of that session started.
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
@@ -47,6 +47,8 @@ pub struct SessionInfo {
     pub named: bool,
     #[serde(flatten)]
     pub origin: Origin,
+    /// How many levels of agents are above it.
+    pub depth: u64,
 }
 
 /// Now, in milliseconds of Unix time.
@@ -78,6 +80,22 @@ pub fn load_session(home: &Path, id: &str) -> Option<SessionInfo> {
         id: id.to_owned(),
         ..s
     })
+}
+
+/// What its owner keeps about a session, in a file of its own: the session writes the other one.
+pub fn load_about(home: &Path, id: &str) -> About {
+    if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
+        return About::default();
+    }
+    let text = fs::read_to_string(session_dir(home, id).join("about.json"));
+    let read = text.ok().and_then(|t| serde_json::from_str(&t).ok());
+    read.unwrap_or_default()
+}
+
+pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
+    let dir = session_dir(home, id);
+    fs::create_dir_all(&dir)?;
+    write_whole(&dir.join("about.json"), &serde_json::to_string(about)?)
 }
 
 /// Every session, the latest first.

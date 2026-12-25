@@ -84,6 +84,19 @@ pub enum Command {
     Compact {
         #[serde(default)]
         focus: String,
+        /// What is to stand for the conversation instead of a summary, and the pill's name.
+        #[serde(default)]
+        with: String,
+        #[serde(default)]
+        label: String,
+    },
+    /// What the pill `id` holds, answered by [`crate::Event::PillRead`].
+    ReadPill {
+        id: String,
+    },
+    /// Puts back what the pill `id` holds.
+    Uncompact {
+        id: String,
     },
     /// What fills the context, answered by [`crate::Event::Context`].
     Context,
@@ -163,9 +176,23 @@ pub enum Command {
     Background {
         call: String,
     },
-    /// Ends a command in the background.
+    /// Ends a command or a sub-agent in the background.
     Kill {
         id: String,
+    },
+    /// A message to the sub-agent that the call `agent` started: at its next step while it works,
+    /// and otherwise it goes on with its conversation.
+    Say {
+        agent: String,
+        text: String,
+    },
+    /// Gives whoever started a sub-agent what it said last.
+    Report {
+        agent: String,
+    },
+    /// Stops a sub-agent, and those under it.
+    Halt {
+        agent: String,
     },
     /// Another folder that belongs to the work.
     AddDir {
@@ -221,10 +248,18 @@ impl Command {
             }
         })?;
         let empty = match &c {
-            Self::Prompt { text, .. } | Self::Btw { text } | Self::Schedule { text, .. }
+            Self::Prompt { text, .. }
+            | Self::Btw { text }
+            | Self::Schedule { text, .. }
+            | Self::Say { text, .. }
                 if text.trim().is_empty() =>
             {
                 "text"
+            }
+            Self::Say { agent, .. } | Self::Report { agent } | Self::Halt { agent }
+                if agent.is_empty() =>
+            {
+                "agent"
             }
             Self::Run { name, .. } if name.is_empty() => "name",
             Self::Shell { command, .. } if command.trim().is_empty() => "command",

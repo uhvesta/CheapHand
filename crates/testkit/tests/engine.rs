@@ -379,14 +379,97 @@ async fn sub_agents_work_side_by_side() {
         "{}",
         w.model.last("tool", None)
     );
-    // They ask the user nothing and start no others.
+    // They ask the user nothing, and may hand on what they were given.
     let child = w
         .model
         .asked()
         .into_iter()
         .find(|r| r.to_string().contains("You are a sub-agent"))
         .unwrap();
-    assert_eq!(child["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(child["tools"].as_array().unwrap().len(), 2);
+}
+
+/// A sub-agent can be followed and talked to: while it works, and when it is done.
+#[tokio::test]
+async fn a_sub_agent_is_talked_to() {
+    let w = world!(
+        Script::new([hand_on("count"), says("Counted."), says("Thanks.")]).when(
+            "You are a sub-agent",
+            [bash("sleep 1; echo 7"), says("seven"), says("eight, sorry")]
+        )
+    );
+    let mut s = w.open().await;
+    s.say("split it");
+    s.until(|e| matches!(e, Event::ToolStart { tool, .. } if tool == "bash"))
+        .await;
+    let (_, call) = started(&s).remove(0);
+    s.tell(Command::Say {
+        agent: call.clone(),
+        text: "count again after that".into(),
+    });
+    s.until(|e| matches!(e, Event::ToolEnd { output, .. } if output.starts_with("seven")))
+        .await;
+    s.idle().await;
+    let asked = w.model.asked();
+    let child = |r: &&serde_json::Value| r.to_string().contains("You are a sub-agent");
+    let last = asked.iter().rev().find(child).unwrap().to_string();
+    assert!(last.contains("count again after that"), "{last}");
+
+    s.tell(Command::Say {
+        agent: call.clone(),
+        text: "really?".into(),
+    });
+    s.until(|e| matches!(e, Event::Answer { text } if text == "eight, sorry"))
+        .await;
+    s.until(|e| matches!(e, Event::Idle { .. })).await;
+    let of_child: Vec<_> = s
+        .seen
+        .iter()
+        .filter(|h| h.agent.as_ref() == Some(&call))
+        .filter_map(|h| match &h.event {
+            Event::User { text } | Event::Answer { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        of_child,
+        [
+            "count",
+            "count again after that",
+            "seven",
+            "really?",
+            "eight, sorry"
+        ]
+    );
+    // Whoever started it isn't told by itself.
+    assert_eq!(w.model.asked().iter().filter(|r| !child(r)).count(), 2);
+    s.tell(Command::Report { agent: call });
+    s.until(|e| matches!(e, Event::Answer { text } if text == "Thanks."))
+        .await;
+    s.idle().await;
+    assert!(w.model.last("user", None).contains("eight, sorry"));
+}
+
+#[tokio::test]
+async fn a_sub_agent_in_the_background_tells_when_it_is_done() {
+    let w = world!(
+        Script::new([
+            call("agent", json!({"task": "look", "background": true})),
+            says("Going on."),
+            says("Heard it.")
+        ])
+        .when(
+            "You are a sub-agent",
+            [bash("sleep 1; echo x"), says("found it")]
+        )
+    );
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    assert!(w.model.last("tool", None).contains("told when it is done"));
+    s.until(|e| matches!(e, Event::Answer { text } if text == "Heard it."))
+        .await;
+    s.idle().await;
+    assert!(w.model.last("user", None).contains("found it"));
 }
 
 fn hand_on(task: &str) -> Say {
@@ -1090,4 +1173,67 @@ async fn a_session_follows_a_named_agent_and_a_deleted_one_is_gone() {
     let kept = std::fs::read_dir(w.path("copilot/session-state"));
     let names = kept.into_iter().flatten().flatten().map(|e| e.file_name());
     assert!(names.filter(|n| **n == *id).count() == 0);
+}
+
+#[tokio::test]
+async fn a_conversation_becomes_a_pill_and_comes_back() {
+    let w = world!(Script::new([
+        bash("seq 1 3000"),
+        says("Counted, and saw a dot."),
+        bash("sleep 30"),
+        says("After it."),
+        bash("grep -c 2999 $CHEAPHAND_HOME/sessions/*/pills/*.md"),
+        says("Looked it up."),
+        says("All there."),
+    ]));
+    std::fs::write(w.path("work/dot.png"), DOT).unwrap();
+    let mut s = w.open().await;
+    s.turn("count, and look at @dot.png").await;
+    // A turn that is cut off belongs to it too.
+    s.say("sleep");
+    s.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    s.tell(Command::Abort);
+    s.idle().await;
+    let before = w.model.asked().last().unwrap()["messages"].clone();
+
+    s.tell(Command::Compact {
+        focus: String::new(),
+        with: "We counted to 3000. Next: the invoice.".into(),
+        label: "Counting".into(),
+    });
+    let Event::Pill { id, .. } = s.until(|e| matches!(e, Event::Pill { .. })).await.event else {
+        unreachable!()
+    };
+    s.turn("go on").await;
+    let now = w.model.asked().last().unwrap()["messages"].clone();
+    let (was, is) = (before.to_string().len(), now.to_string().len());
+    assert!(is < 4000 && was > 14_000, "{now}");
+    assert!(
+        now.to_string()
+            .contains(&format!("{{{{compacted:{id}|Counting}}}}"))
+    );
+
+    // The model can look into it with what it has.
+    s.turn("was 2999 there?").await;
+    assert!(
+        w.model.last("tool", None).starts_with('1'),
+        "{}",
+        w.model.last("tool", None)
+    );
+
+    s.tell(Command::ReadPill { id: id.clone() });
+    let Event::PillRead { events, .. } =
+        s.until(|e| matches!(e, Event::PillRead { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(events.len(), 6);
+
+    s.tell(Command::Uncompact { id });
+    s.until(|e| matches!(e, Event::PillGone { .. })).await;
+    s.turn("and now?").await;
+    let back = w.model.asked().last().unwrap()["messages"].clone();
+    assert!(back.to_string().contains("data:image/png;base64,iVBOR"));
+    assert!(back.to_string().contains("2999"));
+    assert!(!back.to_string().contains("{{compacted:"));
 }

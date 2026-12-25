@@ -167,9 +167,9 @@ async fn a_sub_agent_gets_the_profile_for_its_own_model() {
         let asked = w.model.asked();
         assert_eq!(asked[1]["model"], child, "{}", s.told());
         let (mine, theirs) = if root == "large" {
-            (&FULL[..], &LEAN[..4])
+            (&FULL[..], &LEAN[..5])
         } else {
-            (&LEAN[..], &FULL[..1])
+            (&LEAN[..], &FULL[..2])
         };
         assert_eq!((tools(&w, 0), tools(&w, 1)), (own(mine), own(theirs)));
         assert!(w.model.last("system", Some(1)).ends_with("Help."));

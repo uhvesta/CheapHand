@@ -5,7 +5,7 @@ use cheaphand_text::{count, first_line, plural};
 
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
-use crate::entry::{Body, Call, CallState, Entry, Step};
+use crate::entry::{Body, Call, CallState, Entry, Pill, Step};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
 
@@ -33,6 +33,41 @@ impl Chat {
         match h.agent {
             Some(call) => self.agent_did(&call, h.event),
             None => self.did(h.event),
+        }
+    }
+
+    /// Fills a pill with what it holds.
+    fn pill_read(&mut self, id: &str, events: Vec<Event>) {
+        let mut then = Self::new(&self.cwd, &self.home, self.opening.clone());
+        then.keys = self.keys;
+        for e in events {
+            then.did(e);
+        }
+        then.entries.retain(|e| !matches!(e.body, Body::Hello));
+        for e in &mut then.entries {
+            e.live = false;
+        }
+        self.keys = then.keys;
+        for e in &mut self.entries {
+            if let Body::Pill(p) = &mut e.body
+                && let Some(p) = p.pill_mut(id)
+            {
+                p.inner = Some(then.entries);
+                e.rev += 1;
+                return;
+            }
+        }
+    }
+
+    /// Puts what a pill held in its place.
+    fn pill_gone(&mut self, id: &str) {
+        let is = |e: &Entry| matches!(&e.body, Body::Pill(p) if p.id == id);
+        let Some(at) = self.entries.iter().position(is) else {
+            return;
+        };
+        if let Body::Pill(p) = self.entries.remove(at).body {
+            let inner = p.inner.unwrap_or_default();
+            self.entries.splice(at..at, inner);
         }
     }
 
@@ -159,7 +194,12 @@ impl Chat {
                 );
             }
             Event::Settled { id, allowed } => self.settled(&id, allowed),
-            Event::Answer { text } => self.change_call(id, |c| c.output = text),
+            // What it says later is no longer the answer that was given.
+            Event::Answer { text } => self.change_call(id, |c| {
+                if c.state == CallState::Running {
+                    c.output = text;
+                }
+            }),
             Event::Note { text } => self.note(format!("Sub-agent: {text}")),
             Event::Error { text } => self.error(format!("Sub-agent: {text}")),
             _ => {}
@@ -214,6 +254,10 @@ impl Chat {
                     self.look_around();
                 }
                 self.is_ready();
+            }
+            Event::Child { .. } => {}
+            Event::Told { title, text, .. } => {
+                self.note(format!("From the session {title:?}: {text}"));
             }
             Event::User { text } => {
                 self.written();
@@ -389,6 +433,25 @@ impl Chat {
                     });
                 }
             }
+            Event::Pill {
+                id,
+                label,
+                before,
+                after,
+                text,
+            } => {
+                self.compacting = false;
+                self.add(Body::Pill(Pill {
+                    id,
+                    label,
+                    before,
+                    after,
+                    text,
+                    inner: None,
+                }));
+            }
+            Event::PillRead { id, events } => self.pill_read(&id, events),
+            Event::PillGone { id } => self.pill_gone(&id),
             Event::Context {
                 parts,
                 limit,

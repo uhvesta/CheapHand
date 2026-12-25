@@ -219,9 +219,13 @@ impl Core {
     pub(super) fn swap_emptied(&mut self, fx: &mut Fx) {
         self.first.clear();
         self.old_points = std::mem::take(&mut self.points);
+        let events = self
+            .raw
+            .take()
+            .unwrap_or_else(|| import_events(&self.items));
         fx.call(
             "session.history.importConversation",
-            self.of(json!({"events": import_events(&self.items)})),
+            self.of(json!({"events": events})),
             Ask::SwapImport,
         );
     }
@@ -259,7 +263,13 @@ impl Core {
     /// The model goes on in its new context.
     fn swapped(&mut self, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
-        if self.stopping {
+        if !self.busy {
+            fx.events.extend(self.placed.take());
+            self.compacting = false;
+            for p in std::mem::take(&mut self.parked) {
+                self.deliver(p, fx);
+            }
+        } else if self.stopping {
             self.turn_over(true, now, fx);
         } else {
             fx.call(
@@ -273,6 +283,8 @@ impl Core {
 
     pub(super) fn swap_failed(&mut self, why: &str, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
+        self.compacting &= self.busy;
+        self.placed = None;
         fx.error(format!("The changed context can't be put in place: {why}"));
         self.turn_over(true, now, fx);
         self.flush_waiting(now, fx);
