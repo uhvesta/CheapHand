@@ -1,0 +1,390 @@
+//! The Copilot runtime as a child process, and sessions on it by the official SDK.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use copilot_sdk::handler::{PermissionHandler, PermissionResult};
+use copilot_sdk::session::Session;
+use copilot_sdk::subscription::EventSubscription;
+use copilot_sdk::tool::ToolHandler;
+use copilot_sdk::types::{
+    CreateSessionInstructionOptions, CreateSessionOptions, DeferMode, InfiniteSessionConfig,
+    McpServerConfig, NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
+    SessionEventOptions, SessionHookOptions, SessionId, SessionInferenceOptions, SessionMcpOptions,
+    SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig, Tool,
+    ToolInvocation, ToolResultExpanded,
+};
+use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
+use serde_json::{Map, Value, json};
+use thiserror::Error;
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
+
+use crate::config::{Config, Env};
+use crate::core::PROVIDER_NAME;
+use crate::json::Json;
+use crate::prompt;
+
+/// The version of the SDK's runtime package that `cheaphand setup` installs.
+pub const RUNTIME_VERSION: &str = "2.0.16";
+/// How long the runtime may take to say hello, and to write its files at the end.
+const HELLO: Duration = Duration::from_secs(30);
+const GOODBYE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Error)]
+pub(crate) enum RuntimeError {
+    #[error("The Copilot runtime at {} can't be started: {source}. Run `cheaphand setup` again.", program.display())]
+    Spawn {
+        program: PathBuf,
+        source: std::io::Error,
+    },
+    #[error(
+        "The Copilot runtime doesn't answer: {0}. Run `cheaphand setup` to install the matching one."
+    )]
+    Hello(String),
+}
+
+/// `linux-x64` and the like: how the SDK names this machine.
+pub fn platform() -> &'static str {
+    match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+        (true, true) => "darwin-arm64",
+        (true, false) => "darwin-x64",
+        (false, true) => "linux-arm64",
+        (false, false) => "linux-x64",
+    }
+}
+
+pub fn installed_runtime(home: &Path) -> PathBuf {
+    let p = platform();
+    home.join(format!(
+        "runtime/node_modules/@microsoft/copilot-sdk-{p}/prebuilds/{p}/copilot-runtime"
+    ))
+}
+
+/// Where the runtime is: the setting, `$CHEAPHAND_RUNTIME`, what `cheaphand setup` installed, or the
+/// `PATH`.
+pub fn find_runtime(c: &Config, env: &Env) -> Option<PathBuf> {
+    if !c.runtime.as_os_str().is_empty() {
+        return Some(c.runtime.clone());
+    }
+    let named = env
+        .get("CHEAPHAND_RUNTIME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    let ours = || Some(installed_runtime(&c.home)).filter(|p| p.exists());
+    let on_path = || {
+        std::env::split_paths(env.get("PATH")?)
+            .map(|d| d.join("copilot-runtime"))
+            .find(|p| p.is_file())
+    };
+    named.or_else(ours).or_else(on_path)
+}
+
+pub(crate) struct Runtime {
+    pub client: Client,
+    child: Child,
+}
+
+impl Runtime {
+    pub async fn start(program: &Path, env: &Env, log: Option<File>) -> Result<Self, RuntimeError> {
+        let mut child = Command::new(program)
+            .args(["--headless", "--no-auto-update", "--stdio"])
+            .env_clear()
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(log.map_or_else(Stdio::null, Stdio::from))
+            // A Ctrl-C in the terminal is for the front end.
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|source| RuntimeError::Spawn {
+                program: program.to_owned(),
+                source,
+            })?;
+        let (Some(out), Some(input)) = (child.stdout.take(), child.stdin.take()) else {
+            return Err(RuntimeError::Hello("it has no pipes".to_owned()));
+        };
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        let client = Client::from_streams(ClientMode::Empty, out, input, cwd)
+            .map_err(|e| RuntimeError::Hello(plain(&e)))?;
+        match timeout(HELLO, client.verify_protocol_version()).await {
+            Ok(Ok(())) => Ok(Self { client, child }),
+            Ok(Err(e)) => Err(RuntimeError::Hello(plain(&e))),
+            Err(_) => Err(RuntimeError::Hello(
+                "nothing came for 30 seconds".to_owned(),
+            )),
+        }
+    }
+
+    /// Waits for the runtime to end by itself.
+    pub async fn ended(&mut self) {
+        let _ = self.child.wait().await;
+    }
+
+    /// Lets it write its session files, then ends it.
+    pub async fn stop(mut self) {
+        let _ = timeout(GOODBYE, self.client.stop()).await;
+        self.client.force_stop();
+        drop(self.client);
+        if timeout(GOODBYE, self.child.wait()).await.is_err() {
+            let _ = self.child.kill().await;
+        }
+    }
+}
+
+/// An error of the SDK as the user reads it.
+pub(crate) fn plain(e: &SdkError) -> String {
+    let text = e.message().map_or_else(|| e.to_string(), str::to_owned);
+    text.strip_prefix("Error: ")
+        .unwrap_or(&text)
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+/// What the runtime asks of the engine. Its events say the same, in their order; these carry the
+/// way back.
+pub(crate) enum Wanted {
+    Tool {
+        call: String,
+        back: oneshot::Sender<ToolResult>,
+    },
+    Permit {
+        id: String,
+        back: oneshot::Sender<PermissionResult>,
+    },
+}
+
+struct Asks {
+    session: String,
+    to: mpsc::UnboundedSender<(String, Wanted)>,
+}
+
+#[async_trait]
+impl ToolHandler for Asks {
+    async fn call(&self, i: ToolInvocation) -> Result<ToolResult, SdkError> {
+        let (back, answer) = oneshot::channel();
+        let _ = self.to.send((
+            self.session.clone(),
+            Wanted::Tool {
+                call: i.tool_call_id,
+                back,
+            },
+        ));
+        // The engine lets go of it when the turn is stopped.
+        Ok(answer
+            .await
+            .unwrap_or_else(|_| tool_result("stopped", false)))
+    }
+}
+
+#[async_trait]
+impl PermissionHandler for Asks {
+    async fn handle(
+        &self,
+        _: SessionId,
+        id: RequestId,
+        _: PermissionRequestData,
+    ) -> PermissionResult {
+        let (back, answer) = oneshot::channel();
+        let _ = self.to.send((
+            self.session.clone(),
+            Wanted::Permit {
+                id: id.to_string(),
+                back,
+            },
+        ));
+        answer
+            .await
+            .unwrap_or_else(|_| PermissionResult::user_not_available())
+    }
+}
+
+pub(crate) fn tool_result(text: &str, ok: bool) -> ToolResult {
+    ToolResult::Expanded(
+        ToolResultExpanded::new(text, if ok { "success" } else { "failure" })
+            .with_skip_large_output_processing(true),
+    )
+}
+
+pub(crate) fn permission_result(allow: bool, feedback: &str) -> PermissionResult {
+    if allow {
+        PermissionResult::approve_once()
+    } else {
+        PermissionResult::reject(Some(feedback.to_owned()).filter(|f| !f.is_empty()))
+    }
+}
+
+/// What a session is made of. The same options create a session and resume one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SessionSetup {
+    pub id: String,
+    pub cwd: PathBuf,
+    /// The whole system prompt: it replaces the runtime's own.
+    pub system: String,
+    /// Empty leaves the choice to the runtime.
+    pub model: String,
+    pub effort: String,
+    /// cheaphand's own tools.
+    pub tools: Vec<Tool>,
+    /// Built-in tools of the runtime to offer as well, by name.
+    pub builtins: Vec<String>,
+    pub mcp: Map<String, Value>,
+    pub hook_dirs: Vec<PathBuf>,
+    pub provider: Option<NamedProviderConfig>,
+    pub compact: Option<InfiniteSessionConfig>,
+}
+
+/// A provider of the user's own, with its key.
+pub(crate) fn provider_of(v: &Value, key: Option<String>) -> Option<NamedProviderConfig> {
+    let base = Some(v.text("base_url")).filter(|b| !b.is_empty())?;
+    let kind = Some(v.text("type"))
+        .filter(|k| !k.is_empty())
+        .unwrap_or("openai");
+    let mut p = NamedProviderConfig::new(PROVIDER_NAME, base).with_provider_type(kind);
+    if !v.text("wire_api").is_empty() {
+        p = p.with_wire_api(v.text("wire_api"));
+    }
+    if let Some(k) = key {
+        p = p.with_api_key(k);
+    }
+    Some(p)
+}
+
+/// When the runtime summarizes by itself. Where the user's limits hold, it only steps in when a
+/// single turn runs past them.
+pub(crate) fn compaction(c: &Config) -> InfiniteSessionConfig {
+    let base = InfiniteSessionConfig::new().with_enabled(c.compact);
+    if c.compact_rules.is_default() && c.compact_keep.trim().is_empty() {
+        base
+    } else {
+        base.with_background_compaction_threshold(0.95)
+            .with_buffer_exhaustion_threshold(0.98)
+    }
+}
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Tool {
+    let mut parameters = Map::new();
+    parameters.insert("type".to_owned(), json!("object"));
+    parameters.insert("properties".to_owned(), properties);
+    parameters.insert("required".to_owned(), json!(required));
+    Tool::new(name)
+        .with_description(description)
+        .with_parameters(Value::Object(parameters))
+        .with_overrides_built_in_tool(true)
+        .with_defer(DeferMode::Never)
+}
+
+/// The tools that cheaphand itself runs, as the model sees them.
+pub(crate) fn own_tools(timeout: u64, agents: bool, questions: bool) -> Vec<Tool> {
+    let bash = json!({
+        "command": {"type": "string"},
+        "timeout": {"type": "integer", "description": format!("seconds, default {timeout}")},
+        "background": {"type": "boolean"},
+    });
+    let mut out = vec![tool("bash", prompt::BASH, bash, &["command"])];
+    if agents {
+        let agent = json!({"task": {"type": "string"}, "agent": {"type": "string", "description": "a named sub-agent, if one fits"}});
+        out.push(tool("agent", prompt::AGENT, agent, &["task"]));
+    }
+    if questions {
+        let ask = json!({"question": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}}});
+        out.push(tool("ask", prompt::ASK, ask, &["question"]));
+    }
+    out
+}
+
+impl SessionSetup {
+    /// Opens the session. Its events come from the very first on.
+    pub async fn open(
+        self,
+        client: &Client,
+        resume: bool,
+        to: mpsc::UnboundedSender<(String, Wanted)>,
+    ) -> Result<(Session, EventSubscription), String> {
+        let asks = Arc::new(Asks {
+            session: self.id.clone(),
+            to,
+        });
+        let tools: Vec<_> = self
+            .tools
+            .into_iter()
+            .map(|t| t.with_handler(asks.clone()))
+            .collect();
+        let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
+        allowed.extend(self.builtins.iter().map(|b| format!("builtin:{b}")));
+        let mut inference = SessionInferenceOptions::new();
+        if !self.effort.is_empty() {
+            inference = inference.with_reasoning_effort(self.effort);
+        }
+        let mut github = copilot_sdk::types::SessionGitHubOptions::new();
+        if let Some(p) = self.provider {
+            inference = inference
+                .with_default_provider(PROVIDER_NAME)
+                .with_providers(vec![p]);
+            github =
+                github.with_capi(copilot_sdk::types::CapiSessionOptions::new().with_enabled(false));
+        }
+        let servers: IndexMap<String, McpServerConfig> = self
+            .mcp
+            .into_iter()
+            .filter_map(|(name, v)| Some((name, serde_json::from_value(v).ok()?)))
+            .collect();
+        let mut state = SessionStateOptions::new();
+        if let Some(c) = self.compact {
+            state = state.with_infinite_sessions(c);
+        }
+        let system = SystemMessageConfig::new()
+            .with_mode("replace")
+            .with_content(self.system);
+        let tools = SessionToolOptions::new()
+            .with_definitions(tools)
+            .with_available_tools(allowed);
+        let mcp = SessionMcpOptions::new().with_servers(servers);
+        let permissions = SessionPermissionOptions::new().with_on_request(asks);
+        let hooks = SessionHookOptions::new()
+            .with_directories(self.hook_dirs)
+            .with_enable_host_hooks(false);
+        let events = SessionEventOptions::new()
+            .with_streaming(true)
+            .with_include_sub_agent_streaming_events(false);
+        // The two kinds of options have the same fields and no type in common.
+        macro_rules! fill {
+            ($o:expr) => {{
+                let mut o = $o;
+                o.client_name = Some("cheaphand".to_owned());
+                o.system_message = Some(system);
+                o.working_directory = Some(self.cwd);
+                o.model = Some(self.model).filter(|m| !m.is_empty());
+                o.inference = inference;
+                o.github = github;
+                o.tools = tools;
+                o.mcp = mcp;
+                o.permissions = permissions;
+                o.hooks = hooks;
+                o.events = events;
+                o.state = state;
+                o
+            }};
+        }
+        let id = SessionId::from(self.id);
+        let prepared = if resume {
+            let o = fill!(ResumeSessionOptions::new(id)).with_continue_pending_work(false);
+            client.prepare_resume_session(o)
+        } else {
+            let mut o = fill!(CreateSessionOptions::default());
+            o.session_id = Some(id);
+            o.instructions = CreateSessionInstructionOptions::new();
+            client.prepare_session(o)
+        };
+        let prepared = prepared.map_err(|e| plain(&e))?;
+        let events = prepared.subscribe();
+        let session = prepared.start().await.map_err(|e| plain(&e))?;
+        Ok((session, events))
+    }
+}

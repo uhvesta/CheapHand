@@ -1,0 +1,922 @@
+//! The running agent: one session, with the Copilot runtime, the commands in flight and the
+//! [`Core`] that decides. It is a task of its own: commands go in, events come out.
+
+mod files;
+mod jobs;
+mod subs;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cheaphand_protocol::{
+    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Verdict,
+};
+use copilot_sdk::handler::PermissionResult;
+use copilot_sdk::session::Session;
+use copilot_sdk::types::{NamedProviderConfig, SessionEvent};
+use copilot_sdk::{Client, ToolResult};
+use serde_json::{Map, Value, json};
+use thiserror::Error;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use self::files::Files;
+use self::jobs::Running;
+use self::subs::Sub;
+use crate::config::{Config, Env, expand_home, make_home};
+use crate::core::{AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, rules_of};
+use crate::images::images_in;
+use crate::job::News;
+use crate::judge::judge;
+use crate::kept::{keep_rule, project_rules};
+use crate::kit::Kit;
+use crate::prompt::{Facts, build_prompt};
+use crate::rules::Ground;
+use crate::runtime::{
+    Runtime, SessionSetup, Wanted, compaction, find_runtime, own_tools, permission_result, plain,
+    provider_of, tool_result,
+};
+use crate::sandbox;
+use crate::signin::{COPILOT_TOKEN, shared_tokens};
+use crate::store::{Origin, SessionInfo, load_session, now_ms, open_log, save_session};
+use crate::turns::{Outcome, Turns};
+
+/// What a session is started with.
+#[derive(Debug, Clone, Default)]
+pub struct Start {
+    /// The environment of whoever starts it.
+    pub env: Env,
+    pub cwd: PathBuf,
+    /// The session to resume, or empty for a new one.
+    pub resume: String,
+    /// What was asked for in place of the settings. A session that is resumed keeps its own model,
+    /// effort, mode and permissions otherwise.
+    pub model: String,
+    pub effort: String,
+    pub mode: Option<AgentMode>,
+    pub permissions: Option<Permissions>,
+    /// Rules for this session only.
+    pub allow: Vec<String>,
+    pub ask: Vec<String>,
+    pub deny: Vec<String>,
+    /// More folders that belong to the work.
+    pub dirs: Vec<PathBuf>,
+    /// How often autopilot or a goal may go on by itself, in place of the settings.
+    pub most_turns: Option<u64>,
+    /// No person is there to answer, so the model can't ask.
+    pub unattended: bool,
+    /// Copilot, also where the settings name another provider: to sign in to it.
+    pub copilot: bool,
+}
+
+/// The session can't start; the text says what to do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{0}")]
+pub struct CantStart(pub String);
+
+/// A session at work. It ends once nobody is left who could give it a command.
+#[derive(Debug)]
+pub struct Agent {
+    pub id: String,
+    pub commands: mpsc::UnboundedSender<Command>,
+    pub events: mpsc::UnboundedReceiver<Happened>,
+}
+
+impl Agent {
+    pub fn command(&self, c: Command) {
+        // It may have just ended, which its last event says.
+        let _ = self.commands.send(c);
+    }
+}
+
+/// What reaches the engine from its helpers.
+enum Inbox {
+    Opened {
+        who: String,
+        result: Result<Box<Session>, String>,
+    },
+    Event {
+        who: String,
+        event: Box<SessionEvent>,
+    },
+    Reply {
+        who: String,
+        ask: Ask,
+        result: Result<Value, String>,
+    },
+    Judged {
+        who: String,
+        id: String,
+        verdict: Result<Option<String>, String>,
+    },
+    News {
+        job: u64,
+        news: News,
+    },
+    Copied {
+        work: u64,
+        result: Result<Outcome, String>,
+    },
+    /// Copying the files takes too long for commands to wait.
+    Late {
+        turn: usize,
+    },
+}
+
+/// The runtime's questions, which come by one way, and their answers, which are decided by what
+/// its events say. Either may be first.
+struct Meeting<T> {
+    waiting: HashMap<String, (String, oneshot::Sender<T>)>,
+    early: HashMap<String, (String, T)>,
+}
+
+impl<T> Meeting<T> {
+    fn new() -> Self {
+        Self {
+            waiting: HashMap::new(),
+            early: HashMap::new(),
+        }
+    }
+
+    fn asked(&mut self, who: String, id: String, back: oneshot::Sender<T>) {
+        match self.early.remove(&id) {
+            Some((_, answer)) => drop(back.send(answer)),
+            None => drop(self.waiting.insert(id, (who, back))),
+        }
+    }
+
+    fn answer(&mut self, who: &str, id: String, answer: T) {
+        match self.waiting.remove(&id) {
+            Some((_, back)) => drop(back.send(answer)),
+            None => drop(self.early.insert(id, (who.to_owned(), answer))),
+        }
+    }
+
+    /// The turn of session `who` is over, and nothing of it needs an answer.
+    fn clear(&mut self, who: &str) {
+        self.waiting.retain(|_, (w, _)| w != who);
+        self.early.retain(|_, (w, _)| w != who);
+    }
+}
+
+struct Engine {
+    core: Core,
+    c: Config,
+    env: Env,
+    program: PathBuf,
+    runtime: Runtime,
+    /// What every session on this runtime has.
+    provider: Option<NamedProviderConfig>,
+    mcp: Map<String, Value>,
+    hook_dirs: Vec<PathBuf>,
+    kit: Arc<Kit>,
+    child_system: String,
+    root: PathBuf,
+    origin: Origin,
+    from: Instant,
+
+    inbox: mpsc::UnboundedSender<Inbox>,
+    wanted: mpsc::UnboundedSender<(String, Wanted)>,
+    out: mpsc::UnboundedSender<Happened>,
+
+    sessions: HashMap<String, Box<Session>>,
+    tools: Meeting<ToolResult>,
+    permits: Meeting<PermissionResult>,
+    jobs: HashMap<u64, Running>,
+    subs: Vec<Sub>,
+    waiting_subs: Vec<AgentSpec>,
+    count: u64,
+    files: Files,
+    /// The model's commands, which wait until the files are copied.
+    held: Vec<(String, JobSpec)>,
+    ended: bool,
+}
+
+/// Starts a session. What can't be known at once, such as a runtime that doesn't start, comes as
+/// an event.
+pub fn start(s: Start) -> Result<Agent, CantStart> {
+    let mut user = Config::load(&s.env).map_err(|e| CantStart(format!("{e}.")))?;
+    if s.copilot {
+        user.provider = Value::Null;
+    }
+    make_home(&user.home);
+    let mut kit = Kit::gather(&user, &s.env, &s.cwd);
+    let root = kit.place.root().to_owned();
+    let c = if kit.place.trusted {
+        user.in_project(&root)
+    } else {
+        user
+    };
+    let known = if s.resume.is_empty() {
+        None
+    } else {
+        load_session(&c.home, &s.resume)
+    };
+    let config = c.path();
+    let config = config.display();
+    let program = find_runtime(&c, &s.env).ok_or_else(|| {
+        CantStart(format!("The Copilot runtime isn't installed. Run `cheaphand setup` to fetch it, or set \"runtime\" in {config} to its path."))
+    })?;
+    let key = c
+        .provider_key(&s.env)
+        .map_err(|e| CantStart(format!("{e}.")))?;
+    let provider = provider_of(&c.provider, key);
+    if provider.is_none() && !c.provider.is_null() {
+        return Err(CantStart(format!(
+            "{config}: \"provider\" needs a \"base_url\"."
+        )));
+    }
+    if c.sandbox {
+        sandbox::available().map_err(|why| CantStart(format!("Commands can't be kept in a sandbox: {why}. Set \"sandbox\" to false in {config} to go without one.")))?;
+    }
+    let old = known.clone().unwrap_or_default();
+    let model = [&s.model, &old.model, &c.model]
+        .into_iter()
+        .find(|m| !m.is_empty())
+        .cloned()
+        .unwrap_or_default();
+    if provider.is_some() && model.is_empty() {
+        return Err(CantStart(format!(
+            "With a \"provider\" of your own, name the \"model\" too, in {config} or with --model."
+        )));
+    }
+    // An effort goes with the model it was picked for.
+    let effort = if !s.effort.is_empty() {
+        s.effort.clone()
+    } else if known.is_some() && model == old.model {
+        old.effort.clone()
+    } else if s.model.is_empty() || s.model == c.model {
+        c.effort.clone()
+    } else {
+        String::new()
+    };
+    let hook_dirs = kit
+        .hooks(&c.home.join("cache/hooks"))
+        .map_err(|e| CantStart(format!("The plugins' hooks can't be prepared: {e}.")))?;
+    kit.notes.extend(
+        c.notes
+            .iter()
+            .filter(|n| !kit.notes.contains(n))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    if !kit.place.trusted && kit.place.has_project_files() {
+        let text = "This folder's instructions, skills, plugins and servers are not loaded, because it isn't trusted. Use /trust, or start with --trust.";
+        kit.notes.push(text.to_owned());
+    }
+
+    let facts = Facts::now();
+    let opts = CoreOptions {
+        home: c.home.clone(),
+        system: build_prompt(&c, &kit, &facts, false),
+        bash_timeout: c.bash_timeout,
+        compact: c.compact,
+        compact_rules: c.compact_rules.clone(),
+        compact_keep: c.compact_keep.clone(),
+        autopilot_turns: s.most_turns.unwrap_or(c.autopilot_turns),
+        goal_turns: s.most_turns.unwrap_or(c.goal_turns),
+        builtins: c.tools.clone(),
+        agents: c.agents,
+        questions: c.questions && !s.unattended,
+        child: false,
+        own_provider: provider.is_some(),
+        models: crate::json::Json::texts(&c.provider, "models"),
+        shared_tokens: shared_tokens(&s.env),
+        copilot_token: s.env.get(COPILOT_TOKEN).is_some_and(|t| !t.is_empty()),
+    };
+    let id = if s.resume.is_empty() {
+        Uuid::new_v4().to_string()
+    } else {
+        s.resume.clone()
+    };
+    let mut core = Core::new(opts, id.clone(), !s.resume.is_empty());
+    core.model = model;
+    core.effort = effort;
+    core.title = old.title.clone();
+    core.named = old.named;
+    core.ground = Ground {
+        cwd: s.cwd.clone(),
+        user_home: c.user_home.clone(),
+        roots: [vec![root.clone()], s.dirs.clone()].concat(),
+    };
+    core.permissions = s.permissions.or(old.permissions).unwrap_or(c.permissions);
+    let [allow, ask, deny] = project_rules(&c.home, &root);
+    core.rules = rules_of(&[
+        (Verdict::Allow, Keep::User, &c.allow),
+        (Verdict::Ask, Keep::User, &c.ask),
+        (Verdict::Deny, Keep::User, &c.deny),
+        (Verdict::Allow, Keep::Project, &allow),
+        (Verdict::Ask, Keep::Project, &ask),
+        (Verdict::Deny, Keep::Project, &deny),
+    ]);
+    for (verdict, list) in [
+        (Verdict::Allow, &s.allow),
+        (Verdict::Ask, &s.ask),
+        (Verdict::Deny, &s.deny),
+    ] {
+        for rule in list {
+            core.rules
+                .add(verdict, rule, Keep::Session)
+                .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
+        }
+    }
+    core.begin_in(
+        s.mode
+            .unwrap_or(if known.is_some() { old.mode } else { c.mode }),
+    );
+    if !old.goal.is_empty() {
+        core.recall_goal(old.goal.clone());
+    }
+    let turns = if s.resume.is_empty() {
+        Turns::default()
+    } else {
+        Turns::load(&c.home, &s.resume)
+    };
+    core.known_files = turns
+        .turns
+        .iter()
+        .filter(|t| !t.event.is_empty())
+        .map(|t| (t.event.clone(), t.files.clone()))
+        .collect();
+    let files = Files::new(&c, &root, turns);
+    let child_system = build_prompt(&c, &kit, &facts, true);
+
+    let (commands, from_user) = mpsc::unbounded_channel();
+    let (out, events) = mpsc::unbounded_channel();
+    for text in &kit.notes {
+        let _ = out.send(Event::Note { text: text.clone() }.into());
+    }
+    tokio::spawn(async move {
+        let log = open_log(&c.home, "runtime").ok();
+        let runtime = match Runtime::start(&program, &s.env, log).await {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = out.send(
+                    Event::Error {
+                        text: e.to_string(),
+                    }
+                    .into(),
+                );
+                let _ = out.send(Event::Stopped.into());
+                return;
+            }
+        };
+        let (inbox, news) = mpsc::unbounded_channel();
+        let (wanted, asks) = mpsc::unbounded_channel();
+        let e = Engine {
+            core,
+            env: s.env,
+            program,
+            runtime,
+            provider,
+            mcp: kit.mcp.clone(),
+            hook_dirs,
+            kit: Arc::new(kit),
+            child_system,
+            root,
+            origin: old.origin,
+            from: Instant::now(),
+            inbox,
+            wanted,
+            out,
+            sessions: HashMap::new(),
+            tools: Meeting::new(),
+            permits: Meeting::new(),
+            jobs: HashMap::new(),
+            subs: Vec::new(),
+            waiting_subs: Vec::new(),
+            count: 0,
+            files,
+            held: Vec::new(),
+            ended: false,
+            c,
+        };
+        e.run(from_user, news, asks).await;
+    });
+    Ok(Agent {
+        id,
+        commands,
+        events,
+    })
+}
+
+impl Engine {
+    fn now(&self) -> u64 {
+        self.from.elapsed().as_millis() as u64
+    }
+
+    fn tell(&self, e: Event) {
+        let _ = self.out.send(e.into());
+    }
+
+    async fn run(
+        mut self,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+        mut inbox: mpsc::UnboundedReceiver<Inbox>,
+        mut asks: mpsc::UnboundedReceiver<(String, Wanted)>,
+    ) {
+        self.with_core(|c, _, fx| c.start(fx)).await;
+        self.begin_files();
+        while !self.ended {
+            let due = self
+                .core
+                .next_due()
+                .map(|ms| self.from + Duration::from_millis(ms));
+            tokio::select! {
+                biased;
+                Some((who, w)) = asks.recv() => match w {
+                    Wanted::Tool { call, back } => self.tools.asked(who, call, back),
+                    Wanted::Permit { id, back } => self.permits.asked(who, id, back),
+                },
+                Some(m) = inbox.recv() => self.take(m).await,
+                c = commands.recv() => match c {
+                    Some(c) => self.command(c).await,
+                    None => break,
+                },
+                () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
+                () = self.runtime.ended() => {
+                    self.tell(Event::Error { text: "The Copilot runtime ended.".to_owned() });
+                    break;
+                }
+            }
+        }
+        self.stop_jobs("ended with the session", |_| true).await;
+        self.finish_files(&mut inbox).await;
+        self.sessions.clear();
+        self.runtime.stop().await;
+        let _ = self.out.send(Event::Stopped.into());
+    }
+
+    /// Lets the main core decide something, and does it.
+    async fn with_core(&mut self, act: impl FnOnce(&mut Core, u64, &mut Fx)) {
+        let mut fx = Fx::default();
+        let now = self.now();
+        act(&mut self.core, now, &mut fx);
+        let main = self.core.session.clone();
+        self.apply(&main, fx).await;
+    }
+
+    /// The same for the core of session `who`, if it is still there.
+    async fn with(&mut self, who: &str, act: impl FnOnce(&mut Core, u64, &mut Fx)) {
+        let mut fx = Fx::default();
+        let now = self.now();
+        let core = if who == self.core.session {
+            Some(&mut self.core)
+        } else {
+            self.subs
+                .iter_mut()
+                .find(|s| s.core.session == who)
+                .map(|s| &mut s.core)
+        };
+        let Some(core) = core else { return };
+        act(core, now, &mut fx);
+        self.apply(who, fx).await;
+    }
+
+    async fn take(&mut self, m: Inbox) {
+        match m {
+            Inbox::Opened { who, result } => {
+                let r = result.map(|s| drop(self.sessions.insert(who.clone(), s)));
+                self.with(&who, |c, _, fx| c.opened(r, fx)).await;
+            }
+            Inbox::Event { who, event } => {
+                self.with(&who, |c, now, fx| {
+                    c.event(&event.event_type, &event.id, &event.data, now, fx)
+                })
+                .await;
+                if who == self.core.session {
+                    self.name_turn();
+                }
+            }
+            Inbox::Reply { who, ask, result } => {
+                self.with(&who, |c, now, fx| c.reply(ask, result, now, fx))
+                    .await
+            }
+            Inbox::Judged { who, id, verdict } => {
+                self.with(&who, |c, _, fx| c.judged(&id, verdict, fx)).await
+            }
+            Inbox::News { job, news } => self.job_news(job, news).await,
+            Inbox::Copied { work, result } => self.copied(work, result).await,
+            Inbox::Late { turn } => {
+                if self.files.waits_for(turn) {
+                    self.no_copies("copying the files takes too long");
+                    self.let_go().await;
+                }
+            }
+        }
+        self.end_subs().await;
+    }
+
+    async fn command(&mut self, c: Command) {
+        match c {
+            Command::Run { name, args } => {
+                let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
+                    return self.tell(Event::Error {
+                        text: format!("There is no command /{name}."),
+                    });
+                };
+                let text = p.fill(&args);
+                self.know_images(&text);
+                let shown = format!("/{name} {args}").trim_end().to_owned();
+                self.with_core(|c, now, fx| {
+                    c.command(Command::Prompt { text, queue: false }, now, fx);
+                    // The user sees what they typed.
+                    for e in &mut fx.events {
+                        if let Event::User { text } = e {
+                            text.clone_from(&shown);
+                        }
+                    }
+                })
+                .await;
+            }
+            Command::Answer {
+                id,
+                decision,
+                feedback,
+                rule,
+                keep,
+            } => {
+                // The question may be a sub-agent's; what is always allowed holds for all.
+                let sub = self
+                    .subs
+                    .iter()
+                    .find_map(|s| Some((s.core.session.clone(), s.core.asked(&id)?.to_owned())));
+                let Some((who, tool)) = sub else {
+                    return self
+                        .settle(Command::Answer {
+                            id,
+                            decision,
+                            feedback,
+                            rule,
+                            keep,
+                        })
+                        .await;
+                };
+                if decision == Decision::Always {
+                    let rules = if rule.is_empty() { tool } else { rule };
+                    for rule in rules.lines().map(str::to_owned) {
+                        self.settle(Command::Rule {
+                            verdict: Verdict::Allow,
+                            rule,
+                            keep,
+                            remove: false,
+                        })
+                        .await;
+                    }
+                }
+                let once = if decision == Decision::Deny {
+                    Decision::Deny
+                } else {
+                    Decision::Once
+                };
+                self.with(&who, |c, now, fx| {
+                    c.command(
+                        Command::Answer {
+                            id,
+                            decision: once,
+                            feedback,
+                            rule: String::new(),
+                            keep,
+                        },
+                        now,
+                        fx,
+                    )
+                })
+                .await;
+            }
+            Command::Points
+            | Command::Fork { .. }
+            | Command::Plan { .. }
+            | Command::Rewind { .. }
+            | Command::Diff { .. } => self.travel(c).await,
+            Command::Prompt { ref text, .. } => {
+                self.know_images(text);
+                self.with_core(|core, now, fx| core.command(c, now, fx))
+                    .await;
+            }
+            Command::Permissions { .. }
+            | Command::Yolo { .. }
+            | Command::Mode { .. }
+            | Command::Rule { .. }
+            | Command::AddDir { .. } => self.settle(c).await,
+            _ => {
+                self.with_core(|core, now, fx| core.command(c, now, fx))
+                    .await
+            }
+        }
+        self.end_subs().await;
+    }
+
+    /// A command that may change what tools are allowed to do, for the sub-agents too.
+    async fn settle(&mut self, c: Command) {
+        self.with_core(|core, now, fx| core.command(c, now, fx))
+            .await;
+        for i in 0..self.subs.len() {
+            let mut fx = Fx::default();
+            let Some(s) = self.subs.get_mut(i) else {
+                return;
+            };
+            s.core.follow(&self.core, &mut fx);
+            let who = s.core.session.clone();
+            Box::pin(self.apply(&who, fx)).await;
+        }
+    }
+
+    /// Finds the pictures that a message names.
+    fn know_images(&mut self, text: &str) {
+        for name in images_in(text) {
+            let path = self
+                .core
+                .ground
+                .cwd
+                .join(expand_home(&name, &self.c.user_home));
+            if path.exists() {
+                self.core.images.insert(name, path);
+            } else {
+                self.tell(Event::Note {
+                    text: format!(
+                        "There is no picture {}, so only its name was sent.",
+                        path.display()
+                    ),
+                });
+            }
+        }
+    }
+
+    /// Does what the core of session `who` wants done.
+    async fn apply(&mut self, who: &str, fx: Fx) {
+        let mine = who == self.core.session;
+        let has = |f: fn(&Event) -> bool| fx.events.iter().any(f);
+        let save = has(|e| {
+            matches!(
+                e,
+                Event::Busy
+                    | Event::Title { .. }
+                    | Event::Idle { .. }
+                    | Event::ModelChanged { .. }
+                    | Event::Mode { .. }
+                    | Event::Goal { .. }
+            )
+        });
+        let (idle, stopped) = (
+            has(|e| matches!(e, Event::Idle { .. })),
+            has(|e| matches!(e, Event::Stopped)),
+        );
+        for (id, allow, feedback) in fx.permits {
+            self.permits
+                .answer(who, id, permission_result(allow, &feedback));
+        }
+        for (call, text, ok) in fx.results {
+            self.tools.answer(who, call, tool_result(&text, ok));
+        }
+        if mine && has(|e| matches!(e, Event::Busy)) {
+            self.begin_turn();
+        }
+        for c in fx.calls {
+            self.call(who, c).await;
+        }
+        for e in fx.events {
+            self.show(who, e);
+        }
+        if fx.kill && mine {
+            self.stop_all().await;
+        }
+        if fx.open {
+            self.open(who);
+        }
+        for j in fx.judge {
+            let (client, provider, inbox) = (
+                self.runtime.client.clone(),
+                self.provider.clone(),
+                self.inbox.clone(),
+            );
+            let model = if self.c.judge_model.is_empty() {
+                self.core.model.clone()
+            } else {
+                self.c.judge_model.clone()
+            };
+            let (who, cwd) = (who.to_owned(), self.core.ground.cwd.clone());
+            tokio::spawn(async move {
+                let id = j.id.clone();
+                let verdict = judge(client, model, provider, j, &cwd).await;
+                let _ = inbox.send(Inbox::Judged { who, id, verdict });
+            });
+        }
+        for id in fx.kill_tasks {
+            self.kill_task(&id);
+        }
+        for call in fx.detach {
+            self.detach(&call);
+        }
+        for (rule, remove) in fx.keep {
+            if let Err(e) = keep_rule(&self.c, &self.root, &rule, remove) {
+                self.tell(Event::Error {
+                    text: format!("The rule holds for this session only: {e}."),
+                });
+            }
+        }
+        if mine {
+            self.files.rename(&fx.renamed);
+            if let Some(b) = fx.branched {
+                self.branched(b);
+            }
+            if idle {
+                self.end_turn();
+            }
+        }
+        for spec in fx.jobs {
+            // The model's own commands wait until the files are copied.
+            if self.files.holds() && spec.runner == crate::core::Runner::Model {
+                self.held.push((who.to_owned(), spec));
+            } else {
+                Box::pin(self.start_job(who, spec)).await;
+            }
+        }
+        for spec in fx.agents {
+            Box::pin(self.start_sub(spec)).await;
+        }
+        if idle {
+            self.tools.clear(who);
+            self.permits.clear(who);
+        }
+        if mine && !fx.start_without.is_empty() {
+            Box::pin(self.start_again(&fx.start_without)).await;
+        }
+        // A session with nothing in it isn't worth listing.
+        if mine && save && !self.core.title.is_empty() {
+            self.save();
+        }
+        self.ended |= mine && stopped;
+    }
+
+    fn save(&self) {
+        let core = &self.core;
+        let info = SessionInfo {
+            id: core.session.clone(),
+            cwd: core.ground.cwd.clone(),
+            title: core.title.clone(),
+            model: core.model.clone(),
+            effort: core.effort.clone(),
+            mode: core.mode,
+            permissions: Some(core.permissions),
+            goal: core.open_goal().to_owned(),
+            used: now_ms(),
+            named: core.named,
+            origin: self.origin.clone(),
+        };
+        // It works all the same; it only won't be in the list.
+        let _ = save_session(&core.opts.home, &info);
+    }
+
+    /// Calls the runtime. The request is on its way before this returns, so calls keep their order.
+    async fn call(&self, who: &str, c: Outgoing) {
+        let (client, inbox, who) = (
+            self.runtime.client.clone(),
+            self.inbox.clone(),
+            who.to_owned(),
+        );
+        let mut work = Box::pin(async move {
+            let result = ask(&client, c.method, c.params).await;
+            let _ = inbox.send(Inbox::Reply {
+                who,
+                ask: c.ask,
+                result,
+            });
+        });
+        let done =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(work.as_mut().poll(cx).is_ready()))
+                .await;
+        if !done {
+            tokio::spawn(work);
+        }
+    }
+
+    /// Opens the session of `who`, or resumes it, and passes its events on from then.
+    fn open(&self, who: &str) {
+        let Some(core) = self.core_of(who) else {
+            return;
+        };
+        let o = &core.opts;
+        let setup = SessionSetup {
+            id: who.to_owned(),
+            cwd: core.ground.cwd.clone(),
+            system: o
+                .system
+                .replace("{context}", &core.context_path().display().to_string()),
+            model: core.model.clone(),
+            effort: core.effort.clone(),
+            tools: own_tools(o.bash_timeout, o.agents, o.questions),
+            builtins: o.builtins.clone(),
+            mcp: if o.child {
+                Map::new()
+            } else {
+                self.mcp.clone()
+            },
+            hook_dirs: self.hook_dirs.clone(),
+            provider: self.provider.clone(),
+            compact: Some(compaction(&self.c)),
+        };
+        let (client, resume) = (self.runtime.client.clone(), core.resuming());
+        let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());
+        tokio::spawn(async move {
+            match setup.open(&client, resume, wanted).await {
+                Ok((session, mut events)) => {
+                    let _ = inbox.send(Inbox::Opened {
+                        who: who.clone(),
+                        result: Ok(Box::new(session)),
+                    });
+                    while let Ok(event) = events.recv().await {
+                        if inbox
+                            .send(Inbox::Event {
+                                who: who.clone(),
+                                event: Box::new(event),
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+                Err(why) => drop(inbox.send(Inbox::Opened {
+                    who,
+                    result: Err(why),
+                })),
+            }
+        });
+    }
+
+    fn core_of(&self, who: &str) -> Option<&Core> {
+        if who == self.core.session {
+            Some(&self.core)
+        } else {
+            self.subs
+                .iter()
+                .find(|s| s.core.session == who)
+                .map(|s| &s.core)
+        }
+    }
+
+    /// Puts a new runtime in place of one that has no session open, without these variables.
+    async fn start_again(&mut self, without: &[String]) {
+        let gone: HashSet<_> = without.iter().collect();
+        self.env.retain(|k, _| !gone.contains(k));
+        match Runtime::start(
+            &self.program,
+            &self.env,
+            open_log(&self.c.home, "runtime").ok(),
+        )
+        .await
+        {
+            Ok(next) => {
+                let old = std::mem::replace(&mut self.runtime, next);
+                tokio::spawn(old.stop());
+                self.with_core(|c, _, fx| c.start(fx)).await;
+            }
+            Err(e) => {
+                self.tell(Event::Error {
+                    text: e.to_string(),
+                });
+                self.ended = true;
+            }
+        }
+    }
+}
+
+async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, String> {
+    client
+        .call(method, Some(params))
+        .await
+        .map_err(|e| plain(&e))
+}
+
+/// Asks for something whose answer nobody waits for.
+fn ask_only(client: &Client, method: &'static str, session: &str) {
+    let (client, params) = (client.clone(), json!({"sessionId": session}));
+    tokio::spawn(async move { ask(&client, method, params).await });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_and_its_question_meet_in_either_order() {
+        let mut m = Meeting::new();
+        let (back, got) = oneshot::channel();
+        m.answer("s", "1".into(), "early");
+        m.asked("s".into(), "1".into(), back);
+        assert_eq!(got.await, Ok("early"));
+        let (back, got) = oneshot::channel();
+        m.asked("s".into(), "2".into(), back);
+        m.answer("s", "2".into(), "late");
+        assert_eq!(got.await, Ok("late"));
+        let (back, got) = oneshot::channel();
+        m.asked("s".into(), "3".into(), back);
+        m.clear("other");
+        m.clear("s");
+        assert!(got.await.is_err());
+    }
+}

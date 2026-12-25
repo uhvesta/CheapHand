@@ -1,0 +1,310 @@
+//! Questions about tool calls, and what the user, the rules and a second model say to them.
+
+use cheaphand_protocol::{AgentMode, Decision, Event, Keep, Permissions, Rule, Verdict};
+use serde_json::Value;
+
+use super::login::PLAINTEXT;
+use super::{Core, Fx, JudgeSpec, said};
+use crate::json::Json;
+use crate::rules::{Call, Judgement};
+use crate::transcript::Item;
+
+/// A tool call that waits for an answer.
+#[derive(Debug, Clone)]
+pub(super) struct Pending {
+    id: String,
+    call: String,
+    tool: String,
+    detail: String,
+    must_ask: bool,
+    /// The second model has it; the user wasn't asked yet.
+    judged: bool,
+}
+
+/// How much of the user's own words a second model gets to see.
+const MOST_SAID: usize = 12;
+
+/// The tool a question is about. The runtime names an MCP tool `server-tool`; here it is `server/tool`.
+fn tool_name(kind: &str, r: &Value) -> String {
+    let name = r.text("toolName");
+    match (kind, r.text("serverName")) {
+        ("mcp", server) => {
+            let short = name
+                .strip_prefix(server)
+                .and_then(|n| n.strip_prefix('-'))
+                .unwrap_or(name);
+            format!("{server}/{short}")
+        }
+        _ if name.is_empty() => kind.to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+/// What the tool would do, for a person to read.
+fn detail_of(kind: &str, tool: &str, r: &Value) -> String {
+    let args = r.at("args");
+    if kind == "custom-tool" && tool == "bash" {
+        args.text("command").to_owned()
+    } else if kind == "shell" {
+        r.text("fullCommandText").to_owned()
+    } else if !args.is_null() {
+        serde_json::to_string_pretty(args).unwrap_or_default()
+    } else {
+        let lines = ["fileName", "path", "url", "intention", "diff"].map(|k| r.text(k));
+        lines
+            .into_iter()
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+impl Core {
+    pub(super) fn ask_permission(&mut self, data: &Value, fx: &mut Fx) {
+        if data.flag("resolvedByHook") {
+            return;
+        }
+        let r = data.at("permissionRequest");
+        let kind = r.text("kind");
+        let tool = if kind == "shell" {
+            "shell".to_owned()
+        } else {
+            tool_name(kind, r)
+        };
+        let p = Pending {
+            id: data.text("requestId").to_owned(),
+            call: r.text("toolCallId").to_owned(),
+            detail: detail_of(kind, &tool, r),
+            must_ask: self.locked || r.flag("managedApprovalRequired"),
+            judged: false,
+            tool,
+        };
+        // Handing a task to a sub-agent does nothing by itself: each of its commands is asked about.
+        if kind == "custom-tool" && matches!(p.tool.as_str(), "agent" | "ask") {
+            fx.permits.push((p.id, true, String::new()));
+            return;
+        }
+        self.weigh(p, fx);
+    }
+
+    fn judge(&self, p: &Pending) -> Judgement {
+        let call = Call {
+            tool: &p.tool,
+            detail: &p.detail,
+            must_ask: p.must_ask,
+        };
+        self.rules
+            .judge(call, self.mode, self.permissions, &self.ground)
+    }
+
+    fn weigh(&mut self, mut p: Pending, fx: &mut Fx) {
+        match self.judge(&p) {
+            Judgement::Run => fx.permits.push((p.id, true, String::new())),
+            Judgement::Refuse { why } => fx.permits.push((p.id, false, why)),
+            Judgement::Ask { why, suggest } => self.put(p, why, suggest, fx),
+            Judgement::Judge { .. } => {
+                let mine = |it: &Item| match it {
+                    Item::User { text } => Some(said(text)).filter(|t| !t.is_empty()),
+                    _ => None,
+                };
+                let mut said: Vec<_> = self
+                    .items
+                    .iter()
+                    .rev()
+                    .filter_map(mine)
+                    .take(MOST_SAID)
+                    .collect();
+                said.reverse();
+                fx.judge.push(JudgeSpec {
+                    id: p.id.clone(),
+                    tool: p.tool.clone(),
+                    detail: p.detail.clone(),
+                    said,
+                });
+                p.judged = true;
+                self.pending.push(p);
+            }
+        }
+    }
+
+    /// Puts the question to the user.
+    fn put(&mut self, mut p: Pending, why: String, suggest: Vec<String>, fx: &mut Fx) {
+        p.judged = false;
+        fx.events.push(Event::Permission {
+            id: p.id.clone(),
+            call: p.call.clone(),
+            tool: p.tool.clone(),
+            detail: p.detail.clone(),
+            why,
+            suggest,
+        });
+        self.pending.push(p);
+    }
+
+    /// The second model has decided, or `Err` says why it couldn't.
+    pub fn judged(&mut self, id: &str, verdict: Result<Option<String>, String>, fx: &mut Fx) {
+        let Some(at) = self.pending.iter().position(|p| p.id == id && p.judged) else {
+            return;
+        };
+        let p = self.pending.remove(at);
+        // The mode or the rules may have changed meanwhile.
+        let suggest = match self.judge(&p) {
+            Judgement::Judge { suggest } => suggest,
+            _ => return self.weigh(p, fx),
+        };
+        match verdict {
+            Ok(None) => fx.permits.push((p.id, true, String::new())),
+            Ok(Some(why)) => self.put(p, why, suggest, fx),
+            Err(why) => self.put(p, format!("It couldn't be checked: {why}"), suggest, fx),
+        }
+    }
+
+    pub(super) fn answer(
+        &mut self,
+        id: &str,
+        decision: Decision,
+        feedback: &str,
+        rule: &str,
+        keep: Keep,
+        fx: &mut Fx,
+    ) {
+        let allow = decision != Decision::Deny;
+        if id == PLAINTEXT {
+            return self.plaintext(allow, fx);
+        }
+        let Some(at) = self.pending.iter().position(|p| p.id == id && !p.judged) else {
+            return;
+        };
+        let p = self.pending.remove(at);
+        self.settle(&p, allow, feedback, fx);
+        if decision == Decision::Always {
+            let rules = if rule.is_empty() {
+                p.tool.as_str()
+            } else {
+                rule
+            };
+            for r in rules.lines() {
+                self.change_rule(Verdict::Allow, r, keep, false, fx);
+            }
+        }
+    }
+
+    fn settle(&self, p: &Pending, allow: bool, feedback: &str, fx: &mut Fx) {
+        fx.permits.push((p.id.clone(), allow, feedback.to_owned()));
+        if !p.judged {
+            fx.events.push(Event::Settled {
+                id: p.id.clone(),
+                allowed: allow,
+            });
+        }
+    }
+
+    /// Nothing waits any more once the turn is over.
+    pub(super) fn settle_all(&mut self, fx: &mut Fx) {
+        for p in std::mem::take(&mut self.pending)
+            .into_iter()
+            .filter(|p| !p.judged)
+        {
+            fx.events.push(Event::Settled {
+                id: p.id,
+                allowed: false,
+            });
+        }
+    }
+
+    /// The runtime says that a question is answered, perhaps by a hook.
+    pub(super) fn settled(&mut self, id: &str, allowed: bool, fx: &mut Fx) {
+        if let Some(at) = self.pending.iter().position(|p| p.id == id) {
+            let p = self.pending.remove(at);
+            if !p.judged {
+                fx.events.push(Event::Settled { id: p.id, allowed });
+            }
+        }
+    }
+
+    /// The mode or the rules have changed, which may answer what waits.
+    pub(super) fn judge_again(&mut self, fx: &mut Fx) {
+        for p in std::mem::take(&mut self.pending) {
+            match self.judge(&p) {
+                Judgement::Run => self.settle(&p, true, "", fx),
+                Judgement::Refuse { why } => self.settle(&p, false, &why, fx),
+                _ => self.pending.push(p),
+            }
+        }
+    }
+
+    pub(super) fn set_permissions(&mut self, mode: Permissions, fx: &mut Fx) {
+        if self.locked && matches!(mode, Permissions::All | Permissions::Auto) {
+            return fx.note(
+                "Your organization requires approval of tool calls, so this can't be turned on.",
+            );
+        }
+        self.permissions = mode;
+        self.push_mode(fx);
+        self.judge_again(fx);
+    }
+
+    /// The organization wants a person to approve.
+    pub(super) fn lock(&mut self, fx: &mut Fx) {
+        self.locked = true;
+        if matches!(self.permissions, Permissions::All | Permissions::Auto) {
+            self.permissions = Permissions::Ask;
+            self.push_mode(fx);
+            fx.note("Your organization requires approval of tool calls, so cheaphand asks.");
+        }
+    }
+
+    pub(super) fn change_rule(
+        &mut self,
+        verdict: Verdict,
+        rule: &str,
+        keep: Keep,
+        remove: bool,
+        fx: &mut Fx,
+    ) {
+        if remove {
+            match self.rules.remove(verdict, rule) {
+                Some(r) if r.keep == Keep::Session => {}
+                Some(r) => fx.keep.push((r, true)),
+                None => return fx.note(format!("There is no such rule: {rule}")),
+            }
+        } else if let Err(e) = self.rules.add(verdict, rule, keep) {
+            return fx.error(format!("{e}."));
+        } else if keep != Keep::Session {
+            fx.keep.push((
+                Rule {
+                    verdict,
+                    rule: rule.trim().to_owned(),
+                    keep,
+                },
+                false,
+            ));
+        }
+        fx.events.push(Event::Rules {
+            list: self.rules.list(),
+        });
+        self.judge_again(fx);
+    }
+
+    /// The tool that the question `id` is about, if this core asked it.
+    pub fn asked(&self, id: &str) -> Option<&str> {
+        self.pending
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.tool.as_str())
+    }
+
+    /// Takes over what `main` lets a tool do, for one that works for it.
+    pub fn follow(&mut self, main: &Self, fx: &mut Fx) {
+        self.permissions = main.permissions;
+        self.mode = if main.mode == AgentMode::Plan {
+            AgentMode::Plan
+        } else {
+            AgentMode::Chat
+        };
+        self.rules = main.rules.clone();
+        self.ground = main.ground.clone();
+        self.locked |= main.locked;
+        self.judge_again(fx);
+    }
+}

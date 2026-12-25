@@ -1,0 +1,118 @@
+//! Small text helpers shared by the agent and its front ends.
+
+/// `s` cut to at most `max` characters, with `…` in place of what went.
+pub fn cut(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.to_owned(),
+    }
+}
+
+/// The first line of `s`, cut to `max` characters; `…` also marks further lines.
+pub fn first_line(s: &str, max: usize) -> String {
+    let t = s.trim();
+    let Some((head, _)) = t.split_once('\n') else {
+        return cut(t, max);
+    };
+    let head = cut(head.trim_end(), max);
+    if head.ends_with('…') {
+        head
+    } else {
+        format!("{head} …")
+    }
+}
+
+/// `950`, `12.3k`, `1.2M`.
+pub fn count(n: u64) -> String {
+    if n < 1000 {
+        return n.to_string();
+    }
+    let (unit, mark) = if n < 1_000_000 {
+        (1000, "k")
+    } else {
+        (1_000_000, "M")
+    };
+    let (whole, tenth) = (n / unit, n % unit * 10 / unit);
+    if whole >= 100 || tenth == 0 {
+        format!("{whole}{mark}")
+    } else {
+        format!("{whole}.{tenth}{mark}")
+    }
+}
+
+/// `0.3s`, `42s`, `3m 05s`, `1h 02m`.
+pub fn duration(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..10 => format!("{s}.{}s", ms % 1000 / 100),
+        10..60 => format!("{s}s"),
+        60..3600 => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// `one file`, `2 files`: `n` with its noun.
+pub fn plural(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `path` with the home directory written `~`.
+pub fn tilde(path: &str, home: &str) -> String {
+    if home.len() < 2 {
+        return path.to_owned();
+    }
+    match path.strip_prefix(home) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// At most the first `max` bytes of `s`, up to the end of a line, saying so when more follows.
+pub fn cut_bytes(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let head = &s[..s.floor_char_boundary(max)];
+    let end = head.rfind('\n').unwrap_or(head.len());
+    format!(
+        "{}\n… {} more bytes",
+        &head[..end],
+        count((s.len() - end) as u64)
+    )
+}
+
+/// Runs of white space as one space.
+pub(crate) fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_times_are_short() {
+        assert_eq!(
+            [count(950), count(12_340), count(1_200_000), count(400_000)],
+            ["950", "12.3k", "1.2M", "400k"]
+        );
+        assert_eq!(
+            [
+                duration(340),
+                duration(42_000),
+                duration(185_000),
+                duration(3_720_000)
+            ],
+            ["0.3s", "42s", "3m 05s", "1h 02m"]
+        );
+    }
+
+    #[test]
+    fn text_is_cut_between_characters() {
+        assert_eq!(cut("häuser", 2), "hä…");
+        assert_eq!(first_line("one\ntwo", 9), "one …");
+        assert_eq!(cut_bytes("aé\nbb", 3), "aé\n… 3 more bytes");
+        assert_eq!(tilde("/home/me/x", "/home/me"), "~/x");
+        assert_eq!(tilde("/home/me2", "/home/me"), "/home/me2");
+    }
+}

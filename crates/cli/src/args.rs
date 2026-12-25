@@ -1,0 +1,300 @@
+//! The command line.
+
+use std::path::PathBuf;
+
+use cheaphand_protocol::{AgentMode, Permissions};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+
+/// A lean coding agent on the Copilot runtime.
+///
+/// Without a command it talks to you in this folder. Settings are in ~/.cheaphand/config.json.
+#[derive(Debug, Parser)]
+#[command(name = "cheaphand", version = cheaphand_protocol::VERSION, args_conflicts_with_subcommands = true)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub verb: Option<Verb>,
+    #[command(flatten)]
+    pub task: Task,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Output {
+    /// The answer alone.
+    #[default]
+    Text,
+    /// One JSON object at the end: the answer, whether it went well, and what it used.
+    Json,
+    /// Every event as a JSON line while it happens.
+    Stream,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct Task {
+    /// The first message
+    pub message: Vec<String>,
+
+    /// Do one task and print the answer (- reads the message from standard input)
+    #[arg(short, long, value_name = "MESSAGE", conflicts_with = "message")]
+    pub print: Option<String>,
+    /// What -p prints
+    #[arg(
+        long,
+        value_name = "FORMAT",
+        default_value = "text",
+        hide_default_value = true
+    )]
+    pub output: Output,
+    /// The same as --output stream
+    #[arg(long, hide = true)]
+    pub json: bool,
+
+    /// Go on with the last session here
+    #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
+    pub go_on: bool,
+    /// Go on with a session; the start of its id is enough
+    #[arg(short, long, value_name = "ID")]
+    pub resume: Option<String>,
+
+    /// The model to use
+    #[arg(
+        short,
+        long,
+        value_name = "NAME",
+        default_value = "",
+        hide_default_value = true
+    )]
+    pub model: String,
+    /// How hard the model thinks, for one that offers it
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        default_value = "",
+        hide_default_value = true
+    )]
+    pub effort: String,
+
+    /// chat, plan (look around and write a plan first) or autopilot (go on until it is done)
+    #[arg(long, value_name = "MODE")]
+    pub mode: Option<AgentMode>,
+    /// The same as --mode plan
+    #[arg(long, conflicts_with = "mode")]
+    pub plan: bool,
+    /// The same as --mode autopilot
+    #[arg(long, conflicts_with_all = ["mode", "plan"])]
+    pub autopilot: bool,
+    /// Work until this is met, checked after each turn
+    #[arg(long, value_name = "GOAL", conflicts_with_all = ["message", "print"])]
+    pub goal: Option<String>,
+    /// How many turns autopilot or a goal may take by itself, 0 for no limit
+    #[arg(long, value_name = "N")]
+    pub max_turns: Option<u64>,
+
+    /// What runs without asking: ask, edits, auto, all or never
+    #[arg(long, value_name = "MODE")]
+    pub permissions: Option<Permissions>,
+    /// Run every tool call without asking: the same as --permissions all
+    #[arg(long, conflicts_with = "permissions")]
+    pub yolo: bool,
+    /// Let this run without asking, such as 'bash(npm test:*)' or server/tool
+    #[arg(long, value_name = "RULE")]
+    pub allow: Vec<String>,
+    /// Always ask about this
+    #[arg(long, value_name = "RULE")]
+    pub ask: Vec<String>,
+    /// Never run this
+    #[arg(long, value_name = "RULE")]
+    pub deny: Vec<String>,
+    /// Another folder that belongs to the work
+    #[arg(long = "add-dir", value_name = "DIR")]
+    pub dirs: Vec<PathBuf>,
+
+    /// Load what this folder brings (instructions, skills, plugins, hooks, MCP) from now on
+    #[arg(long, global = true)]
+    pub trust: bool,
+    /// Work in DIR
+    #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
+    pub dir: Option<PathBuf>,
+}
+
+impl Task {
+    pub fn agent_mode(&self) -> Option<AgentMode> {
+        match (self.plan, self.autopilot) {
+            (true, _) => Some(AgentMode::Plan),
+            (_, true) => Some(AgentMode::Autopilot),
+            _ => self.mode,
+        }
+    }
+
+    pub fn permission_mode(&self) -> Option<Permissions> {
+        if self.yolo {
+            Some(Permissions::All)
+        } else {
+            self.permissions
+        }
+    }
+
+    pub fn format(&self) -> Output {
+        if self.json {
+            Output::Stream
+        } else {
+            self.output
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Verb {
+    /// Run the local server alone, for other front ends (a session starts it by itself)
+    Serve {
+        /// Exit once nobody needs the server
+        #[arg(long)]
+        leave: bool,
+    },
+    /// End the server and every session in it
+    Stop,
+    /// Sign in to GitHub Copilot, if no GitHub sign-in is found by itself
+    Login,
+    /// Install the Copilot runtime cheaphand needs (uses npm)
+    Setup,
+    /// Look for what is missing, and print what a bug report needs
+    Doctor,
+    /// This folder's sessions
+    Sessions {
+        /// Those of every folder
+        #[arg(long)]
+        all: bool,
+    },
+    /// The skills a session here is told about
+    Skills,
+    /// The MCP servers a session here starts
+    Mcp {
+        #[command(subcommand)]
+        change: Option<McpChange>,
+    },
+    /// The plugins a session here loads
+    #[command(alias = "plugins")]
+    Plugin {
+        #[command(subcommand)]
+        change: Option<PluginChange>,
+    },
+    /// The settings, one of them, or a change to it
+    Config {
+        key: Option<String>,
+        value: Vec<String>,
+    },
+    /// The models your account can use
+    Models,
+    /// The system prompt of a session here
+    Prompt,
+    /// Completions for a shell
+    Completions { shell: Shell },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum McpChange {
+    /// Add a server: a command with its arguments, or an address
+    Add {
+        name: String,
+        /// A variable for the command, as NAME=VALUE ($NAME in VALUE is read from the environment)
+        #[arg(short, long, value_name = "NAME=VALUE")]
+        env: Vec<String>,
+        /// A header for the address, as NAME: VALUE
+        #[arg(short = 'H', long, value_name = "NAME: VALUE")]
+        header: Vec<String>,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// Take a server out of the settings
+    Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum PluginChange {
+    /// Add one: a folder, a Git address, or OWNER/REPO[:PATH] on GitHub
+    Add {
+        source: String,
+    },
+    Remove {
+        name: String,
+    },
+}
+
+/// The words of the command line. One that begins like a command and goes on is a message, as in
+/// `cheaphand stop the timer when the page closes`.
+pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
+    const ALONE: [&str; 10] = [
+        "help", "serve", "stop", "login", "setup", "doctor", "sessions", "skills", "models",
+        "prompt",
+    ];
+    let mut out: Vec<_> = argv.into_iter().collect();
+    let two = out.get(1).zip(out.get(2));
+    if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !b.starts_with('-')) {
+        out.insert(1, "--".to_owned());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    fn parse(line: &str) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(words(line.split(' ').map(str::to_owned)))
+    }
+
+    #[test]
+    fn the_command_line_makes_sense() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_message_may_begin_like_a_command() {
+        assert!(matches!(
+            parse("cheaphand stop").unwrap().verb,
+            Some(Verb::Stop)
+        ));
+        let c = parse("cheaphand stop the timer").unwrap();
+        assert!(c.verb.is_none() && c.task.message == ["stop", "the", "timer"]);
+        let c = parse("cheaphand -m x fix it").unwrap();
+        assert_eq!((c.task.model.as_str(), c.task.message.len()), ("x", 2));
+        assert!(matches!(
+            parse("cheaphand sessions --all").unwrap().verb,
+            Some(Verb::Sessions { all: true })
+        ));
+    }
+
+    #[test]
+    fn modes_and_their_short_forms() {
+        let t = |l: &str| parse(l).unwrap().task;
+        assert_eq!(t("cheaphand --plan").agent_mode(), Some(AgentMode::Plan));
+        assert_eq!(
+            t("cheaphand --yolo --autopilot x").permission_mode(),
+            Some(Permissions::All)
+        );
+        assert_eq!(
+            t("cheaphand --permissions edits").permission_mode(),
+            Some(Permissions::Edits)
+        );
+        assert_eq!(t("cheaphand --allow a --allow b").allow, ["a", "b"]);
+        assert!(parse("cheaphand --permissions yes").is_err());
+        assert!(parse("cheaphand --plan --autopilot").is_err());
+    }
+
+    #[test]
+    fn a_server_with_arguments_of_its_own() {
+        let c = parse("cheaphand mcp add files -e A=b npx -y some-server --root /").unwrap();
+        let Some(Verb::Mcp {
+            change: Some(McpChange::Add {
+                name, env, command, ..
+            }),
+        }) = c.verb
+        else {
+            panic!()
+        };
+        assert_eq!((name.as_str(), env.len()), ("files", 1));
+        assert_eq!(command, ["npx", "-y", "some-server", "--root", "/"]);
+    }
+}

@@ -1,0 +1,32 @@
+common --enable_platform_specific_config
+
+# Static musl programs by default on Linux. The build machine comes first among the execution
+# platforms, so that build tools and macros build for it and only tests run as musl.
+build:linux --platforms=//bazel/platforms:linux_host
+build:linux --extra_execution_platforms=@platforms//host,//bazel/platforms:linux_host
+
+build:macos_arm64 --platforms=//bazel/platforms:macos_arm64
+build:macos_x86_64 --platforms=//bazel/platforms:macos_x86_64
+build:linux_arm64 --platforms=//bazel/platforms:linux_arm64
+build:linux_x86_64 --platforms=//bazel/platforms:linux_x86_64
+build:linux_arm64_gnu --platforms=//bazel/platforms:linux_arm64_gnu
+build:linux_x86_64_gnu --platforms=//bazel/platforms:linux_x86_64_gnu
+build:linux_x86_64_gnu --extra_execution_platforms=@platforms//host,//bazel/platforms:linux_x86_64_gnu
+
+# `bazel test --config=lint //...` builds what the checks look at and fails on what they find.
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect,@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:lint --output_groups=+clippy_checks,+rustfmt_checks
+build:lint --@rules_rust//rust/settings:clippy_flags=-Dwarnings
+build --@rules_rust//rust/settings:clippy.toml=//:.clippy.toml
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+# The linker names every symbol it doesn't export.
+build --@rules_rust//rust/settings:extra_rustc_flags=-Alinker_messages
+
+build:release --compilation_mode=opt
+build:release --@rules_rust//rust/settings:extra_rustc_flags=-Alinker_messages,-Cstrip=symbols,-Cpanic=unwind
+build:release --@rules_rust//rust/settings:lto=thin
+
+test --test_output=errors
+
+# Settings of one machine.
+try-import %workspace%/user.bazelrc

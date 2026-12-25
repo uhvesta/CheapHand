@@ -1,3 +1,6 @@
 .blood/
 /cheaphand
 /dist/
+/target/
+/bazel-*
+/user.bazelrc

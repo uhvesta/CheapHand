@@ -1,0 +1,624 @@
+//! The files' side of a session: copies before and after each turn, and going back to them.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use cheaphand_protocol::{Command, Event, FileChange, Point};
+use tokio::sync::mpsc;
+use tokio::time::{Instant, timeout_at};
+
+use super::{Engine, Inbox};
+use crate::config::Config;
+use crate::core::{Branched, Fx};
+use crate::snapshot::{TurnFiles, off_mark, read_mark};
+use crate::store::{Origin, SessionInfo, list_sessions, now_ms, save_session};
+use crate::text::first_line;
+use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
+
+/// The longest that commands wait for the copy.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The longest that the end of a session waits for a copy.
+const LAST_COPY: Duration = Duration::from_secs(3);
+
+/// What a piece of work on the copies is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum What {
+    /// Everything once, so that the first turn needn't wait for it.
+    Warm,
+    /// The files before the turn at `turn`, and after it.
+    Before {
+        turn: usize,
+    },
+    After {
+        turn: usize,
+    },
+    /// What going back to `at` would do to the files.
+    Plan {
+        at: String,
+    },
+    Restore {
+        at: String,
+        talk: bool,
+        to: String,
+        seen: String,
+        paths: Vec<String>,
+    },
+    Diff {
+        turn: String,
+    },
+}
+
+/// What the user was last shown about going back to `at`.
+#[derive(Debug, Clone)]
+struct Planned {
+    at: String,
+    to: String,
+    seen: String,
+    files: Vec<FileChange>,
+}
+
+pub(super) struct Files {
+    root: PathBuf,
+    /// Why there are no copies, or empty.
+    off: String,
+    turns: Turns,
+    /// The messages known when the last turn began.
+    points: usize,
+    queue: VecDeque<What>,
+    now: Option<What>,
+    /// Counts the pieces of work, to know the result of one that nobody waits for any more.
+    work: u64,
+    planned: Option<Planned>,
+    /// What a rewind did to the files, until its session is there.
+    done: Option<TurnFiles>,
+}
+
+impl Files {
+    pub fn new(c: &Config, root: &Path, turns: Turns) -> Self {
+        let off = if !c.snapshots {
+            "\"snapshots\" is off in the settings".to_owned()
+        } else if root == c.user_home || root == Path::new("/") {
+            "this folder is too much to keep copies of".to_owned()
+        } else {
+            read_mark(&off_mark(&c.home, root))
+        };
+        Self {
+            root: root.to_owned(),
+            off,
+            turns,
+            points: 0,
+            queue: VecDeque::new(),
+            now: None,
+            work: 0,
+            planned: None,
+            done: None,
+        }
+    }
+
+    /// Whether commands have to wait for a copy of the files.
+    pub fn holds(&self) -> bool {
+        self.now
+            .iter()
+            .chain(&self.queue)
+            .any(|w| matches!(w, What::Before { .. }))
+    }
+
+    pub fn waits_for(&self, turn: usize) -> bool {
+        self.now
+            .iter()
+            .chain(&self.queue)
+            .any(|w| *w == What::Before { turn })
+    }
+
+    pub fn rename(&mut self, ids: &[(String, String)]) {
+        for (old, new) in ids {
+            for t in self.turns.turns.iter_mut().filter(|t| t.event == *old) {
+                t.event.clone_from(new);
+            }
+        }
+    }
+
+    /// The task for a piece of work, or nothing when there is nothing to do.
+    fn task(&self, w: &What) -> Option<Task> {
+        let t = &self.turns;
+        Some(match w {
+            What::Warm | What::Before { .. } => Task::Take {
+                since: String::new(),
+            },
+            What::After { turn } => Task::Take {
+                since: t.turns[*turn].before.tree.clone(),
+            },
+            What::Plan { at } => Task::Plan {
+                turns: Some(t.taken_back(at)).filter(|l| !l.is_empty())?,
+            },
+            What::Restore {
+                to, seen, paths, ..
+            } => Task::Restore {
+                to: to.clone(),
+                seen: seen.clone(),
+                paths: paths.clone(),
+            },
+            What::Diff { turn } => {
+                let t = &t.turns[t.find(turn)?];
+                if t.before.tree.is_empty() || t.after.tree.is_empty() {
+                    return None;
+                }
+                Task::Diff {
+                    a: t.before.tree.clone(),
+                    b: t.after.tree.clone(),
+                }
+            }
+        })
+    }
+}
+
+impl Engine {
+    /// Waits for work on the copies that shouldn't be left half done: the copy after the last
+    /// turn, for a while, and a rewind of files until it is through.
+    pub(super) async fn finish_files(&mut self, inbox: &mut mpsc::UnboundedReceiver<Inbox>) {
+        let until = Instant::now() + LAST_COPY;
+        loop {
+            let news = match self.files.now {
+                Some(What::Restore { .. }) => inbox.recv().await,
+                Some(What::After { .. }) => timeout_at(until, inbox.recv()).await.ok().flatten(),
+                _ => return,
+            };
+            match news {
+                Some(Inbox::Copied { work, result }) => self.copied(work, result).await,
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
+    fn save_turns(&self) {
+        self.files
+            .turns
+            .save(&self.core.opts.home, &self.core.session);
+    }
+
+    pub(super) fn begin_files(&mut self) {
+        if !self.files.off.is_empty() {
+            return;
+        }
+        self.copy(What::Warm);
+        // A turn that was cut off has no copy of its files yet.
+        let last = self.files.turns.turns.len().checked_sub(1);
+        if let Some(turn) = last
+            && let Some(t) = self
+                .files
+                .turns
+                .turns
+                .get_mut(turn)
+                .filter(|t| !t.before.tree.is_empty() && t.after.tree.is_empty())
+        {
+            t.loose = true;
+            self.copy(What::After { turn });
+        }
+    }
+
+    /// Begins a turn: its files are copied while the model starts to think.
+    pub(super) fn begin_turn(&mut self) {
+        self.files.planned = None;
+        self.files.turns.back = None;
+        self.files.points = self.core.points.len();
+        self.files.turns.turns.push(Turn::default());
+        if self.files.off.is_empty() {
+            let turn = self.files.turns.turns.len() - 1;
+            self.copy(What::Before { turn });
+            let inbox = self.inbox.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(PATIENCE).await;
+                let _ = inbox.send(Inbox::Late { turn });
+            });
+        }
+    }
+
+    pub(super) fn end_turn(&mut self) {
+        self.name_turn();
+        match self.files.turns.turns.len() {
+            0 => {}
+            n if self.files.off.is_empty() => self.copy(What::After { turn: n - 1 }),
+            _ => self.save_turns(),
+        }
+    }
+
+    /// Gives the turn the id of the message that began it, once the runtime has told.
+    pub(super) fn name_turn(&mut self) {
+        let Some(point) = self.core.points.get(self.files.points) else {
+            return;
+        };
+        let Some(t) = self
+            .files
+            .turns
+            .turns
+            .last_mut()
+            .filter(|t| t.event.is_empty() && t.after.tree.is_empty())
+        else {
+            return;
+        };
+        t.event.clone_from(&point.id);
+        if !t.before.tree.is_empty() {
+            self.save_turns();
+        }
+    }
+
+    fn copy(&mut self, w: What) {
+        self.files.queue.push_back(w);
+        self.next_copy();
+    }
+
+    /// Starts the next piece of work on copies, if none runs. They are done one after the other.
+    fn next_copy(&mut self) {
+        while self.files.now.is_none()
+            && let Some(w) = self.files.queue.pop_front()
+        {
+            if let What::After { turn } = w
+                && self.files.turns.turns[turn].before.tree.is_empty()
+            {
+                continue;
+            }
+            let why = if self.files.off.is_empty() {
+                "there are no copies of the files from then".to_owned()
+            } else {
+                self.files.off.clone()
+            };
+            let Some(task) = self.files.task(&w).filter(|_| self.files.off.is_empty()) else {
+                self.not_copied(&w, &why);
+                continue;
+            };
+            self.files.now = Some(w);
+            self.files.work += 1;
+            let n = self.files.work;
+            let (home, root, inbox) = (
+                self.c.home.clone(),
+                self.files.root.clone(),
+                self.inbox.clone(),
+            );
+            tokio::task::spawn_blocking(move || {
+                let result = work(&home, &root, task).map_err(|e| e.to_string());
+                let _ = inbox.send(Inbox::Copied { work: n, result });
+            });
+        }
+    }
+
+    /// Starts the commands that waited for the copy.
+    pub(super) async fn let_go(&mut self) {
+        if self.files.holds() {
+            return;
+        }
+        for (who, spec) in std::mem::take(&mut self.held) {
+            Box::pin(self.start_job(&who, spec)).await;
+        }
+    }
+
+    pub(super) async fn copied(&mut self, work: u64, r: Result<Outcome, String>) {
+        let Some(w) = self.files.now.take_if(|_| self.files.work == work) else {
+            return;
+        };
+        match r {
+            Ok(o) => self.use_copy(w, o).await,
+            Err(why) => self.not_copied(&w, &why),
+        }
+        self.next_copy();
+        self.let_go().await;
+    }
+
+    async fn use_copy(&mut self, w: What, o: Outcome) {
+        match (w, o) {
+            (What::Before { turn }, Outcome::Took { now, .. }) => {
+                self.files.turns.turns[turn].before = now;
+                // Kept at once, for a turn that is cut off.
+                self.save_turns();
+            }
+            (What::After { turn }, Outcome::Took { now, files }) => {
+                let name = self.files.turns.name(turn);
+                let t = &mut self.files.turns.turns[turn];
+                t.after = now;
+                t.files.clone_from(&files);
+                // While a session is read back, its turns show their files in their place.
+                if !self.core.ready {
+                    self.core.known_files.insert(name, files);
+                } else if !files.is_empty() {
+                    self.tell(Event::Changed { turn: name, files });
+                }
+                self.save_turns();
+            }
+            (What::Plan { at }, Outcome::Planned { now, files, left }) => {
+                self.files.planned = Some(Planned {
+                    at: at.clone(),
+                    to: self.files.turns.target(&at),
+                    seen: now.tree,
+                    files: files.clone(),
+                });
+                self.tell(Event::Plan {
+                    at,
+                    files,
+                    left,
+                    why: String::new(),
+                });
+            }
+            (What::Diff { turn }, Outcome::Diffed(text)) => self.tell(Event::Diff { turn, text }),
+            (
+                What::Restore { at, talk, .. },
+                Outcome::Restored {
+                    files,
+                    count,
+                    failed,
+                },
+            ) => {
+                self.files.planned = None;
+                self.tell(Event::Note {
+                    text: format!(
+                        "{count} file{} put back.",
+                        if count == 1 { " was" } else { "s were" }
+                    ),
+                });
+                if !failed.is_empty() {
+                    self.tell(Event::Error {
+                        text: format!("These can't be put back: {}", failed.join(", ")),
+                    });
+                }
+                if talk {
+                    return self.go_back(&at, Some(files)).await;
+                }
+                // In this session it is a step like a turn, which can be taken back too.
+                self.files.turns.turns.push(Turn {
+                    before: files.before.clone(),
+                    after: files.after.clone(),
+                    ..Turn::default()
+                });
+                self.files.turns.back = (at != BACK).then(|| Back {
+                    session: String::new(),
+                    files: Some(files),
+                });
+                self.save_turns();
+            }
+            _ => {}
+        }
+    }
+
+    fn not_copied(&mut self, w: &What, why: &str) {
+        match w {
+            What::Warm | What::Before { .. } => self.no_copies(why),
+            What::After { .. } => {}
+            What::Plan { at } => {
+                self.files.planned = None;
+                self.tell(Event::Plan {
+                    at: at.clone(),
+                    files: Vec::new(),
+                    left: Vec::new(),
+                    why: why.to_owned(),
+                });
+            }
+            What::Diff { turn } => self.tell(Event::Diff {
+                turn: turn.clone(),
+                text: format!("The changes can't be shown: {why}."),
+            }),
+            What::Restore { .. } => {
+                self.files.planned = None;
+                self.tell(Event::Error {
+                    text: format!("The files are as they were: {why}."),
+                });
+            }
+        }
+    }
+
+    /// From now on without copies, here and in later sessions of this project.
+    pub(super) fn no_copies(&mut self, why: &str) {
+        self.files
+            .queue
+            .retain(|w| !matches!(w, What::Before { .. }));
+        self.files.now = self
+            .files
+            .now
+            .take()
+            .filter(|w| !matches!(w, What::Before { .. }));
+        if self.files.off.is_empty() {
+            why.clone_into(&mut self.files.off);
+            let _ = std::fs::write(off_mark(&self.c.home, &self.files.root), format!("{why}\n"));
+        }
+    }
+
+    /// Leaves this session for one that ends before the message `at`, or for the one that was left
+    /// at the last rewind. `files` is what was done to the files on the way.
+    async fn go_back(&mut self, at: &str, files: Option<TurnFiles>) {
+        if at == BACK {
+            if let Some(b) = self
+                .files
+                .turns
+                .back
+                .as_ref()
+                .filter(|b| !b.session.is_empty())
+            {
+                self.tell(Event::Moved {
+                    to: b.session.clone(),
+                    how: BACK.to_owned(),
+                    text: String::new(),
+                });
+            }
+            return;
+        }
+        self.files.done = files;
+        self.branch(at, true).await;
+    }
+
+    /// Asks the runtime for a copy of the conversation up to the message `at`, or all of it.
+    async fn branch(&mut self, at: &str, rewind: bool) {
+        let title = if rewind {
+            self.core.title.clone()
+        } else {
+            let taken: Vec<_> = list_sessions(&self.core.opts.home)
+                .into_iter()
+                .map(|s| s.title)
+                .collect();
+            free_title(&self.core.title, &taken)
+        };
+        let mut fx = Fx::default();
+        self.core.branch(at, &title, rewind, &mut fx);
+        for c in fx.calls {
+            self.call(&self.core.session, c).await;
+        }
+    }
+
+    /// The copy is made: it gets what cheaphand knows of the conversation.
+    pub(super) fn branched(&mut self, b: Branched) {
+        let core = &self.core;
+        let at = core
+            .points
+            .iter()
+            .find(|p| p.id == b.at)
+            .map(|p| first_line(&p.text, 60))
+            .unwrap_or_default();
+        let info = SessionInfo {
+            id: b.id.clone(),
+            cwd: core.ground.cwd.clone(),
+            title: b.title,
+            model: core.model.clone(),
+            effort: core.effort.clone(),
+            mode: core.mode,
+            permissions: Some(core.permissions),
+            goal: String::new(),
+            used: now_ms(),
+            named: !b.rewind || core.named,
+            origin: Origin {
+                from: core.session.clone(),
+                how: if b.rewind { "rewind" } else { "fork" }.to_owned(),
+                at,
+            },
+        };
+        let _ = save_session(&core.opts.home, &info);
+        let back = b.rewind.then(|| Back {
+            session: core.session.clone(),
+            files: self.files.done.take(),
+        });
+        Turns {
+            turns: self.files.turns.until(&b.at),
+            back,
+        }
+        .save(&core.opts.home, &b.id);
+    }
+
+    /// The commands that look at or change where the session stands.
+    pub(super) async fn travel(&mut self, c: Command) {
+        match c {
+            Command::Points => {
+                let t = &self.files.turns;
+                let files = |id: &str| {
+                    t.find(id)
+                        .map(|i| t.turns[i].files.clone())
+                        .unwrap_or_default()
+                };
+                let list = self
+                    .core
+                    .points
+                    .iter()
+                    .map(|p| Point {
+                        files: files(&p.id),
+                        ..p.clone()
+                    })
+                    .collect();
+                return self.tell(Event::Points {
+                    list,
+                    back: t.back_kind().to_owned(),
+                });
+            }
+            Command::Diff { turn } => return self.copy(What::Diff { turn }),
+            _ => {}
+        }
+        if self.core.busy || !self.subs.is_empty() {
+            return self.tell(Event::Note {
+                text: "The model is working. Stop it first, with Esc.".to_owned(),
+            });
+        }
+        if !self.core.ready {
+            return self.tell(Event::Note {
+                text: "The session isn't open yet. Try again in a moment.".to_owned(),
+            });
+        }
+        let known = match &c {
+            Command::Fork { at } => at.is_empty() || self.core.has_point(at),
+            Command::Plan { at } | Command::Rewind { at, .. } => {
+                (at == BACK && self.files.turns.back.is_some()) || self.core.has_point(at)
+            }
+            _ => true,
+        };
+        if !known {
+            return self.tell(Event::Error {
+                text: "There is no such message to go back to.".to_owned(),
+            });
+        }
+        match c {
+            Command::Fork { at } => self.branch(&at, false).await,
+            Command::Plan { at } => self.copy(What::Plan { at }),
+            Command::Rewind {
+                at,
+                talk,
+                files: false,
+                ..
+            } if talk => self.go_back(&at, None).await,
+            Command::Rewind {
+                at,
+                talk,
+                files: true,
+                mine,
+            } => {
+                let Some(p) = self.files.planned.clone().filter(|p| p.at == at) else {
+                    return self.tell(Event::Error {
+                        text: "Look first at what would change in the files.".to_owned(),
+                    });
+                };
+                let paths: Vec<_> = p
+                    .files
+                    .into_iter()
+                    .filter(|f| mine || !f.mine)
+                    .map(|f| f.path)
+                    .collect();
+                if !paths.is_empty() {
+                    self.copy(What::Restore {
+                        at,
+                        talk,
+                        to: p.to,
+                        seen: p.seen,
+                        paths,
+                    });
+                } else if talk {
+                    self.go_back(&at, None).await;
+                } else {
+                    self.tell(Event::Note {
+                        text: "There is nothing to put back.".to_owned(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `TITLE (fork)`, with a number when there is one already.
+fn free_title(title: &str, taken: &[String]) -> String {
+    let base = title.split(" (fork").next().unwrap_or(title);
+    let names = std::iter::once(format!("{base} (fork)"))
+        .chain((2..).map(|n| format!("{base} (fork {n})")));
+    names
+        .into_iter()
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fork_gets_a_title_of_its_own() {
+        assert_eq!(free_title("T", &[]), "T (fork)");
+        assert_eq!(free_title("T (fork)", &["T (fork)".into()]), "T (fork 2)");
+        assert_eq!(
+            free_title("T", &["T (fork)".into(), "T (fork 2)".into()]),
+            "T (fork 3)"
+        );
+    }
+}

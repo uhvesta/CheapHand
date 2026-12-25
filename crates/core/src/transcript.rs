@@ -1,0 +1,353 @@
+//! The conversation as the model sees it, kept beside the runtime's own copy so that the model can
+//! edit it: folded from session events, written as one JSON item per line, read back, checked and
+//! turned into the events that the runtime imports.
+
+use serde_json::{Value, json};
+use thiserror::Error;
+
+use crate::json::Json;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Item {
+    User { text: String },
+    Assistant { text: String, calls: Vec<ToolCall> },
+    Tool { call: String, text: String },
+}
+
+/// The edited conversation can't be used. The text is for the model.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum BadTranscript {
+    #[error("line {0} isn't valid JSON ({1})")]
+    Json(usize, String),
+    #[error("line {0} has a tool call without an id or a name")]
+    Call(usize),
+    #[error("line {0} has the role {1:?}; it has to be user, assistant or tool")]
+    Role(usize, String),
+    #[error("it has no user message left, so there would be no task")]
+    NoTask,
+}
+
+/// Folds one session event into `items`; anything that isn't part of the conversation is ignored.
+pub(crate) fn fold(items: &mut Vec<Item>, kind: &str, data: &Value) {
+    let first = |a: &str, b: &str| {
+        if a.is_empty() {
+            b.to_owned()
+        } else {
+            a.to_owned()
+        }
+    };
+    match kind {
+        "user.message" => items.push(Item::User {
+            text: first(data.text("content"), data.text("transformedContent")),
+        }),
+        "assistant.message" => {
+            let call = |r: &Value| ToolCall {
+                id: r.text("toolCallId").to_owned(),
+                name: r.text("name").to_owned(),
+                arguments: r.at("arguments").clone(),
+            };
+            let calls: Vec<_> = data.list("toolRequests").iter().map(call).collect();
+            let text = data.text("content").to_owned();
+            if !text.is_empty() || !calls.is_empty() {
+                items.push(Item::Assistant { text, calls });
+            }
+        }
+        "tool.execution_complete" => {
+            let text = first(
+                data.at("result").text("content"),
+                data.at("error").text("message"),
+            );
+            items.push(Item::Tool {
+                call: data.text("toolCallId").to_owned(),
+                text,
+            });
+        }
+        "session.compaction_complete"
+            if data.flag("success") && !data.text("summaryContent").is_empty() =>
+        {
+            items.clear();
+            items.push(Item::User {
+                text: format!(
+                    "Summary of the conversation so far:\n\n{}",
+                    data.text("summaryContent")
+                ),
+            });
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn encode(items: &[Item]) -> String {
+    let mut out = String::new();
+    for it in items {
+        let line = match it {
+            Item::User { text } => json!({"role": "user", "content": text}),
+            Item::Tool { call, text } => {
+                json!({"role": "tool", "tool_call_id": call, "content": text})
+            }
+            Item::Assistant { text, calls } if calls.is_empty() => {
+                json!({"role": "assistant", "content": text})
+            }
+            Item::Assistant { text, calls } => {
+                let list: Vec<_> = calls
+                    .iter()
+                    .map(|c| json!({"id": c.id, "name": c.name, "arguments": c.arguments}))
+                    .collect();
+                json!({"role": "assistant", "content": text, "tool_calls": list})
+            }
+        };
+        out.push_str(&line.to_string());
+        out.push('\n');
+    }
+    out
+}
+
+pub(crate) fn decode(text: &str) -> Result<Vec<Item>, BadTranscript> {
+    let mut out = Vec::new();
+    for (n, line) in text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l))
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let v: Value =
+            serde_json::from_str(line).map_err(|e| BadTranscript::Json(n, e.to_string()))?;
+        let text = v.text("content").to_owned();
+        out.push(match v.text("role") {
+            "user" => Item::User { text },
+            "tool" => Item::Tool {
+                call: v.text("tool_call_id").to_owned(),
+                text,
+            },
+            "assistant" => {
+                let call = |c: &Value| {
+                    let (id, name) = (c.text("id").to_owned(), c.text("name").to_owned());
+                    if id.is_empty() || name.is_empty() {
+                        return Err(BadTranscript::Call(n));
+                    }
+                    Ok(ToolCall {
+                        id,
+                        name,
+                        arguments: c.at("arguments").clone(),
+                    })
+                };
+                Item::Assistant {
+                    text,
+                    calls: v
+                        .list("tool_calls")
+                        .iter()
+                        .map(call)
+                        .collect::<Result<_, _>>()?,
+                }
+            }
+            role => return Err(BadTranscript::Role(n, role.to_owned())),
+        });
+    }
+    Ok(out)
+}
+
+/// Makes an edited conversation one that a model accepts: every tool call is followed by its
+/// result, taken from the edit, or else from `results`; results without a call go; and it ends on
+/// something to answer. An edit that leaves no user message is refused.
+pub(crate) fn mend(edited: &[Item], results: &[Item]) -> Result<Vec<Item>, BadTranscript> {
+    let mut out = Vec::new();
+    for it in edited {
+        match it {
+            Item::User { text } if !text.trim().is_empty() => out.push(it.clone()),
+            Item::Assistant { text, calls } if !(text.is_empty() && calls.is_empty()) => {
+                out.push(it.clone());
+                for c in calls {
+                    let text = result_of(edited, &c.id)
+                        .or_else(|| result_of(results, &c.id))
+                        .unwrap_or("[removed]");
+                    out.push(Item::Tool {
+                        call: c.id.clone(),
+                        text: text.to_owned(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if !out.iter().any(|it| matches!(it, Item::User { .. })) {
+        return Err(BadTranscript::NoTask);
+    }
+    if let Some(Item::Assistant { .. }) = out.last() {
+        out.push(Item::User {
+            text: "Your context now holds your edited version. Go on.".to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+fn result_of<'a>(items: &'a [Item], call: &str) -> Option<&'a str> {
+    items.iter().find_map(|it| match it {
+        Item::Tool { call: c, text } if c == call => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+/// The records that `session.history.importConversation` takes.
+pub(crate) fn import_events(items: &[Item]) -> Value {
+    let record = |kind: &str, data: Value| json!({"type": kind, "data": data});
+    let mut out = Vec::new();
+    for (n, it) in items.iter().enumerate() {
+        match it {
+            Item::User { text } => out.push(record(
+                "user.message",
+                json!({"content": text, "attachments": []}),
+            )),
+            Item::Assistant { text, calls } => {
+                let reqs: Vec<_> = calls
+                    .iter()
+                    .map(|c| json!({"toolCallId": c.id, "name": c.name, "arguments": c.arguments}))
+                    .collect();
+                out.push(record("assistant.message", json!({"messageId": format!("cheaphand-{}", n + 1), "content": text, "toolRequests": reqs})));
+                for c in calls {
+                    out.push(record(
+                        "tool.execution_start",
+                        json!({"toolCallId": c.id, "toolName": c.name, "arguments": c.arguments}),
+                    ));
+                }
+            }
+            Item::Tool { call, text } => {
+                out.push(record(
+                    "tool.execution_complete",
+                    json!({"toolCallId": call, "success": true, "result": {"content": text}}),
+                ));
+            }
+        }
+    }
+    Value::Array(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(id: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "bash".into(),
+            arguments: json!({"command": "ls"}),
+        }
+    }
+
+    fn user(t: &str) -> Item {
+        Item::User { text: t.into() }
+    }
+
+    fn tool(c: &str, t: &str) -> Item {
+        Item::Tool {
+            call: c.into(),
+            text: t.into(),
+        }
+    }
+
+    #[test]
+    fn what_is_written_is_read_back() {
+        let items = vec![
+            user("hi"),
+            Item::Assistant {
+                text: "a\nb".into(),
+                calls: vec![call("1")],
+            },
+            tool("1", "out"),
+        ];
+        assert_eq!(decode(&encode(&items)), Ok(items));
+    }
+
+    #[test]
+    fn events_become_the_conversation() {
+        let mut items = Vec::new();
+        fold(&mut items, "user.message", &json!({"content": "hi"}));
+        fold(
+            &mut items,
+            "assistant.message",
+            &json!({"content": "", "toolRequests": [{"toolCallId": "1", "name": "bash", "arguments": {"command": "ls"}}]}),
+        );
+        fold(
+            &mut items,
+            "tool.execution_complete",
+            &json!({"toolCallId": "1", "result": {"content": "out"}}),
+        );
+        fold(&mut items, "session.idle", &json!({}));
+        assert_eq!(
+            items,
+            [
+                user("hi"),
+                Item::Assistant {
+                    text: String::new(),
+                    calls: vec![call("1")]
+                },
+                tool("1", "out")
+            ]
+        );
+        fold(
+            &mut items,
+            "session.compaction_complete",
+            &json!({"success": true, "summaryContent": "S"}),
+        );
+        assert_eq!(items, [user("Summary of the conversation so far:\n\nS")]);
+    }
+
+    #[test]
+    fn every_call_gets_its_result_and_no_result_is_left_alone() {
+        let edited = [
+            user("t"),
+            Item::Assistant {
+                text: String::new(),
+                calls: vec![call("1"), call("2"), call("3")],
+            },
+            tool("1", "mine"),
+            tool("9", "stray"),
+        ];
+        let got = mend(&edited, &[tool("1", "old"), tool("2", "kept")]).unwrap();
+        assert_eq!(
+            got[2..],
+            [tool("1", "mine"), tool("2", "kept"), tool("3", "[removed]")]
+        );
+    }
+
+    #[test]
+    fn it_ends_on_something_to_answer() {
+        let got = mend(
+            &[
+                user("t"),
+                Item::Assistant {
+                    text: "done".into(),
+                    calls: vec![],
+                },
+            ],
+            &[],
+        )
+        .unwrap();
+        assert!(matches!(got.last(), Some(Item::User { .. })));
+        assert_eq!(mend(&[tool("1", "x")], &[]), Err(BadTranscript::NoTask));
+    }
+
+    #[test]
+    fn a_broken_edit_says_which_line() {
+        assert!(
+            decode("{\"role\":\"user\"}\nnope")
+                .unwrap_err()
+                .to_string()
+                .starts_with("line 2 isn't valid JSON")
+        );
+        assert_eq!(
+            decode("{\"role\":\"wizard\"}"),
+            Err(BadTranscript::Role(1, "wizard".into()))
+        );
+        assert_eq!(
+            decode(r#"{"role":"assistant","tool_calls":[{"id":""}]}"#),
+            Err(BadTranscript::Call(1))
+        );
+    }
+}

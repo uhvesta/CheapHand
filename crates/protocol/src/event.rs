@@ -1,0 +1,335 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{AgentMode, GoalState, Keep, Permissions, Verdict};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    /// The most tokens its context holds.
+    pub context: u64,
+    /// The levels of effort it takes, if any, and the one it has by itself.
+    pub efforts: Vec<String>,
+    pub effort: String,
+    /// Its price beside the base rate, such as `0.33x`.
+    pub cost: String,
+    /// The account's settings have it turned off.
+    pub off: bool,
+}
+
+/// A file that differs between two moments. `kind` is `added`, `deleted` or `changed`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileChange {
+    pub path: String,
+    pub kind: String,
+    pub add: u64,
+    pub del: u64,
+    /// Somebody else changed it too, so taking it back loses more than the turn's work.
+    pub mine: bool,
+}
+
+/// One message of the user's that a session can go back to, with the files its turn changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Point {
+    pub id: String,
+    pub text: String,
+    pub files: Vec<FileChange>,
+}
+
+/// A message that waits for the turn to end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queued {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub verdict: Verdict,
+    pub rule: String,
+    pub keep: Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: u64,
+    pub text: String,
+    pub seconds: u64,
+    pub once: bool,
+    /// Milliseconds until it is due.
+    pub due: u64,
+}
+
+/// A command in the background.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskInfo {
+    pub id: String,
+    pub command: String,
+    /// `running`, or how it ended.
+    pub status: String,
+    pub ms: u64,
+    /// The file its output goes to.
+    pub log: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServer {
+    pub name: String,
+    /// `connected`, `failed`, `needs-auth`, `pending` or `disabled`.
+    pub status: String,
+    pub error: String,
+    pub tools: Vec<String>,
+}
+
+/// One kind of thing in the context, and its tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextPart {
+    pub name: String,
+    pub tokens: u64,
+}
+
+/// An answer to choose for [`Event::Question`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub label: String,
+    pub about: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// A session is open. `resumed` says its earlier messages come before this.
+    Ready {
+        model: String,
+        effort: String,
+        cwd: String,
+        resumed: bool,
+        #[serde(default)]
+        mode: AgentMode,
+        #[serde(default)]
+        permissions: Permissions,
+    },
+    User {
+        text: String,
+    },
+    /// A piece of the answer being written, and of the model's reasoning.
+    Delta {
+        text: String,
+    },
+    Thinking {
+        text: String,
+    },
+    /// The whole message the pieces made.
+    Answer {
+        text: String,
+    },
+    ToolStart {
+        id: String,
+        tool: String,
+        args: String,
+    },
+    ToolOutput {
+        id: String,
+        text: String,
+    },
+    ToolEnd {
+        id: String,
+        ok: bool,
+        output: String,
+        ms: u64,
+    },
+    /// The turn waits for a [`crate::Command::Answer`] with this id. `call` is the tool call it is
+    /// about, `why` says why it is asked, and `suggest` are rules that would let it through.
+    Permission {
+        id: String,
+        call: String,
+        tool: String,
+        detail: String,
+        #[serde(default)]
+        why: String,
+        #[serde(default)]
+        suggest: Vec<String>,
+    },
+    Settled {
+        id: String,
+        allowed: bool,
+    },
+    /// The model asks the user something, and the turn waits for a [`crate::Command::Reply`].
+    Question {
+        id: String,
+        text: String,
+        choices: Vec<Choice>,
+    },
+    Answered {
+        id: String,
+        text: String,
+    },
+    /// `context` of `limit` tokens are in use, and at `compact_at` the conversation is summarized.
+    /// The rest are totals of this session.
+    Usage {
+        context: u64,
+        limit: u64,
+        #[serde(default)]
+        compact_at: u64,
+        input: u64,
+        output: u64,
+        cached: u64,
+    },
+    Busy,
+    /// The turn is over.
+    Idle {
+        aborted: bool,
+    },
+    Queue {
+        list: Vec<Queued>,
+    },
+    Title {
+        text: String,
+    },
+    Models {
+        list: Vec<ModelInfo>,
+    },
+    ModelChanged {
+        id: String,
+        effort: String,
+    },
+    Mode {
+        mode: AgentMode,
+        permissions: Permissions,
+    },
+    Rules {
+        list: Vec<Rule>,
+    },
+    /// The goal, how many turns it took so far, and what the last check found.
+    Goal {
+        text: String,
+        state: GoalState,
+        turns: u64,
+        why: String,
+    },
+    /// Why autopilot ended: `done`, `blocked`, `limit` or `failed`.
+    Landed {
+        how: String,
+        why: String,
+    },
+    /// An answer to [`crate::Command::Btw`].
+    Aside {
+        question: String,
+        answer: String,
+    },
+    Schedules {
+        list: Vec<Schedule>,
+    },
+    Tasks {
+        list: Vec<TaskInfo>,
+    },
+    Mcp {
+        list: Vec<McpServer>,
+    },
+    /// The model edited its own context.
+    ContextEdited {
+        before: u64,
+        after: u64,
+    },
+    Compacting,
+    Compacted {
+        before: u64,
+        after: u64,
+        summary: String,
+    },
+    Context {
+        parts: Vec<ContextPart>,
+        limit: u64,
+        compact_at: u64,
+    },
+    /// Files that a turn changed.
+    Changed {
+        turn: String,
+        files: Vec<FileChange>,
+    },
+    Diff {
+        turn: String,
+        text: String,
+    },
+    /// The user's messages, oldest first. `back` says what of the last rewind can be taken back:
+    /// `talk`, `files`, `both` or nothing.
+    Points {
+        list: Vec<Point>,
+        back: String,
+    },
+    /// What a rewind would do to the files. `left` can't be put back; `why` says why there is nothing.
+    Plan {
+        at: String,
+        files: Vec<FileChange>,
+        left: Vec<String>,
+        why: String,
+    },
+    /// The conversation goes on in the session `to`. `how` is `fork`, `rewind` or `back`, and `text`
+    /// the message a rewind went back to.
+    Moved {
+        to: String,
+        how: String,
+        text: String,
+    },
+    /// Sign in by entering `code` at `url`. Without a code, opening `url` is enough.
+    Device {
+        url: String,
+        code: String,
+    },
+    SignedIn {
+        login: String,
+    },
+    Note {
+        text: String,
+    },
+    Error {
+        text: String,
+    },
+    /// The session is closed; nothing more comes.
+    Stopped,
+}
+
+/// An event, and the sub-agent that it is about if it isn't about the session itself: `agent` is
+/// the id of the `agent` tool call that started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Happened {
+    pub agent: Option<String>,
+    pub event: Event,
+}
+
+impl From<Event> for Happened {
+    fn from(event: Event) -> Self {
+        Self { agent: None, event }
+    }
+}
+
+impl Happened {
+    pub fn to_params(&self) -> Map<String, Value> {
+        let mut o = Map::new();
+        if let Some(a) = &self.agent {
+            o.insert("agent".to_owned(), Value::from(a.as_str()));
+        }
+        if let Ok(Value::Object(own)) = serde_json::to_value(&self.event) {
+            o.extend(own);
+        }
+        o
+    }
+
+    /// `None` for an event that this version doesn't know.
+    pub fn from_params(v: Value) -> Option<Self> {
+        let agent = v
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|a| !a.is_empty())
+            .map(str::to_owned);
+        let event = Event::deserialize(v).ok()?;
+        Some(Self { agent, event })
+    }
+}

@@ -1,0 +1,567 @@
+//! What happens when a turn ends: autopilot goes on, a goal is checked, a queued message is sent.
+//! Also what comes by itself: scheduled messages.
+
+use cheaphand_protocol::{AgentMode, Choice, Event, GoalState};
+use serde_json::{Value, json};
+
+use super::{Ask, Core, Fx, aside, schedule_of};
+use crate::json::Json;
+use crate::text::{duration, first_line};
+
+/// What the session works toward.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Goal {
+    pub text: String,
+    pub state: GoalState,
+    /// Turns it took so far.
+    pub turns: u64,
+    /// What the last check found missing.
+    pub why: String,
+    /// Turns in a row in which nothing was done.
+    pub idle_rounds: u64,
+}
+
+/// How far autopilot is in finding out whether the task is done.
+#[derive(Debug, Default)]
+pub(super) struct Landing {
+    /// The model was asked whether it is done, so its answer may be a word to the harness.
+    asked: bool,
+    /// How often it has gone on by itself since the user's last message.
+    turns: u64,
+    /// The goal is being checked: the session is at work, but no turn runs.
+    pub checking: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Timer {
+    pub id: u64,
+    pub text: String,
+    pub seconds: u64,
+    pub once: bool,
+    pub due: u64,
+}
+
+/// So many turns without a single command, and a goal is given up on for now.
+const MOST_IDLE_ROUNDS: u64 = 3;
+
+const PLAN: &str = "Plan mode: look around as much as you need and change nothing. Answer with a plan: what you would do, where and in what order, and how you would check it. Ask what only the user can decide.";
+const PLAN_OVER: &str = "Plan mode is over: you can change things now.";
+const AUTOPILOT: &str = "Autopilot: nobody is there to answer. Decide open questions yourself and say what you assumed. Go on until the task is done and checked.";
+const AUTOPILOT_OVER: &str = "Autopilot is off: the user is there again.";
+const LANDED: &str = "Is the task done and checked? If not, go on with it. If it is, reply with only DONE. If you can't go on without the user, reply with only BLOCKED: and what you need.";
+const NOBODY: &str = "Nobody is there to answer. Decide it yourself, and say what you assumed.";
+
+/// What the model says to the harness when it is asked whether it is done.
+#[derive(Debug, PartialEq, Eq)]
+enum Word {
+    Done,
+    Blocked(String),
+}
+
+fn word_of(answer: &str) -> Option<Word> {
+    let t = answer.trim().trim_matches(['*', '`', '.']);
+    if t == "DONE" {
+        return Some(Word::Done);
+    }
+    let why = t.strip_prefix("BLOCKED")?;
+    why.is_empty()
+        .then(String::new)
+        .or_else(|| why.strip_prefix(':').map(|w| w.trim().to_owned()))
+        .map(Word::Blocked)
+}
+
+/// Whether what is written so far can still become such a word.
+fn may_be_word(start: &str) -> bool {
+    let t = start.trim_start().trim_start_matches(['*', '`']);
+    ["DONE", "BLOCKED"]
+        .iter()
+        .any(|w| w.starts_with(t) || (t.starts_with(w) && (*w == "BLOCKED" || t.len() < 8)))
+}
+
+/// What a check found.
+#[derive(Debug, PartialEq, Eq)]
+enum Check {
+    Met(String),
+    NotMet(String),
+    Impossible(String),
+}
+
+fn check_of(answer: &str) -> Check {
+    let t = answer.trim().trim_start_matches(['*', '`', '#', ' ']);
+    let says = |w: &str| {
+        t.strip_prefix(w)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    };
+    let after = |w: &str| {
+        t[w.len()..]
+            .trim_start_matches(['*', ':', '.', ',', ' ', '`'])
+            .trim()
+            .to_owned()
+    };
+    if says("MET") {
+        Check::Met(after("MET"))
+    } else if says("IMPOSSIBLE") {
+        Check::Impossible(after("IMPOSSIBLE"))
+    } else if says("NOT MET") {
+        Check::NotMet(after("NOT MET"))
+    } else {
+        // Whatever else it says doesn't say that it is met.
+        Check::NotMet(t.to_owned())
+    }
+}
+
+impl Core {
+    pub(super) fn set_mode(&mut self, mode: AgentMode, fx: &mut Fx) {
+        if mode == self.mode {
+            return self.push_mode(fx);
+        }
+        let old = std::mem::replace(&mut self.mode, mode);
+        // Only the last word counts.
+        self.notices
+            .retain(|n| ![PLAN, PLAN_OVER, AUTOPILOT, AUTOPILOT_OVER].contains(&n.as_str()));
+        match (old, mode) {
+            (AgentMode::Plan, AgentMode::Chat) => self.notices.push(PLAN_OVER.to_owned()),
+            (AgentMode::Autopilot, AgentMode::Chat) => self.notices.push(AUTOPILOT_OVER.to_owned()),
+            (_, AgentMode::Plan) => self.notices.push(PLAN.to_owned()),
+            (AgentMode::Plan, AgentMode::Autopilot) => {
+                self.notices.push(format!("{PLAN_OVER} {AUTOPILOT}"))
+            }
+            _ => self.notices.push(AUTOPILOT.to_owned()),
+        }
+        self.landing.turns = 0;
+        self.push_mode(fx);
+        self.judge_again(fx);
+    }
+
+    /// The mode that the session begins in.
+    pub fn begin_in(&mut self, mode: AgentMode) {
+        self.mode = mode;
+        match mode {
+            AgentMode::Chat => {}
+            AgentMode::Plan => self.notices.push(PLAN.to_owned()),
+            AgentMode::Autopilot => self.notices.push(AUTOPILOT.to_owned()),
+        }
+    }
+
+    pub(super) fn push_mode(&self, fx: &mut Fx) {
+        fx.events.push(Event::Mode {
+            mode: self.mode,
+            permissions: self.permissions,
+        });
+    }
+
+    // ------------------------------------------------------------ the end of a turn
+
+    /// A piece of the answer, or nothing while it may be a word to the harness.
+    pub(super) fn delta(&mut self, text: &str, fx: &mut Fx) {
+        if let Some(held) = &mut self.held {
+            held.push_str(text);
+            if may_be_word(held) {
+                return;
+            }
+        }
+        let text = self.held.take().unwrap_or_else(|| text.to_owned());
+        fx.events.push(Event::Delta { text });
+    }
+
+    /// A whole message of the model's.
+    pub(super) fn answered(&mut self, text: &str, fx: &mut Fx) {
+        self.held = None;
+        self.last_answer = text.to_owned();
+        if !text.is_empty() && !(self.landing.asked && word_of(text).is_some()) {
+            fx.events.push(Event::Answer {
+                text: text.to_owned(),
+            });
+        }
+    }
+
+    pub(super) fn turn_over(&mut self, aborted: bool, now: u64, fx: &mut Fx) {
+        self.stopping = false;
+        self.edited = None;
+        self.squeeze = false;
+        self.withheld.clear();
+        self.open_calls.clear();
+        self.running = false;
+        self.landing.checking = false;
+        self.settle_all(fx);
+        if !self.busy {
+            return;
+        }
+        if !aborted && !self.opts.child && self.goes_on(fx) {
+            return;
+        }
+        self.held = None;
+        self.landing.asked = false;
+        if aborted && let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
+            g.state = GoalState::Paused;
+            g.why = "You stopped it.".to_owned();
+            self.push_goal(fx);
+        }
+        self.busy = false;
+        fx.events.push(Event::Idle { aborted });
+        // A queued message is the next thing to do, but not after a stop: the user is there.
+        if !aborted && let Some(next) = self.queue.pop_front() {
+            self.push_queue(fx);
+            self.prompt(next.text, false, now, fx);
+        }
+    }
+
+    /// Whether the session goes on by itself.
+    fn goes_on(&mut self, fx: &mut Fx) -> bool {
+        // A message that came in is the user's own way on.
+        let next = !self.queue.is_empty();
+        if self.failed {
+            if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
+                g.state = GoalState::Paused;
+                g.why = "The model failed.".to_owned();
+                self.push_goal(fx);
+            } else if self.mode == AgentMode::Autopilot {
+                self.landed("failed", "The model failed.", fx);
+            }
+            return false;
+        }
+        // The end of a background command wakes the model.
+        if next || self.has_tasks() {
+            return false;
+        }
+        if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
+            g.turns += 1;
+            let question = format!(
+                "A goal is set for this conversation: {}\n\nIs it met now? Go by what the commands showed, not by what was claimed; what wasn't checked isn't met. Reply in one line: MET, or NOT MET: and what is missing, or IMPOSSIBLE: and why.",
+                g.text
+            );
+            self.landing.checking = true;
+            fx.call(
+                "session.ui.ephemeralQuery",
+                self.of(json!({"question": question})),
+                Ask::GoalCheck,
+            );
+            return true;
+        }
+        if self.mode != AgentMode::Autopilot {
+            return false;
+        }
+        if self.landing.asked {
+            match word_of(&self.last_answer) {
+                Some(Word::Done) => {
+                    self.landed("done", "", fx);
+                    return false;
+                }
+                Some(Word::Blocked(why)) => {
+                    self.landed("blocked", &why, fx);
+                    return false;
+                }
+                None => {}
+            }
+        }
+        if self.opts.autopilot_turns > 0 && self.landing.turns >= self.opts.autopilot_turns {
+            let why = format!(
+                "It went on by itself {} times. Send a message to go on.",
+                self.landing.turns
+            );
+            self.landed("limit", &why, fx);
+            return false;
+        }
+        self.landing.turns += 1;
+        self.landing.asked = true;
+        self.held = Some(String::new());
+        self.deliver(aside(LANDED), fx);
+        true
+    }
+
+    fn landed(&self, how: &str, why: &str, fx: &mut Fx) {
+        fx.events.push(Event::Landed {
+            how: how.to_owned(),
+            why: why.to_owned(),
+        });
+    }
+
+    // ------------------------------------------------------------ goals
+
+    pub(super) fn push_goal(&self, fx: &mut Fx) {
+        fx.events.push(match &self.goal {
+            Some(g) => Event::Goal {
+                text: g.text.clone(),
+                state: g.state,
+                turns: g.turns,
+                why: g.why.clone(),
+            },
+            None => Event::Goal {
+                text: String::new(),
+                state: GoalState::Off,
+                turns: 0,
+                why: String::new(),
+            },
+        });
+    }
+
+    pub(super) fn set_goal(&mut self, text: &str, now: u64, fx: &mut Fx) {
+        let text = text.trim();
+        if text.is_empty() {
+            self.goal = None;
+            return self.push_goal(fx);
+        }
+        self.goal = Some(Goal {
+            text: text.to_owned(),
+            state: GoalState::On,
+            turns: 0,
+            why: String::new(),
+            idle_rounds: 0,
+        });
+        self.push_goal(fx);
+        self.notices.push("This is a goal: after each turn it is checked whether it is met, and you go on until it is. Check your work as you go, since only what was shown counts.".to_owned());
+        self.prompt(text.to_owned(), false, now, fx);
+    }
+
+    /// The goal of a session that is resumed. It waits for the user's word to go on.
+    pub fn recall_goal(&mut self, text: String) {
+        let why = "The session was closed.".to_owned();
+        self.goal = Some(Goal {
+            text,
+            state: GoalState::Paused,
+            turns: 0,
+            why,
+            idle_rounds: 0,
+        });
+    }
+
+    /// What is worked toward and not reached, or nothing.
+    pub fn open_goal(&self) -> &str {
+        self.goal
+            .as_ref()
+            .filter(|g| g.state != GoalState::Met)
+            .map_or("", |g| &g.text)
+    }
+
+    pub(super) fn resume_goal(&mut self, now: u64, fx: &mut Fx) {
+        let Some(g) = self.goal.as_mut().filter(|g| g.state != GoalState::Met) else {
+            return fx.note("There is no goal to go on with. Set one with /goal.");
+        };
+        if g.state == GoalState::On && self.busy {
+            return;
+        }
+        g.state = GoalState::On;
+        g.idle_rounds = 0;
+        // The limit counts from here.
+        g.turns = 0;
+        let prompt = aside(&format!("Go on with the goal: {}", g.text));
+        self.push_goal(fx);
+        if self.ready {
+            self.begin(now, fx);
+            self.deliver(prompt, fx);
+        } else {
+            fx.note("The session isn't open yet. Try again in a moment.");
+        }
+    }
+
+    pub(super) fn goal_checked(&mut self, answer: Result<&str, &str>, now: u64, fx: &mut Fx) {
+        if !std::mem::take(&mut self.landing.checking) {
+            return;
+        }
+        let worked = self.tools_run > 0;
+        let limit = self.opts.goal_turns;
+        let Some(g) = &mut self.goal else {
+            return self.rest(now, fx);
+        };
+        let check = match answer {
+            Ok(a) => check_of(a),
+            Err(why) => {
+                g.state = GoalState::Paused;
+                g.why = format!("It couldn't be checked: {why}");
+                self.push_goal(fx);
+                return self.rest(now, fx);
+            }
+        };
+        g.idle_rounds = if worked { 0 } else { g.idle_rounds + 1 };
+        let state = match &check {
+            Check::Met(_) => GoalState::Met,
+            Check::Impossible(_) => GoalState::Impossible,
+            Check::NotMet(_) if limit > 0 && g.turns >= limit => GoalState::Paused,
+            Check::NotMet(_) if g.idle_rounds >= MOST_IDLE_ROUNDS => GoalState::Paused,
+            Check::NotMet(_) => GoalState::On,
+        };
+        let (Check::Met(why) | Check::NotMet(why) | Check::Impossible(why)) = check;
+        g.state = state;
+        g.why = why.clone();
+        self.push_goal(fx);
+        if state != GoalState::On {
+            return self.rest(now, fx);
+        }
+        self.tools_run = 0;
+        self.deliver(aside(&format!("The goal isn't met yet. {why}\nGo on.")), fx);
+    }
+
+    /// The turn is over after all.
+    fn rest(&mut self, now: u64, fx: &mut Fx) {
+        self.busy = false;
+        fx.events.push(Event::Idle { aborted: false });
+        if let Some(next) = self.queue.pop_front() {
+            self.push_queue(fx);
+            self.prompt(next.text, false, now, fx);
+        }
+    }
+
+    // ------------------------------------------------------------ questions
+
+    pub(super) fn ask_user(&mut self, call: String, args: &Value, fx: &mut Fx) {
+        if self.mode == AgentMode::Autopilot {
+            fx.results.push((call, NOBODY.to_owned(), true));
+            return;
+        }
+        let choice = |c: &Value| match c.as_str() {
+            Some(label) => Choice {
+                label: label.to_owned(),
+                about: String::new(),
+            },
+            None => Choice {
+                label: c.text("label").to_owned(),
+                about: c.text("about").to_owned(),
+            },
+        };
+        let choices = args
+            .list("choices")
+            .iter()
+            .map(choice)
+            .filter(|c| !c.label.is_empty())
+            .collect();
+        fx.events.push(Event::Question {
+            id: call.clone(),
+            text: args.text("question").to_owned(),
+            choices,
+        });
+        self.questions.push(call);
+    }
+
+    pub(super) fn reply_to_question(&mut self, id: &str, text: &str, fx: &mut Fx) {
+        let Some(at) = self.questions.iter().position(|q| q == id) else {
+            return;
+        };
+        self.questions.remove(at);
+        fx.events.push(Event::Answered {
+            id: id.to_owned(),
+            text: text.to_owned(),
+        });
+        let said = if text.trim().is_empty() {
+            "The user gave no answer.".to_owned()
+        } else {
+            format!("The user answered: {text}")
+        };
+        fx.results.push((id.to_owned(), said, true));
+    }
+
+    // ------------------------------------------------------------ messages on a schedule
+
+    pub(super) fn add_timer(
+        &mut self,
+        text: String,
+        seconds: u64,
+        once: bool,
+        now: u64,
+        fx: &mut Fx,
+    ) {
+        // Every run costs, and one that takes longer than this would never end.
+        let least = if once { 1 } else { 10 };
+        let seconds = seconds.clamp(least, 30 * 86_400);
+        let id = self.next_id();
+        let when = duration(seconds * 1000);
+        fx.note(if once {
+            format!("In {when} it is sent: {}", first_line(&text, 60))
+        } else {
+            format!(
+                "Every {when} it is sent, while this session is open: {}",
+                first_line(&text, 60)
+            )
+        });
+        self.timers.push(Timer {
+            id,
+            text,
+            seconds,
+            once,
+            due: now + seconds * 1000,
+        });
+        self.push_timers(now, fx);
+    }
+
+    pub(super) fn push_timers(&self, now: u64, fx: &mut Fx) {
+        fx.events.push(Event::Schedules {
+            list: self.timers.iter().map(|t| schedule_of(t, now)).collect(),
+        });
+    }
+
+    /// When the next message is due.
+    pub fn next_due(&self) -> Option<u64> {
+        self.timers.iter().map(|t| t.due).min()
+    }
+
+    /// Sends what is due.
+    pub fn timer(&mut self, now: u64, fx: &mut Fx) {
+        let due: Vec<_> = self
+            .timers
+            .iter()
+            .filter(|t| t.due <= now)
+            .cloned()
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        self.timers.retain(|t| !(t.once && t.due <= now));
+        for t in self.timers.iter_mut().filter(|t| t.due <= now) {
+            t.due = now + t.seconds * 1000;
+        }
+        for t in due {
+            // One that is still waiting its turn needn't wait twice.
+            if !self.queue.iter().any(|q| q.text == t.text) {
+                self.prompt(t.text, true, now, fx);
+            }
+        }
+        self.push_timers(now, fx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_to_the_harness_is_told_from_an_answer() {
+        assert_eq!(word_of(" DONE.\n"), Some(Word::Done));
+        assert_eq!(word_of("**DONE**"), Some(Word::Done));
+        assert_eq!(
+            word_of("BLOCKED: I need a key"),
+            Some(Word::Blocked("I need a key".into()))
+        );
+        for s in [
+            "Done",
+            "DONE with the first part",
+            "It is DONE",
+            "BLOCKEDX",
+            "",
+        ] {
+            assert_eq!(word_of(s), None, "{s}");
+        }
+        assert!(
+            ["", "D", "DONE", "BLOCKED: any text", " *"]
+                .iter()
+                .all(|s| may_be_word(s))
+        );
+        assert!(
+            !["Do", "DONE with the rest", "I"]
+                .iter()
+                .any(|s| may_be_word(s))
+        );
+    }
+
+    #[test]
+    fn a_check_that_says_something_else_is_not_met() {
+        assert_eq!(check_of("MET"), Check::Met(String::new()));
+        assert_eq!(
+            check_of("**NOT MET**: two tests fail"),
+            Check::NotMet("two tests fail".into())
+        );
+        assert_eq!(
+            check_of("IMPOSSIBLE: no network"),
+            Check::Impossible("no network".into())
+        );
+        assert_eq!(check_of("I think so"), Check::NotMet("I think so".into()));
+    }
+}

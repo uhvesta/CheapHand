@@ -1,0 +1,1003 @@
+//! The agent's logic without its machinery: what happened goes in, from the runtime, the commands
+//! in flight and the user, and what to do about it comes out as [`Fx`]. It starts no process and
+//! waits for nothing, so tests drive it with plain data.
+
+mod drive;
+mod events;
+mod login;
+mod permit;
+mod replies;
+mod swap;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+
+use cheaphand_protocol::{
+    AgentMode, Command, ContextPart, Event, FileChange, Keep, ModelInfo, Permissions, Point,
+    Queued, Rule, Schedule, TaskInfo, Verdict,
+};
+use serde_json::{Value, json};
+
+pub(crate) use drive::Goal;
+use drive::{Landing, Timer};
+pub(crate) use events::PROVIDER_NAME;
+use login::Login;
+use permit::Pending;
+use swap::{Stage, Withheld};
+
+use crate::config::expand_home;
+use crate::images::images_in;
+use crate::limits::CompactRules;
+use crate::rules::{Ground, Rules};
+use crate::store::session_dir;
+use crate::text::{count, duration, first_line};
+use crate::transcript::{Item, encode};
+
+/// What a call to the runtime was for, so that its reply finds its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Auth,
+    /// Why nobody is signed in.
+    AuthWhy,
+    /// Whether a sign-in has turned up since, and then that the session has it.
+    AuthAgain,
+    AuthApply {
+        login: bool,
+    },
+    /// Who is signed in as `/login` is asked for.
+    LoginLook,
+    LoginBegin,
+    LoginStep {
+        flow: String,
+    },
+    ModelNow,
+    History,
+    Send,
+    Models,
+    Model {
+        id: String,
+        effort: String,
+    },
+    Compact,
+    /// How full the context is, to know it before the next message or to show it. The runtime can
+    /// only tell once the session's tools are in place.
+    Tools {
+        show: bool,
+    },
+    Room {
+        show: bool,
+    },
+    /// A copy of the conversation before the message `at`.
+    Branch {
+        at: String,
+        title: String,
+        rewind: bool,
+    },
+    /// The steps that put another context in place.
+    SwapAbort,
+    SwapEmpty,
+    SwapImport,
+    SwapPoints,
+    SwapCompact,
+    SwapGo,
+    GoalCheck,
+    Aside {
+        question: String,
+    },
+    Mcp {
+        show: bool,
+    },
+    McpLogin {
+        name: String,
+    },
+    /// Only a failure matters, and is shown.
+    Tell,
+    /// Nothing depends on the reply.
+    Other,
+}
+
+/// Whose command it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runner {
+    Model,
+    /// The user, and whether the model gets to see it.
+    User {
+        share: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JobSpec {
+    /// The tool call, or a name for the user's own command.
+    pub call: String,
+    pub command: String,
+    /// Seconds it may take.
+    pub timeout: u64,
+    pub runner: Runner,
+    pub background: bool,
+}
+
+/// How a command went: `text` is its output, cut to size, and `status` says how it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JobDone {
+    pub text: String,
+    pub status: String,
+    pub ok: bool,
+    pub ms: u64,
+}
+
+/// A command that goes on in the background.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Started {
+    pub call: String,
+    /// Its name there.
+    pub id: String,
+    pub command: String,
+    pub log: String,
+}
+
+/// A task for a sub-agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSpec {
+    pub call: String,
+    pub task: String,
+    /// The named agent that is asked for, or empty.
+    pub kind: String,
+}
+
+/// A tool call for a second model to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JudgeSpec {
+    pub id: String,
+    pub tool: String,
+    pub detail: String,
+    /// What the user said, the latest last.
+    pub said: Vec<String>,
+}
+
+/// A copy of the conversation that was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Branched {
+    pub id: String,
+    /// The message it stops before, or empty.
+    pub at: String,
+    pub title: String,
+    pub rewind: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Outgoing {
+    pub method: &'static str,
+    pub params: Value,
+    pub ask: Ask,
+}
+
+/// What the core wants done.
+#[derive(Debug, Default)]
+pub(crate) struct Fx {
+    pub events: Vec<Event>,
+    pub calls: Vec<Outgoing>,
+    /// Open the session, or resume it.
+    pub open: bool,
+    pub jobs: Vec<JobSpec>,
+    pub agents: Vec<AgentSpec>,
+    pub judge: Vec<JudgeSpec>,
+    /// Answers to tool calls: the call, the text and whether it went well.
+    pub results: Vec<(String, String, bool)>,
+    /// Answers to permission requests: the request, the answer, and what to say with a no.
+    pub permits: Vec<(String, bool, String)>,
+    /// End every command that isn't in the background.
+    pub kill: bool,
+    pub kill_tasks: Vec<String>,
+    /// Commands to go on in the background.
+    pub detach: Vec<String>,
+    /// Start the runtime anew without these variables; its session isn't open yet.
+    pub start_without: Vec<String>,
+    /// Messages that have another id now.
+    pub renamed: Vec<(String, String)>,
+    pub branched: Option<Branched>,
+    /// Rules to write down, or to take out where the flag says so.
+    pub keep: Vec<(Rule, bool)>,
+}
+
+impl Fx {
+    fn call(&mut self, method: &'static str, params: Value, ask: Ask) {
+        self.calls.push(Outgoing {
+            method,
+            params,
+            ask,
+        });
+    }
+
+    fn note(&mut self, text: impl Into<String>) {
+        self.events.push(Event::Note { text: text.into() });
+    }
+
+    fn error(&mut self, text: impl Into<String>) {
+        self.events.push(Event::Error { text: text.into() });
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CoreOptions {
+    pub home: PathBuf,
+    /// The system prompt, still with `{context}` in it.
+    pub system: String,
+    pub bash_timeout: u64,
+    pub compact: bool,
+    pub compact_rules: CompactRules,
+    pub compact_keep: String,
+    pub autopilot_turns: u64,
+    pub goal_turns: u64,
+    pub builtins: Vec<String>,
+    /// Offer the model the tools `agent` and `ask`.
+    pub agents: bool,
+    pub questions: bool,
+    /// It works for another agent.
+    pub child: bool,
+    /// The models come from a provider with the user's own key.
+    pub own_provider: bool,
+    /// The models of that provider, for a user to pick from.
+    pub models: Vec<String>,
+    /// Variables with a GitHub token that the runtime was given and that it can do without.
+    pub shared_tokens: Vec<String>,
+    /// The runtime was given a token that is meant for Copilot.
+    pub copilot_token: bool,
+}
+
+/// What a tool's command took of the context, and when.
+#[derive(Debug, Clone, Copy, Default)]
+struct Spent {
+    input: u64,
+    output: u64,
+    cached: u64,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Core {
+    pub opts: CoreOptions,
+    pub session: String,
+    pub model: String,
+    pub effort: String,
+    pub title: String,
+    /// The user gave the title, so the runtime's own don't replace it.
+    pub named: bool,
+    pub ready: bool,
+    pub busy: bool,
+    pub mode: AgentMode,
+    pub permissions: Permissions,
+    pub rules: Rules,
+    pub ground: Ground,
+    /// The user's messages with their ids, to go back to.
+    pub points: Vec<Point>,
+    /// Files that earlier turns changed, by the message each began with, to show on a resume.
+    pub known_files: HashMap<String, Vec<FileChange>>,
+    pub goal: Option<Goal>,
+    pub context: u64,
+    pub limit: u64,
+    /// Pictures that messages may name, with their full paths.
+    pub images: HashMap<String, PathBuf>,
+    resuming: bool,
+    /// The message whose turn's files are to be shown next.
+    due: String,
+    old_points: Vec<Point>,
+    /// The conversation as the model sees it.
+    items: Vec<Item>,
+    /// Events that are in it already.
+    seen: HashSet<String>,
+    /// The first event of the conversation: truncating there empties it.
+    first: String,
+    /// The context file as it was last written.
+    written: String,
+    edited: Option<Vec<Item>>,
+    /// The context goes in as a summary.
+    squeeze: bool,
+    withheld: Vec<Withheld>,
+    stage: Stage,
+    /// The conversation is being summarized between turns.
+    compacting: bool,
+    /// The session or its model is new, and it isn't known yet how full the context is.
+    sizing: bool,
+    /// The context after the last summary, below which another would gain nothing.
+    floor: u64,
+    /// Tool calls that have started and not ended.
+    open_calls: Vec<String>,
+    ended: Vec<String>,
+    pending: Vec<Pending>,
+    questions: Vec<String>,
+    /// Messages that wait for the session to open or a summary to be written.
+    waiting: Vec<String>,
+    /// Prompts, as the model gets them, that wait for the summary.
+    parked: Vec<String>,
+    queue: VecDeque<Queued>,
+    timers: Vec<Timer>,
+    tasks: Vec<TaskInfo>,
+    ids: u64,
+    /// For the model, with the next message.
+    notices: Vec<String>,
+    /// The runtime works on a turn, or was given one. The session is also busy between two of them.
+    running: bool,
+    stopping: bool,
+    failed: bool,
+    /// The organization requires that a person approves.
+    locked: bool,
+    login: Login,
+    calls_made: u64,
+    tools_run: u64,
+    /// The effort of a model that is picked and not yet in use.
+    next_effort: String,
+    model_asked: usize,
+    /// The user was told that the model is being tried again.
+    retried: bool,
+    turn_from: u64,
+    spent: Spent,
+    landing: Landing,
+    /// The start of an answer that may be a word to the harness.
+    held: Option<String>,
+    last_answer: String,
+}
+
+/// The mark around what the harness says in a message of the user's.
+const OPEN: &str = "<harness>";
+const CLOSE: &str = "</harness>";
+
+fn aside(text: &str) -> String {
+    format!("{OPEN}{text}{CLOSE}")
+}
+
+/// What the user said in a message, without what the harness added.
+pub(crate) fn said(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(OPEN) {
+        out.push_str(before);
+        rest = after.split_once(CLOSE).map_or("", |(_, a)| a);
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+impl Core {
+    /// `session` names a new session, or an earlier one when `resuming`.
+    pub fn new(opts: CoreOptions, session: String, resuming: bool) -> Self {
+        Self {
+            opts,
+            session,
+            resuming,
+            ..Self::default()
+        }
+    }
+
+    pub fn resuming(&self) -> bool {
+        self.resuming
+    }
+
+    pub fn context_path(&self) -> PathBuf {
+        session_dir(&self.opts.home, &self.session).join("context.jsonl")
+    }
+
+    /// The first thing to do once the runtime answers.
+    pub fn start(&mut self, fx: &mut Fx) {
+        if self.opts.own_provider || self.opts.child {
+            self.open(fx);
+            return;
+        }
+        fx.call("auth.getStatus", json!({}), Ask::Auth);
+        // With a token that may have to go, the session waits until it is known to be good.
+        if !self.waits_for_auth() {
+            self.open(fx);
+        }
+    }
+
+    fn open(&mut self, fx: &mut Fx) {
+        self.ready = false;
+        fx.open = true;
+    }
+
+    fn of(&self, more: Value) -> Value {
+        let mut v = json!({"sessionId": self.session});
+        if let (Some(o), Value::Object(m)) = (v.as_object_mut(), more) {
+            o.extend(m);
+        }
+        v
+    }
+
+    /// Counts what a sub-agent used as this session's.
+    pub fn add_usage(&mut self, other: &Self, fx: &mut Fx) {
+        self.spent.input += other.spent.input;
+        self.spent.output += other.spent.output;
+        self.spent.cached += other.spent.cached;
+        self.push_usage(fx);
+    }
+
+    pub fn has_point(&self, id: &str) -> bool {
+        self.points.iter().any(|p| p.id == id)
+    }
+
+    pub fn has_tasks(&self) -> bool {
+        !self.tasks.is_empty()
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.ids += 1;
+        self.ids
+    }
+
+    // ------------------------------------------------------------ commands
+
+    pub fn command(&mut self, cmd: Command, now: u64, fx: &mut Fx) {
+        match cmd {
+            Command::Prompt { text, queue } => self.prompt(text, queue, now, fx),
+            Command::Unqueue { id } => {
+                self.queue.retain(|q| q.id != id);
+                self.push_queue(fx);
+            }
+            Command::Shell { command, share } => {
+                let call = format!("own-{}", self.next_id());
+                fx.events.push(Event::ToolStart {
+                    id: call.clone(),
+                    tool: "!".to_owned(),
+                    args: command.clone(),
+                });
+                fx.jobs.push(JobSpec {
+                    call,
+                    command,
+                    timeout: self.opts.bash_timeout,
+                    runner: Runner::User { share },
+                    background: false,
+                });
+            }
+            Command::Answer {
+                id,
+                decision,
+                feedback,
+                rule,
+                keep,
+            } => self.answer(&id, decision, &feedback, &rule, keep, fx),
+            Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
+            Command::Abort => self.abort(fx),
+            Command::Model { id, effort } => self.switch_model(id, effort, fx),
+            Command::Models => self.list_models(fx),
+            Command::Compact { focus } => self.compact_now(&focus, fx),
+            Command::Context if self.ready => self.ask_room(true, fx),
+            Command::Rename { title } => {
+                self.title = first_line(&title, 80);
+                self.named = true;
+                fx.call(
+                    "session.name.set",
+                    self.of(json!({"name": self.title})),
+                    Ask::Other,
+                );
+                fx.events.push(Event::Title {
+                    text: self.title.clone(),
+                });
+                fx.note(format!("This session is called \"{}\" now.", self.title));
+            }
+            Command::Mode { mode } => self.set_mode(mode, fx),
+            Command::Permissions { mode } => self.set_permissions(mode, fx),
+            Command::Yolo { on } => self.set_permissions(
+                if on {
+                    Permissions::All
+                } else {
+                    Permissions::Ask
+                },
+                fx,
+            ),
+            Command::Rule {
+                verdict,
+                rule,
+                keep,
+                remove,
+            } => self.change_rule(verdict, &rule, keep, remove, fx),
+            Command::Rules => fx.events.push(Event::Rules {
+                list: self.rules.list(),
+            }),
+            Command::Goal { text } => self.set_goal(&text, now, fx),
+            Command::Resume => self.resume_goal(now, fx),
+            Command::Btw { text } if self.ready => {
+                fx.call(
+                    "session.ui.ephemeralQuery",
+                    self.of(json!({"question": text})),
+                    Ask::Aside { question: text },
+                );
+            }
+            Command::Schedule {
+                text,
+                seconds,
+                once,
+            } => self.add_timer(text, seconds, once, now, fx),
+            Command::Unschedule { id } => {
+                self.timers.retain(|t| t.id != id);
+                self.push_timers(now, fx);
+            }
+            Command::Background { call } => fx.detach.push(call),
+            Command::Kill { id } => fx.kill_tasks.push(id),
+            Command::AddDir { path } => self.add_dir(&path, fx),
+            Command::Mcp if self.ready => fx.call(
+                "session.mcp.list",
+                self.of(json!({})),
+                Ask::Mcp { show: true },
+            ),
+            Command::McpLogin { name } if self.ready => {
+                let params = json!({"serverName": name, "clientName": "cheaphand"});
+                fx.call(
+                    "session.mcp.oauth.login",
+                    self.of(params),
+                    Ask::McpLogin { name },
+                );
+            }
+            Command::McpSwitch { name, on } if self.ready => {
+                let method = if on {
+                    "session.mcp.enable"
+                } else {
+                    "session.mcp.disable"
+                };
+                fx.call(method, self.of(json!({"serverName": name})), Ask::Tell);
+                fx.call(
+                    "session.mcp.list",
+                    self.of(json!({})),
+                    Ask::Mcp { show: true },
+                );
+            }
+            Command::Login => self.login_asked(fx),
+            Command::Context
+            | Command::Btw { .. }
+            | Command::Mcp
+            | Command::McpLogin { .. }
+            | Command::McpSwitch { .. } => {
+                fx.note("The session isn't open yet. Try again in a moment.");
+            }
+            // The engine does these, because they are about more than the conversation.
+            Command::Run { .. }
+            | Command::Points
+            | Command::Fork { .. }
+            | Command::Plan { .. }
+            | Command::Rewind { .. }
+            | Command::Diff { .. } => {}
+        }
+    }
+
+    fn prompt(&mut self, text: String, queue: bool, now: u64, fx: &mut Fx) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if queue && self.busy {
+            let id = self.next_id();
+            self.queue.push_back(Queued { id, text });
+            return self.push_queue(fx);
+        }
+        fx.events.push(Event::User { text: text.clone() });
+        if !self.ready
+            || self.stage != Stage::None
+            || self.login.looking
+            || (self.sizing && !self.busy)
+        {
+            self.waiting.push(text);
+        } else if self.login.signed_out && !self.busy {
+            // `gh auth login` in another shell is enough.
+            self.waiting.push(text);
+            self.login.looking = true;
+            fx.call("auth.getStatus", json!({}), Ask::AuthAgain);
+        } else {
+            self.send(&text, now, fx);
+        }
+    }
+
+    fn push_queue(&self, fx: &mut Fx) {
+        fx.events.push(Event::Queue {
+            list: self.queue.iter().cloned().collect(),
+        });
+    }
+
+    /// Sends a message of the user's, with what the harness has to say.
+    fn send(&mut self, text: &str, now: u64, fx: &mut Fx) {
+        self.landing = Landing::default();
+        if let Some(g) = &mut self.goal {
+            g.idle_rounds = 0;
+        }
+        let notices = std::mem::take(&mut self.notices);
+        let prompt = if notices.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{text}\n\n{}", aside(&notices.join("\n\n")))
+        };
+        if self.title.is_empty() {
+            self.title = first_line(text, 60);
+        }
+        self.begin(now, fx);
+        self.deliver(prompt, fx);
+    }
+
+    /// Begins a turn, if none runs.
+    fn begin(&mut self, now: u64, fx: &mut Fx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.calls_made = 0;
+        self.tools_run = 0;
+        self.retried = false;
+        self.failed = false;
+        self.turn_from = now;
+        self.ended.clear();
+        fx.events.push(Event::Busy);
+    }
+
+    /// Gives the model a prompt: to the running turn if there is one.
+    fn deliver(&mut self, prompt: String, fx: &mut Fx) {
+        if self.compacting {
+            return self.parked.push(prompt);
+        }
+        let steer = std::mem::replace(&mut self.running, true);
+        if !steer && self.wants_summary() {
+            self.running = false;
+            self.parked.push(prompt);
+            return self.begin_summary("", fx);
+        }
+        let named = images_in(&said(&prompt));
+        let files: Vec<_> = named
+            .iter()
+            .filter_map(|n| self.images.get(n))
+            .map(|p| json!({"type": "file", "path": p}))
+            .collect();
+        let mut params =
+            json!({"prompt": prompt, "mode": if steer { "immediate" } else { "enqueue" }});
+        if !files.is_empty() {
+            params["attachments"] = files.into();
+        }
+        fx.call("session.send", self.of(params), Ask::Send);
+    }
+
+    fn flush_waiting(&mut self, now: u64, fx: &mut Fx) {
+        for t in std::mem::take(&mut self.waiting) {
+            self.send(&t, now, fx);
+        }
+    }
+
+    fn abort(&mut self, fx: &mut Fx) {
+        fx.kill = true;
+        if self.busy {
+            self.stopping = true;
+        }
+        self.parked.clear();
+        for id in std::mem::take(&mut self.questions) {
+            fx.events.push(Event::Answered {
+                id,
+                text: String::new(),
+            });
+        }
+        if self.stage != Stage::None || !self.busy {
+            return;
+        }
+        if self.running {
+            fx.call("session.abort", self.of(json!({})), Ask::Other);
+        } else {
+            // A goal is being checked or a summary written, and no turn runs that could end.
+            self.turn_over(true, self.turn_from, fx);
+        }
+    }
+
+    fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {
+        if !self.ready {
+            return fx.note("The session isn't open yet. Pick the model again in a moment.");
+        }
+        if !self.opts.models.is_empty() && !self.opts.models.contains(&id) {
+            fx.note(format!("{id} isn't among your provider's models in the settings. It is tried as you wrote it."));
+        }
+        // Without an effort the model's own holds, which has to be said, since the runtime would
+        // keep the one there is.
+        let level = if effort.is_empty() {
+            Value::Null
+        } else {
+            json!(effort)
+        };
+        self.model_asked += 1;
+        fx.call(
+            "session.model.switchTo",
+            self.of(json!({"modelId": id, "reasoningEffort": level})),
+            Ask::Model { id, effort },
+        );
+    }
+
+    fn list_models(&self, fx: &mut Fx) {
+        if !self.opts.own_provider {
+            fx.call("models.list", json!({}), Ask::Models);
+        } else if self.opts.models.is_empty() {
+            fx.note("Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in \"models\" of the provider in the settings file.");
+        } else {
+            let one = |id: &String| ModelInfo {
+                id: id.clone(),
+                ..ModelInfo::default()
+            };
+            fx.events.push(Event::Models {
+                list: self.opts.models.iter().map(one).collect(),
+            });
+        }
+    }
+
+    fn add_dir(&mut self, path: &str, fx: &mut Fx) {
+        let at = self
+            .ground
+            .cwd
+            .join(expand_home(path, &self.ground.user_home));
+        let Some(at) = at.canonicalize().ok().filter(|p| p.is_dir()) else {
+            return fx.error(format!("There is no folder {}.", at.display()));
+        };
+        if !self.ground.roots.contains(&at) {
+            self.notices.push(format!(
+                "The folder {} belongs to the work too.",
+                at.display()
+            ));
+            self.ground.roots.push(at.clone());
+        }
+        fx.note(format!(
+            "{} belongs to the work now. The model hears of it with your next message.",
+            at.display()
+        ));
+    }
+
+    pub fn branch(&self, at: &str, title: &str, rewind: bool, fx: &mut Fx) {
+        let mut p = self.of(json!({}));
+        for (key, value) in [("toEventId", at), ("name", title)] {
+            if !value.is_empty() {
+                p[key] = json!(value);
+            }
+        }
+        fx.call(
+            "sessions.fork",
+            p,
+            Ask::Branch {
+                at: at.to_owned(),
+                title: title.to_owned(),
+                rewind,
+            },
+        );
+    }
+
+    fn push_usage(&self, fx: &mut Fx) {
+        let Spent {
+            input,
+            output,
+            cached,
+        } = self.spent;
+        fx.events.push(Event::Usage {
+            context: self.context,
+            limit: self.limit,
+            compact_at: self.compact_at(),
+            input,
+            output,
+            cached,
+        });
+    }
+
+    // ------------------------------------------------------------ commands of the model's
+
+    /// The model called one of cheaphand's own tools.
+    fn run_tool(&mut self, data: &Value, fx: &mut Fx) {
+        use crate::json::Json;
+        let call = data.text("toolCallId").to_owned();
+        let args = data.at("arguments");
+        let refuse =
+            |fx: &mut Fx, why: &str| fx.results.push((call.clone(), why.to_owned(), false));
+        self.tools_run += 1;
+        match data.text("toolName") {
+            "agent" if self.opts.agents => {
+                if args.text("task").trim().is_empty() {
+                    return refuse(fx, "agent: task is empty; nothing was started");
+                }
+                fx.agents.push(AgentSpec {
+                    call,
+                    task: args.text("task").to_owned(),
+                    kind: args.text("agent").to_owned(),
+                });
+            }
+            "ask" if self.opts.questions => self.ask_user(call, args, fx),
+            "bash" => {
+                let command = args.text("command").to_owned();
+                if command.trim().is_empty() {
+                    return refuse(fx, "bash: command is empty; nothing was run");
+                }
+                if self.edited.is_none() {
+                    self.write_context(fx);
+                }
+                let limit = args.num("timeout");
+                let timeout = if limit == 0 {
+                    self.opts.bash_timeout
+                } else {
+                    limit.min(86_400)
+                };
+                fx.jobs.push(JobSpec {
+                    call,
+                    command,
+                    timeout,
+                    runner: Runner::Model,
+                    background: args.flag("background"),
+                });
+            }
+            _ => refuse(fx, "There is no such tool."),
+        }
+    }
+
+    fn write_context(&mut self, fx: &mut Fx) {
+        let text = encode(&self.items);
+        let path = self.context_path();
+        let wrote = std::fs::create_dir_all(session_dir(&self.opts.home, &self.session))
+            .and_then(|()| std::fs::write(&path, &text));
+        self.written = if wrote.is_ok() {
+            text
+        } else {
+            fx.note(format!(
+                "{} can't be written, so the model can't edit its context.",
+                path.display()
+            ));
+            String::new()
+        };
+    }
+
+    /// The line at the end of each result.
+    fn meter(&self, status: &str, ms: u64, now: u64) -> String {
+        let (context, limit) = (count(self.context), count(self.limit));
+        let turn = duration(now.saturating_sub(self.turn_from));
+        format!(
+            "[{status}, {}; context {context} of {limit} tokens; model call {}, {turn}]",
+            duration(ms),
+            self.calls_made
+        )
+    }
+
+    /// A command ended, or a sub-agent.
+    pub fn job_done(
+        &mut self,
+        call: &str,
+        runner: Runner,
+        command: &str,
+        d: JobDone,
+        now: u64,
+        fx: &mut Fx,
+    ) {
+        let body = d.text.trim_end();
+        let shown = if body.is_empty() {
+            d.status.clone()
+        } else {
+            format!("{body}\n{}", d.status)
+        };
+        fx.events.push(Event::ToolEnd {
+            id: call.to_owned(),
+            ok: d.ok,
+            output: shown,
+            ms: d.ms,
+        });
+        if let Runner::User { share } = runner {
+            if share {
+                self.notices.push(format!(
+                    "The user ran `{command}` themselves. {}\n```\n{body}\n```",
+                    d.status
+                ));
+            }
+            return;
+        }
+        self.ended.push(call.to_owned());
+        if self.stopping || !self.busy {
+            return;
+        }
+        let meter = self.meter(&d.status, d.ms, now);
+        let text = if body.is_empty() {
+            meter
+        } else {
+            format!("{body}\n{meter}")
+        };
+        self.give_result(call, text, fx);
+    }
+
+    // ------------------------------------------------------------ commands in the background
+
+    /// A command of the model's goes on in the background, from its start or from now on.
+    pub fn task_started(&mut self, t: &Started, so_far: &str, now: u64, fx: &mut Fx) {
+        let info = TaskInfo {
+            id: t.id.clone(),
+            command: t.command.clone(),
+            status: "running".to_owned(),
+            ms: 0,
+            log: t.log.clone(),
+        };
+        self.tasks.push(info);
+        self.push_tasks(fx);
+        let d = JobDone {
+            text: so_far.to_owned(),
+            status: format!(
+                "running in the background as {}; its output goes to {}",
+                t.id, t.log
+            ),
+            ok: true,
+            ms: 0,
+        };
+        self.job_done(&t.call, Runner::Model, &t.command, d, now, fx);
+    }
+
+    pub fn task_ended(&mut self, id: &str, d: &JobDone, now: u64, fx: &mut Fx) {
+        let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let t = self.tasks.remove(at);
+        self.push_tasks(fx);
+        fx.note(format!(
+            "In the background, `{}` ended: {}, after {}.",
+            first_line(&t.command, 60),
+            d.status,
+            duration(d.ms)
+        ));
+        let body = d.text.trim_end();
+        let last = if body.is_empty() {
+            String::new()
+        } else {
+            format!("\n```\n{body}\n```")
+        };
+        let text = format!(
+            "The background command {id}, `{}`, ended: {}, after {}.{last}",
+            t.command,
+            d.status,
+            duration(d.ms)
+        );
+        // The model hears of it at once, unless the user has stopped it or it is somewhere in between.
+        if self.ready
+            && self.stage == Stage::None
+            && !self.stopping
+            && !self.compacting
+            && !self.landing.checking
+        {
+            self.begin(now, fx);
+            self.deliver(aside(&text), fx);
+        } else {
+            self.notices.push(text);
+        }
+    }
+
+    fn push_tasks(&self, fx: &mut Fx) {
+        fx.events.push(Event::Tasks {
+            list: self.tasks.clone(),
+        });
+    }
+}
+
+/// The rules a session starts with.
+pub(crate) fn rules_of(lists: &[(Verdict, Keep, &[String])]) -> Rules {
+    let mut r = Rules::default();
+    for (verdict, keep, list) in lists {
+        for text in *list {
+            // The settings were checked when they were read.
+            let _ = r.add(*verdict, text, *keep);
+        }
+    }
+    r
+}
+
+/// How a model's price compares with the base rate, such as `0.33x`, or empty.
+fn cost_of(billing: &Value) -> String {
+    match billing.get("multiplier") {
+        Some(Value::Number(n)) => format!("{n}x"),
+        _ => String::new(),
+    }
+}
+
+fn parts_of(list: &[(&str, u64)]) -> Vec<ContextPart> {
+    list.iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, tokens)| ContextPart {
+            name: (*name).to_owned(),
+            tokens: *tokens,
+        })
+        .collect()
+}
+
+fn schedule_of(t: &Timer, now: u64) -> Schedule {
+    Schedule {
+        id: t.id,
+        text: t.text.clone(),
+        seconds: t.seconds,
+        once: t.once,
+        due: t.due.saturating_sub(now),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,21 @@
+[package]
+name = "cheaphand"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cheaphand-client.workspace = true
+cheaphand-core.workspace = true
+cheaphand-protocol.workspace = true
+cheaphand-server.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+cheaphand-testkit.workspace = true
+tempfile.workspace = true

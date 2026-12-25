@@ -1,0 +1,251 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+use crate::{AgentMode, Permissions, Verdict};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    /// Run it.
+    Once,
+    /// Run it, and from now on what the rule in the answer fits.
+    Always,
+    Deny,
+}
+
+/// How long a rule holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keep {
+    #[default]
+    Session,
+    /// In this project, for this user.
+    Project,
+    /// Everywhere, for this user.
+    User,
+}
+
+/// What a front end asks of a session. Each is the method `session.NAME` on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum Command {
+    /// A message from the user. While the model works it is delivered at its next step, or with
+    /// `queue` once the turn is over.
+    Prompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        queue: bool,
+    },
+    /// Takes back a queued message.
+    Unqueue {
+        id: u64,
+    },
+    /// Sends the message kept as the slash command `name`.
+    Run {
+        name: String,
+        #[serde(default)]
+        args: String,
+    },
+    /// A command the user runs; with `share` the model sees it and its output with the next message.
+    Shell {
+        command: String,
+        #[serde(default)]
+        share: bool,
+    },
+    /// Answers [`crate::Event::Permission`]. With [`Decision::Always`], `rule` is what is allowed from
+    /// now on; without one it is the tool.
+    Answer {
+        id: String,
+        decision: Decision,
+        #[serde(default)]
+        feedback: String,
+        #[serde(default)]
+        rule: String,
+        #[serde(default)]
+        keep: Keep,
+    },
+    /// Answers [`crate::Event::Question`].
+    Reply {
+        id: String,
+        text: String,
+    },
+    /// Stops the turn, and every command it runs but those in the background.
+    Abort,
+    Model {
+        id: String,
+        #[serde(default)]
+        effort: String,
+    },
+    Models,
+    /// Summarizes the conversation, with what the user wants kept in `focus`.
+    Compact {
+        #[serde(default)]
+        focus: String,
+    },
+    /// What fills the context, answered by [`crate::Event::Context`].
+    Context,
+    /// The messages to go back to, answered by [`crate::Event::Points`].
+    Points,
+    /// Goes on in a copy of the conversation up to the message `at`, or all of it.
+    Fork {
+        #[serde(default)]
+        at: String,
+    },
+    /// What going back to before the message `at` would do to the files, answered by
+    /// [`crate::Event::Plan`]. `back` stands for the last rewind.
+    Plan {
+        at: String,
+    },
+    /// Goes back to before the message `at`: the conversation, the files as the last plan showed
+    /// them, or both. With `mine`, also the files that changed outside the turns.
+    Rewind {
+        at: String,
+        #[serde(default)]
+        talk: bool,
+        #[serde(default)]
+        files: bool,
+        #[serde(default)]
+        mine: bool,
+    },
+    /// The changes of a turn as text, answered by [`crate::Event::Diff`].
+    Diff {
+        turn: String,
+    },
+    Rename {
+        title: String,
+    },
+    Mode {
+        mode: AgentMode,
+    },
+    Permissions {
+        mode: Permissions,
+    },
+    /// `permissions` with `all` or `ask`, for a front end that knows no more than that.
+    Yolo {
+        on: bool,
+    },
+    /// Adds a rule, or takes one away.
+    Rule {
+        verdict: Verdict,
+        rule: String,
+        #[serde(default)]
+        keep: Keep,
+        #[serde(default)]
+        remove: bool,
+    },
+    /// The rules in force, answered by [`crate::Event::Rules`].
+    Rules,
+    /// Works toward `text` until a check finds it met. Empty gives the goal up.
+    Goal {
+        #[serde(default)]
+        text: String,
+    },
+    /// Goes on with a goal that is paused.
+    Resume,
+    /// A question on the side: the model sees the conversation, and the conversation not the question.
+    Btw {
+        text: String,
+    },
+    /// Sends `text` every so many seconds, or once after them.
+    Schedule {
+        text: String,
+        seconds: u64,
+        #[serde(default)]
+        once: bool,
+    },
+    Unschedule {
+        id: u64,
+    },
+    /// Moves a running command of the model's into the background.
+    Background {
+        call: String,
+    },
+    /// Ends a command in the background.
+    Kill {
+        id: String,
+    },
+    /// Another folder that belongs to the work.
+    AddDir {
+        path: String,
+    },
+    /// The MCP servers and how they are, answered by [`crate::Event::Mcp`].
+    Mcp,
+    McpLogin {
+        name: String,
+    },
+    McpSwitch {
+        name: String,
+        on: bool,
+    },
+    Login,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A command that means nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum BadCommand {
+    #[error("There is no method session.{0}.")]
+    Unknown(String),
+    #[error("{0}")]
+    Fields(String),
+}
+
+impl Command {
+    /// The command's name, and its fields as JSON.
+    pub fn to_params(&self) -> (String, Value) {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        let name = v
+            .as_object_mut()
+            .and_then(|o| o.shift_remove("method"))
+            .and_then(|n| n.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        (name, v)
+    }
+
+    /// Reads what [`Command::to_params`] wrote.
+    pub fn from_params(name: &str, params: &Value) -> Result<Self, BadCommand> {
+        let mut o = params.as_object().cloned().unwrap_or_default();
+        o.insert("method".to_owned(), Value::from(name));
+        let c: Self = serde_json::from_value(Value::Object(o)).map_err(|e| {
+            let why = e.to_string();
+            if why.starts_with("unknown variant") && why.contains(&format!("`{name}`")) {
+                BadCommand::Unknown(name.to_owned())
+            } else {
+                BadCommand::Fields(format!("session.{name}: {why}."))
+            }
+        })?;
+        let empty = match &c {
+            Self::Prompt { text, .. } | Self::Btw { text } | Self::Schedule { text, .. }
+                if text.trim().is_empty() =>
+            {
+                "text"
+            }
+            Self::Run { name, .. } if name.is_empty() => "name",
+            Self::Shell { command, .. } if command.trim().is_empty() => "command",
+            Self::Answer { id, .. } | Self::Model { id, .. } if id.is_empty() => "id",
+            Self::Plan { at } | Self::Rewind { at, .. } if at.is_empty() => "at",
+            Self::Diff { turn } if turn.is_empty() => "turn",
+            Self::Rename { title } if title.trim().is_empty() => "title",
+            Self::Rule { rule, .. } if rule.trim().is_empty() => "rule",
+            _ => "",
+        };
+        if !empty.is_empty() {
+            return Err(BadCommand::Fields(format!("{empty:?} is missing.")));
+        }
+        if let Self::Rewind {
+            talk: false,
+            files: false,
+            ..
+        } = c
+        {
+            return Err(BadCommand::Fields(
+                "\"talk\", \"files\" or both have to be true.".to_owned(),
+            ));
+        }
+        Ok(c)
+    }
+}

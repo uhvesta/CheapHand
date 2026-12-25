@@ -1,0 +1,310 @@
+//! The runtime's answers to what was asked of it.
+
+use cheaphand_protocol::{Event, McpServer, ModelInfo};
+use serde_json::{Value, json};
+
+use super::events::{mcp_note, mcp_server, plain_model};
+use super::{Ask, Branched, Core, Fx, cost_of, parts_of};
+use crate::json::Json;
+
+impl Core {
+    pub fn reply(&mut self, ask: Ask, r: Result<Value, String>, now: u64, fx: &mut Fx) {
+        match r {
+            Ok(v) => self.told(ask, &v, now, fx),
+            Err(why) => self.fault(ask, &why, now, fx),
+        }
+    }
+
+    /// The session is open, or can't be opened.
+    pub fn opened(&mut self, r: Result<(), String>, fx: &mut Fx) {
+        let why = match r {
+            Ok(()) => {
+                return fx.call(
+                    "session.model.getCurrent",
+                    self.of(json!({})),
+                    Ask::ModelNow,
+                );
+            }
+            Err(why) => why,
+        };
+        // A model or an effort from the settings may not be there for this account.
+        if !self.effort.is_empty() {
+            let who = if self.model.is_empty() {
+                "The model"
+            } else {
+                &self.model
+            };
+            fx.note(format!(
+                "{who} doesn't take the effort {}, so this session goes without it.",
+                self.effort
+            ));
+            self.effort.clear();
+            return self.open(fx);
+        }
+        if !self.model.is_empty() && !self.opts.own_provider && why.contains("odel") {
+            fx.note(format!(
+                "The model {} can't be used, so Copilot picks one: {why}",
+                self.model
+            ));
+            self.model.clear();
+            return self.open(fx);
+        }
+        fx.error(format!(
+            "The session can't be {}: {why}",
+            if self.resuming { "resumed" } else { "opened" }
+        ));
+        fx.events.push(Event::Stopped);
+    }
+
+    fn open_done(&mut self, now: u64, fx: &mut Fx) {
+        self.ready = true;
+        self.show_due("", fx);
+        if !self.title.is_empty() {
+            fx.events.push(Event::Title {
+                text: self.title.clone(),
+            });
+        }
+        self.login_if_wanted(fx);
+        fx.events.push(Event::Ready {
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            cwd: self.ground.cwd.display().to_string(),
+            resumed: self.resuming,
+            mode: self.mode,
+            permissions: self.permissions,
+        });
+        if self.goal.is_some() {
+            self.push_goal(fx);
+        }
+        if !self.opts.child {
+            fx.call(
+                "session.mcp.list",
+                self.of(json!({})),
+                Ask::Mcp { show: false },
+            );
+        }
+        if self.resuming && !self.items.is_empty() {
+            // It may be past the limit already; what was typed waits until that is known.
+            return self.ask_room(false, fx);
+        }
+        self.flush_waiting(now, fx);
+    }
+
+    pub(super) fn ask_room(&mut self, show: bool, fx: &mut Fx) {
+        self.sizing |= !show;
+        fx.call(
+            "session.tools.initializeAndValidate",
+            self.of(json!({})),
+            Ask::Tools { show },
+        );
+    }
+
+    fn room(&self, show: bool, fx: &mut Fx) {
+        let params =
+            json!({"promptTokenLimit": 0, "outputTokenLimit": 0, "resolveOutputTokenLimit": true});
+        fx.call(
+            "session.metadata.contextInfo",
+            self.of(params),
+            Ask::Room { show },
+        );
+    }
+
+    fn sized(&mut self, now: u64, fx: &mut Fx) {
+        self.sizing = false;
+        self.flush_waiting(now, fx);
+    }
+
+    fn told(&mut self, ask: Ask, r: &Value, now: u64, fx: &mut Fx) {
+        match ask {
+            Ask::Auth => self.auth(r, fx),
+            Ask::AuthWhy => self.auth_why(r, fx),
+            Ask::AuthAgain => self.auth_again(r, now, fx),
+            Ask::AuthApply { login } => self.auth_applied(r, login, now, fx),
+            Ask::LoginLook => self.login_look(r, fx),
+            Ask::LoginBegin => self.login_begun(r, fx),
+            Ask::LoginStep { flow } => self.login_stepped(&flow, Ok(r), fx),
+            Ask::ModelNow => {
+                let m = plain_model(r.text("modelId"));
+                if !m.is_empty() {
+                    self.model = m;
+                }
+                if self.resuming {
+                    fx.call("session.getMessages", self.of(json!({})), Ask::History);
+                } else {
+                    self.open_done(now, fx);
+                }
+            }
+            Ask::History => {
+                for e in r.list("events") {
+                    self.replay(e.text("type"), e.text("id"), e.at("data"), fx);
+                }
+                self.open_done(now, fx);
+            }
+            Ask::Models => {
+                let one = |m: &Value| ModelInfo {
+                    id: m.text("id").to_owned(),
+                    name: m.text("name").to_owned(),
+                    context: m
+                        .at("capabilities")
+                        .at("limits")
+                        .num("max_context_window_tokens"),
+                    efforts: m.texts("supportedReasoningEfforts"),
+                    effort: m.text("defaultReasoningEffort").to_owned(),
+                    cost: cost_of(m.at("billing")),
+                    off: m.at("policy").text("state") == "disabled",
+                };
+                fx.events.push(Event::Models {
+                    list: r.list("models").iter().map(one).collect(),
+                });
+            }
+            Ask::Model { id, effort } => {
+                self.model_asked = self.model_asked.saturating_sub(1);
+                if r.flag("deferred") {
+                    self.next_effort = effort;
+                    return fx.note(format!("The model changes to {id} once this turn is over."));
+                }
+                let now_used = plain_model(r.text("modelId"));
+                self.model = if now_used.is_empty() { id } else { now_used };
+                self.effort = effort;
+                fx.events.push(Event::ModelChanged {
+                    id: self.model.clone(),
+                    effort: self.effort.clone(),
+                });
+                // It may hold less than the conversation has by now.
+                if !self.items.is_empty() {
+                    self.ask_room(false, fx);
+                }
+            }
+            Ask::Tools { show } => self.room(show, fx),
+            Ask::Room { show } => {
+                let i = r.at("contextInfo");
+                if i.is_object() {
+                    self.context = i.num("totalTokens");
+                    let limit = i.num("limit").max(i.num("promptTokenLimit"));
+                    if limit > 0 {
+                        self.limit = limit;
+                    }
+                    self.push_usage(fx);
+                }
+                if show {
+                    let mcp = i.num("mcpToolsTokens");
+                    let parts = parts_of(&[
+                        ("system prompt", i.num("systemTokens")),
+                        ("tools", i.num("toolDefinitionsTokens").saturating_sub(mcp)),
+                        ("MCP tools", mcp),
+                        ("conversation", i.num("conversationTokens")),
+                    ]);
+                    fx.events.push(Event::Context {
+                        parts,
+                        limit: self.limit,
+                        compact_at: self.compact_at(),
+                    });
+                } else {
+                    self.sized(now, fx);
+                }
+            }
+            Ask::Branch { at, title, rewind } => {
+                let id = r.text("sessionId").to_owned();
+                let text = self
+                    .points
+                    .iter()
+                    .find(|p| rewind && p.id == at)
+                    .map(|p| p.text.clone())
+                    .unwrap_or_default();
+                fx.branched = Some(Branched {
+                    id: id.clone(),
+                    at,
+                    title,
+                    rewind,
+                });
+                fx.events.push(Event::Moved {
+                    to: id,
+                    how: if rewind { "rewind" } else { "fork" }.to_owned(),
+                    text,
+                });
+            }
+            Ask::SwapEmpty => self.swap_emptied(fx),
+            Ask::SwapImport => fx.call("session.getMessages", self.of(json!({})), Ask::SwapPoints),
+            Ask::SwapPoints => self.swap_placed(r, now, fx),
+            Ask::GoalCheck => self.goal_checked(Ok(r.text("answer")), now, fx),
+            Ask::Aside { question } => fx.events.push(Event::Aside {
+                question,
+                answer: r.text("answer").to_owned(),
+            }),
+            Ask::Mcp { show: true } => {
+                let list: Vec<McpServer> = r.list("servers").iter().map(mcp_server).collect();
+                fx.events.push(Event::Mcp { list });
+            }
+            Ask::Mcp { show: false } => r.list("servers").iter().for_each(|s| mcp_note(s, fx)),
+            Ask::McpLogin { name } => match r.text("authorizationUrl") {
+                "" => fx.note(format!("The MCP server {name} is signed in.")),
+                url => fx.events.push(Event::Device {
+                    url: url.to_owned(),
+                    code: String::new(),
+                }),
+            },
+            // What comes of these is told by events.
+            Ask::Send
+            | Ask::Compact
+            | Ask::SwapAbort
+            | Ask::SwapCompact
+            | Ask::SwapGo
+            | Ask::Tell
+            | Ask::Other => {}
+        }
+    }
+
+    fn fault(&mut self, ask: Ask, why: &str, now: u64, fx: &mut Fx) {
+        match ask {
+            Ask::Auth => {
+                if self.waits_for_auth() {
+                    self.open(fx);
+                }
+            }
+            Ask::AuthWhy => self.auth_why(&Value::Null, fx),
+            Ask::AuthAgain => self.looked(now, fx),
+            Ask::AuthApply { login } => self.auth_applied(&Value::Null, login, now, fx),
+            Ask::LoginLook => self.login_begin(fx),
+            Ask::LoginStep { flow } => self.login_stepped(&flow, Err(why), fx),
+            // The session is open; it only can't say which model it has.
+            Ask::ModelNow => self.told(Ask::ModelNow, &Value::Null, now, fx),
+            Ask::History => {
+                fx.error(format!("The session can't be resumed: {why}"));
+                fx.events.push(Event::Stopped);
+            }
+            Ask::Send => {
+                fx.error(why);
+                self.failed = true;
+                self.turn_over(false, now, fx);
+            }
+            Ask::Compact | Ask::SwapCompact => self.summarized(Err(why), now, fx),
+            Ask::Tools { show } => self.room(show, fx),
+            Ask::Room { show: true } => fx.error(why),
+            Ask::Room { show: false } => self.sized(now, fx),
+            Ask::SwapAbort | Ask::SwapEmpty | Ask::SwapImport | Ask::SwapPoints | Ask::SwapGo => {
+                self.swap_failed(why, now, fx)
+            }
+            Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
+            Ask::Model { .. } => {
+                self.model_asked = self.model_asked.saturating_sub(1);
+                fx.error(friendly(why));
+            }
+            Ask::Models
+            | Ask::Branch { .. }
+            | Ask::LoginBegin
+            | Ask::Aside { .. }
+            | Ask::McpLogin { .. }
+            | Ask::Tell => fx.error(friendly(why)),
+            Ask::Mcp { show: true } => fx.error(why),
+            Ask::Mcp { show: false } | Ask::Other => {}
+        }
+    }
+}
+
+fn friendly(why: &str) -> String {
+    if why.starts_with("Not authenticated") {
+        "You're not signed in yet. Sign in with /login.".to_owned()
+    } else {
+        why.to_owned()
+    }
+}

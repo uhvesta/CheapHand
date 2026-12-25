@@ -1,0 +1,28 @@
+//! What passes between the agent and a front end: [`Command`] in, [`Event`] out, and the
+//! JSON-RPC frames that carry them. A front end needs nothing else of cheaphand.
+
+mod api;
+mod command;
+mod event;
+mod modes;
+mod setting;
+mod wire;
+
+pub use api::{
+    FolderFiles, FolderInfo, Kept, OpenSession, Opened, PluginEntry, ServerInfo, SessionEntry,
+    SessionList,
+};
+pub use command::{BadCommand, Command, Decision, Keep};
+pub use event::{
+    Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Rule,
+    Schedule, TaskInfo,
+};
+pub use modes::{AgentMode, GoalState, NoSuchMode, Permissions, Verdict};
+pub use setting::{SettingKind, SettingView, SettingsView};
+pub use wire::{
+    Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
+    socket_path,
+};
+
+/// The version of this program, the same for the server and every front end built with it.
+pub const VERSION: &str = "0.2.0";

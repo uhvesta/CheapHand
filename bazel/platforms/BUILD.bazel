@@ -1,0 +1,54 @@
+# What cheaphand is built for. Pick one with --config=NAME (see .bazelrc).
+#
+# linux_*: static musl programs that run on any Linux.
+# linux_*_gnu: static but for glibc (2.35 or newer), for programs that load libraries, such as
+# the desktop app's graphics.
+
+package(default_visibility = ["//visibility:public"])
+
+[
+    platform(
+        name = "macos_" + arch,
+        constraint_values = [
+            "@llvm//constraints/cxxstdlib:libcxx",
+            "@platforms//cpu:" + cpu,
+            "@platforms//os:macos",
+        ],
+    )
+    for arch, cpu in [
+        ("arm64", "aarch64"),
+        ("x86_64", "x86_64"),
+    ]
+]
+
+[
+    platform(
+        name = "linux_{}{}".format(arch, suffix),
+        constraint_values = [
+            "@llvm//constraints/cxxstdlib:libcxx",
+            "@llvm//constraints/libc:" + libc,
+            "@llvm//constraints/pie:off",
+            "@platforms//cpu:" + cpu,
+            "@platforms//os:linux",
+        ],
+    )
+    for arch, cpu in [
+        ("arm64", "aarch64"),
+        ("x86_64", "x86_64"),
+    ]
+    for suffix, libc in [
+        ("", "musl"),
+        ("_gnu", "gnu.2.35"),
+    ]
+]
+
+# The default on Linux: this machine's CPU, with static musl.
+platform(
+    name = "linux_host",
+    constraint_values = [
+        "@llvm//constraints/cxxstdlib:libcxx",
+        "@llvm//constraints/libc:musl",
+        "@llvm//constraints/pie:off",
+    ],
+    parents = ["@platforms//host"],
+)

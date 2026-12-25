@@ -1,0 +1,141 @@
+//! What the methods of the server take and give, besides the commands of a session.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{AgentMode, Permissions};
+
+/// The answer to `server.info`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerInfo {
+    pub version: String,
+    /// Tells one build of the program from another, also when the version is the same.
+    pub build: String,
+    pub protocol: u64,
+    pub pid: u32,
+    /// How many sessions are open.
+    pub sessions: usize,
+}
+
+/// A saved session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionEntry {
+    pub id: String,
+    pub cwd: String,
+    pub title: String,
+    pub model: String,
+    /// When it was last used, in milliseconds of Unix time, and how long ago that is.
+    pub used: u64,
+    pub ago: u64,
+    /// For one that was made from another: that one's id, `fork` or `rewind`, and the message it
+    /// stops before.
+    pub from: String,
+    pub how: String,
+    pub at: String,
+    /// A rewind left it behind.
+    pub left: bool,
+    pub open: bool,
+    pub working: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionList {
+    pub sessions: Vec<SessionEntry>,
+}
+
+/// What `session.open` takes: a folder for a new session, or a session to resume.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenSession {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cwd: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resume: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub effort: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AgentMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Permissions>,
+    /// Rules for this session only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ask: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
+    /// More folders that belong to the work.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dirs: Vec<String>,
+    /// How often autopilot or a goal may go on by itself, in place of the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_turns: Option<u64>,
+    /// The environment of the session: its commands get it, and the sign-in is looked for in it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    /// Nobody is there to answer questions of the model's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Opened {
+    pub session: String,
+    /// It was open already, and what happened there comes first.
+    pub joined: bool,
+}
+
+/// A skill, a sub-agent or a kept message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginEntry {
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub root: String,
+    /// It comes with the project and not from the user.
+    pub project: bool,
+    /// What is in it, such as `2 skills, 1 hook file`.
+    pub brings: String,
+}
+
+/// What a session in a folder would load.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderInfo {
+    pub cwd: String,
+    /// The Git repository around it, or the folder itself.
+    pub root: String,
+    pub trusted: bool,
+    /// Whether trust would load anything.
+    pub has_files: bool,
+    pub skills: Vec<Kept>,
+    pub agents: Vec<Kept>,
+    pub commands: Vec<Kept>,
+    pub plugins: Vec<PluginEntry>,
+    /// The names of the MCP servers.
+    pub mcp_servers: Vec<String>,
+    /// What the user should know, such as a file that couldn't be read.
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderFiles {
+    pub files: Vec<String>,
+}

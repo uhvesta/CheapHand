@@ -1,0 +1,33 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+DEPS = all_crate_deps(normal = True) + [
+    "//crates/client",
+    "//crates/core",
+    "//crates/protocol",
+    "//crates/server",
+]
+
+rust_binary(
+    name = "cheaphand",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//visibility:public"],
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit",
+    crate = ":cheaphand",
+)
+
+rust_test(
+    name = "program",
+    srcs = ["tests/cli.rs"],
+    data = [":cheaphand"],
+    rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        "//crates/testkit",
+    ],
+)

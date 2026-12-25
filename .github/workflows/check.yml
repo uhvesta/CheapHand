@@ -50,3 +50,52 @@ jobs:
       - run: $RUNNER_TEMP/e2e "$RUNNER_TEMP/cheaphand" "$RUNTIME"
       # Packs a release to see that it can be; nothing is published.
       - run: tools/release.sh
+
+  # The Rust version, which takes over once it does all of the above.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: macos-15, platform: darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BAZEL: npx --yes @bazel/bazelisk@1.26.0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: bazel-${{ matrix.platform }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            bazel-${{ matrix.platform }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
+            bazel-${{ matrix.platform }}-
+      - uses: actions/cache@v5
+        with:
+          path: ~/copilot-runtime
+          key: runtime-${{ matrix.platform }}-2.0.16
+      - name: Install the Copilot runtime
+        run: |
+          at="$HOME/copilot-runtime"
+          [ -d "$at" ] || npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-${{ matrix.platform }}@2.0.16
+          echo "CHEAPHAND_TEST_RUNTIME=$at/node_modules/@microsoft/copilot-sdk-${{ matrix.platform }}/prebuilds/${{ matrix.platform }}/copilot-runtime" >> "$GITHUB_ENV"
+      - name: Keep what Bazel makes
+        run: |
+          {
+            echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo"
+            echo "common --experimental_disk_cache_gc_max_size=4G"
+          } > user.bazelrc
+      - name: Check formatting, lints and tests
+        run: $BAZEL test --config=lint //crates/...
+      # Any machine builds for every system.
+      - name: Build every program
+        if: runner.os == 'Linux'
+        run: |
+          for target in linux_x86_64 linux_arm64 macos_arm64 macos_x86_64; do
+            $BAZEL build --config=release --config=$target //crates/cli:cheaphand
+            file -L bazel-bin/crates/cli/cheaphand
+          done

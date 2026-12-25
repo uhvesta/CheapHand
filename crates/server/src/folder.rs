@@ -1,0 +1,201 @@
+//! What the server tells of folders, settings and saved sessions. All of it reads files, so it is
+//! done away from the sessions at work.
+
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use cheaphand_core::{
+    Config, Env, Kit, Place, describe_settings, list_sessions, markdown_of, now_ms, project_files,
+    set_setting,
+};
+use cheaphand_protocol::{
+    FolderFiles, FolderInfo, Happened, Kept, PluginEntry, RpcError, SessionEntry, SessionList,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// Work that reads files, with what it needs of the open sessions.
+pub(crate) enum Task {
+    /// The saved sessions, with those that are open here and whether each is at work.
+    List {
+        cwd: String,
+        open: Vec<(String, bool)>,
+    },
+    Settings,
+    Set {
+        key: String,
+        value: String,
+    },
+    Files {
+        cwd: String,
+    },
+    Folder {
+        cwd: String,
+        trust: bool,
+    },
+    Export {
+        cwd: String,
+        path: String,
+        title: String,
+        log: Vec<Happened>,
+    },
+}
+
+fn json_of(v: impl Serialize) -> Value {
+    serde_json::to_value(v).unwrap_or_default()
+}
+
+fn load(env: &Env) -> Result<Config, RpcError> {
+    Config::load(env).map_err(|e| RpcError::failed(format!("{e}.")))
+}
+
+/// The folder that a client names, by its full path.
+pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
+    if !cwd.starts_with('/') {
+        return Err(RpcError::bad(
+            "\"cwd\" has to be the full path of a folder.",
+        ));
+    }
+    let real = fs::canonicalize(cwd).ok().filter(|p| p.is_dir());
+    real.ok_or_else(|| RpcError::bad(format!("There is no folder {cwd}.")))
+}
+
+pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
+    Ok(match t {
+        Task::List { cwd, open } => json_of(list(home, &cwd, &open)),
+        Task::Settings => json_of(describe_settings(&load(env)?)),
+        Task::Set { key, value } => {
+            set_setting(&load(env)?, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;
+            json_of(describe_settings(&load(env)?))
+        }
+        Task::Files { cwd } => json_of(FolderFiles {
+            files: project_files(&folder_of(&cwd)?),
+        }),
+        Task::Folder { cwd, trust } => json_of(folder(env, &folder_of(&cwd)?, trust)?),
+        Task::Export {
+            cwd,
+            path,
+            title,
+            log,
+        } => {
+            json!({"path": export(Path::new(&cwd), &path, &title, &log)?})
+        }
+    })
+}
+
+/// The sessions of one folder or of all, latest first.
+fn list(home: &Path, cwd: &str, open: &[(String, bool)]) -> SessionList {
+    let all = list_sessions(home);
+    let now = now_ms();
+    let rewound = all.iter().filter(|s| s.origin.how == "rewind");
+    let left: Vec<_> = rewound.map(|s| s.origin.from.clone()).collect();
+    let of_folder = all
+        .into_iter()
+        .filter(|s| cwd.is_empty() || s.cwd == Path::new(cwd));
+    let entry = |s: cheaphand_core::SessionInfo| {
+        let here = open.iter().find(|(id, _)| *id == s.id);
+        SessionEntry {
+            cwd: s.cwd.display().to_string(),
+            title: s.title,
+            model: s.model,
+            used: s.used,
+            ago: now.saturating_sub(s.used),
+            from: s.origin.from,
+            how: s.origin.how,
+            at: s.origin.at,
+            left: left.contains(&s.id),
+            open: here.is_some(),
+            working: here.is_some_and(|(_, w)| *w),
+            id: s.id,
+        }
+    };
+    SessionList {
+        sessions: of_folder.map(entry).collect(),
+    }
+}
+
+/// What a session in `cwd` would load, after trusting the folder if asked.
+fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
+    let mut c = load(env)?;
+    if trust {
+        let root = Place::find(&c, cwd).root().to_owned();
+        c.trust(&root)
+            .map_err(|e| RpcError::failed(format!("{e}.")))?;
+    }
+    let k = Kit::gather(&c, env, cwd);
+    let kept = |name: &str, description: &str, path: &Path| Kept {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        path: path.display().to_string(),
+    };
+    Ok(FolderInfo {
+        cwd: cwd.display().to_string(),
+        root: k.place.root().display().to_string(),
+        trusted: k.place.trusted,
+        has_files: k.place.has_project_files(),
+        skills: k
+            .skills
+            .iter()
+            .map(|s| kept(&s.name, &s.description, &s.path))
+            .collect(),
+        agents: k
+            .agents
+            .iter()
+            .map(|a| kept(&a.name, &a.description, &a.path))
+            .collect(),
+        commands: k
+            .prompts
+            .iter()
+            .map(|p| kept(&p.name, &p.description, &p.path))
+            .collect(),
+        plugins: k
+            .plugins
+            .iter()
+            .map(|p| PluginEntry {
+                name: p.name.clone(),
+                description: p.description.clone(),
+                version: p.version.clone(),
+                root: p.root.display().to_string(),
+                project: p.project,
+                brings: p.brings(),
+            })
+            .collect(),
+        mcp_servers: k.mcp.keys().cloned().collect(),
+        notes: k.notes,
+    })
+}
+
+/// Writes a conversation as Markdown into a file that isn't there yet.
+fn export(cwd: &Path, path: &str, title: &str, log: &[Happened]) -> Result<PathBuf, RpcError> {
+    let words = title
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let name = words.collect::<Vec<_>>().join("-");
+    let name = if name.is_empty() {
+        "conversation"
+    } else {
+        &name
+    };
+    let at = cwd.join(if path.is_empty() {
+        format!("{name}.md")
+    } else {
+        path.to_owned()
+    });
+    let wrote = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&at)
+        .and_then(|mut f| f.write_all(markdown_of(title, log).as_bytes()));
+    match wrote {
+        Ok(()) => Ok(at),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(RpcError::bad(format!(
+            "There is a file {} already. Give another name.",
+            at.display()
+        ))),
+        Err(e) => Err(RpcError::bad(format!(
+            "{} can't be written: {e}.",
+            at.display()
+        ))),
+    }
+}

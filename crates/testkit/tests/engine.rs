@@ -1,0 +1,867 @@
+//! Whole tasks, with the real Copilot runtime and a scripted model.
+
+use std::time::Duration;
+
+use cheaphand_core::Start;
+use cheaphand_protocol::{AgentMode, Command, Decision, Event, GoalState, Keep, Permissions};
+use cheaphand_testkit::{Say, Script, World, bash, call, says};
+use serde_json::json;
+
+macro_rules! world {
+    ($script:expr) => {
+        match World::new($script).await {
+            Some(w) => w,
+            None => return,
+        }
+    };
+}
+
+fn is_permission(e: &Event) -> bool {
+    matches!(e, Event::Permission { .. })
+}
+
+fn tool_ends(s: &cheaphand_testkit::Session) -> Vec<String> {
+    s.seen
+        .iter()
+        .filter_map(|h| {
+            if let Event::ToolEnd { output, .. } = &h.event {
+                Some(output.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_task_from_start_to_end() {
+    let w = world!(Script::new([bash("echo hi there"), says("All done.")]));
+    let mut s = w.open().await;
+    s.turn("say hi").await;
+    assert_eq!(tool_ends(&s), ["hi there\nexit 0"]);
+    let asked = w.model.asked();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        w.model.last("tool", None).starts_with("hi there\n[exit 0"),
+        "{}",
+        w.model.last("tool", None)
+    );
+    // The point of cheaphand: a prompt of a few hundred tokens, at about four bytes each.
+    let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
+    assert!(
+        size < 2600,
+        "the first request carries {size} bytes of prompt and tools"
+    );
+    let names: Vec<_> = asked[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["bash", "agent", "ask"]);
+
+    // A later session goes on with it.
+    let id = s.close().await;
+    let s = &mut w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    assert!(
+        s.seen
+            .iter()
+            .any(|h| matches!(&h.event, Event::User { text } if text == "say hi")),
+        "{}",
+        s.told()
+    );
+    assert_eq!(
+        tool_ends(s),
+        ["hi there\n[exit 0"].map(|t| tool_ends(s)[0]
+            .split(',')
+            .next()
+            .filter(|x| *x == t)
+            .unwrap_or("?")
+            .to_owned()
+            + &tool_ends(s)[0][t.len()..])
+    );
+    s.turn("go on").await;
+    let all = w.model.asked().last().unwrap().to_string();
+    assert!(all.contains("say hi") && all.contains("go on"));
+}
+
+#[tokio::test]
+async fn questions_and_their_answers() {
+    let mut w = world!(Script::new([
+        bash("touch denied"),
+        bash("touch one"),
+        bash("touch two"),
+        says("ok")
+    ]));
+    w.set("permissions", json!("ask"));
+    let mut s = w.open().await;
+    s.say("touch things");
+    let Event::Permission {
+        id,
+        detail,
+        suggest,
+        ..
+    } = s.until(is_permission).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(detail, "touch denied");
+    assert!(!suggest.is_empty());
+    let answer = |id, decision, feedback: &str, rule: &str| Command::Answer {
+        id,
+        decision,
+        feedback: feedback.into(),
+        rule: rule.into(),
+        keep: Keep::Session,
+    };
+    s.tell(answer(id, Decision::Deny, "not that one", ""));
+    let Event::Permission { id, .. } = s.until(is_permission).await.event else {
+        unreachable!()
+    };
+    assert!(!w.path("work/denied").exists());
+    assert!(w.model.last("tool", None).contains("not that one"));
+    s.tell(answer(id, Decision::Always, "", "bash(touch:*)"));
+    s.idle().await;
+    assert!(w.path("work/one").exists() && w.path("work/two").exists());
+}
+
+#[tokio::test]
+async fn the_model_edits_its_context() {
+    let trim = r#"f=$(ls -t $CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i.old 's/"role":"tool","tool_call_id":"call_1_0","content":"[^"]*"/"role":"tool","tool_call_id":"call_1_0","content":"counted to 2000"/' $f; echo trimmed"#;
+    let break_it = "echo oops > $(ls -t $CHEAPHAND_HOME/sessions/*/context.jsonl | head -1)";
+    let w = world!(Script::new([
+        bash("seq 1 2000"),
+        bash(trim),
+        bash(break_it),
+        says("ok")
+    ]));
+    let mut s = w.open().await;
+    s.turn("count for me").await;
+    assert!(
+        s.seen
+            .iter()
+            .any(|h| matches!(h.event, Event::ContextEdited { .. })),
+        "{}",
+        s.told()
+    );
+    let asked = w.model.asked();
+    assert_eq!(asked.len(), 4);
+    let third = asked[2].to_string();
+    assert!(
+        third.contains("counted to 2000") && !third.contains("1999") && third.contains("trimmed"),
+        "{third}"
+    );
+    assert!(
+        w.model
+            .last("tool", None)
+            .contains("Your edit of the context was not used")
+    );
+}
+
+#[tokio::test]
+async fn stopping_and_steering() {
+    let w = world!(Script::new([
+        bash("echo start; sleep 20"),
+        bash("echo start; sleep 1"),
+        says("ok"),
+        says("ok"),
+        says("ok")
+    ]));
+    let mut s = w.open().await;
+    let output = |e: &Event| matches!(e, Event::ToolOutput { .. });
+    s.say("wait");
+    s.until(output).await;
+    s.tell(Command::Abort);
+    let end = s.until(|e| matches!(e, Event::Idle { .. })).await;
+    assert_eq!(end.event, Event::Idle { aborted: true });
+    s.say("again");
+    s.until(output).await;
+    s.say("and be quick");
+    s.idle().await;
+    assert!(
+        w.model
+            .asked()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("and be quick")
+    );
+    s.tell(Command::Shell {
+        command: "echo mine".into(),
+        share: true,
+    });
+    s.until(|e| matches!(e, Event::ToolEnd { .. })).await;
+    s.turn("see that?").await;
+    let last = w.model.last("user", None);
+    assert!(
+        last.contains("echo mine") && last.contains("see that?"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn a_command_in_the_background_tells_of_its_end() {
+    let w = world!(Script::new([
+        call(
+            "bash",
+            json!({"command": "sleep 0.6; echo built", "background": true})
+        ),
+        says("It runs."),
+        says("It is built."),
+    ]));
+    let mut s = w.open().await;
+    s.turn("build it").await;
+    assert!(
+        w.model
+            .last("tool", None)
+            .contains("running in the background as bg-1")
+    );
+    s.idle().await;
+    let last = w.model.last("user", None);
+    assert!(last.contains("built") && last.contains("exit 0"), "{last}");
+    // What the harness said isn't shown as the user's.
+    assert_eq!(
+        s.seen
+            .iter()
+            .filter(|h| matches!(h.event, Event::User { .. }))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn autopilot_goes_on_until_it_is_done() {
+    let w = world!(Script::new([
+        says("First step."),
+        bash("echo more"),
+        says("Second step."),
+        says("DONE")
+    ]));
+    let mut s = w.open().await;
+    s.tell(Command::Mode {
+        mode: AgentMode::Autopilot,
+    });
+    s.turn("do it all").await;
+    assert_eq!(w.model.asked().len(), 4);
+    let landed = s.seen.iter().find_map(|h| {
+        if let Event::Landed { how, .. } = &h.event {
+            Some(how.clone())
+        } else {
+            None
+        }
+    });
+    assert_eq!(landed.as_deref(), Some("done"));
+    assert!(!s.told().contains("DONE"), "{}", s.told());
+}
+
+#[tokio::test]
+async fn a_goal_is_checked_after_each_turn() {
+    let w = world!(
+        Script::new([
+            bash("echo half"),
+            says("Half."),
+            bash("echo whole"),
+            says("Whole.")
+        ])
+        .when(
+            "NOT MET",
+            [says("NOT MET: half is missing"), says("MET: all there")]
+        )
+    );
+    let mut s = w.open().await;
+    s.tell(Command::Goal {
+        text: "make it whole".into(),
+    });
+    s.idle().await;
+    let states: Vec<_> = s
+        .seen
+        .iter()
+        .filter_map(|h| {
+            if let Event::Goal { state, .. } = &h.event {
+                Some(*state)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        (states.first(), states.last()),
+        (Some(&GoalState::On), Some(&GoalState::Met)),
+        "{}",
+        s.told()
+    );
+    let all = w.model.asked().last().unwrap().to_string();
+    assert!(
+        all.contains("half is missing"),
+        "the model isn't told what is missing"
+    );
+}
+
+#[tokio::test]
+async fn a_second_model_looks_at_commands() {
+    let judge = "You decide whether a coding agent may run";
+    let w = world!(
+        Script::new([bash("make deploy"), bash("make publish"), says("ok")])
+            .when(judge, [says("ALLOW"), says("ASK: it publishes")])
+    );
+    let mut s = w.open().await;
+    s.tell(Command::Permissions {
+        mode: Permissions::Auto,
+    });
+    w.write(
+        "work/Makefile",
+        "deploy:\n\t@echo deployed\npublish:\n\t@echo published\n",
+    );
+    s.say("deploy it");
+    let Event::Permission { detail, why, .. } = s.until(is_permission).await.event else {
+        unreachable!()
+    };
+    assert_eq!(
+        (detail.as_str(), why.as_str()),
+        ("make publish", "it publishes")
+    );
+    assert!(tool_ends(&s)[0].starts_with("deployed"), "{}", s.told());
+    s.tell(Command::Abort);
+    s.idle().await;
+}
+
+#[tokio::test]
+async fn the_model_asks_the_user() {
+    let q = json!({"question": "Which one?", "choices": ["red", "blue"]});
+    let w = world!(Script::new([call("ask", q), says("Blue it is.")]));
+    let mut s = w.open().await;
+    s.say("paint it");
+    let Event::Question { id, choices, .. } =
+        s.until(|e| matches!(e, Event::Question { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(choices.len(), 2);
+    s.tell(Command::Reply {
+        id,
+        text: "blue".into(),
+    });
+    s.idle().await;
+    assert!(w.model.last("tool", None).contains("blue"));
+}
+
+#[tokio::test]
+async fn sub_agents_work_side_by_side() {
+    let w = world!(
+        Script::new([
+            call("agent", json!({"task": "count one"})).and("agent", json!({"task": "count two"})),
+            says("Both done.")
+        ])
+        .when(
+            "You are a sub-agent",
+            [
+                bash("echo from a child"),
+                bash("echo from a child"),
+                says("a report"),
+                says("a report")
+            ]
+        )
+    );
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    let children: std::collections::HashSet<_> =
+        s.seen.iter().filter_map(|h| h.agent.clone()).collect();
+    assert_eq!(children.len(), 2);
+    let last = w.model.asked().last().unwrap().to_string();
+    assert_eq!(
+        last.matches("a report\\n[agent done, ").count(),
+        2,
+        "{}",
+        w.model.last("tool", None)
+    );
+    // They ask the user nothing and start no others.
+    let child = w
+        .model
+        .asked()
+        .into_iter()
+        .find(|r| r.to_string().contains("You are a sub-agent"))
+        .unwrap();
+    assert_eq!(child["tools"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn going_back_takes_the_files_along() {
+    let w = world!(Script::new([
+        bash("echo one > a; echo b > b"),
+        says("ok"),
+        bash("echo two > a; rm b"),
+        says("ok"),
+        says("again"),
+        says("forked")
+    ]));
+    let changed = |e: &Event| matches!(e, Event::Changed { .. });
+    let mut s = w.open().await;
+    s.say("first");
+    let Event::Changed { files, .. } = s.until(changed).await.event else {
+        unreachable!()
+    };
+    assert_eq!(files.len(), 2);
+    s.say("the wrong way");
+    s.until(changed).await;
+    w.write("work/mine", "my own");
+    s.tell(Command::Points);
+    let Event::Points { list, .. } = s.until(|e| matches!(e, Event::Points { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(list.len(), 2);
+    let at = list[1].id.clone();
+    let rewind = Command::Rewind {
+        at: at.clone(),
+        talk: true,
+        files: true,
+        mine: false,
+    };
+    s.tell(rewind.clone());
+    s.until(|e| matches!(e, Event::Error { text } if text.contains("Look first")))
+        .await;
+    s.tell(Command::Plan { at });
+    let Event::Plan { files, .. } = s.until(|e| matches!(e, Event::Plan { .. })).await.event else {
+        unreachable!()
+    };
+    assert_eq!(files.len(), 2);
+    s.tell(rewind);
+    let Event::Moved { to, .. } = s.until(|e| matches!(e, Event::Moved { .. })).await.event else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            w.read("work/a").as_str(),
+            w.read("work/b").as_str(),
+            w.read("work/mine").as_str()
+        ),
+        ("one\n", "b\n", "my own")
+    );
+    let mut t = w
+        .open_with(Start {
+            resume: to,
+            ..w.begin()
+        })
+        .await;
+    t.turn("third").await;
+    assert!(
+        !w.model
+            .asked()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("the wrong way")
+    );
+    t.tell(Command::Fork { at: String::new() });
+    let Event::Moved { to, .. } = t.until(|e| matches!(e, Event::Moved { .. })).await.event else {
+        unreachable!()
+    };
+    let mut u = w
+        .open_with(Start {
+            resume: to,
+            ..w.begin()
+        })
+        .await;
+    u.turn("fourth").await;
+    assert!(
+        w.model
+            .asked()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("third")
+    );
+}
+
+/// Kills the runtime of this session, and not those of the tests beside it.
+const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q "CHEAPHAND_HOME=$CHEAPHAND_HOME " && kill -9 $p; done; sleep 20"#;
+
+#[tokio::test]
+async fn a_runtime_that_dies_is_told_of_and_the_session_goes_on() {
+    let w = world!(Script::new([bash(KILL), says("back")]));
+    let mut s = w.open().await;
+    s.say("break it");
+    s.until(|e| matches!(e, Event::Stopped)).await;
+    let id = s.agent.id.clone();
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    s.turn("go on").await;
+    assert!(
+        w.model
+            .asked()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("break it")
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_fails_is_explained() {
+    let w = world!(
+        Script::new([])
+            .when("again", [says("fine now")])
+            .when("hello", [Say::fails(401, "bad key")])
+    );
+    let mut s = w.open().await;
+    s.turn("hello").await;
+    assert!(
+        s.seen
+            .iter()
+            .any(|h| matches!(&h.event, Event::Error { text } if text.contains("api_key_env"))),
+        "{}",
+        s.told()
+    );
+    s.turn("again").await;
+    assert!(
+        s.seen
+            .iter()
+            .any(|h| matches!(&h.event, Event::Answer { text } if text == "fine now"))
+    );
+}
+
+#[tokio::test]
+async fn a_time_limit_ends_a_command() {
+    let w = world!(Script::new([
+        call(
+            "bash",
+            json!({"command": "echo early; sleep 30", "timeout": 1})
+        ),
+        says("ok")
+    ]));
+    let mut s = w.open().await;
+    let from = std::time::Instant::now();
+    s.turn("sleep").await;
+    assert!(from.elapsed() < Duration::from_secs(10));
+    assert!(
+        w.model
+            .last("tool", None)
+            .starts_with("early\n[killed after 1s, its time limit")
+    );
+}
+
+/// How the runtime asks for a summary, and what it gets.
+fn summarizing(rest: Vec<Say>) -> Script {
+    Script::new(rest).when(
+        "KEEP-THIS",
+        [says("<summary>They counted a lot. KEPT</summary>")],
+    )
+}
+
+fn compactions(s: &cheaphand_testkit::Session) -> usize {
+    s.seen
+        .iter()
+        .filter(|h| matches!(h.event, Event::Compacted { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn a_limit_of_ones_own_summarizes_before_the_next_message() {
+    let mut w = world!(summarizing(vec![
+        bash("seq 1 6000"),
+        says("Counted."),
+        says("Next."),
+        says("Third.")
+    ]));
+    w.set("compact_at", json!("10k"));
+    w.set("compact_keep", json!("KEEP-THIS: the count"));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    assert_eq!(compactions(&s), 0, "{}", s.told());
+    s.turn("and now?").await;
+    assert_eq!(compactions(&s), 1, "{}", s.told());
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(
+        last.contains("KEPT") && last.contains("and now?") && !last.contains("2999"),
+        "{last}"
+    );
+    // Not again while there is room.
+    s.turn("and then?").await;
+    assert_eq!(compactions(&s), 1);
+}
+
+#[tokio::test]
+async fn a_session_that_is_resumed_past_its_limit_is_summarized_first() {
+    let mut w = world!(summarizing(vec![
+        bash("seq 1 6000"),
+        says("Counted."),
+        says("Back.")
+    ]));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    let id = s.close().await;
+    w.set("compact_rules", json!([">100k: 10k"]));
+    w.set("compact_keep", json!("KEEP-THIS: the count"));
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    s.turn("go on").await;
+    assert_eq!(compactions(&s), 1, "{}", s.told());
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(
+        last.contains("KEPT") && last.contains("go on") && !last.contains("2999"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn a_smaller_model_brings_its_own_limit() {
+    let mut w = world!(summarizing(vec![
+        bash("seq 1 6000"),
+        says("Counted."),
+        says("Small."),
+        says("Large again.")
+    ]));
+    w.set("compact_rules", json!(["small*: 10k", "scripted: 90%"]));
+    w.set("compact_keep", json!("KEEP-THIS: the count"));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    s.turn("more").await;
+    assert_eq!(compactions(&s), 0, "{}", s.told());
+    let switch = |id: &str| Command::Model {
+        id: id.into(),
+        effort: String::new(),
+    };
+    let changed = |e: &Event| matches!(e, Event::ModelChanged { .. });
+    s.tell(switch("small-one"));
+    s.until(changed).await;
+    s.turn("with this one").await;
+    assert_eq!(compactions(&s), 1, "{}", s.told());
+    s.tell(switch("scripted"));
+    s.until(changed).await;
+    let Event::Usage { compact_at, .. } = s.until(|e| matches!(e, Event::Usage { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(compact_at, 115_200);
+    s.turn("and back").await;
+    assert_eq!(compactions(&s), 1);
+}
+
+#[tokio::test]
+async fn a_long_turn_is_summarized_on_the_way() {
+    let mut w = world!(summarizing(vec![
+        bash("seq 1 6000"),
+        bash("echo after"),
+        says("Done.")
+    ]));
+    w.set("compact_at", json!("10k"));
+    w.set("compact_keep", json!("KEEP-THIS: the count"));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    assert_eq!(compactions(&s), 1, "{}", s.told());
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(
+        last.contains("KEPT") && last.contains("after") && !last.contains("2999"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn an_mcp_server_offers_its_tools() {
+    let sum = call("sums-add", json!({"a": 2, "b": 3}));
+    let mut w = world!(Script::new([sum.clone(), says("5"), sum, says("5")]));
+    w.set("permissions", json!("ask"));
+    w.set(
+        "mcp_servers",
+        json!({"sums": {"command": std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap()}}),
+    );
+    let mut s = w.open().await;
+    s.say("add");
+    let Event::Permission { id, tool, .. } = s.until(is_permission).await.event else {
+        unreachable!()
+    };
+    assert_eq!(tool, "sums/add");
+    let always = Command::Answer {
+        id,
+        decision: Decision::Always,
+        feedback: String::new(),
+        rule: String::new(),
+        keep: Keep::Project,
+    };
+    s.tell(always);
+    s.idle().await;
+    assert!(w.model.last("tool", None).contains("sum=5"));
+    s.tell(Command::Mcp);
+    let Event::Mcp { list } = s.until(|e| matches!(e, Event::Mcp { .. })).await.event else {
+        unreachable!()
+    };
+    assert_eq!(
+        (list[0].name.as_str(), list[0].status.as_str()),
+        ("sums", "connected")
+    );
+    s.close().await;
+    // The rule was kept for the project, and a new session doesn't ask.
+    let mut s = w.open().await;
+    s.turn("add again").await;
+    assert!(
+        !s.seen.iter().any(|h| is_permission(&h.event)),
+        "{}",
+        s.told()
+    );
+}
+
+/// A task handed to a named sub-agent of a plugin: its command is asked about, a hook of the
+/// plugin sees it, and its answer comes back.
+#[tokio::test]
+async fn a_plugin_brings_an_agent_a_command_and_a_hook() {
+    let hand_over = call("agent", json!({"agent": "helper", "task": "say it"}));
+    let mut w = world!(Script::new([hand_over, says("ok")]).when(
+        "You are a sub-agent",
+        [bash("touch child"), says("child's report")]
+    ));
+    w.set("permissions", json!("ask"));
+    w.write("home/plugins/kit/plugin.json", r#"{"name": "kit"}"#);
+    w.write(
+        "home/plugins/kit/agents/helper.md",
+        "---\nname: helper\ndescription: Helps out\n---\nBe brief.\n",
+    );
+    w.write(
+        "home/plugins/kit/commands/check.md",
+        "Look at $ARGUMENTS.\n",
+    );
+    let hooks = r#"{"hooks": {"preToolUse": [{"type": "command", "bash": "cat >> $COPILOT_PLUGIN_ROOT/seen; echo '{}'"}]}}"#;
+    w.write("home/plugins/kit/hooks/hooks.json", hooks);
+    let mut s = w.open().await;
+    s.tell(Command::Run {
+        name: "check".into(),
+        args: "it all".into(),
+    });
+    let user = s.until(|e| matches!(e, Event::User { .. })).await;
+    assert_eq!(
+        user.event,
+        Event::User {
+            text: "/check it all".into()
+        }
+    );
+    let asked = s.until(is_permission).await;
+    let Event::Permission { id, detail, .. } = asked.event else {
+        unreachable!()
+    };
+    assert_eq!(detail, "touch child");
+    assert!(asked.agent.is_some());
+    let once = Command::Answer {
+        id,
+        decision: Decision::Once,
+        feedback: String::new(),
+        rule: String::new(),
+        keep: Keep::Session,
+    };
+    s.tell(once);
+    s.idle().await;
+    assert!(w.path("work/child").exists());
+    let requests = w.model.asked();
+    assert!(requests[0].to_string().contains("Look at it all."));
+    let main = w.model.last("system", Some(0));
+    assert!(main.contains("- helper: Helps out") && !main.contains("Be brief."));
+    assert!(w.model.last("system", Some(1)).contains("Be brief."));
+    let report = w.model.last("tool", None);
+    assert!(
+        report.starts_with("child's report\n[agent done, 1 command,"),
+        "{report}"
+    );
+    assert!(w.read("home/plugins/kit/seen").contains("touch child"));
+}
+
+#[tokio::test]
+async fn a_hook_refuses_a_command() {
+    let w = world!(Script::new([bash("rm -f x"), says("no")]));
+    let hook = r#"{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "grep -q 'rm -f' && echo '{\"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"not on a Friday\"}'"}]}}"#;
+    w.write("home/hooks/fridays.json", hook);
+    let mut s = w.open().await;
+    s.turn("remove it").await;
+    assert!(
+        w.model.last("tool", None).contains("not on a Friday"),
+        "{}",
+        s.told()
+    );
+}
+
+/// A red square, 8 by 8.
+const DOT: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0,
+    0, 0, 75, 109, 41, 220, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 128, 21, 97,
+    23, 29, 180, 18, 0, 40, 255, 63, 193, 110, 236, 223, 97, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
+];
+
+#[tokio::test]
+async fn a_picture_goes_along() {
+    let w = world!(Script::new([says("a dot")]));
+    std::fs::write(w.path("work/dot.png"), DOT).unwrap();
+    let mut s = w.open().await;
+    s.turn("what is in @dot.png and @gone.png?").await;
+    assert!(
+        s.told().contains("gone.png, so only its name was sent"),
+        "{}",
+        s.told()
+    );
+    assert!(
+        w.model.asked()[0]
+            .to_string()
+            .contains("data:image/png;base64,iVBOR")
+    );
+}
+
+#[tokio::test]
+async fn a_question_on_the_side_leaves_no_trace() {
+    let w = world!(Script::new([
+        says("Hello."),
+        says("Because."),
+        says("Bye.")
+    ]));
+    let mut s = w.open().await;
+    s.turn("hello").await;
+    s.tell(Command::Btw {
+        text: "why though?".into(),
+    });
+    let aside = s.until(|e| matches!(e, Event::Aside { .. })).await.event;
+    assert_eq!(
+        aside,
+        Event::Aside {
+            question: "why though?".into(),
+            answer: "Because.".into()
+        }
+    );
+    s.turn("bye").await;
+    assert!(
+        !w.model
+            .asked()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("why though?")
+    );
+}
+
+#[tokio::test]
+async fn what_fills_the_context() {
+    let w = world!(Script::new([says("Hello.")]));
+    let mut s = w.open().await;
+    s.turn("hello").await;
+    s.tell(Command::Context);
+    let context = s.until(|e| matches!(e, Event::Context { .. })).await.event;
+    let Event::Context {
+        parts,
+        limit,
+        compact_at,
+    } = context
+    else {
+        unreachable!()
+    };
+    let names: Vec<_> = parts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["system prompt", "tools", "conversation"]);
+    assert_eq!((limit, compact_at), (128_000, 102_400));
+}

@@ -1,0 +1,440 @@
+//! The middle of the server: one task that owns every connection and every open session.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cheaphand_core::{Agent, CantStart, Env, Start, own_env};
+use cheaphand_protocol::{
+    BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
+    ServerInfo, VERSION, event_line, fault_line, read_frame, reply_line,
+};
+use serde_json::{Value, json};
+use tokio::net::UnixListener;
+use tokio::signal::unix::Signal;
+use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep_until, timeout_at};
+
+use crate::Serving;
+use crate::folder::{Task, folder_of, work};
+use crate::live::Live;
+use crate::peer::Peer;
+
+/// How long a server that may leave waits for a client.
+const LINGER: Duration = Duration::from_secs(5);
+/// How long sessions may take to end when the server does.
+const GOODBYE: Duration = Duration::from_secs(10);
+
+/// How long clients may take to read what was sent to them.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// What reaches the hub.
+pub(crate) enum Note {
+    Line {
+        peer: u64,
+        text: String,
+    },
+    Left {
+        peer: u64,
+    },
+    Happened {
+        session: String,
+        h: Happened,
+    },
+    /// The session is over, and its files are written.
+    Ended {
+        session: String,
+    },
+}
+
+struct Hub {
+    s: Serving,
+    env: Env,
+    peers: HashMap<u64, Peer>,
+    live: HashMap<String, Live>,
+    /// Requests to open a session that is just closing.
+    later: Vec<(u64, Value, OpenSession)>,
+    last_peer: u64,
+    notes: mpsc::UnboundedSender<Note>,
+    stopping: bool,
+}
+
+async fn any(signals: &mut [Signal]) {
+    std::future::poll_fn(|cx| {
+        if signals.iter_mut().any(|s| s.poll_recv(cx).is_ready()) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+pub(crate) async fn run(s: Serving, listener: UnixListener, mut signals: Vec<Signal>) {
+    let (notes, mut inbox) = mpsc::unbounded_channel();
+    let mut env = own_env();
+    // The folder it serves stays its own.
+    env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
+    let mut h = Hub {
+        env,
+        s,
+        peers: HashMap::new(),
+        live: HashMap::new(),
+        later: Vec::new(),
+        last_peer: 0,
+        notes,
+        stopping: false,
+    };
+    let mut alone = Instant::now();
+    while !h.stopping {
+        if !h.peers.is_empty() || !h.live.is_empty() {
+            alone = Instant::now();
+        }
+        tokio::select! {
+            Some(n) = inbox.recv() => {
+                h.take(n);
+                // What has come meanwhile is dealt with before anyone is let go of.
+                while let Ok(n) = inbox.try_recv() {
+                    h.take(n);
+                }
+                h.sweep();
+            }
+            Ok((socket, _)) = listener.accept() => {
+                h.last_peer += 1;
+                h.peers.insert(h.last_peer, Peer::new(h.last_peer, socket, h.notes.clone()));
+            }
+            () = any(&mut signals) => break,
+            () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
+        }
+    }
+    h.live.values_mut().for_each(|l| l.commands = None);
+    let until = Instant::now() + GOODBYE;
+    while !h.live.is_empty() {
+        let Ok(Some(n)) = timeout_at(until, inbox.recv()).await else {
+            break;
+        };
+        if matches!(n, Note::Happened { .. } | Note::Ended { .. }) {
+            h.take(n);
+        }
+    }
+    let until = Instant::now() + LAST_WORDS;
+    for (_, p) in h.peers {
+        let _ = timeout_at(until, p.close()).await;
+    }
+}
+
+impl Hub {
+    fn take(&mut self, n: Note) {
+        match n {
+            Note::Line { peer, text } => self.answer(peer, &text),
+            Note::Left { peer } => drop(self.peers.remove(&peer)),
+            Note::Happened { session, h } => {
+                let Some(l) = self.live.get_mut(&session) else {
+                    return;
+                };
+                l.remember(&h);
+                // One that is closed for everybody has said its last already.
+                if l.open() || !matches!(h.event, Event::Stopped) {
+                    self.publish(&session, &h);
+                }
+                if matches!(h.event, Event::Stopped)
+                    && let Some(l) = self.live.get_mut(&session)
+                {
+                    l.commands = None;
+                }
+            }
+            Note::Ended { session } => {
+                self.live.remove(&session);
+                for (peer, id, o) in std::mem::take(&mut self.later) {
+                    self.open(peer, id, o);
+                }
+            }
+        }
+    }
+
+    fn publish(&mut self, session: &str, h: &Happened) {
+        let line: Arc<str> = event_line(session, h).into();
+        self.peers
+            .retain(|_, p| !p.watching.iter().any(|w| w == session) || p.send(&line));
+    }
+
+    fn send(&mut self, peer: u64, line: String) {
+        if self.peers.get(&peer).is_some_and(|p| !p.send(&line.into())) {
+            self.peers.remove(&peer);
+        }
+    }
+
+    /// Ends the sessions that nobody watches and that have nothing left to do.
+    fn sweep(&mut self) {
+        let watched: Vec<_> = self
+            .peers
+            .values()
+            .flat_map(|p| p.watching.iter())
+            .collect();
+        for (id, l) in &mut self.live {
+            if !l.working() && !watched.contains(&id) {
+                l.commands = None;
+            }
+        }
+    }
+
+    fn answer(&mut self, peer: u64, text: &str) {
+        let (id, method, params) = match read_frame(text) {
+            Ok(Frame::Request { id, method, params }) => (id, method, params),
+            Ok(_) => return,
+            Err(e) => return self.send(peer, fault_line(&Value::Null, &e)),
+        };
+        if let Err(e) = self.act(peer, &id, &method, params) {
+            self.reply(peer, &id, Err(e));
+        }
+    }
+
+    fn reply(&mut self, peer: u64, id: &Value, r: Result<Value, RpcError>) {
+        // A request with no id wants no answer.
+        if !id.is_null() {
+            self.send(peer, reply_of(id, r));
+        }
+    }
+
+    /// Does what a request asks for and answers it, unless it fails here.
+    fn act(&mut self, peer: u64, id: &Value, method: &str, mut p: Value) -> Result<(), RpcError> {
+        let text = |key: &str| p[key].as_str().unwrap_or_default().to_owned();
+        let working = |h: &Self| h.live.values().any(Live::working);
+        let task = match method {
+            "server.info" => {
+                let info = ServerInfo {
+                    version: VERSION.to_owned(),
+                    build: self.s.build.clone(),
+                    protocol: PROTOCOL,
+                    pid: std::process::id(),
+                    sessions: self.live.values().filter(|l| l.open()).count(),
+                };
+                let info = serde_json::to_value(info).unwrap_or_default();
+                self.reply(peer, id, Ok(info));
+                return Ok(());
+            }
+            "server.stop" => {
+                self.stopping = p["force"] == true || !working(self);
+                self.reply(peer, id, Ok(json!({"stopped": self.stopping})));
+                return Ok(());
+            }
+            "session.list" => {
+                let open = self.live.iter().filter(|(_, l)| l.open());
+                Task::List {
+                    cwd: text("cwd"),
+                    open: open.map(|(i, l)| (i.clone(), l.working())).collect(),
+                }
+            }
+            "settings.get" => Task::Settings,
+            "settings.set" => Task::Set {
+                key: text("key"),
+                value: text("value"),
+            },
+            "folder.files" => Task::Files { cwd: text("cwd") },
+            "folder.info" => Task::Folder {
+                cwd: text("cwd"),
+                trust: false,
+            },
+            "folder.trust" => Task::Folder {
+                cwd: text("cwd"),
+                trust: true,
+            },
+            "session.open" => {
+                // An older way to say it.
+                if p["yolo"] == true && p["permissions"].is_null() {
+                    p["permissions"] = json!("all");
+                }
+                let o = serde_json::from_value(p)
+                    .map_err(|e| RpcError::bad(format!("session.open: {e}.")))?;
+                self.open(peer, id.clone(), o);
+                return Ok(());
+            }
+            _ => {
+                let Some(name) = method.strip_prefix("session.") else {
+                    let message = format!("There is no method {method}.");
+                    return Err(RpcError {
+                        code: RpcError::NO_METHOD,
+                        message,
+                    });
+                };
+                return self.in_session(peer, id, name, &p);
+            }
+        };
+        self.away(peer, id, task);
+        Ok(())
+    }
+
+    /// Does work that reads files elsewhere, and answers when it is done.
+    fn away(&self, peer: u64, id: &Value, t: Task) {
+        let Some(p) = self.peers.get(&peer) else {
+            return;
+        };
+        let (home, env, id, p) = (
+            self.s.home.clone(),
+            self.env.clone(),
+            id.clone(),
+            p.sender(),
+        );
+        tokio::task::spawn_blocking(move || {
+            let r = work(&home, &env, t);
+            if !id.is_null() {
+                p.send(&reply_of(&id, r).into());
+            }
+        });
+    }
+
+    fn in_session(&mut self, peer: u64, id: &Value, name: &str, p: &Value) -> Result<(), RpcError> {
+        let session = p["session"].as_str().unwrap_or_default().to_owned();
+        if session.is_empty() {
+            return Err(RpcError::bad("\"session\" is missing."));
+        }
+        let closed = || RpcError::failed(format!("The session {session} isn't open."));
+        let l = self
+            .live
+            .get(&session)
+            .filter(|l| l.open())
+            .ok_or_else(closed)?;
+        match name {
+            "leave" | "close" => {
+                if name == "close" {
+                    self.publish(&session, &Event::Stopped.into());
+                    if let Some(l) = self.live.get_mut(&session) {
+                        l.commands = None;
+                    }
+                }
+                if let Some(p) = self.peers.get_mut(&peer) {
+                    p.watching.retain(|w| *w != session);
+                }
+            }
+            "export" => {
+                let path = p["path"].as_str().unwrap_or_default().to_owned();
+                let (title, log) = (l.title(), l.log().to_vec());
+                self.away(
+                    peer,
+                    id,
+                    Task::Export {
+                        cwd: l.cwd.clone(),
+                        path,
+                        title,
+                        log,
+                    },
+                );
+                return Ok(());
+            }
+            _ => {
+                let c = Command::from_params(name, p).map_err(|e| RpcError {
+                    code: match e {
+                        BadCommand::Unknown(_) => RpcError::NO_METHOD,
+                        BadCommand::Fields(_) => RpcError::BAD_PARAMS,
+                    },
+                    message: e.to_string(),
+                })?;
+                if l.commands.as_ref().is_none_or(|t| t.send(c).is_err()) {
+                    return Err(closed());
+                }
+            }
+        }
+        self.reply(peer, id, Ok(json!({})));
+        Ok(())
+    }
+
+    /// Opens a session, or joins the client to one that is open already.
+    fn open(&mut self, peer: u64, id: Value, o: OpenSession) {
+        if let Some(l) = self.live.get(&o.resume) {
+            if !l.open() {
+                // It is on its way out, and still writes its files.
+                return self.later.push((peer, id, o));
+            }
+            let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, h)).collect();
+            self.reply(peer, &id, Ok(opened(&o.resume, true)));
+            lines.into_iter().for_each(|l| self.send(peer, l));
+            return self.watch(peer, o.resume);
+        }
+        match self.start(&o) {
+            Ok((cwd, agent)) => {
+                let Agent {
+                    id: session,
+                    commands,
+                    mut events,
+                } = agent;
+                self.reply(peer, &id, Ok(opened(&session, false)));
+                self.live.insert(session.clone(), Live::new(cwd, commands));
+                self.watch(peer, session.clone());
+                let notes = self.notes.clone();
+                tokio::spawn(async move {
+                    while let Some(h) = events.recv().await {
+                        let _ = notes.send(Note::Happened {
+                            session: session.clone(),
+                            h,
+                        });
+                    }
+                    let _ = notes.send(Note::Ended { session });
+                });
+            }
+            Err(e) => self.reply(peer, &id, Err(e)),
+        }
+    }
+
+    fn watch(&mut self, peer: u64, session: String) {
+        if let Some(p) = self
+            .peers
+            .get_mut(&peer)
+            .filter(|p| !p.watching.contains(&session))
+        {
+            p.watching.push(session);
+        }
+    }
+
+    fn start(&self, o: &OpenSession) -> Result<(String, Agent), RpcError> {
+        let cwd = if o.resume.is_empty() {
+            folder_of(&o.cwd)?
+        } else {
+            let known = cheaphand_core::load_session(&self.s.home, &o.resume);
+            known
+                .ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.resume)))?
+                .cwd
+        };
+        let mut env = if o.env.is_empty() {
+            self.env.clone()
+        } else {
+            o.env.clone()
+        };
+        env.insert(
+            "CHEAPHAND_HOME".to_owned(),
+            self.s.home.display().to_string(),
+        );
+        let start = Start {
+            env,
+            cwd: cwd.clone(),
+            resume: o.resume.clone(),
+            model: o.model.clone(),
+            effort: o.effort.clone(),
+            mode: o.mode,
+            permissions: o.permissions,
+            allow: o.allow.clone(),
+            ask: o.ask.clone(),
+            deny: o.deny.clone(),
+            dirs: o.dirs.iter().map(|d| cwd.join(d)).collect(),
+            most_turns: o.most_turns,
+            unattended: o.unattended,
+            copilot: false,
+        };
+        let agent = cheaphand_core::start(start).map_err(|CantStart(why)| RpcError::failed(why))?;
+        Ok((cwd.display().to_string(), agent))
+    }
+}
+
+fn opened(session: &str, joined: bool) -> Value {
+    let o = Opened {
+        session: session.to_owned(),
+        joined,
+    };
+    serde_json::to_value(o).unwrap_or_default()
+}
+
+fn reply_of(id: &Value, r: Result<Value, RpcError>) -> String {
+    match r {
+        Ok(v) => reply_line(id, v),
+        Err(e) => fault_line(id, &e),
+    }
+}

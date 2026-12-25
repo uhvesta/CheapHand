@@ -1,0 +1,278 @@
+//! The settings one by one: what each is, what it is now and where that comes from, for front ends
+//! that show and change them. [`Config`] is what a session makes of them.
+
+use cheaphand_protocol::{SettingKind, SettingView, SettingsView};
+use serde_json::{Value, json};
+use thiserror::Error;
+
+use crate::config::{Config, ConfigError};
+use crate::json::Json;
+use crate::limits::CompactRules;
+use crate::rules::RuleText;
+
+#[derive(Debug)]
+pub struct Setting {
+    pub key: &'static str,
+    pub kind: SettingKind,
+    /// Its value when the file doesn't name it, as text.
+    pub default: &'static str,
+    /// Values to offer. Others may be allowed too.
+    pub choices: &'static [&'static str],
+    pub about: &'static str,
+}
+
+/// A value that a setting can't have.
+#[derive(Debug, Error)]
+pub enum SettingError {
+    #[error("there is no setting {0:?}")]
+    Unknown(String),
+    #[error("{0:?} has to be {1}")]
+    Kind(&'static str, &'static str),
+    #[error("{0:?} has to be one of {1}")]
+    Choice(&'static str, String),
+    #[error("{0:?}: {1}")]
+    Value(&'static str, String),
+    #[error("{0:?} has more than one value inside, so edit it in the file")]
+    Nested(&'static str),
+    #[error("folders are trusted with /trust or --trust")]
+    Trust,
+    #[error(transparent)]
+    File(#[from] ConfigError),
+}
+
+/// What there is to notify of.
+const NOTICES: [&str; 3] = ["done", "question", "error"];
+/// Settings whose choices are all there is.
+const CLOSED: [&str; 4] = ["notify", "theme", "permissions", "mode"];
+
+const fn setting(
+    key: &'static str,
+    kind: SettingKind,
+    default: &'static str,
+    choices: &'static [&'static str],
+    about: &'static str,
+) -> Setting {
+    Setting {
+        key,
+        kind,
+        default,
+        choices,
+        about,
+    }
+}
+
+use SettingKind::{Flag, List, Number, Object, Text};
+
+/// Every setting there is, the ones people change most first.
+#[rustfmt::skip]
+pub static SETTINGS: &[Setting] = &[
+    setting("model", Text, "", &[], "The model new sessions use. Empty leaves it to Copilot."),
+    setting("effort", Text, "", &["low", "medium", "high"], "How hard the model thinks in new sessions, for models that offer it."),
+    setting("permissions", Text, "ask", &["ask", "edits", "auto", "all", "never"], "What runs without asking in new sessions: ask (only commands that read), edits (also changes to files in the project), auto (what a second model finds to be what you asked for), all (everything), never (refuse what would need a question)."),
+    setting("mode", Text, "chat", &["chat", "plan", "autopilot"], "How new sessions begin: chat, plan (look around and write a plan first) or autopilot (go on until the task is done)."),
+    setting("allow", List, "", &[], "Rules for what runs without asking, such as bash(npm test:*) or server/tool."),
+    setting("ask", List, "", &[], "Rules for what is always asked about."),
+    setting("deny", List, "", &[], "Rules for what never runs, in every mode."),
+    setting("compact", Flag, "true", &[], "Summarize a conversation that gets long, so that it can go on."),
+    setting("compact_at", Text, "", &["50%", "65%", "80%"], "How full the context may get before that: a share such as 60%, or tokens such as 400k. Empty keeps the runtime's own limit."),
+    setting("compact_rules", List, "", &[], "Limits by model, the first that fits wins: '>800k: 500k' for a model that holds over 800k tokens, or 'MODEL*: 60%' by its name. The rest go by compact_at."),
+    setting("compact_keep", Text, "", &[], "What every summary has to keep, in your words."),
+    setting("autopilot_turns", Number, "5", &[], "How often autopilot goes on by itself before it stops for you. 0 is no limit."),
+    setting("goal_turns", Number, "0", &[], "How many turns a goal may take before it pauses. 0 is no limit."),
+    setting("judge_model", Text, "", &[], "The model that checks commands under auto. Empty takes the session's."),
+    setting("notify", Text, "away", &["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
+    setting("notify_on", List, "done, question, error", &[], "What to tell you of: done, question and error."),
+    setting("notify_command", Text, "", &[], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
+    setting("theme", Text, "auto", &["auto", "dark", "light"], "The colors, from the next start. auto goes by the terminal's background."),
+    setting("sandbox", Flag, "false", &[], "Keep the model's commands from writing outside the project and the temporary folder. Needs bubblewrap on Linux."),
+    setting("sandbox_network", Flag, "true", &[], "Let commands in the sandbox use the network."),
+    setting("questions", Flag, "true", &[], "Let the model put a question with choices to you."),
+    setting("snapshots", Flag, "true", &[], "Remember the project's files before each message, so that /rewind can bring them back."),
+    setting("agents", Flag, "true", &[], "Let the model hand tasks to sub-agents."),
+    setting("bash_timeout", Number, "120", &[], "Seconds a command may run when the model names no limit."),
+    setting("output_limit", Number, "30000", &[], "Most bytes of a command's output the model is given."),
+    setting("tools", List, "", &[], "Tools of the Copilot runtime to offer besides bash, such as web_fetch."),
+    setting("skill_dirs", List, "", &[], "More folders of skills."),
+    setting("plugins", List, "", &[], "More plugins, or folders of them."),
+    setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
+    setting("prompt_file", Text, "", &[], "A file whose text replaces the system prompt."),
+    setting("runtime", Text, "", &[], "The path of the copilot-runtime program."),
+    setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
+    setting("mcp_servers", Object, "", &[], "MCP servers by name."),
+];
+
+pub fn find(key: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.key == key)
+}
+
+impl Setting {
+    /// Whether `v` can be its value.
+    pub fn check(&self, v: &Value) -> Result<(), SettingError> {
+        let texts = |v: &Value| v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
+        let (fits, what) = match self.kind {
+            Text => (v.is_string(), "text in quotes"),
+            Flag => (v.is_boolean(), "true or false"),
+            Number => (v.is_u64(), "a whole number"),
+            List => (texts(v), "a list of texts"),
+            Object => (v.is_object(), "an object"),
+        };
+        if !fits {
+            return Err(SettingError::Kind(self.key, what));
+        }
+        if CLOSED.contains(&self.key) && !self.choices.contains(&v.as_str().unwrap_or_default()) {
+            return Err(SettingError::Choice(self.key, self.choices.join(", ")));
+        }
+        let each = || v.as_array().into_iter().flatten().filter_map(Value::as_str);
+        let wrong = |e: String| SettingError::Value(self.key, e);
+        match self.key {
+            "notify_on" if each().any(|x| !NOTICES.contains(&x)) => {
+                Err(SettingError::Choice(self.key, NOTICES.join(", ")))
+            }
+            "allow" | "ask" | "deny" => each()
+                .try_for_each(|r| r.parse::<RuleText>().map(drop))
+                .map_err(|e| wrong(e.to_string())),
+            "compact_at" => CompactRules::read(v.as_str().unwrap_or_default(), &[])
+                .map(drop)
+                .map_err(|e| wrong(e.to_string())),
+            "compact_rules" => {
+                let rules: Vec<_> = each().map(str::to_owned).collect();
+                CompactRules::read("", &rules)
+                    .map(drop)
+                    .map_err(|e| wrong(e.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Reads a value as a person types it: `true`, `90`, `a, b`, or text as it is.
+    pub fn parse(&self, text: &str) -> Result<Value, SettingError> {
+        let t = text.trim();
+        let v = match (self.kind, t) {
+            (Text, _) => json!(t),
+            (Flag, "true" | "on" | "yes") => json!(true),
+            (Flag, "false" | "off" | "no") => json!(false),
+            (Flag, _) => Value::Null,
+            (Number, _) => t.parse::<u64>().map_or(Value::Null, Value::from),
+            (List, _) => split_list(t).into(),
+            (Object, _) => return Err(SettingError::Nested(self.key)),
+        };
+        self.check(&v)?;
+        Ok(v)
+    }
+
+    /// A value for a person to read. Of what may hold a key, only names show.
+    fn shown(&self, v: &Value) -> String {
+        match (self.key, self.kind) {
+            ("provider", _) => match v.text("api_key_env") {
+                "" => v.text("base_url").to_owned(),
+                env => format!("{}, key from ${env}", v.text("base_url")),
+            },
+            (_, Object) => v
+                .as_object()
+                .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))
+                .unwrap_or_default(),
+            (_, List) => v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => v.as_str().map_or_else(|| v.to_string(), str::to_owned),
+        }
+    }
+}
+
+/// The parts between commas, but not those inside parentheses, as a rule may have some.
+fn split_list(t: &str) -> Vec<Value> {
+    let mut depth = 0usize;
+    let parts = t.split(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ',' && depth == 0
+    });
+    parts
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(Value::from)
+        .collect()
+}
+
+/// The settings of the file, with no key or token in them.
+pub fn describe(c: &Config) -> SettingsView {
+    let one = |s: &'static Setting| {
+        let own = c.raw.get(s.key).filter(|v| !v.is_null());
+        SettingView {
+            key: s.key.to_owned(),
+            kind: s.kind,
+            value: own.map_or_else(|| s.default.to_owned(), |v| s.shown(v)),
+            default: s.default.to_owned(),
+            set: own.is_some(),
+            choices: s.choices.iter().map(|c| (*c).to_owned()).collect(),
+            about: s.about.to_owned(),
+        }
+    };
+    SettingsView {
+        path: c.path().display().to_string(),
+        settings: SETTINGS.iter().map(one).collect(),
+    }
+}
+
+/// Changes one setting in the file; an empty `text`, or `default`, takes it out, so that the
+/// default holds again.
+pub fn set(c: &Config, key: &str, text: &str) -> Result<(), SettingError> {
+    let s = find(key).ok_or_else(|| SettingError::Unknown(key.to_owned()))?;
+    if s.key == "trusted" {
+        return Err(SettingError::Trust);
+    }
+    let v = if matches!(text.trim(), "" | "default") {
+        Value::Null
+    } else {
+        s.parse(text)?
+    };
+    Ok(c.save_key(key, v)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_read_as_people_type_them() {
+        let read = |key: &str, t: &str| find(key).unwrap().parse(t).map_err(|e| e.to_string());
+        assert_eq!(read("snapshots", " off "), Ok(json!(false)));
+        assert_eq!(read("bash_timeout", "90"), Ok(json!(90)));
+        assert_eq!(
+            read("allow", "bash(git add:*), files/read"),
+            Ok(json!(["bash(git add:*)", "files/read"]))
+        );
+        assert_eq!(
+            read("compact_rules", ">800k: 500k, small-*: 60%"),
+            Ok(json!([">800k: 500k", "small-*: 60%"]))
+        );
+        assert_eq!(
+            read("bash_timeout", "soon"),
+            Err("\"bash_timeout\" has to be a whole number".into())
+        );
+        assert_eq!(
+            read("theme", "pink"),
+            Err("\"theme\" has to be one of auto, dark, light".into())
+        );
+        assert!(
+            read("compact_at", "lots")
+                .unwrap_err()
+                .starts_with("\"compact_at\": ")
+        );
+        assert!(read("mcp_servers", "x").is_err());
+    }
+
+    #[test]
+    fn every_default_is_a_value() {
+        for s in SETTINGS.iter().filter(|s| !s.default.is_empty()) {
+            assert!(s.parse(s.default).is_ok(), "{}", s.key);
+        }
+    }
+}

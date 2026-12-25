@@ -1,0 +1,37 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+rust_library(
+    name = "testkit",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"], exclude = ["src/bin/**"]),
+    crate_name = "cheaphand_testkit",
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + [
+        "//crates/core",
+        "//crates/protocol",
+    ],
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+)
+
+# An MCP server for the tests.
+rust_binary(
+    name = "sums",
+    testonly = True,
+    srcs = ["src/bin/sums.rs"],
+    deps = all_crate_deps(normal = True),
+)
+
+rust_test(
+    name = "engine",
+    srcs = ["tests/engine.rs"],
+    data = [":sums"],
+    rustc_env = {"CARGO_BIN_EXE_sums": "$(rootpath :sums)"},
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":testkit",
+        "//crates/core",
+        "//crates/protocol",
+    ],
+)

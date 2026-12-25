@@ -1,0 +1,457 @@
+//! Settings: `config.json` in cheaphand's own folder (`$CHEAPHAND_HOME`, or `~/.cheaphand`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+
+use cheaphand_protocol::{AgentMode, Permissions};
+use serde_json::{Map, Value, json};
+use thiserror::Error;
+
+use crate::json::Json;
+use crate::limits::CompactRules;
+use crate::settings::{self, Setting};
+
+/// The environment that a session's settings and sign-in come from: that of whoever started it.
+pub type Env = BTreeMap<String, String>;
+
+/// The variables of this process, but those that aren't UTF-8.
+pub fn own_env() -> Env {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
+/// The settings could not be read; `why` says what to fix.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("{}: {why}", path.display())]
+    Bad { path: PathBuf, why: String },
+    #[error("{} can't be written: {source}", path.display())]
+    Write { path: PathBuf, source: io::Error },
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// cheaphand's folder, and the user's.
+    pub home: PathBuf,
+    pub user_home: PathBuf,
+    /// The model to use; empty takes the account's default.
+    pub model: String,
+    pub effort: String,
+    pub mode: AgentMode,
+    pub permissions: Permissions,
+    pub allow: Vec<String>,
+    pub ask: Vec<String>,
+    pub deny: Vec<String>,
+    /// How often autopilot goes on by itself without the user, 0 for no limit.
+    pub autopilot_turns: u64,
+    pub goal_turns: u64,
+    /// The model that judges commands; empty takes the session's.
+    pub judge_model: String,
+    /// Let the model put questions with choices to the user.
+    pub questions: bool,
+    /// Keep commands from writing outside the project.
+    pub sandbox: bool,
+    pub sandbox_network: bool,
+    /// Seconds a command may run when the model names no limit.
+    pub bash_timeout: u64,
+    /// Most bytes of a command's output the model is given.
+    pub output_limit: usize,
+    /// Summarize a conversation that gets long, and when.
+    pub compact: bool,
+    pub compact_rules: CompactRules,
+    /// What every summary has to keep.
+    pub compact_keep: String,
+    /// Offer the model the `agent` tool, with which it hands tasks to sub-agents.
+    pub agents: bool,
+    /// Built-in Copilot tools to offer besides `bash`, by name.
+    pub tools: Vec<String>,
+    pub skill_dirs: Vec<PathBuf>,
+    /// Plugins, or folders of them, besides those in `plugins/` of cheaphand's own folder.
+    pub plugins: Vec<PathBuf>,
+    /// Folders whose instructions, skills and MCP servers may be loaded.
+    pub trusted: Vec<PathBuf>,
+    /// MCP servers by name.
+    pub mcp: Value,
+    /// A model provider with its own key, in place of GitHub Copilot.
+    pub provider: Value,
+    /// The path of the `copilot-runtime` program; empty looks for it.
+    pub runtime: PathBuf,
+    /// A file whose text replaces the built-in system prompt.
+    pub prompt_file: PathBuf,
+    /// Remember the project's files before each message.
+    pub snapshots: bool,
+    /// The file as it was read.
+    pub raw: Value,
+    /// What the user should know about the file, such as a setting that isn't one.
+    pub notes: Vec<String>,
+}
+
+/// What a project's own file may set, once its folder is trusted. Nothing that would run a
+/// program, send data elsewhere or ask less than the user wants.
+const OF_PROJECTS: [&str; 10] = [
+    "model",
+    "effort",
+    "allow",
+    "ask",
+    "deny",
+    "compact_at",
+    "compact_rules",
+    "compact_keep",
+    "bash_timeout",
+    "agents",
+];
+
+pub fn home_dir(env: &Env) -> PathBuf {
+    match env.get("CHEAPHAND_HOME").filter(|h| !h.is_empty()) {
+        Some(h) => PathBuf::from(h),
+        None => Path::new(env.get("HOME").map_or("/", String::as_str)).join(".cheaphand"),
+    }
+}
+
+impl Config {
+    pub fn path(&self) -> PathBuf {
+        self.home.join("config.json")
+    }
+
+    pub fn load(env: &Env) -> Result<Self, ConfigError> {
+        let home = home_dir(env);
+        let path = home.join("config.json");
+        let raw = read_object(&path)?.unwrap_or_default();
+        Self::from_values(
+            home,
+            env.get("HOME").map(PathBuf::from).unwrap_or_default(),
+            raw,
+            &path,
+        )
+    }
+
+    /// The settings as they hold in a project: its own `.cheaphand/config.json` adds to the user's.
+    /// A file that can't be used is left out with a note, because the user may not be its author.
+    pub fn in_project(&self, root: &Path) -> Self {
+        let path = root.join(".cheaphand/config.json");
+        let theirs = match read_object(&path) {
+            Ok(Some(v)) => v,
+            Ok(None) => return self.clone(),
+            Err(e) => return self.noting(format!("{e}, so this project's settings are left out.")),
+        };
+        let mut all = self.raw.as_object().cloned().unwrap_or_default();
+        let mut notes = Vec::new();
+        for (key, v) in theirs {
+            if !OF_PROJECTS.contains(&key.as_str()) {
+                notes.push(format!(
+                    "{} sets {key:?}, which only your own settings may.",
+                    path.display()
+                ));
+            } else if matches!(key.as_str(), "allow" | "ask" | "deny" | "compact_rules") {
+                let mut list = v.as_array().cloned().unwrap_or_default();
+                list.extend(self.raw.list(&key).iter().cloned());
+                all.insert(key, Value::Array(list));
+            } else {
+                all.entry(key).or_insert(v);
+            }
+        }
+        match Self::from_values(self.home.clone(), self.user_home.clone(), all, &path) {
+            Ok(mut c) => {
+                c.raw = self.raw.clone();
+                c.notes = self.notes.iter().cloned().chain(notes).collect();
+                c
+            }
+            Err(e) => self.noting(format!("{e}, so this project's settings are left out.")),
+        }
+    }
+
+    fn noting(&self, note: String) -> Self {
+        let mut c = self.clone();
+        c.notes.push(note);
+        c
+    }
+
+    fn from_values(
+        home: PathBuf,
+        user_home: PathBuf,
+        raw: Map<String, Value>,
+        path: &Path,
+    ) -> Result<Self, ConfigError> {
+        let bad = |why: String| ConfigError::Bad {
+            path: path.to_owned(),
+            why,
+        };
+        let mut notes = Vec::new();
+        for (key, v) in &raw {
+            // The name that `permissions` had once.
+            if key == "yolo" {
+                continue;
+            }
+            let Some(s) = settings::find(key) else {
+                // A newer cheaphand may know it, so it is no reason not to start.
+                notes.push(format!(
+                    "There is no setting {key:?}, so that line of {} does nothing.",
+                    path.display()
+                ));
+                continue;
+            };
+            if !v.is_null() {
+                s.check(v).map_err(|e| bad(e.to_string()))?;
+            }
+        }
+        let v = Value::Object(raw);
+        let expand = |p: &str| expand_home(p, &user_home);
+        let number = |s: &Setting, low: u64, high: u64| {
+            let n = if v.at(s.key).is_null() {
+                s.default.parse().unwrap_or_default()
+            } else {
+                v.num(s.key)
+            };
+            n.clamp(low, high)
+        };
+        let get = |key: &str| settings::find(key);
+        let num = |key: &str, low: u64, high: u64| get(key).map_or(low, |s| number(s, low, high));
+        let flag = |key: &str| {
+            v.at(key)
+                .as_bool()
+                .unwrap_or_else(|| get(key).is_some_and(|s| s.default == "true"))
+        };
+        let named = |key: &str| {
+            let own = v.text(key);
+            if own.is_empty() {
+                get(key).map_or("", |s| s.default)
+            } else {
+                own
+            }
+            .to_owned()
+        };
+        let permissions = match (v.text("permissions"), v.flag("yolo")) {
+            ("", true) => Permissions::All,
+            ("", false) => Permissions::Ask,
+            (name, _) => name
+                .parse()
+                .map_err(|e| bad(format!("\"permissions\": {e}")))?,
+        };
+        Ok(Self {
+            model: named("model"),
+            effort: named("effort"),
+            mode: named("mode")
+                .parse()
+                .map_err(|e| bad(format!("\"mode\": {e}")))?,
+            permissions,
+            allow: v.texts("allow"),
+            ask: v.texts("ask"),
+            deny: v.texts("deny"),
+            autopilot_turns: num("autopilot_turns", 0, 10_000),
+            goal_turns: num("goal_turns", 0, 10_000),
+            judge_model: named("judge_model"),
+            questions: flag("questions"),
+            sandbox: flag("sandbox"),
+            sandbox_network: flag("sandbox_network"),
+            bash_timeout: num("bash_timeout", 1, 86_400),
+            output_limit: num("output_limit", 1000, 1_000_000) as usize,
+            compact: flag("compact"),
+            compact_rules: CompactRules::read(v.text("compact_at"), &v.texts("compact_rules"))
+                .map_err(|e| bad(e.to_string()))?,
+            compact_keep: named("compact_keep"),
+            agents: flag("agents"),
+            tools: v.texts("tools"),
+            skill_dirs: v.texts("skill_dirs").iter().map(|d| expand(d)).collect(),
+            plugins: v.texts("plugins").iter().map(|d| expand(d)).collect(),
+            trusted: v.texts("trusted").iter().map(PathBuf::from).collect(),
+            mcp: v.at("mcp_servers").clone(),
+            provider: v.at("provider").clone(),
+            runtime: expand(v.text("runtime")),
+            prompt_file: expand(v.text("prompt_file")),
+            snapshots: flag("snapshots"),
+            notes,
+            home,
+            user_home,
+            raw: v,
+        })
+    }
+
+    /// Whether `dir`, or a folder above it, is trusted.
+    pub fn trusts(&self, dir: &Path) -> bool {
+        self.trusted.iter().any(|t| dir.starts_with(t))
+    }
+
+    /// Trusts `dir` from now on, keeping everything else in the file.
+    pub fn trust(&mut self, dir: &Path) -> Result<(), ConfigError> {
+        if self.trusts(dir) {
+            return Ok(());
+        }
+        self.trusted.push(dir.to_owned());
+        let list: Vec<_> = self
+            .trusted
+            .iter()
+            .map(|t| t.display().to_string())
+            .collect();
+        self.save_key("trusted", json!(list))
+    }
+
+    /// Writes one setting into the file, or takes it out when `value` is null, leaving the others
+    /// as they are. A file that can't be read as settings is left alone.
+    pub fn save_key(&self, key: &str, value: Value) -> Result<(), ConfigError> {
+        // The file may be a link into a folder of dotfiles, which has to stay one.
+        let path = fs::canonicalize(self.path()).unwrap_or_else(|_| self.path());
+        let mut all = read_object(&path)?.unwrap_or_default();
+        if value.is_null() {
+            all.shift_remove(key);
+        } else {
+            all.insert(key.to_owned(), value);
+        }
+        make_home(&self.home);
+        let mut out = serde_json::to_string_pretty(&all).unwrap_or_default();
+        out.push('\n');
+        write_whole(&path, &out).map_err(|source| ConfigError::Write { path, source })
+    }
+
+    /// The key of the provider, read from the variable that `api_key_env` names.
+    pub(crate) fn provider_key(&self, env: &Env) -> Result<Option<String>, ConfigError> {
+        let name = self.provider.text("api_key_env");
+        if name.is_empty() {
+            return Ok(None);
+        }
+        env.get(name)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| ConfigError::Bad {
+                path: self.path(),
+                why: format!(
+                    "the environment variable {name}, which holds the provider's key, isn't set"
+                ),
+            })
+    }
+}
+
+/// The JSON object in a file, or nothing when there is no such file.
+pub(crate) fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
+    let bad = |why: String| ConfigError::Bad {
+        path: path.to_owned(),
+        why,
+    };
+    let text = match fs::read(path) {
+        Ok(b) => String::from_utf8(b).map_err(|_| bad("it isn't UTF-8 text".to_owned()))?,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(bad(format!("it can't be read: {e}"))),
+    };
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(o)) => Ok(Some(o)),
+        Ok(_) => Err(bad("it has to be a JSON object".to_owned())),
+        Err(e) => Err(bad(format!("it isn't valid JSON: {e}"))),
+    }
+}
+
+/// Writes a file so that a crash leaves either the old text or the new.
+pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    let mut near = path.as_os_str().to_owned();
+    near.push(format!(".{}.new", std::process::id()));
+    let near = PathBuf::from(near);
+    fs::write(&near, text)?;
+    fs::rename(&near, path).inspect_err(|_| {
+        let _ = fs::remove_file(&near);
+    })
+}
+
+pub(crate) fn expand_home(p: &str, home: &Path) -> PathBuf {
+    match p.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// Makes cheaphand's folder, which only its user may read: it holds conversations and output.
+pub fn make_home(home: &Path) {
+    for dir in [home.to_owned(), home.join("sessions")] {
+        // One that is there keeps its mode, and one that can't be made shows when it is used.
+        let _ = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(home: &Path) -> Env {
+        Env::from([
+            ("CHEAPHAND_HOME".into(), home.display().to_string()),
+            ("HOME".into(), "/home/me".into()),
+        ])
+    }
+
+    #[test]
+    fn a_missing_file_gives_the_defaults() {
+        let t = tempfile::tempdir().unwrap();
+        let c = Config::load(&env(t.path())).unwrap();
+        assert_eq!(
+            (c.bash_timeout, c.compact, c.permissions, c.mode),
+            (120, true, Permissions::Ask, AgentMode::Chat)
+        );
+        assert!(c.notes.is_empty() && c.compact_rules.is_default());
+    }
+
+    #[test]
+    fn a_bad_value_is_refused_and_an_unknown_key_noted() {
+        let t = tempfile::tempdir().unwrap();
+        let put = |s: &str| fs::write(t.path().join("config.json"), s).unwrap();
+        put(r#"{"bash_timeout": "long"}"#);
+        assert!(
+            Config::load(&env(t.path()))
+                .unwrap_err()
+                .to_string()
+                .contains("\"bash_timeout\" has to be a whole number")
+        );
+        put(r#"{"permissions": "maybe"}"#);
+        assert!(Config::load(&env(t.path())).is_err());
+        put(r#"{"from_the_future": 1, "yolo": true, "skill_dirs": ["~/s"]}"#);
+        let c = Config::load(&env(t.path())).unwrap();
+        assert_eq!((c.notes.len(), c.permissions), (1, Permissions::All));
+        assert_eq!(c.skill_dirs, [PathBuf::from("/home/me/s")]);
+    }
+
+    #[test]
+    fn saving_a_setting_keeps_the_others_in_their_order() {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(
+            t.path().join("config.json"),
+            r#"{"model": "a", "x": 1, "effort": "low"}"#,
+        )
+        .unwrap();
+        let mut c = Config::load(&env(t.path())).unwrap();
+        c.save_key("model", json!("b")).unwrap();
+        c.save_key("effort", Value::Null).unwrap();
+        c.trust(Path::new("/w")).unwrap();
+        let text = fs::read_to_string(c.path()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap().to_string(),
+            r#"{"model":"b","x":1,"trusted":["/w"]}"#
+        );
+        assert!(c.trusts(Path::new("/w/deep")) && !c.trusts(Path::new("/w2")));
+    }
+
+    #[test]
+    fn a_project_adds_rules_but_not_freedom() {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(
+            t.path().join("config.json"),
+            r#"{"allow": ["bash(ls:*)"], "model": "mine"}"#,
+        )
+        .unwrap();
+        let root = t.path().join("p");
+        fs::create_dir_all(root.join(".cheaphand")).unwrap();
+        let theirs = r#"{"allow": ["bash(make:*)"], "model": "theirs", "permissions": "all", "compact_at": "60%"}"#;
+        fs::write(root.join(".cheaphand/config.json"), theirs).unwrap();
+        let c = Config::load(&env(t.path())).unwrap().in_project(&root);
+        assert_eq!(c.allow, ["bash(make:*)", "bash(ls:*)"]);
+        assert_eq!(
+            (c.model.as_str(), c.permissions),
+            ("mine", Permissions::Ask)
+        );
+        assert!(!c.compact_rules.is_default());
+        assert!(c.notes[0].contains("sets \"permissions\""), "{:?}", c.notes);
+    }
+}

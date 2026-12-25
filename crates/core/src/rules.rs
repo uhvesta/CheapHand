@@ -1,0 +1,730 @@
+//! Which tool calls run, which are asked about and which are refused.
+//!
+//! A deny rule wins over an ask rule and that over an allow rule. What no rule fits goes by the
+//! mode. A bash command is taken apart first, and runs without a question only if each part may.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use cheaphand_protocol::{AgentMode, Keep, Permissions, Rule, Verdict};
+use thiserror::Error;
+
+use crate::glob::fits;
+use crate::shell::{self, Script, Simple};
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RuleError {
+    #[error("{0:?} is no rule; write bash(git status:*), bash, server/tool or server/*")]
+    Shape(String),
+}
+
+/// `bash`, `bash(TEXT)`, `server/tool`, `server/*` or `server`.
+///
+/// `bash(git push)` is that command alone, `bash(git push:*)` also with anything after it, and
+/// another `*` stands for any text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleText {
+    tool: String,
+    command: Option<String>,
+}
+
+impl FromStr for RuleText {
+    type Err = RuleError;
+
+    fn from_str(s: &str) -> Result<Self, RuleError> {
+        let t = s.trim();
+        let bad = || RuleError::Shape(t.to_owned());
+        let (tool, command) = match t.split_once('(') {
+            Some((tool, rest)) => (
+                tool.trim(),
+                Some(rest.strip_suffix(')').ok_or_else(bad)?.trim()),
+            ),
+            None => (t, None),
+        };
+        // The names that other tools have for it.
+        let tool = if tool.eq_ignore_ascii_case("bash") || tool == "shell" {
+            "bash"
+        } else {
+            tool
+        };
+        let good =
+            !tool.is_empty() && !tool.contains(|c: char| c.is_whitespace() || "(),".contains(c));
+        if !good || (command.is_some() && tool != "bash") || command == Some("") {
+            return Err(bad());
+        }
+        Ok(Self {
+            tool: tool.to_owned(),
+            command: command
+                .filter(|c| *c != "*" && *c != ":*")
+                .map(str::to_owned),
+        })
+    }
+}
+
+impl fmt::Display for RuleText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.command {
+            Some(c) => write!(f, "{}({c})", self.tool),
+            None => f.write_str(&self.tool),
+        }
+    }
+}
+
+impl RuleText {
+    fn fits_tool(&self, tool: &str) -> bool {
+        fits(&self.tool, tool)
+            || tool
+                .split_once('/')
+                .is_some_and(|(server, _)| server == self.tool)
+    }
+
+    fn fits_line(&self, line: &str) -> bool {
+        let Some(c) = &self.command else { return true };
+        match c.strip_suffix(":*") {
+            Some(stem) if stem.contains('*') => {
+                fits(stem, line) || fits(&format!("{stem} *"), line)
+            }
+            Some(stem) => {
+                line == stem || line.strip_prefix(stem).is_some_and(|r| r.starts_with(' '))
+            }
+            None => fits(c, line),
+        }
+    }
+
+    /// Whether it fits a command as written, or what is left without `nohup` and the like.
+    fn fits_command(&self, c: &Simple, whole: &str) -> bool {
+        self.command.is_none()
+            || self.fits_line(&c.line())
+            || self.fits_line(&bare(c))
+            || self.fits_line(whole.trim())
+    }
+}
+
+fn bare(c: &Simple) -> String {
+    shell::unwrapped(&c.words)
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What is to be done with a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Judgement {
+    Run,
+    /// Ask the user. `why` says why this one, where it isn't plain, and `suggest` are rules that
+    /// would let it through.
+    Ask {
+        why: String,
+        suggest: Vec<String>,
+    },
+    /// A second model decides whether it is what the user asked for.
+    Judge {
+        suggest: Vec<String>,
+    },
+    Refuse {
+        why: String,
+    },
+}
+
+/// Where commands run, for what counts as inside the project.
+#[derive(Debug, Clone, Default)]
+pub struct Ground {
+    pub cwd: PathBuf,
+    pub user_home: PathBuf,
+    /// The project's folder, and others that belong to the work.
+    pub roots: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Rules {
+    list: Vec<(Rule, RuleText)>,
+}
+
+/// A tool call to judge. For `bash`, `detail` is the command.
+#[derive(Debug, Clone, Copy)]
+pub struct Call<'a> {
+    pub tool: &'a str,
+    pub detail: &'a str,
+    /// The organization or the runtime wants a person to approve.
+    pub must_ask: bool,
+}
+
+impl Rules {
+    /// Adds a rule, unless it is there.
+    pub fn add(&mut self, verdict: Verdict, rule: &str, keep: Keep) -> Result<(), RuleError> {
+        let text: RuleText = rule.parse()?;
+        self.list
+            .retain(|(r, t)| !(*t == text && r.verdict == verdict && r.keep == Keep::Session));
+        if !self
+            .list
+            .iter()
+            .any(|(r, t)| *t == text && r.verdict == verdict)
+        {
+            self.list.push((
+                Rule {
+                    verdict,
+                    rule: text.to_string(),
+                    keep,
+                },
+                text,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Takes a rule away, and says where it was kept.
+    pub fn remove(&mut self, verdict: Verdict, rule: &str) -> Option<Rule> {
+        let text: RuleText = rule.parse().ok()?;
+        let at = self
+            .list
+            .iter()
+            .position(|(r, t)| *t == text && r.verdict == verdict)?;
+        Some(self.list.remove(at).0)
+    }
+
+    pub fn list(&self) -> Vec<Rule> {
+        self.list.iter().map(|(r, _)| r.clone()).collect()
+    }
+
+    fn of(&self, v: Verdict) -> impl Iterator<Item = &RuleText> {
+        self.list
+            .iter()
+            .filter(move |(r, _)| r.verdict == v)
+            .map(|(_, t)| t)
+    }
+
+    pub fn judge(
+        &self,
+        call: Call<'_>,
+        mode: AgentMode,
+        permissions: Permissions,
+        ground: &Ground,
+    ) -> Judgement {
+        let script =
+            (call.tool == "bash" || call.tool == "shell").then(|| shell::parse(call.detail));
+        let judged = match &script {
+            Some(s) => self.judge_script(s, call, mode, permissions, ground),
+            None => self.judge_tool(call, mode, permissions),
+        };
+        match (judged, permissions) {
+            (Judgement::Ask { why, .. }, Permissions::Never) => Judgement::Refuse {
+                why: format!("{why} Nobody is here to approve it, and no rule allows it.")
+                    .trim_start()
+                    .to_owned(),
+            },
+            (j, _) => j,
+        }
+    }
+
+    fn judge_tool(&self, call: Call<'_>, mode: AgentMode, permissions: Permissions) -> Judgement {
+        let any = |v| {
+            self.of(v)
+                .find(|r| r.command.is_none() && r.fits_tool(call.tool))
+        };
+        let ask = |why: String| Judgement::Ask {
+            why,
+            suggest: vec![call.tool.to_owned()],
+        };
+        if let Some(r) = any(Verdict::Deny) {
+            return refused(r);
+        }
+        if call.must_ask {
+            return Judgement::Ask {
+                why: "Your organization wants a person to approve this.".to_owned(),
+                suggest: Vec::new(),
+            };
+        }
+        if let Some(r) = any(Verdict::Ask) {
+            return ask(format!("Your rule {r} says to ask."));
+        }
+        if any(Verdict::Allow).is_some()
+            || (permissions == Permissions::All && mode != AgentMode::Plan)
+        {
+            return Judgement::Run;
+        }
+        match permissions {
+            Permissions::Auto if mode != AgentMode::Plan => Judgement::Judge {
+                suggest: vec![call.tool.to_owned()],
+            },
+            _ => ask(planning(mode)),
+        }
+    }
+
+    fn judge_script(
+        &self,
+        s: &Script,
+        call: Call<'_>,
+        mode: AgentMode,
+        permissions: Permissions,
+        ground: &Ground,
+    ) -> Judgement {
+        let whole = call.detail;
+        let ask = |why: String| Judgement::Ask {
+            why,
+            suggest: self.suggest(s, whole, ground),
+        };
+        let named = |v| {
+            self.of(v)
+                .filter(|r| r.tool == "bash" || r.fits_tool("bash"))
+        };
+        for r in named(Verdict::Deny) {
+            if r.command.is_none() || s.commands.iter().any(|c| r.fits_command(c, whole)) {
+                return refused(r);
+            }
+        }
+        if s.opaque {
+            // It may hold such a command where it can't be seen for sure.
+            if let Some(r) = named(Verdict::Deny)
+                .chain(named(Verdict::Ask))
+                .find(|r| mentions(whole, r))
+            {
+                return ask(format!("It may do what your rule {r} is about."));
+            }
+        }
+        if call.must_ask {
+            return Judgement::Ask {
+                why: "Your organization wants a person to approve this.".to_owned(),
+                suggest: Vec::new(),
+            };
+        }
+        for r in named(Verdict::Ask) {
+            if r.command.is_none() || s.commands.iter().any(|c| r.fits_command(c, whole)) {
+                return ask(format!("Your rule {r} says to ask."));
+            }
+        }
+        if let Some(why) = shell::danger(s, &ground.cwd, &ground.user_home) {
+            return Judgement::Ask {
+                why: why.to_owned(),
+                suggest: Vec::new(),
+            };
+        }
+        if self.allowed(s, whole, ground) {
+            return Judgement::Run;
+        }
+        let secret = shell::sensitive(whole);
+        if mode == AgentMode::Plan {
+            return ask(planning(mode));
+        }
+        match permissions {
+            Permissions::All => Judgement::Run,
+            Permissions::Edits | Permissions::Auto
+                if !secret && shell::only_edits(s, &ground.cwd, &ground.roots) =>
+            {
+                Judgement::Run
+            }
+            Permissions::Auto => Judgement::Judge {
+                suggest: self.suggest(s, whole, ground),
+            },
+            _ if secret && shell::only_reads(s) => {
+                ask("It reads where keys or passwords are kept.".to_owned())
+            }
+            _ => ask(String::new()),
+        }
+    }
+
+    /// Whether rules and what only reads cover every part.
+    fn allowed(&self, s: &Script, whole: &str, ground: &Ground) -> bool {
+        let rules: Vec<_> = self
+            .of(Verdict::Allow)
+            .filter(|r| r.fits_tool("bash"))
+            .collect();
+        if rules.iter().any(|r| r.command.is_none()) {
+            return true;
+        }
+        // An exact rule is for a command the user has seen, whatever is in it.
+        if rules
+            .iter()
+            .any(|r| r.command.as_deref() == Some(whole.trim()))
+        {
+            return true;
+        }
+        if s.opaque {
+            return false;
+        }
+        if !shell::sensitive(whole) && shell::only_reads(s) {
+            return true;
+        }
+        s.commands
+            .iter()
+            .all(|c| part_allowed(&rules, c, whole, ground))
+    }
+
+    /// The rules that would let this through: one for each part that isn't allowed yet, or the whole
+    /// command where its parts say too little.
+    fn suggest(&self, s: &Script, whole: &str, ground: &Ground) -> Vec<String> {
+        let exact = || {
+            let t = whole.trim();
+            if t.contains(['\n', '*', '(', ')', ',']) || t.len() > 200 {
+                Vec::new()
+            } else {
+                vec![format!("bash({t})")]
+            }
+        };
+        if s.opaque {
+            return exact();
+        }
+        let rules: Vec<_> = self
+            .of(Verdict::Allow)
+            .filter(|r| r.fits_tool("bash"))
+            .collect();
+        let mut out = Vec::new();
+        for c in s
+            .commands
+            .iter()
+            .filter(|c| !part_allowed(&rules, c, whole, ground))
+        {
+            let outside = c.redirects.iter().any(|r| r.writes);
+            let Some(stem) = shell::stem(c).filter(|_| !outside) else {
+                return exact();
+            };
+            let rule = format!("bash({stem}:*)");
+            if !out.contains(&rule) {
+                out.push(rule);
+            }
+        }
+        if out.len() > 4 { exact() } else { out }
+    }
+}
+
+fn part_allowed(rules: &[&RuleText], c: &Simple, whole: &str, ground: &Ground) -> bool {
+    let one = Script {
+        commands: vec![Simple {
+            redirects: Vec::new(),
+            ..c.clone()
+        }],
+        opaque: false,
+    };
+    let own = !shell::sensitive(whole) && shell::only_reads(&one);
+    if !(own
+        || c.assigns.is_empty()
+            && rules
+                .iter()
+                .any(|r| r.fits_line(&c.line()) || r.fits_line(&bare(c))))
+    {
+        return false;
+    }
+    // A rule is about the program, not about where the shell writes what it says.
+    let writes = Script {
+        commands: vec![Simple {
+            redirects: c.redirects.clone(),
+            ..Simple::default()
+        }],
+        opaque: false,
+    };
+    c.redirects.iter().all(|r| !r.writes)
+        || shell::only_reads(&writes)
+        || (!own && shell::only_edits(&writes, &ground.cwd, &ground.roots))
+}
+
+fn refused(r: &RuleText) -> Judgement {
+    Judgement::Refuse {
+        why: format!("The user's rule {r} doesn't let it run."),
+    }
+}
+
+fn planning(mode: AgentMode) -> String {
+    if mode == AgentMode::Plan {
+        "This is planning, and it may change something.".to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Whether the words that a rule begins with stand anywhere in `text`.
+fn mentions(text: &str, r: &RuleText) -> bool {
+    let Some(c) = &r.command else { return true };
+    let first = c
+        .trim_end_matches(":*")
+        .split([' ', '*'])
+        .next()
+        .unwrap_or_default();
+    first.is_empty()
+        || text
+            .split(|c: char| !(c.is_alphanumeric() || "-_./".contains(c)))
+            .any(|w| w == first || w.ends_with(&format!("/{first}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ground() -> Ground {
+        Ground {
+            cwd: "/w/p".into(),
+            user_home: "/home/me".into(),
+            roots: vec!["/w/p".into()],
+        }
+    }
+
+    fn rules(list: &[(Verdict, &str)]) -> Rules {
+        let mut r = Rules::default();
+        for (v, t) in list {
+            r.add(*v, t, Keep::User).unwrap();
+        }
+        r
+    }
+
+    fn bash(r: &Rules, p: Permissions, command: &str) -> Judgement {
+        r.judge(
+            Call {
+                tool: "bash",
+                detail: command,
+                must_ask: false,
+            },
+            AgentMode::Chat,
+            p,
+            &ground(),
+        )
+    }
+
+    fn asks(j: &Judgement) -> bool {
+        matches!(j, Judgement::Ask { .. })
+    }
+
+    #[test]
+    fn reading_runs_and_the_rest_is_asked_about() {
+        let r = Rules::default();
+        assert_eq!(
+            bash(&r, Permissions::Ask, "ls && git status"),
+            Judgement::Run
+        );
+        assert_eq!(
+            bash(&r, Permissions::Ask, "make"),
+            Judgement::Ask {
+                why: String::new(),
+                suggest: vec!["bash(make)".into()]
+            }
+        );
+        assert_eq!(
+            bash(&r, Permissions::Ask, "make test; ls"),
+            Judgement::Ask {
+                why: String::new(),
+                suggest: vec!["bash(make test:*)".into()]
+            }
+        );
+        assert!(
+            matches!(bash(&r, Permissions::Ask, "cat ~/.ssh/id_rsa"), Judgement::Ask { why, .. } if why.contains("keys"))
+        );
+    }
+
+    #[test]
+    fn an_allow_rule_covers_its_command_and_not_its_neighbours() {
+        let r = rules(&[
+            (Verdict::Allow, "bash(npm test:*)"),
+            (Verdict::Allow, "bash(git commit)"),
+        ]);
+        for s in [
+            "npm test",
+            "npm test -- --watch",
+            "npm test | tail -5",
+            "timeout 60 npm test",
+            "npm test 2>&1",
+            "npm test && ls",
+            "git commit",
+        ] {
+            assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+        }
+        for s in [
+            "npm tester",
+            "npm test; rm x",
+            "npm test $(rm x)",
+            "npm test && npm publish",
+            "git commit -m x",
+            "npm test > /etc/x",
+            "PATH=. npm test",
+            "npm test `x`",
+        ] {
+            assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+        }
+    }
+
+    #[test]
+    fn deny_wins_everywhere() {
+        let r = rules(&[
+            (Verdict::Allow, "bash"),
+            (Verdict::Deny, "bash(git push:*)"),
+            (Verdict::Deny, "bash(curl *)"),
+            (Verdict::Ask, "bash(npm publish:*)"),
+        ]);
+        for p in Permissions::ALL {
+            for s in [
+                "git push",
+                "ls; git push -f",
+                "echo $(git push)",
+                "nohup git push",
+                "curl x",
+            ] {
+                assert!(
+                    matches!(bash(&r, p, s), Judgement::Refuse { .. }),
+                    "{p} {s}"
+                );
+            }
+        }
+        assert!(asks(&bash(&r, Permissions::All, "npm publish")));
+        // Where it can't be read for sure, a person looks.
+        assert!(asks(&bash(
+            &r,
+            Permissions::All,
+            "case x in x) git push;; esac"
+        )));
+        assert_eq!(
+            bash(&r, Permissions::All, "case x in x) ls;; esac"),
+            Judgement::Run
+        );
+    }
+
+    #[test]
+    fn each_mode_lets_through_what_it_says() {
+        let r = Rules::default();
+        let g = tempfile::tempdir().unwrap();
+        let ground = Ground {
+            cwd: g.path().into(),
+            user_home: "/home/me".into(),
+            roots: vec![g.path().into()],
+        };
+        let go = |m, p, s: &str| {
+            r.judge(
+                Call {
+                    tool: "bash",
+                    detail: s,
+                    must_ask: false,
+                },
+                m,
+                p,
+                &ground,
+            )
+        };
+        assert_eq!(
+            go(AgentMode::Chat, Permissions::Edits, "echo x > a"),
+            Judgement::Run
+        );
+        assert!(asks(&go(AgentMode::Chat, Permissions::Edits, "make")));
+        assert!(
+            matches!(go(AgentMode::Chat, Permissions::Auto, "make all"), Judgement::Judge { suggest } if suggest == ["bash(make all:*)"])
+        );
+        assert_eq!(
+            go(AgentMode::Chat, Permissions::All, "make"),
+            Judgement::Run
+        );
+        assert!(asks(&go(AgentMode::Chat, Permissions::All, "rm -rf ~")));
+        assert!(matches!(
+            go(AgentMode::Chat, Permissions::Never, "make"),
+            Judgement::Refuse { .. }
+        ));
+        assert_eq!(
+            go(AgentMode::Chat, Permissions::Never, "ls"),
+            Judgement::Run
+        );
+        // While it plans, even a session that runs everything asks.
+        assert!(asks(&go(AgentMode::Plan, Permissions::All, "echo x > a")));
+        assert_eq!(go(AgentMode::Plan, Permissions::Ask, "ls"), Judgement::Run);
+        let must = Call {
+            tool: "bash",
+            detail: "ls",
+            must_ask: true,
+        };
+        assert!(asks(&r.judge(
+            must,
+            AgentMode::Chat,
+            Permissions::All,
+            &ground
+        )));
+    }
+
+    #[test]
+    fn tools_of_servers_have_rules_too() {
+        let r = rules(&[
+            (Verdict::Allow, "files/*"),
+            (Verdict::Deny, "files/delete"),
+            (Verdict::Allow, "maps"),
+        ]);
+        let go = |t: &str| {
+            r.judge(
+                Call {
+                    tool: t,
+                    detail: "{}",
+                    must_ask: false,
+                },
+                AgentMode::Chat,
+                Permissions::Ask,
+                &ground(),
+            )
+        };
+        assert_eq!(
+            (go("files/read"), go("maps/find")),
+            (Judgement::Run, Judgement::Run)
+        );
+        assert!(matches!(go("files/delete"), Judgement::Refuse { .. }));
+        assert_eq!(
+            go("other/x"),
+            Judgement::Ask {
+                why: String::new(),
+                suggest: vec!["other/x".into()]
+            }
+        );
+    }
+
+    #[test]
+    fn suggestions_are_never_wider_than_they_look() {
+        let r = Rules::default();
+        let of = |s: &str| match bash(&r, Permissions::Ask, s) {
+            Judgement::Ask { suggest, .. } => suggest,
+            j => panic!("{s}: {j:?}"),
+        };
+        assert_eq!(
+            of("cargo build --release && cargo test"),
+            ["bash(cargo build:*)", "bash(cargo test:*)"]
+        );
+        assert_eq!(of("npm run lint"), ["bash(npm run lint:*)"]);
+        assert_eq!(of("python3 x.py"), ["bash(python3 x.py)"]);
+        assert_eq!(of("sudo reboot"), ["bash(sudo reboot)"]);
+        assert_eq!(of("rm a"), ["bash(rm a)"]);
+        assert_eq!(of("$X"), ["bash($X)"]);
+        assert!(of("python3 - <<'E'\nx\nE").is_empty());
+    }
+
+    #[test]
+    fn every_suggestion_does_what_it_is_for() {
+        for s in [
+            "cargo build --release && cargo test",
+            "npm run lint",
+            "python3 x.py",
+            "make x | tee /dev/null",
+            "touch a",
+            "FOO=1 make x",
+        ] {
+            let mut r = Rules::default();
+            let Judgement::Ask { suggest, .. } = bash(&r, Permissions::Ask, s) else {
+                panic!("{s}")
+            };
+            for t in &suggest {
+                r.add(Verdict::Allow, t, Keep::Session).unwrap();
+            }
+            assert_eq!(
+                bash(&r, Permissions::Ask, s),
+                Judgement::Run,
+                "{s} with {suggest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_is_read_and_written_the_same() {
+        for (s, t) in [
+            ("Bash(git log:*)", "bash(git log:*)"),
+            ("shell", "bash"),
+            ("bash(*)", "bash"),
+            (" a/b ", "a/b"),
+        ] {
+            assert_eq!(s.parse::<RuleText>().unwrap().to_string(), t);
+        }
+        for s in ["", "bash(", "bash()", "a b", "files(x)"] {
+            assert!(s.parse::<RuleText>().is_err(), "{s}");
+        }
+        let mut r = rules(&[(Verdict::Allow, "bash(ls)")]);
+        assert!(r.remove(Verdict::Deny, "bash(ls)").is_none());
+        assert!(r.remove(Verdict::Allow, "Bash(ls)").is_some() && r.list().is_empty());
+    }
+}

@@ -1,0 +1,77 @@
+//! Where a session runs, and the instructions that are kept there.
+
+use std::path::{Path, PathBuf};
+
+use crate::config::Config;
+
+#[derive(Debug, Clone, Default)]
+pub struct Place {
+    pub cwd: PathBuf,
+    /// The root of the Git repository around `cwd`, if there is one.
+    pub repository: Option<PathBuf>,
+    pub trusted: bool,
+}
+
+/// What a project may hold that trust would load, besides instructions.
+const OF_PROJECTS: [&str; 12] = [
+    ".mcp.json",
+    ".github/mcp.json",
+    ".vscode/mcp.json",
+    ".agents/skills",
+    ".github/skills",
+    ".claude/skills",
+    ".cheaphand",
+    ".github/agents",
+    ".claude/agents",
+    ".github/prompts",
+    ".claude/commands",
+    ".github/hooks",
+];
+
+impl Place {
+    pub fn find(c: &Config, cwd: &Path) -> Self {
+        let repository = cwd
+            .ancestors()
+            .find(|d| d.join(".git").exists())
+            .map(Path::to_owned);
+        let trusted = c.trusts(repository.as_deref().unwrap_or(cwd)) || c.trusts(cwd);
+        Self {
+            cwd: cwd.to_owned(),
+            repository,
+            trusted,
+        }
+    }
+
+    /// The repository, or the folder itself without one.
+    pub fn root(&self) -> &Path {
+        self.repository.as_deref().unwrap_or(&self.cwd)
+    }
+
+    /// Whether this folder holds anything that trust would load.
+    pub fn has_project_files(&self) -> bool {
+        !self.instruction_files().is_empty()
+            || OF_PROJECTS
+                .iter()
+                .any(|f| self.root().join(f).exists() || self.cwd.join(f).exists())
+    }
+
+    /// The instruction files that apply here, outermost first: `AGENTS.md` in each folder from the
+    /// repository's root down, or `CLAUDE.md` where a folder has none.
+    pub fn instruction_files(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<_> = self
+            .cwd
+            .ancestors()
+            .take_while(|d| d.starts_with(self.root()))
+            .collect();
+        dirs.reverse();
+        let copilot =
+            Some(self.root().join(".github/copilot-instructions.md")).filter(|f| f.exists());
+        let own = dirs.iter().filter_map(|d| {
+            ["AGENTS.md", "CLAUDE.md"]
+                .iter()
+                .map(|n| d.join(n))
+                .find(|f| f.exists())
+        });
+        copilot.into_iter().chain(own).collect()
+    }
+}

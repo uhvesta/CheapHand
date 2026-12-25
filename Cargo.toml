@@ -1,0 +1,29 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+cheaphand-client = { path = "crates/client" }
+cheaphand-core = { path = "crates/core" }
+cheaphand-server = { path = "crates/server" }
+cheaphand-testkit = { path = "crates/testkit" }
+cheaphand-protocol = { path = "crates/protocol" }
+async-trait = "0.1"
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+clap_complete = "4.6"
+copilot-sdk = { version = "=2.0.16", default-features = false }
+jiff = "0.2"
+rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
