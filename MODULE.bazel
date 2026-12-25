@@ -4,12 +4,59 @@ bazel_dep(name = "llvm", version = "0.8.28")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_rust", version = "0.76.2")
 # The Rust toolchains that rules_rust makes for us load it by name.
-bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "toml.bzl", version = "0.5.0")
+
+# @llvm passes -rtlib=compiler-rt to every link. On macOS clang ignores that, and warns.
+single_version_override(
+    module_name = "llvm",
+    patch_strip = 1,
+    patches = ["//bazel/patches:llvm_no_rtlib_on_macos.patch"],
+)
+
+# The runner of build scripts drops AR where it is libtool, as @llvm's is for macOS, and cc-rs then
+# takes the system's.
+single_version_override(
+    module_name = "rules_rust",
+    patch_strip = 1,
+    patches = ["//bazel/patches:rules_rust_libtool_ar.patch"],
+)
 
 # Hermetic LLVM: the C toolchain and linker for every pair of build machine and target. It brings
 # its own libc and the macOS SDK, so no Xcode, sysroot or system compiler is used.
 register_toolchains("@llvm//toolchain:all")
+
+# The macOS SDK holds only the frameworks that are named here: those that the window needs.
+osx = use_extension("@llvm//extensions:osx.bzl", "osx")
+osx.frameworks(names = [
+    "AppKit",
+    "ApplicationServices",
+    "Carbon",
+    "CFNetwork",
+    "CloudKit",
+    "ColorSync",
+    "CoreData",
+    "CoreFoundation",
+    "CoreGraphics",
+    "CoreImage",
+    "CoreServices",
+    "CoreText",
+    "CoreVideo",
+    "Foundation",
+    # Private, and only there because ApplicationServices links to it.
+    "FontServices",
+    "ImageIO",
+    "IOKit",
+    "IOSurface",
+    "Kernel",
+    "Metal",
+    "OSLog",
+    "QuartzCore",
+    "Security",
+    "SystemConfiguration",
+    "UniformTypeIdentifiers",
+    "UserNotifications",
+])
 
 rust_from_cargo = use_extension("//bazel/toolchains/rust:toolchain.bzl", "rust_from_cargo")
 use_repo(rust_from_cargo, "rust_toolchains")
@@ -44,4 +91,15 @@ crate.from_cargo(
         "x86_64-unknown-linux-gnu",
     ],
 )
-use_repo(crate, "crates")
+
+# The build script of gpui-fast-apple looks at the build machine's system instead of the target's, so
+# that a build on Linux had no shaders. It needs cbindgen only for Apple's systems, which
+# crate_universe also takes for the build machine's.
+crate.annotation(
+    build_script_deps = ["@crates__cbindgen-0.28.0//:cbindgen"],
+    crate = "gpui-fast-apple",
+    patch_args = ["-p1"],
+    patches = ["//bazel/patches:gpui-fast-apple-cross-build.patch"],
+    repositories = ["crates"],
+)
+use_repo(crate, "crates", "crates__cbindgen-0.28.0")

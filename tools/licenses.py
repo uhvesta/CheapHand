@@ -1,6 +1,6 @@
-"""Writes the licenses of the crates that are built into cheaphand to standard output.
+"""Writes the licenses of the crates that are built into a program to standard output.
 
-usage: tools/licenses.py [TARGET_TRIPLE]
+usage: tools/licenses.py [TARGET_TRIPLE [PROGRAM]]
 """
 
 import json
@@ -11,11 +11,11 @@ import sys
 NAMES = ("license", "licence", "copying", "notice", "unlicense")
 
 
-def linked(meta: dict) -> list[dict]:
+def linked(meta: dict, program: str) -> list[dict]:
     """The packages that end up in the program, without those that only build or test it."""
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     packages = {p["id"]: p for p in meta["packages"]}
-    todo = [i for i, p in packages.items() if p["name"] == "cheaphand" and not p["source"]]
+    todo = [i for i, p in packages.items() if p["name"] == program and not p["source"]]
     seen = set(todo)
     while todo:
         for dep in nodes[todo.pop()]["deps"]:
@@ -33,7 +33,7 @@ def main() -> None:
         command.append(f"--filter-platform={sys.argv[1]}")
     meta = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
     texts: dict[str, list[str]] = {}
-    for p in linked(meta):
+    for p in linked(meta, sys.argv[2] if len(sys.argv) > 2 else "cheaphand"):
         name = f"{p['name']} {p['version']} ({p['license'] or 'see its license file'})"
         folder = pathlib.Path(p["manifest_path"]).parent
         files = [f for f in sorted(folder.iterdir()) if f.is_file() and f.name.lower().startswith(NAMES)]
