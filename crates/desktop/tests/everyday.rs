@@ -1,0 +1,340 @@
+//! What people do without thinking about it: they answer with a word, leave something half
+//! written, look at the changes, and set things up the way they like.
+
+extern crate gpui_kit as gpui;
+
+mod scene;
+
+use cheaphand_desktop::beside::What;
+use cheaphand_desktop::desk::{Action, Do};
+use cheaphand_desktop::world::Link;
+use cheaphand_protocol::{Event, Happened, ModelInfo};
+use scene::{HOUR, S, Scene, answer, done, file, permission, session, start, user, wide};
+use serde_json::{Value, json};
+
+const PULL: &str = include_str!("pull.diff");
+
+fn last(s: &Scene, method: &str) -> Value {
+    s.asked(method).last().cloned().unwrap_or(Value::Null)
+}
+
+fn asks(s: &mut Scene, call: &str) {
+    s.all([
+        user("Run the tests"),
+        Event::Busy,
+        start(call, "bash", "cargo test"),
+        permission(call, "cargo test", &["bash(cargo test:*)"]),
+    ]);
+    s.wait(1_000);
+}
+
+#[test]
+fn a_word_answers_a_question() {
+    let mut s = Scene::ready();
+    for (n, (says, want)) in [("yes", "once"), ("p", "session"), ("No", "no")]
+        .into_iter()
+        .enumerate()
+    {
+        let call = n.to_string();
+        asks(&mut s, &call);
+        let before = s.asked("session.answer").len();
+        s.write(says);
+        if n == 0 {
+            s.check("answer-by-word");
+        }
+        s.press("enter");
+        let all = s.asked("session.answer");
+        assert_eq!(all.len(), before + 1, "{says}: {all:?}");
+        println!("{says} is {want}: {}", all[before]);
+        assert_eq!(s.drafts().0, "");
+        s.on(Event::Idle { aborted: false });
+    }
+    assert!(s.asked("session.prompt").is_empty());
+}
+
+/// A side chat asks in the same words, and names the folder that its answer holds for.
+#[test]
+fn a_side_chat_names_the_folder_it_asks_about() {
+    let mut s = Scene::ready();
+    s.send(Action::Beside(Some(What::Side)));
+    s.on_all(
+        "s2",
+        [
+            scene::ready(),
+            user("Do the tests pass?"),
+            Event::Busy,
+            start("1", "bash", "cargo test"),
+            permission("1", "cargo test", &["bash(cargo test:*)"]),
+        ],
+    );
+    s.wait(1_000);
+    s.check("side-asks");
+    s.write("yes");
+    s.press("enter");
+    assert_eq!(last(&s, "session.answer")["session"], "s2");
+}
+
+#[test]
+fn a_session_says_which_folder_it_works_in() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.check("own-folder");
+    s.send(Action::Palette(Some(
+        cheaphand_desktop::aside::Purpose::Folder,
+    )));
+    s.check("own-folder-other");
+    s.send(Action::InFolder(Some("/home/me/shop".into())));
+    let open = last(&s, "session.open");
+    assert_eq!(open["cwd"], "/home/me/shop", "{open}");
+    // What was written stays, since it's about to be sent there.
+    s.write("Fix the cart");
+    s.send(Action::InFolder(Some("/home/me/notes".into())));
+    assert_eq!(s.drafts().0, "Fix the cart");
+}
+
+#[test]
+fn what_isnt_sent_yet_is_kept() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.all([user("Hi"), answer("Hello."), Event::Idle { aborted: false }]);
+    s.write("half a thought");
+    s.send(Action::Beside(Some(What::Side)));
+    s.happened("s2", scene::ready().into());
+    s.on_all(
+        "s2",
+        [
+            user("Why?"),
+            answer("Because."),
+            Event::Idle { aborted: false },
+        ],
+    );
+    s.write("and another");
+    assert_eq!(s.drafts(), ("half a thought".into(), "and another".into()));
+    s.press("escape");
+    let left = s.left();
+    assert_eq!(left.message(S), "half a thought");
+    assert_eq!(left.message("s2"), "and another");
+
+    // In a new window it is there once the session is.
+    let mut s = Scene::after(1280., 800., "light", &left);
+    s.set_sessions(vec![session(S, "work", "Greetings", HOUR)]);
+    s.send(Action::Go {
+        session: S.into(),
+        cwd: scene::OWN.into(),
+    });
+    s.on_all(S, [scene::ready(), user("Hi"), answer("Hello.")]);
+    assert_eq!(s.drafts().0, "half a thought");
+    s.press("enter");
+    assert_eq!(last(&s, "session.prompt")["text"], "half a thought");
+    assert_eq!(s.left().message(S), "");
+}
+
+/// A session that changed files, with its changes open.
+fn reviewed(mut s: Scene) -> Scene {
+    s.send(Action::Go {
+        session: "api".into(),
+        cwd: "/home/me/work".into(),
+    });
+    let files = vec![file("src/cart.rs", "modified", 4, 3)];
+    s.on_all(
+        "api",
+        [
+            scene::ready(),
+            user("Fix it."),
+            Event::Busy,
+            answer("Done."),
+            Event::Changed {
+                turn: "t".into(),
+                files,
+            },
+            Event::Idle { aborted: false },
+            Event::Diff {
+                turn: "t".into(),
+                since: false,
+                text: PULL.into(),
+            },
+        ],
+    );
+    s
+}
+
+fn comment(s: &mut Scene, line: u32) {
+    let (x, y) = s.middle_of(&format!("line-src/cart.rs-head-{line}"));
+    s.point(x, y);
+    s.calm();
+    let (x, y) = s.middle_of(&format!("add-comment-src/cart.rs-head-{line}"));
+    s.click(x, y);
+    s.calm();
+}
+
+fn written(s: &mut Scene) -> Option<String> {
+    let shell = s.shell.clone();
+    s.cx.update(|cx| shell.read(cx).comment(cx))
+}
+
+#[test]
+fn a_comment_that_isnt_sent_is_kept() {
+    let mut s = reviewed(wide());
+    s.write("/diff");
+    s.press("enter");
+    s.calm();
+    assert!(s.has_page(), "/diff opens them");
+    comment(&mut s, 8);
+    s.write("Say why");
+    s.calm();
+    s.press("escape");
+    s.calm();
+    assert_eq!(written(&mut s), None);
+    s.check("comment-left");
+    comment(&mut s, 8);
+    s.frames();
+    assert_eq!(written(&mut s).as_deref(), Some("Say why"));
+    s.write(", please");
+    s.calm();
+    // Closed with it open, and the window as well.
+    s.send(Action::ClosePage);
+    s.calm();
+    let left = s.left();
+
+    let mut s = reviewed(Scene::after(1280., 800., "light", &left).readied());
+    let key = s.last_changed();
+    s.send(Action::Changes(key));
+    s.calm();
+    // Beside the buttons over the changes.
+    s.click(1148., 75.);
+    s.frames();
+    assert_eq!(written(&mut s).as_deref(), Some("Say why, please"));
+    s.check("comment-again");
+    s.press("ctrl-enter");
+    s.calm();
+    assert_eq!(s.notes().len(), 1);
+    assert!(s.left().comments.is_empty());
+}
+
+fn beside(s: &mut Scene) -> Option<What> {
+    let shell = s.shell.clone();
+    s.cx.update(|cx| shell.read(cx).beside_is())
+}
+
+#[test]
+fn the_intent_goes_with_its_session() {
+    let mut s = wide();
+    s.on(user("Fix the cart"));
+    s.send(Action::Beside(Some(What::Intent)));
+    assert_eq!(beside(&mut s), Some(What::Intent));
+    s.send(Action::New(None));
+    assert_eq!(beside(&mut s), None);
+    s.on_all("s3", [scene::ready()]);
+    s.send(Action::Go {
+        session: "blog".into(),
+        cwd: scene::OWN.into(),
+    });
+    assert_eq!(beside(&mut s), None);
+}
+
+#[test]
+fn a_config_that_doesnt_read_is_named() {
+    let mut s = Scene::new();
+    s.send(Action::Link(Link::Lost));
+    s.send(Action::Link(Link::Unreachable(
+        "The server doesn't start: /home/me/.cheaphand/config.json: it isn't valid JSON: expected `:` at line 3 column 6.".into(),
+    )));
+    s.write("Fix the cart");
+    s.press("enter");
+    s.check("no-config");
+    assert!(s.asked("session.prompt").is_empty());
+    s.send(Action::Link(Link::Up));
+    s.happened("s2", scene::ready().into());
+    assert_eq!(last(&s, "session.prompt")["text"], "Fix the cart");
+}
+
+#[test]
+fn sending_goes_to_the_end() {
+    let mut s = Scene::ready();
+    let long = (0..90)
+        .map(|n| format!("Line {n}.\n\n"))
+        .collect::<String>();
+    s.all([
+        user("Fix the cart"),
+        answer(&long),
+        Event::Idle { aborted: false },
+    ]);
+    s.image();
+    s.scroll(30.);
+    s.image();
+    let at_end = |s: &mut Scene| {
+        let shell = s.shell.clone();
+        s.cx.update(|cx| shell.read(cx).at_end())
+    };
+    assert!(!at_end(&mut s));
+    s.write("And the invoice");
+    s.press("enter");
+    s.image();
+    assert!(at_end(&mut s));
+}
+
+#[test]
+fn sessions_of_the_same_name_are_told_apart() {
+    let mut s = wide();
+    s.set_sessions(vec![
+        session("a", "shop", "Fix the build", HOUR),
+        session("b", "notes", "Fix the build", 3 * HOUR),
+        session("c", "notes", "Fix the build", 50 * HOUR),
+        session("d", "notes", "Search in titles", 50 * HOUR),
+    ]);
+    s.check("same-names");
+}
+
+#[test]
+fn settings_are_changed_with_a_click() {
+    let mut s = Scene::ready();
+    s.write("/settings");
+    s.press("enter");
+    s.calm();
+    s.check("settings");
+    s.click(1053., 335.);
+    let want = json!({"key": "colorblind", "value": "true"});
+    assert_eq!(last(&s, "settings.set"), want);
+    // Text is written in its line, and Escape leaves it as it was.
+    s.press("escape");
+    s.press("ctrl-,");
+    s.send(Action::MoreSettings);
+    s.check("settings-more");
+    s.send(Action::WriteSetting(Some((
+        "Long conversations".into(),
+        "compact_at".into(),
+    ))));
+    s.write("9");
+    s.press("escape");
+    assert_eq!(s.asked("settings.set").len(), 1);
+    // A click on the session goes back to it.
+    let (x, y) = s.row("New session");
+    s.click(x, y);
+    s.write("on");
+    assert_eq!(s.drafts().0, "on", "the page is closed");
+}
+
+#[test]
+fn the_model_of_new_sessions_has_its_list() {
+    let mut s = Scene::ready();
+    s.press("ctrl-,");
+    s.send(Action::Do(Do::Slash("settings model".into())));
+    let one = |id: &str, name: &str| ModelInfo {
+        id: id.into(),
+        name: name.into(),
+        context: 400_000,
+        ..ModelInfo::default()
+    };
+    s.happened(
+        S,
+        Happened::from(Event::Models {
+            list: vec![one("deep", "Deep"), one("quick", "Quick")],
+            failed: String::new(),
+        }),
+    );
+    s.check("settings-model");
+    s.press("down enter");
+    let set = s.asked("settings.set");
+    let model = set.iter().find(|p| p["key"] == "model").unwrap();
+    assert_eq!(model["value"], "quick");
+    done(&mut s);
+    s.check("settings-after");
+}

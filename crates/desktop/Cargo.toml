@@ -16,6 +16,7 @@ futures-util.workspace = true
 gpui-kit.workspace = true
 knowledge-base-app.workspace = true
 review-base-app.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tca-rust.workspace = true
 thiserror.workspace = true

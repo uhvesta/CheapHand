@@ -1118,6 +1118,7 @@ dependencies = [
  "image",
  "knowledge-base-app",
  "review-base-app",
+ "serde",
  "serde_json",
  "tca-rust 0.1.0 (git+https://github.com/uhvesta/tca-rs?rev=555fa8622ec806aab4c21433f4c9c5165e3b1dc9)",
  "tempfile",

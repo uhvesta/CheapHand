@@ -124,6 +124,7 @@ impl Shell {
             )
             .children(counts.map(|(a, d)| plus_minus(a as u64, d as u64, &l)))
             .child(div().flex_1())
+            .children(self.unfinished())
             .children(self.split_word(cx))
             .when(!url.is_empty(), |e| {
                 e.child(

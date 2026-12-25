@@ -13,6 +13,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::desk::Action;
+use crate::drafts::Drafts;
 use crate::world::{Desktop, Link, Server};
 
 /// Reaches the server of a place and those of other machines, starts them where none run, and joins
@@ -159,6 +160,16 @@ impl Desktop for LiveDesktop {
 
     fn said(&self, cwd: &str) -> Vec<String> {
         Said::open(&self.home, cwd).1
+    }
+
+    fn drafts(&self) -> Drafts {
+        Drafts::load(&self.home)
+    }
+
+    fn keep(&self, drafts: &Drafts) {
+        if let Err(e) = drafts.save(&self.home) {
+            eprintln!("cheaphand-desktop: What isn't sent yet can't be kept: {e}");
+        }
     }
 
     fn say(&self, cwd: &str, text: &str) {

@@ -1,6 +1,7 @@
 //! The conversation.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use cheaphand_view::{Body, Chat, Entry, Shown};
 use gpui::base::Scrollbar;
@@ -14,6 +15,7 @@ use gpui::{
 use super::cut::{LONG, Part, parts_of};
 use super::side::trouble;
 use super::{Shell, icon};
+use crate::aside::Purpose;
 use crate::desk::{Action, Do};
 
 /// How wide the text gets, with the room beside it.
@@ -227,18 +229,25 @@ impl Pane {
     }
 }
 
+/// The file that keeps the server from starting, where that is what is wrong.
+fn broken_file(why: &str) -> Option<String> {
+    let at = why.find("config.json:")?;
+    let from = why[..at].rfind(": ").map_or(0, |i| i + 2);
+    Some(why[from..at].to_owned() + "config.json")
+}
+
 impl Shell {
     pub(super) fn talk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
-        let (front, place, bare, wrong, away) = store.with_state(|d| {
+        let (front, place, own, bare, wrong, away) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let bare = c.entries.iter().all(|e| matches!(e.body, Body::Hello));
-            // A folder of cheaphand's own is nobody's to see.
-            let own = c.cwd.contains("/.cheaphand/spaces/");
-            let place = if own { String::new() } else { c.place() };
+            let own = c.own_folder();
+            let place = own.clone().unwrap_or_else(|| c.place());
             let away = self.out_of_reach(d, cx);
-            (d.front, place, bare, trouble(&d.linked, &l), away)
+            let wrong = trouble(&d.linked, &l);
+            (d.front, place, own.is_some(), bare, wrong, away)
         });
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
@@ -264,7 +273,25 @@ impl Shell {
                     .bg(l.removed)
                     .text_size(px(13.))
                     .child(icon("warning", 16.).text_color(color))
-                    .child(div().flex_1().min_w_0().child(why))
+                    .child(div().flex_1().min_w_0().map(|e| {
+                        let file = broken_file(&why);
+                        let more = if file.is_some() {
+                            "cheaphand goes on by itself once that is put right. What you send meanwhile waits."
+                        } else {
+                            "It is tried again by itself. What you send meanwhile waits."
+                        };
+                        e.child(why).child(div().text_color(l.quiet).child(more)).children(
+                            file.map(|f| {
+                                div()
+                                    .id("open-broken")
+                                    .mt_1()
+                                    .text_color(l.accent)
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| cx.open_with_system(Path::new(&f)))
+                                    .child("Open the file")
+                            }),
+                        )
+                    }))
             }))
             .children(away)
             .children(self.over(cx))
@@ -275,7 +302,7 @@ impl Shell {
                     .min_h_0()
                     .child(entries)
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
-                    .when(bare, |e| e.child(self.hello(&place, cx)))
+                    .when(bare, |e| e.child(self.hello(&place, own, cx)))
                     .when(!following && !bare, |e| {
                         e.child(self.to_the_end(cx, state.clone()))
                     }),
@@ -285,7 +312,7 @@ impl Shell {
     }
 
     /// What an empty session shows.
-    fn hello(&self, place: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn hello(&self, place: &str, own: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
         let hint = |keys: &'static str, about: &'static str| {
             div()
@@ -319,12 +346,28 @@ impl Shell {
             .when(!place.is_empty(), |e| {
                 e.child(
                     div()
+                        .id("hello-folder")
+                        .group("hello-folder")
                         .flex()
                         .items_center()
                         .gap_2()
                         .text_color(l.quiet)
+                        .cursor_pointer()
+                        .on_click(self.sends(|| Action::Palette(Some(Purpose::Folder)), cx))
                         .child(icon("folder", 15.).text_color(l.faint))
-                        .child(place.to_owned()),
+                        .when(own, |e| e.child("A new folder of its own"))
+                        .child(
+                            div()
+                                .when(own, |e| e.text_size(px(12.5)).text_color(l.faint))
+                                .child(place.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(l.accent)
+                                .group_hover("hello-folder", gpui::Styled::underline)
+                                .child("Change"),
+                        ),
                 )
             })
             .child(

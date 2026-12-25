@@ -6,6 +6,7 @@ use cheaphand_client::Need;
 use cheaphand_protocol::{About, SessionEntry, Standing};
 use cheaphand_text::one_line;
 
+use crate::aside::is_space;
 use crate::desk::{Action, Desk, Talk};
 
 /// How a session stands: what goes on in it, or else what its owner says.
@@ -146,6 +147,8 @@ pub struct Node {
     pub session: String,
     pub cwd: String,
     pub title: String,
+    /// What tells it from another of the same title: its folder, or how long ago it was used.
+    pub apart: String,
     /// It was forked from another.
     pub forked: bool,
     /// An agent started it.
@@ -172,6 +175,18 @@ impl Node {
                 cwd: self.cwd.clone(),
             },
         }
+    }
+}
+
+/// How long ago something was, in as few letters as say it.
+pub fn ago(ms: u64) -> String {
+    let m = ms / 60_000;
+    match m {
+        0 => "now".to_owned(),
+        1..60 => format!("{m}m"),
+        60..1440 => format!("{}h", m / 60),
+        1440..10_080 => format!("{}d", m / 1440),
+        _ => format!("{}w", m / 10_080),
     }
 }
 
@@ -227,6 +242,7 @@ pub fn rows(d: &Desk) -> Vec<Row> {
         let t = d.talks.iter().find(|t| t.chat.session == s.id);
         nodes.push((node(d, Some(s), t), i));
     }
+    tell_apart(d, &mut nodes);
     let mut out = Vec::new();
     // Only what there is something to say about takes room: the rest is found by looking for it.
     for group in Group::ALL {
@@ -258,6 +274,28 @@ pub fn rows(d: &Desk) -> Vec<Row> {
         sessions(d, nodes, &mut out);
     }
     out
+}
+
+/// Two with the same title get a word beside it: the folder where that says it, and else the time.
+fn tell_apart(d: &Desk, nodes: &mut [(Node, usize)]) {
+    let mut by: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, (n, at)) in nodes.iter().enumerate() {
+        if n.group != Group::Archived && *at != usize::MAX {
+            by.entry(n.title.clone()).or_default().push(i);
+        }
+    }
+    for same in by.into_values().filter(|s| s.len() > 1) {
+        let folders: HashSet<&str> = same.iter().map(|i| name_of(&nodes[*i].0.cwd)).collect();
+        let named = folders.len() == same.len();
+        for i in same {
+            let (n, at) = &mut nodes[i];
+            n.apart = if named && !is_space(&n.cwd) {
+                name_of(&n.cwd).to_owned()
+            } else {
+                ago(d.sessions[*at].ago)
+            };
+        }
+    }
 }
 
 fn head(d: &Desk, out: &mut Vec<Row>, key: &'static str, name: &'static str) {
@@ -298,6 +336,7 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         talk: t.map(|t| t.id),
         cwd: cwd.unwrap_or_default(),
         title: bare.filter(|_| forked).unwrap_or(title),
+        apart: String::new(),
         forked,
         group,
         depth: 0,

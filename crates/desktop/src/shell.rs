@@ -14,6 +14,7 @@ mod palette;
 mod panel;
 mod parts;
 mod review;
+mod settings;
 mod side;
 mod talk;
 mod terminal;
@@ -141,6 +142,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
         KeyBinding::new(with!("shift-u"), MarkUnread, TALK),
         KeyBinding::new("escape", Escape, SHELL),
+        KeyBinding::new("escape", Escape, Some("Setting > Input")),
         KeyBinding::new(with!("n"), NewSession, SHELL),
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, SHELL),
@@ -193,6 +195,9 @@ pub struct Shell {
     seek: Entity<InputState>,
     search: Entity<InputState>,
     seek_archive: Entity<InputState>,
+    /// A setting that is being written, and which one that is.
+    setting_box: Entity<InputState>,
+    sets: Option<(String, String)>,
     /// What `ssh` asks for, and the question that it is for.
     secret: Entity<InputState>,
     ssh_asks: u64,
@@ -347,6 +352,17 @@ impl Shell {
             }),
             cx.observe_window_appearance(window, Self::keep_step),
         ];
+        let setting_box = cx.new(|cx| InputState::new(window, cx));
+        let mut subscriptions = subscriptions;
+        subscriptions.push(cx.subscribe_in(
+            &setting_box,
+            window,
+            |this, _, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    this.setting_written(window, cx);
+                }
+            },
+        ));
         let dark = is_dark(window);
         let look = if dark { Look::dark() } else { Look::light() };
         look.install(cx);
@@ -359,6 +375,8 @@ impl Shell {
             search,
             ask,
             seek_archive,
+            setting_box,
+            sets: None,
             secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
             ssh_asks: 0,
             ssh_box: cx.focus_handle(),
@@ -400,8 +418,30 @@ impl Shell {
 
     /// Has the store do something, and the window show it.
     pub fn send(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_sent(&action);
         self.store.send(action);
         self.keep_step(window, cx);
+        if self.store.with_state(|d| d.browses) {
+            self.store.send(Action::Browse(false));
+            self.open_folder(window, cx);
+        }
+    }
+
+    /// Whoever sends something wants to see it and what comes of it, wherever they were reading.
+    fn follow_sent(&self, action: &Action) {
+        let id = self.store.with_state(|d| {
+            let t = d.in_view();
+            match action {
+                Action::Do(Do::Submit { .. }) => {
+                    (!t.chat.draft().trim().is_empty()).then_some(t.id)
+                }
+                Action::DoBeside(Do::Submit { .. }) => t.beside.as_ref().map(|b| b.id),
+                _ => None,
+            }
+        });
+        if let Some(p) = id.and_then(|id| self.panes.get(&id)) {
+            p.list.set_follow_mode(gpui::FollowMode::Tail);
+        }
     }
 
     fn act(&mut self, it: Do, window: &mut Window, cx: &mut Context<Self>) {
@@ -443,6 +483,32 @@ impl Shell {
     #[doc(hidden)]
     pub fn news(&self) -> Option<u64> {
         self.store.with_state(|d| d.in_view().chat.news())
+    }
+
+    /// What isn't sent yet in the message box, and in the one beside, for a test.
+    #[doc(hidden)]
+    pub fn drafts(&self) -> (String, String) {
+        self.store.with_state(|d| {
+            let t = d.in_view();
+            let beside = t.beside.as_ref().map(|b| b.chat.draft().to_owned());
+            (t.chat.draft().to_owned(), beside.unwrap_or_default())
+        })
+    }
+
+    /// What stands beside the conversation, for a test.
+    #[doc(hidden)]
+    pub fn beside_is(&self) -> Option<What> {
+        self.store
+            .with_state(|d| d.in_view().beside.as_ref().map(|b| b.what.clone()))
+    }
+
+    /// Whether the end of the conversation is in view, for a test.
+    #[doc(hidden)]
+    pub fn at_end(&self) -> bool {
+        let id = self.store.with_state(|d| d.in_view().id);
+        self.panes
+            .get(&id)
+            .is_some_and(|p| p.list.is_following_tail())
     }
 
     /// Whether the box over the window is there, for a test.
@@ -505,6 +571,9 @@ impl Shell {
             }
             self.mind_menu(d.picking().menu.as_ref(), window, cx);
             self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
+            let writes = d.settings.as_ref().and_then(|s| s.writes.as_ref());
+            let value = writes.map_or("", |w| c.setting(&w.1)).to_owned();
+            self.mind_setting(writes, &value, window, cx);
             self.mind_ssh(d.asked().map(|a| &a.1), window, cx);
             let look = (
                 c.setting("theme").to_owned(),
@@ -612,6 +681,10 @@ impl Shell {
 
     /// The keys go to the message box.
     fn write_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.with_state(|d| d.settings.is_some()) {
+            // There is none on that page.
+            return self.focus.focus(window, cx);
+        }
         self.message.read(cx).focus_handle(cx).focus(window, cx);
     }
 
@@ -642,7 +715,7 @@ impl Shell {
         if !writes || m.control || m.alt || m.platform || !self.focus.is_focused(window) {
             return;
         }
-        let there = |d: &Desk| d.page.is_none() && d.archive.is_none();
+        let there = |d: &Desk| d.page.is_none() && d.archive.is_none() && d.settings.is_none();
         if self.store.with_state(there) {
             cx.stop_propagation();
             self.write_on(window, cx);
@@ -686,7 +759,7 @@ impl Shell {
             };
             let cwd = cwd.display().to_string();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.send(Action::New(Some(cwd)), window, cx);
+                this.send(Action::InFolder(Some(cwd)), window, cx);
             });
         })
         .detach();
@@ -815,6 +888,20 @@ impl Shell {
             return self.send(Action::Palette(None), window, cx);
         }
         self.write_on(window, cx);
+        if let Some(writes) = self.store.with_state(|d| {
+            let s = d.settings.as_ref()?;
+            Some(s.writes.is_some())
+        }) {
+            let it = if self.has_menu() {
+                Action::Do(Do::CloseMenu)
+            } else if writes {
+                Action::WriteSetting(None)
+            } else {
+                Action::Settings
+            };
+            self.send(it, window, cx);
+            return self.write_on(window, cx);
+        }
         if self.store.with_state(|d| d.archive.is_some()) {
             return self.send(Action::Archive, window, cx);
         }
@@ -975,7 +1062,8 @@ impl Render for Shell {
                         let main = if beside.is_some() && self.alone(window) {
                             None
                         } else {
-                            let main = self.archive(window, cx);
+                            let main = self.settings(cx);
+                            let main = main.or_else(|| self.archive(window, cx));
                             let main = main.or_else(|| self.review(window, cx));
                             Some(main.unwrap_or_else(|| self.talk(window, cx)))
                         };

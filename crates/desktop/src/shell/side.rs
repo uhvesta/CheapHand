@@ -31,18 +31,6 @@ pub(super) fn color_of(g: Group, l: &Look) -> Hsla {
     }
 }
 
-/// How long ago something was, in as few letters as say it.
-pub(super) fn ago(ms: u64) -> String {
-    let m = ms / 60_000;
-    match m {
-        0 => "now".to_owned(),
-        1..60 => format!("{m}m"),
-        60..1440 => format!("{}h", m / 60),
-        1440..10_080 => format!("{}d", m / 1440),
-        _ => format!("{}w", m / 10_080),
-    }
-}
-
 /// A session on its way to another place in the tree.
 struct Dragged {
     session: String,
@@ -560,6 +548,17 @@ impl Shell {
                     .when(n.away && !n.front, |e| e.text_color(l.faint))
                     .child(SharedString::from(n.title.clone())),
             )
+            .when(!n.apart.is_empty(), |e| {
+                e.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(72.))
+                        .truncate()
+                        .text_size(px(11.5))
+                        .text_color(if n.front { l.on_accent } else { l.faint })
+                        .child(SharedString::from(n.apart.clone())),
+                )
+            })
             .when(n.made, |e| {
                 let color = if n.front { l.on_accent } else { l.faint };
                 e.child(icon("bot", 13.).text_color(color))
@@ -646,7 +645,7 @@ pub(super) fn trouble(linked: &Linked, l: &Look) -> Option<(String, Hsla)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::tree::ago;
 
     #[test]
     fn times_are_short() {

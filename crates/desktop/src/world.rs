@@ -9,6 +9,7 @@ use serde_json::Value;
 use tca::{BoxFuture, Sender};
 
 use crate::desk::Action;
+use crate::drafts::Drafts;
 
 /// What the link to the server tells.
 #[derive(Debug, Clone)]
@@ -52,6 +53,9 @@ pub trait Desktop: Send + Sync {
     /// The messages that were sent from a folder, the oldest first.
     fn said(&self, cwd: &str) -> Vec<String>;
     fn say(&self, cwd: &str, text: &str);
+    /// What was written and not sent the last time, and its keeping.
+    fn drafts(&self) -> Drafts;
+    fn keep(&self, drafts: &Drafts);
 }
 
 #[derive(Clone)]

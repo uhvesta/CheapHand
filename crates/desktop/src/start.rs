@@ -151,6 +151,7 @@ pub fn open_log(home: &Path) -> io::Result<File> {
     let dir = home.join("logs");
     fs::create_dir_all(&dir)?;
     File::options()
+        .read(true)
         .append(true)
         .create(true)
         .open(dir.join("server.log"))

@@ -23,6 +23,8 @@ pub enum Purpose {
     Tag,
     Attach,
     New,
+    /// The folder that the session in view works in.
+    Folder,
     /// The other machines, adding one, and what to do with one.
     Machines,
     Machine,
@@ -79,6 +81,11 @@ impl Purpose {
                 "It is reached with your own ssh",
             ),
             Self::OfMachine => ("Machine", "What to do", "Do something with this machine"),
+            Self::Folder => (
+                "Work in",
+                "A folder, or its path",
+                "Pick the folder that this session works in",
+            ),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
                 "Attach",
@@ -173,6 +180,12 @@ pub enum Reading {
     Waits,
     There(Changes),
     Failed(String),
+}
+
+/// Whether cheaphand made this folder for a session.
+pub fn is_space(cwd: &str) -> bool {
+    let up = cwd.rsplit_once('/').map_or("", |x| x.0);
+    up.ends_with("/spaces")
 }
 
 impl Desk {
@@ -287,6 +300,68 @@ impl Desk {
         }
     }
 
+    /// The folders that sessions here worked in, the last one first, and the one that is typed.
+    fn folder_offers(&self, typed: &str) -> Vec<Offer> {
+        let c = &self.in_view().chat;
+        let offer = |label: String, hint: &str, go: Action| Offer {
+            label,
+            hint: hint.to_owned(),
+            icon: "folder",
+            group: None,
+            go: vec![go],
+        };
+        let mut out = Vec::new();
+        if typed.starts_with(['/', '~']) {
+            let go = Action::InFolder(Some(typed.to_owned()));
+            out.push(offer(typed.to_owned(), "", go));
+        }
+        let mut seen: Vec<&str> = vec![&c.cwd];
+        let want = typed.to_lowercase();
+        for s in self.sessions.iter().filter(|s| s.host == c.host) {
+            let own = cheaphand_text::tilde(&s.cwd, &c.home);
+            if seen.contains(&s.cwd.as_str()) || is_space(&s.cwd) || out.len() > 6 {
+                continue;
+            }
+            seen.push(&s.cwd);
+            if own.to_lowercase().contains(&want) && own != typed {
+                out.push(offer(own, "", Action::InFolder(Some(s.cwd.clone()))));
+            }
+        }
+        if typed.is_empty() {
+            if c.host.is_empty() {
+                let label = "Choose a folder…".to_owned();
+                out.push(offer(label, "", Action::Browse(true)));
+            }
+            if !c.folder.space {
+                let hint = "cheaphand makes one for this session";
+                let go = Action::InFolder(None);
+                out.push(offer("A new folder of its own".to_owned(), hint, go));
+            }
+        }
+        out
+    }
+
+    /// What tells a session from others of the same name that show: its folder, or else how long
+    /// ago it was used. Nothing where its name does.
+    pub fn apart(&self, s: &SessionEntry) -> String {
+        let title = self.title_of(&s.id);
+        let same = |o: &&SessionEntry| {
+            o.id != s.id
+                && o.about.standing != Standing::Archived
+                && o.title.len() <= title.len() + 8
+                && self.title_of(&o.id) == title
+        };
+        let others: Vec<_> = self.sessions.iter().filter(same).collect();
+        if others.is_empty() {
+            return String::new();
+        }
+        let folder = name_of(&s.cwd);
+        if !is_space(&s.cwd) && others.iter().all(|o| name_of(&o.cwd) != folder) {
+            return folder.to_owned();
+        }
+        crate::tree::ago(s.ago)
+    }
+
     /// What the box offers for what is typed.
     pub fn offers(&self) -> Vec<Offer> {
         let Some(p) = &self.palette else {
@@ -313,6 +388,8 @@ impl Desk {
                     if !s.host.is_empty() {
                         path.insert(0, format!("on {}", short(&s.host)));
                     }
+                    let apart = self.apart(s);
+                    path.extend((!apart.is_empty()).then_some(apart));
                     path.join(" / ")
                 },
                 icon: "",
@@ -609,6 +686,7 @@ impl Desk {
                 }
                 out
             }
+            Purpose::Folder => self.folder_offers(p.text.trim()),
             Purpose::Attach => {
                 let read = Attachment::read(&p.text);
                 read.into_iter()

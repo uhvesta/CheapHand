@@ -7,12 +7,12 @@ use gpui::{
     AnyElement, ClickEvent, Context, ExternalPaths, FontWeight, Hsla, SharedString, Window, div, px,
 };
 
-use super::side::{ago, color_of, dot};
+use super::side::{color_of, dot};
 use super::{Click, Shell, icon};
 use crate::aside::{Purpose, files_of, last_change, pulls_said};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
-use crate::tree::Group;
+use crate::tree::{Group, ago};
 
 const WIDE: f32 = 272.;
 /// Files and events that show in the panel.

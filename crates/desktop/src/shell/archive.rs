@@ -5,10 +5,10 @@ use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div, px};
 
-use super::side::ago;
 use super::talk::WIDE;
 use super::{Shell, icon};
 use crate::desk::Action;
+use crate::tree::ago;
 
 impl Shell {
     pub(super) fn archive(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {

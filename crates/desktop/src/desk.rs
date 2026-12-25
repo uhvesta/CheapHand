@@ -16,6 +16,7 @@ use tca::{Effect, Reducer};
 use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, What};
 use crate::changes::spot_of;
+use crate::drafts::{Drafts, Place};
 use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
@@ -27,6 +28,9 @@ use crate::world::{Link, World};
 const WARM: usize = 6;
 /// How often the list of sessions is asked for again, since other windows make some too.
 const RELIST: Duration = Duration::from_secs(15);
+
+/// How long what isn't sent yet may wait to be written down.
+const JOT: Duration = Duration::from_millis(400);
 
 /// What the message box says of this front end's keys.
 pub const KEYS_HELP: &str = if cfg!(target_os = "macos") {
@@ -102,6 +106,8 @@ pub struct Desk {
     pub palette: Option<Palette>,
     /// What is looked for among the archived sessions, while those are in view.
     pub archive: Option<String>,
+    /// The page with the settings is in view.
+    pub settings: Option<SettingsPage>,
     pub page: Option<Page>,
     pub pair: Pair,
     pub noted: Vec<(u64, Result<(), String>)>,
@@ -127,6 +133,22 @@ pub struct Desk {
     held: Vec<(u64, String, Ask)>,
     pub(crate) last: u64,
     shows: u64,
+    /// What isn't sent yet, for the next time, and whether that is about to be written down.
+    pub drafts: Drafts,
+    jots: bool,
+    jotted: bool,
+    /// The sessions whose message box was looked after already.
+    refilled: HashSet<String>,
+    /// The user wants to pick a folder with the system's own dialog.
+    pub browses: bool,
+}
+
+/// How far the page with the settings is unfolded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsPage {
+    pub more: bool,
+    /// The one that is being written, by its part of the page and its key.
+    pub writes: Option<(String, String)>,
 }
 
 /// Something done to the session in view.
@@ -383,6 +405,27 @@ pub enum Action {
     PostNotes,
     /// Shows the changes of the pull request that the session in view is about.
     PullChanges,
+    /// Has the session in view work in this folder, or in one of its own. One in which something
+    /// was said stays where it is, and a new one takes its place.
+    InFolder(Option<String>),
+    /// Picks the folder with the system's own dialog, or has done so.
+    Browse(bool),
+    /// A comment is being written there.
+    Jot {
+        at: Place,
+        text: String,
+    },
+    /// Writes down what isn't sent yet.
+    KeepDrafts,
+    /// Opens the page with the settings, or closes it.
+    Settings,
+    MoreSettings,
+    WriteSetting(Option<(String, String)>),
+    /// Nothing takes the setting back to what it is by itself.
+    SetSetting {
+        key: String,
+        value: String,
+    },
 }
 
 impl Desk {
@@ -408,6 +451,7 @@ impl Desk {
             folds: 0,
             palette: None,
             archive: None,
+            settings: None,
             page: None,
             pair: Pair::default(),
             noted: Vec::new(),
@@ -425,6 +469,11 @@ impl Desk {
             held: Vec::new(),
             last: 0,
             shows: 0,
+            drafts: Drafts::default(),
+            jots: false,
+            jotted: false,
+            refilled: HashSet::new(),
+            browses: false,
         };
         let talk = d.make(cwd, "");
         d.front = talk;
@@ -519,6 +568,7 @@ impl Desk {
         self.front = id;
         self.page = None;
         self.archive = None;
+        self.settings = None;
         self.shows += 1;
         let shows = self.shows;
         if let Some(t) = self.talk_mut(id) {
@@ -645,12 +695,16 @@ impl Reducer for Desking {
         let more = self.act(d, action);
         let wanted = d.in_view().chat.setting("pair").to_owned();
         d.pair.mind_setting(&wanted);
-        d.talks.iter_mut().for_each(Talk::mind_intent);
+        for t in &mut d.talks {
+            // What stands beside belongs to the session that it was opened from.
+            t.mind_sides();
+            t.mind_intent();
+        }
         for t in &mut d.talks {
             // Beside the changes only the answers to comments on them show.
             let shows = d.archive.is_none()
                 && match d.page {
-                    None => d.at_end,
+                    None => d.at_end && d.settings.is_none(),
                     Some(_) => t.chat.answers_comments(),
                 };
             t.chat.sees(shows && t.id == d.front);
@@ -660,7 +714,8 @@ impl Reducer for Desking {
             .map_or_else(Effect::none, |r| self.read_checkout(d, r));
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
-        Effect::merge([more, page, wishes, looks])
+        let jots = d.mind_drafts();
+        Effect::merge([more, page, wishes, looks, jots])
     }
 }
 
@@ -669,6 +724,7 @@ impl Desking {
         match action {
             Action::Start => {
                 d.look();
+                d.drafts = self.world.desktop.drafts();
                 self.begin(d, d.front, "");
                 let server = self.world.server.clone();
                 return Effect::run(move |tell| server.link(tell));
@@ -708,6 +764,7 @@ impl Desking {
                         self.forget(d, id);
                     }
                     d.sessions.retain(|s| gone.is_empty() || s.id != gone);
+                    d.jotted |= !gone.is_empty() && d.drafts.forget(&gone);
                     if opens {
                         return self.list(d, &host);
                     }
@@ -825,6 +882,9 @@ impl Desking {
                     by.entry(d.host_of(&s)).or_default().push(s);
                 }
                 let gone: Vec<&String> = by.values().flatten().collect();
+                for s in &gone {
+                    d.jotted |= d.drafts.forget(s);
+                }
                 d.sessions.retain(|s| !gone.contains(&&s.id));
                 d.listed += 1;
                 let all = by.iter().map(|(host, sessions)| {
@@ -838,6 +898,7 @@ impl Desking {
             Action::Panel => d.panel = !d.panel,
             Action::Search(text) => d.sought = text,
             Action::Archive => {
+                d.settings = None;
                 d.archive = if d.archive.is_none() {
                     Some(String::new())
                 } else {
@@ -1221,6 +1282,67 @@ impl Desking {
                 d.show(id);
                 self.let_go(d);
             }
+            Action::InFolder(cwd) => {
+                d.palette = None;
+                let host = d.host_in_view().to_owned();
+                let t = d.in_view_mut();
+                match cwd {
+                    Some(cwd) if !t.chat.has_talk() && !t.chat.busy => {
+                        t.chat.command(&format!("cd {cwd}"));
+                    }
+                    Some(cwd) => self.new_talk(d, Some(cwd), "", &host),
+                    None => self.new_talk(d, None, "", &host),
+                }
+            }
+            Action::Browse(on) => {
+                d.palette = None;
+                d.browses = on;
+            }
+            Action::Jot { at, text } => {
+                d.jotted |= d.drafts.set_comment(&at, &text);
+            }
+            Action::Settings => {
+                d.settings = match d.settings {
+                    Some(_) => None,
+                    None => Some(SettingsPage::default()),
+                };
+                d.archive = None;
+                let c = &mut d.in_view_mut().chat;
+                c.menu = None;
+                c.ask_about(Ask::Settings { show: false });
+            }
+            Action::MoreSettings => {
+                if let Some(s) = &mut d.settings {
+                    s.more = !s.more;
+                }
+            }
+            Action::WriteSetting(at) => {
+                if let Some(s) = &mut d.settings {
+                    s.writes = at;
+                }
+            }
+            Action::SetSetting { key, value } => {
+                let (key, value) = match (key.as_str(), value.trim()) {
+                    // With nothing to tell of there is nothing to tell.
+                    ("notify_on", "") => ("notify", "off"),
+                    (key, "") => (key, "default"),
+                    (key, value) => (key, value),
+                };
+                let host = d.host_in_view().to_owned();
+                let front = d.front;
+                let c = &mut d.in_view_mut().chat;
+                c.set(key, value);
+                // The other sessions go by it as well.
+                for t in d.talks.iter_mut().filter(|t| t.id != front) {
+                    if t.chat.host == host && t.chat.ready {
+                        t.chat.ask_about(Ask::Settings { show: false });
+                    }
+                }
+            }
+            Action::KeepDrafts => {
+                d.jots = false;
+                self.world.desktop.keep(&d.drafts);
+            }
             Action::PostNotes => {
                 d.page = None;
                 d.in_view_mut().chat.command("pr post");
@@ -1323,6 +1445,10 @@ impl Desking {
                 for t in d.talks.iter_mut().filter(|t| t.chat.host == host) {
                     // One in which nothing was said is gone with its session.
                     let talks = t.chat.has_talk();
+                    if !talks {
+                        // What stands beside goes along to the one that takes its place.
+                        t.sides().for_each(|b| b.main.clear());
+                    }
                     t.chat.lost();
                     t.chat.reconnect();
                     for b in t.sides().filter(|b| talks || b.chat.has_talk()) {
@@ -1615,6 +1741,14 @@ impl Desking {
             ("/agents" | "/subagents" | "/tasks", "") if !d.in_view().kids.is_empty() => {
                 Action::Palette(Some(Purpose::Agents))
             }
+            ("/settings" | "/config", "") => Action::Settings,
+            ("/diff", "") => {
+                let mut all = d.in_view().chat.entries.iter().rev();
+                let Some(e) = all.find(|e| e.changed()) else {
+                    return false;
+                };
+                Action::Changes(e.key)
+            }
             _ => return false,
         };
         let t = d.in_view_mut();
@@ -1653,6 +1787,10 @@ impl Desking {
     }
 
     fn do_it(&self, d: &mut Desk, it: Do) {
+        if matches!(it, Do::Submit { .. } | Do::Choose | Do::Slash(_)) {
+            // It may leave the session that the intent beside it is for.
+            d.in_view_mut().keep_intent();
+        }
         let c = &mut d.in_view_mut().chat;
         match it {
             Do::Typed { text, caret } => c.typed(&text, caret),
@@ -1724,6 +1862,7 @@ impl Desking {
             Do::NextPermissions => c.next_permissions(),
             Do::Mode(m) => c.pick(Pick::Mode(m)),
             Do::Permissions(p) => c.pick(Pick::Permissions(p)),
+            Do::Slash(line) if line == "settings" => drop(self.act(d, Action::Settings)),
             Do::Slash(line) => c.command(&line),
             Do::Unqueue(id) => c.pick(Pick::Unqueue(id)),
             Do::CopyEntry(key) => {
@@ -1813,6 +1952,68 @@ fn do_beside(t: &mut Talk, it: Do) {
         }
         it => at_menu(c, it),
     }
+}
+
+impl Desk {
+    /// Keeps what isn't sent yet in step with the message boxes, and gives a box what it held the
+    /// last time.
+    fn mind_drafts(&mut self) -> Effect<Action> {
+        let mut new = std::mem::take(&mut self.jotted);
+        // Those that nothing was said in are gone with the window, so one place does for all.
+        let mut fresh = String::new();
+        for t in &mut self.talks {
+            let known = t.chat.has_talk();
+            let key = if known {
+                t.chat.session.clone()
+            } else {
+                String::new()
+            };
+            if known && key.is_empty() {
+                continue;
+            }
+            if self.refilled.insert(key.clone())
+                && t.chat.draft().is_empty()
+                && refill(&mut t.chat, self.drafts.message(&key))
+            {
+                t.refill += 1;
+            }
+            if known {
+                new |= self.drafts.set_message(&key, t.chat.draft());
+            } else if fresh.is_empty() {
+                t.chat.draft().clone_into(&mut fresh);
+            }
+            for b in t.sides().filter(|b| !b.chat.session.is_empty()) {
+                let key = b.chat.session.clone();
+                if self.refilled.insert(key.clone())
+                    && b.chat.draft().is_empty()
+                    && refill(&mut b.chat, self.drafts.message(&key))
+                {
+                    b.refill += 1;
+                }
+                new |= self.drafts.set_message(&key, b.chat.draft());
+            }
+        }
+        new |= self.drafts.set_message("", &fresh);
+        if !new || self.jots {
+            return Effect::none();
+        }
+        self.jots = true;
+        Effect::future(async {
+            tokio::time::sleep(JOT).await;
+            Action::KeepDrafts
+        })
+    }
+}
+
+/// Puts `text` into the message box as it was, without what typing it would open.
+fn refill(c: &mut Chat, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let text = text.to_owned();
+    c.typed(&text, text.len());
+    c.menu = None;
+    true
 }
 
 fn c_is_new(c: &Chat) -> bool {

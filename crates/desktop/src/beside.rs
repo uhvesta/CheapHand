@@ -231,6 +231,11 @@ impl Talk {
         if main.is_empty() {
             return;
         }
+        for b in [&mut self.beside, &mut self.aside, &mut self.worked] {
+            if let Some(b) = b.as_mut().filter(|b| b.main.is_empty()) {
+                b.main.clone_from(main);
+            }
+        }
         for b in [&mut self.aside, &mut self.worked] {
             if b.as_ref().is_some_and(|b| b.main != *main) {
                 *b = None;

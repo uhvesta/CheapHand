@@ -216,7 +216,7 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 
 ## Settings
 
-`/settings` shows them all and changes them, with the keys or the mouse. When you pick a model with `/model`, Tab makes it the one of all new sessions too, and so it does in `/permissions`; Left and Right set the effort; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
+`/settings` shows them all and changes them, with the keys or the mouse. In the desktop window it is a page with the common ones first and the rest under More settings. When you pick a model with `/model`, Tab makes it the one of all new sessions too, and so it does in `/permissions`; Left and Right set the effort; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
 
 ```sh
 cheaphand config                 # every setting, its value and what it is for

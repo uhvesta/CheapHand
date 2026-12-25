@@ -69,6 +69,27 @@ impl Shell {
                             .child(icon("x", 12.).text_color(l.faint)),
                     )
             });
+            // What was sent before there is anybody to take it.
+            let waits: Vec<_> = c.waiting().take(QUEUE).collect();
+            let waits = waits.into_iter().map(|t| {
+                div()
+                    .h(px(26.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .child(div().text_color(l.warn).child("Waits"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(l.quiet)
+                            .child(first_line(&plain_command(t), 300)),
+                    )
+            });
+            let waits: Vec<_> = waits.collect();
             let more = c.queue.len().saturating_sub(QUEUE);
             let queue: Vec<_> = queue.collect();
             div()
@@ -87,6 +108,7 @@ impl Shell {
                         .flex_col()
                         .child(self.state(c))
                         .children(over)
+                        .children(waits)
                         .children(queue)
                         .when(more > 0, |e| {
                             e.child(
@@ -585,17 +607,41 @@ impl Shell {
                     .on_click(self.does(Do::Answer(i), cx))
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .max_w(gpui::relative(0.75))
-                            .text_color(if on { l.warn } else { l.text })
-                            .child(plain_command(&choice.label).into_owned()),
+                            .mt(px(2.))
+                            .size(px(18.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(l.line)
+                            .text_size(px(11.))
+                            .text_color(l.faint)
+                            .child(choice.key.to_string()),
                     )
                     .child(
+                        // Where it is narrow, what an answer holds for goes on a line of its own.
                         div()
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(l.faint)
-                            .child(choice.about.clone()),
+                            .flex()
+                            .flex_wrap()
+                            .gap_x_3()
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .text_color(if on { l.warn } else { l.text })
+                                    .child(plain_command(&choice.label).into_owned()),
+                            )
+                            .when(!choice.about.is_empty(), |e| {
+                                e.child(
+                                    div()
+                                        .max_w_full()
+                                        .text_color(l.faint)
+                                        .child(choice.about.clone()),
+                                )
+                            }),
                     )
             });
         self.card()
@@ -677,6 +723,9 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
         return (text, l.quiet, false);
     }
     if !c.questions.is_empty() {
+        if let Some((_, answer)) = c.typed_answer() {
+            return (format!("Enter answers: {answer}"), l.warn, false);
+        }
         return ("Waiting for you".to_owned(), l.warn, false);
     }
     if c.busy {

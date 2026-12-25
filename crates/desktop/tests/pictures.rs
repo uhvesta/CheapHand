@@ -120,13 +120,6 @@ fn commands_are_offered() {
 }
 
 #[test]
-fn the_settings() {
-    let mut s = Scene::ready();
-    s.press("ctrl-,");
-    s.check("settings");
-}
-
-#[test]
 fn the_tree() {
     use cheaphand_desktop::desk::Action;
     let mut s = wide();

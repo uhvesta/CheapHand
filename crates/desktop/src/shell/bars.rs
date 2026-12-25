@@ -17,7 +17,7 @@ impl Shell {
     pub(super) fn top(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
-        let (title, under, sidebar, panel) = store.with_state(|d| {
+        let (title, under, color, sidebar, panel) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let title = if c.session.is_empty() {
                 "New session".to_owned()
@@ -36,13 +36,28 @@ impl Shell {
                 let dot = if under.is_empty() { "" } else { " · " };
                 under = format!("on {host}{dot}{under}");
             }
-            let title = if d.archive.is_some() {
+            let mut color = l.faint;
+            let title = if d.settings.is_some() {
+                let on = if host.is_empty() {
+                    String::new()
+                } else {
+                    format!(" of {host}")
+                };
+                under = match c.flashed() {
+                    Some(t) => {
+                        color = l.text;
+                        t.to_owned()
+                    }
+                    None => format!("For all sessions{on}. What you pick holds at once."),
+                };
+                "Settings".to_owned()
+            } else if d.archive.is_some() {
                 under = "Sessions that you put away. Nothing of them is deleted.".to_owned();
                 "Archive".to_owned()
             } else {
                 title
             };
-            (title, under, d.sidebar, d.panel)
+            (title, under, color, d.sidebar, d.panel)
         });
         div()
             .h(px(TOP))
@@ -85,7 +100,7 @@ impl Shell {
                                 .truncate()
                                 .text_size(px(11.5))
                                 .line_height(px(15.))
-                                .text_color(l.faint)
+                                .text_color(color)
                                 .child(under),
                         )
                     }),

@@ -167,7 +167,7 @@ fn what_is_new_has_a_line_over_it() {
 #[test]
 fn what_is_typed_after_a_click_is_written() {
     let mut s = Scene::ready();
-    s.click(700., 300.);
+    s.click(700., 200.);
     s.write("h");
     // The list of sessions goes and comes back.
     s.click(234., 24.);

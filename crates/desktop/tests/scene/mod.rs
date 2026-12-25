@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cheaphand_desktop::aside::Purpose;
 use cheaphand_desktop::desk::{Action, Desk};
+use cheaphand_desktop::drafts::Drafts;
 use cheaphand_desktop::look::{Assets, fonts};
 use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
@@ -59,6 +60,7 @@ pub struct Outside {
     pub copied: Mutex<Vec<String>>,
     pub told: Mutex<Vec<(u64, Notice)>>,
     pub said: Mutex<Vec<String>>,
+    pub drafts: Mutex<Drafts>,
     settings: Mutex<Vec<SettingView>>,
     pub sessions: Mutex<Vec<SessionEntry>>,
     pub diff: Mutex<String>,
@@ -275,12 +277,23 @@ impl Desktop for Seen {
     fn say(&self, _: &str, text: &str) {
         whole(&self.said).push(text.to_owned());
     }
+
+    fn drafts(&self) -> Drafts {
+        whole(&self.drafts).clone()
+    }
+
+    fn keep(&self, drafts: &Drafts) {
+        drafts.clone_into(&mut whole(&self.drafts));
+    }
 }
 
 fn setting(key: &str, value: &str, choices: &[&str], about: &str) -> SettingView {
     SettingView {
         key: key.into(),
-        kind: SettingKind::Text,
+        kind: match value {
+            "true" | "false" => SettingKind::Flag,
+            _ => SettingKind::Text,
+        },
         value: value.into(),
         default: value.into(),
         set: false,
@@ -330,8 +343,14 @@ impl Scene {
     }
 
     pub fn sized(width: f32, height: f32, theme: &str) -> Self {
+        Self::after(width, height, theme, &Drafts::default())
+    }
+
+    /// One that is opened when these were left in the last one.
+    pub fn after(width: f32, height: f32, theme: &str, drafts: &Drafts) -> Self {
         let outside = Arc::new(Outside::default());
         outside.now.store(100_000, Ordering::Relaxed);
+        drafts.clone_into(&mut whole(&outside.drafts));
         *whole(&outside.settings) = vec![
             setting(
                 "model",
@@ -514,6 +533,19 @@ impl Scene {
         }
         self.image();
         self.settle();
+    }
+
+    /// Lets a few frames go by, for what waits for the next one.
+    pub fn frames(&mut self) {
+        for _ in 0..3 {
+            self.calm();
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.simulate_next_frame(cx);
+                })
+                .unwrap();
+        }
+        self.calm();
     }
 
     /// The middle of an element that is known by this name.
@@ -743,6 +775,19 @@ impl Scene {
     pub fn last_changed(&mut self) -> u64 {
         let shell = self.shell.clone();
         self.cx.update(|cx| shell.read(cx).last_changed()).unwrap()
+    }
+
+    /// What isn't sent yet in the message box, and in the one beside.
+    pub fn drafts(&mut self) -> (String, String) {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).drafts())
+    }
+
+    /// Once everything is written down that is written after a moment.
+    pub fn left(&mut self) -> Drafts {
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        self.calm();
+        whole(&self.outside.drafts).clone()
     }
 
     /// The intent in the box of the pane beside the session.
