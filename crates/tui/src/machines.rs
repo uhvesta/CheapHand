@@ -35,6 +35,8 @@ struct Machine {
     need: Option<Need>,
     door: bool,
     home: String,
+    /// The user asked for it here, and hears what comes of it.
+    pub wanted: bool,
 }
 
 /// What a person calls a machine that `ssh` knows by this.
@@ -51,6 +53,8 @@ pub(crate) struct Machines {
     typed: String,
     /// What is done at the moment, to be said.
     pub says: Option<String>,
+    /// What came of what the user asked for, to be read.
+    pub came: Option<String>,
 }
 
 impl Machines {
@@ -85,6 +89,19 @@ impl Machines {
         let Some(m) = self.all.iter_mut().find(|m| m.name == name) else {
             return;
         };
+        if let News::Up(_) | News::Away(_) | News::Stuck(..) = n
+            && std::mem::take(&mut m.wanted)
+        {
+            self.came = Some(match n {
+                News::Away(why) | News::Stuck(_, why) => {
+                    format!("{why} /machine {name} shows what can be done.")
+                }
+                _ => format!(
+                    "{} is connected. /resume lists its sessions too, and /machine {name} begins one there.",
+                    short(name)
+                ),
+            });
+        }
         match n {
             News::Up(home) => {
                 *m = Machine {
@@ -103,7 +120,9 @@ impl Machines {
             News::Away(why) => (m.up, m.need, m.why) = (false, None, why.clone()),
             News::Stuck(need, why) => {
                 (m.up, m.need, m.why) = (false, Some(*need), why.clone());
-                self.says = Some(why.clone());
+                if self.came.is_none() {
+                    self.says = Some(why.clone());
+                }
             }
             News::Doing(what) => self.says = Some(what.clone()),
             _ => {}
@@ -132,6 +151,7 @@ impl Machines {
             if !self.all.iter().any(|m| m.name == n) {
                 self.all.push(Machine {
                     name: n.to_owned(),
+                    wanted: new == Some(n),
                     ..Machine::default()
                 });
                 f.join(n, Place::Host(host), None, new == Some(n));
@@ -147,6 +167,13 @@ impl Machines {
             all.push(name);
         }
         json!({"key": KEY, "value": all.join(", ")})
+    }
+
+    /// The user wants it to be reached now.
+    pub fn want(&mut self, name: &str) {
+        if let Some(m) = self.all.iter_mut().find(|m| m.name == name) {
+            m.wanted = true;
+        }
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -261,6 +288,14 @@ impl Machines {
                 _ if m.door => ("Sign in", "ssh asks you here", MachineWish::Reach),
                 _ => ("Try again now", "", MachineWish::Reach),
             };
+            if m.need == Some(Need::Name) {
+                let hint = "it goes back into the message box";
+                items.push(Item::new(
+                    "Correct its name",
+                    hint,
+                    wish(MachineWish::Rename),
+                ));
+            }
             items.push(Item::new(label, hint, wish(w)));
         }
         items.push(Item::new(
@@ -450,6 +485,19 @@ mod tests {
         assert_eq!(m.menu_of("box").unwrap().about, ["It isn't there."]);
         m.news("box", &stuck(Need::SignIn));
         assert_eq!(labels(&m), ["Sign in", off]);
+        m.news("box", &stuck(Need::Name));
+        assert_eq!(labels(&m), ["Correct its name", "Try again now", off]);
+        // Only who asked for it is told, and only once.
+        assert_eq!(m.came, None);
+        m.want("box");
+        m.news("box", &News::Joining);
+        m.news("box", &News::Away("It isn't there.".into()));
+        assert_eq!(
+            m.came.take().unwrap(),
+            "It isn't there. /machine box shows what can be done."
+        );
+        m.news("box", &News::Away("It isn't there.".into()));
+        assert_eq!(m.came, None);
         m.news("box", &News::Up("/home/you".into()));
         assert_eq!(labels(&m), ["New session there", "Its sessions", off]);
         assert_eq!(m.home("box"), Some("/home/you"));

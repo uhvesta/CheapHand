@@ -332,6 +332,11 @@ impl Host {
                     self.name()
                 ));
             }
+            if said.contains("Could not resolve hostname") {
+                return Lost::NoName(format!(
+                    "ssh finds no machine called {name}. Check how that is written, and that this computer is online."
+                ));
+            }
             if DOOR.iter().any(|d| said.contains(d)) {
                 return Lost::Door(format!(
                     "{name} doesn't let you in: {}.",
@@ -373,6 +378,8 @@ pub(crate) enum Lost {
     Version { older: bool, why: String },
     /// It may be there again in a while.
     Cut(String),
+    /// Nothing is called that, as far as can be seen from here.
+    NoName(String),
     /// Trying again brings the same.
     Refused(String),
     /// cheaphand isn't there.
@@ -721,6 +728,22 @@ mod tests {
             assert!(h(bad).is_err(), "{bad}");
         }
         assert_eq!("me@box:x".parse::<Host>().unwrap().name(), "box");
+    }
+
+    #[test]
+    fn why_there_is_no_connection() {
+        let h: Host = "me@nohost.invalid".parse().unwrap();
+        let said = "ssh: Could not resolve hostname nohost.invalid: Name or service not known\r\n";
+        let Lost::NoName(why) = h.why(Some(255), said) else {
+            panic!("it is no name")
+        };
+        assert!(why.contains("no machine called nohost.invalid"), "{why}");
+        let said = "ssh: connect to host nohost.invalid port 22: Connection refused";
+        let Lost::Cut(why) = h.why(Some(255), said) else {
+            panic!("it may be there again")
+        };
+        assert!(why.ends_with("port 22: Connection refused."), "{why}");
+        assert_eq!(h.why(Some(127), ""), Lost::NoProgram);
     }
 
     #[test]

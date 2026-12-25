@@ -43,6 +43,7 @@ impl Shell {
             _ if joins => None,
             Some(Need::Program) => Some(("Put cheaphand there", go(Fleet::Mend))),
             Some(Need::Runtime) => Some(("Install it there", go(Fleet::Mend))),
+            Some(Need::Name) => Some(("Correct its name", go(Fleet::Rename))),
             Some(Need::SignIn) => Some(("Sign in", go(Fleet::Reach))),
             _ if m.door => Some(("Sign in", go(Fleet::Reach))),
             _ => Some(("Try now", go(Fleet::Reach))),

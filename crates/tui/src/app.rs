@@ -396,6 +396,11 @@ impl App {
         {
             self.both.main.chat.flash(what);
         }
+        if let Some(what) = self.machines.came.take()
+            && machine != self.on
+        {
+            self.both.main.chat.note(what);
+        }
         if machine != self.on {
             return Ok(());
         }
@@ -530,6 +535,14 @@ impl App {
                 self.change_list(&n, false);
                 None
             }
+            MachineWish::Rename(n) => {
+                if n == self.on {
+                    self.go(HERE, "", "");
+                }
+                self.change_list(&n, false);
+                self.both.main.fill(&format!("/machine {n}"));
+                None
+            }
             MachineWish::Begin(n) => {
                 let cwd = if n == HERE {
                     self.st.cwd.clone()
@@ -540,10 +553,12 @@ impl App {
                 None
             }
             MachineWish::Reach(n) => {
+                self.machines.want(&n);
                 self.fleet.again(&n);
                 None
             }
             MachineWish::Mend(n) => {
+                self.machines.want(&n);
                 self.fleet.mend(&n);
                 None
             }

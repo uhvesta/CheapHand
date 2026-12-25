@@ -409,7 +409,7 @@ pub(crate) async fn run_far(
                     }
                     break 'wires;
                 }
-                Err(Lost::Cut(why)) => {
+                Err(Lost::Cut(why) | Lost::NoName(why)) => {
                     cut.send_replace(Some(why));
                 }
                 Err(Lost::Door(why) | Lost::Changed(why)) => {

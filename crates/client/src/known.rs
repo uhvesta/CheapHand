@@ -60,6 +60,18 @@ pub(crate) fn keep(home: &Path, machine: &str, list: &Value) {
     let _ = write(&file(home, machine), &text);
 }
 
+/// Notes that the machine was there.
+pub(crate) fn meet(home: &Path, machine: &str) {
+    if !met(home, machine) {
+        keep(home, machine, &json!({"sessions": []}));
+    }
+}
+
+/// Whether it ever was.
+pub(crate) fn met(home: &Path, machine: &str) -> bool {
+    file(home, machine).exists()
+}
+
 /// What was kept, as old as it is by now, with nothing at work in it.
 pub(crate) fn read(home: &Path, machine: &str) -> Vec<SessionEntry> {
     let text = fs::read(file(home, machine)).unwrap_or_default();
@@ -112,8 +124,14 @@ mod tests {
         assert_eq!(files.len(), 3, "{files:?}");
         let mode = files[0].as_ref().unwrap().metadata().unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o600);
+        // One that was there keeps its list, and one that has none was there as well.
+        meet(d.path(), "me@box");
+        assert_eq!(read(d.path(), "me@box").len(), 1);
+        assert!(!met(d.path(), "new"));
+        meet(d.path(), "new");
+        assert!(met(d.path(), "new") && read(d.path(), "new").is_empty());
         forget(d.path(), "me@box");
-        assert!(read(d.path(), "me@box").is_empty());
+        assert!(!met(d.path(), "me@box") && read(d.path(), "me@box").is_empty());
         keep_last(d.path(), "box");
         assert_eq!(last(d.path()), "box");
     }

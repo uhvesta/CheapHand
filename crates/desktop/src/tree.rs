@@ -109,6 +109,7 @@ impl Machine {
             (Reach::Away, None) => "away",
             (Reach::Away, Some(Need::SignIn)) => "sign in",
             (Reach::Away, Some(Need::Program | Need::Runtime)) => "needs setup",
+            (Reach::Away, Some(Need::Name)) => "not found",
             (Reach::Away, Some(Need::Other)) => "stopped",
         }
     }

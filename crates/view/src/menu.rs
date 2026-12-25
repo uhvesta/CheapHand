@@ -91,6 +91,8 @@ pub enum MachineWish {
     Show(String),
     Add(String),
     Remove(String),
+    /// Takes it off the list, to write its name anew.
+    Rename(String),
     /// Begins a session there.
     Begin(String),
     /// Tries to reach it now.
@@ -350,6 +352,15 @@ impl Menu {
         }
         self.look_for(s);
         true
+    }
+
+    /// Takes away all that is looked for. `false` where the list isn't one to look through.
+    pub fn clear(&mut self) -> bool {
+        let seeks = self.sought.is_some();
+        if seeks {
+            self.look_for(String::new());
+        }
+        seeks
     }
 }
 

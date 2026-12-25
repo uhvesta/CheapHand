@@ -67,6 +67,9 @@ pub enum NoServer {
     /// The machine can't be reached now, and may be there again in a while.
     #[error("{0}")]
     Away(String),
+    /// Nothing is called that, as far as can be seen from here.
+    #[error("{0}")]
+    NoName(String),
     /// Its user has to sign in, or to say that it is the right one.
     #[error("{0}")]
     Door(String),
@@ -158,6 +161,7 @@ pub(crate) async fn join_with(
     let (wire, made) = place.wire(&link, asks).await.map_err(|l| match l {
         Lost::Refused(why) => NoServer::Far(why),
         Lost::Cut(why) => NoServer::Away(why),
+        Lost::NoName(why) => NoServer::NoName(why),
         Lost::Door(why) => NoServer::Door(why),
         Lost::Changed(why) => NoServer::Changed(why),
         Lost::Version { older, why } => NoServer::Version { older, why },
@@ -431,7 +435,7 @@ impl Client {
             .map(drop)
     }
 
-    /// Closes the session for everybody.
+    /// Closes the session, with what it does, unless another window has it open.
     pub async fn close(&self, session: &str) -> Result<(), RpcError> {
         self.call("session.close", json!({"session": session}))
             .await

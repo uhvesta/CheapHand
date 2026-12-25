@@ -22,6 +22,8 @@ pub enum Fleet {
     Add(String),
     /// Takes it off the list. Nothing on it changes.
     Remove(String),
+    /// The same, to write its name anew.
+    Rename(String),
     /// Tries to reach it now; `ssh` may ask.
     Reach(String),
     /// Puts there what it lacks.
@@ -241,6 +243,10 @@ impl Desk {
                         ),
                         _ => ("Try again", "", Fleet::Reach(name())),
                     };
+                    if m.need == Some(Need::Name) {
+                        let go = Action::Fleet(Fleet::Rename(name()));
+                        out.push(offer("Correct its name", "", go));
+                    }
                     out.push(offer(label, hint, Action::Fleet(go)));
                 }
                 let (label, hint) = if self.machine.as_ref() == Some(&m.name) {
@@ -307,6 +313,16 @@ impl Desking {
                     .collect();
                 let more = self.keep_list(&all);
                 self.take_list(d, &all, None);
+                return more;
+            }
+            Fleet::Rename(name) => {
+                let more = self.with_fleet(d, Fleet::Remove(name.clone()));
+                d.palette = Some(crate::aside::Palette {
+                    purpose: Purpose::Machine,
+                    of: String::new(),
+                    text: name,
+                    at: 0,
+                });
                 return more;
             }
             Fleet::Reach(name) => {
@@ -462,10 +478,13 @@ impl Desking {
         for t in d.talks.iter_mut().filter(|t| t.chat.host == name) {
             t.chat.cut = Some(why.clone());
         }
-        if let Some(m) = d.machine_mut(name) {
-            m.state = Reach::Away;
-            m.need = need;
-            m.why = why;
+        let Some(m) = d.machine_mut(name) else { return };
+        m.state = Reach::Away;
+        m.need = need;
+        m.why.clone_from(&why);
+        // Whoever has just asked for it doesn't have to look for the reason.
+        if std::mem::take(&mut m.wanted) {
+            d.in_view_mut().chat.note(why);
         }
     }
 }
@@ -495,6 +514,7 @@ impl Desk {
                 Fleet::Add(n)
             }
             MachineWish::Remove(n) => Fleet::Remove(n),
+            MachineWish::Rename(n) => Fleet::Rename(n),
             MachineWish::Reach(n) => Fleet::Reach(n),
             MachineWish::Mend(n) => Fleet::Mend(n),
             MachineWish::Begin(n) if n == HERE => return Action::New(None),

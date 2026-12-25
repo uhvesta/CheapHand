@@ -34,6 +34,8 @@ const LONGEST: Duration = Duration::from_mins(1);
 pub enum Need {
     /// Sign in, or say that it is the right machine.
     SignIn,
+    /// Another name: nothing answers to this one, and nothing ever did.
+    Name,
     /// cheaphand isn't there, or one that is too old.
     Program,
     /// The Copilot runtime isn't there.
@@ -387,7 +389,8 @@ async fn keep(
                 pause = LONGEST / 4;
             }
             Err(e) => {
-                let why = e.to_string();
+                let mut why = e.to_string();
+                let met = !far || known::met(&f.0.home, &name);
                 let need = match e {
                     _ if !far => None,
                     NoServer::Door(_) | NoServer::Changed(_) => Some(Need::SignIn),
@@ -395,6 +398,8 @@ async fn keep(
                         Some(Need::Program)
                     }
                     NoServer::NoRuntime(_) => Some(Need::Runtime),
+                    // One that was there before is so again once there is a network.
+                    NoServer::NoName(_) if !met => Some(Need::Name),
                     NoServer::Far(_) | NoServer::Version { .. } => Some(Need::Other),
                     _ => None,
                 };
@@ -404,6 +409,9 @@ async fn keep(
                     knock.notified().await;
                     pause = FIRST;
                     continue;
+                }
+                if !met {
+                    why.push_str(" It was never reached from here.");
                 }
                 f.tell(&name, News::Away(why));
             }
@@ -421,6 +429,9 @@ async fn run(f: &Fleet, name: &str, client: Client, mut events: Events) {
     let mut cut = client.cut();
     let far = client.far().map(|x| x.made.home.clone());
     let is_far = far.is_some();
+    if is_far {
+        known::meet(&f.0.home, name);
+    }
     f.with(name, |m| m.client = Some(client.clone()));
     if name.is_empty() && f.0.own.is_none() && !is_far {
         // What sessions elsewhere take of them has to be there before those are.
@@ -446,7 +457,7 @@ async fn run(f: &Fleet, name: &str, client: Client, mut events: Events) {
 /// Puts on a machine what it lacks.
 async fn mend(f: &Fleet, name: &str, h: &Host, need: Need, asks: &Asks) -> Result<(), String> {
     match need {
-        Need::SignIn | Need::Other => return Ok(()),
+        Need::SignIn | Need::Name | Need::Other => return Ok(()),
         Need::Program => {
             f.tell(name, News::Doing(format!("Putting cheaphand on {name}")));
             return h.put_program(&f.0.program, asks).await;

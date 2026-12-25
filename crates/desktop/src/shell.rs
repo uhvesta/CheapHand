@@ -727,8 +727,10 @@ impl Shell {
         }
         self.asked = now;
         if let Some(p) = now {
+            let palette = self.store.with_state(|d| d.palette.clone());
+            let text = palette.map(|p| p.text).unwrap_or_default();
             self.ask.update(cx, |s, cx| {
-                s.set_value("", window, cx);
+                s.set_value(text, window, cx);
                 s.set_placeholder(p.words().1, window, cx);
             });
             self.ask.read(cx).focus_handle(cx).focus(window, cx);

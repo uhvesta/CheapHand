@@ -19,6 +19,7 @@ impl Shell {
             store.with_state(|d| (d.palette.clone(), d.offers(), d.why_of_palette()));
         let p = palette?;
         let (word, _, about) = p.purpose.words();
+        let reason = !why.is_empty();
         let about = if why.is_empty() {
             about.to_owned()
         } else {
@@ -131,7 +132,8 @@ impl Shell {
             })
             .child(
                 div()
-                    .h(px(32.))
+                    .min_h(px(32.))
+                    .py_1()
                     .px_4()
                     .flex()
                     .items_center()
@@ -143,7 +145,11 @@ impl Shell {
                     .text_color(l.faint)
                     .child(key("↑↓", "to move"))
                     .child(key("↵", "to take"))
-                    .child(div().flex_1().min_w_0().truncate().child(about)),
+                    .child({
+                        // A reason has to be read whole.
+                        let about = div().flex_1().min_w_0().child(about);
+                        if reason { about } else { about.truncate() }
+                    }),
             );
         Some(
             div()

@@ -159,3 +159,20 @@ fn a_machine_that_is_away_keeps_its_place() {
     s.press("enter");
     assert_eq!(reached(&s).last().unwrap(), "reach studio true");
 }
+
+#[test]
+fn a_name_that_is_wrong_is_corrected() {
+    let mut s = wide();
+    s.send(Action::Fleet(Fleet::Add("me@gat".into())));
+    let why = "ssh finds no machine called gat. Check how that is written, and that this computer is online.";
+    far(&mut s, "me@gat", News::Stuck(Need::Name, why.into()));
+    s.send(Action::Fleet(Fleet::Menu("me@gat".into())));
+    s.check("machine-nameless");
+    s.press("enter");
+    let last = |s: &Scene| reached(s).last().unwrap().clone();
+    assert!(!last(&s).contains("gat"), "{}", last(&s));
+    // It is still there to go on with.
+    s.write("e");
+    s.press("enter");
+    assert!(last(&s).ends_with("new me@gate"), "{}", last(&s));
+}

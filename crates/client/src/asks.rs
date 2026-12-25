@@ -91,8 +91,14 @@ impl Drop for Asker {
 impl Asker {
     pub fn new(program: &Path, tell: impl Fn(Asking) + Send + Sync + 'static) -> io::Result<Self> {
         let id = uuid::Uuid::new_v4().simple().to_string();
-        // The path of a socket has to be short.
-        let dir = std::env::temp_dir().join(format!("cheaphand-{}", &id[..12]));
+        // The path of a socket has to be short, and $TMPDIR may be long.
+        let temp = std::env::temp_dir();
+        let temp = if temp.as_os_str().len() > 70 {
+            Path::new("/tmp")
+        } else {
+            &temp
+        };
+        let dir = temp.join(format!("cheaphand-{}", &id[..12]));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let listener = UnixListener::bind(dir.join("s"))?;
         let waits = Waits::default();
