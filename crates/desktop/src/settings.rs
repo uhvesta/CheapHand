@@ -239,6 +239,11 @@ const MORE: &[(&str, &[Named])] = &[
             ("agent_depth", "Levels of sub-agents", None),
             ("plan_model", "Model for plans", None),
             (
+                "side_model",
+                "Model for side chats",
+                Some("Left empty, the session's own."),
+            ),
+            (
                 "judge_model",
                 "Model that checks commands",
                 Some("With Auto-approve. Left empty, the session's own."),

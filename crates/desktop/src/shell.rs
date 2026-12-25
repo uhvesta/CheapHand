@@ -117,6 +117,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Send, TALK),
         KeyBinding::new("enter", SendBeside, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Beside > Input")),
+        KeyBinding::new("up", Up, Some("Beside > Input")),
+        KeyBinding::new("down", Down, Some("Beside > Input")),
         KeyBinding::new(with!("["), AgentBefore, Some("Beside > Input")),
         KeyBinding::new(with!("]"), AgentAfter, Some("Beside > Input")),
         KeyBinding::new(with!("["), AgentBefore, SHELL),
@@ -947,6 +949,11 @@ impl Shell {
         })
     }
 
+    /// Whether the keys go to the message box of the pane beside the conversation.
+    fn writes_beside(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.words.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     fn has_menu(&self) -> bool {
         self.menu.is_some()
     }
@@ -1041,6 +1048,9 @@ impl Shell {
         }
         if self.has_menu() {
             return self.act(Do::Step { back }, window, cx);
+        }
+        if self.writes_beside(window, cx) {
+            return cx.propagate();
         }
         if self.step_block(back, window, cx) {
             return;
@@ -1141,6 +1151,9 @@ impl Render for Shell {
                 this.on_escape(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Next, window, cx| {
+                if this.writes_beside(window, cx) && this.store.with_state(Desk::picks_beside) {
+                    return this.send(Action::DoBeside(Do::Complete), window, cx);
+                }
                 if !this.open_paste_here(window, cx) {
                     this.on_tab(false, window, cx);
                 }
@@ -1156,7 +1169,11 @@ impl Render for Shell {
                 this.send(Action::Palette(Some(Purpose::Agents)), window, cx);
             }))
             .on_action(cx.listener(|this, _: &SendBeside, window, cx| {
-                let it = Do::Submit { queue: false };
+                let it = if this.store.with_state(Desk::picks_beside) {
+                    Do::Choose
+                } else {
+                    Do::Submit { queue: false }
+                };
                 this.send(Action::DoBeside(it), window, cx);
             }))
             .on_action(cx.listener(Self::on_new_line))

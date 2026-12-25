@@ -33,7 +33,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/review [WHAT]` | Look for bugs in the changes here |
 | `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one |
 | `/init` | Write an AGENTS.md for this project |
-| `/side [new] [QUESTION]` | A chat beside this one, which reads it and which it doesn't see |
+| `/side [new] [QUESTION]` | A chat beside this one, which reads it and which it doesn't see. In there, `/model`, `/clear`, `/compact` and `/delete` are about that chat alone, and `/resume` has the earlier ones |
 | `/btw QUESTION` | Ask something there right away |
 | `/compact [WHAT TO KEEP\|with TEXT\|show\|part]` | Put the conversation aside, with a summary or your own words in its place |
 | `/uncompact` | Put back what the last /compact put aside |

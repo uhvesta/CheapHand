@@ -177,7 +177,7 @@ impl Shell {
     }
 
     /// What goes on, in one line that always is there.
-    fn state(&self, c: &Chat) -> impl IntoElement + use<> {
+    pub(super) fn state(&self, c: &Chat) -> impl IntoElement + use<> {
         let l = self.look;
         let (text, color, moves) = state_of(c, &l);
         div()
@@ -470,7 +470,11 @@ impl Shell {
                                 .child(icon("check", 10.).text_color(l.on_accent))
                         }),
                 )
-                .child(div().flex_none().child("Use for all new sessions"))
+                .child(
+                    div()
+                        .flex_none()
+                        .child(format!("Use for all new {}", m.whom)),
+                )
                 .child(
                     div()
                         .min_w_0()

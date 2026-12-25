@@ -250,7 +250,9 @@ impl Shell {
             }
             Leave::Place => self.write_on(window, cx),
             Leave::Menu | Leave::Turn => {
-                self.write_on(window, cx);
+                if !self.writes_beside(window, cx) {
+                    self.write_on(window, cx);
+                }
                 let it = if settings { Do::CloseMenu } else { Do::Escape };
                 self.act(it, window, cx);
             }

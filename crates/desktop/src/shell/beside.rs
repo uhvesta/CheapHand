@@ -159,6 +159,11 @@ impl Shell {
                     (cheaphand_text::first_line(&k.task, 120), about)
                 }
             };
+            let agent = matches!(b.what, What::Agent(_));
+            let earlier = b.chat.earlier().count();
+            if !agent && earlier > 0 {
+                buttons.push(self.earlier(earlier, b.chat.menu.is_some(), cx));
+            }
             self.at_beside = true;
             // A sub-agent works where its session does, and knows less of that place.
             let covers = match b.what {
@@ -167,7 +172,7 @@ impl Shell {
             };
             let asked = b.chat.questions.first();
             let asked = asked.map(|q| self.question(&b.chat, q, &covers, cx));
-            let menu = b.chat.menu.as_ref().filter(|m| !m.typed);
+            let menu = b.chat.menu.as_ref().filter(|_| b.picks());
             let menu = menu.map(|m| self.menu(m, b.chat.about_chosen(), cx));
             let below = self.words(t, b, cx);
             self.at_beside = false;
@@ -180,6 +185,9 @@ impl Shell {
                 .min_h_0()
                 .child(list(state, entries).size_full())
                 .child(bar);
+            // What it has to say for a moment, or while it can't be asked anything.
+            let says = b.chat.flashed().is_some() || b.chat.compacting;
+            let state = says.then(|| div().flex_none().px(px(24.)).child(self.state(&b.chat)));
             let intent = (b.what == What::Intent).then(|| self.draft_of_intent(b, cx));
             let inner = div()
                 // Its entries have the same numbers as those of the session.
@@ -192,12 +200,41 @@ impl Shell {
                 .children(intent)
                 .children(asked)
                 .children(menu)
+                .children(state)
                 .child(below);
             Some(
                 self.pane_under(path, title, about, buttons, inner, cx)
                     .into_any_element(),
             )
         })
+    }
+
+    /// Shows the chats that were here before, or puts the list away.
+    fn earlier(&self, n: usize, open: bool, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let it = move || {
+            Action::DoBeside(if open {
+                Do::CloseMenu
+            } else {
+                Do::Slash("resume".to_owned())
+            })
+        };
+        div()
+            .id("earlier")
+            .h(px(24.))
+            .px_2()
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .text_color(l.quiet)
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.hover))
+            .on_click(self.sends(it, cx))
+            .reach(&l)
+            .child(format!("{n} earlier"))
+            .into_any_element()
     }
 
     /// The sub-agent that started the one that is open.

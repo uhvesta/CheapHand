@@ -7,7 +7,7 @@ mod scene;
 
 use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
-use cheaphand_protocol::{Event, Happened, IntentState, IntentTo, PullOf};
+use cheaphand_protocol::{Event, Happened, IntentState, IntentTo, ModelInfo, PullOf, SessionEntry};
 use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
 const INTENT: &str = "What: A card can be charged twice only on purpose
@@ -172,6 +172,129 @@ fn a_side_chat() {
         ],
     );
     s.check("side");
+}
+
+fn chat(id: &str, title: &str, ago: u64) -> SessionEntry {
+    let mut c = session(id, "work", title, ago);
+    c.how = "side".into();
+    c.model = "quick".into();
+    c
+}
+
+/// Each side chat stays, and is found again from the one that is open.
+#[test]
+fn earlier_side_chats() {
+    let mut s = scene("Rework the payment API");
+    at_work(&mut s);
+    s.write("half a thought");
+    s.send(Action::Beside(Some(What::Side)));
+    s.on_all(
+        SIDE,
+        [
+            scene::ready(),
+            user("How do other shops tell orders apart?"),
+            answer("They send a key with each charge."),
+            Event::Idle { aborted: false },
+        ],
+    );
+    s.set_chats(vec![
+        chat(SIDE, "How do other shops tell orders apart?", 1_000),
+        chat(
+            "old",
+            "What does a time-out of the bank look like?",
+            26 * HOUR,
+        ),
+    ]);
+    // Another one. What is typed there is there alone, the list of commands too.
+    s.write("/cl");
+    s.check("side-commands");
+    s.press("enter");
+    let open = s.asked("session.open").pop().unwrap();
+    assert_eq!(
+        (&open["beside"], &open["anew"]),
+        (&S.into(), &true.into()),
+        "{open}"
+    );
+    s.happened("s3", scene::ready().into());
+    s.write("/resume");
+    s.press("enter");
+    s.check("side-earlier");
+    // The keys are the list's, and not the session's.
+    s.press("down enter");
+    let open = s.asked("session.open").pop().unwrap();
+    assert_eq!(
+        (&open["resume"], &open["beside"]),
+        (&"old".into(), &S.into())
+    );
+    s.on_all(
+        "old",
+        [
+            scene::ready(),
+            user("What does a time-out of the bank look like?"),
+            answer("As a status of 504, and sometimes as no answer at all."),
+            Event::Idle { aborted: false },
+        ],
+    );
+    s.write("and then?");
+    s.check("side-again");
+    s.press("enter");
+    assert_eq!(s.asked("session.prompt").pop().unwrap()["session"], "old");
+    // It is summarized by itself, with what to keep.
+    s.write("/compact keep the numbers");
+    s.press("enter");
+    let compact = s.asked("session.compact").pop().unwrap();
+    assert_eq!(compact["session"], "old");
+    assert!(compact.to_string().contains("keep the numbers"));
+    // What was begun in the session's own box is still there.
+    assert_eq!(s.drafts(), ("half a thought".into(), String::new()));
+    assert_eq!(s.left().message(S), "half a thought");
+}
+
+/// A model that is picked in a side chat is that chat's, or that of all new ones.
+#[test]
+fn a_side_chat_has_its_own_model() {
+    let mut s = scene("Rework the payment API");
+    at_work(&mut s);
+    s.send(Action::Beside(Some(What::Side)));
+    s.happened(SIDE, scene::ready().into());
+    s.write("/model");
+    s.press("enter");
+    let one = |id: &str, name: &str| ModelInfo {
+        id: id.into(),
+        name: name.into(),
+        context: 400_000,
+        efforts: vec!["low".into(), "high".into()],
+        effort: "low".into(),
+        ..ModelInfo::default()
+    };
+    let list = vec![one("deep", "Deep"), one("quick", "Quick")];
+    let failed = String::new();
+    s.happened(SIDE, Event::Models { list, failed }.into());
+    s.press("down right tab");
+    s.check("side-model");
+    s.press("enter");
+    let set = s.asked("session.model").pop().unwrap();
+    assert_eq!(
+        (&set["session"], &set["id"]),
+        (&SIDE.into(), &"quick".into())
+    );
+    s.happened(
+        SIDE,
+        Event::ModelChanged {
+            id: "quick".into(),
+            effort: "high".into(),
+        }
+        .into(),
+    );
+    let set = s.asked("settings.set");
+    assert_eq!(set.len(), 1);
+    assert_eq!(set[0]["key"], "side_model");
+    assert_eq!(set[0]["value"], "quick high");
+    // One that is refused leaves the chat as it was, and says so in it.
+    let refused =
+        Event::error("There is no model nope for your account. This session stays with quick.");
+    s.happened(SIDE, refused.into());
+    s.check("side-model-picked");
 }
 
 #[test]

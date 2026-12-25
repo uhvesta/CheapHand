@@ -32,6 +32,8 @@ pub struct Beside {
     /// The last one that the session told of.
     seen: String,
     pub refill: u64,
+    /// The session whose draft is in the box.
+    pub(crate) drafts: String,
     /// The same as for the box of the session.
     pub put: Option<Put>,
     pub puts: u64,
@@ -58,9 +60,18 @@ impl Beside {
             had: String::new(),
             seen: String::new(),
             refill: 0,
+            drafts: String::new(),
             put: None,
             puts: 0,
         }
+    }
+
+    /// Whether a list of it is in view. A sub-agent takes no commands, so what completes them shows
+    /// nowhere there.
+    pub fn picks(&self) -> bool {
+        let agent = matches!(self.what, What::Agent(_));
+        let m = self.chat.menu.as_ref();
+        m.is_some_and(|m| !agent || !m.typed)
     }
 
     /// The session has it as it is in the box, or will in a moment.

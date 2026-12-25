@@ -63,6 +63,8 @@ pub struct Outside {
     pub drafts: Mutex<Drafts>,
     settings: Mutex<Vec<SettingView>>,
     pub sessions: Mutex<Vec<SessionEntry>>,
+    /// The chats beside the session.
+    pub chats: Mutex<Vec<SessionEntry>>,
     pub diff: Mutex<String>,
     pub checkouts: Mutex<Vec<String>>,
     pub notes: Mutex<Vec<Thread>>,
@@ -84,6 +86,9 @@ impl Outside {
                     resume.to_owned()
                 };
                 json!({"session": id})
+            }
+            "session.list" if params["beside"].is_string() => {
+                json!({"sessions": *whole(&self.chats)})
             }
             "session.list" => json!({"sessions": *whole(&self.sessions)}),
             "shell.open" => json!({"id": "shell-1"}),
@@ -945,6 +950,11 @@ impl Scene {
             attachment,
             again: false,
         });
+    }
+
+    /// There are these chats beside the session.
+    pub fn set_chats(&mut self, chats: Vec<SessionEntry>) {
+        *whole(&self.outside.chats) = chats;
     }
 
     pub fn set_sessions(&mut self, sessions: Vec<SessionEntry>) {

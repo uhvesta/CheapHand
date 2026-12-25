@@ -56,6 +56,8 @@ pub struct Talk {
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
     /// The second conversation, while there is one.
+    /// The session whose draft is in the box.
+    drafts: String,
     pub beside: Option<Beside>,
     /// The side chat and the one about the intent, while they are closed, and all sub-agents.
     pub aside: Option<Beside>,
@@ -242,6 +244,7 @@ impl Do {
         matches!(
             self,
             Self::Choose
+                | Self::Complete
                 | Self::PickAt(_)
                 | Self::PickLevel { .. }
                 | Self::Turn { .. }
@@ -544,6 +547,7 @@ impl Desk {
             put: None,
             puts: 0,
             parent: String::new(),
+            drafts: String::new(),
             beside: None,
             aside: None,
             worked: None,
@@ -599,7 +603,7 @@ impl Desk {
     /// Whether the list in view belongs to the conversation beside the one in view.
     pub fn picks_beside(&self) -> bool {
         let b = self.in_view().beside.as_ref();
-        b.is_some_and(|b| b.chat.menu.as_ref().is_some_and(|m| !m.typed))
+        b.is_some_and(Beside::picks)
     }
 
     /// The conversation whose list is in view, if there is any.
@@ -1420,7 +1424,14 @@ impl Desking {
             Action::Do(it) if it.is_for_menu() && d.picks_beside() => {
                 do_beside(d.in_view_mut(), it);
             }
-            Action::Do(it) => self.do_it(d, it),
+            Action::Do(it) => {
+                if matches!(it, Do::Typed { .. })
+                    && let Some(b) = &mut d.in_view_mut().beside
+                {
+                    b.chat.menu.take_if(|m| m.typed);
+                }
+                self.do_it(d, it);
+            }
             Action::Command { name, asks } => self.command(d, &name, asks),
             Action::Beside(what) => self.put_beside(d, what),
             Action::Visit(session) => {
@@ -1460,6 +1471,9 @@ impl Desking {
                 }
             }
             Action::DoBeside(it) => {
+                if matches!(it, Do::Typed { .. }) {
+                    d.in_view_mut().chat.menu.take_if(|m| m.typed);
+                }
                 let t = d.in_view_mut();
                 if matches!(it, Do::Submit { .. }) {
                     t.keep_intent();
@@ -2305,10 +2319,19 @@ fn do_beside(t: &mut Talk, it: Do) {
             }
         }
         Do::Slash(line) => c.command(&line),
-        Do::Choose => c.choose(),
+        // What was typed for the list goes with it.
+        Do::Choose => {
+            c.choose();
+            b.refill += 1;
+        }
+        Do::Complete => {
+            c.complete();
+            b.refill += 1;
+        }
         Do::PickAt(_) | Do::PickLevel { .. } => {
             at_menu(c, it);
             c.choose();
+            b.refill += 1;
         }
         it => at_menu(c, it),
     }
@@ -2331,6 +2354,11 @@ impl Desk {
             if known && key.is_empty() {
                 continue;
             }
+            let was = std::mem::replace(&mut t.drafts, key.clone());
+            if was != key && !was.is_empty() {
+                // Its box went along to another session.
+                new |= self.drafts.set_message(&was, "", Vec::new());
+            }
             if self.refilled.insert(key.clone())
                 && t.chat.draft().is_empty()
                 && refill(&mut t.chat, &self.drafts.message(&key))
@@ -2346,6 +2374,11 @@ impl Desk {
             }
             for b in t.sides().filter(|b| !b.chat.session.is_empty()) {
                 let key = b.chat.session.clone();
+                let was = std::mem::replace(&mut b.drafts, key.clone());
+                if was != key && !was.is_empty() {
+                    // Its box went along to another chat.
+                    new |= self.drafts.set_message(&was, "", Vec::new());
+                }
                 if self.refilled.insert(key.clone())
                     && b.chat.draft().is_empty()
                     && refill(&mut b.chat, &self.drafts.message(&key))
