@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 use similar::{DiffTag, TextDiff};
 
-use crate::config::expand_home;
+use crate::config::{expand_home, replace_file};
 use crate::json::Json;
 use crate::runtime::MOST_PICTURE;
 use crate::text::{is_image, plural};
@@ -206,7 +206,14 @@ impl FileCall {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(failed)?;
         }
-        fs::write(path, &new).map_err(failed)?;
+        // Somebody may have changed it since it was read, a moment ago.
+        let still = || whole(path).unwrap_or_default() == old;
+        if !replace_file(path, &new, still).map_err(failed)? {
+            return Err(format!(
+                "{} was changed by somebody else just now; read it again",
+                path.display()
+            ));
+        }
         let did = match self {
             Self::Edit { edits, .. } if edits.len() == 1 => "changed".to_owned(),
             Self::Edit { edits, .. } => format!("changed in {} places", edits.len()),

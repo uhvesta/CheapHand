@@ -383,8 +383,8 @@ impl Core {
         };
         let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part});
         let wrote = std::fs::create_dir_all(self.pill_path(""))
-            .and_then(|()| std::fs::write(self.pill_path(&format!("{id}.json")), file.to_string()))
-            .and_then(|()| std::fs::write(&path, read));
+            .and_then(|()| write_whole(&self.pill_path(&format!("{id}.json")), &file.to_string()))
+            .and_then(|()| write_whole(&path, &read));
         if let Err(e) = wrote {
             let why = format!("{} can't be written: {e}", path.display());
             return self.not_compacted(&why, now, fx);

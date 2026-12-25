@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write as _;
 
 use cheaphand_core::{
-    Errand, Start, Word, conversation_path, load_session, now_ms, save_about, told_in,
+    Errand, Start, Word, conversation_path, load_session, now_ms, save_about, told_in, write_whole,
 };
 use cheaphand_protocol::{About, AgentMode, Event, Happened, RpcError, Verdict};
 
@@ -75,7 +75,7 @@ impl Hub {
         let at = conversation_path(&self.s.home, session);
         // Without it others can't read this session, and nothing else is lost.
         let _ = if new {
-            fs::write(at, text)
+            write_whole(&at, &text)
         } else {
             let file = fs::File::options().append(true).open(at);
             file.and_then(|mut f| f.write_all(text.as_bytes()))

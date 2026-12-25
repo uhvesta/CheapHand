@@ -40,7 +40,9 @@ pub use crate::core::{keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use checkout::{checkout_diff, checkouts};
-pub use config::{Config, ConfigError, Env, home_dir, make_home, own_env};
+pub use config::{
+    Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
+};
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::{markdown_of, told_in};
 pub use files::project_files;

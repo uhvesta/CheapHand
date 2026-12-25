@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use cheaphand_core::stamp;
+use cheaphand_core::{replace_file, stamp};
 use cheaphand_protocol::{FileText, RpcError};
 
 /// The longest file that is shown: a longer one takes long to send, and nobody reads it.
@@ -68,8 +68,13 @@ pub(crate) fn write(cwd: &str, path: &str, text: &str, was: &str) -> Result<File
     {
         fs::create_dir_all(dir).map_err(failed)?;
     }
-    fs::write(&at, text).map_err(failed)?;
-    now(&at)
+    let still = || now(&at).is_ok_and(|f| f.stamp == was);
+    let wrote = replace_file(&at, text, still).map_err(failed)?;
+    let f = now(&at)?;
+    Ok(FileText {
+        changed: !wrote,
+        ..f
+    })
 }
 
 #[cfg(test)]
@@ -90,6 +95,28 @@ mod tests {
         assert!(lost.changed && lost.text == "theirs\n");
         assert!(!write(&cwd, "a/b", "both\n", &lost.stamp).unwrap().changed);
         assert_eq!(read(&cwd, "a/b").unwrap().text, "both\n");
+    }
+
+    #[test]
+    fn a_file_is_never_half_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().display().to_string();
+        let at = dir.path().join("a");
+        let (one, two) = ("1".repeat(4 << 20), "2".repeat(4 << 20));
+        fs::write(&at, &one).unwrap();
+        let mut was = read(&cwd, "a").unwrap().stamp;
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    assert_eq!(fs::read(&at).unwrap().len(), 4 << 20);
+                }
+            });
+            for text in [&two, &one].into_iter().cycle().take(20) {
+                was = write(&cwd, "a", text, &was).unwrap().stamp;
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
     }
 
     #[test]

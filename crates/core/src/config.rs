@@ -1,9 +1,9 @@
 //! Settings: `config.json` in cheaphand's own folder (`$CHEAPHAND_HOME`, or `~/.cheaphand`).
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{self, File, Metadata};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -395,17 +395,65 @@ pub(crate) fn hold(home: &Path) -> Option<File> {
     Some(lock)
 }
 
-/// Writes a file so that a crash leaves either the old text or the new.
-pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+/// Writes a file of cheaphand's own, so that a crash leaves either the old text or the new. Only
+/// its user may read it, unless it is there already and they had it otherwise.
+///
+/// # Errors
+/// If it can't be written.
+pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    put_whole(path, text, 0o600, || true).map(drop)
+}
+
+/// Writes a file of the user's in the same way, unless `still` says at the last moment that it
+/// isn't what it was. Then it stays, and the answer is `false`.
+///
+/// # Errors
+/// If it can't be written.
+pub fn replace_file(path: &Path, text: &str, still: impl FnOnce() -> bool) -> io::Result<bool> {
+    put_whole(path, text, 0o666, still)
+}
+
+fn put_whole(path: &Path, text: &str, mode: u32, still: impl FnOnce() -> bool) -> io::Result<bool> {
     static LAST: AtomicU64 = AtomicU64::new(0);
+    // A link goes on leading to it.
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let was = fs::metadata(&path).ok();
+    if was.is_some() {
+        // One that may not be written to stays.
+        File::options().write(true).open(&path)?;
+    }
     let n = LAST.fetch_add(1, Ordering::Relaxed);
     let mut near = path.as_os_str().to_owned();
     near.push(format!(".{}.{n}.new", std::process::id()));
     let near = PathBuf::from(near);
-    fs::write(&near, text)?;
-    fs::rename(&near, path).inspect_err(|_| {
+    let new = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(was.as_ref().map_or(mode, |_| 0o600))
+        .open(&near);
+    // Another file under its name can't be what a second name, or another user, has of it. Nor can
+    // there be one where the folder takes none.
+    let same = |m: &Metadata| {
+        let new = new.as_ref().ok().and_then(|f| f.metadata().ok());
+        m.is_file()
+            && m.nlink() == 1
+            && new.is_some_and(|n| (n.uid(), n.gid()) == (m.uid(), m.gid()))
+    };
+    if path.is_symlink() || was.as_ref().is_some_and(|m| !same(m)) {
+        let _ = new.map(|_| fs::remove_file(&near));
+        return Ok(still() && fs::write(&path, text).map(|()| true)?);
+    }
+    let wrote = new.and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        if let Some(m) = was {
+            f.set_permissions(m.permissions())?;
+        }
+        Ok(still() && fs::rename(&near, &path).map(|()| true)?)
+    });
+    if !matches!(wrote, Ok(true)) {
         let _ = fs::remove_file(&near);
-    })
+    }
+    wrote
 }
 
 pub(crate) fn expand_home(p: &str, home: &Path) -> PathBuf {
@@ -416,14 +464,25 @@ pub(crate) fn expand_home(p: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// The folders in cheaphand's own with conversations, their files and what commands printed.
+const PRIVATE: [&str; 5] = ["sessions", "pulls", "received", "snapshots", "logs"];
+
 /// Makes cheaphand's folder, which only its user may read: it holds conversations and output.
 pub fn make_home(home: &Path) {
-    for dir in [home.to_owned(), home.join("sessions")] {
-        // One that is there keeps its mode, and one that can't be made shows when it is used.
+    let make = |dir: &Path| {
+        // One that can't be made shows when it is used.
         let _ = fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir);
+    };
+    // One that is there keeps its mode, but not the folders in it that are cheaphand's own.
+    make(home);
+    make(&home.join("sessions"));
+    for dir in PRIVATE.map(|d| home.join(d)) {
+        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && m.mode() & 0o077 != 0) {
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
     }
 }
 
@@ -523,6 +582,57 @@ mod tests {
         );
         assert!(!c.compact_rules.is_default());
         assert!(c.notes[0].contains("sets \"permissions\""), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn a_file_is_written_whole_and_stays_what_it_was() {
+        let t = tempfile::tempdir().unwrap();
+        let at = |n: &str| t.path().join(n);
+        let mode = |n: &str| fs::metadata(at(n)).unwrap().mode() & 0o777;
+        let set = |n: &str, m: u32| {
+            fs::set_permissions(at(n), fs::Permissions::from_mode(m)).unwrap();
+        };
+        let text = |n: &str| fs::read_to_string(at(n)).unwrap();
+        // Cheaphand's own are only for its user, unless they had it otherwise.
+        write_whole(&at("own"), "1").unwrap();
+        assert_eq!(mode("own"), 0o600);
+        set("own", 0o640);
+        write_whole(&at("own"), "2").unwrap();
+        assert_eq!((mode("own"), text("own").as_str()), (0o640, "2"));
+        // The user's keep their mode, their links and their second names.
+        fs::write(at("run"), "1").unwrap();
+        set("run", 0o755);
+        std::os::unix::fs::symlink("run", at("link")).unwrap();
+        assert!(replace_file(&at("link"), "2", || true).unwrap());
+        assert!(at("link").is_symlink());
+        assert_eq!((mode("run"), text("run").as_str()), (0o755, "2"));
+        fs::hard_link(at("run"), at("second")).unwrap();
+        replace_file(&at("run"), "3", || true).unwrap();
+        assert_eq!(text("second"), "3");
+        assert!(replace_file(Path::new("/dev/null"), "3", || true).unwrap());
+        assert!(!Path::new("/dev/null").is_file());
+        // What isn't as it was at the last moment stays, and nothing lies around.
+        assert!(!replace_file(&at("own"), "9", || false).unwrap());
+        assert_eq!(text("own"), "2");
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn what_holds_conversations_is_closed_to_others() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        fs::create_dir_all(home.join("sessions/1")).unwrap();
+        fs::create_dir_all(home.join("pulls")).unwrap();
+        fs::create_dir_all(home.join("skills")).unwrap();
+        for d in ["", "sessions", "pulls", "skills"] {
+            fs::set_permissions(home.join(d), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        make_home(&home);
+        let mode = |d: &str| fs::metadata(home.join(d)).unwrap().mode() & 0o777;
+        assert_eq!(
+            ["", "sessions", "pulls", "skills"].map(mode),
+            [0o755, 0o700, 0o700, 0o755]
+        );
     }
 
     #[test]

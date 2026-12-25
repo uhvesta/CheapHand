@@ -1184,7 +1184,7 @@ impl Core {
         let text = encode(&self.items);
         let path = self.context_path();
         let wrote = std::fs::create_dir_all(session_dir(&self.opts.home, &self.session))
-            .and_then(|()| std::fs::write(&path, &text));
+            .and_then(|()| crate::config::write_whole(&path, &text));
         self.written = if wrote.is_ok() {
             text
         } else {
