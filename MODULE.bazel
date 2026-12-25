@@ -104,6 +104,15 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# The skills that it could install are read from beside the crate in its repository, and Bazel takes
+# the crate alone.
+crate.annotation(
+    crate = "knowledge-base-core",
+    patch_args = ["-p1"],
+    patches = ["//bazel/patches:knowledge-base-core-without-skills.patch"],
+    repositories = ["crates"],
+)
+
 # A target named license collides with the file license that some crates bring. tools/licenses.py
 # gathers the licenses from Cargo.
 crate.render_config(

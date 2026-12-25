@@ -1,0 +1,37 @@
+--- a/src/skills.rs
++++ b/src/skills.rs
+@@ -15,22 +15,9 @@
+ pub type SkillError = agent_setup::plugin::Error;
+ 
+ /// The skills that ship with kb, as (folder name, SKILL.md text).
+-pub const SKILLS: &[(&str, &str)] = &[
+-    ("kb", include_str!("../../../skills/kb/SKILL.md")),
+-    ("kb-push", include_str!("../../../skills/kb-push/SKILL.md")),
+-    ("kb-pull", include_str!("../../../skills/kb-pull/SKILL.md")),
+-    (
+-        "kb-design-review",
+-        include_str!("../../../skills/kb-design-review/SKILL.md"),
+-    ),
+-    ("kb-comments", include_str!("../../../skills/kb-comments/SKILL.md")),
+-    ("kb-capture", include_str!("../../../skills/kb-capture/SKILL.md")),
+-    ("kb-goal", include_str!("../../../skills/kb-goal/SKILL.md")),
+-    ("kb-child", include_str!("../../../skills/kb-child/SKILL.md")),
+-    ("kb-handoff", include_str!("../../../skills/kb-handoff/SKILL.md")),
+-    ("kb-compact", include_str!("../../../skills/kb-compact/SKILL.md")),
+-    ("remote-setup", include_str!("../../../skills/remote-setup/SKILL.md")),
+-];
++/// None here: they lie outside the crate, which is all that Bazel has of the repository, and
++/// cheaphand installs none.
++pub const SKILLS: &[(&str, &str)] = &[];
+ 
+ /// The skill rb's `review-base` plugin carries, so the two plugins don't
+ /// both show it. `--project` installs it with kb's.
+@@ -44,7 +31,7 @@
+ 
+ /// Claude Code's hooks for the plugin: a Stop hook, `kb hook stop`, that
+ /// has the agent write back to the notes it used before it finishes.
+-pub const CLAUDE_HOOKS: &str = include_str!("../../../hooks/hooks.json");
++pub const CLAUDE_HOOKS: &str = "{}";
+ 
+ /// Written beside a copied SKILL.md: a hash of what kb wrote, so a later
+ /// install can tell an untouched copy from one the user edited.
