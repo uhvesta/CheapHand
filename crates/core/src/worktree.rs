@@ -26,18 +26,22 @@ pub struct Worktree {
 }
 
 /// The repository that a worktree at `root` belongs to, or `root` itself.
+///
+/// What is trusted in the repository holds in its worktrees too, so its word counts and not only
+/// that of the folder: a `.git` file that came with a download can name any repository.
 pub fn main_repository(root: &Path) -> PathBuf {
-    let link = fs::read_to_string(root.join(".git")).ok();
-    let git = link
-        .as_deref()
-        .and_then(|t| t.trim().strip_prefix("gitdir: "));
-    // REPOSITORY/.git/worktrees/NAME
-    let main = git.and_then(|g| {
-        let git = root.join(g);
+    let main = || {
+        let link = fs::read_to_string(root.join(".git")).ok()?;
+        // REPOSITORY/.git/worktrees/NAME
+        let git = root.join(link.trim().strip_prefix("gitdir: ")?);
         let of = git.parent().filter(|p| p.ends_with(".git/worktrees"))?;
-        of.parent()?.parent().map(Path::to_owned)
-    });
-    main.unwrap_or_else(|| root.to_owned())
+        let back = fs::read_to_string(git.join("gitdir")).ok()?;
+        let back = git.join(back.trim());
+        let same = back.ends_with(".git")
+            && fs::canonicalize(back.parent()?).ok()? == fs::canonicalize(root).ok()?;
+        same.then(|| of.parent()?.parent().map(Path::to_owned))?
+    };
+    main().unwrap_or_else(|| root.to_owned())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -167,6 +171,17 @@ mod tests {
         assert!(!w.at.join("big").exists());
         assert_eq!(main_repository(&w.at), main);
         assert_eq!(main_repository(&main), main);
+        // A folder that only says so is none of its worktrees, nor is one that borrows the word of
+        // a real one.
+        let fake = t.join("fake");
+        fs::create_dir(&fake).unwrap();
+        for link in ["../shop/.git/worktrees/x", "../shop/.git/worktrees/fix-tax"] {
+            fs::write(fake.join(".git"), format!("gitdir: {link}\n")).unwrap();
+            assert_eq!(main_repository(&fake), fake, "{link}");
+        }
+        fs::remove_file(fake.join(".git")).unwrap();
+        std::os::unix::fs::symlink(w.at.join(".git"), fake.join(".git")).unwrap();
+        assert_eq!(main_repository(&fake), fake);
         // From inside it another one goes beside it, and the same name finds it again.
         assert!(open_worktree(&w.at, "fix/tax").unwrap().known);
         let other = open_worktree(&w.at, "other").unwrap();
