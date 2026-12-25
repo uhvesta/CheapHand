@@ -1,6 +1,8 @@
 //! Talks to the server of a cheaphand folder, and starts it where none runs. Every front end is
 //! such a client.
 
+mod said;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
@@ -22,6 +24,8 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep};
+
+pub use said::Said;
 
 /// There is no server to talk to; the text says what to do about it.
 #[derive(Debug, Error)]

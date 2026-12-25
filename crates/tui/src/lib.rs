@@ -9,7 +9,6 @@ mod keys;
 mod line;
 mod markdown;
 mod notify;
-mod said;
 mod screen;
 mod select;
 mod status;

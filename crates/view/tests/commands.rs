@@ -142,6 +142,7 @@ impl Front {
         // What the command before said is over.
         self.chat.now += 10_000;
         let session = self.chat.session.clone();
+        let asked = !self.chat.questions.is_empty();
         let last = self.chat.entries.last().map_or(0, |e| e.key);
         self.submit(text);
         self.did.clear();
@@ -162,6 +163,11 @@ impl Front {
             self.pump().await;
         }
         self.settle().await;
+        if asked && self.chat.questions.is_empty() {
+            // The turn that waited goes on, and what waited for its end happens now.
+            self.until(|c| !c.busy).await;
+            self.settle().await;
+        }
         let mut out = std::mem::take(&mut self.did);
         if self.chat.session != session {
             out.push("another session".to_owned());

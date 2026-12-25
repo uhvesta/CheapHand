@@ -1,5 +1,5 @@
 {
-  "checksum": "d4b82646ca79a1e0fac08fc5394f4c561327aa09f91abc7e685c7a228d919bab",
+  "checksum": "980c40a5d1b3f9f6c78be38f32293e271f2a0d50ff471f27c99553efbcb7e6ea",
   "crates": {
     "adler2 2.0.1": {
       "common_attrs": {"edition": "2021"},
@@ -399,6 +399,9 @@
           {"id": "thiserror 2.0.24", "target": "thiserror"},
           {"id": "tokio 1.55.0", "target": "tokio"}
         ],
+        "deps_dev": [
+          {"id": "tempfile 3.27.0", "target": "tempfile"}
+        ],
         "edition": "2024"
       },
       "license": "MIT",
@@ -527,9 +530,6 @@
           {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "unicode-segmentation 1.14.0", "target": "unicode_segmentation"},
           {"id": "unicode-width 0.2.3", "target": "unicode_width"}
-        ],
-        "deps_dev": [
-          {"id": "tempfile 3.27.0", "target": "tempfile"}
         ],
         "edition": "2024"
       },
@@ -4221,7 +4221,7 @@
     "cargo_lock": "sha256:c3729c6e6d356bce3dc4e8aaaef0f242e38668830d935a9e8efde6bb4d693038",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:94ce53a76e349976d30c84e579260feff997cb7c0844d8121f2253d2ed39e22e",
-    "resolution": "sha256:d8a872b4e66249f45ec61c128932ba530fe54b0b1f35d5cdee5995a8f8b0fba2",
+    "resolution": "sha256:c3ae8124d841ae4079dec96f6500452b729392ab5909530fdbd7db4faf0a9473",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

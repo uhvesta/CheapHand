@@ -176,6 +176,7 @@ dependencies = [
  "cheaphand-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
@@ -256,7 +257,6 @@ dependencies = [
  "ratatui-crossterm",
  "rustix",
  "serde_json",
- "tempfile",
  "terminal-colorsaurus",
  "thiserror",
  "tokio",

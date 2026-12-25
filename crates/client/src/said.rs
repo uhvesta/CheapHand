@@ -5,12 +5,12 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use cheaphand_view::History;
-
 /// How long the file may get before the old half goes, in bytes.
 const MOST: u64 = 512 << 10;
 
-pub(crate) struct Said {
+/// The message history of one folder.
+#[derive(Debug, Clone)]
+pub struct Said {
     at: PathBuf,
 }
 
@@ -23,14 +23,16 @@ fn name_of(cwd: &str) -> String {
 }
 
 impl Said {
-    /// The history of a folder, and what is in it.
-    pub fn open(home: &Path, cwd: &str) -> (Self, History) {
+    /// The history of a folder, and what is in it, the oldest message first.
+    pub fn open(home: &Path, cwd: &str) -> (Self, Vec<String>) {
         let at = home.join("history").join(name_of(cwd));
         let text = fs::read_to_string(&at).unwrap_or_default();
         let all = text.lines().filter_map(|l| serde_json::from_str(l).ok());
-        (Self { at }, History::new(all.collect()))
+        let all = all.collect();
+        (Self { at }, all)
     }
 
+    /// Adds a message.
     pub fn add(&self, text: &str) -> io::Result<()> {
         if let Some(dir) = self.at.parent() {
             fs::DirBuilder::new()
@@ -59,15 +61,15 @@ mod tests {
     #[test]
     fn messages_are_there_again() {
         let dir = tempfile::tempdir().unwrap();
-        let (s, mut h) = Said::open(dir.path(), "/w");
-        assert_eq!(h.step(true, ""), None);
+        let (s, h) = Said::open(dir.path(), "/w");
+        assert!(h.is_empty());
         for t in ["one", "two\nlines"] {
             s.add(t).unwrap();
         }
-        let (_, mut h) = Said::open(dir.path(), "/w");
-        assert_eq!(h.step(true, "").as_deref(), Some("two\nlines"));
-        let (_, mut h) = Said::open(dir.path(), "/other");
-        assert_eq!(h.step(true, ""), None);
+        let (_, h) = Said::open(dir.path(), "/w");
+        assert_eq!(h, ["one", "two\nlines"]);
+        let (_, h) = Said::open(dir.path(), "/other");
+        assert!(h.is_empty());
     }
 
     #[test]
@@ -79,7 +81,7 @@ mod tests {
             s.add(&long).unwrap();
         }
         assert!(fs::metadata(&s.at).unwrap().len() < MOST + 50_000);
-        let (_, mut h) = Said::open(dir.path(), "/w");
-        assert_eq!(h.step(true, "").as_deref(), Some(long.as_str()));
+        let (_, h) = Said::open(dir.path(), "/w");
+        assert_eq!(h.last(), Some(&long));
     }
 }

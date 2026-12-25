@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
 
-use cheaphand_client::{Client, Events, NoServer, reach};
+use cheaphand_client::{Client, Events, NoServer, Said, reach};
 use cheaphand_protocol::OpenSession;
-use cheaphand_view::{Ask, Chat, Effect, Leaving};
+use cheaphand_view::{Ask, Chat, Effect, History, Leaving};
 use crossterm::cursor::Show;
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -32,7 +32,6 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::keys::{Act, HELP};
-use crate::said::Said;
 use crate::screen::Screen;
 use crate::status::Status;
 use crate::theme::Theme;
@@ -184,7 +183,7 @@ pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
     let theme = theme_of(&st.theme, st.colorblind);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     let (said, history) = Said::open(&st.home, &st.cwd);
-    chat.history = history;
+    chat.history = History::new(history);
     chat.keys_help = HELP;
     chat.open(&st.resume);
     if !st.message.is_empty() {
