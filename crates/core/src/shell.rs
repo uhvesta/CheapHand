@@ -5,14 +5,21 @@
 
 mod danger;
 mod edits;
+mod find;
+mod ignored;
+mod index;
 mod keys;
 mod pages;
 mod parse;
 mod places;
 mod reads;
+mod search;
+mod specs;
 
 pub(crate) use danger::danger;
 pub(crate) use edits::{changes_inside, only_edits, resolve};
+pub(crate) use index::tracked;
+pub(crate) use keys::Look;
 pub(crate) use pages::{is_page, without_pages};
 pub(crate) use parse::{Script, Simple, Word, parse};
 pub(crate) use places::opens_secret;

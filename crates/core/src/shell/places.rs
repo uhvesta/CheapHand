@@ -40,7 +40,7 @@ const SECRETS: [&str; 34] = [
     "/etc/gshadow",
     "/etc/shadow",
     "/etc/sudoers",
-    "Keychains",
+    "keychains",
     "id_ecdsa",
     "id_ed25519",
     "id_rsa",
@@ -66,7 +66,47 @@ const PLAIN: [&str; 15] = [
     "yml",
 ];
 /// Names that begin like that of a place with keys and are there to be copied.
-const EXAMPLES: [&str; 3] = [".env.example", ".env.sample", ".env.template"];
+const EXAMPLES: [&str; 4] = [".env.dist", ".env.example", ".env.sample", ".env.template"];
+/// What files with keys end in, whatever they are called.
+const ENDINGS: [&str; 9] = [
+    "jks", "kdbx", "key", "keystore", "p12", "p8", "pem", "pfx", "ppk",
+];
+/// And how those of SSH begin.
+const SSH: [&str; 3] = ["id_ecdsa", "id_ed25519", "id_rsa"];
+/// Endings of code, which may be about keys and holds none.
+const CODE: [&str; 24] = [
+    "c", "cc", "cjs", "cpp", "cs", "css", "go", "h", "hpp", "html", "java", "js", "jsx", "kt",
+    "md", "mjs", "php", "py", "rb", "rs", "scala", "swift", "ts", "tsx",
+];
+/// Files that every part of a project has, also one that is about keys.
+const EVERYWHERE: [&str; 9] = [
+    "cargo.toml",
+    "cmakelists.txt",
+    "dockerfile",
+    "license",
+    "makefile",
+    "package.json",
+    "pyproject.toml",
+    "readme",
+    "tsconfig.json",
+];
+/// Folders of tests, whose keys and certificates open nothing.
+const TESTS: [&str; 12] = [
+    "__fixtures__",
+    "__mocks__",
+    "__tests__",
+    "e2e",
+    "fixture",
+    "fixtures",
+    "mocks",
+    "spec",
+    "test",
+    "test-data",
+    "testdata",
+    "tests",
+];
+/// The folder in cheaphand's own that holds checkouts to work in.
+const CHECKOUTS: &str = "spaces";
 /// Where others' code is kept as it was fetched. Nobody has a key there, though tests may.
 const FETCHED: [&str; 7] = [
     "~/.cargo/git/checkouts",
@@ -85,22 +125,139 @@ const MOST_SEEN: usize = 20_000;
 const MOST_SPELLED: usize = 256;
 
 fn keeps(text: &str) -> bool {
+    // Files are found by a name in other letters on a Mac.
     let low = text.to_lowercase();
-    SECRETS.iter().any(|s| {
-        // Files are found by a name in other letters on a Mac.
-        text.contains(s) || (s.starts_with(['.', '/', 'i', 'K']) && low.contains(&s.to_lowercase()))
-    }) || (text.contains("/proc") && text.contains("environ"))
+    SECRETS.iter().any(|s| low.contains(s)) || (low.contains("/proc") && low.contains("environ"))
+}
+
+/// Largest file that is looked into for whether there is a key in it.
+const MOST_LOOKED: u64 = 1 << 20;
+
+/// Whether the file at `path` holds a certificate or another half that anybody may have.
+fn is_public(path: &Path) -> bool {
+    let small = fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MOST_LOOKED);
+    small
+        && fs::read(path).is_ok_and(|b| {
+            let t = String::from_utf8_lossy(&b);
+            t.contains("-----BEGIN") && !t.contains("PRIVATE KEY")
+        })
+}
+
+/// A folder of a project, as far as it says what the files in it are.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Around {
+    /// The name of the folder itself.
+    last: String,
+    keeps: bool,
+    /// Its path is about keys, which says little where there is code.
+    about: bool,
+    tests: bool,
+}
+
+/// How sure it is that a file holds keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kept {
+    No,
+    /// By what it is about.
+    May,
+    /// By a name that nothing else has.
+    Is,
+}
+
+impl Around {
+    pub fn of(dirs: &str) -> Self {
+        let names = dirs.split('/').filter(|d| !d.is_empty() && *d != ".");
+        names.fold(Self::default(), |a, d| a.below(d))
+    }
+
+    /// The folder `name` in this one.
+    pub fn below(&self, name: &str) -> Self {
+        let low = name.to_lowercase();
+        Self {
+            keeps: self.keeps || keeps(&format!("{}/{low}", self.last)),
+            about: self.about || WORDS.iter().any(|w| low.contains(w)),
+            tests: self.tests || TESTS.contains(&low.as_str()),
+            last: low,
+        }
+    }
+
+    /// Whether all that is in it counts.
+    pub fn is_all(&self) -> bool {
+        self.keeps
+    }
+
+    /// Whether the file `name` in it, which is at `path`, is one that keys are kept in.
+    pub fn keeps(&self, name: &str, path: &Path) -> Kept {
+        if self.keeps {
+            return Kept::Is;
+        }
+        let low = name.to_lowercase();
+        let ending = low.rsplit_once('.').map_or("", |(_, e)| e);
+        let code = !low.starts_with('.') && CODE.contains(&ending);
+        if code || EXAMPLES.contains(&low.as_str()) {
+            return Kept::No;
+        }
+        let ssh = SSH.iter().any(|s| low.contains(s));
+        if ssh || ENDINGS.contains(&ending) {
+            let open = self.tests || ending == "pub" || is_public(path);
+            return match (open, ssh) {
+                (true, _) => Kept::No,
+                (_, true) => Kept::Is,
+                (_, false) => Kept::May,
+            };
+        }
+        if keeps(&format!("{}/{low}", self.last)) {
+            return Kept::Is;
+        }
+        let says = WORDS.iter().any(|w| low.contains(w));
+        // `.credentials` has no ending.
+        let plain = PLAIN.contains(&ending) || (says && low.rfind('.') == Some(0));
+        let about = says || (self.about && !low.starts_with(".git"));
+        if plain && about && !EVERYWHERE.contains(&low.as_str()) {
+            Kept::May
+        } else {
+            Kept::No
+        }
+    }
+}
+
+/// Whether what is at `path`, `own` from the top of its project, is a place with keys.
+fn is_kept(own: &str, path: &Path) -> bool {
+    if path.is_dir() {
+        return Around::of(own).keeps;
+    }
+    let (dirs, name) = own.rsplit_once('/').unwrap_or(("", own));
+    Around::of(dirs).keeps(name, path) != Kept::No
 }
 
 /// Whether `text` names a place where secrets are kept, so that reading there is asked about,
 /// however it goes about it: `a/./b`, `a//b` and `a/x/../b` are the same.
 pub(crate) fn sensitive(text: &str) -> bool {
+    let text = &without_examples(text);
     let any = |t: &str| keeps(t) || WORDS.iter().any(|w| t.contains(w));
     any(text) || (["//", "/."].iter().any(|s| text.contains(s)) && any(&tidy(text)))
 }
 
+/// The text without the names of files that are there to be copied, where they stand alone.
+fn without_examples(text: &str) -> String {
+    let mut out = text.to_owned();
+    for e in EXAMPLES {
+        let mut from = 0;
+        while let Some(at) = out[from..].find(e).map(|i| from + i) {
+            let next = out[at + e.len()..].chars().next();
+            if next.is_none_or(|c| c.is_whitespace() || "\"';|&)".contains(c)) {
+                out.replace_range(at..at + e.len(), "");
+                from = at;
+            } else {
+                from = at + 1;
+            }
+        }
+    }
+    out
+}
+
 /// A path without what leads nowhere in it, as far as its text says.
-fn tidy(text: &str) -> String {
+pub(super) fn tidy(text: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for p in text.split('/').filter(|p| !p.is_empty() && *p != ".") {
         if p == ".." && parts.last().is_some_and(|l| *l != "..") {
@@ -250,7 +407,8 @@ enum For {
 }
 
 impl<'a> Places<'a> {
-    pub fn of(here: Here<'a>, folders: &[&str]) -> Self {
+    /// `sure` says that it goes to the only one of `folders` before all else.
+    pub fn of(here: Here<'a>, folders: &[&str], sure: bool) -> Self {
         let project = repository(here.cwd).unwrap_or_else(|| real(here.cwd));
         let mut p = Self {
             here,
@@ -269,6 +427,9 @@ impl<'a> Places<'a> {
                     })
                     .filter(|n| !p.at.contains(n))
                     .collect();
+            if sure && !f.starts_with('-') && !next.is_empty() && next.iter().all(|n| n.is_dir()) {
+                p.at.clear();
+            }
             p.at.extend(next);
         }
         p
@@ -306,20 +467,40 @@ impl<'a> Places<'a> {
     pub fn closed(&self, path: &Path) -> bool {
         let to = real(path);
         if let Ok(own) = to.strip_prefix(&self.project) {
-            let own = own.to_string_lossy();
-            let name = own.rsplit('/').next().unwrap_or_default();
-            let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
-            return keeps(&own)
-                || (PLAIN.contains(&ending) && WORDS.iter().any(|w| own.contains(w)));
+            return self.is_own(&to) || is_kept(&own.to_string_lossy(), &to);
         }
         let text = to.to_string_lossy();
-        !is_file(&text, false) || sensitive(&text) || self.is_own(&to)
+        let ending = to.extension().unwrap_or_default().to_string_lossy();
+        !is_file(&text, false)
+            || sensitive(&text)
+            || self.is_own(&to)
+            || (ENDINGS.contains(&&*ending.to_lowercase()) && !is_public(&to))
     }
 
-    /// Whether a file of the project is one that keys are kept in.
-    pub fn is_key(&self, path: &Path) -> bool {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        !EXAMPLES.contains(&&*name) && self.closed(path)
+    /// Whether the user's folder is `to` or below it, so that nobody would look at all of it.
+    pub fn is_wide(&self, to: &Path) -> bool {
+        self.home.starts_with(to)
+    }
+
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
+    /// Where the script may be, by its real name.
+    pub fn at(&self) -> impl Iterator<Item = PathBuf> {
+        self.at.iter().map(|p| real(p))
+    }
+
+    /// The paths that `text` may name.
+    pub fn named(&self, text: &str) -> Vec<PathBuf> {
+        self.at
+            .iter()
+            .filter_map(|at| self.path(at, text))
+            .collect()
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 
     /// The folders of the project that a search through `named` goes into, each with how it was
@@ -350,28 +531,24 @@ impl<'a> Places<'a> {
             .is_none_or(|all| all.iter().any(|p| p.exists()))
     }
 
-    /// Whether Git has the file `path` of the project, as far as that can be told.
-    pub fn tracks(&self, path: &Path) -> bool {
-        let Ok(index) = fs::read(self.project.join(".git/index")) else {
-            // Without one there is nothing, and with a worktree it is somewhere else.
-            return self.project.join(".git").is_file();
-        };
-        let Ok(at) = path.strip_prefix(&self.project) else {
-            return true;
-        };
-        // From the fourth version on, names are only written out in part.
-        let whole = index
-            .get(4..8)
-            .is_some_and(|v| matches!(v, [0, 0, 0, 2 | 3]));
-        let mut name = at.to_string_lossy().into_owned().into_bytes();
-        name.push(0);
-        !whole || index.windows(name.len()).any(|w| w == name)
+    /// Whether `text` leads to something outside of the project.
+    pub fn is_outside(&self, text: &str, many: bool) -> bool {
+        self.all(text, many).is_none_or(|all| {
+            let mut there = all.iter().filter(|p| p.exists());
+            there.any(|p| !real(p).starts_with(&self.project))
+        })
     }
 
     /// Whether it is in cheaphand's own folder, with the conversations and the server's token.
-    fn is_own(&self, to: &Path) -> bool {
+    pub fn is_own(&self, to: &Path) -> bool {
         let own = self.here.own;
-        !own.as_os_str().is_empty() && to.starts_with(real(own))
+        if own.as_os_str().is_empty() || !to.starts_with(real(own)) {
+            return false;
+        }
+        // A checkout that it made lies there too, and is a project like any other.
+        let all = real(own).join(CHECKOUTS);
+        let work = self.project != all && self.project.starts_with(all);
+        !(work && to.starts_with(&self.project))
     }
 
     /// Everything that `text` may name, wherever the script is. `None` is what nobody can tell.
@@ -459,11 +636,11 @@ impl<'a> Places<'a> {
             return false;
         };
         let mut left = MOST_SEEN;
-        self.finds(&to, look, &mut left)
+        self.finds(&to, &Around::default(), look, &mut left)
     }
 
     /// Whether there is one below `dir`, or too much to look.
-    fn finds(&self, dir: &Path, look: For, left: &mut usize) -> bool {
+    fn finds(&self, dir: &Path, around: &Around, look: For, left: &mut usize) -> bool {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             *left = left.saturating_sub(1);
             if *left == 0 {
@@ -476,7 +653,12 @@ impl<'a> Places<'a> {
                 let to = real(&e.path());
                 self.closed(&to) || self.home.starts_with(&to)
             } else {
-                look == For::Keys && keeps(&name) && !EXAMPLES.contains(&&*name)
+                look == For::Keys
+                    && if kind.is_dir() {
+                        keeps(&name)
+                    } else {
+                        around.keeps(&name, &e.path()) != Kept::No
+                    }
             };
             // `a ../b` in a list of names is read as two.
             let split = look == For::Links
@@ -485,7 +667,8 @@ impl<'a> Places<'a> {
                         .trim_matches('.')
                         .is_empty()
                 });
-            if bad || split || (kind.is_dir() && self.finds(&e.path(), look, left)) {
+            let deeper = |left| self.finds(&e.path(), &around.below(&name), look, left);
+            if bad || split || (kind.is_dir() && deeper(left)) {
                 return true;
             }
         }
@@ -551,11 +734,11 @@ impl<'a> Places<'a> {
 
 /// Whether a tool that opens `path` would show a place where secrets are kept, by whatever name.
 pub(crate) fn opens_secret(path: &str, here: Here<'_>) -> bool {
-    sensitive(path) || Places::of(here, &[]).closed(Path::new(path))
+    sensitive(path) || Places::of(here, &[], false).closed(Path::new(path))
 }
 
 /// A path without links, or as it is where there is nothing.
-fn real(path: &Path) -> PathBuf {
+pub(super) fn real(path: &Path) -> PathBuf {
     path.canonicalize()
         .unwrap_or_else(|_| PathBuf::from(tidy(&path.to_string_lossy())))
 }

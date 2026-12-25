@@ -203,11 +203,14 @@ impl Vars {
     }
 }
 
-/// The path that a plugin names in itself, unless it leads out of it.
+/// The path that a plugin names in itself, unless it leads out of it, or to what Git keeps there,
+/// which isn't a part of it and which trust doesn't look at.
 fn within(root: &Path, name: &str) -> Option<PathBuf> {
     let at = root.join(name.trim_start_matches("./"));
     let real = fs::canonicalize(&at).ok()?;
-    real.starts_with(fs::canonicalize(root).ok()?).then_some(at)
+    let own = real.strip_prefix(fs::canonicalize(root).ok()?).ok()?;
+    let git = own.components().any(|c| c.as_os_str() == ".git");
+    (!git).then_some(at)
 }
 
 /// One path or a list of them.

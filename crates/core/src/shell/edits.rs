@@ -104,6 +104,7 @@ fn edits(
     let within = |w: &Word| {
         inside(w, cwd, roots).is_some_and(|to| {
             !leads_through(&to, &before)
+                && !reader.is_own(&to)
                 // A pattern finds what was just put beside it.
                 && !(w.glob && before.iter().any(|m| m.parent() == to.parent()))
         })
@@ -416,6 +417,7 @@ pub(super) fn sed_script(script: &str) -> bool {
 mod tests {
     use std::os::unix::fs::symlink;
 
+    use super::super::keys::Look;
     use super::super::parse;
     use super::*;
 
@@ -442,6 +444,8 @@ mod tests {
             home: t.path(),
             own: Path::new(""),
             path: "",
+            ripgreprc: "",
+            look: Look::kept(),
             trusted: true,
         };
         // With a `PATH` like `./bin:…` a file may be a program that a later command finds.

@@ -300,13 +300,12 @@ impl Config {
         })
     }
 
-    /// Whether `dir`, or a folder above it, is trusted, by whatever path either is named.
+    /// Whether `dir`, or a folder above it, is trusted, by whatever path either is named. A link in
+    /// a trusted folder that leads out of it isn't.
     pub fn trusts(&self, dir: &Path) -> bool {
         let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
         let there = real(dir);
-        self.trusted
-            .iter()
-            .any(|t| dir.starts_with(t) || there.starts_with(real(t)))
+        self.trusted.iter().any(|t| there.starts_with(real(t)))
     }
 
     /// Trusts `dir` from now on, keeping everything else in the file.

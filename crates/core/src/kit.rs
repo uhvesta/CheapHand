@@ -6,8 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
-use crate::config::{Config, Env};
+use crate::config::{Config, Env, write_whole};
 use crate::json::Json;
 use crate::mcp::mcp_servers;
 use crate::place::Place;
@@ -15,7 +16,7 @@ use crate::plugins::{
     AgentKind, DATA_VARS, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
 };
 use crate::profile::Profiles;
-use crate::skills::{Skill, SkillFrom, find_skills};
+use crate::skills::{Skill, SkillFrom, find_skills, names_in};
 
 #[derive(Debug, Clone)]
 pub struct Kit {
@@ -30,8 +31,10 @@ pub struct Kit {
     pub profiles: Profiles,
     /// MCP servers by name as the runtime takes them.
     pub mcp: Map<String, Value>,
-    /// Folders with the user's and the project's hook files. A plugin's come from [`Kit::hooks`].
-    hook_dirs: Vec<PathBuf>,
+    /// The project's own settings on top of the user's, if it is trusted as it is.
+    pub(crate) settings: Option<Config>,
+    /// The project's hook files by name, folder by folder, as they were when trust was looked at.
+    own_hooks: Vec<Vec<(String, String)>>,
     /// The files of a trusted project that aren't as they were trusted.
     pub changed: Vec<String>,
     /// What the user should know, such as a server that was left out.
@@ -41,12 +44,20 @@ pub struct Kit {
 impl Kit {
     pub fn gather(c: &Config, env: &Env, cwd: &Path) -> Self {
         let place = Place::find(c, cwd);
-        let base = place.root();
-        let changed = if place.trusted {
-            crate::trust::changed(&c.home, &place)
-        } else {
-            Vec::new()
+        let changed = |place: &Place| match place.trusted {
+            true => crate::trust::changed(&c.home, place),
+            false => Vec::new(),
         };
+        let kit = Self::read(c, env, cwd, place.clone(), changed(&place));
+        // Somebody may have changed them while they were read.
+        match changed(&place) {
+            now if kit.changed.is_empty() && !now.is_empty() => Self::read(c, env, cwd, place, now),
+            _ => kit,
+        }
+    }
+
+    fn read(c: &Config, env: &Env, cwd: &Path, place: Place, changed: Vec<String>) -> Self {
+        let base = place.root();
         // Words are read once it is trusted. What has more power has to be as it was then, too.
         let powers = place.trusted && changed.is_empty();
         let mut notes = c.notes.clone();
@@ -59,7 +70,7 @@ impl Kit {
         let mut skills = find_skills(c, cwd, base, place.trusted);
         let (mut agents, mut prompts) = (Vec::new(), Vec::new());
         let mut own = vec![c.home.clone()];
-        let mut hook_dirs = vec![c.home.join("hooks")];
+        let mut own_hooks = Vec::new();
         collect_agents(&c.home.join("agents"), &mut agents);
         collect_prompts(&c.home.join("commands"), &mut prompts);
         for d in [".copilot/agents", ".claude/agents"] {
@@ -68,7 +79,8 @@ impl Kit {
         collect_prompts(&c.user_home.join(".claude/commands"), &mut prompts);
         if powers {
             own.push(base.join(".cheaphand"));
-            hook_dirs.extend([".cheaphand/hooks", ".github/hooks"].map(|d| base.join(d)));
+            own_hooks
+                .extend([".cheaphand/hooks", ".github/hooks"].map(|d| texts_in(&base.join(d))));
         }
         if place.trusted {
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
@@ -97,7 +109,7 @@ impl Kit {
         let theirs = powers.then(|| c.in_project(base));
         let said = theirs.as_ref().unwrap_or(c);
         let profiles = Profiles::gather(&own, ways, &said.profile, said.profile_rules.clone());
-        hook_dirs.retain(|d| d.exists());
+        own_hooks.retain(|d| !d.is_empty());
         Self {
             plugins,
             plugins_off,
@@ -107,27 +119,33 @@ impl Kit {
             prompts,
             profiles,
             mcp,
-            hook_dirs,
+            settings: theirs,
+            own_hooks,
             changed,
             notes,
             place,
         }
     }
 
-    /// The hook folders for the runtime. It reads folders of files and tells a hook nothing of its
-    /// plugin, so each plugin's hooks are written out under `dir` with the plugin's folder named.
-    pub(crate) fn hooks(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        let mut out = self.hook_dirs.clone();
+    /// The hook folders for the runtime, the user's own in `home` first. It reads folders of files,
+    /// again for each session and sub-agent, so a project's are written out as they were trusted. And
+    /// it tells a hook nothing of its plugin, so each plugin's are, with the plugin's folder named.
+    pub(crate) fn hooks(&self, home: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut out = vec![home.join("hooks")];
+        out.retain(|d| d.exists());
+        let dir = home.join("cache/hooks");
         let project = self.place.root().to_string_lossy();
+        for files in &self.own_hooks {
+            out.push(written(&dir, "project", files)?);
+        }
         for p in &self.plugins {
             if let Some(d) = &p.data {
                 fs::create_dir_all(d)?;
             }
-            for (n, h) in p.hooks.iter().enumerate() {
-                let at = dir.join(format!("{}-{n}", p.name.replace('/', "-")));
-                fs::create_dir_all(&at)?;
-                fs::write(at.join("hooks.json"), hook_file(h, p, &project).to_string())?;
-                out.push(at);
+            for h in &p.hooks {
+                let text = hook_file(h, p, &project).to_string();
+                let file = ("hooks.json".to_owned(), text);
+                out.push(written(&dir, &p.name.replace('/', "-"), &[file])?);
             }
         }
         Ok(out)
@@ -138,6 +156,26 @@ impl Kit {
         let with = self.plugins.iter().filter(|p| p.bin);
         with.map(|p| p.root.join("bin"))
     }
+}
+
+/// The JSON files in a folder by name, with their texts.
+fn texts_in(dir: &Path) -> Vec<(String, String)> {
+    let names = names_in(dir).into_iter().filter(|n| n.ends_with(".json"));
+    let read = |n: String| Some((n.clone(), fs::read_to_string(dir.join(n)).ok()?));
+    names.filter_map(read).collect()
+}
+
+/// Writes `files` into a folder of their own in `dir`. Others with the same get the same, and what is
+/// in there never changes.
+fn written(dir: &Path, name: &str, files: &[(String, String)]) -> io::Result<PathBuf> {
+    let sum = Sha256::digest(json!(files).to_string());
+    let sum: String = sum[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let at = dir.join(format!("{name}-{sum}"));
+    fs::create_dir_all(&at)?;
+    for (file, text) in files {
+        write_whole(&at.join(file), text)?;
+    }
+    Ok(at)
 }
 
 /// Adds those whose name isn't taken.

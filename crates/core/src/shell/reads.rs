@@ -10,8 +10,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::edits::{resolve, sed_script};
-use super::keys::{DIFF, FD, FIND_NAMES, GIT_GREP, GIT_NAMES, GIT_OTHERS, GREP, How, Keys, LS, RG};
+use super::keys::{Keys, Look, Shown, What};
 use super::places::{Places, finds_secrets, is_file, patterned, sensitive, spelled};
+use super::search::{Given, Search, Tool};
+use super::specs::Ask;
 use super::{Script, Simple, Word};
 
 /// Programs that can only read and print, whatever words they are given.
@@ -459,12 +461,11 @@ fn secret(w: &Word) -> bool {
 /// Whether the script names such a place, also where quotes hide it from who only looks at its text.
 pub(crate) fn names_secrets(s: &Script, text: &str) -> bool {
     let mut text = text.to_owned();
-    for w in s
-        .commands
-        .iter()
-        .flat_map(|c| &c.words)
-        .filter(|w| w.spares)
-    {
+    let words = s.commands.iter().flat_map(|c| &c.words);
+    let mut left: Vec<&Word> = words.filter(|w| w.spares).collect();
+    // `*` would take a part of the others away.
+    left.sort_by_key(|w| std::cmp::Reverse(w.text.len()));
+    for w in left {
         // Whatever else names it is a word of its own.
         let what = w
             .text
@@ -489,6 +490,9 @@ pub(crate) struct Here<'a> {
     pub own: &'a Path,
     /// Where programs are looked for: what `PATH` holds.
     pub path: &'a str,
+    /// The file with options for every `rg`, or nothing.
+    pub ripgreprc: &'a str,
+    pub look: &'a Look,
     /// The user has said that what is in this folder may run.
     pub trusted: bool,
 }
@@ -508,8 +512,8 @@ pub(crate) fn only_looks(s: &Script, here: Here<'_>) -> bool {
     r.settled() && !s.commands.is_empty() && s.commands.iter().all(|c| r.command(c))
 }
 
-/// The files with keys, by their names, that the script would show or search though it names none.
-pub(crate) fn keys_shown(s: &Script, here: Here<'_>) -> Vec<String> {
+/// The files with keys that the script would show or search though it names none.
+pub(crate) fn keys_shown(s: &Script, here: Here<'_>) -> Shown {
     let r = Reader::of(s, here);
     if r.finds_its_way() {
         for c in &s.commands {
@@ -533,6 +537,8 @@ struct Arg {
     spares: bool,
     /// It could turn out as any text, or as several words.
     any: bool,
+    /// The same, but not where it is only a pattern or braces.
+    open: bool,
     /// It holds a pattern, so it may be several names.
     many: bool,
 }
@@ -560,7 +566,7 @@ pub(crate) struct Reader<'a> {
     places: Places<'a>,
     /// Places with secrets are no matter here.
     anywhere: bool,
-    keys: Keys,
+    keys: Keys<'a>,
 }
 
 impl<'a> Reader<'a> {
@@ -573,9 +579,9 @@ impl<'a> Reader<'a> {
             harmless: true,
             folders: Vec::new(),
             lost: false,
-            places: Places::of(here, &[]),
+            places: Places::of(here, &[], false),
             anywhere: false,
-            keys: Keys::default(),
+            keys: Keys::new(here.look),
         };
         for (name, words) in &script.loops {
             r.harmless &= own_name(name);
@@ -601,7 +607,7 @@ impl<'a> Reader<'a> {
         r.lost = r.folders.len() > MOST_MOVES || !r.folders.iter().all(plain);
         if !r.folders.is_empty() && !r.lost {
             let names: Vec<&str> = r.folders.iter().map(|f| f.text.as_str()).collect();
-            r.places = Places::of(here, &names);
+            r.places = Places::of(here, &names, script.goes_first && names.len() == 1);
         }
         r
     }
@@ -728,11 +734,19 @@ impl<'a> Reader<'a> {
     /// The word with its variables filled in, or `None` if that is a place that is asked about.
     fn fill(&self, w: &Word, way: &BTreeMap<&str, Option<&Word>>) -> Option<Arg> {
         let mut text = w.text.clone();
-        let mut any = w.runs;
+        let (mut any, mut open) = (w.runs, w.runs);
         let mut many = w.glob || w.braces;
+        // Behind the name of a folder that nobody knows from here there may be a file with keys.
+        let ends = |after: &str| {
+            let end = after.contains('/').then(|| after.replace(['"', '\''], ""));
+            end.is_some_and(|e| self.keys.ends(&self.places, &e))
+        };
         // Behind a folder of the project a name from a list of its files is one of them.
         let behind = |before: &str, after: &str| {
-            !before.contains('$') && !after.contains("..") && self.places.stays(before)
+            !before.contains('$')
+                && !after.contains("..")
+                && self.places.stays(before)
+                && (self.anywhere || !ends(after))
         };
         let mut unknown = w.text.split_once("$(…)").is_some_and(|(before, after)| {
             !(behind(before, after) && w.from.iter().all(|f| self.lists(f)))
@@ -756,7 +770,7 @@ impl<'a> Reader<'a> {
                     }
                 }
                 Some(None) => {
-                    any = true;
+                    (any, open) = (true, true);
                     unknown |= self.given.get(v.name.as_str()).is_some_and(|given| {
                         !(behind(&text[..v.at.start], &text[v.at.end..])
                             && given.iter().all(|w| self.listed(w)))
@@ -769,6 +783,7 @@ impl<'a> Reader<'a> {
                     let pattern = value.glob || patterned(&value.text);
                     let splits = !v.quoted && value.text.contains(' ');
                     any |= (pattern && !v.quoted) || splits;
+                    open |= (pattern && !v.quoted) || splits;
                     many |= pattern;
                     unknown |= splits;
                 }
@@ -799,6 +814,7 @@ impl<'a> Reader<'a> {
             unknown,
             quoted: w.quoted,
             any,
+            open,
             many,
         })
     }
@@ -831,13 +847,52 @@ impl<'a> Reader<'a> {
             })
     }
 
+    /// What a program gets for `args`.
+    fn given<'b>(&self, args: &'b [Arg]) -> Vec<Given<'b>> {
+        let mut out = Vec::new();
+        for a in args {
+            // A file may have the name of an option with a pattern in it.
+            let named = a.many && a.text.starts_with('-') && self.places.is_there(&a.text);
+            out.extend(a.spelled.iter().map(|text| Given {
+                text,
+                open: a.open || named,
+                many: a.many,
+            }));
+        }
+        out
+    }
+
+    /// The same for `rg`, which also goes by a file of the user's.
+    fn given_rg<'b>(&self, args: &'b [Arg], rc: &'b str) -> Vec<Given<'b>> {
+        let lines = rc.lines().map(str::trim);
+        let own = lines.filter(|l| !l.is_empty() && !l.starts_with('#'));
+        let own = own.map(|text| Given {
+            text,
+            open: false,
+            many: false,
+        });
+        own.chain(self.given(args)).collect()
+    }
+
+    fn ripgreprc(&self) -> String {
+        let at = self.here.ripgreprc;
+        if at.is_empty() {
+            return String::new();
+        }
+        fs::read_to_string(self.here.cwd.join(at)).unwrap_or_default()
+    }
+
     /// Whether a search that `args` say this to goes through a file of the project with keys.
-    fn finds_keys(&self, how: &How, args: &[Arg]) -> bool {
-        let words: Vec<&str> = args
-            .iter()
-            .flat_map(|a| a.spelled.iter().map(String::as_str))
-            .collect();
-        !self.anywhere && self.keys.shows(&self.places, how, &words)
+    fn finds_keys(&self, what: What, args: &[Arg]) -> bool {
+        if self.anywhere {
+            return false;
+        }
+        let rc = self.ripgreprc();
+        let words = match what {
+            What::Search(Tool::Rg) => self.given_rg(args, &rc),
+            _ => self.given(args),
+        };
+        self.keys.shows(&self.places, what, &words)
     }
 
     /// Whether the command that `args` are tells names of files and nothing else, or picks some of
@@ -850,38 +905,35 @@ impl<'a> Reader<'a> {
         // A link in a project that nobody vouches for may lead anywhere.
         let follow = !self.here.trusted;
         let within = |all: &[Arg]| {
+            let word = |a: &&Arg| !(a.spares || a.text.starts_with('-'));
             !self.places.holds(".", false, follow)
-                && all
+                && !all
                     .iter()
-                    .all(|a| a.text.starts_with('-') || !self.places.holds(&a.text, a.many, follow))
+                    .filter(word)
+                    .any(|a| self.places.holds(&a.text, a.many, follow))
         };
         match first.text.as_str() {
             "find" => {
                 !texts.iter().any(|t| matches!(*t, "-printf" | "-ls"))
                     && within(args)
-                    && !self.finds_keys(&FIND_NAMES, args)
+                    && !self.finds_keys(What::Find, args)
             }
-            "fd" => within(args) && !self.finds_keys(&FD, args),
-            "ls" => within(args) && !self.finds_keys(&LS, args),
+            "fd" => within(args) && !self.finds_keys(What::Search(Tool::Fd), args),
+            "ls" => within(args) && !self.finds_keys(What::Search(Tool::Ls), args),
             "rg" => {
-                names_files(&texts, "liIwFxvsuHSU.", "gteT")
+                names_files(&texts, "liInwFxvsuHSU.", "gteT")
                     && within(args)
-                    && !self.finds_keys(&RG, args)
+                    && !self.finds_keys(What::Search(Tool::Rg), args)
             }
-            "grep" | "egrep" | "fgrep" if names_files(&texts, "lLrRiIwFExvsP", "e") => {
-                within(args) && !(recursive(&texts) && self.finds_keys(&GREP, args))
+            "grep" | "egrep" | "fgrep" if names_files(&texts, "lLrRiInwFExvsP", "e") => {
+                within(args)
+                    && !(recursive(&texts) && self.finds_keys(What::Search(Tool::Grep), args))
             }
             "git" => match texts.split_first() {
                 Some((&"ls-files", rest)) => {
-                    let others = ["-o", "--others", "-i", "--ignored"];
-                    let how = if rest.iter().any(|t| others.contains(t)) {
-                        &GIT_OTHERS
-                    } else {
-                        &GIT_NAMES
-                    };
                     !rest.iter().any(|t| t.starts_with("--format"))
                         && within(&[])
-                        && !self.finds_keys(how, &args[1..])
+                        && !self.finds_keys(What::Git(Ask::Files), &args[1..])
                 }
                 Some((&"diff", rest)) => {
                     rest.contains(&"--name-only")
@@ -890,12 +942,12 @@ impl<'a> Reader<'a> {
                                 || t.starts_with("--diff-filter=")
                         })
                         && within(&[])
-                        && !self.finds_keys(&GIT_NAMES, &args[1..])
+                        && !self.finds_keys(What::Git(Ask::Changes), &args[1..])
                 }
                 Some((&"grep", rest)) => {
-                    names_files(rest, "lLiIwFEvP", "e")
+                    names_files(rest, "lLiInwFEvP", "e")
                         && within(&[])
-                        && !self.finds_keys(&GIT_GREP, &args[1..])
+                        && !self.finds_keys(What::Git(Ask::Grep), &args[1..])
                 }
                 Some((&"rev-parse", rest)) => rest == ["--show-toplevel"],
                 _ => false,
@@ -915,7 +967,8 @@ impl<'a> Reader<'a> {
     /// Whether `a`, a word of a command that prints what is in files, leads to one that is asked
     /// about or to one that nobody can tell.
     fn shows(&self, a: &Arg) -> bool {
-        if self.anywhere || a.spares {
+        // What says to leave out `x` may be the name of a file, too.
+        if self.anywhere || (a.spares && !self.places.is_there(&a.text)) {
             return false;
         }
         let leads = |t: &str| {
@@ -939,6 +992,11 @@ impl<'a> Reader<'a> {
         let blind = NAMES_ONLY.contains(&name) || name == "echo";
         (!moved || blind && c.redirects.iter().all(|r| r.writes))
             && (BUILT_IN.contains(&name) || !self.places.may_stand_in())
+    }
+
+    /// Whether `to` is in cheaphand's own folder, which nothing changes without a question.
+    pub fn is_own(&self, to: &Path) -> bool {
+        self.places.is_own(to)
     }
 
     /// Whether a copy of what `w` names, a word without variables, would show a place with secrets.
@@ -966,10 +1024,15 @@ impl<'a> Reader<'a> {
             })
         };
         let grep = matches!(name, "grep" | "egrep" | "fgrep");
+        let rc = self.ripgreprc();
+        // Where `rg` is told no place, it reads what it is fed.
+        let rg = (name == "rg").then(|| Search::read(Tool::Rg, &self.given_rg(args, &rc)));
+        let fed = fed && rg.as_ref().is_some_and(|s| s.places.is_empty());
+        let is = |sub: &str| args.iter().any(|a| a.text == sub);
         let (deep, follow) = match name {
-            "rg" => (true, has(&["--follow"], &['L'])),
+            "rg" => (true, rg.is_some_and(|s| s.follow)),
             "diff" => (true, true),
-            "git" => (args.iter().any(|a| a.text == "diff"), false),
+            "git" => (is("diff") || is("--no-index"), false),
             _ if grep => (
                 has(&["--r", "--d"], &['r', 'R', 'd']),
                 has(&["--d"], &['R']),
@@ -977,41 +1040,56 @@ impl<'a> Reader<'a> {
             _ => (false, false),
         };
         let seeks = match name {
-            "rg" => (!fed || args.iter().filter(|a| !a.text.starts_with('-')).count() > 1)
-                .then_some((&RG, args)),
-            "diff" => Some((&DIFF, args)),
+            "rg" => (!fed).then_some((What::Search(Tool::Rg), args)),
+            "diff" => Some((What::Search(Tool::Diff), args)),
             "git" => args
                 .iter()
-                .position(|a| matches!(a.text.as_str(), "grep" | "--no-index"))
-                .map(|i| {
-                    let how = if args[i].text == "grep" {
-                        &GIT_GREP
+                .position(|a| matches!(a.text.as_str(), "grep" | "diff"))
+                .and_then(|i| {
+                    let rest = &args[i + 1..];
+                    let what = if args[i].text == "grep" {
+                        What::Git(Ask::Grep)
                     } else {
-                        &DIFF
+                        What::Folders
                     };
-                    (how, &args[i + 1..])
+                    (args[i].text == "grep" || self.compares_folders(rest)).then_some((what, rest))
                 }),
-            _ if grep && deep => Some((&GREP, args)),
+            _ if grep && deep => Some((What::Search(Tool::Grep), args)),
             _ => None,
         };
-        if seeks.is_some_and(|(how, args)| self.finds_keys(how, args)) {
+        if seeks.is_some_and(|(what, args)| self.finds_keys(what, args)) {
             return true;
         }
         if !deep {
             return false;
         }
-        // The first word may be the pattern and no folder, unless an option brings that.
+        // The first word may be the pattern and no folder, unless an option brings that or the shell
+        // makes more than one of it.
         let brought = has(&["--reg", "--f"], &['e', 'f']);
-        let skip = usize::from((grep || name == "rg") && !brought);
         let others = args
             .iter()
             .filter(|a| !a.text.starts_with('-') && !a.spares)
-            .skip(skip);
-        let here = (grep || name == "rg") && !(fed && name == "rg");
+            .enumerate()
+            .filter(|(i, a)| *i > 0 || brought || a.many || !(grep || name == "rg"))
+            .map(|(_, a)| a);
+        let here = (grep || name == "rg") && !fed;
         (here && self.places.holds(".", false, follow))
             || others
                 .flat_map(|a| a.spelled.iter().map(move |t| (t, a.many)))
                 .any(|(t, many)| self.places.holds(t, many, follow))
+    }
+
+    /// Whether `git diff` with these words holds two folders against each other, as `diff -r` does,
+    /// whatever Git has of them.
+    fn compares_folders(&self, args: &[Arg]) -> bool {
+        let words: Vec<_> = args.iter().filter(|a| !a.text.starts_with('-')).collect();
+        let elsewhere = || {
+            !self.places.project().join(".git").exists()
+                || words
+                    .iter()
+                    .any(|a| self.places.is_outside(&a.text, a.many))
+        };
+        args.iter().any(|a| a.text == "--no-index") || (words.len() > 1 && elsewhere())
     }
 
     /// Whether `name` is the program that the user has, and none of the project's.
@@ -1066,7 +1144,9 @@ impl<'a> Reader<'a> {
         if !args.iter().all(Arg::reads_file) || !self.usual(name) {
             return false;
         }
-        if name != "xargs" && self.opens(name, args, c.input.is_some()) {
+        // Something else may take the place of what the pipe brings.
+        let fed = c.input.is_some() && !c.given && c.redirects.iter().all(|r| r.writes);
+        if name != "xargs" && self.opens(name, args, fed) {
             return false;
         }
         if ANYHOW.contains(&name) {
@@ -1136,9 +1216,24 @@ impl<'a> Reader<'a> {
         // `{}` in the middle of a word.
         let filled = rest.iter().all(|a| {
             let at = mark.and_then(|m| a.text.split_once(m));
-            at.is_none_or(|(before, after)| !after.contains("..") && self.places.stays(before))
+            at.is_none_or(|(before, after)| {
+                let ends = after.contains('/') && self.keys.ends(&self.places, after);
+                !after.contains("..") && self.places.stays(before) && !ends
+            })
         });
-        named && filled && !self.opens(name, rest, true)
+        // What it is fed may be folders, and is in the project.
+        let more = Arg {
+            text: ".".to_owned(),
+            spelled: vec![".".to_owned()],
+            unknown: false,
+            quoted: false,
+            spares: false,
+            any: false,
+            open: false,
+            many: false,
+        };
+        let all = [rest, &[more]].concat();
+        named && filled && !self.opens(name, &all, true)
     }
 
     /// Git runs programs that a repository's settings name, so it has to be the one that the
@@ -1841,5 +1936,7 @@ fn tame_settings(text: &str) -> bool {
 
 #[cfg(test)]
 mod attacks;
+#[cfg(test)]
+mod searches;
 #[cfg(test)]
 mod tests;

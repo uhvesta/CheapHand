@@ -11,7 +11,7 @@ use cheaphand_protocol::{AgentMode, Keep, Permissions, Rule, Verdict};
 use thiserror::Error;
 
 use crate::glob::fits;
-use crate::shell::{self, Here, Reader, Script, Simple, Word};
+use crate::shell::{self, Here, Look, Reader, Script, Simple, Word};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RuleError {
@@ -183,15 +183,20 @@ pub struct Ground {
     pub kept: PathBuf,
     /// Where commands look for programs: what `PATH` holds.
     pub path: String,
+    /// The file with options for every `rg`: what `RIPGREP_CONFIG_PATH` holds.
+    pub ripgreprc: String,
 }
 
 impl Ground {
-    fn here(&self) -> Here<'_> {
+    /// `look` keeps what is seen of the project while one call is judged.
+    fn here<'a>(&'a self, look: &'a Look) -> Here<'a> {
         Here {
             cwd: &self.cwd,
             home: &self.user_home,
             own: &self.home,
             path: &self.path,
+            ripgreprc: &self.ripgreprc,
+            look,
             trusted: self.trusted,
         }
     }
@@ -327,7 +332,7 @@ impl Rules {
         // A tool for files may do what a command could with the same file.
         if let Some((path, writes)) = call.file {
             let page = !writes && shell::is_page(path, &ground.kept);
-            let secret = !page && shell::opens_secret(path, ground.here());
+            let secret = !page && shell::opens_secret(path, ground.here(&Look::default()));
             if !writes {
                 return if secret {
                     ask("It reads where keys or passwords are kept.".to_owned())
@@ -358,9 +363,11 @@ impl Rules {
         ground: &Ground,
     ) -> Judgement {
         let whole = call.detail;
+        let look = Look::default();
+        let here = ground.here(&look);
         let ask = |why: String| Judgement::Ask {
             why,
-            suggest: self.suggest(s, whole, ground),
+            suggest: self.suggest(s, whole, ground, here),
         };
         let named = |v| {
             self.of(v)
@@ -372,7 +379,7 @@ impl Rules {
             }
         }
         // It may hold such a command where it can't be seen for sure.
-        let reader = Reader::of(s, ground.here());
+        let reader = Reader::of(s, here);
         let around = s.commands.iter().any(|c| {
             shell::bared(c)
                 .first()
@@ -415,20 +422,15 @@ impl Rules {
                 suggest: Vec::new(),
             };
         }
-        if self.allowed(s, whole, ground) {
+        if self.allowed(s, whole, ground, here) {
             return Judgement::Run;
         }
         // A search that comes past a file with keys isn't worth a question: the model can leave that
         // out, and where it means the file it names it.
         if permissions != Permissions::All {
-            let keys = shell::keys_shown(s, ground.here());
-            if !keys.is_empty() {
-                return Judgement::Refuse {
-                    why: format!(
-                        "It would show what is in {}, where keys or passwords are kept. Leave that out (--exclude=NAME for grep, -g '!NAME' for rg, ! -name NAME for find, -- ':!NAME' for git), or, if you need it, read that file by its name; the user is asked then.",
-                        keys.join(", ")
-                    ),
-                };
+            let keys = shell::keys_shown(s, here);
+            if !keys.names.is_empty() {
+                return Judgement::Refuse { why: keys.told() };
             }
         }
         let secret = shell::names_secrets(s, whole);
@@ -438,14 +440,14 @@ impl Rules {
         match permissions {
             Permissions::All => Judgement::Run,
             Permissions::Edits | Permissions::Auto
-                if !secret && shell::only_edits(s, ground.here(), &ground.roots) =>
+                if !secret && shell::only_edits(s, here, &ground.roots) =>
             {
                 Judgement::Run
             }
             Permissions::Auto => Judgement::Judge {
-                suggest: self.suggest(s, whole, ground),
+                suggest: self.suggest(s, whole, ground, here),
             },
-            _ if shell::only_looks(s, ground.here()) => ask(if secret {
+            _ if shell::only_looks(s, here) => ask(if secret {
                 "It reads where keys or passwords are kept.".to_owned()
             } else {
                 "It may read where keys or passwords are kept.".to_owned()
@@ -455,7 +457,7 @@ impl Rules {
     }
 
     /// Whether rules and what only reads cover every part.
-    fn allowed(&self, s: &Script, whole: &str, ground: &Ground) -> bool {
+    fn allowed(&self, s: &Script, whole: &str, ground: &Ground, here: Here<'_>) -> bool {
         let rules: Vec<_> = self
             .of(Verdict::Allow)
             .filter(|r| r.fits_tool("bash"))
@@ -470,28 +472,28 @@ impl Rules {
         {
             return true;
         }
-        let reader = Reader::of(s, ground.here());
+        let reader = Reader::of(s, here);
         if !reader.understood() {
             return false;
         }
         let open = !shell::names_secrets(s, whole);
-        if open && shell::only_reads(s, ground.here()) {
+        if open && shell::only_reads(s, here) {
             return true;
         }
         if let Some((s, whole)) = shell::without_pages(s, whole, &ground.kept)
             && !shell::names_secrets(&s, &whole)
-            && shell::only_reads(&s, ground.here())
+            && shell::only_reads(&s, here)
         {
             return true;
         }
         s.commands
             .iter()
-            .all(|c| part_allowed(&rules, &reader, s, c, open, ground))
+            .all(|c| part_allowed(&rules, &reader, s, c, open, (ground, here)))
     }
 
     /// The rules that would let this through: one for each part that isn't allowed yet, or the whole
     /// command where its parts say too little.
-    fn suggest(&self, s: &Script, whole: &str, ground: &Ground) -> Vec<String> {
+    fn suggest(&self, s: &Script, whole: &str, ground: &Ground, here: Here<'_>) -> Vec<String> {
         let exact = || {
             let t = whole.trim();
             if t.contains(['\n', '*', '(', ')', ',']) || t.len() > 200 {
@@ -500,7 +502,7 @@ impl Rules {
                 vec![format!("bash({t})")]
             }
         };
-        let reader = Reader::of(s, ground.here());
+        let reader = Reader::of(s, here);
         if !reader.understood() {
             return exact();
         }
@@ -513,11 +515,11 @@ impl Rules {
         for c in s
             .commands
             .iter()
-            .filter(|c| !part_allowed(&rules, &reader, s, c, open, ground))
+            .filter(|c| !part_allowed(&rules, &reader, s, c, open, (ground, here)))
         {
             let outside = c.redirects.iter().any(|r| r.writes);
             // A rule on the program would let through what this one is asked about for.
-            let special = shell::only_looks(s, ground.here()) || leaves(s, c, ground);
+            let special = shell::only_looks(s, here) || leaves(s, c, ground);
             let Some(stem) = shell::stem(c).filter(|_| !outside && !special) else {
                 return exact();
             };
@@ -538,7 +540,7 @@ fn part_allowed(
     script: &Script,
     c: &Simple,
     open: bool,
-    ground: &Ground,
+    (ground, here): (&Ground, Here<'_>),
 ) -> bool {
     let own = open && reader.settled() && reader.variables(c) && reader.words(c);
     // `bash(a b:*)` is about what the project's own `a b` does.
@@ -562,8 +564,8 @@ fn part_allowed(
         ..Script::default()
     };
     c.redirects.iter().all(|r| !r.writes)
-        || shell::only_reads(&writes, ground.here())
-        || (!own && shell::only_edits(&writes, ground.here(), &ground.roots))
+        || shell::only_reads(&writes, here)
+        || (!own && shell::only_edits(&writes, here, &ground.roots))
 }
 
 /// Options that take a command to another folder, or to settings from elsewhere.
@@ -1001,6 +1003,167 @@ mod tests {
         assert_eq!(go(&r, chat, Permissions::Ask, "edit", "/x"), Judgement::Run);
         let j = go(&r, chat, Permissions::All, "read", "/x");
         assert!(matches!(j, Judgement::Refuse { .. }));
+    }
+
+    /// What a session wrote down for its model is read without a question, and nothing else in
+    /// cheaphand's folder is read or written that way, whatever that folder is called.
+    #[test]
+    fn only_what_was_written_down_for_the_model_is_read() {
+        for name in [".cheaphand", "state"] {
+            let t = tempfile::tempdir().unwrap();
+            let top = t.path().canonicalize().unwrap();
+            let (home, work) = (top.join(name), top.join("work"));
+            let kept = home.join("sessions/1");
+            for f in [
+                "sessions/1/said.md",
+                "sessions/1/pills/a1.md",
+                "sessions/1/session.json",
+                "sessions/1/pills/x.json",
+                "sessions/2/said.md",
+                "config.json",
+                "token",
+            ] {
+                let at = home.join(f);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, "").unwrap();
+            }
+            std::fs::create_dir(&work).unwrap();
+            std::fs::write(work.join("a"), "").unwrap();
+            let link =
+                |to: &str, at: PathBuf| std::os::unix::fs::symlink(home.join(to), at).unwrap();
+            link("token", kept.join("pills/b2.md"));
+            link("sessions/1/said.md", work.join("said"));
+            let ground = Ground {
+                cwd: work.clone(),
+                user_home: top.clone(),
+                // A chat beside a session has its own folder among them.
+                roots: vec![work.clone(), kept.clone()],
+                trusted: true,
+                home: home.clone(),
+                kept: kept.clone(),
+                path: "/usr/bin:/bin".into(),
+                ..Ground::default()
+            };
+            let go = |tool: &str, detail: &str, file: Option<(&str, bool)>| {
+                let call = Call {
+                    tool,
+                    detail,
+                    file,
+                    must_ask: false,
+                };
+                let r = Rules::default();
+                r.judge(call, AgentMode::Chat, Permissions::Edits, &ground) == Judgement::Run
+            };
+            let dir = kept.display().to_string();
+            let page = format!("{dir}/said.md");
+            for s in [
+                "cat @P",
+                "grep -n foo @P",
+                "grep -n foo @P @D/pills/a1.md | head -5",
+                "sed -n 1,20p '@P'",
+                "tail -n 5 < @P",
+            ] {
+                let s = s.replace("@P", &page).replace("@D", &dir);
+                assert!(go("bash", &s, None), "{s}");
+            }
+            for s in [
+                "cat @D/session.json",
+                "cat @D/pills/b2.md",
+                "cat @D/pills/x.json",
+                "cat @P @D/session.json",
+                "cat @P; cat @D/session.json",
+                "cat @P/../session.json",
+                "cat @D/said.*",
+                "cat @D/*",
+                "cat @D/pills/*.md",
+                "cat @D/pills/../session.json",
+                "cat @D/{said.md,session.json}",
+                "cat @PD/session.json",
+                "x=@P; cat @D/../2/said.md",
+                "cat @D/../2/said.md",
+                "cat @D/../../token",
+                "cat @H/token",
+                "cat @H/config.json",
+                "grep -r foo @D",
+                "grep -r foo @H",
+                "grep -rn foo @P @D",
+                "grep -rn foo --include=said.md @D",
+                "rg foo @D",
+                "rg foo @P @H",
+                "find @D -name '*.json' | xargs cat",
+                "diff @P @D/session.json",
+                "diff -r @D .",
+                "cd @D && cat said.md session.json",
+                "cd @D; cat session.json",
+                "cat @P | tee @P",
+                "echo x > @P",
+                "echo x >> @P",
+                "tee @P < a",
+                "cat a > @D/pills/a1.md",
+                "cp a @P",
+                "cp @P @D/session.json",
+                "mv a @P",
+                "rm @P",
+                "sed -i s/a/b/ @P",
+                "touch @D/pills/c3.md",
+                "mkdir @D/x",
+                "echo x > @D/session.json",
+                "echo x > @H/config.json",
+                "cd @D && echo x > session.json",
+                "echo x > said",
+                "ln -s @H/token @D/pills/d4.md",
+            ] {
+                let s = s.replace("@P", &page).replace("@D", &dir);
+                let s = s.replace("@H", &home.display().to_string());
+                assert!(!go("bash", &s, None), "{s}");
+            }
+            // Nor for a session that was started in there, but for the checkout of a pull request.
+            for (cwd, s, runs) in [
+                ("", "cat token", false),
+                ("sessions", "cat 2/said.md", false),
+                ("", "grep -r foo .", false),
+                ("sessions/2", "cat said.md", false),
+                ("pulls", "cat 7.json", false),
+                ("spaces/1/shop", "cat b", true),
+                ("spaces/1/shop", "echo x > b", true),
+                ("spaces/1/shop", "cat ../../../sessions/2/said.md", false),
+                ("spaces", "cat ../token", false),
+            ] {
+                let cwd = home.join(cwd);
+                std::fs::create_dir_all(&cwd).unwrap();
+                std::fs::write(home.join("spaces/1/shop/b"), "").ok();
+                let ground = Ground {
+                    roots: vec![cwd.clone()],
+                    cwd,
+                    ..ground.clone()
+                };
+                let call = Call {
+                    tool: "bash",
+                    detail: s,
+                    file: None,
+                    must_ask: false,
+                };
+                let r = Rules::default();
+                let j = r.judge(call, AgentMode::Chat, Permissions::Edits, &ground);
+                assert_eq!(j == Judgement::Run, runs, "{name} {s}: {j:?}");
+            }
+            for (f, writes, runs) in [
+                ("said.md", false, true),
+                ("pills/a1.md", false, true),
+                ("said.md", true, false),
+                ("pills/a1.md", true, false),
+                ("session.json", false, false),
+                ("session.json", true, false),
+                ("pills/b2.md", false, false),
+                ("pills/../session.json", false, false),
+                ("../2/said.md", false, false),
+                ("../../token", false, false),
+            ] {
+                let path = kept.join(f).display().to_string();
+                let tool = if writes { "write" } else { "read" };
+                assert_eq!(go(tool, "", Some((&path, writes))), runs, "{tool} {path}");
+            }
+        }
     }
 
     #[test]

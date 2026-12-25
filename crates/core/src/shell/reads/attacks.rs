@@ -69,6 +69,8 @@ impl Ground {
             home: &self.home,
             own: &own,
             path,
+            ripgreprc: "",
+            look: Look::kept(),
             trusted,
         };
         let p = parse(s);
@@ -515,14 +517,19 @@ fn a_search_leaves_keys_out() {
     for l in ["note", "vars", "theme"] {
         fs::rename(g.project.join(l), g.home.join(l)).unwrap();
     }
-    let index = b"DIRC\0\0\0\x02..conf/id_rsa\0..src/lib.rs\0";
-    fs::write(g.project.join(".git/index"), index).unwrap();
+    for args in [&["init", "-q"][..], &["add", "conf/id_rsa", "src"]] {
+        let mut git = Command::new("git");
+        let done = git.current_dir(&g.project).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
     let own = g.home.join("own");
     let here = Here {
         cwd: &g.project,
         home: &g.home,
         own: &own,
         path: "/usr/bin:/bin",
+        ripgreprc: "",
+        look: Look::kept(),
         trusted: true,
     };
     let all = ".env conf/credentials.json conf/id_rsa";
@@ -552,7 +559,7 @@ fn a_search_leaves_keys_out() {
         ("for f in $(ls conf); do cat conf/$f; done", conf),
     ] {
         assert!(!g.runs(true, here.path, s), "{s}");
-        let mut shown = keys_shown(&parse(s), here);
+        let mut shown = keys_shown(&parse(s), here).names;
         for k in &mut shown {
             *k = k
                 .trim_start_matches("./")
@@ -592,7 +599,7 @@ fn a_search_leaves_keys_out() {
         "git ls-files",
     ] {
         assert!(g.runs(true, here.path, s), "{s}");
-        assert!(keys_shown(&parse(s), here).is_empty(), "{s}");
+        assert!(keys_shown(&parse(s), here).names.is_empty(), "{s}");
     }
 }
 

@@ -261,11 +261,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     make_home(&user.home);
     let mut kit = Kit::gather(&user, &s.env, &s.cwd);
     let root = kit.place.root().to_owned();
-    let c = if kit.place.trusted && kit.changed.is_empty() {
-        user.in_project(&root)
-    } else {
-        user
-    };
+    let c = kit.settings.take().unwrap_or(user);
     let known = if s.resume.is_empty() {
         None
     } else {
@@ -345,7 +341,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         }
     }
     let hook_dirs = kit
-        .hooks(&c.home.join("cache/hooks"))
+        .hooks(&c.home)
         .map_err(|e| CantStart(format!("The plugins' hooks can't be prepared: {e}.")))?;
     kit.notes.extend(
         c.notes
@@ -438,6 +434,11 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         home: c.home.clone(),
         kept: session_dir(&c.home, &id),
         path: s.env.get("PATH").cloned().unwrap_or_default(),
+        ripgreprc: s
+            .env
+            .get("RIPGREP_CONFIG_PATH")
+            .cloned()
+            .unwrap_or_default(),
     };
     if beside {
         core.ground.roots.push(session_dir(&c.home, &id));

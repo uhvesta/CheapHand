@@ -14,6 +14,8 @@ fn at(cwd: &Path) -> Here<'_> {
         home: Path::new("/home/me"),
         own: Path::new(""),
         path: "",
+        ripgreprc: "",
+        look: Look::kept(),
         trusted: true,
     }
 }

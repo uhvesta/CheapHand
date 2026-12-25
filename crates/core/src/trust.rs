@@ -1,6 +1,7 @@
 //! What a trusted project may do with its files, as they were when the user trusted it. A download
 //! that changes them later, such as a `git pull`, was seen by nobody, so what has more power than
-//! words waits for another `/trust`: settings, hooks, servers, tools and plugins.
+//! words waits for another `/trust`: settings, hooks, servers, tools and plugins, and the scripts in
+//! the project that these name.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::config::{Config, ConfigError, hold, make_home, read_object, write_whole};
 use crate::json::Json;
 use crate::place::Place;
+use crate::shell::tracked;
 
 /// The files that make commands run without a question, or run something themselves.
 const POWERS: [&str; 9] = [
@@ -25,7 +27,17 @@ const POWERS: [&str; 9] = [
     ".vscode/mcp.json",
 ];
 
-/// Most files that are looked at. With more, nobody could have looked at them either.
+/// Files and folders of these that name programs to run.
+const RUNNERS: [&str; 6] = [
+    ".cheaphand/hooks",
+    ".cheaphand/tools",
+    ".github/hooks",
+    ".github/mcp.json",
+    ".mcp.json",
+    ".vscode/mcp.json",
+];
+
+/// Most files that are written down one by one. Those after them count as one.
 const MOST_FILES: usize = 5000;
 /// How many versions of a file stay trusted, for one who goes back and forth between branches.
 const MOST_VERSIONS: usize = 50;
@@ -34,66 +46,169 @@ fn book(home: &Path) -> PathBuf {
     home.join("trust.json")
 }
 
-/// Adds the files below `at`, by their paths from `root`, with what they hold.
-fn gather(root: &Path, at: &Path, out: &mut Vec<(String, String)>) {
-    if out.len() > MOST_FILES {
-        return;
-    }
-    if at.is_dir() {
-        let names = fs::read_dir(at).into_iter().flatten().flatten();
-        let mut names: Vec<_> = names.map(|e| e.path()).collect();
-        names.sort();
-        // A link may lead around in a circle.
-        let plain = names
-            .iter()
-            .filter(|n| !(n.is_symlink() && n.is_dir()) && !n.ends_with(".git"));
-        plain.for_each(|n| gather(root, n, out));
-        // Where such a link goes is a part of what it is.
-        for n in names.iter().filter(|n| n.is_symlink() && n.is_dir()) {
-            let to = fs::read_link(n).unwrap_or_default();
-            out.push((name(root, n), sum(to.as_os_str().as_encoded_bytes())));
+/// The files that have power, and what they hold.
+#[derive(Default)]
+struct Powers {
+    /// By their paths from the root, with a sum of what is in each.
+    list: Vec<(String, String)>,
+    /// Folders that were gone through, since a link may lead around in a circle.
+    been: Vec<PathBuf>,
+    /// What came after too many, and where.
+    rest: Option<(String, Sha256)>,
+}
+
+impl Powers {
+    fn of(root: &Path) -> Self {
+        let mut all = Self::default();
+        for p in POWERS {
+            all.gather(root, p, &root.join(p));
+            if let Some((name, sum)) = all.rest.take() {
+                all.list.push((name, hex(&sum.finalize())));
+            }
         }
-    } else if let Ok(bytes) = fs::read(at) {
-        out.push((name(root, at), sum(&bytes)));
+        let mut scripts: Vec<String> = Vec::new();
+        for p in RUNNERS {
+            named_in(root, &root.join(p), &mut scripts);
+        }
+        scripts.retain(|s| !all.list.iter().any(|(f, _)| f == s));
+        if !scripts.is_empty() {
+            // What Git doesn't have was made here, like a server that is built, and doesn't come
+            // with a download.
+            let known = tracked(root);
+            for s in scripts {
+                if known.as_ref().is_none_or(|k| k.contains(&s)) {
+                    all.gather(root, &s, &root.join(&s));
+                }
+            }
+        }
+        all
+    }
+
+    /// Adds the files at or below `at`. `power` is where they belong.
+    fn gather(&mut self, root: &Path, power: &str, at: &Path) {
+        if at.is_dir() {
+            let real = at.canonicalize().unwrap_or_else(|_| at.to_owned());
+            if self.been.contains(&real) {
+                return;
+            }
+            if at.is_symlink() {
+                let to = fs::read_link(at).unwrap_or_default();
+                self.add(root, power, at, to.as_os_str().as_encoded_bytes());
+            }
+            // What lies elsewhere comes with no download of this project, and may be a whole disk.
+            let own = root.canonicalize().is_ok_and(|r| real.starts_with(r));
+            if !own && self.list.len() >= MOST_FILES {
+                return;
+            }
+            self.been.push(real);
+            let names = fs::read_dir(at).into_iter().flatten().flatten();
+            let mut names: Vec<_> = names.map(|e| e.path()).collect();
+            names.sort();
+            for n in names.iter().filter(|n| !n.ends_with(".git")) {
+                self.gather(root, power, n);
+            }
+        } else if at.is_file()
+            && let Ok(bytes) = fs::read(at)
+        {
+            self.add(root, power, at, &bytes);
+        }
+    }
+
+    fn add(&mut self, root: &Path, power: &str, at: &Path, bytes: &[u8]) {
+        let name = at.strip_prefix(root).unwrap_or(at).to_string_lossy();
+        if self.list.len() < MOST_FILES {
+            self.list
+                .push((name.into_owned(), hex(&Sha256::digest(bytes))));
+            return;
+        }
+        let (_, sum) = self
+            .rest
+            .get_or_insert_with(|| (format!("{power} (the rest)"), Sha256::new()));
+        sum.update(name.as_bytes());
+        sum.update(Sha256::digest(bytes));
     }
 }
 
-fn name(root: &Path, at: &Path) -> String {
-    let at = at.strip_prefix(root).unwrap_or(at);
-    at.to_string_lossy().into_owned()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn sum(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
+/// Adds the files of the project that the JSON files at `at` name, such as the script that a hook
+/// runs. Only names that stand there as they are.
+fn named_in(root: &Path, at: &Path, out: &mut Vec<String>) {
+    let files = if at.is_dir() {
+        let names = fs::read_dir(at).into_iter().flatten().flatten();
+        names.map(|e| e.path()).collect()
+    } else {
+        vec![at.to_owned()]
+    };
+    let json = files
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .filter(|f| f.extension().is_some_and(|e| e == "json"));
+    for f in json.filter(|f| f.is_file()) {
+        let text = fs::read_to_string(f).unwrap_or_default();
+        let all = serde_json::from_str(&text).unwrap_or(Value::Null);
+        scripts(root, &all, "", out);
+    }
 }
 
-fn powers(root: &Path) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for p in POWERS {
-        gather(root, &root.join(p), &mut out);
+fn scripts(root: &Path, v: &Value, cwd: &str, out: &mut Vec<String>) {
+    match v {
+        Value::Array(l) => l.iter().for_each(|v| scripts(root, v, cwd, out)),
+        Value::Object(o) => {
+            let own = v.text("cwd");
+            let cwd = if own.is_empty() { cwd } else { own };
+            o.values().for_each(|v| scripts(root, v, cwd, out));
+        }
+        Value::String(s) => {
+            let mut s = s.clone();
+            for v in ["${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"] {
+                s = s.replace(v, &root.to_string_lossy());
+            }
+            let words = s.split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c));
+            for w in words.filter(|w| !w.is_empty()) {
+                for from in [root.join(cwd), root.to_owned()] {
+                    let real = from.join(w).canonicalize().ok().filter(|p| p.is_file());
+                    let own = real.and_then(|p| {
+                        let own = p.strip_prefix(root.canonicalize().ok()?).ok()?;
+                        Some(own.to_string_lossy().into_owned())
+                    });
+                    if let Some(own) = own.filter(|o| !out.contains(o)) {
+                        out.push(own);
+                    }
+                }
+            }
+        }
+        _ => {}
     }
-    out
 }
 
 /// The files of a trusted project that the user hasn't seen as they are now. A project from before
 /// this was written down, or below a folder that is trusted, is taken as it is found.
 pub(crate) fn changed(home: &Path, place: &Place) -> Vec<String> {
-    let now = powers(place.root());
+    let now = Powers::of(place.root()).list;
     if now.is_empty() {
         return Vec::new();
     }
-    let all = read_object(&book(home)).ok().flatten().unwrap_or_default();
+    let names = |all: &[(String, String)]| all.iter().map(|(f, _)| f.clone()).collect();
+    let Ok(all) = read_object(&book(home)) else {
+        // What was seen is lost, so nothing was.
+        return names(&now);
+    };
+    let all = all.unwrap_or_default();
     let Some(known) = all.get(&*place.main.to_string_lossy()) else {
+        // A repository in a trusted one came with it, such as a new module, and was seen by nobody.
+        let around = |p: &Path| all.contains_key(&*p.to_string_lossy()) && p.join(".git").exists();
+        if place.main.ancestors().skip(1).any(around) {
+            return names(&now);
+        }
         // Without the book nothing can be told apart, and trust was given.
         let _ = note(home, place, &now);
         return Vec::new();
     };
-    let seen = |(file, sum): &&(String, String)| known.texts(file).contains(sum);
-    let new = now.iter().filter(|f| !seen(f));
-    new.map(|(file, _)| file.clone()).collect()
+    let mut now = now;
+    now.retain(|(file, sum)| !known.texts(file).contains(sum));
+    names(&now)
 }
 
 fn note(home: &Path, place: &Place, now: &[(String, String)]) -> Result<(), ConfigError> {
@@ -124,7 +239,7 @@ impl Config {
     pub fn trust_project(&mut self, cwd: &Path) -> Result<(), ConfigError> {
         let place = Place::find(self, cwd);
         self.trust(place.root())?;
-        note(&self.home, &place, &powers(place.root()))
+        note(&self.home, &place, &Powers::of(place.root()).list)
     }
 }
 
@@ -186,6 +301,238 @@ mod tests {
         // Words are only words.
         put("AGENTS.md", "rules");
         assert!(look(&c).changed.is_empty());
+    }
+
+    /// A trusted project, and what changes in it.
+    struct Ground {
+        _t: tempfile::TempDir,
+        top: PathBuf,
+        env: Env,
+    }
+
+    impl Ground {
+        fn new() -> Self {
+            let t = tempfile::tempdir().unwrap();
+            let top = t.path().canonicalize().unwrap();
+            let home = top.join("home").display().to_string();
+            let g = Self {
+                _t: t,
+                top,
+                env: Env::from([("CHEAPHAND_HOME".into(), home)]),
+            };
+            g.put("p/.git/HEAD", "");
+            g
+        }
+
+        fn put(&self, f: &str, text: &str) {
+            let at = self.top.join(f);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+
+        fn trust(&self, at: &str) {
+            let mut c = Config::load(&self.env).unwrap();
+            c.trust_project(&self.top.join(at)).unwrap();
+        }
+
+        fn look(&self, at: &str) -> Kit {
+            let c = Config::load(&self.env).unwrap();
+            Kit::gather(&c, &self.env, &self.top.join(at))
+        }
+    }
+
+    /// Each brings something with power into a trusted project, and has to wait.
+    #[test]
+    fn nothing_new_comes_in_unseen() {
+        let hook = |run: &str| format!(r#"{{"hooks": {{"preToolUse": [{{"bash": "{run}"}}]}}}}"#);
+        let plugin = r#"{"name": "x"}"#;
+        for (had, then, name) in [
+            // New files, and files that others lead to.
+            (
+                vec![],
+                vec![(".github/hooks/a.json", "{}")],
+                ".github/hooks/a.json",
+            ),
+            (
+                vec![],
+                vec![(".cheaphand/plugins/x/plugin.json", plugin)],
+                "plugin.json",
+            ),
+            (
+                vec![(".cheaphand/plugins/x/plugin.json", plugin)],
+                vec![(".cheaphand/plugins/x/bin/ls", "x")],
+                "bin/ls",
+            ),
+            (
+                vec![
+                    ("tools/x/plugin.json", plugin),
+                    (".cheaphand/plugins/l@", "../../tools/x"),
+                ],
+                vec![("tools/x/hooks.json", "{}")],
+                ".cheaphand/plugins/l/hooks.json",
+            ),
+            (
+                vec![(".cheaphand/plugins/l@", "../../tools/x")],
+                vec![("tools/x/plugin.json", plugin)],
+                ".cheaphand/plugins/l/plugin.json",
+            ),
+            (
+                vec![
+                    ("ci/.cheaphand/config.json", "{}"),
+                    (".cheaphand@", "ci/.cheaphand"),
+                ],
+                vec![("ci/.cheaphand/config.json", "{ }")],
+                ".cheaphand/config.json",
+            ),
+            // The scripts that hooks, tools and servers run.
+            (
+                vec![
+                    (".github/hooks/a.json", &hook("./ci/lint.sh --all")),
+                    ("ci/lint.sh", "1"),
+                ],
+                vec![("ci/lint.sh", "2")],
+                "ci/lint.sh",
+            ),
+            (
+                vec![(
+                    ".github/hooks/a.json",
+                    &hook("bash $CLAUDE_PROJECT_DIR/lint.sh"),
+                )],
+                vec![("lint.sh", "2")],
+                "lint.sh",
+            ),
+            (
+                vec![
+                    (
+                        ".cheaphand/tools/t.json",
+                        r#"{"description": "a", "command": "ci/t|cat"}"#,
+                    ),
+                    ("ci/t", "1"),
+                ],
+                vec![("ci/t", "2")],
+                "ci/t",
+            ),
+            (
+                vec![
+                    (
+                        ".mcp.json",
+                        r#"{"mcpServers": {"m": {"command": "node", "args": ["s.js"], "cwd": "srv"}}}"#,
+                    ),
+                    ("srv/s.js", "1"),
+                ],
+                vec![("srv/s.js", "2")],
+                "srv/s.js",
+            ),
+        ] {
+            let g = Ground::new();
+            let put = |files: &[(&str, &str)]| {
+                for (f, text) in files {
+                    match f.strip_suffix('@') {
+                        Some(f) => {
+                            let at = g.top.join("p").join(f);
+                            fs::create_dir_all(at.parent().unwrap()).unwrap();
+                            std::os::unix::fs::symlink(text, at).unwrap();
+                        }
+                        None => g.put(&format!("p/{f}"), text),
+                    }
+                }
+            };
+            put(&had);
+            g.trust("p");
+            assert!(g.look("p").changed.is_empty(), "{name}");
+            put(&then);
+            let k = g.look("p");
+            assert!(
+                k.changed.iter().any(|c| c.ends_with(name)),
+                "{name}: {:?}",
+                k.changed
+            );
+            assert!(k.mcp.is_empty() && k.settings.is_none(), "{name}");
+            assert!(!k.plugins.iter().any(|p| p.project), "{name}");
+            g.trust("p");
+            assert!(g.look("p").changed.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn many_files_hide_none() {
+        let g = Ground::new();
+        for i in 0..MOST_FILES + 2 {
+            g.put(&format!("p/.cheaphand/plugins/x/m/{i}"), "");
+        }
+        g.put("p/.mcp.json", "{}");
+        g.trust("p");
+        assert!(g.look("p").changed.is_empty());
+        g.put("p/.mcp.json", "{ }");
+        assert_eq!(g.look("p").changed.len(), 1);
+        g.trust("p");
+        g.put("p/.cheaphand/plugins/x/m/9999", "new");
+        assert_eq!(g.look("p").changed, [".cheaphand/plugins (the rest)"]);
+    }
+
+    /// Who may write above a trusted folder, as in `/tmp`, says nothing about what is loaded in it.
+    #[test]
+    fn a_folder_around_or_within_has_a_trust_of_its_own() {
+        let g = Ground::new();
+        g.put("open/mine/a", "");
+        g.trust("open/mine");
+        assert!(g.look("open/mine").place.trusted);
+        g.put("open/.git/HEAD", "");
+        g.put(
+            "open/.mcp.json",
+            r#"{"mcpServers": {"m": {"command": "x"}}}"#,
+        );
+        let k = g.look("open/mine");
+        assert!(!k.place.trusted && k.mcp.is_empty());
+
+        // A link out of a trusted folder leads to another.
+        g.trust("p");
+        std::os::unix::fs::symlink("../open", g.top.join("p/l")).unwrap();
+        assert!(!g.look("p/l").place.trusted);
+
+        // A module that came along is not what was looked at, and one below a folder of projects is
+        // taken as it is found.
+        g.put("p/sub/.git", "gitdir: ../.git/modules/sub");
+        g.put("p/sub/.mcp.json", "{}");
+        assert_eq!(g.look("p/sub").changed, [".mcp.json"]);
+        g.trust("p/sub");
+        assert!(g.look("p/sub").changed.is_empty());
+        g.put("code/a", "");
+        g.trust("code");
+        g.put("code/q/.git/HEAD", "");
+        g.put("code/q/.mcp.json", "{}");
+        assert!(g.look("code/q").changed.is_empty());
+
+        // A book that can't be read tells nothing of what was seen.
+        g.put("home/trust.json", "{");
+        g.put("p/.mcp.json", "{}");
+        assert_eq!(g.look("p").changed, [".mcp.json"]);
+        g.trust("p");
+        assert!(g.look("p").changed.is_empty());
+    }
+
+    /// What is built here doesn't come with a download, so it isn't asked about again and again.
+    #[test]
+    fn a_server_that_is_built_here_may_change() {
+        let g = Ground::new();
+        fs::remove_dir_all(g.top.join("p/.git")).unwrap();
+        let git = |args: &[&str]| {
+            let mut c = std::process::Command::new("git");
+            c.current_dir(g.top.join("p")).args(args);
+            assert!(c.output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        let servers =
+            r#"{"mcpServers": {"m": {"command": "node", "args": ["dist/s.js", "own.js"]}}}"#;
+        g.put("p/.mcp.json", servers);
+        g.put("p/own.js", "1");
+        git(&["add", "."]);
+        g.put("p/dist/s.js", "1");
+        g.trust("p");
+        g.put("p/dist/s.js", "2");
+        assert!(g.look("p").changed.is_empty());
+        g.put("p/own.js", "2");
+        assert_eq!(g.look("p").changed, ["own.js"]);
     }
 
     #[test]

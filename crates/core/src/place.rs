@@ -42,7 +42,8 @@ impl Place {
             .map(Path::to_owned);
         let root = repository.as_deref().unwrap_or(cwd);
         let main = main_repository(root);
-        let trusted = c.trusts(root) || c.trusts(cwd) || c.trusts(&main);
+        // Not `cwd` alone: whoever may write above it can make that the root of a repository.
+        let trusted = c.trusts(root) || c.trusts(&main);
         Self {
             cwd: cwd.to_owned(),
             repository,

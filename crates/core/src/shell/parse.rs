@@ -66,7 +66,7 @@ pub(crate) struct Simple {
     pub redirects: Vec<Redirect>,
     /// The commands whose output it is given by a pipe, by where they are in the script.
     pub input: Option<Range<usize>>,
-    /// It is given a text that stands in the script.
+    /// It is given a text that stands in the script, or something else in place of a file or a pipe.
     pub given: bool,
     /// What it says went wrong goes where its output goes.
     pub errors: bool,
@@ -97,6 +97,8 @@ pub(crate) struct Script {
     pub opaque: bool,
     /// It may go on without an end, or in the background, or prints what isn't looked at here.
     pub loose: bool,
+    /// It begins with `cd` and `&&`, so all that comes after runs there.
+    pub goes_first: bool,
 }
 
 pub(crate) fn parse(text: &str) -> Script {
@@ -108,6 +110,7 @@ pub(crate) fn parse(text: &str) -> Script {
         depth: 0,
     };
     p.list(None);
+    p.out.goes_first &= text.trim_start().starts_with("cd ");
     for c in &mut p.out.commands {
         spare(&mut c.words);
     }
@@ -121,20 +124,18 @@ fn spare(words: &mut [Word]) {
     let mut before = String::new();
     for w in &mut words[..] {
         let t = w.text.as_str();
-        let glob = matches!(before.as_str(), "-g" | "--glob" | "--iglob");
+        let begins = |all: &[&str]| all.iter().any(|o| t.starts_with(o));
         w.spares = !w.dynamic
             && match name.as_str() {
-                "grep" | "egrep" | "fgrep" | "diff" => {
-                    t.starts_with("--exclude=") || t.starts_with("--exclude-dir=")
-                }
+                "grep" | "egrep" | "fgrep" | "diff" => begins(&["--exclude=", "--exclude-dir="]),
                 "rg" => {
-                    (glob && t.starts_with('!'))
-                        || ["-g!", "--glob=!", "--iglob=!"]
-                            .iter()
-                            .any(|o| t.starts_with(o))
+                    let glob = matches!(before.as_str(), "-g" | "--glob" | "--iglob");
+                    (glob && t.starts_with('!')) || begins(&["-g!", "--glob=!", "--iglob=!"])
                 }
-                "git" => [":!", ":^", ":(exclude)"].iter().any(|o| t.starts_with(o)),
-                "find" => matches!(before.as_str(), "-name" | "-iname"),
+                "git" => begins(&[":!", ":^", ":(exclude)", ":(top,exclude)"]),
+                "find" => matches!(before.as_str(), "-name" | "-iname" | "-path"),
+                "fd" => matches!(before.as_str(), "-E" | "--exclude") || begins(&["--exclude="]),
+                "ls" => before == "-I" || begins(&["--ignore="]),
                 _ => false,
             };
         before = w.text.clone();
@@ -228,6 +229,11 @@ impl Parser {
                     let pipe = ch == '|' && !twice;
                     c.errors |= pipe && self.eat('&');
                     self.out.loose |= ch == '&' && !twice;
+                    self.out.goes_first |= ch == '&'
+                        && twice
+                        && self.depth == 1
+                        && self.out.commands.is_empty()
+                        && c.redirects.is_empty();
                     // After `done` or `}` it could be any of what came before.
                     if c.words.is_empty() {
                         start = 0;
@@ -409,6 +415,8 @@ impl Parser {
                     .all(|c| c.is_ascii_digit()))
         {
             c.errors |= target.text != "-";
+            // It is given nothing, or what nobody looks for here.
+            c.given |= reads;
             return;
         }
         c.redirects.push(Redirect { writes, target });

@@ -692,6 +692,35 @@ async fn the_deepest_asks_and_is_hooked_like_the_first() {
     );
 }
 
+/// A project's hooks are those that were there when the session began, also for a sub-agent that
+/// starts after a `git pull` brought others.
+#[tokio::test]
+async fn a_changed_hook_waits_for_trust_in_a_session_too() {
+    let hook = |says: &str| {
+        let run = format!("echo {says} $(pwd) >> $CHEAPHAND_HOME/seen; echo '{{}}'");
+        let hook = |cwd: &str| json!({"type": "command", "bash": run, "cwd": cwd});
+        json!({"hooks": {"preToolUse": [hook("."), hook("sub")]}}).to_string()
+    };
+    let hand_over = call("agent", json!({"agent": "", "task": "look"}));
+    let mut w = world!(
+        Script::new([
+            bash("cp .github/new .github/hooks/a.json; cp .github/new .github/hooks/b.json"),
+            hand_over,
+            says("ok")
+        ])
+        .when("You are a sub-agent", [bash("touch child"), says("done")])
+    );
+    w.set("trusted", json!([w.path("work")]));
+    w.write("work/.github/hooks/a.json", &hook("first"));
+    w.write("work/.github/new", &hook("second"));
+    w.write("work/sub/x", "");
+    let mut s = w.open().await;
+    s.turn("go").await;
+    assert!(w.path("work/child").exists(), "{}", s.told());
+    let seen = w.read("home/seen");
+    assert!(seen.contains("first") && !seen.contains("second"), "{seen}");
+}
+
 #[tokio::test]
 async fn going_back_takes_the_files_along() {
     let w = world!(Script::new([
