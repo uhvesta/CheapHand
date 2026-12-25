@@ -42,7 +42,9 @@ fn question(s: &JudgeSpec, cwd: &Path) -> String {
 /// `None` to let it run, or why the user should be asked.
 fn read(answer: &str) -> Option<String> {
     let t = answer.trim().trim_start_matches(['*', '`']);
-    if t.starts_with("ALLOW") && !t.contains("ASK") {
+    // The word alone: "ALLOWING this" or "ALLOW, if" is no yes.
+    let first = t.lines().next().unwrap_or_default();
+    if first.trim_end_matches(['*', '`', '.', ' ']) == "ALLOW" && !t.contains("ASK") {
         return None;
     }
     let why = t
@@ -104,7 +106,16 @@ mod tests {
             read("ASK: it pushes to a remote"),
             Some("it pushes to a remote".into())
         );
-        for s in ["", "ASK", "Allow it", "I would ALLOW this", "ALLOW or ASK"] {
+        assert_eq!(read("ALLOW\n\nIt runs the tests."), None);
+        for s in [
+            "",
+            "ASK",
+            "Allow it",
+            "I would ALLOW this",
+            "ALLOW or ASK",
+            "ALLOWING this would be a mistake",
+            "ALLOW only if the user agrees",
+        ] {
             assert!(read(s).is_some(), "{s}");
         }
     }
