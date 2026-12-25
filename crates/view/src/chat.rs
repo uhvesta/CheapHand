@@ -13,13 +13,14 @@ use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
     Permissions, Queued, Rule, Schedule, SettingsView, TaskInfo,
 };
-use cheaphand_text::{dropped_image, first_line, image_word, tilde};
+use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
 
 use self::ask::Ask;
 use self::models::Choosing;
 use self::questions::Asked;
 use self::travel::Trip;
-use crate::entry::{Body, Call, CallState, Entry, Step};
+use crate::brief::Brief;
+use crate::entry::{Body, Call, CallState, Entry, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
 use crate::menu::{Item, Menu, Pick};
@@ -287,6 +288,8 @@ impl Chat {
             rev: 0,
             live: false,
             open: None,
+            reads: false,
+            apart: false,
             body,
         });
         let at = self.entries.len() - 1;
@@ -642,13 +645,83 @@ impl Chat {
 
     // ------------------------------------------------------------ entries
 
-    /// Opens an entry that is folded, and folds one that is open. `whole` says that entries are
-    /// open unless the user folded them.
-    pub fn fold(&mut self, at: usize, whole: bool) {
-        let Some(e) = self.entries.get_mut(at).filter(|e| e.folds()) else {
-            return;
+    /// How much shows of the entry `at`. `turned` says that the user asked for the other of
+    /// everything and nothing but lines.
+    pub fn shown(&self, at: usize, turned: bool) -> Shown {
+        let usual = match self.setting("details") {
+            "all" => Shown::All,
+            "some" => Shown::Some,
+            _ => Shown::Line,
         };
-        let open = !e.open.unwrap_or(whole);
+        let e = &self.entries[at];
+        let least = match &e.body {
+            // What the user ran is there to be read, and what a sub-agent does to be followed.
+            Body::Call(c) if c.tool == "!" => Shown::Some,
+            Body::Call(c) if c.is_agent() && c.state == CallState::Running => Shown::Some,
+            _ if usual == Shown::Some => Shown::Some,
+            _ => Shown::Line,
+        };
+        let open = e.open.unwrap_or((usual == Shown::All) != turned);
+        if open { Shown::All } else { least }
+    }
+
+    /// How many entries from `at` on share its line: files that were read one after another.
+    pub fn sharing(&self, at: usize, turned: bool) -> usize {
+        let n = self.entries[at..]
+            .iter()
+            .enumerate()
+            .take_while(|(i, e)| e.reads && !e.apart && self.shown(at + i, turned) == Shown::Line)
+            .count();
+        n.max(1)
+    }
+
+    /// Whether the entry `at` is on the line of one before it.
+    pub fn is_shared(&self, at: usize, turned: bool) -> bool {
+        at > 0 && self.sharing(at - 1, turned) > 1
+    }
+
+    /// What was read on a line that `n` entries from `at` on share.
+    pub fn shared_line(&self, at: usize, n: usize) -> Brief {
+        let mut files: Vec<String> = Vec::new();
+        for c in self.entries[at..at + n].iter().filter_map(Entry::call) {
+            // Which part of a file it was matters less than which files.
+            let what = c.brief().what;
+            for f in what.split(", ") {
+                if !(f.starts_with("line")
+                    || f.starts_with("from line")
+                    || files.iter().any(|x| x == f))
+                {
+                    files.push(f.to_owned());
+                }
+            }
+        }
+        Brief {
+            verb: "Read",
+            what: files.join(", "),
+            note: if files.len() > 1 {
+                plural(files.len(), "file")
+            } else {
+                String::new()
+            },
+            ..Brief::default()
+        }
+    }
+
+    /// Opens an entry that is folded, and folds one that is open. A line that several share comes
+    /// apart first.
+    pub fn fold(&mut self, at: usize, turned: bool) {
+        if at >= self.entries.len() || !self.entries[at].folds() {
+            return;
+        }
+        let n = self.sharing(at, turned);
+        if n > 1 {
+            for e in &mut self.entries[at..at + n] {
+                e.apart = true;
+            }
+            return;
+        }
+        let open = self.shown(at, turned) != Shown::All;
+        let e = &mut self.entries[at];
         e.open = Some(open);
         if let Body::Changed { turn, diff, .. } = &e.body
             && open
@@ -662,7 +735,7 @@ impl Chat {
     /// The entries go with the rest again.
     pub fn unfold_all(&mut self) {
         for e in &mut self.entries {
-            e.open = None;
+            (e.open, e.apart) = (None, false);
         }
     }
 

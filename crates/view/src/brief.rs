@@ -1,0 +1,565 @@
+//! A tool call in one line: what it did, and how it ended.
+
+use cheaphand_text::{first_line, plural};
+
+use crate::entry::{Call, CallState};
+use crate::show::{clean, plain_command};
+
+/// What fits on the line of a call that is folded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brief {
+    /// `Read`, `Edited` or `Wrote`; empty for a command, which speaks for itself.
+    pub verb: &'static str,
+    /// The files, the command or the tool and what it is given, on one line.
+    pub what: String,
+    /// Lines of a file that came and went, where that is known.
+    pub change: Option<(usize, usize)>,
+    /// How it goes, how it ended, or what it said if that is short.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deed {
+    Read,
+    Edit,
+    Write,
+}
+
+impl Deed {
+    fn verb(self, state: CallState) -> &'static str {
+        match (self, state) {
+            (Self::Read, CallState::Running) => "Reading",
+            (Self::Read, _) => "Read",
+            (Self::Edit, CallState::Running) => "Editing",
+            (Self::Edit, CallState::Done) => "Edited",
+            (Self::Edit, _) => "Edit",
+            (Self::Write, CallState::Running) => "Writing",
+            (Self::Write, CallState::Done) => "Wrote",
+            (Self::Write, _) => "Write",
+        }
+    }
+}
+
+/// Longest text a line can have use for.
+const LONG: usize = 400;
+
+impl Call {
+    pub fn brief(&self) -> Brief {
+        let named = named(&self.tool, &self.args, self.state);
+        let change = self.is_diff().then(|| changed_lines(&self.output));
+        let (verb, what) = match named {
+            Some((d, files)) => (d.verb(self.state), files),
+            None => ("", self.head()),
+        };
+        Brief {
+            verb,
+            what: first_line(&plain_command(&what), LONG),
+            change,
+            note: self.ending(!verb.is_empty()),
+        }
+    }
+
+    /// Whether all it did was to look at files.
+    pub(crate) fn only_read(&self) -> bool {
+        self.state == CallState::Done
+            && matches!(
+                named(&self.tool, &self.args, self.state),
+                Some((Deed::Read, _))
+            )
+    }
+
+    fn ending(&self, said: bool) -> String {
+        let (body, status) = self.result();
+        // That it went well shows without the words.
+        let status = match status.strip_prefix("exit 0") {
+            Some(rest) if self.state == CallState::Done => {
+                rest.trim_start_matches(" · ").to_owned()
+            }
+            _ => status,
+        };
+        let with = |more: String| match (status.is_empty(), more.is_empty()) {
+            (_, true) => status.clone(),
+            (true, _) => more,
+            _ => format!("{status} · {more}"),
+        };
+        match self.state {
+            CallState::Asking => "asks".to_owned(),
+            CallState::Running => "running".to_owned(),
+            CallState::Denied => status,
+            CallState::Failed => {
+                let own = format!("{}: ", self.tool);
+                let why = reason(body);
+                with(why.strip_prefix(&own).unwrap_or(&why).to_owned())
+            }
+            CallState::Done if said || self.is_agent() => status,
+            CallState::Done => {
+                let body = clean(body.trim());
+                match body.lines().count() {
+                    0 => status,
+                    1 if body.chars().count() <= 60 => with(body.into_owned()),
+                    n => with(summed_up(&body).unwrap_or_else(|| plural(n, "line"))),
+                }
+            }
+        }
+    }
+}
+
+/// What a step of a sub-agent did, in the same words.
+pub(crate) fn step(tool: &str, args: &str, state: CallState) -> String {
+    match named(tool, args, state) {
+        Some((d, files)) => format!("{} {files}", d.verb(state)),
+        None if matches!(tool, "bash" | "agent") => args.to_owned(),
+        None => format!("{tool} {args}"),
+    }
+}
+
+/// The last line, where a check or a build says there how it went.
+fn summed_up(output: &str) -> Option<String> {
+    const SIGNS: [&str; 6] = [
+        "passed",
+        "success",
+        "finished",
+        "completed",
+        "up to date",
+        "0 errors",
+    ];
+    let last = output.lines().next_back()?.trim();
+    let small = last.to_lowercase();
+    let fits = last.chars().count() <= 100 && SIGNS.iter().any(|s| small.contains(s));
+    fits.then(|| last.to_owned())
+}
+
+/// The line that says best what went wrong: the last that speaks of an error, else the last.
+fn reason(output: &str) -> String {
+    const SIGNS: [&str; 8] = [
+        "error",
+        "fail",
+        "fatal",
+        "denied",
+        "not found",
+        "no such",
+        "panic",
+        "cannot",
+    ];
+    let output = clean(output);
+    let mut lines = output.lines().rev().map(str::trim);
+    let bad = |l: &&str| {
+        let l = l.to_lowercase();
+        SIGNS.iter().any(|s| l.contains(s))
+    };
+    let found = lines.clone().take(200).find(bad);
+    let line = found.or_else(|| lines.find(|l| !l.is_empty()));
+    first_line(line.unwrap_or_default(), 200)
+}
+
+fn changed_lines(diff: &str) -> (usize, usize) {
+    let of = |c| diff.lines().filter(|l| l.starts_with(c)).count();
+    (of('+'), of('-'))
+}
+
+/// What a tool did to which files, where that is certain. A command is only named once it went
+/// well: until then, and when it failed, what matters is the command.
+fn named(tool: &str, args: &str, state: CallState) -> Option<(Deed, String)> {
+    let deed = match tool {
+        _ if args.trim().is_empty() => return None,
+        "read" => Deed::Read,
+        "edit" => Deed::Edit,
+        "write" => Deed::Write,
+        "bash" if state == CallState::Done => return of_command(args.trim()),
+        _ => return None,
+    };
+    Some((deed, args.to_owned()))
+}
+
+// ---------------------------------------------------------------- shell commands
+
+/// The word a shell would make of it, or what stands between two commands.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Word(String),
+    Then,
+    Pipe,
+}
+
+/// Takes a command apart. `None` for everything that isn't plain words, quotes, pipes and one
+/// command after another: a shell does more with those than can be told here.
+fn parts(command: &str) -> Option<Vec<Part>> {
+    let mut out = Vec::new();
+    let mut word: Option<String> = None;
+    let mut cs = command.chars().peekable();
+    while let Some(c) = cs.next() {
+        match c {
+            '\'' => {
+                let w = word.get_or_insert_default();
+                loop {
+                    match cs.next()? {
+                        '\'' => break,
+                        c => w.push(c),
+                    }
+                }
+            }
+            '"' => {
+                let w = word.get_or_insert_default();
+                loop {
+                    match cs.next()? {
+                        '"' => break,
+                        '$' | '`' | '\\' | '!' => return None,
+                        c => w.push(c),
+                    }
+                }
+            }
+            ' ' | '\t' | '\n' | ';' | '&' | '|' => {
+                out.extend(word.take().map(Part::Word));
+                match c {
+                    '\n' | ';' => out.push(Part::Then),
+                    '&' if cs.next_if_eq(&'&').is_some() => out.push(Part::Then),
+                    '|' if cs.peek() != Some(&'|') => out.push(Part::Pipe),
+                    '&' | '|' => return None,
+                    _ => {}
+                }
+            }
+            '<' | '>' | '(' | ')' | '{' | '}' | '$' | '`' | '\\' | '#' | '!' => return None,
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(word.map(Part::Word));
+    Some(out)
+}
+
+fn of_command(command: &str) -> Option<(Deed, String)> {
+    if let Some(found) = here_document(command) {
+        return Some(found);
+    }
+    let parts = parts(command)?;
+    let mut all: Option<Deed> = None;
+    let mut files: Vec<String> = Vec::new();
+    for one in parts.split(|p| *p == Part::Then) {
+        if one.is_empty() {
+            continue;
+        }
+        let mut fed = false;
+        for stage in one.split(|p| *p == Part::Pipe) {
+            let words: Vec<_> = stage
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Word(w) => Some(w.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let (deed, its) = of_words(&words)?;
+            // The first command of a pipe has the files, and the others only pick lines of them.
+            if fed != its.is_empty()
+                || (fed && deed == Deed::Edit)
+                || all.is_some_and(|d| d != deed)
+            {
+                return None;
+            }
+            all = Some(deed);
+            fed = true;
+            for f in its {
+                if !files.contains(&f) {
+                    files.push(f);
+                }
+            }
+        }
+    }
+    Some((all?, files.join(", ")))
+}
+
+/// What a command of plain words does, and to which files.
+fn of_words(words: &[&str]) -> Option<(Deed, Vec<String>)> {
+    let (name, rest) = words.split_first()?;
+    let mut deed = Deed::Read;
+    let mut files = Vec::new();
+    let mut lines = None;
+    let mut rest = rest.iter().copied().peekable();
+    match *name {
+        "cat" | "nl" | "bat" => {
+            for w in rest {
+                match w {
+                    "-" => return None,
+                    w if w.starts_with('-') => {}
+                    w => files.push(w.to_owned()),
+                }
+            }
+        }
+        "head" | "tail" => {
+            while let Some(w) = rest.next() {
+                match w {
+                    "-n" | "-c" => {
+                        rest.next()?;
+                    }
+                    w if w.starts_with('-') => {
+                        // `tail -f` waits for more, which is another thing.
+                        if !w[1..].contains(|c: char| c.is_ascii_digit()) {
+                            return None;
+                        }
+                    }
+                    w => files.push(w.to_owned()),
+                }
+            }
+        }
+        "sed" => {
+            let mut script = None;
+            let mut quiet = false;
+            while let Some(w) = rest.next() {
+                match w {
+                    "-n" => quiet = true,
+                    "-E" | "-r" => {}
+                    "-e" if script.is_none() => script = Some(rest.next()?),
+                    // On a Mac the empty word after it is the ending of a copy that isn't kept.
+                    "-i" => {
+                        deed = Deed::Edit;
+                        rest.next_if_eq(&"");
+                    }
+                    w if w.starts_with('-') => return None,
+                    w if script.is_none() => script = Some(w),
+                    w => files.push(w.to_owned()),
+                }
+            }
+            let script = script?;
+            let fits = match deed {
+                Deed::Edit => harmless(script, "sdpaicy"),
+                _ => quiet && harmless(script, "p"),
+            };
+            if !fits {
+                return None;
+            }
+            lines = range(script);
+        }
+        _ => return None,
+    }
+    if let (Some((from, to)), Deed::Read, [file]) = (lines, deed, files.as_mut_slice()) {
+        file.push_str(&format!(", lines {from} to {to}"));
+    }
+    Some((deed, files))
+}
+
+/// `1,80` of `1,80p`.
+fn range(script: &str) -> Option<(u32, u32)> {
+    let (from, to) = script.strip_suffix('p')?.split_once(',')?;
+    Some((from.parse().ok()?, to.parse().ok()?))
+}
+
+/// Whether a script for `sed` has no commands but these, so that it neither runs anything nor
+/// touches a file of its own.
+fn harmless(script: &str, commands: &str) -> bool {
+    /// Goes past the text up to the next `end`.
+    fn past(cs: &mut std::iter::Peekable<std::str::Chars<'_>>, end: char) -> Option<()> {
+        loop {
+            match cs.next()? {
+                '\\' => {
+                    cs.next()?;
+                }
+                c if c == end => return Some(()),
+                _ => {}
+            }
+        }
+    }
+    let mut cs = script.chars().peekable();
+    let mut all = || -> Option<()> {
+        loop {
+            while cs.next_if(|c| " ;\n".contains(*c)).is_some() {}
+            if cs.peek().is_none() {
+                return Some(());
+            }
+            // Which lines: by number, or by a pattern.
+            while let Some(c) = cs.next_if(|c| "/0123456789$,! ".contains(*c)) {
+                if c == '/' {
+                    past(&mut cs, '/')?;
+                }
+            }
+            let c = cs.next()?;
+            if !commands.contains(c) {
+                return None;
+            }
+            match c {
+                's' | 'y' => {
+                    let end = cs.next()?;
+                    past(&mut cs, end)?;
+                    past(&mut cs, end)?;
+                    while cs.next_if(|c| "gIip0123456789".contains(*c)).is_some() {}
+                }
+                'a' | 'i' | 'c' => while cs.next_if(|c| *c != '\n').is_some() {},
+                _ => {}
+            }
+            if cs.peek().is_some_and(|c| !" ;\n".contains(*c)) {
+                return None;
+            }
+        }
+    };
+    all().is_some()
+}
+
+/// `cat > FILE <<'EOF'`, the text, and nothing after its end.
+fn here_document(command: &str) -> Option<(Deed, String)> {
+    let (first, text) = command.split_once('\n')?;
+    let rest = first.strip_prefix("cat ")?;
+    // The two come in either order.
+    let (mut deed, mut file, mut end) = (None, None, None);
+    let mut rest = rest.trim();
+    while !rest.is_empty() {
+        let (kind, after) = if let Some(r) = rest.strip_prefix("<<") {
+            ("<<", r)
+        } else if let Some(r) = rest.strip_prefix(">>") {
+            (">>", r)
+        } else {
+            (">", rest.strip_prefix('>')?)
+        };
+        let after = after.trim_start();
+        let long = after.find([' ', '<', '>']).unwrap_or(after.len());
+        let (word, left) = after.split_at(long);
+        rest = left.trim_start();
+        let slot = if kind == "<<" { &mut end } else { &mut file };
+        if word.is_empty() || slot.replace(word).is_some() {
+            return None;
+        }
+        match kind {
+            ">" => deed = Some(Deed::Write),
+            ">>" => deed = Some(Deed::Edit),
+            _ => {}
+        }
+    }
+    let (end, file) = (end?, file?);
+    let bare = end.trim_matches(['\'', '"']);
+    // Without quotes the shell still looks into the text.
+    if bare == end && text.contains(['$', '`']) {
+        return None;
+    }
+    let mut lines = text.lines();
+    lines.by_ref().find(|l| *l == bare)?;
+    let mut words = parts(file)?;
+    match (
+        words.pop(),
+        words.is_empty(),
+        lines.all(|l| l.trim().is_empty()),
+    ) {
+        (Some(Part::Word(file)), true, true) => Some((deed?, file)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(command: &str) -> String {
+        step("bash", command, CallState::Done)
+    }
+
+    #[test]
+    fn commands_that_only_read_are_named() {
+        for (command, line) in [
+            ("cat src/cart.rs", "Read src/cart.rs"),
+            ("cat a.rs 'b c.rs'", "Read a.rs, b c.rs"),
+            ("cat a.rs && cat b.rs\ncat a.rs", "Read a.rs, b.rs"),
+            ("nl -ba a.rs | sed -n '10,20p'", "Read a.rs"),
+            ("sed -n '1,80p' a.rs", "Read a.rs, lines 1 to 80"),
+            ("sed -n 5p a.rs", "Read a.rs"),
+            ("head -n 20 a.rs", "Read a.rs"),
+            ("cat a.rs | tail -5", "Read a.rs"),
+        ] {
+            assert_eq!(of(command), line);
+        }
+    }
+
+    #[test]
+    fn commands_that_change_a_file_are_named() {
+        for (command, line) in [
+            ("sed -i 's/a/b/g' a.rs", "Edited a.rs"),
+            ("sed -i '' -e '4d; s/x - y/f(y)/' a.rs", "Edited a.rs"),
+            ("sed -i '/old/d' a.rs b.rs", "Edited a.rs, b.rs"),
+            ("cat > a.rs <<'EOF'\nlet $x;\nEOF", "Wrote a.rs"),
+            ("cat <<EOF >> a.rs\nmore\nEOF\n", "Edited a.rs"),
+        ] {
+            assert_eq!(of(command), line);
+        }
+    }
+
+    #[test]
+    fn what_may_do_more_is_shown_as_it_is() {
+        for command in [
+            "cat",
+            "cat -",
+            "cat a.rs; rm a.rs",
+            "cat a.rs > b.rs",
+            "cat $(rm a)",
+            "cat `rm a`",
+            "cat \"$HOME/x\"",
+            "cat a.rs || true",
+            "cat a.rs & rm b",
+            "cat a.rs | sh",
+            "cat a.rs | sed -i 's/a/b/' c.rs",
+            "tail -f log",
+            "sed -n '1e rm x' a.rs",
+            "sed -i 's/a/b/e' a.rs",
+            "sed -i 's/a/b/w c' a.rs",
+            "sed -i 'w c' a.rs",
+            "sed '1d' a.rs",
+            "sed -i -f script a.rs",
+            "cat > a.rs <<EOF\n$(rm x)\nEOF",
+            "cat > a.rs <<'EOF'\nx\nEOF\nrm a.rs",
+            "cat > a.rs <<'EOF'\nx",
+            "cat > $x <<'EOF'\nx\nEOF",
+            "head",
+            "rm a.rs",
+        ] {
+            assert_eq!(of(command), command);
+        }
+    }
+
+    #[test]
+    fn a_command_is_named_only_when_it_went_well() {
+        for s in [CallState::Asking, CallState::Running, CallState::Failed] {
+            assert_eq!(step("bash", "cat a.rs", s), "cat a.rs");
+        }
+        assert_eq!(step("read", "a.rs", CallState::Running), "Reading a.rs");
+        assert_eq!(step("edit", "a.rs", CallState::Denied), "Edit a.rs");
+    }
+
+    fn call(tool: &str, state: CallState, output: &str, ms: u64) -> Brief {
+        Call {
+            tool: tool.into(),
+            args: "a b".into(),
+            state,
+            output: output.into(),
+            ms,
+            ..Call::default()
+        }
+        .brief()
+    }
+
+    #[test]
+    fn the_end_of_the_line_says_how_it_ended() {
+        use CallState::{Denied, Done, Failed, Running};
+        for (tool, state, output, ms, note) in [
+            ("bash", Done, "exit 0", 1, ""),
+            ("bash", Done, "abc123\nexit 0", 1, "abc123"),
+            ("bash", Done, "a\nb\nexit 0", 4200, "4.2s · 2 lines"),
+            (
+                "bash",
+                Failed,
+                "x\nerror: it broke\nmore\nexit 101",
+                1,
+                "exit 101 · error: it broke",
+            ),
+            ("bash", Failed, "one\ntwo\n\nexit 1", 1, "exit 1 · two"),
+            ("bash", Running, "one\ntwo", 0, "running"),
+            ("bash", Denied, "", 0, "not run"),
+            (
+                "edit",
+                Failed,
+                "there is no file a b",
+                1,
+                "there is no file a b",
+            ),
+            ("read", Done, "a\nb\nc", 1, ""),
+            ("srv/tool", Done, "a\nb", 1, "2 lines"),
+            ("bash", Done, "a\nb\n\n24 passed\nexit 0", 1, "24 passed"),
+        ] {
+            assert_eq!(call(tool, state, output, ms).note, note, "{tool} {output}");
+        }
+        let edit = call("edit", Done, "@@ -1,2 +1,1 @@\n-a\n-b\n+c\n d\n", 1);
+        assert_eq!((edit.verb, edit.change), ("Edited", Some((1, 2))));
+    }
+}

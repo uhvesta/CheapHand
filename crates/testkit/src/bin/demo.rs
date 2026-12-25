@@ -11,6 +11,9 @@ use serde_json::json;
 
 const CART: &str = "/// What the customer pays.\npub fn total(items: &[u32], coupon: u32) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon;\n    sum - coupon\n}\n";
 
+/// Goes well once the coupon can't make the total wrap around.
+const TESTS: &str = "for i in $(seq 1 24); do echo \"test cart::case_$i ... ok\"; done; echo\nif grep -q saturating src/cart.rs; then echo 'test result: ok. 24 passed'; else echo 'test result: FAILED. 23 passed; 1 failed'; exit 101; fi\n";
+
 const FIXED: &str = "The coupon was taken off **twice**: once when `sum` was made again, and once more in the last line. It is fixed in `src/cart.rs`:\n\n```rust\n/// What the customer pays.\npub fn total(items: &[u32], coupon: u32) -> u32 {\n    let sum: u32 = items.iter().sum();\n    sum.saturating_sub(coupon)\n}\n```\n\n- A coupon worth more than the cart now makes it **0** and no longer wraps around\n- The check passes with and without a coupon\n\n| Cart | Coupon | Before | Now |\n|---|--:|--:|--:|\n| 20 | 5 | 10 | 15 |\n| 3 | 5 | overflow | 0 |";
 
 fn talk(s: Say) -> Say {
@@ -18,11 +21,22 @@ fn talk(s: Say) -> Say {
 }
 
 fn script() -> Script {
-    let fix = "sed -i '4d; s/    sum - coupon/    sum.saturating_sub(coupon)/' src/cart.rs && grep -n coupon src/cart.rs";
+    let edit = json!({
+        "path": "src/cart.rs",
+        "old": "    let sum = sum - coupon;\n    sum - coupon\n",
+        "new": "    sum.saturating_sub(coupon)\n",
+    });
+    let tests = "sh test.sh";
     Script::new([
-        talk(says("I'll look at the code first.").and("bash", json!({"command": "cat src/cart.rs"}))),
-        talk(bash(fix)),
-        talk(bash("for i in $(seq 1 24); do echo \"test cart::case_$i ... ok\"; done; echo; echo 'test result: ok. 24 passed'")),
+        talk(
+            says("I'll look at the code first.")
+                .and("read", json!({"path": "src/cart.rs"}))
+                .and("read", json!({"path": "README.md"})),
+        ),
+        talk(bash("cat src/coupon.rs")),
+        talk(bash(tests)),
+        talk(call("edit", edit)),
+        talk(bash(tests)),
         talk(says(FIXED)),
     ])
     .when("Write a name for this conversation", [says("Coupon taken off twice")])
@@ -46,6 +60,8 @@ async fn main() {
     w.set("permissions", json!("ask"));
     w.set("trusted", json!([w.path("work")]));
     w.write("work/src/cart.rs", CART);
+    w.write("work/src/coupon.rs", "pub struct Coupon(pub u32);\n");
+    w.write("work/test.sh", TESTS);
     w.write("work/README.md", "# Shop\n");
     let work = w.path("work");
     let git = |args: &[&str]| {

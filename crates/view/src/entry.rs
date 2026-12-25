@@ -3,6 +3,7 @@
 use cheaphand_protocol::{ContextPart, FileChange};
 use cheaphand_text::{duration, first_line};
 
+use crate::brief;
 use crate::show::clean;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -32,6 +33,11 @@ pub struct Step {
 impl Step {
     pub fn is_agent(&self) -> bool {
         self.tool == "agent"
+    }
+
+    /// What it does, or did, on one line.
+    pub fn line(&self) -> String {
+        brief::step(&self.tool, &self.args, self.state)
     }
 
     /// The step `id` among these, or among those below them.
@@ -186,6 +192,17 @@ pub enum Body {
     },
 }
 
+/// How much of an entry there is to see.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shown {
+    /// One line, which says what happened.
+    #[default]
+    Line,
+    /// The first or last lines as well.
+    Some,
+    All,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     /// Tells it from every other entry of this front end.
@@ -196,6 +213,10 @@ pub struct Entry {
     pub live: bool,
     /// The user opened or folded it. Otherwise it goes with the rest.
     pub open: Option<bool>,
+    /// It only looked at files, so that it can share a line with others that did.
+    pub(crate) reads: bool,
+    /// The user took the line that it shared apart.
+    pub(crate) apart: bool,
     pub body: Body,
 }
 

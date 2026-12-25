@@ -2,6 +2,7 @@
 //! user, the lists to pick from and the slash commands. It does no I/O. What the server says and
 //! what the user does go into a [`Chat`], and what is to be done about it comes out as [`Effect`]s.
 
+mod brief;
 mod chat;
 mod code;
 mod commands;
@@ -11,10 +12,11 @@ mod history;
 mod menu;
 mod show;
 
+pub use brief::Brief;
 pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};
 pub use code::{Token, highlight};
 pub use commands::{Builtin, builtins};
-pub use entry::{Body, Call, CallState, Entry, Step};
+pub use entry::{Body, Call, CallState, Entry, Shown, Step};
 pub use find::Found;
 pub use history::History;
 pub use menu::{Item, Menu, Pick};

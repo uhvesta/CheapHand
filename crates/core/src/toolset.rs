@@ -185,7 +185,9 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             (
                 prompt::EDIT,
                 json!({"path": text(), "edits": {"type": "array", "items": one}}),
-                &["path", "edits"],
+                // The runtime turns a call down that lacks what is required here, before it is seen
+                // that a single change was given without a list.
+                &["path"],
             )
         }
         _ => (

@@ -43,7 +43,14 @@ pub enum SettingError {
 /// What there is to notify of.
 const NOTICES: [&str; 3] = ["done", "question", "error"];
 /// Settings whose choices are all there is.
-const CLOSED: [&str; 5] = ["editor_mode", "notify", "theme", "permissions", "mode"];
+const CLOSED: [&str; 6] = [
+    "details",
+    "editor_mode",
+    "notify",
+    "theme",
+    "permissions",
+    "mode",
+];
 
 const fn setting(
     key: &'static str,
@@ -89,6 +96,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("notify_command", Text, "", &[], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
     setting("theme", Text, "auto", &["auto", "dark", "light"], "The colors, from the next start. auto goes by the terminal's background."),
     setting("colorblind", Flag, "false", &[], "Blue and orange in place of green and red, from the next start."),
+    setting("details", Text, "folded", &["folded", "some", "all"], "How much shows of what a tool did: folded (one line, and a click opens it), some (also a few lines of the output or the change), all."),
     setting("editor_mode", Text, "plain", &["plain", "vim"], "The keys of the message box: plain, or vim with its insert and normal mode."),
     setting("status_command", Text, "", &[], "A shell command whose first line shows at the bottom left while nothing goes on. It gets the state of the session as JSON on its standard input, and runs when that changes."),
     setting("sandbox", Flag, "false", &[], "Keep the model's commands from writing outside the project and the temporary folder. Needs bubblewrap on Linux."),

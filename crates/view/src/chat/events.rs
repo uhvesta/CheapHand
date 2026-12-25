@@ -49,6 +49,7 @@ impl Chat {
         e.rev += 1;
         if let Some(c) = e.call_mut() {
             change(c);
+            e.reads = c.only_read();
         }
     }
 

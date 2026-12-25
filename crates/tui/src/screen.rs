@@ -33,7 +33,7 @@ pub(crate) struct Screen {
     pub width: usize,
     /// Something was added below what is in view.
     pub fresh: bool,
-    /// Everything is open that the user didn't fold.
+    /// Everything that the user didn't fold is open, or the other way round where that is usual.
     pub whole: bool,
     /// The entry that Tab is on.
     pub cursor: Option<usize>,
@@ -96,10 +96,6 @@ impl Screen {
 
     // ------------------------------------------------------------ the transcript by line
 
-    pub fn height(&self, entry: usize) -> usize {
-        self.drawn.get(entry).map_or(0, |d| d.lines.len())
-    }
-
     /// The entry that line `n` belongs to, and the line in it. `None` for the empty line between
     /// two.
     pub fn entry_at(&self, n: usize) -> Option<(usize, usize)> {
@@ -109,7 +105,7 @@ impl Screen {
             if n < at + h {
                 return Some((i, n - at));
             }
-            at += h + 1;
+            at += h + d.gap;
             if n < at {
                 return None;
             }
@@ -120,25 +116,25 @@ impl Screen {
     pub fn first_line_of(&self, entry: usize) -> usize {
         self.drawn[..entry.min(self.drawn.len())]
             .iter()
-            .map(|d| d.lines.len() + 1)
+            .map(|d| d.lines.len() + d.gap)
             .sum()
     }
 
-    /// The transcript's lines `from` to `to`. The one between two entries is empty.
+    /// The transcript's lines `from` to `to`. One between two entries is empty.
     pub fn lines(&self, from: usize, to: usize) -> Vec<(usize, Option<&Line>)> {
         let mut out = Vec::with_capacity(to.saturating_sub(from));
         let mut at = 0;
         for d in &self.drawn {
             let h = d.lines.len();
-            if at + h >= from {
-                for k in from.saturating_sub(at)..=h {
+            if at + h + d.gap > from {
+                for k in from.saturating_sub(at)..h + d.gap {
                     if at + k >= to {
                         return out;
                     }
                     out.push((at + k, d.lines.get(k)));
                 }
             }
-            at += h + 1;
+            at += h + d.gap;
         }
         out
     }
@@ -152,10 +148,31 @@ impl Screen {
             Some(Body::Hello) => self.chat.place(),
             _ => String::new(),
         };
+        let mut at = 0;
+        while let Some(e) = entries.get(at) {
+            let n = self.chat.sharing(at, self.whole);
+            if n > 1 {
+                let what = || self.chat.shared_line(at, n);
+                self.drawn[at].share(e, width, n, what);
+                self.drawn[at + 1..at + n].iter_mut().for_each(Drawn::hide);
+            } else {
+                self.drawn[at].update(e, width, self.chat.shown(at, self.whole), &place);
+            }
+            at += n;
+        }
         let mut total = 0;
-        for (e, d) in entries.iter().zip(&mut self.drawn) {
-            d.update(e, width, self.whole, &place);
-            total += d.lines.len() + 1;
+        // Lines of what was done stand close together, and all else has an empty one between. One
+        // that is opened stays where it was, so only what follows it moves.
+        let mut close = false;
+        for (e, d) in entries.iter().zip(&mut self.drawn).rev() {
+            if d.lines.is_empty() {
+                d.gap = 0;
+                continue;
+            }
+            let call = e.call().is_some();
+            d.gap = usize::from(!(call && close && d.lines.len() == 1));
+            close = call;
+            total += d.lines.len() + d.gap;
         }
         let total = total.saturating_sub(1);
         if width != self.width {
@@ -174,15 +191,14 @@ impl Screen {
         if !self.chat.entries.get(entry).is_some_and(|e| e.folds()) {
             return;
         }
-        let before = self.height(entry);
+        let (up, fresh) = (self.up, self.fresh);
+        let (total, first) = (self.total, self.first_line_of(entry));
         self.chat.fold(entry, self.whole);
         self.selection = None;
-        if let (Some(d), Some(e)) = (self.drawn.get_mut(entry), self.chat.entries.get(entry)) {
-            d.update(e, self.width, self.whole, "");
-        }
-        let after = self.height(entry);
-        self.up = (self.up + after).saturating_sub(before);
-        self.total = (self.total + after).saturating_sub(before);
+        self.lay_out(self.width);
+        let moved = self.first_line_of(entry);
+        self.up = (up + self.total + first).saturating_sub(total + moved);
+        self.fresh = fresh;
     }
 
     pub fn show_all(&mut self) {
@@ -208,7 +224,10 @@ impl Screen {
     /// Moves to the entry before or after that can be opened or copied.
     pub fn step(&mut self, back: bool) {
         let all = &self.chat.entries;
-        let dull = |i: &usize| matches!(all[*i].body, Body::Note(_) | Body::Hello);
+        let dull = |i: &usize| {
+            matches!(all[*i].body, Body::Note(_) | Body::Hello)
+                || self.chat.is_shared(*i, self.whole)
+        };
         let next = match (self.cursor, back) {
             (None, true) => (0..all.len()).rev().find(|i| !dull(i)),
             (None, false) => return,

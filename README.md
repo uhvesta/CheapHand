@@ -89,11 +89,13 @@ Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part |
 | Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first |
-| Ctrl-O | Show everything in full, or fold it all |
+| Ctrl-O | Show all that was done in full, or fold it again |
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | Ctrl-Z, Ctrl-C twice, Ctrl-D | Put it aside; end the session and leave |
 | `/` | Commands: [all of them](docs/commands.md) |
+
+What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 −2`, or the command and how it ended, with the reason when it failed. A click shows the output or the change, and a question always shows the whole command. The setting `details` shows `some` of it, or `all`, from the start.
 
 `/detach` leaves while the model goes on, and `cheaphand -c` comes back to it.
 

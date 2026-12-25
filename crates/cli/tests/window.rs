@@ -145,15 +145,16 @@ async fn a_task_in_the_window() {
     sleep(Duration::from_millis(700));
     t.press("y");
     t.sees("There are 40 numbers.");
-    t.sees("n.txt  new");
-    t.sees("lines above");
+    t.sees("n.txt (new)");
+    t.sees("$ seq 40");
+    t.sees("40 lines");
     // A click opens the output, and another one closes it.
     t.click(t.row("$ seq 40"));
-    t.until("all of the output", |s| !s.contains("lines above"));
+    t.until("all of the output", |s| !s.contains("40 lines"));
     t.press("\u{1b}[F");
     t.press("\u{f}");
     t.press("\u{f}");
-    t.sees("lines above");
+    t.sees("40 lines");
     // Copying goes to the terminal, where no program can take it.
     t.press("\u{19}");
     t.sees("Sent to the terminal");

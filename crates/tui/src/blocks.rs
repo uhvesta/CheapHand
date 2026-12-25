@@ -2,7 +2,9 @@
 
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
 use cheaphand_text::{count, first_line, plural};
-use cheaphand_view::{Body, Call, CallState, Entry, Step, clean, plain_command, tail_lines};
+use cheaphand_view::{
+    Body, Brief, Call, CallState, Entry, Shown, Step, clean, plain_command, tail_lines,
+};
 
 use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, TEXT, fit, marked, width_of, wrap};
 use crate::markdown::{finished, markdown};
@@ -30,8 +32,12 @@ pub(crate) struct Drawn {
     pub key: u64,
     rev: u64,
     width: usize,
-    whole: bool,
+    shown: Shown,
+    /// How many entries share its line.
+    share: usize,
     live: bool,
+    /// Empty lines between it and what comes next.
+    pub gap: usize,
     /// Of an answer that is being written: the text before `done_at` made the first `done` lines,
     /// which what follows won't change.
     done_at: usize,
@@ -40,9 +46,9 @@ pub(crate) struct Drawn {
 
 impl Drawn {
     /// Lays `e` out for `width` columns, if anything changed since the last time.
-    pub fn update(&mut self, e: &Entry, width: usize, whole: bool, place: &str) {
-        let whole = e.open.unwrap_or(whole);
-        let same = self.key == e.key && self.width == width && self.whole == whole;
+    pub fn update(&mut self, e: &Entry, width: usize, shown: Shown, place: &str) {
+        let same =
+            self.key == e.key && self.width == width && self.shown == shown && self.share == 1;
         if same && self.rev == e.rev && self.live == e.live && !self.lines.is_empty() {
             return;
         }
@@ -53,10 +59,29 @@ impl Drawn {
             }
             self.grow(text, width);
         } else {
-            self.lines = draw(e, width, whole, place);
+            self.lines = draw(e, width, shown, place);
         }
         (self.key, self.rev, self.width) = (e.key, e.rev, width);
-        (self.whole, self.live) = (whole, e.live);
+        (self.shown, self.live, self.share) = (shown, e.live, 1);
+    }
+
+    /// The line that this entry shares with those after it, `share` with itself. `what` gives what
+    /// is on it.
+    pub fn share(&mut self, e: &Entry, width: usize, share: usize, what: impl FnOnce() -> Brief) {
+        // Entries that have ended don't change any more, so how many there are is enough.
+        if (self.key, self.width, self.share) != (e.key, width, share) {
+            self.lines = marked(
+                "* ",
+                OK.bold(),
+                vec![brief(&what(), CallState::Done, inner(width))],
+            );
+        }
+        (self.key, self.width, self.share) = (e.key, width, share);
+    }
+
+    /// Shows nothing: the entry is on another's line.
+    pub fn hide(&mut self) {
+        *self = Self::default();
     }
 
     /// Lays out what is new of an answer that is being written. The blocks that are finished stay
@@ -89,8 +114,9 @@ fn inner(width: usize) -> usize {
     width.saturating_sub(2).max(2)
 }
 
-fn draw(e: &Entry, width: usize, whole: bool, place: &str) -> Vec<Line> {
+fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
     let w = inner(width);
+    let whole = shown == Shown::All;
     match &e.body {
         Body::Hello => greeting(place, width),
         Body::User(t) => {
@@ -102,11 +128,11 @@ fn draw(e: &Entry, width: usize, whole: bool, place: &str) -> Vec<Line> {
         }
         Body::Answer(t) => marked("  ", TEXT, markdown(t, w)),
         Body::Thinking(t) => thinking(t, w, e.live, whole),
-        Body::Call(c) => call(c, w, whole),
+        Body::Call(c) => call(c, w, shown),
         Body::Note(t) => marked("· ", QUIET, wrap(t, w, QUIET)),
         Body::Error(t) => marked("! ", DANGER.bold(), wrap(t, w, DANGER)),
         Body::Changed { files, diff, .. } => {
-            marked("± ", ACCENT.bold(), changed(files, diff, w, whole))
+            marked("± ", ACCENT.bold(), changed(files, diff, w, shown))
         }
         Body::Summary { head, text } => {
             let mut ls = wrap(head, w, QUIET);
@@ -194,7 +220,78 @@ fn ink_of(s: CallState) -> Ink {
     }
 }
 
-fn call(c: &Call, w: usize, whole: bool) -> Vec<Line> {
+fn mark_of(c: &Call) -> &'static str {
+    match c.tool.as_str() {
+        "!" => "! ",
+        "bash" => "$ ",
+        "agent" => "@ ",
+        "ask" => "? ",
+        "edit" | "write" => "± ",
+        _ => "* ",
+    }
+}
+
+/// A call on one line.
+fn brief(b: &Brief, state: CallState, w: usize) -> Line {
+    let change = b.change.map(|(add, del)| {
+        let some = |n: usize, text: String| if n > 0 { text } else { String::new() };
+        (
+            some(add, format!("  +{add}")),
+            some(del, format!("{}−{del}", if add > 0 { " " } else { "  " })),
+        )
+    });
+    let used = change
+        .as_ref()
+        .map_or(0, |(a, d)| width_of(a) + width_of(d));
+    let room = w.saturating_sub(used);
+    let verb = if b.verb.is_empty() {
+        String::new()
+    } else {
+        format!("{} ", b.verb)
+    };
+    let what = format!("{verb}{}", b.what);
+    // Both get what they need where there is room, and the note never more than the half.
+    let note = if b.note.is_empty() {
+        String::new()
+    } else {
+        let left = room.saturating_sub(width_of(&what) + 2).max(room / 2);
+        format!("  {}", fit(&b.note, left.saturating_sub(2)))
+    };
+    let shown = fit(&what, room.saturating_sub(width_of(&note)));
+    let mut l = if verb.is_empty() || !shown.starts_with(&verb) {
+        Line::of(shown, TEXT)
+    } else {
+        let mut l = Line::of(verb.clone(), QUIET);
+        l.add(shown[verb.len()..].to_owned(), TEXT);
+        l
+    };
+    if let Some((add, del)) = change {
+        l.add(add, OK);
+        l.add(del, DANGER);
+    }
+    l.add(
+        note,
+        match state {
+            CallState::Failed | CallState::Denied => DANGER,
+            CallState::Asking => Look::of(Ink::Warn),
+            _ => FAINT,
+        },
+    );
+    l
+}
+
+fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
+    let look = Look::of(ink_of(c.state)).bold();
+    let whole = shown == Shown::All;
+    if shown == Shown::Line {
+        let b = c.brief();
+        let mark = match b.verb {
+            "" => mark_of(c),
+            "Read" | "Reading" => "* ",
+            _ => "± ",
+        };
+        return marked(mark, look, vec![brief(&b, c.state, w)]);
+    }
     let mut ls = wrap(&plain_command(&c.head()), w, TEXT);
     if !whole && ls.len() > FEW_ARGS + 1 {
         let more = ls.len() - FEW_ARGS;
@@ -228,15 +325,7 @@ fn call(c: &Call, w: usize, whole: bool) -> Vec<Line> {
         };
         ls.push(Line::of(fit(&status, w), look));
     }
-    let mark = match c.tool.as_str() {
-        "!" => "! ",
-        "bash" => "$ ",
-        "agent" => "@ ",
-        "ask" => "? ",
-        "edit" | "write" => "± ",
-        _ => "* ",
-    };
-    marked(mark, Look::of(ink_of(c.state)).bold(), ls)
+    marked(mark_of(c), look, ls)
 }
 
 /// The output, or its end, which is what matters while a command runs and mostly afterwards.
@@ -281,13 +370,13 @@ fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
         let pad = " ".repeat(2 + 2 * depth);
         let room = w.saturating_sub(pad.len() + 4).max(1);
         let look = Look::of(ink_of(s.state)).bold();
-        let (mark, text) = match s.tool.as_str() {
-            "bash" => ("$", s.args.clone()),
-            "agent" => ("@", s.args.clone()),
-            tool => ("*", format!("{tool} {}", s.args)),
+        let mark = match s.tool.as_str() {
+            "bash" => "$",
+            "agent" => "@",
+            _ => "*",
         };
         let mut l = Line::of(format!("{pad}{mark} "), look);
-        let text = plain_command(&text).into_owned();
+        let text = plain_command(&s.line()).into_owned();
         l.add(fit(&first_line(&text, room), room), QUIET);
         ls.push(l);
         if whole && !s.output.trim().is_empty() {
@@ -300,13 +389,31 @@ fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
 }
 
 /// A turn's files, and with them their diff once it is there.
-fn changed(files: &[FileChange], diff: &str, w: usize, whole: bool) -> Vec<Line> {
+fn changed(files: &[FileChange], diff: &str, w: usize, shown: Shown) -> Vec<Line> {
+    let whole = shown == Shown::All;
     let mut head = Line::of(format!("{} changed ", plural(files.len(), "file")), QUIET);
     let (add, del) = files
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.add, d + f.del));
     head.add(format!("+{add}"), OK);
     head.add(format!(" −{del}"), DANGER);
+    if shown == Shown::Line {
+        let names: Vec<_> = files
+            .iter()
+            .take(50)
+            .map(|f| {
+                let path = plain_command(&f.path).replace('\n', "↵");
+                match f.kind.as_str() {
+                    "added" => format!("{path} (new)"),
+                    "deleted" => format!("{path} (deleted)"),
+                    _ => path,
+                }
+            })
+            .collect();
+        let room = w.saturating_sub(width_of(&head.text()) + 2);
+        head.add(format!("  {}", fit(&names.join(", "), room)), FAINT);
+        return vec![head];
+    }
     let mut out = vec![head];
     if whole && !diff.is_empty() {
         draw_diff(diff, w, &mut out);

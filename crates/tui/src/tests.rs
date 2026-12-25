@@ -41,6 +41,17 @@ fn setting(key: &str, value: &str, about: &str) -> SettingView {
 }
 
 impl T {
+    /// A setting as the server gives it.
+    fn set(&mut self, key: &str, value: &str) {
+        let settings = vec![setting(key, value, "")];
+        let v = SettingsView {
+            path: "/c.json".into(),
+            settings,
+        };
+        let v = serde_json::to_value(v).unwrap();
+        self.s.chat.answered(Ask::Settings { show: false }, Ok(v));
+    }
+
     fn new() -> Self {
         let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
         c.now = 10_000;
@@ -290,7 +301,9 @@ fn a_task_from_begin_to_end() {
     t.size.1 = 32;
     a_task(&mut t);
     t.check("a task");
-    let row = t.row_with("lines above");
+    let row = t.row_with("cargo test");
+    t.click(6, row);
+    t.row_with("case_1 ... ok");
     t.click(6, row);
     t.press(KeyCode::Tab);
     assert_eq!(t.s.cursor, Some(6));
@@ -500,6 +513,71 @@ fn files_that_are_read_and_changed() {
         end("4", false, "edit: there is no file src/none.rs", 1),
     ]);
     t.check("files that were read and changed");
+}
+
+#[test]
+fn what_was_done_is_folded() {
+    let mut t = T::new();
+    let read = |id: &str, tool: &str, args: &str| {
+        let start = Event::ToolStart {
+            id: id.into(),
+            tool: tool.into(),
+            args: args.into(),
+        };
+        [start, end(id, true, "fn a() {}\nfn b() {}\nexit 0", 3)]
+    };
+    t.on(Event::Busy);
+    t.all(read("1", "read", "src/cart.rs, lines 1 to 40"));
+    t.all(read("2", "bash", "cat src/coupon.rs"));
+    t.all(read("3", "read", "src/cart.rs, from line 40"));
+    t.all([
+        bash("4", "cat src/none.rs"),
+        end(
+            "4",
+            false,
+            "cat: src/none.rs: No such file or directory\nexit 1",
+            2,
+        ),
+        bash("5", "sed -i 's/a/b/' src/cart.rs"),
+        end("5", true, "exit 0", 2),
+        bash("6", "cargo test -q 2>&1 | tail -30"),
+        end("6", true, "one\ntwo\nthree\nexit 0", 61_000),
+        bash("7", "git rev-parse --short HEAD"),
+        end("7", true, "0139b5f\nexit 0", 4),
+        bash("8", "npm run build"),
+    ]);
+    t.check("what was done, folded");
+
+    // The line that three share comes apart, and then one of them opens. What is above stays.
+    let y = t.row_with("Read src/cart.rs");
+    t.click(4, y);
+    assert_eq!(t.row_with("Read src/cart.rs, lines 1 to 40"), y);
+    let y = t.row_with("Read src/coupon.rs");
+    t.click(4, y);
+    assert_eq!(t.row_with("cat src/coupon.rs"), y);
+    t.check("a file that was read, opened");
+    t.click(4, y);
+    assert_eq!(t.row_with("Read src/coupon.rs"), y);
+
+    // Ctrl-O opens everything, and the second one folds it all again.
+    t.ctrl('o');
+    t.row_with("three");
+    t.ctrl('o');
+    t.row_with("Read src/cart.rs, src/coupon.rs  2 files");
+}
+
+#[test]
+fn how_much_shows_is_a_setting() {
+    let mut t = T::new();
+    a_task(&mut t);
+    let shows = |t: &mut T, text: &str| t.rows().iter().any(|r| r.contains(text));
+    assert!(!shows(&mut t, "case_30"));
+    t.set("details", "some");
+    assert!(shows(&mut t, "case_30") && !shows(&mut t, "case_2 "));
+    t.set("details", "all");
+    t.draw();
+    t.s.scroll(12, true);
+    assert!(shows(&mut t, "case_25 "));
 }
 
 #[test]
