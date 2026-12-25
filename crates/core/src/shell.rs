@@ -19,41 +19,221 @@ const WITH_SUBCOMMANDS: [&str; 34] = [
     "deno", "docker", "dotnet", "gcloud", "gh", "git", "go", "gradle", "helm", "jj", "kubectl",
     "make", "mvn", "npm", "npx", "pip", "pip3", "pnpm", "podman", "poetry", "rustup", "uv", "yarn",
 ];
-/// Programs that run whatever they are given, so that a rule on their name would allow anything.
-const RUNS_ANYTHING: [&str; 32] = [
+/// Programs that run whatever they are given, or change what they like, so that a rule on their name
+/// would allow anything. Versions behind the name are left out, as in `python3.12`.
+const RUNS_ANYTHING: [&str; 103] = [
     ".",
+    "arch",
     "ash",
+    "at",
     "awk",
     "bash",
+    "batch",
     "bunx",
+    "busybox",
+    "bwrap",
+    "caffeinate",
+    "chroot",
+    "chrt",
+    "command",
+    "csh",
     "dash",
     "doas",
+    "ed",
+    "elixir",
+    "elvish",
+    "emacs",
+    "entr",
     "env",
+    "erl",
     "eval",
+    "ex",
     "exec",
+    "expect",
     "find",
+    "firejail",
     "fish",
+    "flock",
     "gawk",
+    "gdb",
+    "ghci",
+    "gsed",
+    "iex",
+    "ionice",
+    "ipython",
+    "irb",
+    "jshell",
+    "julia",
     "ksh",
+    "lldb",
+    "ltrace",
+    "lua",
+    "luajit",
+    "mawk",
+    "nawk",
+    "nice",
     "node",
+    "nodejs",
+    "nohup",
+    "nsenter",
+    "nu",
+    "nvim",
     "osascript",
     "parallel",
     "perl",
     "php",
+    "pipx",
+    "pkexec",
     "pwsh",
+    "pypy",
     "python",
-    "python3",
     "rm",
+    "rscript",
+    "rsync",
     "ruby",
+    "runuser",
+    "screen",
+    "script",
+    "sed",
+    "setsid",
     "sh",
     "source",
     "ssh",
+    "sshpass",
+    "stdbuf",
+    "strace",
     "su",
     "sudo",
+    "systemd-run",
+    "tar",
+    "taskset",
     "tclsh",
+    "tcsh",
+    "time",
+    "timeout",
+    "tmux",
+    "toybox",
+    "ts-node",
+    "tsx",
+    "unshare",
+    "uvx",
+    "vi",
+    "vim",
+    "watch",
+    "wish",
     "xargs",
+    "xvfb-run",
+    "zip",
     "zsh",
 ];
+/// Second words whose third is a program or a script: `uv run pytest`.
+const RUNNERS: [&str; 4] = ["run", "exec", "x", "dlx"];
+/// Commands that take another one along, or a setting that names one, wherever it stands.
+const TAKES_COMMANDS: [(&str, &[&str]); 7] = [
+    ("deno", &["eval", "run"]),
+    ("docker", &["compose", "container", "exec", "run"]),
+    (
+        "git",
+        &[
+            "bisect",
+            "config",
+            "difftool",
+            "filter-branch",
+            "mergetool",
+            "submodule",
+        ],
+    ),
+    ("kubectl", &["debug", "exec", "run"]),
+    ("podman", &["compose", "container", "exec", "run"]),
+    ("rustup", &["run"]),
+    ("uv", &["tool"]),
+];
+
+/// The name of a program without its folder.
+fn short(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// Whether `name` is a program that runs whatever it is given.
+pub(crate) fn runs_anything(name: &str) -> bool {
+    let low = short(name).to_lowercase();
+    let bare = low.trim_end_matches(|c: char| c.is_ascii_digit() || ".-".contains(c));
+    [low.as_str(), bare]
+        .iter()
+        .any(|n| (!n.is_empty() || low == ".") && RUNS_ANYTHING.contains(n))
+}
+
+/// The words of a command as a rule names them: without what wraps it, without the folder of its
+/// program and without the options in front of its second word.
+pub(crate) fn bared(c: &Simple) -> Vec<Word> {
+    let mut w = unwrapped(&c.words);
+    // Wrappers with words of their own.
+    while let Some((first, rest)) = w.split_first() {
+        let valued: &[&str] = match short(&first.text) {
+            "env" => &["-u", "-C", "-S", "--unset", "--chdir"],
+            "sudo" | "doas" => &["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"],
+            "nice" | "ionice" | "nohup" | "setsid" | "stdbuf" | "time" | "timeout" | "command"
+            | "exec" | "builtin" | "busybox" => &["-n", "-c", "-a", "-s", "-k", "-i", "-o", "-e"],
+            _ => break,
+        };
+        let mut rest = without_options(rest, valued);
+        if short(&first.text) == "timeout" {
+            rest = rest.get(1..).unwrap_or_default();
+        }
+        while rest.first().is_some_and(|a| a.text.contains('=')) {
+            rest = &rest[1..];
+        }
+        w = unwrapped(rest);
+    }
+    let Some((first, rest)) = w.split_first() else {
+        return Vec::new();
+    };
+    let name = short(&first.text);
+    let rest = if WITH_SUBCOMMANDS.contains(&name) {
+        without_options(
+            rest,
+            &[
+                "-C",
+                "-c",
+                "--git-dir",
+                "--work-tree",
+                "--namespace",
+                "-n",
+                "--context",
+                "-H",
+                "--host",
+                "--prefix",
+                "-w",
+                "--filter",
+                "-F",
+                "--cwd",
+                "--dir",
+                "--project",
+                "--directory",
+                "--config",
+                "--manifest-path",
+                "-R",
+                "--repo",
+                "--exec-path",
+            ],
+        )
+    } else {
+        rest
+    };
+    let mut program = first.clone();
+    program.text = name.to_owned();
+    let mut out = vec![program];
+    out.extend(rest.iter().cloned());
+    out
+}
+
+fn without_options<'a>(mut w: &'a [Word], valued: &[&str]) -> &'a [Word] {
+    while let Some(o) = w.first().filter(|o| o.text.starts_with('-')) {
+        let skip = 1 + usize::from(valued.contains(&o.text.as_str()));
+        w = w.get(skip..).unwrap_or_default();
+    }
+    w
+}
 
 /// The words of a command without what only wraps it, such as `timeout 5` or `nohup`.
 pub(crate) fn unwrapped(words: &[Word]) -> &[Word] {
@@ -98,26 +278,29 @@ pub(crate) fn unwrapped(words: &[Word]) -> &[Word] {
 pub(crate) fn stem(c: &Simple) -> Option<String> {
     let w = unwrapped(&c.words);
     let name = w.first().filter(|f| f.plain())?.text.as_str();
-    let short = name.rsplit('/').next().unwrap_or(name);
-    if RUNS_ANYTHING.contains(&short) || !c.assigns.is_empty() {
+    if runs_anything(name) || !c.assigns.is_empty() {
         return None;
     }
+    let short = short(name);
     if !WITH_SUBCOMMANDS.contains(&short) {
         return Some(name.to_owned());
     }
-    let sub = w
-        .get(1)
-        .filter(|s| s.plain() && !s.text.starts_with('-'))?
-        .text
-        .as_str();
+    let named = |i: usize| {
+        w.get(i)
+            .filter(|s| s.plain() && !s.text.starts_with(['-', '+']))
+            .map(|s| s.text.as_str())
+    };
+    let sub = named(1)?;
+    if TAKES_COMMANDS
+        .iter()
+        .any(|(n, subs)| *n == short && subs.contains(&sub))
+    {
+        return None;
+    }
     // `npm run build` and `cargo run` are only as narrow as what they run.
-    if matches!(sub, "run" | "exec" | "x" | "dlx") {
-        let what = w
-            .get(2)
-            .filter(|s| s.plain() && !s.text.starts_with('-'))?
-            .text
-            .as_str();
+    if RUNNERS.contains(&sub) {
+        let what = named(2).filter(|w| !runs_anything(w))?;
         return Some(format!("{name} {sub} {what}"));
     }
-    Some(format!("{name} {sub}"))
+    (!runs_anything(sub)).then(|| format!("{name} {sub}"))
 }

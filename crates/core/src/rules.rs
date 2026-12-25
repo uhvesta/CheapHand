@@ -11,7 +11,7 @@ use cheaphand_protocol::{AgentMode, Keep, Permissions, Rule, Verdict};
 use thiserror::Error;
 
 use crate::glob::fits;
-use crate::shell::{self, Here, Reader, Script, Simple};
+use crate::shell::{self, Here, Reader, Script, Simple, Word};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RuleError {
@@ -98,11 +98,51 @@ impl RuleText {
             || self.fits_line(&c.line())
             || self.fits_line(&bare(c))
             || self.fits_line(whole.trim())
+            || self.fits_line(&line(&shell::bared(c)))
+    }
+
+    /// Whether the command `c` may hold what the rule is about where it can't be seen for sure.
+    /// `around` says that something in the script runs what it is given.
+    fn may_fit(&self, c: &Simple, around: bool, whole: &str) -> bool {
+        let Some(command) = &self.command else {
+            return true;
+        };
+        let words: Vec<&str> = command
+            .trim_end_matches(":*")
+            .split([' ', '*'])
+            .filter(|w| !w.is_empty())
+            .collect();
+        // All of its words, in their order.
+        let mut left = words.iter();
+        let mut next = left.next();
+        let text = if around { whole } else { &c.line() };
+        for t in tokens(text) {
+            if next.is_some_and(|w| is_named(t, w)) {
+                next = left.next();
+            }
+        }
+        if next.is_none() {
+            return true;
+        }
+        // One of those words is only known when it runs.
+        let bare = shell::bared(c);
+        let Some(first) = bare.first() else {
+            return false;
+        };
+        let open = |n: usize| bare.iter().take(n).any(|w| !w.plain());
+        if !first.plain() || (shell::runs_anything(&first.text) && open(bare.len())) {
+            return mentions(whole, self) || !first.plain();
+        }
+        words.first() == Some(&first.text.as_str()) && open(words.len())
     }
 }
 
 fn bare(c: &Simple) -> String {
-    shell::unwrapped(&c.words)
+    line(shell::unwrapped(&c.words))
+}
+
+fn line(words: &[Word]) -> String {
+    words
         .iter()
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
@@ -309,14 +349,24 @@ impl Rules {
                 return refused(r);
             }
         }
-        if s.opaque {
-            // It may hold such a command where it can't be seen for sure.
-            if let Some(r) = named(Verdict::Deny)
-                .chain(named(Verdict::Ask))
-                .find(|r| mentions(whole, r))
-            {
-                return ask(format!("It may do what your rule {r} is about."));
+        // It may hold such a command where it can't be seen for sure.
+        let reader = Reader::of(s, ground.here());
+        let around = s.commands.iter().any(|c| {
+            shell::bared(c)
+                .first()
+                .is_some_and(|f| shell::runs_anything(&f.text))
+        });
+        let hidden = |r: &&RuleText| {
+            if s.opaque {
+                return mentions(whole, r);
             }
+            s.commands
+                .iter()
+                .filter(|c| around || !reader.command(c))
+                .any(|c| r.may_fit(c, around, whole))
+        };
+        if let Some(r) = named(Verdict::Deny).chain(named(Verdict::Ask)).find(hidden) {
+            return ask(format!("It may do what your rule {r} is about."));
         }
         if call.must_ask {
             return Judgement::Ask {
@@ -472,7 +522,7 @@ fn planning(mode: AgentMode) -> String {
     }
 }
 
-/// Whether the words that a rule begins with stand anywhere in `text`.
+/// Whether the word that a rule begins with stands anywhere in `text`.
 fn mentions(text: &str, r: &RuleText) -> bool {
     let Some(c) = &r.command else { return true };
     let first = c
@@ -480,10 +530,16 @@ fn mentions(text: &str, r: &RuleText) -> bool {
         .split([' ', '*'])
         .next()
         .unwrap_or_default();
-    first.is_empty()
-        || text
-            .split(|c: char| !(c.is_alphanumeric() || "-_./".contains(c)))
-            .any(|w| w == first || w.ends_with(&format!("/{first}")))
+    first.is_empty() || tokens(text).any(|w| is_named(w, first))
+}
+
+fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || "-_./".contains(c)))
+}
+
+/// Whether the word `w` is `name`, or a path to it.
+fn is_named(w: &str, name: &str) -> bool {
+    w == name || w.strip_suffix(name).is_some_and(|r| r.ends_with('/'))
 }
 
 #[cfg(test)]
@@ -603,6 +659,46 @@ mod tests {
                     "{p} {s}"
                 );
             }
+        }
+        for s in [
+            "git -C . push",
+            "git -c a=b --no-pager push",
+            "/usr/bin/git push",
+            "env git push",
+            "env -u X A=b git push",
+            "timeout 5 /usr/bin/git push",
+        ] {
+            let j = bash(&r, Permissions::All, s);
+            assert!(matches!(j, Judgement::Refuse { .. }), "{s}: {j:?}");
+        }
+        for s in [
+            "bash -c 'git push'",
+            "sh -c \"cd x && git -C . push\"",
+            "echo git push | sh",
+            "x=push; git $x",
+            "g=git; $g push",
+            "git \"$@\"",
+            "python3 - <<'E'\nrun(['git', 'push'])\nE",
+            "find . -exec git push \\;",
+            "xargs git push",
+            "/usr/bin/npm publish",
+            "npm --prefix x publish",
+            "bash -c 'npm publish'",
+        ] {
+            let j = bash(&r, Permissions::All, s);
+            assert!(asks(&j), "{s}: {j:?}");
+        }
+        for s in [
+            "git status",
+            "git commit -m x",
+            "git commit -m \"$m\"",
+            "grep -rn 'git push' docs",
+            "npm test",
+            "bash -c 'npm test'",
+            "make $x",
+            "python3 x.py",
+        ] {
+            assert_eq!(bash(&r, Permissions::All, s), Judgement::Run, "{s}");
         }
         assert!(asks(&bash(&r, Permissions::All, "npm publish")));
         // Where it can't be read for sure, a person looks.
@@ -786,6 +882,34 @@ mod tests {
         assert_eq!(of("rm a"), ["bash(rm a)"]);
         assert_eq!(of("$X"), ["bash($X)"]);
         assert!(of("python3 - <<'E'\nx\nE").is_empty());
+        assert_eq!(of("uv run pytest -q"), ["bash(uv run pytest:*)"]);
+        // A rule on what these begin with would let anything through.
+        for s in [
+            "python3.12 x.py",
+            "/usr/bin/python3 x.py",
+            "uv run python x.py",
+            "uv run python3.12 x.py",
+            "poetry run python x.py",
+            "bundle exec ruby x",
+            "npm exec node x",
+            "pnpm tsx x",
+            "npx tsx x.ts",
+            "npx -y tsx x.ts",
+            "busybox sh",
+            "setsid make",
+            "docker exec c sh",
+            "docker run a",
+            "kubectl exec p",
+            "rustup run stable cargo test",
+            "cargo +nightly test",
+            "deno run x.ts",
+            "git config core.pager x",
+            "git submodule foreach x",
+            "sed -i s/a/b/ x",
+            "watch make",
+        ] {
+            assert_eq!(of(s), [format!("bash({s})")]);
+        }
     }
 
     #[test]
