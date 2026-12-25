@@ -13,6 +13,8 @@ pub(super) enum Trip {
     Rewind,
     Fork,
     Undo,
+    /// The last turn that changed files, for `/diff`.
+    Diff,
     /// Which part to compact: where it begins, and then where it ends.
     From,
     To(String),
@@ -41,7 +43,7 @@ impl Chat {
         self.tell(Command::Points);
     }
 
-    pub(super) fn offer_points(&mut self, list: &[Point], back: String) {
+    pub(super) fn offer_points(&mut self, list: &[Point], back: String, why: &str) {
         self.can_back = back;
         let Some(trip) = self.trip.take() else { return };
         if trip == Trip::Undo {
@@ -52,6 +54,17 @@ impl Chat {
             };
             self.undoing = true;
             return self.look_back(&p.id, &p.text);
+        }
+        if trip == Trip::Diff {
+            let Some(p) = list.iter().rfind(|p| !p.files.is_empty()) else {
+                return self.no_changes(why);
+            };
+            self.add(Body::Changed {
+                turn: p.id.clone(),
+                files: p.files.clone(),
+                diff: String::new(),
+            });
+            return self.show_diff();
         }
         if let Trip::From | Trip::To(_) = trip {
             return self.offer_part(list, &trip);
@@ -290,17 +303,27 @@ impl Chat {
     pub(super) fn show_diff(&mut self) {
         let changed = |e: &crate::Entry| matches!(e.body, Body::Changed { .. });
         let Some(at) = self.entries.iter().rposition(changed) else {
-            let yet = if self.busy {
-                " yet; a turn's changes show once it is over"
-            } else {
-                ""
-            };
-            return self.note(format!("No files were changed in this session{yet}."));
+            // It may be in what was put aside.
+            if self.ready && !self.session.is_empty() {
+                return self.travel(Trip::Diff);
+            }
+            return self.no_changes("");
         };
         if self.entries[at].open != Some(true) {
             self.fold(at, false);
         }
         self.reveal = Some(at);
+    }
+
+    fn no_changes(&mut self, why: &str) {
+        self.note(if !why.is_empty() {
+            format!("The changes aren't known, because {why}.")
+        } else if self.busy {
+            "No files were changed in this session yet; a turn's changes show once it is over."
+                .to_owned()
+        } else {
+            "No files were changed in this session.".to_owned()
+        });
     }
 }
 

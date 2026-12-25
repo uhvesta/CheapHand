@@ -32,7 +32,8 @@ use self::writes::Writes;
 use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, rules_of, tier_of,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Spent, load_own, rules_of,
+    tier_of,
 };
 use crate::job::News;
 use crate::json::Json;
@@ -48,9 +49,10 @@ use crate::runtime::{
 };
 use crate::sandbox;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
+use crate::snapshot::SnapError;
 use crate::store::{
-    Origin, SessionInfo, forget_session, load_session, now_ms, open_log, save_session, session_dir,
-    sessions_beside,
+    Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, now_ms,
+    open_log, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
@@ -160,7 +162,7 @@ enum Inbox {
     },
     Copied {
         work: u64,
-        result: Result<Outcome, String>,
+        result: Result<Outcome, SnapError>,
     },
     /// Copying the files takes too long for commands to wait.
     Late {
@@ -242,6 +244,10 @@ struct Engine {
     /// Work on files, which goes one after another in the order it was asked for.
     files_work: mpsc::UnboundedSender<jobs::FileJob>,
     writes: Writes,
+    /// The user knows that the disk is full.
+    full: bool,
+    /// And that the session can't be kept for another reason.
+    unkept: bool,
     ended: bool,
 }
 
@@ -255,7 +261,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     make_home(&user.home);
     let mut kit = Kit::gather(&user, &s.env, &s.cwd);
     let root = kit.place.root().to_owned();
-    let c = if kit.place.trusted {
+    let c = if kit.place.trusted && kit.changed.is_empty() {
         user.in_project(&root)
     } else {
         user
@@ -283,6 +289,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         sandbox::available().map_err(|why| CantStart(format!("Commands can't be kept in a sandbox: {why}. Set \"sandbox\" to false in {config} to go without one.")))?;
     }
     let old = known.clone().unwrap_or_default();
+    kit.notes.extend(old.damage());
     if old.origin.is_beside() {
         s.side.clone_from(&old.origin.how);
         s.maker.clone_from(&old.origin.from);
@@ -473,6 +480,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         s.mode
             .unwrap_or(if known.is_some() { old.mode } else { c.mode }),
     );
+    core.own = load_own(&c.home, &s.resume);
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
     }
@@ -558,6 +566,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             held: Vec::new(),
             files_work: jobs::work_on_files(),
             writes: Writes::default(),
+            full: false,
+            unkept: false,
             ended: false,
             c,
         };
@@ -628,6 +638,11 @@ impl Engine {
             let _ = self.runtime.client.delete_session(&id.into()).await;
         }
         self.runtime.stop().await;
+        commands.close();
+        let late: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        if !late.is_empty() {
+            let _ = self.out.send(Event::Unheard { commands: late }.into());
+        }
         let _ = self.out.send(Event::Stopped.into());
     }
 
@@ -691,7 +706,7 @@ impl Engine {
             Inbox::Copied { work, result } => self.copied(work, result).await,
             Inbox::Late { turn } => {
                 if self.files.waits_for(turn) {
-                    self.no_copies("copying the files takes too long");
+                    self.no_copies("copying the files takes too long", true);
                     self.let_go().await;
                 }
             }
@@ -871,6 +886,18 @@ impl Engine {
         if mine && has(|e| matches!(e, Event::Busy)) {
             self.begin_turn();
         }
+        if let Some((path, why)) = &fx.unwritten {
+            if is_full(&self.c.home) {
+                self.no_room();
+            } else if !self.full && !self.unkept {
+                self.tell(Event::Note {
+                    text: format!(
+                        "{} can't be written, so the model can't edit its context: {why}",
+                        path.display()
+                    ),
+                });
+            }
+        }
         for c in fx.calls {
             self.call(who, c).await;
         }
@@ -966,7 +993,7 @@ impl Engine {
         self.ended |= mine && stopped;
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
         let core = &self.core;
         let using = core.own_model();
         let info = SessionInfo {
@@ -985,9 +1012,33 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
+            damaged: None,
         };
-        // It works all the same; it only won't be in the list.
-        let _ = save_session(&core.opts.home, &info);
+        match save_session(&core.opts.home, &info) {
+            Ok(()) => self.unkept = false,
+            Err(e) if no_room(&e) => self.no_room(),
+            // It works all the same, for now.
+            Err(e) => {
+                if !std::mem::replace(&mut self.unkept, true) {
+                    let dir = session_dir(&self.c.home, &info.id);
+                    self.tell(Event::error(format!(
+                        "This session can't be kept, so it may be missing later: nothing can be written in {} ({}).",
+                        dir.display(),
+                        in_words(&e)
+                    )));
+                }
+            }
+        }
+    }
+
+    /// Says once that the disk is full, whatever turned it up.
+    fn no_room(&mut self) {
+        if !std::mem::replace(&mut self.full, true) {
+            self.tell(Event::error(format!(
+                "The disk with {} is full. Free some space there. Until then the conversation may not be kept, and what changes in files can't be shown or taken back.",
+                self.c.home.display()
+            )));
+        }
     }
 
     /// Calls the runtime. The request is on its way before this returns, so calls keep their order.

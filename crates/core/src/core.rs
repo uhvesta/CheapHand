@@ -6,6 +6,7 @@ mod drive;
 mod events;
 mod intent;
 mod login;
+mod own;
 mod permit;
 mod pills;
 mod replies;
@@ -27,6 +28,7 @@ pub(crate) use events::PROVIDER_NAME;
 pub(crate) use intent::Beside;
 pub use intent::{keep_draft, said_path};
 use login::Login;
+pub(crate) use own::{load_own, save_own};
 use permit::Pending;
 use pills::Put;
 pub(crate) use pills::{START, Want};
@@ -41,7 +43,7 @@ use crate::profile::{Profile, Profiles, Sizes, Unpicked};
 use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
-use crate::store::session_dir;
+use crate::store::{no_way_in, session_dir};
 use crate::text::images_in;
 use crate::text::{count, duration, first_line};
 use crate::toolset::{Doer, Toolset};
@@ -266,6 +268,8 @@ pub(crate) struct Fx {
     pub branched: Option<Branched>,
     /// Rules to write down, or to take out where the flag says so.
     pub keep: Vec<(Rule, bool)>,
+    /// The file with the context, if it can't be written, and why.
+    pub unwritten: Option<(PathBuf, String)>,
 }
 
 impl Fx {
@@ -416,6 +420,9 @@ pub(crate) struct Core {
     resuming: bool,
     /// The message whose turn's files are to be shown next.
     due: String,
+    /// What the user ran themselves, and the message after which that is to be shown next.
+    pub own: Vec<own::OwnCall>,
+    own_after: String,
     old_points: Vec<Point>,
     /// The conversation as the model sees it.
     items: Vec<Item>,
@@ -914,8 +921,39 @@ impl Core {
         });
     }
 
+    /// Whether the session's folder is gone, and then says so. One that was made for the session
+    /// is made again.
+    fn place_gone(&self, fx: &mut Fx) -> bool {
+        let cwd = &self.ground.cwd;
+        let why = match no_way_in(cwd) {
+            Some(why) if !self.opts.child => why,
+            _ => return false,
+        };
+        let made = crate::spaces::space_of(&self.opts.home, cwd).is_some();
+        if made && !cwd.exists() && std::fs::create_dir_all(cwd).is_ok() {
+            fx.note(format!(
+                "The folder {} was gone, and is there again, empty.",
+                cwd.display()
+            ));
+            return false;
+        }
+        fx.failed(
+            format!(
+                "The folder {} {why}, so nothing was sent.\nPut that right and go on with /retry, or go on elsewhere with /cd FOLDER.",
+                cwd.display()
+            ),
+            Way::Retry,
+        );
+        true
+    }
+
     /// Sends a message of the user's, with what the harness has to say.
     fn send(&mut self, text: &str, now: u64, fx: &mut Fx) {
+        if !self.busy && self.place_gone(fx) {
+            let unsent = self.unsent.take().map(|t| t + "\n\n").unwrap_or_default();
+            self.unsent = Some(unsent + text);
+            return;
+        }
         self.land_anew();
         if let Some(g) = &mut self.goal {
             g.idle_rounds = 0;
@@ -1244,14 +1282,12 @@ impl Core {
         let path = self.context_path();
         let wrote = std::fs::create_dir_all(session_dir(&self.opts.home, &self.session))
             .and_then(|()| crate::config::write_whole(&path, &text));
-        self.written = if wrote.is_ok() {
-            text
-        } else {
-            fx.note(format!(
-                "{} can't be written, so the model can't edit its context.",
-                path.display()
-            ));
-            String::new()
+        self.written = match wrote {
+            Ok(()) => text,
+            Err(e) => {
+                fx.unwritten = Some((path, e.to_string()));
+                String::new()
+            }
         };
     }
 
@@ -1282,6 +1318,9 @@ impl Core {
             None if body.is_empty() => d.status.clone(),
             None => format!("{body}\n{}", d.status),
         };
+        if let Runner::User { .. } = runner {
+            self.ran(command, &shown, d.ok, d.ms);
+        }
         fx.events.push(Event::ToolEnd {
             id: call.to_owned(),
             ok: d.ok,

@@ -283,7 +283,8 @@ impl Core {
 
     pub(super) fn swap_emptied(&mut self, fx: &mut Fx) {
         self.first.clear();
-        self.old_points = std::mem::take(&mut self.points);
+        self.old_points = self.all_points();
+        self.points.clear();
         self.import(fx);
     }
 
@@ -301,16 +302,29 @@ impl Core {
         for e in r.list("events") {
             self.known(e.text("type"), e.text("id"), e.at("data"));
         }
+        // What lies in a pill keeps its name.
+        let all = self.all_points();
+        self.old_points
+            .retain(|o| !all.iter().any(|p| p.id == o.id));
         let mut from = 0;
         for p in &self.points {
             if let Some(i) = self.old_points[from..]
                 .iter()
                 .position(|o| o.text == p.text)
             {
-                fx.renamed
-                    .push((self.old_points[from + i].id.clone(), p.id.clone()));
+                let was = self.old_points[from + i].id.clone();
+                if let Some(files) = self.known_files.remove(&was) {
+                    self.known_files.insert(p.id.clone(), files);
+                }
+                for o in self.own.iter_mut().filter(|o| o.after == was) {
+                    o.after.clone_from(&p.id);
+                }
+                fx.renamed.push((was, p.id.clone()));
                 from += i + 1;
             }
+        }
+        if !self.own.is_empty() {
+            self.save_own();
         }
         self.old_points.clear();
         fx.repointed = true;

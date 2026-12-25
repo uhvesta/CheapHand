@@ -90,7 +90,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part, and `/copy 2` the answer before. While you write, Ctrl-Y puts back what Ctrl-U, Ctrl-K or Ctrl-W cut |
-| Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first |
+| Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first. What you were writing comes back after it |
 | Ctrl-O, Ctrl-T | Show all that was done in full, or fold it again; the same for thoughts |
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
@@ -194,7 +194,7 @@ Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `m
 - **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code. With more than 20 tools in all, the model gets those of MCP servers by their names, and looks up how to call one when it needs it.
 - **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. Of a file longer than 16 KB the model gets about the first 8 KB, up to the end of a section, with the headings of the rest and the line it goes on from, so put what always holds first. `/init` has the model write one.
 
-What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do.
+What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do. When its settings, hooks, MCP servers, tools or plugins are other ones later, after a `git pull` for example, CheapHand names the files and leaves all of those out until you say `/trust` again. A script that one of them runs isn't looked at.
 
 ## Plugins
 

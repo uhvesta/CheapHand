@@ -17,12 +17,15 @@ use cheaphand_protocol::FileChange;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::store::{no_room, no_way_in};
 use crate::text::{count, cut_bytes, first_line};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum SnapError {
     #[error("git isn't installed")]
     NoGit,
+    #[error("the disk is full")]
+    Full,
     #[error("git {0}: {1}")]
     Git(String, String),
     #[error("{} can't be {what}", path.display())]
@@ -106,7 +109,13 @@ pub(crate) fn shadow_name(root: &Path) -> String {
 
 fn io(path: &Path, what: &'static str) -> impl FnOnce(std::io::Error) -> SnapError {
     let path = path.to_owned();
-    move |_| SnapError::Io { path, what }
+    move |e| {
+        if no_room(&e) {
+            SnapError::Full
+        } else {
+            SnapError::Io { path, what }
+        }
+    }
 }
 
 fn joined<'a>(paths: impl IntoIterator<Item = &'a String>) -> String {
@@ -271,7 +280,17 @@ impl Shadow {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|_| SnapError::NoGit)?;
+        let mut child = cmd.spawn().map_err(|_| {
+            // It says the same of a folder that is gone.
+            if no_way_in(&self.root).is_none() {
+                SnapError::NoGit
+            } else {
+                SnapError::Io {
+                    path: self.root.clone(),
+                    what: "entered",
+                }
+            }
+        })?;
         let mut stdin = child.stdin.take();
         // Names go in while others come out, so that neither waits for the other.
         let out = std::thread::scope(|scope| {
@@ -280,6 +299,9 @@ impl Shadow {
         });
         let out = out.map_err(|_| SnapError::NoGit)?;
         if !out.status.success() {
+            if String::from_utf8_lossy(&out.stderr).contains("No space left") {
+                return Err(SnapError::Full);
+            }
             let said = first_line(&String::from_utf8_lossy(&out.stderr), 200);
             return Err(SnapError::Git(
                 args[0].to_owned(),
@@ -625,6 +647,10 @@ pub(crate) fn off_mark(home: &Path, root: &Path) -> PathBuf {
 pub(crate) fn read_mark(path: &Path) -> String {
     let mut s = String::new();
     let _ = File::open(path).and_then(|f| f.take(1000).read_to_string(&mut s));
+    // Earlier versions wrote down what may be over by now.
+    if s.starts_with("git ") {
+        s.clear();
+    }
     s.trim().to_owned()
 }
 

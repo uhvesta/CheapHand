@@ -1,15 +1,15 @@
 //! An open session, and what happened in it, for clients that join later.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use cheaphand_core::{Env, Word};
 use cheaphand_protocol::{Command, Event, Happened};
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, error::SendError};
 
 /// How much of a running command's output is kept.
 const MOST_OUTPUT: usize = 256 << 10;
 
-/// How far back the last word of a sub-agent is looked for.
+/// How far back the last word of a sub-agent is looked for, and what clients said.
 const NEAR: usize = 64;
 
 pub(crate) struct Live {
@@ -38,6 +38,9 @@ pub(crate) struct Live {
     pub env: Env,
     /// Something went wrong since the last message.
     pub wrong: bool,
+    /// What clients said last, and what of it came too late, because the session was ending.
+    said: VecDeque<(u64, Command)>,
+    pub late: Vec<(u64, Command)>,
 }
 
 /// The name of an event that only matters until the next of its kind.
@@ -53,6 +56,14 @@ fn state_of(e: &Event) -> Option<&'static str> {
         Event::Title { .. } => "title",
         _ => return None,
     })
+}
+
+/// Whether the user wants this done though the session is another one by then.
+fn says(c: &Command) -> bool {
+    matches!(
+        c,
+        Command::Prompt { .. } | Command::Run { .. } | Command::Shell { .. } | Command::Retry
+    )
 }
 
 /// Whether it was only an answer to whoever asked for it.
@@ -97,6 +108,36 @@ impl Live {
             tasks: false,
             compacting: false,
             own: Vec::new(),
+            said: VecDeque::new(),
+            late: Vec::new(),
+        }
+    }
+
+    /// Passes on what a client says. If the session is ending, the client hears of it at the end.
+    pub fn give(&mut self, peer: u64, c: Command) {
+        let Some(to) = &self.commands else { return };
+        if says(&c) {
+            if self.said.len() == NEAR {
+                self.said.pop_front();
+            }
+            self.said.push_back((peer, c.clone()));
+        }
+        if let Err(SendError(c)) = to.send(c)
+            && says(&c)
+        {
+            self.late.push((peer, c));
+        }
+    }
+
+    /// The session ended before it came to these.
+    pub fn missed(&mut self, all: &[Command]) {
+        for c in all {
+            // What was said last is the likelier one of two that are the same.
+            if let Some(i) = self.said.iter().rposition(|s| s.1 == *c)
+                && let Some(s) = self.said.remove(i)
+            {
+                self.late.push(s);
+            }
         }
     }
 
@@ -261,6 +302,24 @@ mod tests {
             d("x"),
         ]);
         assert_eq!(l.log(), [answer.into(), end.into(), d("x").into()]);
+    }
+
+    #[test]
+    fn who_said_what_came_too_late_is_known() {
+        let (to, mut from) = mpsc::unbounded_channel();
+        let mut l = live([]);
+        l.commands = Some(to);
+        l.give(1, Command::Retry);
+        assert!(from.try_recv().is_ok());
+        l.give(2, Command::Retry);
+        l.give(2, Command::Abort);
+        // The session ends, and hands back what it didn't come to.
+        from.close();
+        let left: Vec<_> = std::iter::from_fn(|| from.try_recv().ok()).collect();
+        assert_eq!(left, [Command::Retry, Command::Abort]);
+        l.missed(&left);
+        l.give(3, Command::Retry);
+        assert_eq!(l.late, [(2, Command::Retry), (3, Command::Retry)]);
     }
 
     #[test]

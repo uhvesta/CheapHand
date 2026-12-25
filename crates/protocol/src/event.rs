@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, PullOf, Thread, Verdict};
+use crate::{
+    AgentMode, Command, GoalState, IntentState, Keep, Permissions, PullOf, Thread, Verdict,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -390,10 +392,12 @@ pub enum Event {
         text: String,
     },
     /// The user's messages, oldest first. `back` says what of the last rewind can be taken back:
-    /// `talk`, `files`, `both` or nothing.
+    /// `talk`, `files`, `both` or nothing. `why` says why the changes of files aren't known.
     Points {
         list: Vec<Point>,
         back: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        why: String,
     },
     /// What a rewind would do to the files. `left` can't be put back; `why` says why there is nothing.
     Plan {
@@ -446,6 +450,11 @@ pub enum Event {
     },
     /// The session is closed; nothing more comes.
     Stopped,
+    /// These came too late for the session, which was ending. They go to whoever gave them, after
+    /// [`Event::Stopped`], and are for the session that is opened in its place.
+    Unheard {
+        commands: Vec<Command>,
+    },
     /// Something in the list of sessions is different now, of whichever session: one came or went,
     /// began or ended to work or to wait, or its owner changed what is kept about it. It comes to
     /// everybody who asked for the list, with no session.

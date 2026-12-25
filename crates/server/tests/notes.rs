@@ -199,6 +199,11 @@ async fn each_comment_is_answered_in_its_thread() {
     let e = r.until(|e| matches!(e, Event::Notes { .. })).await;
     let Event::Notes { threads } = e else { return };
     assert_eq!(threads.len(), 4);
+    // One on a line that is gone can be sent, and says that.
+    r.ask("notes.send", json!({"only": 3})).await.unwrap();
+    r.idle().await;
+    let asked = r.w.model.last("user", None);
+    assert!(asked.contains("(no longer there)\n> zero\na"), "{asked}");
 }
 
 #[tokio::test]

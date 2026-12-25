@@ -17,6 +17,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use crate::config::Env;
 use crate::core::JobDone;
 use crate::sandbox::Sandbox;
+use crate::store::{is_full, no_way_in};
 
 /// Most a command may write before it is ended, so that a runaway one doesn't fill the disk.
 const MOST_LOG: u64 = 1_073_741_824;
@@ -129,20 +130,22 @@ pub(crate) async fn run(
     };
     let started = File::options()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&job.log)
         .and_then(|f| spawn(&job, &f));
     let mut group = match started {
         Ok(g) => g,
-        Err(_) if !job.cwd.exists() => {
-            return tell(News::Done(failed(format!(
-                "the folder {} is gone, so nothing can run in it",
-                job.cwd.display()
-            ))));
+        Err(e) => {
+            let why = match no_way_in(&job.cwd) {
+                Some(why) => format!(
+                    "the folder {} {why}, so nothing can run in it",
+                    job.cwd.display()
+                ),
+                None => format!("bash can't be started: {e}"),
+            };
+            return tell(News::Done(failed(why)));
         }
-        Err(e) => return tell(News::Done(failed(format!("bash can't be started: {e}")))),
     };
     let deadline = from + Duration::from_secs(job.timeout.clamp(1, 365 * 86_400));
     let mut limited = job.timeout > 0 && !job.background;
@@ -197,7 +200,10 @@ pub(crate) async fn run(
     std::mem::forget(group);
     let (status, ok) = end;
     let limit = if background { LAST_WORDS } else { job.limit };
-    let (text, whole) = read_output(&job.log, limit);
+    let (mut text, whole) = read_output(&job.log, limit);
+    if job.log.parent().is_some_and(is_full) {
+        text.push_str("\n[The disk is full, so some of the output is missing, and the command may have failed only because of that.]");
+    }
     if whole && !background {
         let _ = fs::remove_file(&job.log);
     }

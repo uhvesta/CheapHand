@@ -484,12 +484,33 @@ impl Core {
 
     fn events_of(&self, events: &[Value]) -> Vec<Event> {
         let mut then = Fx::default();
+        let mut turn = "";
+        let changed = |turn: &str| {
+            let files = self.known_files.get(turn).filter(|f| !f.is_empty())?;
+            Some(Event::Changed {
+                turn: turn.to_owned(),
+                files: files.clone(),
+            })
+        };
+        let mut said = None;
         for e in events {
+            if e.text("type") == "user.message" {
+                let before = said.replace(e.text("id"));
+                then.events
+                    .extend(before.iter().flat_map(|b| self.own_events(b)));
+                if self.known_files.contains_key(e.text("id")) {
+                    then.events
+                        .extend(said.iter().flat_map(|b| self.own_events(b)));
+                    then.events.extend(changed(turn));
+                    turn = e.text("id");
+                }
+            }
             match self.pill_event(e) {
                 Some(p) => then.events.push(p),
                 None => super::events::show(e.text("type"), e.at("data"), &mut then),
             }
         }
+        then.events.extend(changed(turn));
         then.events
     }
 

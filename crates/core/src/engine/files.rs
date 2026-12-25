@@ -10,9 +10,11 @@ use tokio::time::{Instant, timeout_at};
 
 use super::{Engine, Inbox};
 use crate::config::Config;
-use crate::core::{Branched, Fx, START};
-use crate::snapshot::{TurnFiles, off_mark, read_mark};
-use crate::store::{Origin, SessionInfo, list_sessions, now_ms, save_session, session_dir};
+use crate::core::{Branched, Fx, START, save_own};
+use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
+use crate::store::{
+    Origin, SessionInfo, is_full, list_sessions, now_ms, save_session, session_dir,
+};
 use crate::text::first_line;
 use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
 
@@ -68,6 +70,8 @@ pub(super) struct Files {
     root: PathBuf,
     /// Why there are no copies, or empty.
     off: String,
+    /// Why some turns have none.
+    missed: String,
     turns: Turns,
     /// The messages known when the last turn began.
     points: usize,
@@ -97,6 +101,7 @@ impl Files {
         Self {
             root: root.to_owned(),
             off,
+            missed: String::new(),
             turns,
             points: 0,
             queue: VecDeque::new(),
@@ -195,7 +200,9 @@ impl Engine {
         loop {
             let news = match self.files.now {
                 Some(What::Restore { .. }) => inbox.recv().await,
-                Some(What::After { .. }) => timeout_at(until, inbox.recv()).await.ok().flatten(),
+                Some(What::Before { .. } | What::After { .. }) => {
+                    timeout_at(until, inbox.recv()).await.ok().flatten()
+                }
                 _ => return,
             };
             match news {
@@ -234,6 +241,7 @@ impl Engine {
 
     /// Begins a turn: its files are copied while the model starts to think.
     pub(super) fn begin_turn(&mut self) {
+        self.full = self.full && is_full(&self.c.home);
         self.files.planned = None;
         self.files.turns.back = None;
         self.files.points = self.core.points.len();
@@ -300,10 +308,10 @@ impl Engine {
             {
                 continue;
             }
-            let why = if self.files.off.is_empty() {
-                "there are no copies of the files from then".to_owned()
-            } else {
-                self.files.off.clone()
+            let why = match (self.files.off.as_str(), self.files.missed.as_str()) {
+                ("", "") => "there are no copies of the files from then".to_owned(),
+                ("", why) => format!("the files from then couldn't be copied: {why}"),
+                (off, _) => off.to_owned(),
             };
             let Some(task) = self.files.task(&w).filter(|_| self.files.off.is_empty()) else {
                 self.not_copied(&w, &why);
@@ -318,7 +326,7 @@ impl Engine {
                 self.inbox.clone(),
             );
             tokio::task::spawn_blocking(move || {
-                let result = work(&home, &root, task).map_err(|e| e.to_string());
+                let result = work(&home, &root, task);
                 let _ = inbox.send(Inbox::Copied { work: n, result });
             });
         }
@@ -339,13 +347,32 @@ impl Engine {
         }
     }
 
-    pub(super) async fn copied(&mut self, work: u64, r: Result<Outcome, String>) {
+    pub(super) async fn copied(&mut self, work: u64, r: Result<Outcome, SnapError>) {
         let Some(w) = self.files.now.take_if(|_| self.files.work == work) else {
             return;
         };
         match r {
             Ok(o) => self.use_copy(w, o).await,
-            Err(why) => self.not_copied(&w, &why),
+            Err(e) => {
+                if e == SnapError::Full {
+                    self.no_room();
+                }
+                match w {
+                    // Another turn may have better luck.
+                    What::Warm | What::Before { .. } if e == SnapError::Full => {
+                        self.files.missed = e.to_string();
+                    }
+                    What::Warm | What::Before { .. } => {
+                        self.no_copies(&e.to_string(), matches!(e, SnapError::TooMuch(..)));
+                    }
+                    _ => {
+                        if matches!(w, What::After { .. }) {
+                            self.files.missed = e.to_string();
+                        }
+                        self.not_copied(&w, &e.to_string());
+                    }
+                }
+            }
         }
         self.next_copy();
         self.let_go().await;
@@ -370,10 +397,9 @@ impl Engine {
                 let t = &mut self.files.turns.turns[turn];
                 t.after = now;
                 t.files.clone_from(&files);
+                self.core.known_files.insert(name.clone(), files.clone());
                 // While a session is read back, its turns show their files in their place.
-                if !self.core.ready {
-                    self.core.known_files.insert(name, files);
-                } else if !files.is_empty() {
+                if self.core.ready && !files.is_empty() {
                     self.tell(Event::Changed { turn: name, files });
                 }
                 self.save_turns();
@@ -437,8 +463,7 @@ impl Engine {
 
     fn not_copied(&mut self, w: &What, why: &str) {
         match w {
-            What::Warm | What::Before { .. } => self.no_copies(why),
-            What::After { .. } | What::Seen { .. } => {}
+            What::Warm | What::Before { .. } | What::After { .. } | What::Seen { .. } => {}
             What::Plan { at } => {
                 self.files.planned = None;
                 self.tell(Event::Plan {
@@ -460,8 +485,8 @@ impl Engine {
         }
     }
 
-    /// From now on without copies, here and in later sessions of this project.
-    pub(super) fn no_copies(&mut self, why: &str) {
+    /// From now on without copies, and if it `lasts` also in later sessions of this project.
+    pub(super) fn no_copies(&mut self, why: &str, lasts: bool) {
         self.files
             .queue
             .retain(|w| !matches!(w, What::Before { .. }));
@@ -472,7 +497,10 @@ impl Engine {
             .filter(|w| !matches!(w, What::Before { .. }));
         if self.files.off.is_empty() {
             why.clone_into(&mut self.files.off);
-            let _ = std::fs::write(off_mark(&self.c.home, &self.files.root), format!("{why}\n"));
+            if lasts {
+                let mark = off_mark(&self.c.home, &self.files.root);
+                let _ = std::fs::write(mark, format!("{why}\n"));
+            }
         }
     }
 
@@ -551,6 +579,7 @@ impl Engine {
                 how: if b.rewind { "rewind" } else { "fork" }.to_owned(),
                 at,
             },
+            damaged: None,
         };
         let _ = save_session(&core.opts.home, &info);
         // What is put aside goes along: the copy may outlive this one.
@@ -571,15 +600,20 @@ impl Engine {
             let start = serde_json::json!(start).to_string();
             let _ = crate::config::write_whole(&to.join(START), &start);
         }
+        let turns = self.files.turns.until(&b.at);
+        let before = |after: &str| {
+            b.at.is_empty() || after.is_empty() || turns.iter().any(|t| t.event == after)
+        };
+        let own = core.own.iter().filter(|o| before(&o.after));
+        let own: Vec<_> = own.cloned().collect();
+        if !own.is_empty() {
+            save_own(&core.opts.home, &b.id, &own);
+        }
         let back = b.rewind.then(|| Back {
             session: core.session.clone(),
             files: self.files.done.take(),
         });
-        Turns {
-            turns: self.files.turns.until(&b.at),
-            back,
-        }
-        .save(&core.opts.home, &b.id);
+        Turns { turns, back }.save(&core.opts.home, &b.id);
     }
 
     /// The commands that look at or change where the session stands.
@@ -604,6 +638,11 @@ impl Engine {
                 return self.tell(Event::Points {
                     list,
                     back: t.back_kind().to_owned(),
+                    why: [&self.files.off, &self.files.missed]
+                        .into_iter()
+                        .find(|w| !w.is_empty())
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             }
             Command::Diff { turn, since } => return self.copy(What::Diff { turn, since }),

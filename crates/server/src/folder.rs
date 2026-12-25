@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, Place, checkout_diff, checkouts, describe_settings, list_sessions,
-    load_about, markdown_of, now_ms, open_worktree, project_files, set_setting,
+    Config, Env, Kit, checkout_diff, checkouts, describe_settings, list_sessions, load_about,
+    markdown_of, now_ms, open_worktree, project_files, set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -231,12 +231,12 @@ fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
     let left: Vec<_> = rewound.map(|s| s.origin.from.clone()).collect();
     let of_folder = all
         .into_iter()
-        .filter(|s| cwd.is_empty() || s.cwd == Path::new(cwd));
+        .filter(|s| cwd.is_empty() || s.cwd == Path::new(cwd) || s.damaged.is_some());
     let entry = |s: cheaphand_core::SessionInfo| {
         let here = open.iter().find(|h| h.id == s.id);
         SessionEntry {
             cwd: s.cwd.display().to_string(),
-            title: s.title,
+            title: s.called(),
             model: s.model,
             used: s.used,
             created: s.created,
@@ -263,8 +263,7 @@ fn list(home: &Path, cwd: &str, open: &[Here]) -> SessionList {
 fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
     let mut c = load(env)?;
     if trust {
-        let root = Place::find(&c, cwd).root().to_owned();
-        c.trust(&root)
+        c.trust_project(cwd)
             .map_err(|e| RpcError::failed(format!("{e}.")))?;
     }
     let k = Kit::gather(&c, env, cwd);
@@ -284,7 +283,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
             k.place.main.display().to_string()
         },
         space: cheaphand_core::space_of(&c.home, cwd).is_some_and(|s| s == cwd),
-        trusted: k.place.trusted,
+        trusted: k.place.trusted && k.changed.is_empty(),
         has_files: k.place.has_project_files(),
         // The rest is for the model alone.
         skills: k

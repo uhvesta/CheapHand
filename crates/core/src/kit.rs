@@ -32,6 +32,8 @@ pub struct Kit {
     pub mcp: Map<String, Value>,
     /// Folders with the user's and the project's hook files. A plugin's come from [`Kit::hooks`].
     hook_dirs: Vec<PathBuf>,
+    /// The files of a trusted project that aren't as they were trusted.
+    pub changed: Vec<String>,
     /// What the user should know, such as a server that was left out.
     pub notes: Vec<String>,
 }
@@ -40,12 +42,20 @@ impl Kit {
     pub fn gather(c: &Config, env: &Env, cwd: &Path) -> Self {
         let place = Place::find(c, cwd);
         let base = place.root();
+        let changed = if place.trusted {
+            crate::trust::changed(&c.home, &place)
+        } else {
+            Vec::new()
+        };
+        // Words are read once it is trusted. What has more power has to be as it was then, too.
+        let powers = place.trusted && changed.is_empty();
         let mut notes = c.notes.clone();
+        notes.extend(crate::trust::told(&changed));
+        notes.extend(crate::instructions::unread(c, &place));
         let off = |list: &[String], name: &String| list.contains(name);
-        let (plugins, plugins_off): (Vec<_>, Vec<_>) =
-            find_plugins(c, base, place.trusted, &mut notes)
-                .into_iter()
-                .partition(|p| !off(&c.plugins_off, &p.name));
+        let (plugins, plugins_off): (Vec<_>, Vec<_>) = find_plugins(c, base, powers, &mut notes)
+            .into_iter()
+            .partition(|p| !off(&c.plugins_off, &p.name));
         let mut skills = find_skills(c, cwd, base, place.trusted);
         let (mut agents, mut prompts) = (Vec::new(), Vec::new());
         let mut own = vec![c.home.clone()];
@@ -56,15 +66,17 @@ impl Kit {
             collect_agents(&c.user_home.join(d), &mut agents);
         }
         collect_prompts(&c.user_home.join(".claude/commands"), &mut prompts);
-        if place.trusted {
+        if powers {
             own.push(base.join(".cheaphand"));
+            hook_dirs.extend([".cheaphand/hooks", ".github/hooks"].map(|d| base.join(d)));
+        }
+        if place.trusted {
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
                 collect_agents(&base.join(d), &mut agents);
             }
             for d in [".cheaphand/commands", ".github/prompts", ".claude/commands"] {
                 collect_prompts(&base.join(d), &mut prompts);
             }
-            hook_dirs.extend([".cheaphand/hooks", ".github/hooks"].map(|d| base.join(d)));
         }
         for p in &plugins {
             let theirs = p.skills.iter().cloned();
@@ -79,10 +91,10 @@ impl Kit {
         let (skills, skills_off) = skills
             .into_iter()
             .partition(|s| !off(&c.skills_off, &s.name));
-        let mcp = mcp_servers(c, env, base, place.trusted, &plugins, &mut notes);
+        let mcp = mcp_servers(c, env, base, powers, &plugins, &mut notes);
         let ways = plugins.iter().map(|p| &p.ways);
         // A project may say which profile it wants.
-        let theirs = place.trusted.then(|| c.in_project(base));
+        let theirs = powers.then(|| c.in_project(base));
         let said = theirs.as_ref().unwrap_or(c);
         let profiles = Profiles::gather(&own, ways, &said.profile, said.profile_rules.clone());
         hook_dirs.retain(|d| d.exists());
@@ -96,6 +108,7 @@ impl Kit {
             profiles,
             mcp,
             hook_dirs,
+            changed,
             notes,
             place,
         }

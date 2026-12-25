@@ -81,6 +81,7 @@ impl Core {
             // It is open again with another profile, and only the runtime has to hear of it all.
             return self.opened_again(now, fx);
         }
+        self.show_own("", fx);
         self.show_due("", fx);
         if !self.title.is_empty() {
             fx.events.push(Event::Title {

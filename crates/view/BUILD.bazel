@@ -16,6 +16,8 @@ rust_library(
 rust_test(
     name = "unit",
     crate = ":view",
+    # The docs are held against the commands.
+    compile_data = ["//:docs/commands.md"],
     deps = all_crate_deps(normal_dev = True),
 )
 

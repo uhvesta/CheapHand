@@ -481,6 +481,9 @@ impl Core {
             self.again = true;
             return;
         }
+        if self.place_gone(fx) {
+            return;
+        }
         let paused = |g: &Goal| g.state == GoalState::Paused && g.why == FAILED;
         if self.unsent.is_none() && self.goal.as_ref().is_some_and(paused) {
             return self.resume_goal(now, fx);

@@ -1460,3 +1460,31 @@ async fn an_intent_is_worked_out_beside_and_pinned() {
     f.until(|e| matches!(e, Event::Intent { text, state: IntentState::Pinned, .. } if text.contains("for all"))).await;
     r.end(&f).await;
 }
+
+#[tokio::test]
+async fn a_damaged_record_is_not_a_lost_session() {
+    let Some(r) = Rig::new(Script::new([says("One."), says("Two.")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let id = talked(&r, &mut f, &r.new_session(), "first").await;
+    f.client.leave(&id).await.unwrap();
+    let record = format!("home/sessions/{id}/session.json");
+    r.w.write(&record, "rubbish");
+    let e = entry(&f, &id).await;
+    assert_eq!(e.title, format!("Damaged session {}", &id[..8]));
+    // It shows in every folder, since nobody knows its own.
+    let here = f.client.sessions("/no/such").await.unwrap();
+    assert_eq!(here.sessions.len(), 1);
+    f.client.open(&r.again(&id)).await.unwrap();
+    f.until(|e| matches!(e, Event::Note { text } if text.contains("can't be read") && text.contains(&id)))
+        .await;
+    f.until(|e| matches!(e, Event::Answer { text } if text == "One."))
+        .await;
+    f.say(&id, "second").await;
+    f.until(|e| matches!(e, Event::Answer { text } if text == "Two."))
+        .await;
+    f.idle().await;
+    assert!(r.w.read(&record).starts_with('{'));
+    assert_eq!(r.w.read(&format!("{record}.damaged")), "rubbish");
+}

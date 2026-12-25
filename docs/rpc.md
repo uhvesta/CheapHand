@@ -225,6 +225,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `note` | `text` | For the user to read |
 | `error` | `text`, `way` | The same. `way` is what the user can do about it: `retry`, `login`, `model` or `compact`. After each of them `session.retry` goes on |
 | `stopped` | | The session is closed |
+| `unheard` | `commands`, each with its `method` and fields | After `stopped`, to the client that gave them: messages and the like that came while the session was ending. They are for the session once it is opened again |
 
 **Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. That `tool_start` may itself have an `agent`: a sub-agent that `agent_depth` lets start others, to any level, and each ends before the one that began it. Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.
 

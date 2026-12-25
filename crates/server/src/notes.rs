@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::files;
 use crate::hub::Hub;
+use crate::live::Live;
 
 /// The comments of a session.
 #[derive(Default)]
@@ -419,7 +420,7 @@ impl Hub {
     }
 
     /// What `notes.NAME` does. Each answers with all comments of the session.
-    pub(crate) fn note(&mut self, name: &str, mut p: Value) -> Result<Value, RpcError> {
+    pub(crate) fn note(&mut self, peer: u64, name: &str, mut p: Value) -> Result<Value, RpcError> {
         let session = p["session"].as_str().unwrap_or_default().to_owned();
         if session.is_empty() {
             return Err(RpcError::bad("\"session\" is missing."));
@@ -441,16 +442,14 @@ impl Hub {
                 self.tell_notes(&session);
             }
             "send" => {
-                let to = self.live.get(&session).and_then(|l| l.commands.clone());
-                let to = to.ok_or_else(|| {
-                    RpcError::failed("The session isn't open, so the comments weren't sent.")
-                })?;
+                if !self.live.get(&session).is_some_and(Live::open) {
+                    return Err(RpcError::failed(
+                        "The session isn't open, so the comments weren't sent.",
+                    ));
+                }
                 let (text, ids) = self.notes_of(&session)?.send(p["only"].as_u64())?;
-                to.send(Command::Prompt { text, queue: false })
-                    .map_err(|_| {
-                        RpcError::failed("The session is closing, so the comments weren't sent.")
-                    })?;
                 if let Some(l) = self.live.get_mut(&session) {
+                    l.give(peer, Command::Prompt { text, queue: false });
                     l.told();
                 }
                 self.notes_of(&session)?.sent(&ids);

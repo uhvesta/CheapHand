@@ -167,6 +167,43 @@ pub(crate) fn runs_anything(name: &str) -> bool {
         .any(|n| (!n.is_empty() || low == ".") && RUNS_ANYTHING.contains(n))
 }
 
+/// Most scripts within scripts that are looked at.
+const MOST_INNER: usize = 50;
+
+/// The scripts that are handed to a shell in a word of this one, and those in them.
+pub(crate) fn inner(s: &Script) -> Vec<Script> {
+    let mut out: Vec<Script> = Vec::new();
+    let mut at = 0;
+    loop {
+        let from = if at == 0 { s } else { &out[at - 1] };
+        let found: Vec<_> = from.commands.iter().filter_map(handed).collect();
+        out.extend(found);
+        at += 1;
+        if at > out.len() || out.len() > MOST_INNER {
+            return out;
+        }
+    }
+}
+
+fn handed(c: &Simple) -> Option<Script> {
+    let w = bared(c);
+    let (first, rest) = w.split_first()?;
+    let text = match short(&first.text) {
+        "eval" => {
+            let words: Vec<_> = rest.iter().map(|w| w.text.as_str()).collect();
+            words.join(" ")
+        }
+        "ash" | "bash" | "dash" | "fish" | "ksh" | "sh" | "zsh" => {
+            // `-lc` as well.
+            let is = |w: &Word| w.text.starts_with('-') && !w.text.starts_with("--");
+            let at = rest.iter().position(|w| is(w) && w.text.contains('c'))?;
+            rest.get(at + 1)?.text.clone()
+        }
+        _ => return None,
+    };
+    Some(parse(&text))
+}
+
 /// The words of a command as a rule names them: without what wraps it, without the folder of its
 /// program and without the options in front of its second word.
 pub(crate) fn bared(c: &Simple) -> Vec<Word> {

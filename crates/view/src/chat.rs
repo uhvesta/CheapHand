@@ -191,6 +191,8 @@ pub struct Chat {
     pub skills: Vec<SkillEntry>,
     /// They were changed since this session loaded them.
     stale: bool,
+    /// The session that had ended when the one that is opened now was asked for.
+    ran_out: String,
     pub history: History,
     models: Vec<ModelInfo>,
     files: Vec<String>,
@@ -199,6 +201,8 @@ pub struct Chat {
     /// The text of the message box, and where the caret is in it.
     draft: String,
     caret: usize,
+    /// What was in it before a search took its place.
+    set_aside: String,
     flash: Option<(String, u64)>,
     last_escape: Option<u64>,
     last_break: Option<u64>,
@@ -309,12 +313,14 @@ impl Chat {
             plugins: Vec::new(),
             skills: Vec::new(),
             stale: false,
+            ran_out: String::new(),
             history: History::default(),
             models: Vec::new(),
             files: Vec::new(),
             files_since: None,
             draft: String::new(),
             caret: 0,
+            set_aside: String::new(),
             flash: None,
             last_escape: None,
             last_break: None,
@@ -537,6 +543,7 @@ impl Chat {
         self.rules.clear();
         self.moving = false;
         self.stale = false;
+        self.ran_out.clear();
         self.trip = None;
         self.part = None;
         self.shows = None;
@@ -553,6 +560,8 @@ impl Chat {
             o.parent.clone_from(&self.under);
         } else {
             resume.clone_into(&mut o.resume);
+            // For one that nobody knows the folder of.
+            o.cwd.clone_from(&self.cwd);
         }
         self.look_around();
         self.ask(Ask::Open(Box::new(o)));
@@ -620,9 +629,22 @@ impl Chat {
         self.effects.push(Effect::Draft(text.to_owned()));
     }
 
-    /// Begins a search in the message box.
+    /// Begins a search in the message box. What was in there comes back after it.
     pub(crate) fn write_find(&mut self) {
+        if !self.draft.trim().is_empty() && !self.finds() {
+            self.set_aside = std::mem::take(&mut self.draft);
+        }
         self.write("/find ");
+    }
+
+    fn finds(&self) -> bool {
+        self.draft.trim() == "/find" || self.draft.starts_with("/find ")
+    }
+
+    /// Leaves the message box empty, or with what a search had taken the place of.
+    fn emptied(&mut self) {
+        let text = std::mem::take(&mut self.set_aside);
+        self.write(&text);
     }
 
     /// The user changed what is in the message box, or moved the caret.
@@ -687,7 +709,7 @@ impl Chat {
         if t.is_empty() {
             return;
         }
-        self.write("");
+        self.emptied();
         self.menu = None;
         if self.history.add(&t) {
             self.effects.push(Effect::Remember(t.clone()));
@@ -731,8 +753,28 @@ impl Chat {
             } else {
                 String::new()
             };
+            let was = self.session.clone();
             self.open(&id);
+            self.ran_out = was;
         }
+    }
+
+    /// Whether what couldn't be given to a session came too late for it. Then it goes to the one
+    /// that takes its place.
+    fn came_late(&mut self, session: &str, c: &Command) -> bool {
+        let says = matches!(
+            c,
+            Command::Prompt { .. } | Command::Run { .. } | Command::Shell { .. } | Command::Retry
+        );
+        let ran_out = match self.ended {
+            true => session == self.session,
+            false => self.opens && session == self.ran_out,
+        };
+        let late = says && ran_out && !session.is_empty();
+        if late {
+            self.send(c.clone());
+        }
+        late
     }
 
     // ------------------------------------------------------------ leaving things
@@ -742,6 +784,9 @@ impl Chat {
     pub fn escape(&mut self) {
         if self.menu.take().is_some() {
             return;
+        }
+        if self.finds() {
+            return self.emptied();
         }
         if self.busy {
             return self.tell(Command::Abort);
@@ -769,7 +814,7 @@ impl Chat {
     fn put_away(&mut self) {
         let text = std::mem::take(&mut self.draft);
         self.history.keep(&text);
-        self.write("");
+        self.emptied();
         self.menu = None;
     }
 

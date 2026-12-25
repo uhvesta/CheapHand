@@ -61,9 +61,13 @@ fn tool_end(data: &Value) -> Event {
     } else {
         result
     };
+    // The runtime counts a command that ran as a success, however it ended.
+    let last = output.trim_end().rsplit('\n').next().unwrap_or_default();
+    let killed = last.starts_with("[killed") || last.starts_with("[lost");
+    let failed = killed || (last.starts_with("[exit ") && !last.starts_with("[exit 0"));
     Event::ToolEnd {
         id: data.text("toolCallId").to_owned(),
-        ok: data.flag("success"),
+        ok: data.flag("success") && !(failed && last.ends_with(']')),
         output: output.to_owned(),
         ms: 0,
     }
@@ -287,6 +291,7 @@ impl Core {
         fold(&mut self.items, kind, data);
         match kind {
             "user.message" => {
+                self.show_own(id, fx);
                 self.show_due(id, fx);
                 if let Some(pill) = self.pill_event(e) {
                     return fx.events.push(pill);

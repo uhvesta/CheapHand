@@ -2,9 +2,10 @@
 //! conversations; this says which are cheaphand's, and where each ran.
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cheaphand_protocol::{About, AgentMode, Permissions};
@@ -60,7 +61,39 @@ pub struct SessionInfo {
     pub hears: String,
     #[serde(flatten)]
     pub origin: Origin,
+    /// Its record, if that can't be read, and then little of the rest is known.
+    #[serde(skip)]
+    pub damaged: Option<PathBuf>,
 }
+
+impl SessionInfo {
+    /// What it is called in a list.
+    pub fn called(&self) -> String {
+        let short: String = self.id.chars().take(8).collect();
+        match (&self.damaged, self.title.as_str()) {
+            (None, title) => title.to_owned(),
+            (Some(_), "") => format!("Damaged session {short}"),
+            (Some(_), title) => format!("{title} (damaged)"),
+        }
+    }
+
+    /// What there is to say of a record that can't be read.
+    pub fn damage(&self) -> Option<String> {
+        let path = self.damaged.as_ref()?;
+        let lost = if self.cwd.as_os_str().is_empty() {
+            "its title, folder and model"
+        } else {
+            "some of what it says"
+        };
+        Some(format!(
+            "The record of this session can't be read, so {lost} may be lost: {}. The conversation is kept elsewhere. The next message writes the record anew and keeps the old one as {OLD}.",
+            path.display()
+        ))
+    }
+}
+
+/// Where a record that couldn't be read is put.
+const OLD: &str = "session.json.damaged";
 
 /// Now, in milliseconds of Unix time.
 pub fn now_ms() -> u64 {
@@ -83,7 +116,11 @@ pub fn session_dir(home: &Path, id: &str) -> PathBuf {
 pub(crate) fn save_session(home: &Path, s: &SessionInfo) -> io::Result<()> {
     let dir = session_dir(home, &s.id);
     fs::create_dir_all(&dir)?;
-    write_whole(&dir.join("session.json"), &serde_json::to_string(s)?)
+    let at = dir.join("session.json");
+    if at.exists() && load_session(home, &s.id).is_some_and(|s| s.damaged.is_some()) {
+        fs::rename(&at, dir.join(OLD))?;
+    }
+    write_whole(&at, &serde_json::to_string(s)?)
 }
 
 pub fn load_session(home: &Path, id: &str) -> Option<SessionInfo> {
@@ -91,12 +128,72 @@ pub fn load_session(home: &Path, id: &str) -> Option<SessionInfo> {
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
         return None;
     }
-    let text = fs::read_to_string(session_dir(home, id).join("session.json")).ok()?;
-    let s: SessionInfo = serde_json::from_str(&text).ok()?;
+    let path = session_dir(home, id).join("session.json");
+    let read = match fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        // It isn't saved yet, or is no session.
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return None;
+        }
+        Err(_) => String::new(),
+    };
+    let s = serde_json::from_str(&read).unwrap_or_else(|_| salvaged(&read, path));
     Some(SessionInfo {
         id: id.to_owned(),
         ..s
     })
+}
+
+/// What can still be read of a damaged record.
+fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
+    let value = |key: &str| {
+        let (_, rest) = text.split_once(&format!("\"{key}\":"))?;
+        serde_json::Deserializer::from_str(rest)
+            .into_iter::<serde_json::Value>()
+            .next()?
+            .ok()
+    };
+    let word = |key: &str| {
+        let v = value(key);
+        v.as_ref()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let changed = fs::metadata(&path)
+        .or_else(|_| fs::metadata(path.parent().unwrap_or(&path)))
+        .and_then(|m| m.modified())
+        .ok();
+    let changed = changed.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    // Only a chat beside a session has this file.
+    let beside = path.with_file_name("said.md").exists();
+    let how = match word("how") {
+        how if how.is_empty() && beside => "side".to_owned(),
+        how => how,
+    };
+    SessionInfo {
+        cwd: word("cwd").into(),
+        title: word("title"),
+        model: word("model"),
+        effort: word("effort"),
+        profile: word("profile"),
+        used: value("used")
+            .and_then(|v| v.as_u64())
+            .or(changed.map(|t| t.as_millis() as u64))
+            .unwrap_or_default(),
+        origin: Origin {
+            from: word("from"),
+            how,
+            at: word("at"),
+        },
+        damaged: Some(path),
+        ..SessionInfo::default()
+    }
 }
 
 /// What its owner keeps about a session, in a file of its own: the session writes the other one.
@@ -147,6 +244,55 @@ pub(crate) fn forget_session(home: &Path, id: &str) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::NotFound, "there is none"));
     }
     fs::remove_dir_all(session_dir(home, id))
+}
+
+/// Whether the disk that `dir` is on has no room for a page of text.
+pub(crate) fn is_full(dir: &Path) -> bool {
+    room_in(dir).is_err_and(|e| no_room(&e))
+}
+
+/// Whether a page of text can be written in `dir`.
+pub(crate) fn room_in(dir: &Path) -> io::Result<()> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let n = LAST.fetch_add(1, Ordering::Relaxed);
+    let at = dir.join(format!(".room-{}-{n}", std::process::id()));
+    let wrote = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&at)
+        .and_then(|mut f| f.write_all(&[b' '; 32_768]));
+    let _ = fs::remove_file(&at);
+    wrote
+}
+
+/// Why something couldn't be read or written, in plain words.
+pub(crate) fn in_words(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "you have no permission".to_owned(),
+        io::ErrorKind::ReadOnlyFilesystem => "the disk can only be read".to_owned(),
+        io::ErrorKind::InvalidData => "it isn't text in UTF-8".to_owned(),
+        _ => e.to_string(),
+    }
+}
+
+/// Why nothing can be done in a folder, if so: it is gone, or closed to the user.
+pub(crate) fn no_way_in(dir: &Path) -> Option<&'static str> {
+    // Whoever may go in can ask for what is in there, too.
+    match fs::metadata(dir.join(".")) {
+        Ok(_) => None,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            Some("can't be entered (you have no permission)")
+        }
+        Err(_) => Some("is gone"),
+    }
+}
+
+pub(crate) fn no_room(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 /// Where the program `name` writes what goes wrong: `server` or `runtime`.
@@ -200,6 +346,20 @@ pub fn sweep_output(home: &Path) {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_known_by_its_error_and_a_closed_folder_too() {
+        let mut full = File::options().write(true).open("/dev/full").unwrap();
+        assert!(no_room(&full.write_all(b"x").unwrap_err()));
+        let t = tempfile::tempdir().unwrap();
+        assert!(!is_full(t.path()) && room_in(t.path()).is_ok());
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
+        assert_eq!(no_way_in(t.path()), None);
+        let gone = t.path().join("gone");
+        assert!(!is_full(&gone) && room_in(&gone).is_err());
+        assert_eq!(no_way_in(&gone), Some("is gone"));
+    }
+
     #[test]
     fn sessions_are_listed_with_the_latest_first() {
         let t = tempfile::tempdir().unwrap();
@@ -228,6 +388,28 @@ mod tests {
         );
         assert_eq!(all[0].origin.how, "fork");
         assert_eq!(load_session(t.path(), "../sessions/a"), None);
+    }
+
+    #[test]
+    fn a_damaged_record_is_not_a_lost_session() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("sessions/s/session.json");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(&at, r#"{"cwd":"/w","title":"Fix \"it\"","model":"m","us"#).unwrap();
+        let s = load_session(t.path(), "s").unwrap();
+        assert_eq!((s.cwd.as_path(), s.model.as_str()), (Path::new("/w"), "m"));
+        assert_eq!(s.called(), "Fix \"it\" (damaged)");
+        for rubbish in [&b"\xff\0"[..], b"", b"[1]"] {
+            fs::write(&at, rubbish).unwrap();
+            let all = list_sessions(t.path());
+            assert_eq!(all[0].called(), "Damaged session s");
+            assert!(
+                all[0].used > 0 && all[0].damage().unwrap().contains("sessions/s/session.json")
+            );
+        }
+        save_session(t.path(), &load_session(t.path(), "s").unwrap()).unwrap();
+        assert_eq!(load_session(t.path(), "s").unwrap().damaged, None);
+        assert!(at.with_file_name(OLD).exists());
     }
 
     #[test]

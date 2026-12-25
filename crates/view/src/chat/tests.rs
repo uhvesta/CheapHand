@@ -576,6 +576,7 @@ fn a_rewind_shows_what_it_would_do_first() {
             files: vec![file("a", false)],
         }],
         back: String::new(),
+        why: String::new(),
     });
     t.0.choose();
     assert_eq!(t.asks()[0].1["at"], "p1");
@@ -747,6 +748,45 @@ fn a_session_that_ended_is_taken_up_by_the_next_message() {
     let a = t.asks();
     assert_eq!(method(&a), ["folder.info", "settings.get", "session.open"]);
     assert_eq!(a[2].1["resume"], S);
+}
+
+#[test]
+fn what_is_said_while_a_session_ends_is_not_lost() {
+    let mut t = T::new();
+    t.on(Event::User { text: "hi".into() });
+    let late = |text: &str| Ask::Command {
+        session: S.to_owned(),
+        command: Command::Prompt {
+            text: text.to_owned(),
+            queue: false,
+        },
+    };
+    // Both were on their way when it ended.
+    t.on(Event::Stopped);
+    for text in ["one", "two"] {
+        t.0.answered(late(text), Err("The session isn't open.".into()));
+    }
+    let a = t.asks();
+    assert_eq!(method(&a), ["folder.info", "settings.get", "session.open"]);
+    assert_eq!(a[2].1["resume"], S);
+    assert_eq!(t.0.after.len(), 2);
+    assert!(!t.0.entries.iter().any(|e| matches!(e.body, Body::Error(_))));
+
+    // They had arrived, and the session never came to them.
+    let mut t = T::new();
+    t.on(Event::User { text: "hi".into() });
+    t.on(Event::Stopped);
+    t.on(Event::Unheard {
+        commands: vec![
+            Command::Retry,
+            Command::Prompt {
+                text: "two".into(),
+                queue: false,
+            },
+        ],
+    });
+    assert_eq!(method(&t.asks()).last(), Some(&"session.open"));
+    assert_eq!(t.0.after.len(), 2);
 }
 
 #[test]
@@ -927,4 +967,69 @@ fn a_part_of_the_screen_folds_into_its_pill() {
     assert_eq!(said(&t), "<b 5>, four");
     t.on(Event::PillGone { id: "b".into() });
     assert_eq!(said(&t), "one, to one, <a 2>, three, to three, four");
+}
+
+#[test]
+fn a_search_gives_back_what_was_being_written() {
+    let mut t = T::new();
+    t.0.typed("half a thought", 14);
+    t.0.find("");
+    assert_eq!(t.0.draft(), "/find ");
+    t.0.escape();
+    assert_eq!(t.0.draft(), "half a thought");
+    t.0.find("");
+    t.0.find("");
+    t.0.typed("/find zebra", 11);
+    t.0.submit(false);
+    assert_eq!(t.0.draft(), "half a thought");
+    // Without one it is over with one key.
+    t.0.typed("", 0);
+    t.0.sought = None;
+    t.0.find("");
+    t.0.escape();
+    assert_eq!(t.0.draft(), "");
+}
+
+#[test]
+fn what_is_said_during_an_answer_stands_behind_it() {
+    let mut t = T::new();
+    let piece = |s: &str| Event::Delta { text: s.into() };
+    let user = |s: &str| Event::User { text: s.into() };
+    t.on(user("one"));
+    t.on(Event::Busy);
+    t.on(Event::Thinking { text: "hm".into() });
+    t.on(user("and"));
+    t.on(piece("The fir"));
+    t.on(user("wait"));
+    t.on(Event::Note { text: "n".into() });
+    t.on(piece("st is"));
+    t.on(Event::Answer {
+        text: "The first is done.".into(),
+    });
+    t.on(piece("Now"));
+    t.on(Event::Answer {
+        text: "Now that.".into(),
+    });
+    let said: Vec<_> = t
+        .0
+        .entries
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::User(s) | Body::Answer(s) | Body::Thinking(s) | Body::Note(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "one",
+            "hm",
+            "The first is done.",
+            "and",
+            "wait",
+            "n",
+            "Now that."
+        ]
+    );
+    assert!(t.0.entries.iter().all(|e| !e.live));
 }

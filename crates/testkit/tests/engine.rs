@@ -1606,3 +1606,105 @@ async fn the_first_request_stays_small() {
         }
     }
 }
+
+/// What shows of the user's own commands and of the changes of files.
+fn shown(s: &cheaphand_testkit::Session) -> Vec<String> {
+    let line = |e: &Event| match e {
+        Event::ToolStart { tool, args, .. } if tool == "!" => Some(format!("! {args}")),
+        Event::ToolEnd { ok, output, .. } => Some(format!("{ok} {}", output.trim())),
+        Event::User { text } => Some(format!("> {text}")),
+        Event::Changed { files, .. } => Some(format!("{} changed", files.len())),
+        _ => None,
+    };
+    s.seen.iter().filter_map(|h| line(&h.event)).collect()
+}
+
+#[tokio::test]
+async fn what_the_user_ran_and_what_failed_is_there_again() {
+    let w = world!(Script::new([
+        bash("echo one > a; exit 3"),
+        says("Done."),
+        says("Yes."),
+    ]));
+    let run = |command: &str, share| Command::Shell {
+        command: command.into(),
+        share,
+    };
+    let ended = |e: &Event| matches!(e, Event::ToolEnd { .. });
+    let changed = |e: &Event| matches!(e, Event::Changed { .. });
+    let mut s = w.open().await;
+    s.tell(run("echo before", true));
+    s.until(ended).await;
+    s.say("write");
+    s.until(changed).await;
+    s.tell(run("echo no; false", false));
+    s.until(ended).await;
+    s.turn("and?").await;
+    let id = s.close().await;
+    let mut s = w
+        .open_with(Start {
+            resume: id.clone(),
+            ..w.begin()
+        })
+        .await;
+    let want = [
+        "! echo before",
+        "true before\nexit 0",
+        "> write",
+        "false",
+        "! echo no; false",
+        "false no\nexit 1",
+        "1 changed",
+        "> and?",
+    ];
+    let got = shown(&s);
+    assert_eq!(got.len(), want.len(), "{got:#?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!(g.starts_with(w), "{got:#?}");
+    }
+
+    // What a turn changed is known after its conversation was put aside, and put back.
+    let last = |l: Vec<cheaphand_protocol::Point>| l.iter().map(|p| p.files.len()).max();
+    assert_eq!(last(points(&mut s).await), Some(1));
+    s.tell(compact("It is written."));
+    let Event::Pill { id: pill, .. } = s.until(|e| matches!(e, Event::Pill { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(last(points(&mut s).await), Some(1));
+    s.tell(Command::Uncompact { id: pill });
+    let Event::PillRead { events, .. } =
+        s.until(|e| matches!(e, Event::PillRead { .. })).await.event
+    else {
+        unreachable!()
+    };
+    assert_eq!(events.iter().filter(|e| changed(e)).count(), 1);
+    s.until(|e| matches!(e, Event::PillGone { .. })).await;
+    let all = points(&mut s).await;
+    assert_eq!(last(all.clone()), Some(1));
+    let turn = all[0].id.clone();
+    s.tell(Command::Diff { turn, since: false });
+    let Event::Diff { text, .. } = s.until(|e| matches!(e, Event::Diff { .. })).await.event else {
+        unreachable!()
+    };
+    assert!(text.contains("+one"), "{text}");
+}
+
+#[tokio::test]
+async fn a_folder_that_is_gone_is_told_of_before_the_model_is_asked() {
+    let w = world!(Script::new([says("One."), says("Two.")]));
+    let mut s = w.open().await;
+    s.turn("first").await;
+    std::fs::rename(w.path("work"), w.path("elsewhere")).unwrap();
+    s.say("second");
+    let gone = |e: &Event| matches!(e, Event::Error { text, .. } if text.contains("work is gone"));
+    s.until(gone).await;
+    s.tell(Command::Retry);
+    s.until(gone).await;
+    assert_eq!(w.model.asked().len(), 1);
+    std::fs::rename(w.path("elsewhere"), w.path("work")).unwrap();
+    s.tell(Command::Retry);
+    s.until(|e| matches!(e, Event::Answer { text } if text == "Two."))
+        .await;
+    assert!(w.model.last("user", None).contains("second"));
+}

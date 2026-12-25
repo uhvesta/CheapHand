@@ -298,6 +298,18 @@ async fn the_list_and_what_goes_wrong() {
         );
         hub.breaks("");
     }
+    // GitHub knows of it, and the code can't be had; or it can, and no session comes of it.
+    let bare = w.path("forge/acme/shop.git");
+    std::fs::rename(&bare, w.path("forge/away")).unwrap();
+    std::fs::create_dir(&bare).unwrap();
+    let why = f.open(about()).await.unwrap_err();
+    assert!(why.contains("does not appear to be a git repo"), "{why}");
+    std::fs::remove_dir(&bare).unwrap();
+    std::fs::rename(w.path("forge/away"), &bare).unwrap();
+    let mut wrong = about();
+    wrong.agent = "nobody".into();
+    let why = f.open(wrong).await.unwrap_err();
+    assert!(why.contains("nobody"), "{why}");
     f.env.insert("PATH".into(), "/nowhere".into());
     let why = f.open(about()).await.unwrap_err();
     assert!(why.contains("gh isn't installed"), "{why}");

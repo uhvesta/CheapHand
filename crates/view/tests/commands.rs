@@ -11,7 +11,7 @@ use cheaphand_client::{Client, Events, connect};
 use cheaphand_protocol::{Command, Event, OpenSession};
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
-use cheaphand_view::{Ask, Body, Chat, Effect, builtins};
+use cheaphand_view::{Ask, Body, Chat, Effect, Entry, builtins};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -628,8 +628,9 @@ async fn sessions_are_put_away_and_deleted() {
     f.settle().await;
     let top = f.chat.session.clone();
     f.submit("/sub second");
-    let told =
-        |c: &Chat| matches!(c.entries.last().map(|e| &e.body), Some(Body::Answer(t)) if t == "two");
+    // Something else may stand behind it.
+    let two = |e: &Entry| matches!(&e.body, Body::Answer(t) if t == "two");
+    let told = |c: &Chat| c.entries.iter().any(two);
     f.until(|c| c.session != top && told(c) && !c.busy).await;
     f.settle().await;
     let under = f.chat.session.clone();

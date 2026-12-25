@@ -247,6 +247,11 @@ impl Chat {
             // It says that this is being fetched.
             self.flash = None;
         }
+        if let (Err(_), Ask::Command { session, command }) = (&answer, &ask)
+            && self.came_late(session, command)
+        {
+            return;
+        }
         if let Err(why) = answer.and_then(|v| self.take_answer(ask, v)) {
             self.moving = false;
             self.error(why);

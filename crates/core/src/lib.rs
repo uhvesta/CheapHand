@@ -33,6 +33,7 @@ mod spaces;
 mod store;
 mod toolset;
 mod transcript;
+mod trust;
 mod turns;
 mod worktree;
 

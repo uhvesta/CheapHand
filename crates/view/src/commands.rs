@@ -170,4 +170,17 @@ mod tests {
             assert!(BUILTINS.iter().any(|b| b.name == *to), "{to}");
         }
     }
+
+    #[test]
+    fn the_docs_have_them_all() {
+        let docs = include_str!("../../../docs/commands.md");
+        for b in BUILTINS {
+            let takes = b.takes.replace('|', "\\|");
+            let line = format!("| `{}` | ", format!("/{} {takes}", b.name).trim());
+            assert!(docs.contains(&line), "docs/commands.md has no line {line}");
+        }
+        for (name, to) in ALIASES {
+            assert!(docs.contains(&format!("`/{name}`")), "/{name} for /{to}");
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! The middle of the server: one task that owns every connection and every open session.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -270,6 +270,9 @@ impl Hub {
                 let Some(l) = self.live.get_mut(&session) else {
                     return;
                 };
+                if let Event::Unheard { commands } = &h.event {
+                    return l.missed(commands);
+                }
                 l.remember(&h);
                 // One that is closed for everybody has said its last already.
                 if l.open() || !matches!(h.event, Event::Stopped) {
@@ -279,6 +282,14 @@ impl Hub {
                     && let Some(l) = self.live.get_mut(&session)
                 {
                     l.commands = None;
+                    let mut late: BTreeMap<u64, Vec<Command>> = BTreeMap::new();
+                    for (peer, c) in std::mem::take(&mut l.late) {
+                        late.entry(peer).or_default().push(c);
+                    }
+                    for (peer, commands) in late {
+                        let e = Event::Unheard { commands }.into();
+                        self.send(peer, event_line(&session, &e));
+                    }
                 }
                 self.mind(&session, &h);
                 if h.agent.is_none() && matches!(h.event, Event::Idle { aborted: false }) {
@@ -605,7 +616,7 @@ impl Hub {
                 Task::Checkout { root: text("root") }
             }
             _ if method.starts_with("notes.") => {
-                let r = self.note(&method["notes.".len()..], p)?;
+                let r = self.note(peer, &method["notes.".len()..], p)?;
                 self.reply(peer, id, Ok(r));
                 return Ok(());
             }
@@ -837,13 +848,11 @@ impl Hub {
                     },
                     message: e.to_string(),
                 })?;
-                let to = l.commands.clone();
                 if matches!(c, Command::Prompt { .. } | Command::Run { .. }) {
                     self.write_said(&session);
                 }
-                if to.is_none_or(|t| t.send(c).is_err()) {
-                    return Err(closed());
-                }
+                let l = self.live.get_mut(&session).ok_or_else(closed)?;
+                l.give(peer, c);
             }
         }
         self.reply(peer, id, Ok(json!({})));
@@ -892,6 +901,7 @@ impl Hub {
         o: OpenSession,
         pull: Option<PullOf>,
     ) {
+        let made = pull.is_some();
         let started = self.start(&o).and_then(|mut s| {
             if let Some(p) = &pull {
                 s.title.clone_from(&p.title);
@@ -923,7 +933,13 @@ impl Hub {
                 self.watch(peer, session);
                 self.announce();
             }
-            Err(e) => self.reply(peer, &id, Err(e)),
+            Err(e) => {
+                // The code was only fetched for it.
+                if let Some(space) = space_of(&self.s.home, Path::new(&o.cwd)).filter(|_| made) {
+                    let _ = remove_space(&space);
+                }
+                self.reply(peer, &id, Err(e));
+            }
         }
     }
 
@@ -1032,6 +1048,12 @@ impl Hub {
             let cwd = known
                 .ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.resume)))?
                 .cwd;
+            // Its record is damaged.
+            let cwd = if cwd.as_os_str().is_empty() {
+                self.folder_for(o)?
+            } else {
+                cwd
+            };
             // One of its own that somebody took away is made again, empty.
             if space_of(&self.s.home, &cwd).is_some() {
                 let _ = std::fs::create_dir_all(&cwd);

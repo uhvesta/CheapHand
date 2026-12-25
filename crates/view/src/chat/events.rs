@@ -265,7 +265,9 @@ impl Chat {
 
     /// Adds a piece to what is being written, or begins it.
     fn piece(&mut self, body: Body) {
-        if let Some(e) = self.entries.last_mut().filter(|e| e.live) {
+        let at = self.at_work();
+        if let Some(at) = at {
+            let e = &mut self.entries[at];
             match (&mut e.body, &body) {
                 (Body::Answer(had), Body::Answer(t)) | (Body::Thinking(had), Body::Thinking(t)) => {
                     had.push_str(t);
@@ -277,6 +279,32 @@ impl Chat {
         }
         self.written();
         self.add(body).live = true;
+        self.stands_after(at);
+    }
+
+    /// The answer or thought that is being written. What was said meanwhile, by the user or in a
+    /// note, stands behind it already: the model hears of it once this is done.
+    fn at_work(&self) -> Option<usize> {
+        let meanwhile = |e: &&Entry| {
+            !e.live
+                && matches!(
+                    e.body,
+                    Body::User(_) | Body::Note(_) | Body::Error(_) | Body::Summary { .. }
+                )
+        };
+        let after = self.entries.iter().rev().take_while(meanwhile).count();
+        let at = self.entries.len().checked_sub(after + 1)?;
+        let e = &self.entries[at];
+        (e.live && matches!(e.body, Body::Answer(_) | Body::Thinking(_))).then_some(at)
+    }
+
+    /// Moves the last entry to where it follows the entry `at`, before what was said meanwhile.
+    fn stands_after(&mut self, at: Option<usize>) {
+        if let Some(at) = at
+            && let Some(e) = self.entries.pop()
+        {
+            self.entries.insert(at + 1, e);
+        }
     }
 
     /// What helps against the last error shows from now on, or no more.
@@ -346,7 +374,9 @@ impl Chat {
                 self.note(format!("From the session {title:?}: {text}"));
             }
             Event::User { text } => {
-                self.written();
+                if self.at_work().is_none() {
+                    self.written();
+                }
                 self.all_seen();
                 if let Some((n, comments)) = read_notes(&text) {
                     self.noted.extend(note_ids(comments));
@@ -368,13 +398,12 @@ impl Chat {
                 let Some(text) = self.but_answers(text) else {
                     return self.written();
                 };
-                let last = self.entries.last_mut();
+                let at = self.at_work();
                 if let Some(Entry {
-                    live: true,
                     rev,
                     body: Body::Answer(had),
                     ..
-                }) = last
+                }) = at.map(|at| &mut self.entries[at])
                 {
                     *had = text;
                     *rev += 1;
@@ -382,6 +411,7 @@ impl Chat {
                 } else {
                     self.written();
                     self.add(Body::Answer(text));
+                    self.stands_after(at);
                 }
             }
             Event::ToolStart { id, tool, args } => {
@@ -610,7 +640,7 @@ impl Chat {
                     }
                 }
             }
-            Event::Points { list, back } => self.offer_points(&list, back),
+            Event::Points { list, back, why } => self.offer_points(&list, back, &why),
             Event::Plan {
                 at,
                 files,
@@ -626,9 +656,9 @@ impl Chat {
             Event::SignedIn { login } => self.note(format!("Signed in as {login}.")),
             Event::Note { text } => self.note(text),
             Event::Again => {
-                let half = |e: &Entry| e.live && matches!(e.body, Body::Answer(_));
-                if self.entries.last().is_some_and(half) {
-                    self.entries.pop();
+                let half = |at: &usize| matches!(self.entries[*at].body, Body::Answer(_));
+                if let Some(at) = self.at_work().filter(half) {
+                    self.entries.remove(at);
                 }
             }
             Event::Error { text, way } => {
@@ -641,6 +671,12 @@ impl Chat {
                 self.error(text);
                 let last = self.entries.last().map(|e| e.key);
                 self.way = last.filter(|_| !way.is_none()).map(|key| (key, way));
+            }
+            Event::Unheard { commands } => {
+                let session = self.session.clone();
+                for c in &commands {
+                    self.came_late(&session, c);
+                }
             }
             Event::Stopped => {
                 self.written();

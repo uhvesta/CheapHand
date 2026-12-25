@@ -248,6 +248,9 @@ fn git<S: AsRef<OsStr>>(env: &Env, at: &Path, args: &[S]) -> Result<String, Stri
         "-c",
         "core.hooksPath=/dev/null",
     ])
+    // One that nothing comes over any more is given up after a minute.
+    .args(["-c", "http.lowSpeedLimit=1"])
+    .args(["-c", "http.lowSpeedTime=60"])
     .args(["-c", "credential.helper="])
     .args(["-c", "credential.helper=!gh auth git-credential"])
     .arg("-C")
@@ -261,11 +264,32 @@ fn git<S: AsRef<OsStr>>(env: &Env, at: &Path, args: &[S]) -> Result<String, Stri
 }
 
 fn git_failed(why: &str) -> RpcError {
-    let last = why.lines().rfind(|l| !l.trim().is_empty());
+    // What stands below the first of these follows from it, or is advice.
+    let last = why
+        .lines()
+        .find(|l| l.starts_with("fatal: "))
+        .or_else(|| why.lines().rfind(|l| !l.trim().is_empty()));
     let last = last.unwrap_or("it says nothing").trim_end_matches('.');
     let last = last.trim_start_matches("fatal: ");
-    if why.contains("Could not resolve host") || why.contains("Failed to connect") {
+    let has = |words: &[&str]| words.iter().any(|w| why.contains(w));
+    if has(&["Could not resolve host", "Failed to connect"]) {
         return failed("GitHub can't be reached. Check the network, then try again.");
+    }
+    if has(&["No space left"]) {
+        return failed(
+            "The code can't be fetched: the disk is full. Free some space, then try again.",
+        );
+    }
+    if has(&[
+        "early EOF",
+        "unexpected disconnect",
+        "Connection reset",
+        "Operation too slow",
+        "timed out",
+    ]) {
+        return failed(
+            "The connection to GitHub broke off before all of the code was here. Try again.",
+        );
     }
     failed(format!("The code can't be fetched: {last}."))
 }
@@ -722,6 +746,27 @@ mod tests {
             ("", "it says nothing"),
         ] {
             let got = why_not(said, "pull request a/b#1");
+            assert!(got.contains(want), "{said}: {got}");
+        }
+    }
+
+    #[test]
+    fn what_git_says_is_said_in_plain_words() {
+        for (said, want) in [
+            (
+                "fatal: Remote branch old not found in upstream origin",
+                "fetched: Remote branch old not found",
+            ),
+            (
+                "error: 9 bytes of body are still expected\nfetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
+                "broke off",
+            ),
+            (
+                "fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output",
+                "the disk is full",
+            ),
+        ] {
+            let got = git_failed(said).message;
             assert!(got.contains(want), "{said}: {got}");
         }
     }

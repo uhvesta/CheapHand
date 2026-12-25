@@ -117,6 +117,11 @@ pub fn drop_empty_space(home: &Path, cwd: &Path) {
 pub fn spaces_left(home: &Path, gone: &[String], open: &[PathBuf]) -> Vec<PathBuf> {
     let all = list_sessions(home);
     let mut out: Vec<PathBuf> = Vec::new();
+    // Any of them may be the folder of one whose record can't be read.
+    let lost = |s: &crate::SessionInfo| s.damaged.is_some() && s.cwd.as_os_str().is_empty();
+    if all.iter().any(lost) {
+        return out;
+    }
     for s in all.iter().filter(|s| gone.contains(&s.id)) {
         let Some(space) = space_of(home, &s.cwd) else {
             continue;

@@ -14,7 +14,7 @@ use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::sandbox::Sandbox;
 use crate::shell::resolve;
-use crate::store::session_dir;
+use crate::store::{no_room, room_in, session_dir};
 
 /// Commands at work in the background at once.
 const MOST_TASKS: usize = 16;
@@ -127,6 +127,23 @@ impl FileJob {
 }
 
 /// The temporary folders, which the sandbox leaves open.
+const DOCTOR: &str = "cheaphand doctor";
+
+/// A command of cheaphand's own with the program that runs here.
+fn own_program(command: &str) -> String {
+    let own = std::env::current_exe().ok();
+    let own = own.filter(|p| p.file_name().is_some_and(|n| n == "cheaphand"));
+    match (own, command.split_once(' ')) {
+        (Some(p), Some((_, rest))) => {
+            format!(
+                "'{}' {rest}",
+                p.display().to_string().replace('\'', "'\\''")
+            )
+        }
+        _ => command.to_owned(),
+    }
+}
+
 fn temporary() -> Vec<PathBuf> {
     let dirs = if cfg!(target_os = "macos") {
         &["/tmp", "/private/tmp", "/private/var/folders"][..]
@@ -162,7 +179,19 @@ impl Engine {
         let _ = std::fs::create_dir_all(&dir);
         self.count += 1;
         let job = self.count;
-        let log = dir.join(format!("output-{}-{job}.txt", crate::store::now_ms()));
+        let now = crate::store::now_ms();
+        let mut log = dir.join(format!("output-{now}-{job}.txt"));
+        // With nowhere to write to, a command fails that would have gone well.
+        let aside = std::env::temp_dir();
+        if let Err(e) = room_in(&dir) {
+            if room_in(&aside).is_ok() {
+                let name = format!("cheaphand-output-{}-{now}-{job}.txt", std::process::id());
+                log = aside.join(name);
+            }
+            if no_room(&e) {
+                self.no_room();
+            }
+        }
         let sandbox = self.c.sandbox.then(|| Sandbox {
             home: self.c.home.clone(),
             roots: [roots, vec![dir]].concat(),
@@ -174,7 +203,11 @@ impl Engine {
             _ => Default::default(),
         };
         let work = Job {
-            command: spec.command.clone(),
+            command: match spec.runner {
+                // Whatever program of that name there is, it is this one that is asked about.
+                Runner::User { .. } if spec.command == DOCTOR => own_program(DOCTOR),
+                _ => spec.command.clone(),
+            },
             input,
             vars,
             cwd,

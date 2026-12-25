@@ -2,11 +2,13 @@
 //! name, and instructions for some of the files only.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::place::Place;
 use crate::skills::split_front;
+use crate::store::in_words;
 
 /// Most bytes of one instructions file that go in the prompt whole.
 const MOST: usize = 16_384;
@@ -29,6 +31,27 @@ pub struct Instructions {
     pub always: Vec<(PathBuf, String)>,
     /// Files for work on what fits their patterns.
     pub scoped: Vec<(PathBuf, String)>,
+}
+
+/// What there is to say of files that apply in a place and can't be read, so that nobody thinks
+/// they are followed.
+pub(crate) fn unread(c: &Config, p: &Place) -> Option<String> {
+    let mut files = vec![c.home.join("AGENTS.md")];
+    if p.trusted {
+        files.extend(p.instruction_files());
+        for (dir, end, _) in FOLDERS {
+            collect(&p.root().join(dir), end, 0, &mut files);
+        }
+    }
+    let bad = |f: &PathBuf| {
+        let e = fs::read_to_string(f).err()?;
+        (e.kind() != ErrorKind::NotFound).then(|| format!("{} ({})", f.display(), in_words(&e)))
+    };
+    let bad: Vec<_> = files.iter().filter_map(bad).collect();
+    (!bad.is_empty()).then(|| {
+        let bad = bad.join(", ");
+        format!("Instructions that can't be read are left out: {bad}.")
+    })
 }
 
 /// Everything that applies in a place, the user's own first.
@@ -176,6 +199,23 @@ fn with_named(file: &Path, within: &Path, open: &mut Vec<PathBuf>) -> Option<Str
 mod tests {
     use super::*;
     use crate::config::Env;
+
+    #[test]
+    fn what_cannot_be_read_is_told() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let home = home.display().to_string();
+        let c = Config::load(&Env::from([("CHEAPHAND_HOME".into(), home)])).unwrap();
+        let p = Place::find(&c, t.path());
+        assert_eq!(unread(&c, &p), None);
+        fs::write(c.home.join("AGENTS.md"), b"caf\xe9").unwrap();
+        let told = unread(&c, &p).unwrap();
+        assert!(
+            told.contains("AGENTS.md (it isn't text in UTF-8)"),
+            "{told}"
+        );
+    }
 
     #[test]
     fn of_a_long_file_the_start_is_told_and_what_the_rest_is_about() {

@@ -378,14 +378,22 @@ impl Rules {
                 .first()
                 .is_some_and(|f| shell::runs_anything(&f.text))
         });
+        // Quotes in the middle of a word hide it from who looks for it, and not from a shell.
+        let loose = whole.replace(['"', '\'', '\\'], "");
+        let inner = shell::inner(s);
         let hidden = |r: &&RuleText| {
             if s.opaque {
-                return mentions(whole, r);
+                return mentions(whole, r) || mentions(&loose, r);
             }
-            s.commands
-                .iter()
-                .filter(|c| around || !reader.command(c))
-                .any(|c| r.may_fit(c, around, whole))
+            let holds = |t: &Script| {
+                (t.opaque && mentions(&loose, r))
+                    || t.commands.iter().any(|c| r.may_fit(c, false, &loose))
+            };
+            inner.iter().any(holds)
+                || s.commands
+                    .iter()
+                    .filter(|c| around || !reader.command(c))
+                    .any(|c| r.may_fit(c, around, whole) || (around && r.may_fit(c, true, &loose)))
         };
         if let Some(r) = named(Verdict::Deny).chain(named(Verdict::Ask)).find(hidden) {
             return ask(format!("It may do what your rule {r} is about."));
@@ -820,6 +828,12 @@ mod tests {
             "/usr/bin/npm publish",
             "npm --prefix x publish",
             "bash -c 'npm publish'",
+            r#"bash -c 'gi""t pu""sh'"#,
+            r"bash -c 'g\it push'",
+            "bash -lc 'g=git; $g push'",
+            "bash -c \"sh -c 'x=push; git \\$x'\"",
+            "eval 'g=git;' '$g push'",
+            r#"python3 -c 'import os; os.system("gi""t push")'"#,
         ] {
             let j = bash(&r, Permissions::All, s);
             assert!(asks(&j), "{s}: {j:?}");
@@ -831,6 +845,7 @@ mod tests {
             "grep -rn 'git push' docs",
             "npm test",
             "bash -c 'npm test'",
+            "bash -c 'for f in a b; do echo \"$f\"; done'",
             "make $x",
             "python3 x.py",
         ] {
