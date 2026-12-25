@@ -3,17 +3,23 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::worktree::main_repository;
 
 #[derive(Debug, Clone, Default)]
 pub struct Place {
     pub cwd: PathBuf,
     /// The root of the Git repository around `cwd`, if there is one.
     pub repository: Option<PathBuf>,
+    /// The repository that this one is a worktree of, or else the same as [`Place::root`]. Trust and
+    /// the project's rules go by it.
+    pub main: PathBuf,
     pub trusted: bool,
 }
 
 /// What a project may hold that trust would load, besides instructions.
-const OF_PROJECTS: [&str; 12] = [
+const OF_PROJECTS: [&str; 14] = [
+    ".github/instructions",
+    ".claude/rules",
     ".mcp.json",
     ".github/mcp.json",
     ".vscode/mcp.json",
@@ -34,10 +40,13 @@ impl Place {
             .ancestors()
             .find(|d| d.join(".git").exists())
             .map(Path::to_owned);
-        let trusted = c.trusts(repository.as_deref().unwrap_or(cwd)) || c.trusts(cwd);
+        let root = repository.as_deref().unwrap_or(cwd);
+        let main = main_repository(root);
+        let trusted = c.trusts(root) || c.trusts(cwd) || c.trusts(&main);
         Self {
             cwd: cwd.to_owned(),
             repository,
+            main,
             trusted,
         }
     }

@@ -308,3 +308,42 @@ async fn requests_that_cant_be_done_say_why() {
     server.await.unwrap().unwrap();
     assert!(client.info().await.is_err());
 }
+
+#[tokio::test]
+async fn sessions_are_deleted_and_branches_get_a_folder() {
+    let Some(r) = Rig::new(Script::new([says("1")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let a = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    f.say(&a, "apple").await;
+    f.idle().await;
+    let delete = json!({"sessions": [a]});
+    let e = f.client.call("session.delete", delete.clone()).await;
+    assert!(e.unwrap_err().message.contains("is open"));
+    f.client.close(&a).await.unwrap();
+    // It takes a moment to write its files.
+    let gone = async {
+        while f
+            .client
+            .call("session.delete", delete.clone())
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), gone)
+        .await
+        .expect("it can be deleted");
+    assert!(f.client.sessions("").await.unwrap().sessions.is_empty());
+    let tree = json!({"cwd": r.w.path("work").display().to_string(), "name": "x"});
+    let e = f.client.call("folder.worktree", tree).await.unwrap_err();
+    assert!(
+        e.message.contains("isn't in a Git repository"),
+        "{}",
+        e.message
+    );
+    r.end(&f).await;
+}

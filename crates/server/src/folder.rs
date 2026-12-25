@@ -6,8 +6,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Config, Env, Kit, Place, describe_settings, list_sessions, markdown_of, now_ms, project_files,
-    set_setting,
+    Config, Env, Kit, Place, describe_settings, list_sessions, markdown_of, now_ms, open_worktree,
+    project_files, set_setting,
 };
 use cheaphand_protocol::{
     FolderFiles, FolderInfo, Happened, Kept, PluginEntry, RpcError, SessionEntry, SessionList,
@@ -33,6 +33,10 @@ pub(crate) enum Task {
     Folder {
         cwd: String,
         trust: bool,
+    },
+    Worktree {
+        cwd: String,
+        name: String,
     },
     Export {
         cwd: String,
@@ -73,6 +77,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             files: project_files(&folder_of(&cwd)?),
         }),
         Task::Folder { cwd, trust } => json_of(folder(env, &folder_of(&cwd)?, trust)?),
+        Task::Worktree { cwd, name } => {
+            let w = open_worktree(&folder_of(&cwd)?, &name)
+                .map_err(|e| RpcError::failed(format!("{e}.")))?;
+            json!({"cwd": w.at.display().to_string(), "known": w.known})
+        }
         Task::Export {
             cwd,
             path,

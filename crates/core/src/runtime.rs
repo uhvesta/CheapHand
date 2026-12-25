@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use copilot_sdk::handler::{PermissionHandler, PermissionResult};
 use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
@@ -16,7 +17,7 @@ use copilot_sdk::types::{
     McpServerConfig, NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
     SessionEventOptions, SessionHookOptions, SessionId, SessionInferenceOptions, SessionMcpOptions,
     SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig, Tool,
-    ToolInvocation, ToolResultExpanded,
+    ToolBinaryResult, ToolInvocation, ToolResultExpanded,
 };
 use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
 use serde_json::{Map, Value, json};
@@ -26,9 +27,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::config::{Config, Env};
-use crate::core::PROVIDER_NAME;
+use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
 use crate::prompt;
+use crate::text::is_image;
 
 /// The version of the SDK's runtime package that `cheaphand setup` installs.
 pub const RUNTIME_VERSION: &str = "2.0.16";
@@ -212,6 +214,41 @@ pub(crate) fn tool_result(text: &str, ok: bool) -> ToolResult {
     )
 }
 
+/// Most pictures of one result, and most bytes of one, that go to the model.
+const MOST_PICTURES: usize = 4;
+const MOST_PICTURE: u64 = 5 * 1_048_576;
+
+/// The result with the pictures that its text names in lines such as `image:shot.png`.
+pub(crate) fn with_pictures(r: ToolResult, text: &str, cwd: &Path) -> ToolResult {
+    let ToolResult::Expanded(e) = r else { return r };
+    let picture = |l: &str| {
+        let name = l.trim().strip_prefix("image:")?.trim();
+        let path = cwd.join(name);
+        let fits = is_image(name) && path.metadata().ok()?.len() <= MOST_PICTURE;
+        let bytes = fits.then(|| std::fs::read(&path).ok())??;
+        let kind = match name.rsplit('.').next()?.to_lowercase().as_str() {
+            "jpg" => "jpeg".to_owned(),
+            other => other.to_owned(),
+        };
+        Some(ToolBinaryResult {
+            data: BASE64_STANDARD.encode(bytes),
+            mime_type: format!("image/{kind}"),
+            r#type: "image".to_owned(),
+            description: Some(name.to_owned()),
+        })
+    };
+    let found: Vec<_> = text
+        .lines()
+        .filter_map(picture)
+        .take(MOST_PICTURES)
+        .collect();
+    ToolResult::Expanded(if found.is_empty() {
+        e
+    } else {
+        e.with_binary_results(found)
+    })
+}
+
 pub(crate) fn permission_result(allow: bool, feedback: &str) -> PermissionResult {
     if allow {
         PermissionResult::approve_once()
@@ -237,7 +274,14 @@ pub(crate) struct SessionSetup {
     pub mcp: Map<String, Value>,
     pub hook_dirs: Vec<PathBuf>,
     pub provider: Option<NamedProviderConfig>,
+    /// The provider's models take pictures.
+    pub vision: bool,
     pub compact: Option<InfiniteSessionConfig>,
+}
+
+/// What the runtime is told of a model it doesn't know.
+pub(crate) fn sees(vision: bool) -> Value {
+    json!({"supports": {"vision": vision}})
 }
 
 /// A provider of the user's own, with its key.
@@ -319,6 +363,11 @@ impl SessionSetup {
         let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
         allowed.extend(self.builtins.iter().map(|b| format!("builtin:{b}")));
         let mut inference = SessionInferenceOptions::new();
+        let (model, long) = tier_of(&self.model);
+        if long {
+            inference = inference.with_context_tier("long_context");
+        }
+        let model = model.to_owned();
         if !self.effort.is_empty() {
             inference = inference.with_reasoning_effort(self.effort);
         }
@@ -327,6 +376,8 @@ impl SessionSetup {
             inference = inference
                 .with_default_provider(PROVIDER_NAME)
                 .with_providers(vec![p]);
+            // The runtime can't know what such a model takes, and would leave pictures out.
+            inference.capabilities = serde_json::from_value(sees(self.vision)).ok();
             github =
                 github.with_capi(copilot_sdk::types::CapiSessionOptions::new().with_enabled(false));
         }
@@ -360,7 +411,7 @@ impl SessionSetup {
                 o.client_name = Some("cheaphand".to_owned());
                 o.system_message = Some(system);
                 o.working_directory = Some(self.cwd);
-                o.model = Some(self.model).filter(|m| !m.is_empty());
+                o.model = Some(model).filter(|m| !m.is_empty());
                 o.inference = inference;
                 o.github = github;
                 o.tools = tools;

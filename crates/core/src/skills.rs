@@ -101,6 +101,20 @@ pub(crate) struct Front {
 }
 
 impl Front {
+    /// The texts under `key`, one or a list.
+    pub fn words(&self, key: &str) -> Vec<String> {
+        match self.yaml.as_ref().and_then(|y| y.get(key)) {
+            Some(Yaml::Sequence(l)) => l
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect(),
+            _ => Some(self.get(key))
+                .filter(|t| !t.is_empty())
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// The text under `key`, or nothing. What isn't valid YAML, such as a description with a bare
     /// colon, is read line by line instead.
     pub fn get(&self, key: &str) -> String {

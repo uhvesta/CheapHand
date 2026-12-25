@@ -729,3 +729,115 @@ fn whatever_comes_in_whatever_order_a_command_runs_only_when_it_may() {
         );
     }
 }
+
+#[test]
+fn what_goes_on_by_itself_wraps_up_once_its_credits_are_used() {
+    let spend = |p: &mut Play, credits: f64| {
+        let nano = json!({"totalNanoAiu": credits * 1e9});
+        p.event("assistant.usage", json!({"copilotUsage": nano}));
+    };
+    let start = |c: Command| {
+        let mut p = Play::new(|o| o.most_credits = 2);
+        p.tell(Command::Mode {
+            mode: AgentMode::Autopilot,
+        });
+        p.tell(c);
+        assert!(p.sent().starts_with("go"));
+        p.turn("go");
+        p
+    };
+    let mut p = start(Command::Prompt {
+        text: "go".into(),
+        queue: false,
+    });
+    spend(&mut p, 1.5);
+    assert!(p.nothing_sent());
+    spend(&mut p, 0.5);
+    assert!(p.sent().contains("credits for this are used up"));
+    spend(&mut p, 0.5);
+    assert!(p.nothing_sent());
+    p.answer("Half of it is done.");
+    let Event::Landed { how, why } = p.last(|e| matches!(e, Event::Landed { .. })) else {
+        unreachable!()
+    };
+    assert!(how == "limit" && why.contains("2 AI credits") && p.nothing_sent());
+    let Event::Usage { millicredits, .. } = p.last(|e| matches!(e, Event::Usage { .. })) else {
+        unreachable!()
+    };
+    assert_eq!(*millicredits, 2500);
+    // The next message has as much to spend again.
+    p.say("go on");
+    p.sent();
+    p.turn("go on");
+    spend(&mut p, 1.0);
+    p.answer("More is done.");
+    assert!(p.sent().contains("Is the task done"));
+
+    let mut p = start(Command::Goal { text: "go".into() });
+    spend(&mut p, 3.0);
+    p.sent();
+    p.answer("Stopped.");
+    let goal = |p: &Play| match p.last(|e| matches!(e, Event::Goal { .. })) {
+        Event::Goal { state, .. } => *state,
+        _ => unreachable!(),
+    };
+    assert_eq!(goal(&p), GoalState::Paused);
+    p.tell(Command::Resume);
+    assert!(goal(&p) == GoalState::On && p.sent().contains("Go on with the goal"));
+}
+
+#[test]
+fn planning_has_a_model_of_its_own_and_the_other_comes_back() {
+    let switched = |p: &mut Play, now: &str| {
+        let c = p.reply(|a| matches!(a, Ask::Model { .. }), json!({"modelId": now}));
+        c.params
+    };
+    let mut p = Play::new(|o| o.plan_model = "big:long".into());
+    let mode = |mode| Command::Mode { mode };
+    p.tell(mode(AgentMode::Plan));
+    let c = switched(&mut p, "big");
+    assert_eq!(
+        (c["modelId"].as_str(), c["contextTier"].as_str()),
+        (Some("big"), Some("long_context"))
+    );
+    assert_eq!(p.core.model, "big:long");
+    p.tell(mode(AgentMode::Autopilot));
+    let c = switched(&mut p, "m");
+    assert_eq!(c["contextTier"], "default");
+    assert_eq!(p.core.model, "m");
+    // A model picked while planning stays.
+    p.tell(mode(AgentMode::Plan));
+    switched(&mut p, "big");
+    p.tell(Command::Model {
+        id: "mine".into(),
+        effort: String::new(),
+    });
+    switched(&mut p, "mine");
+    p.calls.clear();
+    p.tell(mode(AgentMode::Chat));
+    assert!(p.calls.is_empty() && p.core.model == "mine");
+}
+
+#[test]
+fn the_accounts_quota_is_told_without_what_says_nothing() {
+    let mut p = Play::new(|o| o.own_provider = true);
+    p.tell(Command::Quota);
+    assert!(p.calls.iter().all(|c| c.ask != Ask::Quota));
+    p.core.opts.own_provider = false;
+    p.tell(Command::Quota);
+    p.reply(
+        |a| *a == Ask::Quota,
+        json!({"quotaSnapshots": {
+            "completions": {"isUnlimitedEntitlement": true},
+            "premium_interactions": {"entitlementRequests": 1500, "usedRequests": 300, "remainingPercentage": 80.0, "resetDate": "2027-01-01T00:00:00Z"},
+        }}),
+    );
+    let Event::Quota { list } = p.last(|e| matches!(e, Event::Quota { .. })) else {
+        unreachable!()
+    };
+    let q = &list[0];
+    assert_eq!(
+        (list.len(), q.used, q.limit, q.left, q.resets.as_str()),
+        (1, 300, 1500, 80, "2027-01-01")
+    );
+}

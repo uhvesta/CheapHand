@@ -43,7 +43,7 @@ pub enum SettingError {
 /// What there is to notify of.
 const NOTICES: [&str; 3] = ["done", "question", "error"];
 /// Settings whose choices are all there is.
-const CLOSED: [&str; 4] = ["notify", "theme", "permissions", "mode"];
+const CLOSED: [&str; 5] = ["editor_mode", "notify", "theme", "permissions", "mode"];
 
 const fn setting(
     key: &'static str,
@@ -66,7 +66,7 @@ use SettingKind::{Flag, List, Number, Object, Text};
 /// Every setting there is, the ones people change most first.
 #[rustfmt::skip]
 pub static SETTINGS: &[Setting] = &[
-    setting("model", Text, "", &[], "The model new sessions use. Empty leaves it to Copilot."),
+    setting("model", Text, "", &[], "The model new sessions use. Empty leaves it to Copilot. With :long behind it, for a model that has it, it holds more and costs more."),
     setting("effort", Text, "", &["low", "medium", "high"], "How hard the model thinks in new sessions, for models that offer it."),
     setting("permissions", Text, "ask", &["ask", "edits", "auto", "all", "never"], "What runs without asking in new sessions: ask (only commands that read), edits (also changes to files in the project), auto (what a second model finds to be what you asked for), all (everything), never (refuse what would need a question)."),
     setting("mode", Text, "chat", &["chat", "plan", "autopilot"], "How new sessions begin: chat, plan (look around and write a plan first) or autopilot (go on until the task is done)."),
@@ -79,11 +79,16 @@ pub static SETTINGS: &[Setting] = &[
     setting("compact_keep", Text, "", &[], "What every summary has to keep, in your words."),
     setting("autopilot_turns", Number, "5", &[], "How often autopilot goes on by itself before it stops for you. 0 is no limit."),
     setting("goal_turns", Number, "0", &[], "How many turns a goal may take before it pauses. 0 is no limit."),
+    setting("most_credits", Number, "0", &[], "How many AI credits autopilot or a goal may use after your last message before it wraps up. 0 is no limit."),
+    setting("plan_model", Text, "", &[], "The model for plan mode; the session's own takes over again to carry the plan out. Empty plans with the session's."),
     setting("judge_model", Text, "", &[], "The model that checks commands under auto. Empty takes the session's."),
     setting("notify", Text, "away", &["away", "always", "off"], "When to tell you through the terminal: while it isn't in front, always, or never."),
     setting("notify_on", List, "done, question, error", &[], "What to tell you of: done, question and error."),
     setting("notify_command", Text, "", &[], "A shell command to run as well for each notification. It gets CHEAPHAND_EVENT, CHEAPHAND_TITLE, CHEAPHAND_BODY, CHEAPHAND_CWD and CHEAPHAND_SESSION."),
     setting("theme", Text, "auto", &["auto", "dark", "light"], "The colors, from the next start. auto goes by the terminal's background."),
+    setting("colorblind", Flag, "false", &[], "Blue and orange in place of green and red, from the next start."),
+    setting("editor_mode", Text, "plain", &["plain", "vim"], "The keys of the message box: plain, or vim with its insert and normal mode."),
+    setting("status_command", Text, "", &[], "A shell command whose first line shows at the bottom left while nothing goes on. It gets the state of the session as JSON on its standard input, and runs when that changes."),
     setting("sandbox", Flag, "false", &[], "Keep the model's commands from writing outside the project and the temporary folder. Needs bubblewrap on Linux."),
     setting("sandbox_network", Flag, "true", &[], "Let commands in the sandbox use the network."),
     setting("questions", Flag, "true", &[], "Let the model put a question with choices to you."),

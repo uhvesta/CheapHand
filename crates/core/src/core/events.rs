@@ -266,6 +266,9 @@ impl Core {
                 self.spent.input += data.num("inputTokens");
                 self.spent.output += data.num("outputTokens");
                 self.spent.cached += data.num("cacheReadTokens");
+                let nano = data.at("copilotUsage").at("totalNanoAiu").as_f64();
+                self.spent.nano += nano.unwrap_or_default() as u64;
+                self.mind_credits(fx);
                 self.push_usage(fx);
             }
             "session.usage_info" => {
@@ -296,7 +299,7 @@ impl Core {
             }
             "session.warning" if !data.text("message").is_empty() => fx.note(data.text("message")),
             "session.model_change" => {
-                let m = plain_model(data.text("newModel"));
+                let m = self.with_tier(plain_model(data.text("newModel")), data);
                 // While a pick waits for its reply, the reply says it.
                 if !m.is_empty() && m != self.model && self.model_asked == 0 {
                     self.model = m.clone();

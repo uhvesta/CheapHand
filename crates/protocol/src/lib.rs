@@ -14,8 +14,8 @@ pub use api::{
 };
 pub use command::{BadCommand, Command, Decision, Keep};
 pub use event::{
-    Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Rule,
-    Schedule, TaskInfo,
+    Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
+    Rule, Schedule, TaskInfo,
 };
 pub use modes::{AgentMode, GoalState, NoSuchMode, Permissions, Verdict};
 pub use setting::{SettingKind, SettingView, SettingsView};
@@ -23,6 +23,9 @@ pub use wire::{
     Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
     socket_path,
 };
+
+/// Behind a model's name: the same model with long context.
+pub const LONG: &str = ":long";
 
 /// The version of this program, the same for the server and every front end built with it.
 pub const VERSION: &str = "0.2.0";

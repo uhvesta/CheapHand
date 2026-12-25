@@ -62,6 +62,7 @@ impl T {
         });
         t.serve();
         t.on(Event::Usage {
+            millicredits: 0,
             context: 12_300,
             limit: 200_000,
             compact_at: 160_000,
@@ -451,6 +452,7 @@ fn settings_and_models() {
                 name: "GPT X".into(),
                 context: 200_000,
                 cost: "1x".into(),
+                long: 1_000_000,
                 ..ModelInfo::default()
             },
             ModelInfo {
@@ -698,6 +700,47 @@ fn nothing_breaks_it() {
             );
         }
     }
+}
+
+#[test]
+fn the_message_box_takes_vims_keys_where_they_are_wanted() {
+    let mut t = T::new();
+    let settings = SettingsView {
+        path: String::new(),
+        settings: vec![setting("editor_mode", "vim", "")],
+    };
+    let ask = Ask::Settings { show: false };
+    t.s.chat
+        .answered(ask, Ok(serde_json::to_value(settings).unwrap()));
+    t.write("one two");
+    t.press(KeyCode::Esc);
+    t.s.status = Some("on main, 2 changed".into());
+    t.check("vim's normal mode, and a status line of the user's own");
+    t.write("0dw");
+    assert_eq!(t.s.editor.text(), "two");
+    // What is sent leaves it ready for the next message.
+    t.press(KeyCode::Enter);
+    t.write("next");
+    assert_eq!(t.s.editor.text(), "next");
+    // An empty box in normal mode still answers a question.
+    t.press(KeyCode::Esc);
+    t.write("dd");
+    t.on(Event::Permission {
+        id: "p".into(),
+        call: String::new(),
+        tool: "bash".into(),
+        detail: "rm x".into(),
+        why: String::new(),
+        suggest: vec![],
+    });
+    t.draw();
+    t.s.chat.now += 5000;
+    t.press(KeyCode::Char('y'));
+    assert!(
+        t.asked.iter().any(|(m, _)| m == "session.answer"),
+        "{:?}",
+        t.asked
+    );
 }
 
 /// The best of several tries, since other programs run here too.

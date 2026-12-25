@@ -50,6 +50,10 @@ pub struct Config {
     /// How often autopilot goes on by itself without the user, 0 for no limit.
     pub autopilot_turns: u64,
     pub goal_turns: u64,
+    /// How many AI credits autopilot or a goal may use, 0 for no limit.
+    pub most_credits: u64,
+    /// The model for plan mode; empty takes the session's.
+    pub plan_model: String,
     /// The model that judges commands; empty takes the session's.
     pub judge_model: String,
     /// Let the model put questions with choices to the user.
@@ -93,8 +97,9 @@ pub struct Config {
 
 /// What a project's own file may set, once its folder is trusted. Nothing that would run a
 /// program, send data elsewhere or ask less than the user wants.
-const OF_PROJECTS: [&str; 10] = [
+const OF_PROJECTS: [&str; 11] = [
     "model",
+    "plan_model",
     "effort",
     "allow",
     "ask",
@@ -244,6 +249,8 @@ impl Config {
             deny: v.texts("deny"),
             autopilot_turns: num("autopilot_turns", 0, 10_000),
             goal_turns: num("goal_turns", 0, 10_000),
+            most_credits: num("most_credits", 0, 1_000_000),
+            plan_model: named("plan_model"),
             judge_model: named("judge_model"),
             questions: flag("questions"),
             sandbox: flag("sandbox"),

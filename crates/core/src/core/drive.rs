@@ -4,7 +4,7 @@
 use cheaphand_protocol::{AgentMode, Choice, Event, GoalState};
 use serde_json::{Value, json};
 
-use super::{Ask, Core, Fx, aside, schedule_of};
+use super::{Ask, Core, Fx, Using, aside, schedule_of};
 use crate::json::Json;
 use crate::text::{first_line, span};
 
@@ -28,6 +28,10 @@ pub(super) struct Landing {
     asked: bool,
     /// How often it has gone on by itself since the user's last message.
     turns: u64,
+    /// The credits spent before that message, in billionths, and whether the model was told that
+    /// there are no more.
+    from: u64,
+    told: bool,
     /// The goal is being checked: the session is at work, but no turn runs.
     pub checking: bool,
 }
@@ -49,6 +53,7 @@ const PLAN_OVER: &str = "Plan mode is over: you can change things now.";
 const AUTOPILOT: &str = "Autopilot: nobody is there to answer. Decide open questions yourself and say what you assumed. Go on until the task is done and checked.";
 const AUTOPILOT_OVER: &str = "Autopilot is off: the user is there again.";
 const LANDED: &str = "Is the task done and checked? If not, go on with it. If it is, reply with only DONE. If you can't go on without the user, reply with only BLOCKED: and what you need.";
+const SPENT: &str = "The credits for this are used up. Stop here and say where things stand.";
 const NOBODY: &str = "Nobody is there to answer. Decide it yourself, and say what you assumed.";
 
 /// What the model says to the harness when it is asked whether it is done.
@@ -131,6 +136,44 @@ impl Core {
         self.landing.turns = 0;
         self.push_mode(fx);
         self.judge_again(fx);
+        self.plan_with(old, fx);
+    }
+
+    /// Changes to the model for planning, or back from it.
+    fn plan_with(&mut self, old: AgentMode, fx: &mut Fx) {
+        let to = match (old, self.mode) {
+            (AgentMode::Plan, AgentMode::Plan) => None,
+            (AgentMode::Plan, _) => self.after_plan.take(),
+            (_, AgentMode::Plan) => self.leave_for_plan(),
+            _ => None,
+        };
+        if let Some(Using { model, effort }) = to {
+            self.switch_model(model, effort, fx);
+        }
+    }
+
+    /// The session's own model, and not one that only plans.
+    pub fn own_model(&self) -> Using {
+        self.after_plan.clone().unwrap_or_else(|| Using {
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        })
+    }
+
+    /// The model for planning, if there is one of its own, once the present one is remembered.
+    fn leave_for_plan(&mut self) -> Option<Using> {
+        let model = self.opts.plan_model.clone();
+        if model.is_empty() || model == self.model {
+            return None;
+        }
+        self.after_plan = Some(Using {
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        });
+        Some(Using {
+            model,
+            effort: String::new(),
+        })
     }
 
     /// The mode that the session begins in.
@@ -138,7 +181,12 @@ impl Core {
         self.mode = mode;
         match mode {
             AgentMode::Chat => {}
-            AgentMode::Plan => self.notices.push(PLAN.to_owned()),
+            AgentMode::Plan => {
+                self.notices.push(PLAN.to_owned());
+                if let Some(u) = self.leave_for_plan() {
+                    (self.model, self.effort) = (u.model, u.effort);
+                }
+            }
             AgentMode::Autopilot => self.notices.push(AUTOPILOT.to_owned()),
         }
     }
@@ -224,6 +272,20 @@ impl Core {
         if next || self.has_tasks() {
             return false;
         }
+        let spent = self.over_credits();
+        if let Some(g) = self
+            .goal
+            .as_mut()
+            .filter(|g| g.state == GoalState::On && spent)
+        {
+            g.state = GoalState::Paused;
+            g.why = format!(
+                "It used {} AI credits. /goal resume gives it as many again.",
+                self.opts.most_credits
+            );
+            self.push_goal(fx);
+            return false;
+        }
         if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
             g.turns += 1;
             let question = format!(
@@ -254,6 +316,14 @@ impl Core {
                 None => {}
             }
         }
+        if spent {
+            let why = format!(
+                "It used {} AI credits. Send a message to go on.",
+                self.opts.most_credits
+            );
+            self.landed("limit", &why, fx);
+            return false;
+        }
         if self.opts.autopilot_turns > 0 && self.landing.turns >= self.opts.autopilot_turns {
             let why = format!(
                 "It went on by itself {} times. Send a message to go on.",
@@ -267,6 +337,30 @@ impl Core {
         self.held = Some(String::new());
         self.deliver(aside(LANDED), fx);
         true
+    }
+
+    /// Whether what autopilot or a goal may use is used up.
+    fn over_credits(&self) -> bool {
+        let most = self.opts.most_credits.saturating_mul(1_000_000_000);
+        most > 0 && self.spent.nano.saturating_sub(self.landing.from) >= most
+    }
+
+    /// Has the model wrap up once the credits are used, instead of cutting it off.
+    pub(super) fn mind_credits(&mut self, fx: &mut Fx) {
+        let goal = self.goal.as_ref().is_some_and(|g| g.state == GoalState::On);
+        let alone = goal || self.mode == AgentMode::Autopilot;
+        if alone && self.running && !self.landing.told && self.over_credits() {
+            self.landing.told = true;
+            self.deliver(aside(SPENT), fx);
+        }
+    }
+
+    /// The user is there, so what goes on by itself is counted from here.
+    pub(super) fn land_anew(&mut self) {
+        self.landing = Landing {
+            from: self.spent.nano,
+            ..Landing::default()
+        };
     }
 
     fn landed(&self, how: &str, why: &str, fx: &mut Fx) {
@@ -342,9 +436,10 @@ impl Core {
         }
         g.state = GoalState::On;
         g.idle_rounds = 0;
-        // The limit counts from here.
+        // The limits count from here.
         g.turns = 0;
         let prompt = aside(&format!("Go on with the goal: {}", g.text));
+        self.land_anew();
         self.push_goal(fx);
         if self.ready {
             self.begin(now, fx);

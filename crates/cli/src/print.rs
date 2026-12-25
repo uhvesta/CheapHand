@@ -37,10 +37,10 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     if prompt.trim().is_empty() {
         return Err(Stop::usage("The message is empty"));
     }
-    let resume = pick_session(&h.config.home, &h.cwd, t)?;
+    let (resume, cwd) = pick_session(h, t)?;
     let s = Start {
         env: h.env.clone(),
-        cwd: h.cwd.clone(),
+        cwd: cwd.clone(),
         resume,
         model: t.model.clone(),
         effort: t.effort.clone(),
@@ -49,8 +49,10 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         allow: t.allow.clone(),
         ask: t.ask.clone(),
         deny: t.deny.clone(),
-        dirs: t.dirs.iter().map(|d| h.cwd.join(d)).collect(),
+        dirs: t.dirs.iter().map(|d| cwd.join(d)).collect(),
+        agent: t.agent.clone(),
         most_turns: t.max_turns,
+        most_credits: t.max_credits,
         unattended: true,
         copilot: false,
     };
@@ -148,9 +150,10 @@ impl Outcome {
                 input,
                 output,
                 cached,
+                millicredits,
                 ..
             } => {
-                self.usage = json!({"context": context, "limit": limit, "input": input, "output": output, "cached": cached});
+                self.usage = json!({"context": context, "limit": limit, "input": input, "output": output, "cached": cached, "millicredits": millicredits});
             }
             Event::Error { text } => {
                 self.why.clone_from(text);

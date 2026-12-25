@@ -35,6 +35,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
+| `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
 
 ## Sessions
@@ -44,8 +45,9 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | Method | Parameters | Result |
 |---|---|---|
 | `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
+| `session.delete` | `sessions`, a list of ids | Deletes them with all that was said in them. One that is open can't be |
 | `session.export` | `session`, `path` (optional) | `path`: the Markdown file that was written. A file that is there already is never replaced |
-| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `most_turns` (how often autopilot or a goal may go on), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
+| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
@@ -77,7 +79,8 @@ Commands all take `session`:
 | `session.schedule` | `text`, `seconds`, `once` | Sends `text` every so many seconds, or once after them |
 | `session.unschedule` | `id` | |
 | `session.models` | | Asks for a `models` event |
-| `session.model` | `id`, `effort` (optional) | Changes the model |
+| `session.quota` | | Asks for a `quota` event: what the account has used |
+| `session.model` | `id`, `effort` (optional) | Changes the model. `:long` behind the `id` means its long context |
 | `session.compact` | `focus` (optional) | Summarizes the conversation, with what `focus` says kept |
 | `session.context` | | Asks for a `context` event: what fills the context |
 | `session.rename` | `title` | |
@@ -110,10 +113,11 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `settled` | `id`, `allowed` | That question is answered, perhaps by another client |
 | `question` | `id`, `text`, `choices` (each a `label` and `about`) | The model asks the user something, and the turn waits for `session.reply` |
 | `answered` | `id`, `text` | That question is answered |
-| `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals |
+| `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached`, `millicredits` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals, with thousandths of an AI credit where Copilot tells the cost |
+| `quota` | `list` of `name`, `used`, `limit` (0 for none), `left` (percent), `resets` (a date) | |
 | `queue` | `list` of `id`, `text` | The messages that wait for the turn to end |
 | `title` | `text` | |
-| `models` | `list` of `id`, `name`, `context`, `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account) | |
+| `models` | `list` of `id`, `name`, `context`, `long` (what it holds with long context, or 0), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account) | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
 | `diff` | `turn`, `text` | Those changes as Git writes them |
 | `points` | `list` of `id`, `text`, `files`; `back` | The user's messages, oldest first. `back` says what of the last rewind can be taken back: `talk`, `files`, `both` or nothing |

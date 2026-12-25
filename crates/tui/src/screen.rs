@@ -10,6 +10,7 @@ use crate::editor::Editor;
 use crate::line::{Line, Look, QUIET, TEXT, fit, width_of};
 use crate::select::{Hit, Press, Selection, Target};
 use crate::theme::Theme;
+use crate::vim::Vim;
 
 /// Most rows of the message box.
 const INPUT_ROWS: usize = 8;
@@ -18,6 +19,9 @@ pub(crate) struct Screen {
     pub chat: Chat,
     pub editor: Editor,
     pub theme: Theme,
+    pub vim: Vim,
+    /// What the user's own command says of the session.
+    pub status: Option<String>,
     drawn: Vec<Drawn>,
 
     /// Lines between the end of the transcript and the bottom of the window.
@@ -52,6 +56,8 @@ impl Screen {
             chat,
             editor: Editor::default(),
             theme,
+            vim: Vim::default(),
+            status: None,
             drawn: Vec::new(),
             up: 0,
             top: 0,

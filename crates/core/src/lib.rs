@@ -6,6 +6,7 @@ mod export;
 mod files;
 mod glob;
 mod install;
+mod instructions;
 mod job;
 mod json;
 mod judge;
@@ -27,13 +28,17 @@ mod snapshot;
 mod store;
 mod transcript;
 mod turns;
+mod worktree;
 
 pub use cheaphand_text as text;
 pub use config::{Config, ConfigError, Env, home_dir, make_home, own_env};
-pub use engine::{Agent, CantStart, Start, start};
+pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::markdown_of;
 pub use files::project_files;
-pub use install::{AddedPlugin, InstallError, add_plugin, remove_plugin};
+pub use install::{
+    AddedPlugin, InstallError, add_plugin, remove_plugin, updatable_plugins, update_plugin,
+};
+pub use instructions::{Instructions, find_instructions};
 pub use kit::Kit;
 pub use place::Place;
 pub use prompt::system_prompt;
@@ -43,3 +48,4 @@ pub use signin::{SignIn, find_sign_in};
 pub use store::{
     Origin, SessionInfo, list_sessions, load_session, log_path, now_ms, open_log, sweep_output,
 };
+pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

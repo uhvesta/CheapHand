@@ -3,11 +3,11 @@
 A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copilot SDK, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
 - **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus the tools of the MCP servers you add.
-- **A short prompt.** About 140 words. A first request takes about 500 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
+- **A short prompt.** About 140 words. A first request takes about 520 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
 - **The rest is there.** Goals, autopilot, plan mode, permission modes and rules, sessions you can resume, rewind and fork, sub-agents, skills, plugins, hooks, MCP, pictures, and a limit of your own for when a conversation is summed up.
 
-The agent runs in a small local server. The terminal window talks to it over RPC, and any other front end can do the same: see [docs/rpc.md](docs/rpc.md).
+The agent runs in a small local server. The terminal window talks to it over RPC, and any other front end can do the same: see [docs/rpc.md](docs/rpc.md). [Beside Copilot CLI and Claude Code](docs/parity.md) goes through what those have, and says what is here and what is left out and why.
 
 **Commands run as you.** CheapHand asks before each one that may change something, unless you choose otherwise. `"sandbox": true` keeps them from writing outside the project.
 
@@ -33,6 +33,7 @@ cheaphand "why does the build fail?"  # with a first message
 cheaphand -c                          # go on with the last session here
 cheaphand --plan "move to Postgres"   # look around and write a plan first
 cheaphand --goal "all tests pass"     # work until a check finds this met
+cheaphand -w fix-tax "fix the tax"    # on a branch of its own, in a folder beside the repository
 cheaphand -p "add a test for parse()" --permissions edits   # one task, with the answer on standard output
 ```
 
@@ -45,10 +46,10 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 Shift-Tab or `/mode` switches between three ways of working, and the last line of the window says which one is on:
 
 - **chat** does what you ask, and stops.
-- **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out.
+- **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.
 - **autopilot** goes on by itself until the task is done, it can't go on without you, or it has gone on five times (`autopilot_turns`).
 
-**`/goal all tests pass`** works toward something that can be checked. After each turn the model is asked, outside the conversation, whether the goal is met, going by what the commands showed. It pauses when you press Esc, and `/goal resume` goes on. `goal_turns` limits how many turns it may take.
+**`/goal all tests pass`** works toward something that can be checked. After each turn the model is asked, outside the conversation, whether the goal is met, going by what the commands showed. It pauses when you press Esc, and `/goal resume` goes on. `goal_turns` limits how many turns it may take, and `most_credits` how many AI credits it or autopilot may use before it wraps up.
 
 Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something on the side that the conversation never sees. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
 
@@ -80,7 +81,7 @@ Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask
 | Ctrl-Q | Send once the turn is over. Up takes it back |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Earlier messages of this folder, one by one or to search |
-| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal, or that Ctrl-V takes from the clipboard |
+| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom to go on past the edge |
 | Click | Open or fold a command, its output, a sub-agent or a thought; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
@@ -104,7 +105,7 @@ A key or a click answers a question only once it has been there for a moment, so
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
 - **`/compact WHAT TO KEEP`** summarizes the conversation to free up context. A click shows the summary, and you can still rewind to before it. `/context` shows what fills it.
-- `/rename` names a session, and `/export` writes it to a Markdown file.
+- `/rename` names a session, and `/export` writes it to a Markdown file. `cheaphand sessions remove ID` deletes one, and `--older 30` what wasn't used for 30 days.
 
 A conversation is also summed up by itself before it gets too long. When, is up to you:
 
@@ -130,15 +131,15 @@ This was checked by the bytes that are sent, not in cmux itself.
 
 The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has only `bash`, starts none itself, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
 
-Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away.
+Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
 
 ## Skills, commands, hooks, MCP and instructions
 
 - **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`.
 - **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
 - **Hooks** run a program at certain moments, such as before each command, which they can refuse. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
-- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off.
-- **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. `/init` has the model write one.
+- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code.
+- **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. `/init` has the model write one.
 
 What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do.
 
@@ -149,6 +150,8 @@ A plugin is a folder with any of the above, in the format of Copilot CLI and Cla
 ```sh
 cheaphand plugin add ./my-plugin      # or OWNER/REPO, or a git address
 cheaphand plugin                      # what is there, and what each brings
+cheaphand plugin add kit@OWNER/REPO   # one that a marketplace offers
+cheaphand plugin update               # fetch them again from where they came
 cheaphand plugin remove my-plugin
 ```
 
@@ -182,8 +185,10 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 }
 ```
 
+- `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
+- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, and `status_command` shows a line of your own at the bottom.
 - `tools` adds tools of the Copilot runtime by name, such as `web_fetch`.
-- `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, and in `models` of the provider the ones `/model` should offer.
+- `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.
 
 ## How it is built

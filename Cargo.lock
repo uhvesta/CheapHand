@@ -185,6 +185,7 @@ name = "cheaphand-core"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "cheaphand-protocol",
  "cheaphand-text",
  "copilot-sdk",

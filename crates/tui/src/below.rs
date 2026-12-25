@@ -103,6 +103,9 @@ impl Screen {
             );
             return Line::of(text, FAINT);
         }
+        if let Some(s) = &self.status {
+            return Line::of(s.clone(), FAINT);
+        }
         let title = if c.title.is_empty() {
             c.place()
         } else {
@@ -134,6 +137,9 @@ impl Screen {
             Permissions::Auto => parts.push(("auto-approve".to_owned(), WARN)),
             Permissions::All => parts.push(("EVERYTHING RUNS".to_owned(), WARN.bold())),
             Permissions::Never => parts.push(("never asks".to_owned(), ACCENT)),
+        }
+        if self.vim.normal && c.setting("editor_mode") == "vim" {
+            parts.push(("NORMAL".to_owned(), ACCENT.bold()));
         }
         let needed = parts.len();
         if !c.schedules.is_empty() {

@@ -10,13 +10,16 @@ mod setup;
 mod show;
 mod window;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use cheaphand_core::{Config, Env, Place, list_sessions, own_env};
+use cheaphand_core::text::plural;
+use cheaphand_core::{
+    Config, Env, Place, delete_sessions, list_sessions, now_ms, open_worktree, own_env,
+};
 use clap::{CommandFactory, Parser};
 
-use crate::args::{Cli, McpChange, PluginChange, Task, Verb, words};
+use crate::args::{Cli, McpChange, PluginChange, SessionsChange, Task, Verb, words};
 
 /// Why the program ends without having done its job. The text is for the user.
 pub(crate) struct Stop {
@@ -93,7 +96,19 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         let root = Place::find(&config, &cwd).root().to_owned();
         config.trust(&root)?;
     }
-    let h = Here { env, config, cwd };
+    let mut h = Here { env, config, cwd };
+    if cli.verb.is_none()
+        && let Some(branch) = &cli.task.worktree
+    {
+        let w = open_worktree(&h.cwd, branch)?;
+        let how = if w.known { "Back in" } else { "Made" };
+        let at = h.short(&w.at);
+        say(format!("{how} the worktree {at} on the branch {branch}."));
+        say(format!(
+            "Once it is no longer needed: git worktree remove {at}"
+        ));
+        h.cwd = w.at;
+    }
     match cli.verb {
         None if cli.task.print.is_some() => return print::run(&h, &cli.task).await,
         None => return window::run(&h, &cli.task).await,
@@ -101,7 +116,17 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Stop) => server::stop(&h).await?,
         Some(Verb::Login) => return setup::login(&h).await,
         Some(Verb::Setup) => setup::install(&h).await?,
-        Some(Verb::Sessions { all }) => show::sessions(&h, all),
+        Some(Verb::Sessions { change: None, all }) => show::sessions(&h, all),
+        Some(Verb::Sessions {
+            change: Some(SessionsChange::Remove { id, older }),
+            ..
+        }) => remove_sessions(&h, &id, older).await?,
+        Some(Verb::Mcp {
+            change: Some(McpChange::Import),
+        }) => plugin::import_servers(&h)?,
+        Some(Verb::Plugin {
+            change: Some(PluginChange::Update { name }),
+        }) => plugin::update(&h, name)?,
         Some(Verb::Skills) => show::skills(&h),
         Some(Verb::Mcp { change: None }) => show::mcp(&h),
         Some(Verb::Mcp {
@@ -140,33 +165,65 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The session that `-c` or `-r` means, or empty for a new one.
-pub(crate) fn pick_session(home: &Path, cwd: &Path, t: &Task) -> Result<String, Stop> {
-    let mut here = list_sessions(home)
-        .into_iter()
-        .filter(|s| s.cwd == cwd)
-        .map(|s| s.id);
-    let Some(start) = &t.resume else {
-        let none = || {
-            Stop::usage(format!(
-                "There is no session to continue in {}",
-                cwd.display()
-            ))
-        };
-        return if t.go_on {
-            here.next().ok_or_else(none)
-        } else {
-            Ok(String::new())
-        };
-    };
-    let mut found = here.filter(|id| id.starts_with(start.as_str()));
-    match (found.next(), found.next()) {
-        (Some(id), None) => Ok(id),
-        (None, _) => Err(Stop::usage(format!(
-            "No session here starts with {start}; see cheaphand sessions"
-        ))),
-        (Some(_), Some(_)) => Err(Stop::usage(format!(
-            "Several sessions here start with {start}"
-        ))),
+/// The session that `-c` or `-r` means, or empty for a new one. `-r` finds those of other folders
+/// too, and goes on there.
+pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop> {
+    let all = list_sessions(&h.config.home);
+    if let Some(start) = &t.resume {
+        let id = one_of(all.iter().map(|s| s.id.as_str()), start)?;
+        let cwd = all.iter().find(|s| s.id == id).map(|s| s.cwd.clone());
+        return Ok((id, cwd.unwrap_or_else(|| h.cwd.clone())));
     }
+    let latest = all.into_iter().find(|s| s.cwd == h.cwd);
+    match latest {
+        Some(s) if t.go_on => Ok((s.id, h.cwd.clone())),
+        None if t.go_on => Err(Stop::usage(format!(
+            "There is no session to continue in {}",
+            h.cwd.display()
+        ))),
+        _ => Ok((String::new(), h.cwd.clone())),
+    }
+}
+
+/// The one id that begins with `start`.
+fn one_of<'a>(ids: impl Iterator<Item = &'a str>, start: &str) -> Result<String, Stop> {
+    let mut found = ids.filter(|id| id.starts_with(start));
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(id.to_owned()),
+        (None, _) => Err(Stop::usage(format!(
+            "No session starts with {start}; see cheaphand sessions --all"
+        ))),
+        (Some(_), Some(_)) => Err(Stop::usage(format!("Several sessions start with {start}"))),
+    }
+}
+
+async fn remove_sessions(h: &Here, starts: &[String], older: Option<u64>) -> Result<(), Stop> {
+    let all = list_sessions(&h.config.home);
+    let ids: Vec<String> = match older {
+        Some(days) => {
+            let since = now_ms().saturating_sub(days.saturating_mul(86_400_000));
+            let old = all.iter().filter(|s| s.used < since);
+            old.map(|s| s.id.clone()).collect()
+        }
+        None => starts
+            .iter()
+            .map(|start| one_of(all.iter().map(|s| s.id.as_str()), start))
+            .collect::<Result<_, _>>()?,
+    };
+    if ids.is_empty() {
+        say("There are no such sessions.");
+        return Ok(());
+    }
+    let open = server::open_sessions(h).await;
+    let (busy, ids): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| open.contains(id));
+    for id in &busy {
+        say(format!("{id} is open, so it stays."));
+    }
+    let left = delete_sessions(&h.config, &h.env, &ids).await?;
+    for (id, why) in &left {
+        say(format!("{id} can't be deleted: {why}."));
+    }
+    let gone = ids.len() - left.len();
+    say(format!("Deleted {}.", plural(gone, "session")));
+    Ok(())
 }

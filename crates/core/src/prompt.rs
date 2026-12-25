@@ -4,6 +4,7 @@
 use std::fs;
 
 use crate::config::Config;
+use crate::instructions::find_instructions;
 use crate::kit::Kit;
 use crate::plugins::AgentKind;
 use crate::text::cut;
@@ -16,7 +17,7 @@ Your context is the file {context}, one JSON item per line, written before each 
 
 Each command's result ends with a meter: exit code, time, context size and model calls so far. When the task is done, reply without calling a tool; that ends your turn. Say what you did and where, and what you checked.";
 
-pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. With background it runs on without a limit: you get its log's path now, and are told when it ends.";
+pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. With background it runs on without a limit: you get its log's path now, and are told when it ends. A line image:PATH in the output shows you that picture.";
 
 pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context and the same bash. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
 
@@ -24,9 +25,6 @@ pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisio
 
 /// What a sub-agent is told after the same description of the harness.
 const CHILD: &str = "You are a sub-agent. The message you get is your whole task, and your last reply is all that goes back to the agent that gave it to you.";
-
-/// Most bytes of one instructions file that go in the prompt.
-const MOST_INSTRUCTIONS: usize = 32_768;
 
 /// What the machine is, for the model.
 #[derive(Debug, Clone)]
@@ -51,12 +49,15 @@ impl Facts {
 
 /// The prompt of a sub-agent, with the instructions of its kind if it has one.
 pub(crate) fn child_prompt(system: &str, kind: Option<&AgentKind>) -> String {
-    let own = kind
-        .map(|k| k.prompt.as_str())
-        .filter(|p| !p.is_empty())
-        .map(|p| format!("\n\n{p}"))
-        .unwrap_or_default();
-    format!("{system}\n\n{CHILD}{own}")
+    as_agent(format!("{system}\n\n{CHILD}"), kind)
+}
+
+/// The prompt with a named agent's instructions, if there are any.
+pub(crate) fn as_agent(system: String, kind: Option<&AgentKind>) -> String {
+    match kind.map(|k| k.prompt.as_str()).filter(|p| !p.is_empty()) {
+        Some(p) => format!("{system}\n\n{p}"),
+        None => system,
+    }
 }
 
 /// The system prompt of a session in a folder, as `cheaphand prompt` shows it.
@@ -96,27 +97,17 @@ pub(crate) fn build_prompt(c: &Config, k: &Kit, facts: &Facts, child: bool) -> S
             out.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, 400)));
         }
     }
-    let mut files = vec![c.home.join("AGENTS.md")];
-    if p.trusted {
-        files.extend(p.instruction_files());
-    }
-    for f in files {
-        let Ok(text) = fs::read_to_string(&f) else {
-            continue;
-        };
-        if text.trim().is_empty() {
-            continue;
+    let rules = find_instructions(c, p);
+    if !rules.scoped.is_empty() {
+        out.push_str(
+            "\n\nInstructions for some files. Read them before you work on what they are for.",
+        );
+        for (f, scope) in &rules.scoped {
+            out.push_str(&format!("\n- {scope}: {}", f.display()));
         }
-        let more = if text.len() > MOST_INSTRUCTIONS {
-            "\n[cut here; the file is longer]"
-        } else {
-            ""
-        };
-        let text = text[..text.floor_char_boundary(MOST_INSTRUCTIONS)].trim();
-        out.push_str(&format!(
-            "\n\nInstructions from {}:\n\n{text}{more}",
-            f.display()
-        ));
+    }
+    for (f, text) in &rules.always {
+        out.push_str(&format!("\n\nInstructions from {}:\n\n{text}", f.display()));
     }
     out
 }

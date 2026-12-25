@@ -34,6 +34,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use crate::keys::{Act, HELP};
 use crate::said::Said;
 use crate::screen::Screen;
+use crate::status::Status;
 use crate::theme::Theme;
 use crate::{clipboard, notify};
 
@@ -55,6 +56,8 @@ pub struct Start {
     pub message: String,
     /// `dark` or `light`; anything else goes by the terminal's background.
     pub theme: String,
+    /// Blue and orange in place of green and red.
+    pub colorblind: bool,
 }
 
 #[derive(Debug, Error)]
@@ -133,7 +136,7 @@ impl Drop for Held {
     }
 }
 
-fn theme_of(name: &str) -> Theme {
+fn theme_of(name: &str, colorblind: bool) -> Theme {
     if clipboard::set("NO_COLOR") {
         return Theme::plain();
     }
@@ -146,10 +149,15 @@ fn theme_of(name: &str) -> Theme {
         "dark" => false,
         _ => theme_mode(ask).is_ok_and(|m| m == ThemeMode::Light),
     };
-    if light {
+    let theme = if light {
         Theme::light(exact)
     } else {
         Theme::dark(exact)
+    };
+    if colorblind {
+        theme.without_red_and_green(light, exact)
+    } else {
+        theme
     }
 }
 
@@ -168,11 +176,12 @@ struct App {
     pictures: u64,
     titled: String,
     leaving: Option<Leaving>,
+    status: Status,
 }
 
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
 pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
-    let theme = theme_of(&st.theme);
+    let theme = theme_of(&st.theme, st.colorblind);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     let (said, history) = Said::open(&st.home, &st.cwd);
     chat.history = history;
@@ -198,6 +207,7 @@ pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
         pictures: 0,
         titled: String::new(),
         leaving: None,
+        status: Status::default(),
     };
     let done = app.turn(answered).await;
     drop(held);
@@ -237,11 +247,13 @@ impl App {
         let mut ends: Vec<Instant> = Vec::new();
         let mut hup = signal(SignalKind::hangup())?;
         let mut term = signal(SignalKind::terminate())?;
+        let (told, mut tells) = mpsc::unbounded_channel();
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
         loop {
             self.screen.chat.now = self.from.elapsed().as_millis() as u64;
             self.carry_out()?;
+            self.status.look(&self.screen.chat, &told);
             if self.leaving.is_some() {
                 break;
             }
@@ -322,6 +334,7 @@ impl App {
                         self.send(a);
                     }
                 }
+                Some(line) = tells.recv() => self.screen.status = self.status.done(line),
                 _ = hup.recv() => return Ok(()),
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
                 () = clock => {}

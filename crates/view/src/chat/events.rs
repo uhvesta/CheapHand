@@ -279,6 +279,7 @@ impl Chat {
                 input,
                 output,
                 cached,
+                millicredits,
             } => {
                 self.usage = Usage {
                     context,
@@ -287,8 +288,10 @@ impl Chat {
                     input,
                     output,
                     cached,
+                    millicredits,
                 }
             }
+            Event::Quota { list } => self.tell_quota(&list),
             Event::Busy => {
                 if !self.busy {
                     self.since = self.now;

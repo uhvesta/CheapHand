@@ -431,11 +431,11 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 Models  type to search
-› GPT X         in use  gpt-x  200k tokens  1x
-  Tiny          off in your Copilot settings  tiny  64k tokens  0.33x
+› GPT X                in use  gpt-x  200k tokens  1x
+  GPT X, long context  gpt-x:long  1M tokens  costs more
+  Tiny                 off in your Copilot settings  tiny  64k tokens …
   Enter or a click picks, Esc leaves it as it is
 › Ask for something, or / for commands
 ~/shop                                           gpt-x high · 12.3k/160k
@@ -517,4 +517,30 @@ Settings  the
   Enter or a click picks, Esc leaves it as it is
 › Ask for something, or / for commands
 ~/shop                                           gpt-x high · 12.3k/160k
+
+=== vim's normal mode, and a status line of the user's own
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› one two
+on main, 2 changed                      NORMAL · gpt-x high · 12.3k/160k
 

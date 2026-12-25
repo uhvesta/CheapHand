@@ -39,3 +39,13 @@ pub(crate) async fn stop(h: &Here) -> Result<(), Stop> {
     while events.recv().await.is_some() {}
     Ok(())
 }
+
+/// The ids of the sessions that are open.
+pub(crate) async fn open_sessions(h: &Here) -> Vec<String> {
+    let Ok((client, _events)) = connect(&h.config.home).await else {
+        return Vec::new();
+    };
+    let list = client.sessions("").await.unwrap_or_default();
+    let open = list.sessions.into_iter().filter(|s| s.open);
+    open.map(|s| s.id).collect()
+}

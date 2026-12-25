@@ -142,6 +142,204 @@ impl Editor {
         self.move_to(self.line_end());
     }
 
+    // ------------------------------------------------------------ what Vim's keys need
+
+    /// One character back, but not out of the line.
+    pub fn back_in_line(&mut self) {
+        if self.caret > self.line_start() {
+            self.left();
+        }
+    }
+
+    pub fn on_a_letter(&mut self) {
+        if self.caret == self.line_end() && self.caret > self.line_start() {
+            self.caret = self.before();
+        }
+    }
+
+    pub fn on_in_line(&mut self) {
+        if self.caret < self.line_end() {
+            self.right();
+        }
+    }
+
+    pub fn first_letter(&mut self) {
+        let from = self.line_start();
+        let line = &self.text[from..self.line_end()];
+        self.move_to(from + line.len() - line.trim_start().len());
+    }
+
+    pub fn go_to_end(&mut self) {
+        self.move_to(self.text.len());
+    }
+
+    pub fn go(&mut self, to: usize) {
+        self.move_to(to);
+    }
+
+    /// The end of the character at `at`.
+    pub fn past(&self, at: usize) -> usize {
+        at + self.text[at..].graphemes(true).next().map_or(0, str::len)
+    }
+
+    /// Where `n` times the motion `c` leads.
+    pub fn motion(&self, c: char, n: usize) -> Option<usize> {
+        let kind = |g: &str| {
+            if g.starts_with(char::is_whitespace) {
+                0
+            } else if g.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                1
+            } else {
+                2
+            }
+        };
+        let all: Vec<_> = self.text.grapheme_indices(true).collect();
+        let kind_at = |i: usize| all.get(i).map_or(0, |(_, g)| kind(g));
+        let mut at = all.partition_point(|(i, _)| *i < self.caret);
+        let start = all.partition_point(|(i, _)| *i < self.line_start());
+        let end = all.partition_point(|(i, _)| *i < self.line_end());
+        for _ in 0..n {
+            match c {
+                'h' => at = at.saturating_sub(1).max(start),
+                'l' | ' ' => at = (at + 1).min(end),
+                '0' => at = start,
+                '^' => at = (start..end).find(|i| kind_at(*i) != 0).unwrap_or(end),
+                '$' => at = end,
+                'w' => {
+                    let k = kind_at(at);
+                    while at < all.len() && k != 0 && kind_at(at) == k {
+                        at += 1;
+                    }
+                    while at < all.len() && kind_at(at) == 0 {
+                        at += 1;
+                    }
+                }
+                'b' => {
+                    while at > 0 && kind_at(at - 1) == 0 {
+                        at -= 1;
+                    }
+                    let k = kind_at(at.saturating_sub(1));
+                    while at > 0 && kind_at(at - 1) == k {
+                        at -= 1;
+                    }
+                }
+                'e' => {
+                    let mut i = at + 1;
+                    while i < all.len() && kind_at(i) == 0 {
+                        i += 1;
+                    }
+                    while i + 1 < all.len() && kind_at(i + 1) == kind_at(i) {
+                        i += 1;
+                    }
+                    at = i.min(all.len().saturating_sub(1));
+                }
+                _ => return None,
+            }
+        }
+        Some(all.get(at).map_or(self.text.len(), |(i, _)| *i))
+    }
+
+    /// Keeps what is between the caret and `to`, and with `away` takes it out.
+    pub fn take(&mut self, to: usize, away: bool) {
+        let (a, b) = (self.caret.min(to), self.caret.max(to));
+        if away {
+            self.cut = self.remove(a, b);
+        } else {
+            self.text[a..b].clone_into(&mut self.cut);
+            self.move_to(a);
+        }
+    }
+
+    pub fn cut_letter(&mut self) {
+        if self.caret < self.line_end() {
+            self.take(self.after(), true);
+        }
+    }
+
+    pub fn cut_line_end(&mut self) {
+        self.take(self.line_end(), true);
+    }
+
+    /// Keeps `n` lines, and with `away` takes them out.
+    pub fn take_lines(&mut self, n: usize, away: bool) {
+        let from = self.line_start();
+        let mut to = from;
+        for _ in 0..n {
+            let rest = &self.text[to..];
+            to = rest.find('\n').map_or(self.text.len(), |i| to + i + 1);
+        }
+        let mut lines = self.text[from..to].to_owned();
+        if !lines.ends_with('\n') {
+            lines.push('\n');
+        }
+        if away {
+            // The last line goes with the line end before it.
+            let last = to == self.text.len() && !self.text[from..to].ends_with('\n');
+            self.remove(if last { from.saturating_sub(1) } else { from }, to);
+            self.home();
+        }
+        self.cut = lines;
+    }
+
+    pub fn is_whole_lines(&self) -> bool {
+        self.cut.ends_with('\n')
+    }
+
+    /// Puts back what was kept: lines above or `below`, and else where the caret is.
+    pub fn put(&mut self, below: bool) {
+        if !self.is_whole_lines() {
+            return self.put_back();
+        }
+        let mut lines = self.cut.clone();
+        let end = self.line_end();
+        if below && end == self.text.len() {
+            lines.pop();
+            self.move_to(end);
+            self.insert(&format!("\n{lines}"));
+            self.move_to(end + 1);
+        } else {
+            let at = if below { end + 1 } else { self.line_start() };
+            self.move_to(at);
+            self.insert(&lines);
+            self.move_to(at);
+        }
+    }
+
+    /// An empty line in place of one that was taken out.
+    pub fn open_line(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        // At the end the line was the last one.
+        let last = self.caret == self.line_start() && self.line_end() == self.text.len();
+        if last && self.cut_was_last() {
+            self.end();
+            self.insert("\n");
+        } else {
+            self.insert("\n");
+            self.left();
+        }
+    }
+
+    /// Whether the lines that were taken out stood at the end.
+    fn cut_was_last(&self) -> bool {
+        let before = self.undo.last().map_or("", |(t, _)| t.as_str());
+        before.ends_with(self.cut.trim_end_matches('\n'))
+    }
+
+    /// Writes `c` over the next `n` characters, if the line has as many.
+    pub fn replace(&mut self, c: char, n: usize) {
+        let rest = &self.text[self.caret..self.line_end()];
+        if rest.graphemes(true).count() < n {
+            return;
+        }
+        let to = self.caret + rest.graphemes(true).take(n).map(str::len).sum::<usize>();
+        let at = self.caret;
+        self.remove(at, to);
+        self.text.insert_str(at, &c.to_string().repeat(n));
+        self.move_to(at);
+    }
+
     fn move_to(&mut self, at: usize) {
         self.typing = false;
         self.caret = at;

@@ -16,7 +16,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
             "The window needs a terminal; use cheaphand -p MESSAGE without one",
         ));
     }
-    let resume = pick_session(&h.config.home, &h.cwd, t)?;
+    let (resume, cwd) = pick_session(h, t)?;
     if find_runtime(&h.config, &h.env).is_none() {
         say("Welcome to cheaphand. It needs the Copilot runtime, which isn't here yet.");
         let at = h.short(&h.config.home);
@@ -34,7 +34,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         Some(g) => format!("/goal {g}"),
         None => t.message.join(" "),
     };
-    let dirs = t.dirs.iter().map(|d| h.cwd.join(d).display().to_string());
+    let dirs = t.dirs.iter().map(|d| cwd.join(d).display().to_string());
     let opening = OpenSession {
         model: t.model.clone(),
         effort: t.effort.clone(),
@@ -44,7 +44,9 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         ask: t.ask.clone(),
         deny: t.deny.clone(),
         dirs: dirs.collect(),
+        agent: t.agent.clone(),
         most_turns: t.max_turns,
+        most_credits: t.max_credits,
         env: h.env.clone(),
         ..OpenSession::default()
     };
@@ -53,7 +55,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         user_home: h.env.get("HOME").cloned().unwrap_or_default(),
         program: program(),
         log: open_log(&h.config.home, "server").ok(),
-        cwd: h.cwd.display().to_string(),
+        cwd: cwd.display().to_string(),
         opening,
         resume,
         message,
@@ -61,6 +63,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
             .as_str()
             .unwrap_or_default()
             .to_owned(),
+        colorblind: h.config.raw["colorblind"] == true,
     })
     .await?;
     if let Some(id) = session {

@@ -1,10 +1,10 @@
 //! The runtime's answers to what was asked of it.
 
-use cheaphand_protocol::{Event, McpServer, ModelInfo};
+use cheaphand_protocol::{Event, LONG, McpServer, ModelInfo, Quota};
 use serde_json::{Value, json};
 
 use super::events::{mcp_note, mcp_server, plain_model};
-use super::{Ask, Branched, Core, Fx, cost_of, parts_of};
+use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::json::Json;
 
 impl Core {
@@ -54,6 +54,19 @@ impl Core {
             if self.resuming { "resumed" } else { "opened" }
         ));
         fx.events.push(Event::Stopped);
+    }
+
+    /// The model that the runtime names in `data`, with what it says of its context.
+    pub(super) fn with_tier(&self, model: String, data: &Value) -> String {
+        let long = match data.text("contextTier") {
+            "" => tier_of(&self.model) == (model.as_str(), true),
+            tier => tier == "long_context",
+        };
+        if long && !model.is_empty() {
+            model + LONG
+        } else {
+            model
+        }
     }
 
     fn open_done(&mut self, now: u64, fx: &mut Fx) {
@@ -124,7 +137,7 @@ impl Core {
             Ask::LoginBegin => self.login_begun(r, fx),
             Ask::LoginStep { flow } => self.login_stepped(&flow, Ok(r), fx),
             Ask::ModelNow => {
-                let m = plain_model(r.text("modelId"));
+                let m = self.with_tier(plain_model(r.text("modelId")), r);
                 if !m.is_empty() {
                     self.model = m;
                 }
@@ -148,6 +161,7 @@ impl Core {
                         .at("capabilities")
                         .at("limits")
                         .num("max_context_window_tokens"),
+                    long: long_window(m),
                     efforts: m.texts("supportedReasoningEfforts"),
                     effort: m.text("defaultReasoningEffort").to_owned(),
                     cost: cost_of(m.at("billing")),
@@ -157,6 +171,17 @@ impl Core {
                     list: r.list("models").iter().map(one).collect(),
                 });
             }
+            Ask::Quota => {
+                let mut list: Vec<Quota> = r
+                    .at("quotaSnapshots")
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(name, q)| quota_of(name, q))
+                    .collect();
+                list.sort_by(|a, b| b.name.cmp(&a.name));
+                fx.events.push(Event::Quota { list });
+            }
             Ask::Model { id, effort } => {
                 self.model_asked = self.model_asked.saturating_sub(1);
                 if r.flag("deferred") {
@@ -164,7 +189,11 @@ impl Core {
                     return fx.note(format!("The model changes to {id} once this turn is over."));
                 }
                 let now_used = plain_model(r.text("modelId"));
-                self.model = if now_used.is_empty() { id } else { now_used };
+                self.model = if now_used.is_empty() || tier_of(&id).0 == now_used {
+                    id
+                } else {
+                    now_used
+                };
                 self.effort = effort;
                 fx.events.push(Event::ModelChanged {
                     id: self.model.clone(),
@@ -290,6 +319,7 @@ impl Core {
                 fx.error(friendly(why));
             }
             Ask::Models
+            | Ask::Quota
             | Ask::Branch { .. }
             | Ask::LoginBegin
             | Ask::Aside { .. }
@@ -299,6 +329,41 @@ impl Core {
             Ask::Mcp { show: false } | Ask::Other => {}
         }
     }
+}
+
+/// What the model holds with long context, output included, or 0 where that is no choice.
+fn long_window(m: &Value) -> u64 {
+    let most = |v: &Value| v.num("maxPromptTokens");
+    let long = most(m.at("billing").at("tokenPrices").at("longContext"));
+    if long == 0 {
+        return 0;
+    }
+    long + m.at("capabilities").at("limits").num("max_output_tokens")
+}
+
+/// The parts of an account's quota that cheaphand uses. Unlimited ones say little.
+fn quota_of(name: &str, q: &Value) -> Option<Quota> {
+    let name = match name {
+        "premium_interactions" => "premium requests",
+        "chat" => "chat",
+        _ => return None,
+    };
+    let limited = !q.flag("isUnlimitedEntitlement");
+    Some(Quota {
+        name: name.to_owned(),
+        used: q.num("usedRequests"),
+        limit: if limited {
+            q.num("entitlementRequests")
+        } else {
+            0
+        },
+        left: q
+            .at("remainingPercentage")
+            .as_f64()
+            .unwrap_or_default()
+            .clamp(0.0, 100.0) as u64,
+        resets: q.text("resetDate").chars().take(10).collect(),
+    })
 }
 
 fn friendly(why: &str) -> String {

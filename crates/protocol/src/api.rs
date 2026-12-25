@@ -73,9 +73,15 @@ pub struct OpenSession {
     /// More folders that belong to the work.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dirs: Vec<String>,
+    /// The named agent whose instructions the session follows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub agent: String,
     /// How often autopilot or a goal may go on by itself, in place of the settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most_turns: Option<u64>,
+    /// How many AI credits it may use for that, in place of the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_credits: Option<u64>,
     /// The environment of the session: its commands get it, and the sign-in is looked for in it.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,

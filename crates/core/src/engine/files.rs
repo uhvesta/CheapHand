@@ -491,17 +491,19 @@ impl Engine {
             .find(|p| p.id == b.at)
             .map(|p| first_line(&p.text, 60))
             .unwrap_or_default();
+        let using = core.own_model();
         let info = SessionInfo {
             id: b.id.clone(),
             cwd: core.ground.cwd.clone(),
             title: b.title,
-            model: core.model.clone(),
-            effort: core.effort.clone(),
+            model: using.model,
+            effort: using.effort,
             mode: core.mode,
             permissions: Some(core.permissions),
             goal: String::new(),
             used: now_ms(),
             named: !b.rewind || core.named,
+            agent: self.agent.clone(),
             origin: Origin {
                 from: core.session.clone(),
                 how: if b.rewind { "rewind" } else { "fork" }.to_owned(),

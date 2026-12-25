@@ -27,20 +27,23 @@ use self::files::Files;
 use self::jobs::Running;
 use self::subs::Sub;
 use crate::config::{Config, Env, expand_home, make_home};
-use crate::core::{AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, rules_of};
+use crate::core::{AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, rules_of, tier_of};
 use crate::job::News;
+use crate::json::Json;
 use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
 use crate::kit::Kit;
-use crate::prompt::{Facts, build_prompt};
+use crate::prompt::{Facts, as_agent, build_prompt};
 use crate::rules::Ground;
 use crate::runtime::{
     Runtime, SessionSetup, Wanted, compaction, find_runtime, own_tools, permission_result, plain,
-    provider_of, tool_result,
+    provider_of, tool_result, with_pictures,
 };
 use crate::sandbox;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
-use crate::store::{Origin, SessionInfo, load_session, now_ms, open_log, save_session};
+use crate::store::{
+    Origin, SessionInfo, forget_session, load_session, now_ms, open_log, save_session,
+};
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
 
@@ -64,8 +67,12 @@ pub struct Start {
     pub deny: Vec<String>,
     /// More folders that belong to the work.
     pub dirs: Vec<PathBuf>,
+    /// The named agent whose instructions the session follows.
+    pub agent: String,
     /// How often autopilot or a goal may go on by itself, in place of the settings.
     pub most_turns: Option<u64>,
+    /// How many AI credits it may use for that.
+    pub most_credits: Option<u64>,
     /// No person is there to answer, so the model can't ask.
     pub unattended: bool,
     /// Copilot, also where the settings name another provider: to sign in to it.
@@ -174,8 +181,8 @@ struct Engine {
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
     child_system: String,
-    root: PathBuf,
     origin: Origin,
+    agent: String,
     from: Instant,
 
     inbox: mpsc::UnboundedSender<Inbox>,
@@ -233,7 +240,22 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
         sandbox::available().map_err(|why| CantStart(format!("Commands can't be kept in a sandbox: {why}. Set \"sandbox\" to false in {config} to go without one.")))?;
     }
     let old = known.clone().unwrap_or_default();
-    let model = [&s.model, &old.model, &c.model]
+    let agent = [&s.agent, &old.agent].into_iter().find(|a| !a.is_empty());
+    let agent = agent.cloned().unwrap_or_default();
+    let kind = kit.agents.iter().find(|k| k.name == agent).cloned();
+    if !s.agent.is_empty() && kind.is_none() {
+        let names: Vec<_> = kit.agents.iter().map(|k| k.name.as_str()).collect();
+        return Err(CantStart(if names.is_empty() {
+            format!("There is no agent {agent} here, nor any other.")
+        } else {
+            format!(
+                "There is no agent {agent} here. There are: {}.",
+                names.join(", ")
+            )
+        }));
+    }
+    let of_agent = kind.as_ref().map(|k| k.model.clone()).unwrap_or_default();
+    let model = [&s.model, &old.model, &of_agent, &c.model]
         .into_iter()
         .find(|m| !m.is_empty())
         .cloned()
@@ -271,19 +293,22 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
     let facts = Facts::now();
     let opts = CoreOptions {
         home: c.home.clone(),
-        system: build_prompt(&c, &kit, &facts, false),
+        system: as_agent(build_prompt(&c, &kit, &facts, false), kind.as_ref()),
         bash_timeout: c.bash_timeout,
         compact: c.compact,
         compact_rules: c.compact_rules.clone(),
         compact_keep: c.compact_keep.clone(),
         autopilot_turns: s.most_turns.unwrap_or(c.autopilot_turns),
         goal_turns: s.most_turns.unwrap_or(c.goal_turns),
+        most_credits: s.most_credits.unwrap_or(c.most_credits),
+        plan_model: c.plan_model.clone(),
         builtins: c.tools.clone(),
         agents: c.agents,
         questions: c.questions && !s.unattended,
         child: false,
         own_provider: provider.is_some(),
-        models: crate::json::Json::texts(&c.provider, "models"),
+        vision: c.provider.at("vision") != &Value::Bool(false),
+        models: c.provider.texts("models"),
         shared_tokens: shared_tokens(&s.env),
         copilot_token: s.env.get(COPILOT_TOKEN).is_some_and(|t| !t.is_empty()),
     };
@@ -303,7 +328,7 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
     };
     core.permissions = s.permissions.or(old.permissions).unwrap_or(c.permissions);
-    let [allow, ask, deny] = project_rules(&c.home, &root);
+    let [allow, ask, deny] = project_rules(&c.home, &kit.place.main);
     core.rules = rules_of(&[
         (Verdict::Allow, Keep::User, &c.allow),
         (Verdict::Ask, Keep::User, &c.ask),
@@ -376,8 +401,8 @@ pub fn start(s: Start) -> Result<Agent, CantStart> {
             hook_dirs,
             kit: Arc::new(kit),
             child_system,
-            root,
             origin: old.origin,
+            agent,
             from: Instant::now(),
             inbox,
             wanted,
@@ -670,7 +695,10 @@ impl Engine {
                 .answer(who, id, permission_result(allow, &feedback));
         }
         for (call, text, ok) in fx.results {
-            self.tools.answer(who, call, tool_result(&text, ok));
+            let result = tool_result(&text, ok);
+            let cwd = &self.core.ground.cwd;
+            self.tools
+                .answer(who, call, with_pictures(result, &text, cwd));
         }
         if mine && has(|e| matches!(e, Event::Busy)) {
             self.begin_turn();
@@ -698,6 +726,7 @@ impl Engine {
             } else {
                 self.c.judge_model.clone()
             };
+            let model = tier_of(&model).0.to_owned();
             let (who, cwd) = (who.to_owned(), self.core.ground.cwd.clone());
             tokio::spawn(async move {
                 let id = j.id.clone();
@@ -712,7 +741,7 @@ impl Engine {
             self.detach(&call);
         }
         for (rule, remove) in fx.keep {
-            if let Err(e) = keep_rule(&self.c, &self.root, &rule, remove) {
+            if let Err(e) = keep_rule(&self.c, &self.kit.place.main, &rule, remove) {
                 self.tell(Event::Error {
                     text: format!("The rule holds for this session only: {e}."),
                 });
@@ -754,17 +783,19 @@ impl Engine {
 
     fn save(&self) {
         let core = &self.core;
+        let using = core.own_model();
         let info = SessionInfo {
             id: core.session.clone(),
             cwd: core.ground.cwd.clone(),
             title: core.title.clone(),
-            model: core.model.clone(),
-            effort: core.effort.clone(),
+            model: using.model,
+            effort: using.effort,
             mode: core.mode,
             permissions: Some(core.permissions),
             goal: core.open_goal().to_owned(),
             used: now_ms(),
             named: core.named,
+            agent: self.agent.clone(),
             origin: self.origin.clone(),
         };
         // It works all the same; it only won't be in the list.
@@ -817,6 +848,7 @@ impl Engine {
             },
             hook_dirs: self.hook_dirs.clone(),
             provider: self.provider.clone(),
+            vision: o.vision,
             compact: Some(compaction(&self.c)),
         };
         let (client, resume) = (self.runtime.client.clone(), core.resuming());
@@ -896,6 +928,41 @@ async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, Stri
 fn ask_only(client: &Client, method: &'static str, session: &str) {
     let (client, params) = (client.clone(), json!({"sessionId": session}));
     tokio::spawn(async move { ask(&client, method, params).await });
+}
+
+/// Deletes sessions with all that was said in them, and gives those that couldn't be with the
+/// reason.
+pub async fn delete_sessions(
+    c: &Config,
+    env: &Env,
+    ids: &[String],
+) -> Result<Vec<(String, String)>, CantStart> {
+    let program = find_runtime(c, env).ok_or_else(|| {
+        CantStart("The Copilot runtime isn't installed, and it keeps the conversations.".to_owned())
+    })?;
+    let runtime = Runtime::start(&program, env, open_log(&c.home, "runtime").ok())
+        .await
+        .map_err(|e| CantStart(e.to_string()))?;
+    let mut left = Vec::new();
+    for id in ids {
+        let known = load_session(&c.home, id).is_some();
+        let gone = if known {
+            runtime.client.delete_session(&id.as_str().into()).await
+        } else {
+            Ok(())
+        };
+        // One the runtime doesn't know any more is as good as deleted.
+        let missing = |e: &copilot_sdk::Error| plain(e).to_lowercase().contains("not found");
+        let done = match gone {
+            Err(e) if !missing(&e) => Err(plain(&e)),
+            _ => forget_session(&c.home, id).map_err(|e| e.to_string()),
+        };
+        if let Err(why) = done {
+            left.push((id.clone(), why));
+        }
+    }
+    runtime.stop().await;
+    Ok(left)
 }
 
 #[cfg(test)]

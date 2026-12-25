@@ -1,5 +1,5 @@
 {
-  "checksum": "68e426b3be62bfb10a042b4c6f422ba0e758f6f1b1d801f36bf07c83786ffed0",
+  "checksum": "d4b82646ca79a1e0fac08fc5394f4c561327aa09f91abc7e685c7a228d919bab",
   "crates": {
     "adler2 2.0.1": {
       "common_attrs": {"edition": "2021"},
@@ -412,6 +412,7 @@
     "cheaphand-core 0.0.0": {
       "common_attrs": {
         "deps": [
+          {"id": "base64 0.22.1", "target": "base64"},
           {"id": "copilot-sdk 2.0.16", "target": "copilot_sdk"},
           {"id": "jiff 0.2.46", "target": "jiff"},
           {"id": "rustix 1.1.7", "target": "rustix"},
@@ -4220,7 +4221,7 @@
     "cargo_lock": "sha256:c3729c6e6d356bce3dc4e8aaaef0f242e38668830d935a9e8efde6bb4d693038",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:94ce53a76e349976d30c84e579260feff997cb7c0844d8121f2253d2ed39e22e",
-    "resolution": "sha256:c2b64984ef906db17c2cac13ca2b8cb1b4e034b0fcd93963ea05ff561a1368b5",
+    "resolution": "sha256:d8a872b4e66249f45ec61c128932ba530fe54b0b1f35d5cdee5995a8f8b0fba2",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

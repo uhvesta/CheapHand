@@ -84,6 +84,8 @@ pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    /// Thousandths of an AI credit, or 0 where nothing tells the cost.
+    pub millicredits: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

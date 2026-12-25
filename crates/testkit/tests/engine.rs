@@ -865,3 +865,62 @@ async fn what_fills_the_context() {
     assert_eq!(names, ["system prompt", "tools", "conversation"]);
     assert_eq!((limit, compact_at), (128_000, 102_400));
 }
+
+#[tokio::test]
+async fn the_model_looks_at_a_picture_by_naming_it() {
+    let w = world!(Script::new([
+        bash("echo a shot; echo image:dot.png; echo image:gone.png"),
+        says("a dot"),
+    ]));
+    std::fs::write(w.path("work/dot.png"), DOT).unwrap();
+    let mut s = w.open().await;
+    s.turn("look at it").await;
+    let asked = w.model.asked()[1].to_string();
+    assert_eq!(
+        asked.matches("data:image/png;base64,iVBOR").count(),
+        1,
+        "{asked}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_follows_a_named_agent_and_a_deleted_one_is_gone() {
+    let w = world!(Script::new([says("Aye."), says("Still.")]));
+    w.write(
+        "home/agents/pirate.md",
+        "---\nname: pirate\ndescription: d\nmodel: other-1\n---\nTalk like a pirate.",
+    );
+    let start = |agent: &str| Start {
+        agent: agent.into(),
+        ..w.begin()
+    };
+    let e = cheaphand_core::start(start("ninja")).unwrap_err();
+    assert_eq!(e.0, "There is no agent ninja here. There are: pirate.");
+    let mut s = w.open_with(start("pirate")).await;
+    s.turn("hello").await;
+    let id = s.close().await;
+    let mut s = w
+        .open_with(Start {
+            resume: id.clone(),
+            ..w.begin()
+        })
+        .await;
+    s.turn("and now?").await;
+    s.close().await;
+    for asked in w.model.asked() {
+        assert_eq!(asked["model"], "other-1");
+        let system = asked["messages"][0]["content"].as_str().unwrap();
+        assert!(system.ends_with("Talk like a pirate."), "{system}");
+    }
+    let c = cheaphand_core::Config::load(&w.env()).unwrap();
+    let ids = [id.clone(), "nope".to_owned()];
+    let left = cheaphand_core::delete_sessions(&c, &w.env(), &ids)
+        .await
+        .unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].0, "nope");
+    assert!(cheaphand_core::list_sessions(&c.home).is_empty());
+    let kept = std::fs::read_dir(w.path("copilot/session-state"));
+    let names = kept.into_iter().flatten().flatten().map(|e| e.file_name());
+    assert!(names.filter(|n| **n == *id).count() == 0);
+}

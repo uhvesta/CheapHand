@@ -86,10 +86,24 @@ pub(crate) struct Task {
     /// Work until this is met, checked after each turn
     #[arg(long, value_name = "GOAL", conflicts_with_all = ["message", "print"])]
     pub goal: Option<String>,
+    /// Follow the instructions of this named agent
+    #[arg(
+        long,
+        value_name = "NAME",
+        default_value = "",
+        hide_default_value = true
+    )]
+    pub agent: String,
+    /// Work on a branch of this name in a folder of its own, beside the repository
+    #[arg(short, long, value_name = "BRANCH", conflicts_with_all = ["go_on", "resume"])]
+    pub worktree: Option<String>,
     /// How many turns autopilot or a goal may take by itself, 0 for no limit
     #[arg(long, value_name = "N")]
     pub max_turns: Option<u64>,
 
+    /// How many AI credits autopilot or a goal may use by itself, 0 for no limit
+    #[arg(long, value_name = "N")]
+    pub max_credits: Option<u64>,
     /// What runs without asking: ask, edits, auto, all or never
     #[arg(long, value_name = "MODE")]
     pub permissions: Option<Permissions>,
@@ -161,6 +175,8 @@ pub(crate) enum Verb {
     Doctor,
     /// This folder's sessions
     Sessions {
+        #[command(subcommand)]
+        change: Option<SessionsChange>,
         /// Those of every folder
         #[arg(long)]
         all: bool,
@@ -192,7 +208,22 @@ pub(crate) enum Verb {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum SessionsChange {
+    /// Delete sessions and all that was said in them
+    Remove {
+        /// The start of an id is enough
+        #[arg(required_unless_present = "older")]
+        id: Vec<String>,
+        /// All that weren't used for so many days, in every folder
+        #[arg(long, value_name = "DAYS", conflicts_with = "id")]
+        older: Option<u64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum McpChange {
+    /// Copy the servers that are set up for you in Copilot CLI and Claude Code
+    Import,
     /// Add a server: a command with its arguments, or an address
     Add {
         name: String,
@@ -211,9 +242,13 @@ pub(crate) enum McpChange {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum PluginChange {
-    /// Add one: a folder, a Git address, or OWNER/REPO[:PATH] on GitHub
+    /// Add one: a folder, a Git address, OWNER/REPO[:PATH] on GitHub, or NAME@ and a marketplace
     Add {
         source: String,
+    },
+    /// Fetch one again from where it came from, or all of them
+    Update {
+        name: Option<String>,
     },
     Remove {
         name: String,
@@ -229,7 +264,8 @@ pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
     ];
     let mut out: Vec<_> = argv.into_iter().collect();
     let two = out.get(1).zip(out.get(2));
-    if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !b.starts_with('-')) {
+    let own = |a: &str, b: &str| b.starts_with('-') || (a == "sessions" && b == "remove");
+    if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !own(a, b)) {
         out.insert(1, "--".to_owned());
     }
     out
@@ -262,7 +298,7 @@ mod tests {
         assert_eq!((c.task.model.as_str(), c.task.message.len()), ("x", 2));
         assert!(matches!(
             parse("cheaphand sessions --all").unwrap().verb,
-            Some(Verb::Sessions { all: true })
+            Some(Verb::Sessions { all: true, .. })
         ));
     }
 

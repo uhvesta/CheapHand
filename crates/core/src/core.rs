@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use cheaphand_protocol::{
-    AgentMode, Command, ContextPart, Event, FileChange, Keep, ModelInfo, Permissions, Point,
+    AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
     Queued, Rule, Schedule, TaskInfo, Verdict,
 };
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ use swap::{Stage, Withheld};
 use crate::config::expand_home;
 use crate::limits::CompactRules;
 use crate::rules::{Ground, Rules};
+use crate::runtime::sees;
 use crate::store::session_dir;
 use crate::text::images_in;
 use crate::text::{count, duration, first_line};
@@ -54,6 +55,7 @@ pub(crate) enum Ask {
     History,
     Send,
     Models,
+    Quota,
     Model {
         id: String,
         effort: String,
@@ -229,6 +231,10 @@ pub(crate) struct CoreOptions {
     pub compact_keep: String,
     pub autopilot_turns: u64,
     pub goal_turns: u64,
+    /// How many AI credits they may use by themselves, 0 for no limit.
+    pub most_credits: u64,
+    /// The model for plan mode; empty takes the session's.
+    pub plan_model: String,
     pub builtins: Vec<String>,
     /// Offer the model the tools `agent` and `ask`.
     pub agents: bool,
@@ -237,6 +243,8 @@ pub(crate) struct CoreOptions {
     pub child: bool,
     /// The models come from a provider with the user's own key.
     pub own_provider: bool,
+    /// They take pictures.
+    pub vision: bool,
     /// The models of that provider, for a user to pick from.
     pub models: Vec<String>,
     /// Variables with a GitHub token that the runtime was given and that it can do without.
@@ -251,6 +259,15 @@ struct Spent {
     input: u64,
     output: u64,
     cached: u64,
+    /// Billionths of an AI credit.
+    nano: u64,
+}
+
+/// A model and its effort.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Using {
+    pub model: String,
+    pub effort: String,
 }
 
 #[derive(Debug, Default)]
@@ -259,6 +276,8 @@ pub(crate) struct Core {
     pub session: String,
     pub model: String,
     pub effort: String,
+    /// What the session goes back to after planning with another model.
+    pub after_plan: Option<Using>,
     pub title: String,
     /// The user gave the title, so the runtime's own don't replace it.
     pub named: bool,
@@ -407,6 +426,7 @@ impl Core {
         self.spent.input += other.spent.input;
         self.spent.output += other.spent.output;
         self.spent.cached += other.spent.cached;
+        self.spent.nano += other.spent.nano;
         self.push_usage(fx);
     }
 
@@ -456,8 +476,13 @@ impl Core {
             } => self.answer(&id, decision, &feedback, &rule, keep, fx),
             Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
             Command::Abort => self.abort(fx),
-            Command::Model { id, effort } => self.switch_model(id, effort, fx),
+            Command::Model { id, effort } => {
+                self.after_plan = None;
+                self.switch_model(id, effort, fx);
+            }
             Command::Models => self.list_models(fx),
+            Command::Quota if self.opts.own_provider => {}
+            Command::Quota => fx.call("account.getQuota", json!({}), Ask::Quota),
             Command::Compact { focus } => self.compact_now(&focus, fx),
             Command::Context if self.ready => self.ask_room(true, fx),
             Command::Rename { title } => {
@@ -591,7 +616,7 @@ impl Core {
 
     /// Sends a message of the user's, with what the harness has to say.
     fn send(&mut self, text: &str, now: u64, fx: &mut Fx) {
-        self.landing = Landing::default();
+        self.land_anew();
         if let Some(g) = &mut self.goal {
             g.idle_rounds = 0;
         }
@@ -677,7 +702,7 @@ impl Core {
         }
     }
 
-    fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {
+    pub(super) fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {
         if !self.ready {
             return fx.note("The session isn't open yet. Pick the model again in a moment.");
         }
@@ -692,9 +717,17 @@ impl Core {
             json!(effort)
         };
         self.model_asked += 1;
+        let (name, long) = tier_of(&id);
+        let mut params = json!({"modelId": name, "reasoningEffort": level});
+        if long || tier_of(&self.model).1 {
+            params["contextTier"] = json!(if long { "long_context" } else { "default" });
+        }
+        if self.opts.own_provider {
+            params["modelCapabilities"] = sees(self.opts.vision);
+        }
         fx.call(
             "session.model.switchTo",
-            self.of(json!({"modelId": id, "reasoningEffort": level})),
+            self.of(params),
             Ask::Model { id, effort },
         );
     }
@@ -759,6 +792,7 @@ impl Core {
             input,
             output,
             cached,
+            nano,
         } = self.spent;
         fx.events.push(Event::Usage {
             context: self.context,
@@ -767,6 +801,7 @@ impl Core {
             input,
             output,
             cached,
+            millicredits: nano / 1_000_000,
         });
     }
 
@@ -969,6 +1004,14 @@ pub(crate) fn rules_of(lists: &[(Verdict, Keep, &[String])]) -> Rules {
         }
     }
     r
+}
+
+/// A model's own name, and whether it is meant with long context.
+pub(crate) fn tier_of(model: &str) -> (&str, bool) {
+    match model.strip_suffix(LONG) {
+        Some(name) => (name, true),
+        None => (model, false),
+    }
 }
 
 /// How a model's price compares with the base rate, such as `0.33x`, or empty.

@@ -1,0 +1,108 @@
+# Beside Copilot CLI and Claude Code
+
+Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.1.358) names was read on December 25, 2026, about 890 entries, and put into these lines. The aim is all that helps with a task, and nothing that only makes the program or its prompt bigger.
+
+## Working on a task
+
+| | Here | How, or why not |
+|---|---|---|
+| Goal | Yes | `/goal`, `--goal`: a check outside the conversation after each turn, pause, resume, limits by turns and by credits, kept across a resume |
+| Autopilot | Yes | `/autopilot`, `--autopilot`, Shift-Tab: goes on until it is done, blocked, at its limit or out of credits. The model says so in a word; it needs no tool for it |
+| Plan mode | Yes | `/plan`, `--plan`: what may change something is asked about; the plan is carried out in chat or autopilot, or changed by words. `plan_model` plans with another model |
+| Steering, queueing, interrupting | Yes | A message reaches the model at its next step, Ctrl-Q keeps it for the end, Esc stops |
+| Questions with choices | Yes | The `ask` tool; `questions: false` takes it away |
+| Side question | Yes | `/btw` |
+| Loops and later messages | Yes | `/every`, `/after`, `/schedules`. A model that paces its own loop is `/goal` |
+| Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
+| Task list tool, thinking keywords, prompt suggestions, recaps | No | Each costs tokens in every request or a model call that nobody asked for. A plan or a file does it when it is needed |
+| Fleet, dynamic workflows, agent teams, side agents | No | The model starts up to six sub-agents at once by itself |
+
+## What runs without asking
+
+| | Here | How, or why not |
+|---|---|---|
+| Modes: ask, accept edits, judge, everything, never ask | Yes | `ask`, `edits`, `auto`, `all`, `never`; Ctrl-P, `/permissions`, `--permissions`, `--yolo` |
+| Allow, ask and deny rules | Yes | For a session, a project or everywhere, in the settings, on the command line and from the question itself. They come first in every mode |
+| Read-only commands without a question | Yes | A command line is parsed; what can't be parsed is asked about |
+| Folders outside the project, `/add-dir` | Yes | Writing there is asked about |
+| Answer with a reason, edit the rule | Yes | Words refuse and say why |
+| Folder trust | Yes | Nothing a project brings is loaded before `/trust` |
+| Sandbox | Yes | `sandbox`, `sandbox_network`: bubblewrap or `sandbox-exec` |
+| Rules for single web addresses, masks for secrets, a proxy | No | The sandbox takes the network away whole; more needs a proxy of its own |
+| An organization's managed settings | Partly | The runtime applies GitHub's, and cheaphand obeys when they forbid running without asking |
+
+## Sessions
+
+| | Here | How, or why not |
+|---|---|---|
+| Resume, continue, name, search | Yes | `/resume`, `-c`, `-r`, `/rename`; those of every folder too |
+| Fork, rewind, undo, diff | Yes | The conversation, the files or both, and a rewind can be taken back |
+| Delete, clean up | Yes | `cheaphand sessions remove ID`, `--older DAYS` |
+| Export | Yes | `/export` to Markdown. A page, a gist or a link is for you to make from it |
+| Worktrees | Yes | `-w BRANCH`, with `.worktreeinclude` |
+| Several sessions, detached ones | Yes | Each window has its own, `/detach` leaves one at work, and any front end can join it |
+| Cloud sessions, delegating to GitHub, steering from a phone, sync | No | Services of their own. `gh` does what a pull request needs |
+
+## Context
+
+| | Here | How, or why not |
+|---|---|---|
+| Compaction, by hand and by itself | Yes | `/compact WHAT TO KEEP`; `compact_at` by share or tokens, `compact_rules` by the model's size or name, `compact_keep` |
+| What fills the context | Yes | `/context`, and the last line of the window |
+| The model edits its own context | Yes | Neither of the two has it |
+| Long output kept out | Yes | `output_limit`; the whole output stays in a file |
+| Tool search | No | There are three tools. With many MCP tools the runtime does it |
+| Automatic memory, server-side memory | No | Ask it to write into `AGENTS.md`, which you can read and change |
+
+## Models
+
+| | Here | How, or why not |
+|---|---|---|
+| Pick, default, effort | Yes | `/model`, `/effort`, `-m`, and the settings |
+| Long context | Yes | `NAME:long`, for models that have it |
+| A provider of your own | Yes | `provider`: what speaks like OpenAI, Azure or Anthropic, through the runtime |
+| Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, and `model` of a named agent |
+| Credits and quota | Yes | `/usage`; `most_credits` limits what goes on by itself |
+| Changing the model when one is overloaded, second opinions, fused models | No | The runtime tries again. `/model` is a word away |
+
+## What you can add
+
+| | Here | How, or why not |
+|---|---|---|
+| Skills | Yes | The usual folders of Copilot CLI and the shared `.agents/skills`; the model gets one line for each |
+| Slash commands of your own | Yes | Markdown files with `$ARGUMENTS` and `$1` |
+| Named agents | Yes | As sub-agents, or for the whole session with `--agent` or `/agents NAME` |
+| Hooks | Yes | Run by the Copilot runtime, in its format and in Claude Code's |
+| MCP servers | Yes | Local and over HTTP, sign-in, on and off; `cheaphand mcp import` copies yours from the other two |
+| Plugins and marketplaces | Yes | `cheaphand plugin add`, `NAME@MARKETPLACE`, `update`, `remove` |
+| Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
+| Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md`, `prompt_file` replaces the prompt |
+
+## In the window
+
+| | Here | How, or why not |
+|---|---|---|
+| Markdown, tables, code, diffs, folding, mouse, copying, search | Yes |  |
+| Files with `@`, commands with `!`, history, editor, pictures | Yes | The model looks at pictures too, when a command names one in its output |
+| Vim keys | Yes | `editor_mode: vim` |
+| Light, dark, colorblind, no colors | Yes | `theme`, `colorblind`, `NO_COLOR` |
+| Status line of your own | Yes | `status_command` |
+| Notifications | Yes | In the terminal, in cmux, by a command of yours |
+| Themes to edit, keys to rebind, banners, mascots, tips, voice | No | They make a program bigger and a task no better |
+| Screen reader mode | No | Not yet; `cheaphand -p` prints plain text |
+
+## Around it
+
+| | Here | How, or why not |
+|---|---|---|
+| One task from a script | Yes | `-p`, `--output json` or `stream`, exit codes |
+| A server for other front ends | Yes | [docs/rpc.md](rpc.md) |
+| Agent Client Protocol, SDKs in other languages, editor plugins | No | The server is a few JSON lines over a socket |
+| Output that fits a JSON schema | No | Ask for JSON in the message and check it in the script |
+| Sign-in | Yes | What is on the machine already, or `/login` |
+| Doctor, completions | Yes | `cheaphand doctor`, `cheaphand completions` |
+| Updating itself, telemetry, feedback forms, release notes in the program | No | It sends nothing about you anywhere |
+| Web search and fetching | Partly | `curl` in `bash`, `"tools": ["web_fetch"]`, or an MCP server |
+| Driving a browser or the desktop | No | An MCP server does it for those who need it |
+
+What it costs: a first request takes about 520 tokens here, with the prompt and all three tools.

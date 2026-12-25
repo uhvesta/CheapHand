@@ -50,9 +50,9 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 33 lines, model]
+    always: [Settings: 38 lines, model]
 /settings compact_at 60%
-    always: [Settings: 33 lines, model]
+    always: [Settings: 38 lines, model]
 /settings compact_at much
     always: ! "compact_at": "much" is no limit; write a share such as 60%, or tokens such as 400k.
 /settings nothing 1

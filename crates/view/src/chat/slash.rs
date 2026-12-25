@@ -1,7 +1,7 @@
 //! What a list's lines and the slash commands do.
 
-use cheaphand_protocol::{AgentMode, Command, Permissions, Verdict};
-use cheaphand_text::{count, first_line, image_word, match_files};
+use cheaphand_protocol::{AgentMode, Command, Permissions, Quota, Verdict};
+use cheaphand_text::{count, credits, first_line, image_word, match_files};
 
 use super::ask::Says;
 use super::travel::Trip;
@@ -297,7 +297,16 @@ impl Chat {
                 path: rest.to_owned(),
             }),
             "skills" => self.ask_folder(Says::Skills),
-            "agents" => self.ask_folder(Says::Agents),
+            "agents" if rest.is_empty() => self.ask_folder(Says::Agents),
+            "agents" if !self.folder.agents.iter().any(|a| a.name == rest) => self.error(format!(
+                "There is no agent {rest} here. /agents lists them."
+            )),
+            "agents" => {
+                let mut o = self.opening.clone();
+                rest.clone_into(&mut o.agent);
+                self.first = Some(o);
+                self.open("");
+            }
             "plugins" => self.ask_folder(Says::Plugins),
             "mcp" => self.show_when_told(Shows::Servers, Command::Mcp),
             "trust" if self.busy => self.note("The model is working; stop it first."),
@@ -386,14 +395,40 @@ impl Chat {
 
     fn tell_usage(&mut self) {
         let u = self.usage;
+        let cost = if u.millicredits > 0 {
+            format!(" That took {} AI credits.", credits(u.millicredits))
+        } else {
+            String::new()
+        };
         self.note(format!(
-            "Context: {} of {} tokens. This session sent {} ({} from cache) and got {}.",
+            "Context: {} of {} tokens. This session sent {} ({} from cache) and got {}.{cost}",
             count(u.context),
             count(u.limit),
             count(u.input),
             count(u.cached),
             count(u.output)
         ));
+        if self.ready {
+            self.tell(Command::Quota);
+        }
+    }
+
+    pub(super) fn tell_quota(&mut self, list: &[Quota]) {
+        for q in list {
+            let resets = if q.resets.is_empty() {
+                String::new()
+            } else {
+                format!(", until {}", q.resets)
+            };
+            self.note(if q.limit == 0 {
+                format!("Your account: {} used {}, with no limit.", q.name, q.used)
+            } else {
+                format!(
+                    "Your account: {} of {} {} used, {}% left{resets}.",
+                    q.used, q.limit, q.name, q.left
+                )
+            });
+        }
     }
 
     /// `/copy`, `/copy code`, `/copy output` and `/copy command`.

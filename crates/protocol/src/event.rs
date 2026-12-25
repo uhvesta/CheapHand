@@ -10,6 +10,9 @@ pub struct ModelInfo {
     pub name: String,
     /// The most tokens its context holds.
     pub context: u64,
+    /// What it holds with long context, for one that has it: it is used as its id with
+    /// [`crate::LONG`] behind it, and costs more.
+    pub long: u64,
     /// The levels of effort it takes, if any, and the one it has by itself.
     pub efforts: Vec<String>,
     pub effort: String,
@@ -17,6 +20,21 @@ pub struct ModelInfo {
     pub cost: String,
     /// The account's settings have it turned off.
     pub off: bool,
+}
+
+/// What the account may use in a period, and has used.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Quota {
+    /// Such as `premium requests`.
+    pub name: String,
+    pub used: u64,
+    /// 0 for no limit.
+    pub limit: u64,
+    /// The share that is left, in percent.
+    pub left: u64,
+    /// When it starts anew, as a date.
+    pub resets: String,
 }
 
 /// A file that differs between two moments. `kind` is `added`, `deleted` or `changed`.
@@ -181,6 +199,13 @@ pub enum Event {
         input: u64,
         output: u64,
         cached: u64,
+        /// Thousandths of an AI credit, where Copilot tells the cost.
+        #[serde(default)]
+        millicredits: u64,
+    },
+    /// An answer to [`crate::Command::Quota`].
+    Quota {
+        list: Vec<Quota>,
     },
     Busy,
     /// The turn is over.

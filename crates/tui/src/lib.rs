@@ -12,8 +12,10 @@ mod notify;
 mod said;
 mod screen;
 mod select;
+mod status;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod vim;
 
 pub use app::{CantShow, Start, run};

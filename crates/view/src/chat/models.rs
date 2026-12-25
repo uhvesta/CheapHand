@@ -1,6 +1,6 @@
 //! Picking the model, and the settings.
 
-use cheaphand_protocol::{Command, ModelInfo, SettingKind};
+use cheaphand_protocol::{Command, LONG, ModelInfo, SettingKind};
 use cheaphand_text::count;
 
 use super::{Ask, Chat};
@@ -43,6 +43,20 @@ impl Chat {
         let default = self.setting("model").to_owned();
         let items = list
             .iter()
+            .flat_map(|m| {
+                let long = ModelInfo {
+                    id: format!("{}{LONG}", m.id),
+                    name: format!(
+                        "{}, long context",
+                        if m.name.is_empty() { &m.id } else { &m.name }
+                    ),
+                    context: m.long,
+                    cost: "costs more".to_owned(),
+                    ..m.clone()
+                };
+                [Some(m.clone()), Some(long).filter(|m| m.long > 0)]
+            })
+            .flatten()
             .map(|m| {
                 let mut facts = Vec::new();
                 if m.id == self.model {
@@ -77,7 +91,12 @@ impl Chat {
     }
 
     pub(super) fn pick_model(&mut self, id: String) {
-        let m = self.models.iter().find(|m| m.id == id).cloned();
+        let name = id.strip_suffix(LONG).unwrap_or(&id);
+        let m = self.models.iter().find(|m| m.id == name).cloned();
+        let m = m.map(|m| ModelInfo {
+            id: id.clone(),
+            ..m
+        });
         self.choosing.model = id;
         match m {
             Some(m) if m.off => {

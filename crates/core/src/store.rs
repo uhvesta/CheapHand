@@ -37,6 +37,8 @@ pub struct SessionInfo {
     pub permissions: Option<Permissions>,
     /// What it worked toward, if that wasn't reached.
     pub goal: String,
+    /// The named agent whose instructions it follows.
+    pub agent: String,
     /// When it was last used, in milliseconds of Unix time.
     pub used: u64,
     /// The user gave it its title.
@@ -87,6 +89,14 @@ pub fn list_sessions(home: &Path) -> Vec<SessionInfo> {
         .collect();
     out.sort_by_key(|s| std::cmp::Reverse(s.used));
     out
+}
+
+/// Forgets a session. The runtime's own record of it is another matter.
+pub(crate) fn forget_session(home: &Path, id: &str) -> io::Result<()> {
+    if load_session(home, id).is_none() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "there is none"));
+    }
+    fs::remove_dir_all(session_dir(home, id))
 }
 
 /// Where the program `name` writes what goes wrong: `server` or `runtime`.

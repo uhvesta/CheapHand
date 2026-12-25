@@ -40,6 +40,16 @@ pub fn count(n: u64) -> String {
     }
 }
 
+/// Thousandths of a credit as credits: `0.04`, `1.5` or `120`.
+pub fn credits(milli: u64) -> String {
+    let c = milli as f64 / 1000.0;
+    match milli {
+        0..10_000 => format!("{c:.2}"),
+        10_000..100_000 => format!("{c:.1}"),
+        _ => format!("{c:.0}"),
+    }
+}
+
 /// `0.3s`, `42s`, `3m 05s`, `1h 02m`.
 pub fn duration(ms: u64) -> String {
     let s = ms / 1000;

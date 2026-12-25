@@ -62,6 +62,24 @@ impl Theme {
         }
     }
 
+    /// The same without telling anything by red and green alone: blue is good and orange isn't.
+    pub fn without_red_and_green(self, light: bool, exact: bool) -> Self {
+        let (ok, danger, added, removed) = if light {
+            (25, 130, (0xdb, 0xea, 0xfb), (0xfb, 0xe8, 0xd3))
+        } else {
+            (75, 208, (0x12, 0x26, 0x3d), (0x3a, 0x25, 0x10))
+        };
+        let tint = |(r, g, b)| tint(exact, r, g, b);
+        Self {
+            ok: Color::Indexed(ok),
+            string: Color::Indexed(ok),
+            danger: Color::Indexed(danger),
+            added: tint(added),
+            removed: tint(removed),
+            ..self
+        }
+    }
+
     pub fn plain() -> Self {
         Self {
             plain: true,

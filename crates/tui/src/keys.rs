@@ -4,6 +4,7 @@ use cheaphand_view::{Chat, Leaving};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::screen::Screen;
+use crate::vim::{Vim, Went};
 
 pub(crate) const HELP: &str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages and Ctrl-R looks through them.
 Esc stops the model, and twice goes back to an earlier message. A message sent while it works reaches it at its next step; Ctrl-Q sends one once the turn is over.
@@ -83,8 +84,22 @@ impl Screen {
         if self.editor.is_empty() && !alt && self.empty_key(k) {
             return Act::Nothing;
         }
+        if self.chat.setting("editor_mode") == "vim" && !alt && self.vim_key(k) {
+            return Act::Nothing;
+        }
         self.edit(k, ctrl, alt);
         Act::Nothing
+    }
+
+    fn vim_key(&mut self, k: KeyEvent) -> bool {
+        match self.vim.key(k, &mut self.editor, self.input.2) {
+            Went::Past => return false,
+            Went::History { up } => {
+                self.chat.recall(up);
+            }
+            Went::Done => self.typed(),
+        }
+        true
     }
 
     /// A key while a list is in view. `false` when it is for the message box.
@@ -139,6 +154,7 @@ impl Screen {
     fn submit(&mut self, queue: bool) {
         self.up = 0;
         self.cursor = None;
+        self.vim = Vim::default();
         self.chat.submit(queue);
     }
 

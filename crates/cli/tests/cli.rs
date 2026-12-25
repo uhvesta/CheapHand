@@ -100,17 +100,23 @@ async fn what_is_wrong_is_said() {
     for (args, code, part) in [
         (&["-p", " "][..], 2, "The message is empty"),
         (&["-c", "-p", "x"], 2, "no session to continue"),
-        (
-            &["-r", "zz", "-p", "x"],
-            2,
-            "No session here starts with zz",
-        ),
+        (&["-r", "zz", "-p", "x"], 2, "No session starts with zz"),
         (&["-C", "/nowhere", "sessions"], 2, "no folder /nowhere"),
         (&["config", "colour"], 2, "no setting \"colour\""),
         (&["config", "effort", "a", "b"], 0, ""),
         (&["config", "bash_timeout", "soon"], 2, "bash_timeout"),
         (&["mcp", "remove", "x"], 2, "no server x"),
         (&["plugin", "remove", "x"], 1, "no plugin x"),
+        (&["plugin", "update"], 0, "no plugins to update"),
+        (&["sessions", "remove"], 2, "required"),
+        (
+            &["sessions", "remove", "--older", "1"],
+            0,
+            "no such sessions",
+        ),
+        (&["-w", "x", "-p", "x"], 1, "isn't in a Git repository"),
+        (&["-p", "x", "--agent", "x"], 1, "no agent x"),
+        (&["mcp", "import"], 0, "nothing to copy"),
         (&["-p", "x", "--allow", "bash("], 1, "can't be read"),
         (&["--frobnicate"], 2, "--frobnicate"),
         (&["stop"], 0, "no server running"),
@@ -176,4 +182,46 @@ async fn doctor_finds_everything() {
     w.write("home/config.json", "{");
     let o = cheaphand(&w, &["doctor"]).await;
     assert!(o.status.code() == Some(1) && text(&o.stdout).contains("FIX"));
+}
+
+#[tokio::test]
+async fn a_branch_of_its_own_and_a_session_found_from_elsewhere() {
+    let script = Script::new([
+        bash("pwd; git branch --show-current"),
+        says("There."),
+        says("Here."),
+    ]);
+    let Some(mut w) = World::new(script).await else {
+        return;
+    };
+    w.set("permissions", json!("all"));
+    let repo = "git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x";
+    let made = Command::new("sh")
+        .args(["-c", repo])
+        .current_dir(w.path("work"))
+        .status();
+    assert!(made.await.unwrap().success());
+    let o = cheaphand(
+        &w,
+        &["-w", "fix", "-p", "where are you?", "--output", "json"],
+    )
+    .await;
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let seen = w.model.last("tool", None);
+    assert!(seen.contains("work.worktrees/fix\nfix\n"), "{seen}");
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let id = v["session"].as_str().unwrap();
+    // From the main folder, the session is found and goes on where it was.
+    let o = cheaphand(&w, &["-r", &id[..8], "-p", "and now?"]).await;
+    assert_eq!(text(&o.stdout), "Here.\n", "{}", text(&o.stderr));
+    let system = w.model.last("system", None);
+    assert!(system.contains("work.worktrees/fix\n"), "{system}");
+    let o = cheaphand(&w, &["sessions", "remove", &id[..8]]).await;
+    assert!(
+        text(&o.stderr).contains("Deleted 1 session."),
+        "{}",
+        text(&o.stderr)
+    );
+    let o = cheaphand(&w, &["sessions", "--all"]).await;
+    assert_eq!(text(&o.stdout), "");
 }

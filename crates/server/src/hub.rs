@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_core::{Agent, CantStart, Env, Start, own_env};
+use cheaphand_core::{Agent, CantStart, Config, Env, Start, delete_sessions, own_env};
 use cheaphand_protocol::{
     BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL, RpcError,
     ServerInfo, VERSION, event_line, fault_line, read_frame, reply_line,
@@ -225,6 +225,19 @@ impl Hub {
                     open: open.map(|(i, l)| (i.clone(), l.working())).collect(),
                 }
             }
+            "session.delete" => {
+                let ids: Vec<String> = serde_json::from_value(p["sessions"].take())
+                    .map_err(|e| RpcError::bad(format!("session.delete: \"sessions\": {e}.")))?;
+                if let Some(s) = ids.iter().find(|s| self.live.contains_key(*s)) {
+                    return Err(RpcError::failed(format!("The session {s} is open.")));
+                }
+                self.delete(peer, id.clone(), ids);
+                return Ok(());
+            }
+            "folder.worktree" => Task::Worktree {
+                cwd: text("cwd"),
+                name: text("name"),
+            },
             "settings.get" => Task::Settings,
             "settings.set" => Task::Set {
                 key: text("key"),
@@ -262,6 +275,28 @@ impl Hub {
         };
         self.away(peer, id, task);
         Ok(())
+    }
+
+    fn delete(&self, peer: u64, id: Value, ids: Vec<String>) {
+        let Some(p) = self.peers.get(&peer).map(|p| p.sender()) else {
+            return;
+        };
+        let env = self.env.clone();
+        tokio::spawn(async move {
+            let r = match Config::load(&env) {
+                Ok(c) => delete_sessions(&c, &env, &ids).await.map_err(|e| e.0),
+                Err(e) => Err(format!("{e}.")),
+            };
+            let r = r
+                .map_err(RpcError::failed)
+                .and_then(|left| match left.first() {
+                    Some((s, why)) => {
+                        Err(RpcError::failed(format!("{s} can't be deleted: {why}.")))
+                    }
+                    None => Ok(json!({})),
+                });
+            p.send(&reply_of(&id, r).into());
+        });
     }
 
     /// Does work that reads files elsewhere, and answers when it is done.
@@ -415,7 +450,9 @@ impl Hub {
             ask: o.ask.clone(),
             deny: o.deny.clone(),
             dirs: o.dirs.iter().map(|d| cwd.join(d)).collect(),
+            agent: o.agent.clone(),
             most_turns: o.most_turns,
+            most_credits: o.most_credits,
             unattended: o.unattended,
             copilot: false,
         };
