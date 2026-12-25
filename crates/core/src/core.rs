@@ -111,6 +111,8 @@ pub(crate) enum Ask {
     SwapEmpty,
     SwapImport,
     SwapPoints,
+    /// How far it came, after something failed.
+    SwapCheck,
     SwapCompact,
     SwapGo,
     GoalCheck,

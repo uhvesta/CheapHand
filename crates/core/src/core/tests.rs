@@ -36,6 +36,7 @@ impl Play {
             user_home: "/home/me".into(),
             roots: vec![dir.path().into()],
             trusted: true,
+            ..Ground::default()
         };
         let mut p = Self {
             core,
@@ -556,6 +557,7 @@ fn a_context_that_doesnt_go_in_leaves_the_one_there_was() {
     p.reply(|a| *a == Ask::SwapEmpty, json!({}));
     let new = fails(&mut p, &Ask::SwapImport);
     assert!(new.params.to_string().contains("{{compacted:"));
+    p.reply(|a| *a == Ask::SwapCheck, json!({"events": []}));
     // What there was goes back, and only then does the next message go out.
     assert!(p.nothing_sent() && file.exists());
     let old = p.reply(|a| *a == Ask::SwapImport, json!({}));
@@ -572,6 +574,10 @@ fn a_context_that_doesnt_go_in_leaves_the_one_there_was() {
     let file = begin_pill(&mut p);
     p.say("two");
     fails(&mut p, &Ask::SwapEmpty);
+    // A runtime that ended may have done it all the same, so it is asked.
+    assert!(p.nothing_sent() && file.exists());
+    let there = json!([{"type": "user.message", "id": "u", "data": {"content": "one"}}]);
+    p.reply(|a| *a == Ask::SwapCheck, json!({"events": there}));
     assert_eq!(p.sent(), "two");
     assert!(!file.exists() && !p.calls.iter().any(|c| c.ask == Ask::SwapImport));
 
@@ -580,10 +586,29 @@ fn a_context_that_doesnt_go_in_leaves_the_one_there_was() {
     let file = begin_pill(&mut p);
     p.reply(|a| *a == Ask::SwapEmpty, json!({}));
     fails(&mut p, &Ask::SwapImport);
-    fails(&mut p, &Ask::SwapImport);
+    fails(&mut p, &Ask::SwapCheck);
     assert_eq!(p.events.last(), Some(&Event::Stopped));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("\"one\"") && !text.contains("compacted"));
+
+    // Opened again it goes in, unless this runtime ends too, or takes it no more than the last.
+    for ends in [true, false] {
+        let mut p = Play::new(|_| {});
+        let file = p.core.context_path().with_file_name("pills/start.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &text).unwrap();
+        let now = p.core.begins_with().unwrap();
+        p.act(|c, _, fx| c.begin_with(now, &json!({}), fx));
+        fails(&mut p, &Ask::SwapImport);
+        if ends {
+            fails(&mut p, &Ask::SwapCheck);
+            assert_eq!(p.events.last(), Some(&Event::Stopped));
+        } else {
+            p.reply(|a| *a == Ask::SwapCheck, json!({"events": []}));
+            assert!(file.with_file_name("conversation.json").exists());
+        }
+        assert_eq!(file.exists(), ends);
+    }
 }
 
 #[test]

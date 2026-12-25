@@ -1487,9 +1487,15 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
                 .await;
             s.turn("which words?").await;
             let asked = w.model.asked().last().unwrap()["messages"].to_string();
-            assert_eq!(asked.matches("{{compacted:").count(), 1, "{when}: {asked}");
-            assert_eq!(asked.matches("Two words: plum").count(), 1, "{when}");
-            assert!(!asked.contains("Noted that."), "{when}: {asked}");
+            // It is the new one, or the old one if the end was noticed first. Never both or none.
+            let new = asked.matches("Two words: plum").count();
+            let old = asked.matches("the first word is plum\"").count();
+            assert_eq!(
+                (new + old, new),
+                (1, asked.matches("{{compacted:").count()),
+                "{when}: {asked}"
+            );
+            assert_eq!(asked.contains("Noted that."), old == 1, "{when}: {asked}");
             assert!(
                 !w.path(&format!("home/sessions/{id}/pills/start.json"))
                     .exists()

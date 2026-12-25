@@ -8,7 +8,7 @@
 use cheaphand_protocol::Event;
 use serde_json::{Value, json};
 
-use super::pills::records;
+use super::pills::{conversation, records};
 use super::{Ask, Core, Fx, said};
 use crate::json::Json;
 use crate::limits::CompactRules;
@@ -261,6 +261,13 @@ impl Core {
         all
     }
 
+    /// Empties the history, which `has` this, so that the other one can go in.
+    pub(super) fn empty(&mut self, has: &[Value], fx: &mut Fx) {
+        let first = has.iter().find(|e| e.text("type") == "user.message");
+        self.first = first.map(|e| e.text("id").to_owned()).unwrap_or_default();
+        self.swap_stopped(fx);
+    }
+
     /// The turn has stopped.
     pub(super) fn swap_stopped(&mut self, fx: &mut Fx) {
         self.stage = Stage::Placing;
@@ -358,6 +365,9 @@ impl Core {
         self.placed.clear();
         self.put = None;
         self.squeeze = false;
+        if *ask == Ask::SwapCheck {
+            return self.swap_lost(why, fx);
+        }
         let Some(m) = &mut self.moving else {
             // It is in place, only the model doesn't go on.
             self.stage = Stage::None;
@@ -366,9 +376,17 @@ impl Core {
             self.turn_over(true, now, fx);
             return self.flush_waiting(now, fx);
         };
-        let there = matches!(ask, Ask::SwapAbort | Ask::SwapEmpty);
-        if m.back || m.was.is_empty() || (there && self.starting) || *ask == Ask::SwapPoints {
-            return self.swap_lost(why, now, fx);
+        if m.back
+            || m.was.is_empty()
+            || (self.starting && *ask != Ask::SwapImport)
+            || *ask == Ask::SwapPoints
+        {
+            if !self.starting {
+                return self.swap_lost(why, fx);
+            }
+            // Opening it again didn't help, or else this runtime ended too.
+            self.moving = None;
+            return fx.call("session.getMessages", self.of(json!({})), Ask::SwapCheck);
         }
         fx.error(format!(
             "The changed context can't be put in place, so the conversation stays as it was: {why}"
@@ -379,12 +397,41 @@ impl Core {
         self.context = m.context;
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
-        if !there {
-            let m = m.clone();
-            // The other one in the file does no harm if this one can't be written.
-            let _ = self.keep(&m);
-            return self.import(fx);
+        if *ask == Ask::SwapAbort {
+            return self.stayed(now, fx);
         }
+        let m = m.clone();
+        // The other one in the file does no harm if this one can't be written.
+        let _ = self.keep(&m);
+        // How far it came isn't known: a runtime that ends fails too, whatever it did before.
+        fx.call("session.getMessages", self.of(json!({})), Ask::SwapCheck);
+    }
+
+    /// What the runtime has after something failed: the conversation as it was, or it goes back.
+    pub(super) fn swap_checked(&mut self, r: &Value, now: u64, fx: &mut Fx) {
+        let asked = |all: &[Value]| {
+            let users = all.iter().filter(|e| e.text("type") == "user.message");
+            let text = users.map(|e| e.at("data").text("content").to_owned());
+            text.collect::<Vec<_>>()
+        };
+        let has = conversation(r);
+        let Some(m) = &self.moving else {
+            let at = self.set_apart();
+            fx.error(format!(
+                "The conversation can't be put in place. It is kept in {}.",
+                at.display()
+            ));
+            self.items = items_of(&has);
+            return self.stayed(now, fx);
+        };
+        if asked(&has) == asked(&m.all) {
+            return self.stayed(now, fx);
+        }
+        self.empty(&has, fx);
+    }
+
+    /// The conversation is where it was.
+    fn stayed(&mut self, now: u64, fx: &mut Fx) {
         self.stage = Stage::None;
         self.in_place();
         if self.compacting && !self.stopping {
@@ -395,23 +442,13 @@ impl Core {
         self.flush_waiting(now, fx);
     }
 
-    /// The runtime takes neither, so the conversation is only in the file.
-    fn swap_lost(&mut self, why: &str, now: u64, fx: &mut Fx) {
+    /// The runtime takes neither, or is gone, so the conversation is only in the file.
+    fn swap_lost(&mut self, why: &str, fx: &mut Fx) {
         self.stage = Stage::None;
         self.compacting = false;
         self.moving = None;
-        if !std::mem::take(&mut self.starting) {
-            fx.error(format!("The conversation can't be put in place: {why}. It is kept, and goes back in when the session is opened again."));
-            return fx.events.push(Event::Stopped);
-        }
-        // Opening it again didn't help.
-        let at = self.set_apart();
-        fx.error(format!(
-            "The conversation can't be put in place: {why}. It is kept in {}.",
-            at.display()
-        ));
-        self.items.clear();
-        self.turn_over(true, now, fx);
-        self.flush_waiting(now, fx);
+        self.starting = false;
+        fx.error(format!("The conversation can't be put in place: {why}. It is kept, and goes back in when the session is opened again."));
+        fx.events.push(Event::Stopped);
     }
 }

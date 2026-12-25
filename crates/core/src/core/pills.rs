@@ -171,7 +171,7 @@ fn is_message(e: &Value) -> bool {
         && crate::between::read_from_other(&text).is_none()
 }
 
-fn conversation(r: &Value) -> Vec<Value> {
+pub(super) fn conversation(r: &Value) -> Vec<Value> {
     let own =
         |e: &&Value| lasts(e.text("type")) && e.at("data").text("parentToolCallId").is_empty();
     r.list("events").iter().filter(own).cloned().collect()
@@ -521,7 +521,8 @@ impl Core {
         self.items = items_of(&m.all);
         self.moving = Some(m);
         if let Err(why) = kept {
-            return self.swap_failed(&Ask::SwapEmpty, &why, now, fx);
+            // Nothing was touched yet.
+            return self.swap_failed(&Ask::SwapAbort, &why, now, fx);
         }
         self.swap_stopped(fx);
     }
@@ -619,16 +620,10 @@ impl Core {
 
     /// Puts it in place of what the runtime `has`.
     pub(super) fn begin_with(&mut self, m: Moving, has: &Value, fx: &mut Fx) {
-        let first = |e: &&Value| e.text("type") == "user.message";
-        let first = conversation(has)
-            .iter()
-            .find(first)
-            .map(|e| e.text("id").to_owned());
-        self.first = first.unwrap_or_default();
         self.compacting = true;
         self.starting = true;
         self.moving = Some(m);
-        self.swap_stopped(fx);
+        self.empty(&conversation(has), fx);
     }
 }
 

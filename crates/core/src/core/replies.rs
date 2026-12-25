@@ -328,6 +328,7 @@ impl Core {
             Ask::SwapEmpty => self.swap_emptied(fx),
             Ask::SwapImport => fx.call("session.getMessages", self.of(json!({})), Ask::SwapPoints),
             Ask::SwapPoints => self.swap_placed(r, now, fx),
+            Ask::SwapCheck => self.swap_checked(r, now, fx),
             Ask::GoalCheck => self.goal_checked(Ok(r.text("answer")), now, fx),
             Ask::Aside { question } => fx.events.push(Event::Aside {
                 question,
@@ -398,9 +399,12 @@ impl Core {
             Ask::Tools { show } => self.room(show, fx),
             Ask::Room { show: true } => fx.error(why),
             Ask::Room { show: false } => self.sized(now, fx),
-            Ask::SwapAbort | Ask::SwapEmpty | Ask::SwapImport | Ask::SwapPoints | Ask::SwapGo => {
-                self.swap_failed(&ask, why, now, fx)
-            }
+            Ask::SwapAbort
+            | Ask::SwapEmpty
+            | Ask::SwapImport
+            | Ask::SwapPoints
+            | Ask::SwapCheck
+            | Ask::SwapGo => self.swap_failed(&ask, why, now, fx),
             Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
             Ask::Model { id, .. } => {
                 self.model_asked = self.model_asked.saturating_sub(1);
