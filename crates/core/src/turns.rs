@@ -114,6 +114,15 @@ impl Turns {
             .collect()
     }
 
+    /// The tree before the turn `at`, and the one after the last turn since then that has one.
+    pub fn since(&self, at: &str) -> Option<(String, String)> {
+        let turns = &self.turns[self.find(at)?..];
+        let a = &turns.first()?.before.tree;
+        let b = turns.iter().rev().map(|t| &t.after.tree);
+        let b = b.into_iter().find(|t| !t.is_empty())?;
+        (!a.is_empty()).then(|| (a.clone(), b.clone()))
+    }
+
     /// The tree that going back to `at` makes the files into.
     pub fn target(&self, at: &str) -> String {
         if at == BACK {

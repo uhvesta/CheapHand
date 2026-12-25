@@ -14,7 +14,8 @@ use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
-    OpenSession, Permissions, SessionEntry, SettingKind, SettingView, SettingsView, Standing,
+    NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
+    SettingsView, Standing, Stands, Thread,
 };
 use cheaphand_view::Notice;
 use gpui::base::Root;
@@ -49,6 +50,10 @@ pub struct Outside {
     settings: Mutex<Vec<SettingView>>,
     pub sessions: Mutex<Vec<SessionEntry>>,
     pub diff: Mutex<String>,
+    pub checkouts: Mutex<Vec<String>>,
+    pub notes: Mutex<Vec<Thread>>,
+    /// Why nothing about comments is done.
+    pub refuses: Mutex<String>,
     tell: Mutex<Option<Sender<Action>>>,
     now: AtomicU64,
     opened: AtomicU64,
@@ -113,6 +118,52 @@ impl Outside {
                 }
                 serde_json::to_value(about).unwrap()
             }
+            "notes.change" => {
+                let mut all = whole(&self.notes);
+                let change = serde_json::from_value(params["change"].clone()).unwrap();
+                let said = |text| Said {
+                    text,
+                    ..Said::default()
+                };
+                match change {
+                    NoteChange::Add {
+                        root,
+                        at,
+                        code,
+                        text,
+                    } => {
+                        let id = all.len() as u64 + 1;
+                        all.push(Thread {
+                            id,
+                            root,
+                            at,
+                            code,
+                            said: vec![said(text)],
+                            ..Thread::default()
+                        });
+                    }
+                    NoteChange::Reply { id, text } => {
+                        let t = all.iter_mut().find(|t| t.id == id).unwrap();
+                        t.said.push(said(text));
+                        t.stands = Stands::Unsent;
+                    }
+                    NoteChange::Resolve { id, .. } => {
+                        let t = all.iter_mut().find(|t| t.id == id).unwrap();
+                        t.stands = Stands::Resolved;
+                    }
+                    NoteChange::Remove { id } => all.retain(|t| t.id != id),
+                }
+                json!({"threads": *all})
+            }
+            "notes.send" => {
+                let mut all = whole(&self.notes);
+                for t in all.iter_mut().filter(|t| t.stands == Stands::Unsent) {
+                    t.stands = Stands::Sent;
+                }
+                json!({"threads": *all})
+            }
+            "review.list" => json!({"checkouts": *whole(&self.checkouts)}),
+            "review.diff" => json!({"diff": self.diff()}),
             "pull.read" => json!({"about": "Open · Take the coupon off once", "diff": self.diff()}),
             _ => json!({}),
         }
@@ -150,9 +201,14 @@ impl Server for Seen {
     }
 
     fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
-        let answer = self.answer(method, &params);
+        let why = whole(&self.refuses).clone();
+        let answer = if method.starts_with("notes.") && !why.is_empty() {
+            Err(why)
+        } else {
+            Ok(self.answer(method, &params))
+        };
         whole(&self.asked).push((method.to_owned(), params));
-        Box::pin(async move { Ok(answer) })
+        Box::pin(async move { answer })
     }
 }
 
@@ -294,7 +350,6 @@ impl Scene {
         cx.update(|cx| {
             cx.text_system().add_fonts(fonts()).unwrap();
             // What its components look for when they start, of which nothing is drawn here.
-            #[cfg(feature = "review-base")]
             kb_app::fonts::register(cx);
             gpui::base::init(cx);
             bind_keys(cx);
@@ -409,7 +464,6 @@ impl Scene {
     }
 
     /// Lets what another store started come to an end too, and draws it.
-    #[cfg(feature = "review-base")]
     pub fn calm(&mut self) {
         for _ in 0..6 {
             self.settle();
@@ -419,7 +473,6 @@ impl Scene {
     }
 
     /// The middle of an element that is known by this name.
-    #[cfg(feature = "review-base")]
     pub fn middle_of(&mut self, id: &str) -> (f32, f32) {
         use gpui::test::TestWindowExt as _;
         let id = gpui::SharedString::from(id.to_owned());
@@ -428,13 +481,11 @@ impl Scene {
         (f32::from(b.center().x), f32::from(b.center().y))
     }
 
-    #[cfg(feature = "review-base")]
-    pub fn notes(&mut self) -> Vec<(u64, cheaphand_desktop::notes::Stands)> {
+    pub fn notes(&mut self) -> Vec<(u64, Stands)> {
         let shell = self.shell.clone();
         self.cx.update(|cx| shell.read(cx).notes())
     }
 
-    #[cfg(feature = "review-base")]
     pub fn has_page(&mut self) -> bool {
         let shell = self.shell.clone();
         self.cx.update(|cx| shell.read(cx).has_page())

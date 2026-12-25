@@ -24,6 +24,8 @@ clap_complete = "4.6"
 copilot-sdk = { version = "=2.0.16", default-features = false }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 futures-util = { version = "0.3", default-features = false }
+knowledge-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "92b8f04f8927f6744bc03c14fb777c86e5427594" }
+review-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "92b8f04f8927f6744bc03c14fb777c86e5427594" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 gpui-fast-wgpu = "=0.1.22"
 vt100 = "0.18"

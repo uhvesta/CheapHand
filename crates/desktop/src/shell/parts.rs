@@ -1,8 +1,9 @@
 //! review-base's pieces on the page with a diff.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
+use cheaphand_protocol::{NoteChange, Stands, Thread};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Task, Window, div, px};
 use rb_app::api::Api;
@@ -11,7 +12,7 @@ use rb_app::ui::Workbench;
 use tokio::sync::oneshot;
 
 use super::Shell;
-use crate::aside::Reading;
+use crate::aside::{PageOf, Reading};
 use crate::desk::{Action, Desk};
 use crate::parts::{Feed, NAME, Post, Posted};
 
@@ -19,11 +20,12 @@ use crate::parts::{Feed, NAME, Post, Posted};
 pub(super) struct Parts {
     piece: Entity<Workbench>,
     feed: Feed,
-    /// What they show, and the comments that they know.
-    of: u64,
+    /// What they show, which reading of it, and the comments that they know.
+    of: (PageOf, String),
+    read: u64,
     rev: u64,
     /// Those who wait for the comments to have what they posted.
-    wait: Vec<oneshot::Sender<()>>,
+    wait: Vec<(u64, oneshot::Sender<Result<(), String>>)>,
     _posts: Task<()>,
 }
 
@@ -38,13 +40,23 @@ impl Shell {
             self.parts = None;
             return;
         };
-        let session = d.in_view().chat.session.as_str();
-        let mut h = DefaultHasher::new();
-        (p.of, c.lines.len(), session).hash(&mut h);
-        let of = h.finish();
+        let chat = &d.in_view().chat;
+        let threads = || {
+            let root = p.root();
+            // Those on the session's own folder are on its checkout too.
+            let own = root.is_empty() || Path::new(&chat.cwd).starts_with(root);
+            let on = |t: &&Thread| t.root == root || (own && t.root.is_empty());
+            let on = chat.notes.iter().filter(on);
+            on.collect::<Vec<_>>()
+        };
+        if c.files.is_empty() && threads().is_empty() {
+            self.parts = None;
+            return;
+        }
+        let of = (p.of.clone(), chat.session.clone());
         if self.parts.as_ref().is_none_or(|p| p.of != of) {
             let (feed, mut posts) = Feed::new(c);
-            feed.tell(&d.notes, session);
+            feed.tell(&threads());
             let runtime = self.runtime.clone();
             let spawn: rb_app::Spawner = Arc::new(move |f| drop(runtime.spawn(f)));
             let editor = model::Editor::new(Api::new(feed.clone()));
@@ -62,31 +74,42 @@ impl Shell {
                 piece,
                 feed,
                 of,
-                rev: d.notes.rev,
+                read: p.read,
+                rev: chat.notes_rev,
                 wait: Vec::new(),
                 _posts: hear,
             });
             return;
         }
-        if let Some(parts) = &mut self.parts
-            && parts.rev != d.notes.rev
-        {
-            parts.rev = d.notes.rev;
-            parts.feed.tell(&d.notes, session);
-            for w in parts.wait.drain(..) {
-                w.send(()).ok();
+        let Some(parts) = &mut self.parts else { return };
+        let news = (p.read, chat.notes_rev);
+        if (parts.read, parts.rev) != news {
+            if parts.read != p.read {
+                parts.feed.renew(c);
             }
+            (parts.read, parts.rev) = news;
+            parts.feed.tell(&threads());
             parts.piece.update(cx, |w, cx| {
                 w.send(model::Action::Changed(NAME.to_owned()), cx);
             });
+        }
+        let done = |ticket: u64| d.noted.iter().find(|n| n.0 == ticket);
+        for (ticket, tell) in std::mem::take(&mut parts.wait) {
+            match done(ticket) {
+                Some((_, r)) => drop(tell.send(r.clone())),
+                None => parts.wait.push((ticket, tell)),
+            }
         }
     }
 
     /// How the comments stand, for a test.
     #[doc(hidden)]
-    pub fn notes(&self) -> Vec<(u64, crate::notes::Stands)> {
-        let of = |d: &Desk| d.notes.threads.iter().map(|t| (t.id, t.stands)).collect();
-        self.store.with_state(of)
+    pub fn notes(&self) -> Vec<(u64, Stands)> {
+        let all = |d: &Desk| {
+            let of = d.in_view().chat.notes.iter();
+            of.map(|t| (t.id, t.stands)).collect()
+        };
+        self.store.with_state(all)
     }
 
     /// Whether a page is open, for a test.
@@ -96,23 +119,36 @@ impl Shell {
     }
 
     fn posted(&mut self, (post, tell): Posted, window: &mut Window, cx: &mut Context<Self>) {
+        self.tickets += 1;
+        let ticket = self.tickets;
         if let Some(p) = &mut self.parts {
-            p.wait.push(tell);
+            p.wait.push((ticket, tell));
         }
-        let action = match post {
-            Post::Comment { at, text } => Action::AddNote { at, text },
-            Post::Reply { id, text } => Action::SendReply { id, text },
+        let send = matches!(post, Post::Reply { .. });
+        let change = self.store.with_state(|d| match post {
+            Post::Comment { at, text } => NoteChange::Add {
+                root: d.page.as_ref().map_or("", |p| p.root()).to_owned(),
+                code: d.code_at(&at),
+                at,
+                text,
+            },
+            Post::Reply { id, text } => NoteChange::Reply { id, text },
             Post::Resolve { id, on } => {
-                let unsent = self.store.with_state(|d| {
-                    let mut all = d.notes.threads.iter();
-                    all.any(|t| t.id == id && t.stands == crate::notes::Stands::Unsent)
-                });
-                if on && unsent {
-                    Action::Unwrite(id)
+                // One that the agent never saw is only taken away.
+                let mine = |t: &Thread| {
+                    t.id == id && t.stands == Stands::Unsent && t.said.iter().all(|s| !s.agent)
+                };
+                if on && d.in_view().chat.notes.iter().any(mine) {
+                    NoteChange::Remove { id }
                 } else {
-                    Action::Resolve(id)
+                    NoteChange::Resolve { id, on }
                 }
             }
+        });
+        let action = Action::Note {
+            ticket,
+            change,
+            send,
         };
         self.send(action, window, cx);
     }

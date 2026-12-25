@@ -91,6 +91,13 @@ pub enum Stands {
 }
 
 impl Talk {
+    /// How many comments a press of Send takes along.
+    pub fn unsent(&self) -> usize {
+        let waits =
+            |t: &&cheaphand_protocol::Thread| t.stands == cheaphand_protocol::Stands::Unsent;
+        self.chat.notes.iter().filter(waits).count()
+    }
+
     pub fn kid(&self, call: &str) -> Option<&Kid> {
         self.kids.iter().find(|k| k.call == call)
     }

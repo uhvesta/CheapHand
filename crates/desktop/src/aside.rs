@@ -26,6 +26,8 @@ pub enum Purpose {
     Agents,
     /// What to add to the panel.
     Add,
+    /// The checkout whose changes to show.
+    Checkout,
     /// What to do with a session of the tree.
     Row,
     Rename,
@@ -45,6 +47,11 @@ impl Purpose {
             Self::Link => ("Link to", "A session", "Pick the session to link to"),
             Self::Tag => ("Tag", "A word", "Pick a tag, or write a new one"),
             Self::Row => ("Session", "What to do", "Do something with this session"),
+            Self::Checkout => (
+                "All changes of",
+                "A checkout",
+                "Pick the checkout whose changes to see",
+            ),
             Self::Rename => ("Rename", "A new name", "Write the name it should have"),
             Self::Agents => (
                 "Sub-agents",
@@ -90,15 +97,56 @@ pub struct Page {
     pub of: PageOf,
     pub url: String,
     pub state: Reading,
-    /// Files that are folded.
-    pub folded: Vec<usize>,
+    /// Which reading of it this is.
+    pub read: u64,
+    /// It goes on to show what came after its turn, and what it was read after.
+    pub follows: bool,
+    pub seen: (u64, bool),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+impl Page {
+    pub fn new(of: PageOf, title: &str, about: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            about: about.to_owned(),
+            label: "DIFF",
+            of,
+            url: String::new(),
+            state: Reading::Waits,
+            read: 0,
+            follows: false,
+            seen: (0, false),
+        }
+    }
+
+    /// Takes over a diff.
+    pub fn show(&mut self, diff: &str) {
+        let c = Changes::read(diff);
+        self.read += 1;
+        // What came may say why there is none.
+        self.state = if c.files.is_empty() && !diff.trim().is_empty() {
+            Reading::Failed(first_line(diff, 200))
+        } else {
+            Reading::There(c)
+        };
+    }
+
+    /// The checkout that it shows, or nothing for the folder of the session.
+    pub fn root(&self) -> &str {
+        match &self.of {
+            PageOf::Checkout(root) => root,
+            _ => "",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PageOf {
     Pull(u64),
     /// What the turn changed whose entry has this key.
     Turn(u64),
+    /// All that this checkout changed.
+    Checkout(String),
 }
 
 pub enum Reading {
@@ -244,6 +292,18 @@ impl Desk {
             .collect()
         };
         match p.purpose {
+            Purpose::Checkout => {
+                let all = self.checkouts.iter();
+                let all = all.filter(|c| c.to_lowercase().contains(&want));
+                all.map(|c| Offer {
+                    label: name_of(c).to_owned(),
+                    hint: cheaphand_text::tilde(c, &self.home),
+                    icon: "",
+                    group: None,
+                    go: vec![Action::Checkout(c.clone())],
+                })
+                .collect()
+            }
             Purpose::Go => sessions(
                 &|s| {
                     vec![Action::Go {

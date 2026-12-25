@@ -109,6 +109,11 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | `about.change` | `session`, `change`: `{"do": ...}` with `stand` (`standing`: `open`, `shelved`, `done`), `pin` (`on`), `unread` (`on`), `tag` (`tag`, `on`), `move` (`parent`: an id, or `-` for the top), `link` (`session`, `label`), `unlink` (`session`), `attach` (`target`: a link or a full path) or `detach` (`id`) | What is kept about the session now, which `session.list` has as `about`. It is for people: the model gets none of it |
 | `session.look` | `session`, `on` | Says that the user has the end of this session before their eyes, or no more. That makes it a read one. A turn that ends while no client has said so makes it unread: `about` has `unread`, since when, and `turns`, how many are over since |
 | `pull.read` | `url`, `again` | A pull request on GitHub, read with the sign-in that `gh` has: `about`, `title`, `head`, `diff`. What was read before is kept unless `again` |
+| `review.list` | `cwd` | `checkouts`: the Git checkout that the folder is in, or those up to three folders below it |
+| `review.diff` | `root` | `diff`: all that a checkout changed since its branch left the main one, with what isn't committed and new files |
+| `notes.list` | `session` | `threads`: the comments on lines of the changes, each where its line is now. A thread has `id`, `root` (its checkout, or empty for that of the session), `at` (`file`, `side`, `line`), `code`, `gone`, `said` (each with `agent`, `text` and, for an answer, where the agent `changed` something) and `stands`: `unsent`, `sent`, `answered`, `open` (the turn ended without an answer) or `resolved` |
+| `notes.change` | `session`, `change`: `{"do": ...}` with `add` (`root`, `at`, `code`, `text`), `reply` (`id`, `text`), `resolve` (`id`, `on`) or `remove` (`id`, of one that wasn't sent) | The same. They are kept with the session, and nobody but its clients sees them until they are sent |
+| `notes.send` | `session`, `only` (an id, optional) | The same. The agent gets one message with all that wasn't sent yet, at its next step if it works. What it answers comes into the threads. A session that isn't open takes none, and they stay unsent |
 | `session.export` | `session`, `path` or `inline` (both optional) | `path`: the Markdown file that was written. A file that is there already is never replaced. With `inline` no file is written, and the answer has its `text` and a `name` for it |
 | `session.open` | `cwd`, or `resume` with a session's id. With neither, a new session works where its `parent` does, or in an empty folder that is made for it. Optional: `parent` (the session it stands under), `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `agent` (a named agent whose instructions the session follows), `profile` (the [profile](profiles.md) to go by, in place of the settings or of the one it had), `most_turns` (how often autopilot or a goal may go on), `most_credits` (how many AI credits it may use for that), `unattended` (nobody is there for the model's questions), `beside` (the session that it is a chat beside: such a one is in no list, reads what is said there from a file, and is not heard of there; the one there is opens again), `side` (`side` for questions, `intent` to work out the intent), `anew` (another such chat in place of the one there is), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
@@ -154,7 +159,7 @@ Commands all take `session`:
 | `session.fork` | `at` (optional) | Copies the conversation, all of it or up to before the message `at`. A `moved` event names the copy |
 | `session.plan` | `at` | Asks for a `plan` event: what going back would do to the files. `at` is a message, or `back` for the last rewind |
 | `session.rewind` | `at`, `talk`, `files`, `mine` | Goes back to before the message `at`. With `files`, the files become what the last plan for `at` said, but not those marked `mine` unless `mine` is true. With `talk`, the conversation goes on in a copy that a `moved` event names |
-| `session.diff` | `turn` | Asks for a `diff` event |
+| `session.diff` | `turn`, `since` | Asks for a `diff` event. With `since` it has what came after the turn too |
 | `session.add_dir` | `path` | Another folder that belongs to the work |
 | `session.mcp` | | Asks for an `mcp` event: the MCP servers and how they are |
 | `session.mcp_login` | `name` | Signs in to a server that wants it: a `device` event has the address |
@@ -185,7 +190,8 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `title` | `text` | |
 | `models` | `list` of `id`, `name`, `context`, `long` (what it holds with long context, or 0), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
-| `diff` | `turn`, `text` | Those changes as Git writes them |
+| `diff` | `turn`, `since`, `text` | Those changes as Git writes them |
+| `notes` | `threads` | The comments on lines of the changes, all of them, whenever one is different, and when a session that has some is opened |
 | `points` | `list` of `id`, `text`, `files`; `back` | The user's messages, oldest first. `back` says what of the last rewind can be taken back: `talk`, `files`, `both` or nothing |
 | `plan` | `at`, `files`, `left`, `why` | What would happen to the files; `mine` marks one that also changed outside the turns. `left` can't be put back. `why` says why there are no copies |
 | `moved` | `to`, `how` (`fork`, `rewind`, `back`), `text` | The copy is the session `to`, for the front end that asked to open with `resume`. The old one stays as it is. `text` is the message a rewind went back to |

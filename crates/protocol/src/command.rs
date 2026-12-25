@@ -149,9 +149,12 @@ pub enum Command {
         #[serde(default)]
         mine: bool,
     },
-    /// The changes of a turn as text, answered by [`crate::Event::Diff`].
+    /// The changes of a turn as text, answered by [`crate::Event::Diff`]. With `since`, also those
+    /// of all turns after it.
     Diff {
         turn: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        since: bool,
     },
     Rename {
         title: String,
@@ -303,7 +306,7 @@ impl Command {
             Self::Shell { command, .. } if command.trim().is_empty() => "command",
             Self::Answer { id, .. } | Self::Model { id, .. } if id.is_empty() => "id",
             Self::Plan { at } | Self::Rewind { at, .. } if at.is_empty() => "at",
-            Self::Diff { turn } if turn.is_empty() => "turn",
+            Self::Diff { turn, .. } if turn.is_empty() => "turn",
             Self::Rename { title } if title.trim().is_empty() => "title",
             Self::Rule { rule, .. } if rule.trim().is_empty() => "rule",
             _ => "",

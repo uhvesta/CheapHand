@@ -7,6 +7,7 @@ mod files;
 mod folder;
 mod hub;
 mod live;
+mod notes;
 mod peer;
 mod plugins;
 mod shells;

@@ -67,6 +67,7 @@ fn a_diff_in_the_light() {
     done(&mut s);
     s.on(Event::Diff {
         turn: "t".into(),
+        since: false,
         text: DIFF.into(),
     });
     s.check("diff-light");

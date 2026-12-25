@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, Place, describe_settings, list_sessions, load_about, markdown_of, now_ms,
-    open_worktree, project_files, set_setting,
+    Config, Env, Kit, Place, checkout_diff, checkouts, describe_settings, list_sessions,
+    load_about, markdown_of, now_ms, open_worktree, project_files, set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -47,6 +47,13 @@ pub(crate) enum Task {
     Pull {
         url: String,
         again: bool,
+    },
+    /// The checkouts at a folder, and what changed in one.
+    Checkouts {
+        cwd: String,
+    },
+    Checkout {
+        root: String,
     },
     Settings,
     Set {
@@ -162,6 +169,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             text,
             stamp,
         } => json_of(files::write(&cwd, &path, &text, &stamp)?),
+        Task::Checkouts { cwd } => json!({"checkouts": checkouts(&folder_of(&cwd)?)}),
+        Task::Checkout { root } => {
+            let d = checkout_diff(&folder_of(&root)?).map_err(RpcError::failed)?;
+            json!({"diff": d})
+        }
         Task::Plugins { cwd } => {
             let k = Kit::gather(&load(env)?, env, &folder_of(&cwd)?);
             json_of(plugins::plugins(home, &k))

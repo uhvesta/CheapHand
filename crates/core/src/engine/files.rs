@@ -47,6 +47,7 @@ pub(super) enum What {
     },
     Diff {
         turn: String,
+        since: bool,
     },
     /// What a command of session `who` changed, for somebody who looks on.
     Seen {
@@ -168,7 +169,11 @@ impl Files {
                 seen: seen.clone(),
                 paths: paths.clone(),
             },
-            What::Diff { turn } => {
+            What::Diff { turn, since: true } => {
+                let (a, b) = t.since(turn)?;
+                Task::Diff { a, b }
+            }
+            What::Diff { turn, .. } => {
                 let t = &t.turns[t.find(turn)?];
                 if t.before.tree.is_empty() || t.after.tree.is_empty() {
                     return None;
@@ -387,7 +392,9 @@ impl Engine {
                     why: String::new(),
                 });
             }
-            (What::Diff { turn }, Outcome::Diffed(text)) => self.tell(Event::Diff { turn, text }),
+            (What::Diff { turn, since }, Outcome::Diffed(text)) => {
+                self.tell(Event::Diff { turn, since, text });
+            }
             (
                 What::Restore { at, talk, .. },
                 Outcome::Restored {
@@ -440,8 +447,9 @@ impl Engine {
                     why: why.to_owned(),
                 });
             }
-            What::Diff { turn } => self.tell(Event::Diff {
+            What::Diff { turn, since } => self.tell(Event::Diff {
                 turn: turn.clone(),
+                since: *since,
                 text: format!("The changes can't be shown: {why}."),
             }),
             What::Restore { .. } => {
@@ -593,7 +601,7 @@ impl Engine {
                     back: t.back_kind().to_owned(),
                 });
             }
-            Command::Diff { turn } => return self.copy(What::Diff { turn }),
+            Command::Diff { turn, since } => return self.copy(What::Diff { turn, since }),
             _ => {}
         }
         if self.core.busy || !self.subs.is_empty() {

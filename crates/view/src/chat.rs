@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use cheaphand_protocol::{
     AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
-    Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo,
+    Permissions, PluginEntry, Queued, Rule, Schedule, SettingsView, SkillEntry, TaskInfo, Thread,
 };
 use cheaphand_text::{dropped_image, first_line, image_word, plural, tilde};
 
@@ -151,6 +151,14 @@ pub struct Chat {
     pub rules: Vec<Rule>,
 
     pub entries: Vec<Entry>,
+    /// The comments on lines of the changes, and a number that is another whenever they are.
+    pub notes: Vec<Thread>,
+    pub notes_rev: u64,
+    /// The comments that the turn at work has, and the entry that tells of them.
+    noted: Vec<u64>,
+    noted_in: u64,
+    /// A turn and all changes since before it, as they were asked for last, and which answer it is.
+    pub since_turn: Option<(String, String, u64)>,
     pub questions: Vec<Asked>,
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
@@ -258,6 +266,11 @@ impl Chat {
             servers: Vec::new(),
             rules: Vec::new(),
             entries: Vec::new(),
+            notes: Vec::new(),
+            notes_rev: 0,
+            noted: Vec::new(),
+            noted_in: 0,
+            since_turn: None,
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
@@ -939,7 +952,16 @@ impl Chat {
             && diff.is_empty()
         {
             let turn = turn.clone();
-            self.tell(Command::Diff { turn });
+            self.tell(Command::Diff { turn, since: false });
+        }
+    }
+
+    /// Asks for what is different now from before the turn whose files the entry `at` lists. It
+    /// comes into [`Chat::since_turn`].
+    pub fn want_since(&mut self, at: usize) {
+        if let Some(Body::Changed { turn, .. }) = self.entries.get(at).map(|e| &e.body) {
+            let turn = turn.clone();
+            self.tell(Command::Diff { turn, since: true });
         }
     }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
-use similar::TextDiff;
+use similar::{DiffTag, TextDiff};
 
 use crate::config::expand_home;
 use crate::json::Json;
@@ -473,6 +473,33 @@ fn diff(old: &str, new: &str) -> String {
         .context_radius(3)
         .missing_newline_hint(false)
         .to_string()
+}
+
+/// The line in `now` where the change begins that is nearest to `line`, counted from 1. One that is
+/// far from it is not its own. With 0 it is the first change.
+pub fn change_near(was: &str, now: &str, line: usize) -> Option<usize> {
+    const NEAR: usize = 40;
+    let d = TextDiff::configure()
+        .timeout(Duration::from_millis(500))
+        .diff_lines(was, now);
+    let far = |r: std::ops::Range<usize>| {
+        let at = line.saturating_sub(1);
+        match (at < r.start, at >= r.end) {
+            (true, _) => r.start - at,
+            (_, true) => at - r.end,
+            _ => 0,
+        }
+    };
+    d.ops()
+        .iter()
+        .filter(|o| o.tag() != DiffTag::Equal)
+        .map(|o| {
+            let away = far(o.old_range()).min(far(o.new_range()));
+            (away, o.new_range().start + 1)
+        })
+        .filter(|(away, _)| line == 0 || *away <= NEAR)
+        .min_by_key(|(away, at)| if line == 0 { (0, *at) } else { (*away, *at) })
+        .map(|(_, at)| at.min(now.lines().count().max(1)))
 }
 
 #[cfg(test)]

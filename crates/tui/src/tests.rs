@@ -312,6 +312,7 @@ fn a_task_from_begin_to_end() {
     assert_eq!(t.asked.last().unwrap().0, "session.diff");
     t.on(Event::Diff {
         turn: "t1".into(),
+        since: false,
         text: "diff --git a/src/cart.rs b/src/cart.rs\nindex 1..2 100644\n--- a/src/cart.rs\n+++ b/src/cart.rs\n@@ -10,4 +10,3 @@\n fn total() {\n-    let sum = sum - coupon;\n-    let total = sum - coupon;\n+    let total = sum - coupon;\n".into(),
     });
     t.check("a diff");

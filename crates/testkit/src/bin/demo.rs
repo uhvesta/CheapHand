@@ -23,21 +23,18 @@ fn talk(s: Say) -> Say {
 }
 
 fn script() -> Script {
-    let edit = json!({
-        "path": "src/cart.rs",
-        "old": "    let sum = sum - coupon;\n    sum - coupon\n",
-        "new": "    sum.saturating_sub(coupon)\n",
-    });
+    // What every profile has: the default one has no tools for files.
+    let edit = "sed -i -e '/let sum = sum - coupon;/d' -e 's/sum - coupon$/sum.saturating_sub(coupon)/' src/cart.rs";
     let tests = "sh test.sh";
     Script::new([
         talk(
             says("I'll look at the code first.")
-                .and("read", json!({"path": "src/cart.rs"}))
-                .and("read", json!({"path": "README.md"})),
+                .and("bash", json!({"command": "cat src/cart.rs"}))
+                .and("bash", json!({"command": "cat README.md"})),
         ),
         talk(bash("cat src/coupon.rs")),
         talk(bash(tests)),
-        talk(call("edit", edit)),
+        talk(bash(edit)),
         talk(bash(tests)),
         talk(says(FIXED)),
     ])
@@ -59,6 +56,12 @@ fn script() -> Script {
     .when("look around", [
         call("agent", json!({"task": "Find every place that uses the cart"})),
         talk(says("The cart is used in two places.")),
+    ])
+    .when("[Comments on the changes", [
+        bash("sed -i 's|^    sum.saturating|    // A coupon worth more than the cart makes it free.\\n&|' src/cart.rs").after(Duration::from_secs(4)),
+        talk(says("[#1] Added a line above it that says why.\n\n[#2] The coupon is taken off once now, so it isn't needed.")),
+        talk(says("**#1**: It never goes below 0, and the comment says so in one line.")).after(Duration::from_secs(4)),
+        talk(says("I looked at the code again.")),
     ])
     .when("which database", [
         call("ask", json!({"question": "Which database should the shop use?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]})),

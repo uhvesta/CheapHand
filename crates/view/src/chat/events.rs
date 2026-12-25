@@ -1,6 +1,8 @@
 //! What the session reports.
 
-use cheaphand_protocol::{AgentMode, Event, GoalState, Happened, Permissions};
+use cheaphand_protocol::{
+    AgentMode, Event, GoalState, Happened, Permissions, Thread, note_ids, read_answers, read_notes,
+};
 use cheaphand_text::{count, first_line, plural};
 
 use super::questions::{Asked, Subject};
@@ -338,11 +340,26 @@ impl Chat {
             Event::User { text } => {
                 self.written();
                 self.all_seen();
-                self.add(Body::User(text));
+                if let Some((n, comments)) = read_notes(&text) {
+                    self.noted.extend(note_ids(comments));
+                    let head = format!(
+                        "{n} comment{} on the changes",
+                        if n == 1 { "" } else { "s" }
+                    );
+                    let text = comments.trim().to_owned();
+                    self.noted_in = self.add(Body::Summary { head, text }).key;
+                } else {
+                    self.add(Body::User(text));
+                }
             }
+            // Most of it goes into the threads, so it shows once it is known what doesn't.
+            Event::Delta { .. } if !self.noted.is_empty() => {}
             Event::Delta { text } => self.piece(Body::Answer(text)),
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
+                let Some(text) = self.but_answers(text) else {
+                    return self.written();
+                };
                 let last = self.entries.last_mut();
                 if let Some(Entry {
                     live: true,
@@ -561,7 +578,16 @@ impl Chat {
                     diff: String::new(),
                 });
             }
-            Event::Diff { turn, text } => {
+            Event::Notes { threads } => self.notes_are(threads),
+            Event::Diff {
+                turn,
+                since: true,
+                text,
+            } => {
+                let last = self.since_turn.as_ref().map_or(0, |s| s.2);
+                self.since_turn = Some((turn, text, last + 1));
+            }
+            Event::Diff { turn, text, .. } => {
                 for e in &mut self.entries {
                     if let Body::Changed { turn: t, diff, .. } = &mut e.body
                         && *t == turn
@@ -630,8 +656,37 @@ impl Chat {
     }
 
     /// The turn is over.
+    /// Takes over the comments on the changes as they are now.
+    pub fn notes_are(&mut self, threads: Vec<Thread>) {
+        self.notes = threads;
+        self.notes_rev += 1;
+    }
+
+    /// What the agent wrote without its answers to comments, which are kept with the line that
+    /// tells of those.
+    fn but_answers(&mut self, text: String) -> Option<String> {
+        if self.noted.is_empty() {
+            return Some(text);
+        }
+        let (rest, answers) = read_answers(&text, &self.noted);
+        if answers.is_empty() {
+            return Some(text);
+        }
+        let of = self.entries.iter_mut().rfind(|e| e.key == self.noted_in);
+        if let Some(e) = of
+            && let Body::Summary { text, .. } = &mut e.body
+        {
+            for (id, said) in answers {
+                text.push_str(&format!("\n\nAnswer to #{id}: {said}"));
+            }
+            e.rev += 1;
+        }
+        (!rest.is_empty()).then_some(rest)
+    }
+
     fn idle(&mut self, aborted: bool) {
         self.written();
+        self.noted.clear();
         if self.busy && !aborted {
             let body = match self.entries.last().map(|e| &e.body) {
                 // It has said so.

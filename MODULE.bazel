@@ -3,6 +3,7 @@ module(name = "cheaphand")
 bazel_dep(name = "llvm", version = "0.8.28")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_rust", version = "0.76.2")
+
 # The Rust toolchains that rules_rust makes for us load it by name.
 bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "toml.bzl", version = "0.5.0")

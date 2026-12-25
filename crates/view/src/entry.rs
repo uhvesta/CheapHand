@@ -283,6 +283,11 @@ impl Pill {
 }
 
 impl Entry {
+    /// Whether it lists what a turn changed.
+    pub fn changed(&self) -> bool {
+        matches!(self.body, Body::Changed { .. })
+    }
+
     pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Self> {
         if self.key == key {
             return Some(self);

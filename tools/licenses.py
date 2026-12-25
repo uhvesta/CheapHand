@@ -27,6 +27,10 @@ def linked(meta: dict, program: str) -> list[dict]:
     return sorted((packages[i] for i in seen if packages[i]["source"]), key=lambda p: p["name"])
 
 
+def held(folder: pathlib.Path) -> list[pathlib.Path]:
+    return [f for f in sorted(folder.iterdir()) if f.is_file() and f.name.lower().startswith(NAMES)]
+
+
 def main() -> None:
     command = ["cargo", "metadata", "--format-version=1", "--locked"]
     if len(sys.argv) > 1:
@@ -36,7 +40,11 @@ def main() -> None:
     for p in linked(meta, sys.argv[2] if len(sys.argv) > 2 else "cheaphand"):
         name = f"{p['name']} {p['version']} ({p['license'] or 'see its license file'})"
         folder = pathlib.Path(p["manifest_path"]).parent
-        files = [f for f in sorted(folder.iterdir()) if f.is_file() and f.name.lower().startswith(NAMES)]
+        files = held(folder)
+        # A crate from a repository with several has its license at the top of that.
+        while not files and p["source"].startswith("git+") and not (folder / ".git").exists() and folder != folder.parent:
+            folder = folder.parent
+            files = held(folder)
         if not files:
             texts.setdefault("Its package holds no license text; it names the license above.", []).append(name)
         for f in files:

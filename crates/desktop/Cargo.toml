@@ -14,16 +14,13 @@ cheaphand-text.workspace = true
 cheaphand-view.workspace = true
 futures-util.workspace = true
 gpui-kit.workspace = true
+knowledge-base-app.workspace = true
+review-base-app.workspace = true
 serde_json.workspace = true
 tca-rust.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 vt100.workspace = true
-
-[features]
-# review-base's own pieces for the page with a diff.
-# Needs a review-base that can give them, so it is off until that is out.
-review-base = []
 
 [dev-dependencies]
 cheaphand-testkit.workspace = true

@@ -221,6 +221,7 @@ fn a_large_diff() {
     let from = Instant::now();
     s.on(Event::Diff {
         turn: "t".into(),
+        since: false,
         text,
     });
     s.draw();

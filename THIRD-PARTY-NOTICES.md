@@ -32,6 +32,10 @@ The system prompt in `crates/core/profiles/full.md` is adapted from [FreeHand](h
 
 The desktop window holds the fonts [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font License 1.1 (see [OFL.txt](crates/desktop/fonts/OFL.txt)).
 
+## review-base
+
+The page with a diff in the desktop window, with its files, its lines and the comments on them, is that of [review-base](https://github.com/uhvesta/knowledge-base), by the authors of knowledge-base, under the Apache License 2.0. Cargo fetches its crates `review-base-app`, `review-query` and `knowledge-base-app` from there, unchanged, and their license is in `LICENSES-OF-CRATES.txt` with those of the other crates.
+
 ## Bazel patches
 
 The patches in `bazel/patches` come from [knowledge-base](https://github.com/uhvesta/knowledge-base), under the Apache License 2.0 (see [LICENSE-APACHE](bazel/patches/LICENSE-APACHE)). They change files of [gpui-fast](https://crates.io/crates/gpui-fast-apple) and [rules_rust](https://github.com/bazelbuild/rules_rust), which are under the same license, and of [the LLVM toolchain for Bazel](https://github.com/hermeticbuild/hermetic-llvm), which is under the MIT License. They are used to build and are no part of the program.

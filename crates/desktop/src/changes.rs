@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use cheaphand_protocol::{Side, Spot};
 use cheaphand_view::clean;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +189,20 @@ fn differing(a: &str, b: &str) -> Option<(Range<usize>, Range<usize>)> {
     let (x, y) = (front..a.len() - back, front..b.len() - back);
     let fits = alike * 3 >= a.trim().len().min(b.trim().len()) && alike > 0;
     (fits && (x.len() + y.len()) > 0).then_some((x, y))
+}
+
+/// Where a line of the diff stands: in the file as it is now, unless it is gone from it.
+pub fn spot_of(file: &str, line: &Line) -> Option<Spot> {
+    let (side, line) = match line.kind {
+        Kind::Removed => (Side::Old, line.old?),
+        Kind::Same | Kind::Added => (Side::New, line.new?),
+        _ => return None,
+    };
+    Some(Spot {
+        file: file.to_owned(),
+        side,
+        line,
+    })
 }
 
 #[cfg(test)]

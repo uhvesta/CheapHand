@@ -310,6 +310,16 @@ impl Shell {
                         .into_any_element(),
                 );
             }
+            inner.push(
+                div()
+                    .id("all-changes")
+                    .text_color(l.faint)
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(l.text))
+                    .on_click(self.sends(|| Action::AllChanges, cx))
+                    .child("All changes of the checkout")
+                    .into_any_element(),
+            );
             let name = named("Files changed", files.len());
             out.push(self.part(d, "panel:files", name, vec![], inner, cx));
         }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, Verdict};
+use crate::{AgentMode, GoalState, IntentState, Keep, Permissions, Thread, Verdict};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -347,6 +347,9 @@ pub enum Event {
     },
     Diff {
         turn: String,
+        /// It has what came after the turn too.
+        #[serde(default)]
+        since: bool,
         text: String,
     },
     /// The user's messages, oldest first. `back` says what of the last rewind can be taken back:
@@ -394,6 +397,10 @@ pub enum Event {
         from: String,
         title: String,
         text: String,
+    },
+    /// The comments on lines of the changes, all of them, whenever one of them is different.
+    Notes {
+        threads: Vec<Thread>,
     },
     /// The session is closed; nothing more comes.
     Stopped,

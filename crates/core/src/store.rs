@@ -67,7 +67,7 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-pub(crate) fn session_dir(home: &Path, id: &str) -> PathBuf {
+pub fn session_dir(home: &Path, id: &str) -> PathBuf {
     home.join("sessions").join(id)
 }
 

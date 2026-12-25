@@ -62,6 +62,7 @@ fn momentary(e: &Event) -> bool {
             | Event::Points { .. }
             | Event::Plan { .. }
             | Event::Diff { .. }
+            | Event::Notes { .. }
             | Event::Moved { .. }
             | Event::Rules { .. }
             | Event::Mcp { .. }

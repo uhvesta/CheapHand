@@ -97,7 +97,7 @@ pub fn spaces_left(home: &Path, gone: &[String]) -> Vec<PathBuf> {
     out
 }
 
-fn git(at: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(at)

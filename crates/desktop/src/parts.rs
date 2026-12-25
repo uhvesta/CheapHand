@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use cheaphand_protocol::{Side, Spot, Stands, Thread};
 use gpui::{App, Hsla, Rgba, component};
 use kb_app::backend::Reply;
 use kb_app::remote::{Response, Transport};
@@ -16,20 +17,19 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::changes::{Changes, Kind};
 use crate::look::{Look, MONO, SANS};
-use crate::notes::{Notes, Place, Side, Stands};
 
 /// The one review that a [`Feed`] knows.
 pub const NAME: &str = "session";
 
 /// What was done in the pieces, for the window to take on.
 pub enum Post {
-    Comment { at: Place, text: String },
+    Comment { at: Spot, text: String },
     Reply { id: u64, text: String },
     Resolve { id: u64, on: bool },
 }
 
-/// A post, and what to tell once the comments show it.
-pub type Posted = (Post, oneshot::Sender<()>);
+/// A post, and what to tell once the comments show it, or why they can't.
+pub type Posted = (Post, oneshot::Sender<Result<(), String>>);
 
 /// Both sides of a file, as far as its diff tells.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -41,6 +41,9 @@ pub struct Sides {
     pub del: usize,
     pub old: String,
     pub new: String,
+    /// The lines that show: those of the new version, and those that are gone, with their text.
+    pub here: Vec<u32>,
+    pub gone: Vec<(u32, String)>,
 }
 
 /// The two versions of each file. Lines that the diff leaves out are stand-ins, alike on both sides
@@ -91,8 +94,11 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
                     f.old.push_str(&l.text);
                     f.old.push('\n');
                 }
-                if l.kind != Kind::Removed {
+                if l.kind == Kind::Removed {
+                    f.gone.push((*old, l.text.clone()));
+                } else {
                     *new += 1;
+                    f.here.push(*new);
                     f.new.push_str(&l.text);
                     f.new.push('\n');
                 }
@@ -100,6 +106,24 @@ pub fn sides(c: &Changes) -> Vec<Sides> {
         }
     }
     out
+}
+
+/// Where a comment is drawn, and whether that isn't its own line.
+fn drawn(f: &Sides, t: &Thread) -> (Side, u32, bool) {
+    let want = t.at.line;
+    let near = |all: &mut dyn Iterator<Item = u32>| all.min_by_key(|n| n.abs_diff(want));
+    if t.at.side == Side::Old {
+        let same = f.gone.iter().filter(|g| g.1 == t.code).map(|g| g.0);
+        if let Some(n) = near(&mut { same }) {
+            return (Side::Old, n, false);
+        }
+    }
+    let new = near(&mut f.here.iter().copied());
+    if let Some(n) = new {
+        return (Side::New, n, t.gone || t.at.side == Side::Old || n != want);
+    }
+    let old = near(&mut f.gone.iter().map(|g| g.0));
+    (Side::Old, old.unwrap_or(1), true)
 }
 
 #[derive(Default)]
@@ -131,11 +155,31 @@ impl Feed {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes on the comments of a session as they are now.
-    pub fn tell(&self, notes: &Notes, session: &str) {
-        let of = notes.threads.iter().filter(|t| t.session == session);
-        let all = of.filter_map(|t| {
-            let said = |s: &crate::notes::Said| {
+    /// Takes on another reading of the same changes.
+    pub fn renew(&self, c: &Changes) {
+        self.known().files = sides(c);
+    }
+
+    /// Takes on the comments as they are now.
+    pub fn tell(&self, threads: &[&Thread]) {
+        let mut k = self.known();
+        // A file that is as it was again has only its comments to show.
+        k.files.retain(|f| f.status != "as it was");
+        for t in threads {
+            if !k.files.iter().any(|f| f.name == t.at.file) {
+                k.files.push(Sides {
+                    name: t.at.file.clone(),
+                    status: "as it was",
+                    new: format!("{}\n", t.code),
+                    here: vec![1],
+                    ..Sides::default()
+                });
+            }
+        }
+        let show = |t: &&Thread| {
+            let f = k.files.iter().find(|f| f.name == t.at.file)?;
+            let (side, line, away) = drawn(f, t);
+            let said = |s: &cheaphand_protocol::Said| {
                 json!({
                     "author": if s.agent { "cheaphand" } else { "You" },
                     "body": s.text,
@@ -144,22 +188,29 @@ impl Feed {
             };
             let (first, more) = t.said.split_first()?;
             let mut c = said(first);
+            if away {
+                let ticks = if t.code.contains('`') { "``" } else { "`" };
+                let was = format!("Line {}: {ticks} {} {ticks}", t.at.line, t.code.trim());
+                c["body"] = format!("{was}\n\n{}", first.text).into();
+            }
             c["id"] = t.id.into();
             c["path"] = t.at.file.as_str().into();
-            c["line"] = t.at.line.into();
-            c["side"] = if t.at.side == Side::Old {
-                "base"
-            } else {
-                "head"
-            }
-            .into();
+            c["line"] = line.into();
+            c["side"] = if side == Side::Old { "base" } else { "head" }.into();
+            c["outdated"] = (t.gone || f.status == "as it was").into();
             c["resolved"] = (t.stands == Stands::Resolved).into();
             c["draft"] = (t.stands == Stands::Unsent).into();
             c["awaits"] = (t.stands == Stands::Sent).into();
-            c["replies"] = more.iter().map(said).collect();
+            let mut replies: Vec<Value> = more.iter().map(said).collect();
+            if t.stands == Stands::Open {
+                let body = "_No answer to this one. Reply to ask again._";
+                replies.push(json!({"author": "cheaphand", "body": body}));
+            }
+            c["replies"] = replies.into();
             Some(c)
-        });
-        self.known().comments = all.collect();
+        };
+        let all = threads.iter().filter_map(show).collect();
+        k.comments = all;
     }
 
     fn read(&self, path: &str) -> Response {
@@ -178,7 +229,8 @@ impl Feed {
                     let mut h = DefaultHasher::new();
                     (&f.old, &f.new).hash(&mut h);
                     json!({
-                        "path": f.name, "status": f.status, "from": f.from,
+                        "path": f.name, "from": f.from,
+                        "status": if f.status == "as it was" { "added" } else { f.status },
                         "added": f.add, "removed": f.del,
                         "seen": k.seen.contains(&f.name), "hash": format!("{:x}", h.finish()),
                     })
@@ -207,7 +259,7 @@ impl Feed {
         let id = v["id"].as_u64().unwrap_or_default();
         Ok(Some(match path {
             "/api/comment" => Post::Comment {
-                at: Place {
+                at: Spot {
                     file: v["path"].as_str().unwrap_or_default().to_owned(),
                     side: if v["side"] == "base" {
                         Side::Old
@@ -252,10 +304,10 @@ impl Transport for Feed {
         Box::pin(async move {
             if let Some(post) = post? {
                 let (tell, told) = oneshot::channel();
-                if posts.send((post, tell)).is_ok() {
-                    // The review is read again after this, and is to have it by then.
-                    told.await.ok();
-                }
+                let closed = || "The page was closed.".to_owned();
+                posts.send((post, tell)).map_err(|_| closed())?;
+                // The review is read again after this, and is to have it by then.
+                told.await.map_err(|_| closed())??;
             }
             Ok(ok(&json!({})))
         })

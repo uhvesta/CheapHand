@@ -25,6 +25,7 @@ use crate::Serving;
 use crate::beside::beside_of;
 use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
+use crate::notes::Notes;
 use crate::peer::Peer;
 use crate::shells::Shells;
 use crate::tree::{self, lost_with, pull};
@@ -86,6 +87,8 @@ pub(crate) struct Hub {
     /// Questions that wait, each with the session that asks.
     pub(crate) asks: HashMap<String, String>,
     pub(crate) shells: Shells,
+    /// The comments of the sessions that were asked for them.
+    pub(crate) reviews: HashMap<String, Notes>,
     last_peer: u64,
     /// What whoever comes by the port has to say.
     token: String,
@@ -137,6 +140,7 @@ pub(crate) async fn run(
         held: Vec::new(),
         asks: HashMap::new(),
         shells: Shells::default(),
+        reviews: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
@@ -256,6 +260,7 @@ impl Hub {
                 if h.agent.is_none() && matches!(h.event, Event::Idle { aborted: false }) {
                     self.over(&session);
                 }
+                self.mind_notes(&session, &h);
                 if shows {
                     self.announce();
                 }
@@ -270,6 +275,7 @@ impl Hub {
                     }
                 }
                 self.asks.retain(|_, s| *s != session);
+                self.reviews.remove(&session);
                 for (by, e) in std::mem::take(&mut self.held) {
                     self.reach(&by, e);
                 }
@@ -560,6 +566,13 @@ impl Hub {
                 self.open(peer, id.clone(), o);
                 return Ok(());
             }
+            "review.list" => Task::Checkouts { cwd: text("cwd") },
+            "review.diff" => Task::Checkout { root: text("root") },
+            _ if method.starts_with("notes.") => {
+                let r = self.note(&method["notes.".len()..], p)?;
+                self.reply(peer, id, Ok(r));
+                return Ok(());
+            }
             _ if method.starts_with("shell.") => {
                 return self.in_shell(peer, id, &method["shell.".len()..], &p);
             }
@@ -790,6 +803,7 @@ impl Hub {
             let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, h)).collect();
             self.reply(peer, &id, Ok(self.opened(&o.resume, Some(lines.len()))));
             lines.into_iter().for_each(|l| self.send(peer, l));
+            self.send_notes(peer, &o.resume);
             return self.watch(peer, o.resume);
         }
         let started = self.start(&o).and_then(|s| self.launch(s));
@@ -803,6 +817,7 @@ impl Hub {
                     let _ = save_about(&self.s.home, &session, &about);
                 }
                 self.reply(peer, &id, Ok(self.opened(&session, None)));
+                self.send_notes(peer, &session);
                 self.watch(peer, session);
                 self.announce();
             }
@@ -841,6 +856,12 @@ impl Hub {
             let _ = notes.send(Note::Ended { session: id });
         });
         Ok(session)
+    }
+
+    fn send_notes(&mut self, peer: u64, session: &str) {
+        if let Some(e) = self.notes_for(session) {
+            self.send(peer, event_line(session, &e.into()));
+        }
     }
 
     fn watch(&mut self, peer: u64, session: String) {

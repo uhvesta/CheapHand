@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, Command, Event, IntentTo, OpenSession, Permissions,
-    SessionEntry, SessionList,
+    About, AboutChange, AgentMode, Attachment, Command, Event, IntentTo, NoteChange, OpenSession,
+    Permissions, SessionEntry, SessionList, Spot,
 };
 use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Side, Wanted};
 use serde_json::{Value, json};
@@ -14,8 +14,7 @@ use tca::{Effect, Reducer};
 
 use crate::aside::{Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, Pulled, What};
-use crate::changes::Changes;
-use crate::notes::{Notes, Place, message};
+use crate::changes::spot_of;
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::shells::Typing;
@@ -58,6 +57,8 @@ pub struct Talk {
     /// Whether the intent shows whole.
     pub intent_open: bool,
     pub pull: Option<Pulled>,
+    /// Why comments couldn't be sent.
+    pub unsent_why: String,
     /// When the user last looked, counted in switches.
     shown: u64,
 }
@@ -96,7 +97,9 @@ pub struct Desk {
     pub archive: Option<String>,
     pub page: Option<Page>,
     pub pair: Pair,
-    pub notes: Notes,
+    pub noted: Vec<(u64, Result<(), String>)>,
+    /// The checkouts to pick one of.
+    pub checkouts: Vec<String>,
     /// The person's own shells, and which of them shows of each session.
     pub terminals: Vec<Terminal>,
     pub terminal: HashMap<String, u64>,
@@ -112,7 +115,7 @@ pub struct Desk {
     /// The end of the conversation in view shows.
     pub at_end: bool,
     opening: OpenSession,
-    home: String,
+    pub home: String,
     held: Vec<(u64, Ask)>,
     pub(crate) last: u64,
     shows: u64,
@@ -290,43 +293,32 @@ pub enum Action {
     },
     /// Shows what a turn changed, by the key of its entry.
     Changes(u64),
-    FoldFile(usize),
     ClosePage,
     Pair(Pairing),
-    /// Begins a comment on this line of the page.
-    Comment(usize),
-    /// Begins an answer in this thread.
-    Reply(u64),
-    Wrote(String),
-    /// Puts what is written aside until all is sent, or drops it.
-    KeepNote,
-    /// A whole comment on a line of the page.
-    AddNote {
-        at: Place,
-        text: String,
-    },
-    /// A whole answer in a thread, which goes to the agent by itself.
-    SendReply {
-        id: u64,
-        text: String,
-    },
-    DropNote,
-    /// Takes an unsent comment away.
-    Unwrite(u64),
-    /// Gives the session's agent all comments that it doesn't have yet.
-    SendNotes,
-    NotesSent {
-        ids: Vec<u64>,
+    /// Shows all that is changed in the checkout of the session, or asks in which one.
+    AllChanges,
+    Checkouts(Result<Value, String>),
+    Checkout(String),
+    CheckoutRead {
+        root: String,
         answer: Result<Value, String>,
     },
-    /// The agent answered in a thread.
-    NoteSaid {
-        id: u64,
-        text: String,
-        changed: Option<Place>,
+    /// Something about the comments on the page. With `send` the agent gets that one right away.
+    Note {
+        ticket: u64,
+        change: NoteChange,
+        send: bool,
     },
-    /// Is done with a thread, or takes that back.
-    Resolve(u64),
+    /// Gives the session's agent all comments that it doesn't have yet.
+    SendNotes,
+    /// The comments as they are after one of those, or why it wasn't done.
+    Noted {
+        session: String,
+        ticket: u64,
+        answer: Result<Value, String>,
+        /// Why the comment wasn't sent, though it is kept.
+        unsent: Option<String>,
+    },
     /// Opens the shells of the session in view, or folds them away.
     Terminals,
     NewTerminal,
@@ -390,7 +382,8 @@ impl Desk {
             archive: None,
             page: None,
             pair: Pair::default(),
-            notes: Notes::default(),
+            noted: Vec::new(),
+            checkouts: Vec::new(),
             terminals: Vec::new(),
             terminal: HashMap::new(),
             early: Vec::new(),
@@ -427,6 +420,7 @@ impl Desk {
             kids: Vec::new(),
             intent_open: false,
             pull: None,
+            unsent_why: String::new(),
             shown: self.shows,
         });
         self.last
@@ -523,9 +517,8 @@ impl Desk {
         }
     }
 
-    /// Begins a comment on a line of the page, or on the thread that is there already.
     /// The line of the page's diff that stands there.
-    fn code_at(&self, at: &Place) -> String {
+    pub fn code_at(&self, at: &Spot) -> String {
         let Some(Page {
             state: Reading::There(c),
             ..
@@ -533,49 +526,51 @@ impl Desk {
         else {
             return String::new();
         };
-        let is =
-            |l: &&crate::changes::Line| Place::of(&c.files[l.file].name, l).as_ref() == Some(at);
-        c.lines
-            .iter()
-            .find(is)
-            .map(|l| l.text.clone())
-            .unwrap_or_default()
+        let is = |l: &&crate::changes::Line| spot_of(&c.files[l.file].name, l).as_ref() == Some(at);
+        let line = c.lines.iter().find(is);
+        line.map(|l| l.text.clone()).unwrap_or_default()
     }
 
-    fn comment(&mut self, at: usize) {
-        let Some(Page {
-            state: Reading::There(c),
-            ..
-        }) = &self.page
-        else {
-            return;
-        };
-        let Some(line) = c.lines.get(at) else { return };
-        if let Some(place) = Place::of(&c.files[line.file].name, line) {
-            let code = line.text.clone();
-            let session = self.in_view().chat.session.clone();
-            self.notes.keep(&session);
-            self.notes.write(place, code, None);
-        }
-    }
-
-    /// Gives the page its diff once the conversation has it.
-    fn mind_page(&mut self) {
-        let Some(Page {
-            of: PageOf::Turn(key),
-            state: Reading::Waits,
-            ..
-        }) = self.page
-        else {
-            return;
-        };
-        let entry = self.in_view().chat.entries.iter().find(|e| e.key == key);
-        if let Some(Body::Changed { diff, .. }) = entry.map(|e| &e.body)
-            && !diff.is_empty()
-        {
-            let changes = Changes::read(diff);
-            if let Some(p) = &mut self.page {
-                p.state = Reading::There(changes);
+    /// Gives the page its diff once the conversation has it, and has it read again when there is
+    /// more. Gives the checkout to read.
+    fn mind_page(&mut self) -> Option<String> {
+        let front = self.front;
+        let c = &mut self.talks.iter_mut().find(|t| t.id == front)?.chat;
+        let p = self.page.as_mut()?;
+        let last = c.entries.iter().rev().find(|e| e.changed());
+        let seen = (last.map_or(0, |e| e.key), c.busy);
+        let was = std::mem::replace(&mut p.seen, seen);
+        match &p.of {
+            PageOf::Pull(_) => None,
+            PageOf::Checkout(root) => {
+                let more = seen.0 != was.0 || (was.1 && !seen.1);
+                more.then(|| root.clone())
+            }
+            PageOf::Turn(key) => {
+                let at = c.entries.iter().position(|e| e.key == *key)?;
+                let Body::Changed { turn, diff, .. } = &c.entries[at].body else {
+                    return None;
+                };
+                let later = seen.0 != *key && (p.follows || !c.notes.is_empty());
+                if later {
+                    if let Some((of, text, n)) = &c.since_turn
+                        && of == turn
+                        && *n > p.read
+                    {
+                        let n = *n;
+                        p.show(text);
+                        p.read = n;
+                        p.about = "with what came after".to_owned();
+                    }
+                    if was.0 != seen.0 || !p.follows {
+                        p.follows = true;
+                        c.want_since(at);
+                    }
+                } else if matches!(p.state, Reading::Waits) && !diff.is_empty() {
+                    p.show(diff);
+                    p.read = c.since_turn.as_ref().map_or(0, |s| s.2);
+                }
+                None
             }
         }
     }
@@ -618,14 +613,16 @@ impl Reducer for Desking {
         }
         let more = self.act(d, action);
         d.talks.iter_mut().for_each(Talk::mind_intent);
-        d.mind_page();
         let shows = d.at_end && d.page.is_none() && d.archive.is_none();
         for t in &mut d.talks {
             t.chat.sees(shows && t.id == d.front);
         }
+        let page = d
+            .mind_page()
+            .map_or_else(Effect::none, |r| self.read_checkout(r));
         let wishes = self.carry_out(d);
         let looks = self.mind_pair(d);
-        Effect::merge([more, wishes, looks])
+        Effect::merge([more, page, wishes, looks])
     }
 }
 
@@ -880,13 +877,9 @@ impl Desking {
                 let id = attachment.id;
                 let params = json!({"url": attachment.target, "again": again});
                 d.page = Some(Page {
-                    title: attachment.name,
-                    about: attachment.about,
                     label: "PR",
-                    of: PageOf::Pull(id),
                     url: attachment.target,
-                    state: Reading::Waits,
-                    folded: Vec::new(),
+                    ..Page::new(PageOf::Pull(id), &attachment.name, &attachment.about)
                 });
                 let answer = self.world.server.call("pull.read", params);
                 return Effect::future(async move {
@@ -903,7 +896,7 @@ impl Desking {
                     match answer {
                         Ok(v) => {
                             let text = |k: &str| v[k].as_str().unwrap_or_default();
-                            p.state = Reading::There(Changes::read(text("diff")));
+                            p.show(text("diff"));
                             if !text("about").is_empty() {
                                 text("about").clone_into(&mut p.about);
                             }
@@ -916,97 +909,138 @@ impl Desking {
                 let c = &mut d.in_view_mut().chat;
                 if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                     c.want_diff(at);
+                    let last = c.entries.iter().rev().find(|e| e.changed());
+                    let is_last = last.is_some_and(|e| e.key == key);
                     d.page = Some(Page {
-                        title: "What changed".to_owned(),
-                        about: String::new(),
-                        label: "DIFF",
-                        of: PageOf::Turn(key),
-                        url: String::new(),
-                        state: Reading::Waits,
-                        folded: Vec::new(),
+                        follows: is_last,
+                        seen: (key, c.busy),
+                        ..Page::new(PageOf::Turn(key), "What changed", "")
                     });
                 }
             }
-            Action::FoldFile(file) => {
-                if let Some(p) = &mut d.page {
-                    if let Some(at) = p.folded.iter().position(|f| *f == file) {
-                        p.folded.remove(at);
-                    } else {
-                        p.folded.push(file);
+            Action::AllChanges => {
+                let cwd = d.in_view().chat.cwd.clone();
+                let answer = self.world.server.call("review.list", json!({"cwd": cwd}));
+                return Effect::future(async move { Action::Checkouts(answer.await) });
+            }
+            Action::Checkouts(answer) => {
+                let all = answer.and_then(|v| {
+                    serde_json::from_value::<Vec<String>>(v["checkouts"].clone())
+                        .map_err(|e| e.to_string())
+                });
+                match all {
+                    Ok(all) if all.is_empty() => {
+                        let why = "There is no Git checkout in this folder.";
+                        d.in_view_mut().chat.flash(why);
+                    }
+                    Ok(mut all) if all.len() == 1 => {
+                        return self.act(d, Action::Checkout(all.remove(0)));
+                    }
+                    Ok(all) => {
+                        d.checkouts = all;
+                        return self.act(d, Action::Palette(Some(Purpose::Checkout)));
+                    }
+                    Err(why) => d.in_view_mut().chat.flash(why),
+                }
+            }
+            Action::Checkout(root) => {
+                let about = cheaphand_text::tilde(&root, &d.home);
+                d.palette = None;
+                d.page = Some(Page::new(
+                    PageOf::Checkout(root.clone()),
+                    "All changes",
+                    &about,
+                ));
+                let _ = d.mind_page();
+                return self.read_checkout(root);
+            }
+            Action::CheckoutRead { root, answer } => {
+                if let Some(p) = &mut d.page
+                    && p.of == PageOf::Checkout(root)
+                {
+                    match answer {
+                        Ok(v) => p.show(v["diff"].as_str().unwrap_or_default()),
+                        // What is there already is still good to read.
+                        Err(why) if matches!(p.state, Reading::There(_)) => {
+                            d.in_view_mut().chat.flash(why);
+                        }
+                        Err(why) => p.state = Reading::Failed(why),
                     }
                 }
             }
             Action::ClosePage => d.page = None,
             Action::Pair(it) => d.pair.act(it),
-            Action::Comment(at) => d.comment(at),
-            Action::Reply(id) => {
-                if let Some(t) = d.notes.threads.iter().find(|t| t.id == id) {
-                    let (at, code) = (t.at.clone(), t.code.clone());
-                    d.notes.write(at, code, Some(id));
-                }
-            }
-            Action::Wrote(text) => {
-                if let Some(w) = &mut d.notes.writing {
-                    w.text = text;
-                }
-            }
-            Action::KeepNote => {
+            Action::Note {
+                ticket,
+                change,
+                send,
+            } => {
                 let session = d.in_view().chat.session.clone();
-                d.notes.keep(&session);
-            }
-            Action::DropNote => {
-                d.notes.rev += 1;
-                d.notes.writing = None;
-            }
-            Action::Unwrite(id) => d.notes.drop_unsent(id),
-            Action::AddNote { at, text } => {
-                let session = d.in_view().chat.session.clone();
-                let code = d.code_at(&at);
-                d.notes.keep(&session);
-                d.notes.write(at, code, None);
-                if let Some(w) = &mut d.notes.writing {
-                    w.text = text;
-                }
-                d.notes.keep(&session);
-            }
-            Action::SendReply { .. } | Action::SendNotes => {
-                let session = d.in_view().chat.session.clone();
-                let only = match action {
-                    Action::SendReply { id, text } => {
-                        let of = d.notes.threads.iter().find(|t| t.id == id);
-                        if let Some((at, code)) = of.map(|t| (t.at.clone(), t.code.clone())) {
-                            d.notes.keep(&session);
-                            d.notes.write(at, code, Some(id));
-                            if let Some(w) = &mut d.notes.writing {
-                                w.text = text;
-                            }
-                        }
-                        Some(id)
-                    }
+                let id = match &change {
+                    NoteChange::Reply { id, .. } if send => Some(*id),
                     _ => None,
                 };
-                let sent = d.notes.send_but(&session, only);
-                if sent.is_empty() {
-                    return Effect::none();
-                }
-                let ids = sent.iter().map(|t| t.id).collect();
-                let params = json!({"session": session, "text": message(&sent)});
-                let answer = self.world.server.call("notes.send", params);
+                let server = self.world.server.clone();
+                let params = json!({"session": session, "change": change});
+                let answer = server.call("notes.change", params);
                 return Effect::future(async move {
-                    Action::NotesSent {
-                        ids,
-                        answer: answer.await,
+                    let mut answer = answer.await;
+                    let mut unsent = None;
+                    if let (Ok(_), Some(id)) = (&answer, id) {
+                        let params = json!({"session": session, "only": id});
+                        match server.call("notes.send", params).await {
+                            Ok(v) => answer = Ok(v),
+                            Err(why) => unsent = Some(why),
+                        }
+                    }
+                    Action::Noted {
+                        session,
+                        ticket,
+                        answer,
+                        unsent,
                     }
                 });
             }
-            Action::NotesSent { ids, answer } => {
-                if let Err(why) = answer {
-                    d.notes.unsend(&ids);
-                    d.in_view_mut().chat.flash(why);
+            Action::SendNotes => {
+                let session = d.in_view().chat.session.clone();
+                if d.in_view().unsent() == 0 {
+                    return Effect::none();
                 }
+                let params = json!({"session": session});
+                let answer = self.world.server.call("notes.send", params);
+                return Effect::future(async move {
+                    let (answer, unsent) = match answer.await {
+                        Ok(v) => (Ok(v), None),
+                        Err(why) => (Ok(Value::Null), Some(why)),
+                    };
+                    Action::Noted {
+                        session,
+                        ticket: 0,
+                        answer,
+                        unsent,
+                    }
+                });
             }
-            Action::NoteSaid { id, text, changed } => d.notes.answer(id, text, changed),
-            Action::Resolve(id) => d.notes.resolve(id),
+            Action::Noted {
+                session,
+                ticket,
+                answer,
+                unsent,
+            } => {
+                let of = d.talks.iter_mut().find(|t| t.chat.session == session);
+                if let Some(t) = of {
+                    if let Ok(v) = &answer
+                        && let Ok(all) = serde_json::from_value(v["threads"].clone())
+                    {
+                        t.chat.notes_are(all);
+                    }
+                    t.unsent_why = unsent.unwrap_or_default();
+                }
+                d.noted.push((ticket, answer.map(|_| ())));
+                // They are taken note of at once.
+                let old = d.noted.len().saturating_sub(16);
+                d.noted.drain(..old);
+            }
             Action::Terminals => {
                 let session = d.in_view().chat.session.clone();
                 if d.terminal.remove(&session).is_none() {
@@ -1115,6 +1149,16 @@ impl Desking {
             Action::About(pull) => d.in_view_mut().pull = Some(pull),
         }
         Effect::none()
+    }
+
+    fn read_checkout(&self, root: String) -> Effect<Action> {
+        let answer = self.world.server.call("review.diff", json!({"root": root}));
+        Effect::future(async move {
+            Action::CheckoutRead {
+                root,
+                answer: answer.await,
+            }
+        })
     }
 
     fn link(&self, d: &mut Desk, l: Link) -> Effect<Action> {

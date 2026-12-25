@@ -10,7 +10,6 @@ mod entries;
 mod pair;
 mod palette;
 mod panel;
-#[cfg(feature = "review-base")]
 mod parts;
 mod review;
 mod side;
@@ -26,21 +25,19 @@ use cheaphand_view::{Body, Entry, Menu};
 use gpui::base::input::{InputEvent, InputState, TextareaState};
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
-    PathPromptOptions, SharedString, Subscription, Task, UniformListScrollHandle, Window,
-    WindowAppearance, actions, div, px, svg,
+    App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
+    SharedString, Subscription, Task, UniformListScrollHandle, Window, WindowAppearance, actions,
+    div, px, svg,
 };
 use tca::LocalStore;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
-use self::review::Item;
 use self::talk::Pane;
 use crate::aside::Purpose;
 use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
-use crate::notes::Place;
 use crate::pair::Pairing;
 use crate::tree::Row;
 use crate::world::World;
@@ -75,6 +72,7 @@ actions!(
         ToggleTerminal,
         TogglePair,
         SendNotes,
+        AllChanges,
         Settings,
         Find,
         Models,
@@ -100,7 +98,6 @@ macro_rules! with {
 
 /// Binds the keys. Later ones win over those of the text boxes.
 pub fn bind_keys(cx: &mut App) {
-    #[cfg(feature = "review-base")]
     crate::parts::init(cx);
     const TALK: Option<&str> = Some("Composer > Input");
     const PICK: Option<&str> = Some("Picker");
@@ -159,8 +156,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, Some("Terminal")),
         KeyBinding::new(with!("shift-e"), TogglePair, SHELL),
         KeyBinding::new(with!("shift-e"), TogglePair, TALK),
-        KeyBinding::new(with!("enter"), SendNotes, Some("Note > Input")),
-        KeyBinding::new("escape", Escape, Some("Note > Input")),
+        KeyBinding::new(with!("shift-enter"), SendNotes, SHELL),
+        KeyBinding::new(with!("shift-r"), AllChanges, SHELL),
+        KeyBinding::new(with!("shift-r"), AllChanges, TALK),
         KeyBinding::new("enter", Send, ASK),
         KeyBinding::new("up", Up, ASK),
         KeyBinding::new("down", Down, ASK),
@@ -228,17 +226,10 @@ pub struct Shell {
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
-    /// The lines of the page and the comments between them, and what those were made of.
-    diff_list: ListState,
-    diff_rows: Rc<Vec<Item>>,
-    diff_of: u64,
-    #[cfg(feature = "review-base")]
+    /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
-    #[cfg(feature = "review-base")]
+    tickets: u64,
     runtime: Handle,
-    /// What is written on a line, and which line that is.
-    note: Entity<TextareaState>,
-    noted: Option<(Place, Option<u64>)>,
     ticking: bool,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -294,11 +285,6 @@ impl Shell {
         let ask = cx.new(|cx| InputState::new(window, cx));
         let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 14));
-        let note = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 12)
-                .placeholder("What about this line?")
-        });
         let seek_archive =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search the archive"));
         let subscriptions = vec![
@@ -313,12 +299,6 @@ impl Shell {
                 if matches!(e, InputEvent::Change) {
                     let text = m.read(cx).value().to_string();
                     this.send(Action::Intend { text, typed: true }, window, cx);
-                }
-            }),
-            cx.subscribe_in(&note, window, |this, m, e: &InputEvent, window, cx| {
-                if matches!(e, InputEvent::Change) {
-                    let text = m.read(cx).value().to_string();
-                    this.send(Action::Wrote(text), window, cx);
                 }
             }),
             cx.subscribe_in(&message, window, |this, m, e: &InputEvent, window, cx| {
@@ -397,15 +377,9 @@ impl Shell {
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
             terminal: terminal::Held::new(cx),
-            diff_list: ListState::new(0, ListAlignment::Top, px(400.)),
-            diff_rows: Rc::default(),
-            diff_of: 0,
-            #[cfg(feature = "review-base")]
             parts: None,
-            #[cfg(feature = "review-base")]
+            tickets: 0,
             runtime: runtime.clone(),
-            note,
-            noted: None,
             ticking: false,
             _tasks: tasks,
             _subscriptions: subscriptions,
@@ -558,7 +532,7 @@ impl Shell {
                 self.panes.entry(t.id).or_default().list.remeasure();
             }
             self.mind_beside(t.beside.as_ref(), window, cx);
-            self.mind_review(d, window, cx);
+            self.mind_parts(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
             pane.mind_news(c);
@@ -742,7 +716,7 @@ impl Shell {
     }
 
     /// Whether the end of the conversation shows, once that is laid out.
-    fn mind_end(&self, state: &ListState, window: &mut Window, cx: &mut Context<Self>) {
+    fn mind_end(&self, state: &gpui::ListState, window: &mut Window, cx: &mut Context<Self>) {
         let state = state.clone();
         cx.defer_in(window, move |this, window, cx| {
             let last = state.item_count().checked_sub(1);
@@ -782,9 +756,6 @@ impl Shell {
     fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         if self.asked.is_some() {
             return self.send(Action::Palette(None), window, cx);
-        }
-        if self.noted.is_some() {
-            return self.send(Action::DropNote, window, cx);
         }
         self.write_on(window, cx);
         if self.store.with_state(|d| d.archive.is_some()) {
@@ -923,6 +894,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AllChanges, window, cx| {
+                this.send(Action::AllChanges, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SendNotes, window, cx| {
                 this.send(Action::SendNotes, window, cx);

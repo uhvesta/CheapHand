@@ -149,7 +149,6 @@ impl Look {
     /// Has the text views and the selection go by it.
     pub fn install(&self, cx: &mut App) {
         // Its theme writes over ours, which is set after it.
-        #[cfg(feature = "review-base")]
         crate::parts::dress(self, cx);
         let theme = Theme::global_mut(cx);
         theme.appearance = if self.dark {
@@ -262,7 +261,6 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let found = ICONS.iter().find(|(p, _)| *p == path);
-        #[cfg(feature = "review-base")]
         if found.is_none() {
             return kb_app::assets::Assets.load(path);
         }
