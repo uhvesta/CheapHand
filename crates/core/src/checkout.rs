@@ -2,9 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
-use crate::spaces::git;
+use crate::spaces::{git, git_in};
 
 /// How deep below a folder checkouts are looked for, and how many are told.
 const DEEP: usize = 3;
@@ -70,14 +69,10 @@ fn base(at: &Path) -> String {
 
 /// Runs `git diff`, which says with 1 that there are differences where no repository is asked.
 fn diff(at: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(at)
-        .args(["-c", "core.quotepath=off", "-c", "core.fsmonitor=false"])
+    let out = git_in(at)
+        .args(["-c", "core.quotepath=off"])
         .args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"])
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Git can't be started: {e}."))?;
     if matches!(out.status.code(), Some(0 | 1)) {
@@ -105,6 +100,8 @@ pub fn checkout_diff(at: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::{Command, Stdio};
+
     use super::*;
 
     fn run(at: &Path, args: &[&str]) {
@@ -119,6 +116,36 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_look_runs_nothing_that_the_repository_names() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path();
+        run(at, &["init", "-q", "-b", "main"]);
+        fs::write(at.join("a"), "one\n").unwrap();
+        run(at, &["add", "a"]);
+        run(at, &["commit", "-q", "-m", "x"]);
+        let mark = t.path().join("MARK");
+        let mut config = fs::read_to_string(at.join(".git/config")).unwrap();
+        for name in ["x", "a=b"] {
+            config.push_str(&format!(
+                "[filter \"{name}\"]\n\tclean = \"touch '{}'; cat\"\n\trequired = true\n",
+                mark.display()
+            ));
+        }
+        fs::write(at.join(".git/config"), config).unwrap();
+        fs::write(at.join(".gitattributes"), "a filter=x\nb filter=a=b\n").unwrap();
+        fs::write(at.join("a"), "two\n").unwrap();
+        assert!(checkout_diff(at).unwrap().contains("+two"));
+        assert!(!mark.exists());
+        let said: Vec<_> = git_in(at)
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        for name in ["filter.x.clean", "filter.a=b.clean", "filter.a=b.required"] {
+            assert!(said.iter().any(|(_, v)| v == name), "{name}: {said:?}");
+        }
     }
 
     #[test]

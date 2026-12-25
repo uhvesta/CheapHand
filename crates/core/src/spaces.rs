@@ -131,19 +131,52 @@ pub fn spaces_left(home: &Path, gone: &[String], open: &[PathBuf]) -> Vec<PathBu
 }
 
 pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        // A repository's own settings may name a program for this to run.
-        .args(["-c", "core.fsmonitor=false"])
-        .arg("-C")
-        .arg(at)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = git_in(at).args(args).stderr(Stdio::null()).output().ok()?;
     let text = || String::from_utf8_lossy(&out.stdout).into_owned();
     out.status.success().then(text)
+}
+
+/// Git in the repository at `at`, without the programs that its own settings name for a look at its
+/// files: nobody was asked about those, and it may be a download.
+pub(crate) fn git_in(at: &Path) -> Command {
+    let plain = || {
+        let mut c = Command::new("git");
+        c.args(["-c", "core.fsmonitor=false"])
+            .arg("-C")
+            .arg(at)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::null());
+        c
+    };
+    let named = plain()
+        .args(["config", "--show-scope", "--name-only", "-z"])
+        .args(["--get-regexp", r"^filter\."])
+        .output();
+    let named = named.map(|o| o.stdout).unwrap_or_default();
+    let named = String::from_utf8_lossy(&named);
+    let named: Vec<&str> = named.split('\0').collect();
+    let theirs = named
+        .as_chunks()
+        .0
+        .iter()
+        .filter(|[scope, _]| matches!(*scope, "local" | "worktree"))
+        .map(|[_, name]| *name);
+    // In the environment, since a name with `=` in it can't be told by `-c`.
+    let had = std::env::var("GIT_CONFIG_COUNT").ok();
+    let mut n: usize = had.and_then(|n| n.parse().ok()).unwrap_or_default();
+    let mut c = plain();
+    for name in theirs {
+        let value = if name.ends_with(".required") {
+            "false"
+        } else {
+            ""
+        };
+        c.env(format!("GIT_CONFIG_KEY_{n}"), name)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+        n += 1;
+    }
+    c.env("GIT_CONFIG_COUNT", n.to_string());
+    c
 }
 
 /// What is in a space.
