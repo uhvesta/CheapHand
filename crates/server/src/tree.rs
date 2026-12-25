@@ -195,8 +195,8 @@ pub(crate) fn archive(
 }
 
 /// What would go for good with these sessions.
-pub(crate) fn lost_with(home: &Path, ids: &[String]) -> Losses {
-    let folders = spaces_left(home, ids);
+pub(crate) fn lost_with(home: &Path, ids: &[String], open: &[PathBuf]) -> Losses {
+    let folders = spaces_left(home, ids, open);
     Losses {
         losses: folders.iter().flat_map(|f| losses(f)).collect(),
         folders: folders.iter().map(|f| f.display().to_string()).collect(),

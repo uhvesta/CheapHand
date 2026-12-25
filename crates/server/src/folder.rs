@@ -43,6 +43,8 @@ pub(crate) enum Task {
     },
     Losses {
         sessions: Vec<String>,
+        /// The folders of the other open ones.
+        open: Vec<PathBuf>,
     },
     Pull {
         url: String,
@@ -146,7 +148,7 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             force,
             busy,
         } => json_of(tree::archive(home, &session, on, force, &busy)?),
-        Task::Losses { sessions } => json_of(tree::lost_with(home, &sessions)),
+        Task::Losses { sessions, open } => json_of(tree::lost_with(home, &sessions, &open)),
         Task::Pull { url, again } => json_of(tree::pull(home, env, &url, again)?),
         Task::Settings => json_of(describe_settings(&load(env)?)),
         Task::Set { key, value } => {

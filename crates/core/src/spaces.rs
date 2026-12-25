@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use cheaphand_text::plural;
@@ -28,6 +28,31 @@ const SECOND: [&str; 40] = [
 const TRIES: usize = 20;
 /// How deep checkouts are looked for in a space.
 const DEEP: usize = 6;
+
+/// Files and folders that a build or a package manager makes again.
+const MADE: [&str; 20] = [
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "venv",
+    ".venv",
+    "__pycache__",
+    ".cache",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".gradle",
+    ".next",
+    ".turbo",
+    "coverage",
+    "bazel-bin",
+    "bazel-out",
+    ".DS_Store",
+];
+const MADE_ENDS: [&str; 5] = [".pyc", ".o", ".log", ".class", ".egg-info"];
 
 fn spaces(home: &Path) -> PathBuf {
     // The way sessions' folders are written down: without links in it.
@@ -63,7 +88,13 @@ pub fn make_space(home: &Path) -> io::Result<PathBuf> {
 /// The space that `cwd` is, or is in.
 pub fn space_of(home: &Path, cwd: &Path) -> Option<PathBuf> {
     let all = spaces(home);
-    let name = cwd.strip_prefix(&all).ok()?.components().next()?;
+    let within = cwd.strip_prefix(&all).ok()?;
+    // With `..` in it, it would be another folder, such as the one around them all.
+    let plain = |c: Component| matches!(c, Component::Normal(_));
+    let name = within
+        .components()
+        .all(plain)
+        .then(|| within.iter().next())??;
     Some(all.join(name))
 }
 
@@ -81,8 +112,9 @@ pub fn drop_empty_space(home: &Path, cwd: &Path) {
     }
 }
 
-/// The spaces that go when `gone` are deleted: nobody else works in them.
-pub fn spaces_left(home: &Path, gone: &[String]) -> Vec<PathBuf> {
+/// The spaces that go when `gone` are deleted: nobody else works in them. `open` are the folders of
+/// other sessions that may not be saved yet.
+pub fn spaces_left(home: &Path, gone: &[String], open: &[PathBuf]) -> Vec<PathBuf> {
     let all = list_sessions(home);
     let mut out: Vec<PathBuf> = Vec::new();
     for s in all.iter().filter(|s| gone.contains(&s.id)) {
@@ -90,7 +122,8 @@ pub fn spaces_left(home: &Path, gone: &[String]) -> Vec<PathBuf> {
             continue;
         };
         let used = |o: &&crate::SessionInfo| !gone.contains(&o.id) && o.cwd.starts_with(&space);
-        if space.is_dir() && !out.contains(&space) && !all.iter().any(|o| used(&o)) {
+        let used = all.iter().any(|o| used(&o)) || open.iter().any(|o| o.starts_with(&space));
+        if space.is_dir() && !out.contains(&space) && !used {
             out.push(space);
         }
     }
@@ -99,6 +132,8 @@ pub fn spaces_left(home: &Path, gone: &[String]) -> Vec<PathBuf> {
 
 pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
+        // A repository's own settings may name a program for this to run.
+        .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(at)
         .args(args)
@@ -138,6 +173,29 @@ fn look(at: &Path, deep: usize, out: &mut Found) {
     }
 }
 
+/// What Git ignores in a checkout, but for what is made or fetched again. It is in no commit: often
+/// keys, or a database.
+fn ignored(at: &Path) -> Vec<String> {
+    let args = [
+        "-c",
+        "core.quotePath=false",
+        "status",
+        "--porcelain",
+        "--ignored",
+    ];
+    let all = git(at, &args).unwrap_or_default();
+    let made = |p: &str| {
+        let name = p
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default();
+        MADE.contains(&name) || MADE_ENDS.iter().any(|e| name.ends_with(e))
+    };
+    let all = all.lines().filter_map(|l| l.strip_prefix("!! "));
+    all.filter(|p| !made(p)).map(str::to_owned).collect()
+}
+
 /// What would be lost with a space: work in its checkouts that is nowhere else, and files that
 /// are in none.
 pub fn losses(space: &Path) -> Vec<String> {
@@ -161,6 +219,19 @@ pub fn losses(space: &Path) -> Vec<String> {
             // A bare one has no files.
             None if at.join(".git").exists() => said.push("Git can't read it".to_owned()),
             None => {}
+        }
+        let hidden = ignored(at);
+        match &hidden[..] {
+            [] => {}
+            [one] => said.push(format!("{one}, which Git ignores")),
+            many => {
+                let and = if many.len() > 3 { " …" } else { "" };
+                let first = many[..many.len().min(3)].join(", ");
+                said.push(format!(
+                    "{} that Git ignores: {first}{and}",
+                    plural(many.len(), "file")
+                ));
+            }
         }
         // The commits of a worktree are where its repository is.
         if *whole {
@@ -250,18 +321,26 @@ mod tests {
         assert_eq!(space_of(home, &a.join("x/y")), Some(a.clone()));
         assert_eq!(space_of(home, t.path()), None);
         assert_eq!(space_of(home, &spaces(home)), None);
+        for around in ["..", "../sessions", "x/../..", "x/.."] {
+            assert_eq!(space_of(home, &spaces(home).join(around)), None, "{around}");
+        }
         save(home, "1", &a);
         save(home, "2", &a.join("shop"));
         drop_empty_space(home, &a);
         assert!(a.exists());
         drop_empty_space(home, &b);
         assert!(!b.exists());
-        let gone = |ids: &[&str]| {
+        let gone = |ids: &[&str], open: &[PathBuf]| {
             let ids: Vec<_> = ids.iter().map(|i| (*i).to_owned()).collect();
-            spaces_left(home, &ids)
+            spaces_left(home, &ids, open)
         };
-        assert!(gone(&["1"]).is_empty());
-        assert_eq!(gone(&["1", "2"]), [a]);
+        assert!(gone(&["1"], &[]).is_empty());
+        assert_eq!(gone(&["1", "2"], &[]), std::slice::from_ref(&a));
+        // One that was only just opened there is in no list yet.
+        assert!(gone(&["1", "2"], &[a.join("shop")]).is_empty());
+        // A damaged file names no other folder.
+        save(home, "3", &spaces(home).join(".."));
+        assert!(gone(&["3"], &[]).is_empty());
     }
 
     #[test]
@@ -323,6 +402,22 @@ mod tests {
                 "tree: 1 uncommitted file",
                 "work/shop: 1 commit that is pushed nowhere",
             ]
+        );
+        // What Git ignores is nowhere else either, unless it is made again.
+        run(&shop, &["push", "-q", "origin", "main:kept"]);
+        fs::write(shop.join(".git/info/exclude"), ".env\ntarget\n*.db\n").unwrap();
+        fs::write(shop.join(".env"), "KEY=1").unwrap();
+        fs::create_dir(shop.join("target")).unwrap();
+        fs::write(shop.join("target/x"), "x").unwrap();
+        let of = |l: Vec<String>| l.into_iter().find(|l| l.starts_with("work/shop"));
+        assert_eq!(
+            of(losses(&space)).unwrap(),
+            "work/shop: .env, which Git ignores"
+        );
+        fs::write(shop.join("a.db"), "x").unwrap();
+        assert_eq!(
+            of(losses(&space)).unwrap(),
+            "work/shop: 2 files that Git ignores: .env, a.db"
         );
         remove_space(&space).unwrap();
         assert!(!space.exists());

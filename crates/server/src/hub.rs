@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cheaphand_core::{
     Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
-    load_about, make_space, remove_space, save_about, space_of,
+    list_sessions, load_about, losses, make_space, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -26,7 +26,7 @@ use crate::beside::beside_of;
 use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::notes::Notes;
-use crate::peer::Peer;
+use crate::peer::{Peer, Sender};
 use crate::shells::Shells;
 use crate::tree::{self, lost_with, pull};
 
@@ -43,6 +43,15 @@ const MOST_STRANGERS: usize = 16;
 
 /// How long clients may take to read what was sent to them.
 const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// Folders that go once their sessions are deleted.
+pub(crate) struct Clear {
+    folders: Vec<PathBuf>,
+    force: bool,
+    /// Who waits for the answer to the call `id`.
+    to: Sender,
+    id: Value,
+}
 
 /// What reaches the hub.
 pub(crate) enum Note {
@@ -65,6 +74,8 @@ pub(crate) enum Note {
     Ended {
         session: String,
     },
+    /// Sessions are deleted, and nobody else worked in their folders.
+    Clear(Clear),
     /// Work elsewhere changed what the list of sessions says.
     Changed,
     /// A shell of the user's wrote something, or is over.
@@ -230,6 +241,7 @@ impl Hub {
                 }
             }
             Note::Changed => self.announce(),
+            Note::Clear(c) => self.clear(c),
             Note::Happened { session, h } => {
                 let shows = h.agent.is_none()
                     && matches!(
@@ -491,10 +503,12 @@ impl Hub {
                     busy: busy.map(|(i, _)| i.clone()).collect(),
                 }
             }
-            "session.losses" => Task::Losses {
-                sessions: serde_json::from_value(p["sessions"].take())
-                    .map_err(|e| RpcError::bad(format!("session.losses: \"sessions\": {e}.")))?,
-            },
+            "session.losses" => {
+                let sessions: Vec<String> = serde_json::from_value(p["sessions"].take())
+                    .map_err(|e| RpcError::bad(format!("session.losses: \"sessions\": {e}.")))?;
+                let open = self.open_beside(&sessions);
+                Task::Losses { sessions, open }
+            }
             "about.change" => {
                 let session = text("session");
                 Task::About {
@@ -594,6 +608,43 @@ impl Hub {
         Ok(())
     }
 
+    /// Where the open sessions work that aren't among these.
+    fn open_beside(&self, ids: &[String]) -> Vec<PathBuf> {
+        let open = self.live.iter().filter(|(s, _)| !ids.contains(s));
+        open.map(|(_, l)| PathBuf::from(&l.cwd)).collect()
+    }
+
+    /// Takes the folders of deleted sessions away. It was looked before whether anything would be
+    /// lost, but that is a while ago: somebody may have begun to work there, or something is new.
+    fn clear(&self, c: Clear) {
+        let open = self.open_beside(&[]);
+        let (home, notes) = (self.s.home.clone(), self.notes.clone());
+        tokio::task::spawn_blocking(move || {
+            let r = c.folders.iter().try_for_each(|f| {
+                let within = |p: &Path| p.starts_with(f);
+                if open.iter().any(|o| within(o))
+                    || list_sessions(&home).iter().any(|s| within(&s.cwd))
+                {
+                    return Ok(());
+                }
+                let new = if c.force { Vec::new() } else { losses(f) };
+                if !new.is_empty() {
+                    let why = format!(
+                        "The sessions are deleted, but {} stays. This would be lost: {}.",
+                        f.display(),
+                        new.join("; ")
+                    );
+                    return Err(RpcError::failed(why));
+                }
+                remove_space(f).map_err(|e| {
+                    RpcError::failed(format!("{} can't be deleted: {e}.", f.display()))
+                })
+            });
+            c.to.send(&reply_of(&c.id, r.map(|()| json!({}))).into());
+            let _ = notes.send(Note::Changed);
+        });
+    }
+
     /// Deletes sessions, and the folders that were made for them once nobody else works there. What
     /// is nowhere else than in those only goes with `force`.
     fn delete(
@@ -627,6 +678,7 @@ impl Hub {
         let Some(p) = self.peers.get(&peer).map(|p| p.sender()) else {
             return Ok(());
         };
+        let open = self.open_beside(&ids);
         let (env, home, id, notes) = (
             self.env.clone(),
             self.s.home.clone(),
@@ -634,8 +686,8 @@ impl Hub {
             self.notes.clone(),
         );
         tokio::spawn(async move {
-            let of = (home.clone(), ids.clone());
-            let lost = tokio::task::spawn_blocking(move || lost_with(&of.0, &of.1)).await;
+            let of = (home, ids.clone());
+            let lost = tokio::task::spawn_blocking(move || lost_with(&of.0, &of.1, &open)).await;
             let lost = lost.unwrap_or_default();
             if !force && !lost.losses.is_empty() {
                 let why = format!("This would be lost: {}.", lost.losses.join("; "));
@@ -654,18 +706,16 @@ impl Hub {
                     }
                     None => Ok(json!({})),
                 });
-            let r = match r {
-                Ok(v) => tokio::task::spawn_blocking(move || {
-                    lost.folders.iter().try_for_each(|f| {
-                        remove_space(Path::new(f))
-                            .map_err(|e| RpcError::failed(format!("{f} can't be deleted: {e}.")))
-                    })
-                })
-                .await
-                .unwrap_or(Ok(()))
-                .map(|()| v),
-                e => e,
-            };
+            if r.is_ok() && !lost.folders.is_empty() {
+                let folders = lost.folders.iter().map(PathBuf::from).collect();
+                let _ = notes.send(Note::Clear(Clear {
+                    folders,
+                    force,
+                    to: p,
+                    id,
+                }));
+                return;
+            }
             p.send(&reply_of(&id, r).into());
             let _ = notes.send(Note::Changed);
         });

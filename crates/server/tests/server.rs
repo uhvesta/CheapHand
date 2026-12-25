@@ -1069,6 +1069,17 @@ async fn a_session_gets_a_folder_of_its_own() {
     assert!(std::path::Path::new(&cwd).exists());
     let e = delete(&b, false).await.unwrap_err();
     assert!(e.message.contains("would be lost: here"), "{}", e.message);
+    // One that nothing was said in yet is in no list, and works there all the same.
+    let quiet = OpenSession {
+        cwd: cwd.clone(),
+        ..nowhere()
+    };
+    let quiet = f.client.open(&quiet).await.unwrap().session;
+    assert_eq!(losses(vec![&b]).await.unwrap()["folders"], json!([]));
+    f.client.close(&quiet).await.unwrap();
+    while losses(vec![&b]).await.unwrap()["folders"] == json!([]) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     delete(&b, true).await.unwrap();
     assert!(!std::path::Path::new(&cwd).exists());
     r.end(&f).await;
