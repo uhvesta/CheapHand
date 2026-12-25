@@ -8,6 +8,7 @@ mod secrets;
 mod server;
 mod setup;
 mod show;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -95,11 +96,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     let h = Here { env, config, cwd };
     match cli.verb {
         None if cli.task.print.is_some() => return print::run(&h, &cli.task).await,
-        None => {
-            return Err(Stop::usage(
-                "The terminal UI isn't part of this build yet; use -p",
-            ));
-        }
+        None => return window::run(&h, &cli.task).await,
         Some(Verb::Serve { leave }) => server::serve(&h, leave).await?,
         Some(Verb::Stop) => server::stop(&h).await?,
         Some(Verb::Login) => return setup::login(&h).await,

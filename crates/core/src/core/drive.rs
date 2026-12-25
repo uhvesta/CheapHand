@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{Ask, Core, Fx, aside, schedule_of};
 use crate::json::Json;
-use crate::text::{duration, first_line};
+use crate::text::{first_line, span};
 
 /// What the session works toward.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,7 +463,7 @@ impl Core {
         let least = if once { 1 } else { 10 };
         let seconds = seconds.clamp(least, 30 * 86_400);
         let id = self.next_id();
-        let when = duration(seconds * 1000);
+        let when = span(seconds);
         fx.note(if once {
             format!("In {when} it is sent: {}", first_line(&text, 60))
         } else {

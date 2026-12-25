@@ -1,0 +1,204 @@
+//! What the keys do.
+
+use cheaphand_view::{Chat, Leaving};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+use crate::screen::Screen;
+
+pub(crate) const HELP: &str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages and Ctrl-R looks through them.
+Esc stops the model, and twice goes back to an earlier message. A message sent while it works reaches it at its next step; Ctrl-Q sends one once the turn is over.
+Shift-Tab goes through chat, plan and autopilot. Ctrl-P switches what runs without asking.
+!COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself. Ctrl-B moves the model's running command into the background.
+@ offers the project's files. A picture named that way is sent, and so is one that is dropped here or that Ctrl-V takes from the clipboard.
+Click a command or a thought to open or fold it, and drag over text to copy it. Tab goes from one to the next: Enter opens it, Ctrl-Y copies it. Ctrl-Y alone copies the last answer.
+Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
+Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
+
+/// What a key wants of the program around the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    Nothing,
+    /// Draw all of the window anew.
+    Repaint,
+    /// Stop, until the shell brings this back.
+    Suspend,
+    /// Open the message in the user's editor.
+    Edit,
+    /// Take a picture from the clipboard.
+    Picture,
+}
+
+impl Screen {
+    pub fn paste(&mut self, text: &str) {
+        self.editor.insert(&Chat::pasted(text));
+        self.typed();
+    }
+
+    pub fn key(&mut self, k: KeyEvent) -> Act {
+        if k.kind == KeyEventKind::Release {
+            return Act::Nothing;
+        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        if ctrl && k.code == KeyCode::Char('y') {
+            self.copy_best();
+            return Act::Nothing;
+        }
+        self.selection = None;
+        if ctrl && let KeyCode::Char(c) = k.code {
+            match c {
+                'c' => self.chat.interrupt(),
+                'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
+                'f' => self.chat.find(""),
+                'o' => self.show_all(),
+                'p' => self.chat.next_permissions(),
+                'r' => self.chat.look_through_history(),
+                'q' => self.submit(true),
+                'b' if self.editor.is_empty() => self.chat.to_background(),
+                'l' => return Act::Repaint,
+                'z' => return Act::Suspend,
+                'g' => return Act::Edit,
+                'v' => return Act::Picture,
+                _ => {
+                    self.edit(k, ctrl, alt);
+                }
+            }
+            return Act::Nothing;
+        }
+        match k.code {
+            KeyCode::PageUp | KeyCode::PageDown => {
+                let page = self.page.saturating_sub(2).max(1);
+                self.scroll(page, k.code == KeyCode::PageUp);
+                return Act::Nothing;
+            }
+            KeyCode::BackTab => {
+                self.chat.next_mode();
+                return Act::Nothing;
+            }
+            _ => {}
+        }
+        if self.chat.menu.is_some() && self.menu_key(k) {
+            return Act::Nothing;
+        }
+        if self.editor.is_empty() && !alt && self.empty_key(k) {
+            return Act::Nothing;
+        }
+        self.edit(k, ctrl, alt);
+        Act::Nothing
+    }
+
+    /// A key while a list is in view. `false` when it is for the message box.
+    fn menu_key(&mut self, k: KeyEvent) -> bool {
+        let Some(m) = &mut self.chat.menu else {
+            return false;
+        };
+        match k.code {
+            KeyCode::Up => m.step(true),
+            KeyCode::Down => m.step(false),
+            KeyCode::Esc => self.chat.escape(),
+            KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
+            KeyCode::Tab if m.typed => self.chat.complete(),
+            KeyCode::Tab => m.step(false),
+            KeyCode::Char(c) if m.seek(Some(c)) => {}
+            KeyCode::Backspace if m.sought.is_some() => {
+                if !m.seek(None) {
+                    self.chat.menu = None;
+                }
+            }
+            _ if m.typed => return false,
+            // Typing goes back to the message.
+            _ => {
+                self.chat.menu = None;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A key while the message box is empty, which then can mean the transcript or a question.
+    fn empty_key(&mut self, k: KeyEvent) -> bool {
+        match (k.code, self.cursor) {
+            (KeyCode::Tab, _) | (KeyCode::Up, Some(_)) => self.step(true),
+            (KeyCode::Down, Some(_)) => self.step(false),
+            (KeyCode::Enter | KeyCode::Char(' '), Some(i)) => self.fold(i),
+            (KeyCode::Esc, Some(_)) => self.cursor = None,
+            (KeyCode::End, _) if self.up > 0 => self.up = 0,
+            (KeyCode::Home, _) if self.total > self.page => self.up = self.total,
+            _ if self.chat.questions.is_empty() => return false,
+            (KeyCode::Up, None) => self.chat.step_answer(true),
+            (KeyCode::Down, None) => self.chat.step_answer(false),
+            (KeyCode::Enter, None) => {
+                self.chat.answer(self.chat.answer_at);
+            }
+            (KeyCode::Char(c), _) => return self.chat.answer_key(c),
+            _ => return false,
+        }
+        true
+    }
+
+    fn submit(&mut self, queue: bool) {
+        self.up = 0;
+        self.cursor = None;
+        self.chat.submit(queue);
+    }
+
+    /// A key for the message box.
+    fn edit(&mut self, k: KeyEvent, ctrl: bool, alt: bool) {
+        let width = self.input.2;
+        let e = &mut self.editor;
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        match k.code {
+            KeyCode::Enter if shift || alt || ctrl => e.insert("\n"),
+            KeyCode::Enter => {
+                // As in a shell, a backslash at the end goes on in a new line.
+                if e.caret() == e.text().len() && e.text().ends_with('\\') {
+                    e.backspace();
+                    e.insert("\n");
+                } else {
+                    return self.submit(false);
+                }
+            }
+            KeyCode::Esc => return self.chat.escape(),
+            KeyCode::Backspace if alt || ctrl => e.delete_word_left(),
+            KeyCode::Backspace => e.backspace(),
+            KeyCode::Delete if alt || ctrl => e.delete_word_right(),
+            KeyCode::Delete => e.delete(),
+            KeyCode::Left if alt || ctrl => e.word_left(),
+            KeyCode::Right if alt || ctrl => e.word_right(),
+            KeyCode::Left => e.left(),
+            KeyCode::Right => e.right(),
+            KeyCode::Home => e.home(),
+            KeyCode::End => e.end(),
+            KeyCode::Up | KeyCode::Down => {
+                let up = k.code == KeyCode::Up;
+                if !e.vertical(up, width) {
+                    self.chat.recall(up);
+                    return;
+                }
+            }
+            KeyCode::Char(c) if ctrl => match c {
+                'a' => e.home(),
+                'e' => e.end(),
+                'b' => e.left(),
+                'd' => e.delete(),
+                'h' => e.delete_word_left(),
+                'j' => e.insert("\n"),
+                'k' => e.cut_to_end(),
+                'u' => e.cut_to_start(),
+                'w' => e.cut_word(),
+                '_' | '-' | '/' | '7' => e.undo(),
+                _ => return,
+            },
+            KeyCode::Char(c) if alt => match c {
+                'b' => e.word_left(),
+                'f' => e.word_right(),
+                'd' => e.delete_word_right(),
+                'y' => e.put_back(),
+                _ => return,
+            },
+            KeyCode::Char(c) => e.insert(c.encode_utf8(&mut [0; 4])),
+            _ => return,
+        }
+        self.typed();
+    }
+}

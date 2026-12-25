@@ -22,6 +22,14 @@ rust_binary(
     deps = all_crate_deps(normal = True),
 )
 
+# A project and a scripted model to try a front end with.
+rust_binary(
+    name = "demo",
+    testonly = True,
+    srcs = ["src/bin/demo.rs"],
+    deps = all_crate_deps(normal = True) + [":testkit"],
+)
+
 rust_test(
     name = "engine",
     srcs = ["tests/engine.rs"],

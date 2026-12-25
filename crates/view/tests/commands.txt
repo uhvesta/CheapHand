@@ -1,0 +1,150 @@
+/help
+    always: · (keys)
+/model
+    always: · Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in "models" of the provider in the settings file.
+/model other high
+    new, after two turns, forked, rewound: · The model is now other with high effort, in this session.
+    while it works, while it asks: · The model changes to other once this turn is over.
+/model scripted default
+    new, after two turns, forked, rewound: · The model is now scripted, here and in new sessions.
+    while it works, while it asks: · The model changes to scripted once this turn is over.
+/model a b c
+    always: ! /model takes a name, an effort, and default to use it in new sessions too. Without any it lists the models.
+/effort
+    always: [How hard scripted thinks: 4 lines, default]
+/effort high
+    new, after two turns, forked, rewound: · The model is now scripted with high effort, in this session.
+    while it works, while it asks: · The model changes to scripted once this turn is over.
+/effort none
+    new, after two turns, forked, rewound: · The model is now scripted, in this session.
+    while it works, while it asks: · The model changes to scripted once this turn is over.
+/mode
+    always: [How it works: 3 lines, chat]
+/mode plan
+    always: (Plan mode: it looks around and writes a plan first.)
+/mode chat
+    always: (Chat mode: it does what you ask, and stops.)
+/mode x
+    always: ! Sorry, there is no mode "x"; it can be chat, plan or autopilot.
+/goal
+    always: · No goal is set. /goal GOAL sets one: the model works until a check after each turn finds it met.
+/goal off
+    always: · There is no goal any more.
+/goal resume
+    always: · There is no goal to go on with. Set one with /goal.
+/permissions
+    always: [What runs without asking: 5 lines, ask]
+/permissions edits
+    new, after two turns, while it works, forked, rewound: · Permissions: Change files in this project without asking.
+    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Change files in this project without asking.)
+/permissions x
+    always: ! Sorry, there is no mode "x"; it can be ask, edits, auto, all or never.
+/yolo
+    always: · Everything runs without asking now, as you. /permissions ask changes that back.
+/yolo
+    always: · Permissions: Ask before anything that may change something.
+/allow bash(npm test:*)
+    always: [What runs without asking: 6 lines, ask]
+/deny
+    always: ! Give it a rule: /deny [project|everywhere] RULE, such as bash(npm test:*) or server/tool.
+/ask bash(
+    always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
+/settings
+    always: [Settings: 33 lines, model]
+/settings compact_at 60%
+    always: [Settings: 33 lines, model]
+/settings compact_at much
+    always: ! "compact_at": "much" is no limit; write a share such as 60%, or tokens such as 400k.
+/settings nothing 1
+    always: ! There is no setting "nothing". /settings lists them.
+/settings theme
+    always: [theme: 3 lines, auto]
+/rewind
+    new: · There is nothing to go back to yet.
+    after two turns, forked: [Go back to before which message?: 2 lines, and now?]
+    while it works: [Go back to before which message?: 3 lines, wait]
+    while it asks: [Go back to before which message?: 3 lines, touch it]
+    rewound: [Go back to before which message?: 2 lines, Take back the last rewind]
+/undo
+    new: · There is nothing to undo yet.
+    after two turns, forked, rewound: [Back to before: write numbers: 1 lines, Files only]
+    while it works: · The model is working. Stop it first, with Esc.
+    while it asks: [Back to before: touch it: 1 lines, Files only]
+/fork
+    new: · There is nothing to fork yet.
+    after two turns, forked: [Copy the conversation from where?: 3 lines, From here, with everything so far]
+    while it works, while it asks: [Copy the conversation from where?: 4 lines, From here, with everything so far]
+    rewound: [Copy the conversation from where?: 2 lines, From here, with everything so far]
+/diff
+    new: · No files were changed in this session.
+    after two turns, while it works, while it asks, forked, rewound: shows it
+/btw what is this?
+    always: aside: A test.
+/context
+    new: context in 2 parts
+    after two turns, while it works, while it asks, forked, rewound: context in 3 parts
+/usage
+    new, forked, rewound: · Context: SOME of 128k tokens. This session sent 0 (0 from cache) and got 0.
+    after two turns: · Context: SOME of 128k tokens. This session sent 300 (0 from cache) and got 30.
+    while it works: · Context: SOME of 128k tokens. This session sent 400 (0 from cache) and got 40.
+    while it asks: · Context: SOME of 128k tokens. This session sent 500 (0 from cache) and got 50.
+/copy
+    new: (There is nothing to copy yet.)
+    after two turns, while it works, forked: copied "They are still there." | (Copied the last answer.)
+    while it asks: copied "(the script is over)" | (Copied the last answer.)
+    rewound: copied "Three numbers:\n```\n1 2 3\n```" | (Copied the last answer.)
+/copy code
+    new: (No answer has a code block.)
+    after two turns, while it works, while it asks, forked, rewound: copied "1 2 3" | (Copied the code block.)
+/copy output
+    new: (There is nothing to copy yet.)
+    after two turns, while it works, while it asks, forked, rewound: copied "1\n2\n3" | (Copied the last output.)
+/copy command
+    new: (There is nothing to copy yet.)
+    after two turns, forked, rewound: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)
+    while it works: copied "sleep 60" | (Copied the last command.)
+    while it asks: copied "touch asked" | (Copied the last command.)
+/copy that
+    always: ! /copy takes code, output or command, or nothing for the last answer.
+/find zebra
+    always: (Nothing here says "zebra".)
+/find numbers
+    new: (Nothing here says "numbers".)
+    after two turns, while it works, while it asks, rewound: (1 of 2 from the end. Ctrl-F goes to the one before.)
+    forked: (1 of 3 from the end. Ctrl-F goes to the one before.)
+/rename
+    always: ! Give it a name: /rename NAME.
+/rename A name
+    always: · This session is called "A name" now.
+/export
+    always: · Wrote the conversation to ~/work/A-name.md.
+/tasks
+    always: · No command runs in the background.
+/every 10m look
+    always: · Every 10m it is sent, while this session is open: look
+/every look
+    always: ! Say when and what: /every 10m MESSAGE. Times are like 90s, 10m, 2h or 1h30m.
+/schedules
+    always: [Scheduled messages: 1 lines, look]
+/queue
+    always: · No message waits. While the model works, Ctrl-Q sends one once the turn is over.
+/add-dir
+    always: ! Name a folder: /add-dir FOLDER.
+/add-dir /nowhere
+    always: ! There is no folder /nowhere.
+/skills
+    always: · There are no skills here. Put them in ~/.agents/skills/NAME/SKILL.md or this project's .agents/skills.
+/agents
+    always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
+/plugins
+    always: · There are no plugins here. Add one in a shell with cheaphand plugin add SOURCE.
+/mcp
+    always: · No MCP servers are set up here. Add one in a shell with cheaphand mcp add NAME COMMAND.
+/trust
+    new, after two turns, while it asks, forked, rewound: · This folder is trusted already.
+    while it works: · The model is working; stop it first.
+/resume
+    new, after two turns, while it works, while it asks: [This folder has no other sessions: 1 lines, Sessions of every folder]
+    forked, rewound: [1 other session in this folder: 2 lines, write numbers]
+/nope
+    always: ! There is no command /nope. /help lists them.

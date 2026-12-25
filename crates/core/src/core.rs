@@ -26,10 +26,10 @@ use permit::Pending;
 use swap::{Stage, Withheld};
 
 use crate::config::expand_home;
-use crate::images::images_in;
 use crate::limits::CompactRules;
 use crate::rules::{Ground, Rules};
 use crate::store::session_dir;
+use crate::text::images_in;
 use crate::text::{count, duration, first_line};
 use crate::transcript::{Item, encode};
 

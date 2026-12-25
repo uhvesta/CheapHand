@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 cheaphand-protocol.workspace = true
+cheaphand-text.workspace = true
 copilot-sdk.workspace = true
 jiff.workspace = true
 rustix.workspace = true

@@ -1,0 +1,24 @@
+//! What a front end shows and does, whatever it is drawn with: the conversation, what waits for the
+//! user, the lists to pick from and the slash commands. It does no I/O. What the server says and
+//! what the user does go into a [`Chat`], and what is to be done about it comes out as [`Effect`]s.
+
+mod chat;
+mod code;
+mod commands;
+mod entry;
+mod find;
+mod history;
+mod menu;
+mod show;
+
+pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};
+pub use code::{Token, highlight};
+pub use commands::{Builtin, builtins};
+pub use entry::{Body, Call, CallState, Entry, Step};
+pub use find::Found;
+pub use history::History;
+pub use menu::{Item, Menu, Pick};
+pub use show::{clean, code_blocks, plain_command, plain_text, tail_lines};
+
+pub use chat::ask::Ask;
+pub use chat::questions::{Asked, Choice, Subject};

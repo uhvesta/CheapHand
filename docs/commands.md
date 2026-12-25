@@ -7,73 +7,53 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/help` | Keys and commands |
 | `/model [NAME [EFFORT]] [default]` | Pick or name a model |
 | `/effort [LEVEL] [default]` | How hard the model thinks |
+| `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
+| `/plan [TASK]` | Look around and write a plan first |
+| `/autopilot [TASK]` | Go on until the task is done |
+| `/goal [GOAL\|resume\|off]` | Work until a check finds this met |
+| `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the rules; Ctrl-P switches |
+| `/allow [project\|everywhere] RULE` | Let this run without asking |
+| `/ask [project\|everywhere] RULE` | Always ask about this |
+| `/deny [project\|everywhere] RULE` | Never run this |
+| `/yolo` | Run everything without asking, or stop doing so |
 | `/settings [KEY VALUE]` | See and change the settings |
 | `/new` | Start a new session |
 | `/resume` | Go on with an earlier session |
-| `/copy [code\|output\|command]` | Copy the last answer, or part of it |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/undo` | Put back the files the last turn changed |
-| `/find WORDS` | Look for words in the conversation, the last first |
-| `/diff` | What the last turn changed in the files |
 | `/fork` | Go on in a copy, from here or an earlier message |
+| `/diff` | What the last turn changed in the files |
+| `/review [WHAT]` | Look for bugs in the changes here |
+| `/init` | Write an AGENTS.md for this project |
+| `/btw QUESTION` | Ask on the side, outside the conversation |
 | `/compact [WHAT TO KEEP]` | Summarize to free up context |
+| `/context` | What fills the context |
+| `/usage` | Tokens of this session |
+| `/copy [code\|output\|command]` | Copy the last answer, or part of it |
+| `/find WORDS` | Look for words in the conversation, the last first |
 | `/rename NAME` | Name this session |
 | `/export [FILE]` | Write the conversation to a Markdown file |
+| `/tasks` | Commands in the background |
+| `/every TIME MESSAGE` | Send a message again and again, such as /every 10m |
+| `/after TIME MESSAGE` | Send a message once, later |
+| `/schedules` | Messages that are sent later |
+| `/queue` | Messages that wait for the turn to end |
+| `/add-dir FOLDER` | Another folder that belongs to the work |
 | `/skills` | List the skills (/NAME runs one) |
-| `/plugins` | List the plugins |
 | `/agents` | List the named sub-agents |
-| `/mcp` | List the MCP servers |
-| `/trust` | Load this project's skills and rules |
-| `/yolo` | Stop asking before commands |
-| `/usage` | Tokens of this session |
-| `/login` | Sign in to GitHub Copilot with a code, or use the sign-in that `gh auth login` made meanwhile. Says who is signed in, and when a restart is needed |
+| `/plugins` | List the plugins |
+| `/mcp` | The MCP servers: sign in, turn on and off |
+| `/trust` | Load this project's instructions, skills and servers |
+| `/login` | Sign in to GitHub Copilot |
 | `/detach` | Leave while the model goes on |
 | `/quit` | End the session and leave |
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 
+Some answer to the names they have elsewhere: `/exit` for `/quit`, `/clear` for `/new`, `/reset` for `/new`, `/continue` for `/resume`, `/sessions` for `/resume`, `/branch` for `/fork`, `/config` for `/settings`, `/models` for `/model`, `/allow-all` for `/yolo`, `/cost` for `/usage`, `/stats` for `/usage`, `/loop` for `/every`, `/search` for `/find`, `/bashes` for `/tasks`, `/signin` for `/login`, `/checkpoint` for `/rewind`.
+
 ## What was tried
 
-Each command below was typed into the real terminal UI, in tmux, on the real Copilot runtime with a scripted model, and what the screen then said was compared with what it should. ✓ means that it did what it should there, which for some is to say why it can't be done now: a rewind, a fork and a summary wait until the model is done, and a model picked while it works is used from the next turn on. The commands in a column were typed one after the other in one session.
-
-| |New|After two turns|While it works|While it asks|Resumed|Forked|Rewound|Not signed in|
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `/help` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/model` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/model NAME` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/model NAME default` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/model (unknown)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/effort` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/effort LEVEL` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/effort (too much)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/settings` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/settings KEY VALUE` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/settings (bad value)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/settings (bad key)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/rewind` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/undo` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/fork` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/find WORDS` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/diff` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/compact` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/rename NAME` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/rename (nothing)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/export` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/resume` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/copy` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/copy code` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/copy (bad)` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/skills` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/plugins` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/agents` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/mcp` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/usage` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/trust` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/yolo` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/yolo again` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/login` |✓|✓|✓|✓|✓|✓|✓|✓|
-| `/nope` |✓|✓|✓|✓|✓|✓|✓|✓|
-
-`/new`, `/detach` and `/quit` leave the session, so they were tried apart, and so was `/model` with a list as GitHub Copilot sends it, in [`options_tests.blood`](../tui/options_tests.blood): names, sizes, prices, efforts, and models that are turned off.
+A test types each command into a real session, with the real Copilot runtime and a scripted model, in six situations: a new session, after two turns, while the model works, while a command waits for a yes, after a fork and after a rewind. [What came of each](../crates/view/tests/commands.txt) is kept in the repository, and the test fails when any of it changes. `/login` is left out there because it asks GitHub for a code, and the ones that begin a turn or leave the session have a test of their own.
 
 Not tried, because it takes an account: signing in with a real code, the list of models of a real account, and a turn of a real model.

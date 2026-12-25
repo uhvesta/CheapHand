@@ -85,7 +85,7 @@ impl World {
         let at = |n: &str| self.path(n).display().to_string();
         let path = std::env::var("PATH").unwrap_or_default();
         [
-            ("HOME", at("")),
+            ("HOME", self.dir.path().display().to_string()),
             ("CHEAPHAND_HOME", at("home")),
             ("COPILOT_HOME", at("copilot")),
             ("SCRIPTED_KEY", "none".to_owned()),

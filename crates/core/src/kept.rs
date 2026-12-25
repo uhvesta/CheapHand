@@ -1,13 +1,12 @@
 //! Rules that outlast a session: the user's own in the settings, and those for one project in
 //! `projects.json` of cheaphand's folder, so that a project's files never hold what one user allowed.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use cheaphand_protocol::{Keep, Rule, Verdict};
 use serde_json::{Map, Value, json};
 
-use crate::config::{Config, ConfigError, make_home, read_object, write_whole};
+use crate::config::{Config, ConfigError, hold, make_home, read_object, write_whole};
 use crate::json::Json;
 
 fn projects(home: &Path) -> PathBuf {
@@ -49,23 +48,22 @@ pub(crate) fn keep_rule(
     rule: &Rule,
     remove: bool,
 ) -> Result<(), ConfigError> {
-    make_home(&c.home);
-    // Two sessions may do this at once, and neither may lose the other's.
-    let lock = File::create(c.home.join("rules.lock")).ok();
-    if let Some(l) = &lock {
-        let _ = l.lock();
-    }
     let name = list_of(rule.verdict);
+    let of = |v: &Value| {
+        let had = v.as_array().into_iter().flatten().filter_map(Value::as_str);
+        changed(had.map(str::to_owned).collect(), &rule.rule, remove)
+    };
     if rule.keep == Keep::User {
-        let now = Value::Object(read_object(&c.path())?.unwrap_or_default());
-        return c.save_key(name, json!(changed(now.texts(name), &rule.rule, remove)));
+        return c.change_key(name, |now| json!(of(now)));
     }
+    make_home(&c.home);
+    let _held = hold(&c.home);
     let path = projects(&c.home);
     let mut all = read_object(&path)?.unwrap_or_default();
     let own = all
         .entry(root.to_string_lossy())
         .or_insert_with(|| Value::Object(Map::new()));
-    own[name] = json!(changed(own.texts(name), &rule.rule, remove));
+    own[name] = json!(of(own.at(name)));
     let text = serde_json::to_string_pretty(&all).unwrap_or_default();
     write_whole(&path, &format!("{text}\n")).map_err(|source| ConfigError::Write { path, source })
 }

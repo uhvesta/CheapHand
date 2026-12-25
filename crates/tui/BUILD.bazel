@@ -1,0 +1,24 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "tui",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "cheaphand_tui",
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + [
+        "//crates/client",
+        "//crates/protocol",
+        "//crates/text",
+        "//crates/view",
+    ],
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+)
+
+rust_test(
+    name = "unit",
+    # The windows that the tests compare with.
+    compile_data = ["src/screens.txt"],
+    crate = ":tui",
+    deps = all_crate_deps(normal_dev = True),
+)

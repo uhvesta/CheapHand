@@ -1,0 +1,258 @@
+//! One thing in the conversation.
+
+use cheaphand_protocol::{ContextPart, FileChange};
+use cheaphand_text::{duration, first_line};
+
+use crate::show::clean;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CallState {
+    /// It waits for the user's yes.
+    Asking,
+    #[default]
+    Running,
+    Done,
+    Failed,
+    /// The user or a rule said no.
+    Denied,
+}
+
+/// A tool call of a sub-agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Step {
+    pub id: String,
+    pub tool: String,
+    pub args: String,
+    pub state: CallState,
+    pub output: String,
+}
+
+/// A tool call, or a command of the user's, whose tool is `!`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Call {
+    pub id: String,
+    pub tool: String,
+    pub args: String,
+    pub state: CallState,
+    pub output: String,
+    pub ms: u64,
+    /// What the sub-agent did, where this is the call that started it.
+    pub steps: Vec<Step>,
+}
+
+impl Call {
+    pub fn is_shell(&self) -> bool {
+        self.tool == "bash" || self.tool == "!"
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.tool == "agent"
+    }
+
+    /// The command, or the tool and what it is given.
+    pub fn head(&self) -> String {
+        let known = self.is_shell() || self.is_agent() || self.tool == "ask";
+        match (known, self.args.trim_end()) {
+            (true, args) if !args.is_empty() => args.to_owned(),
+            (_, "") => self.tool.clone(),
+            (_, args) => format!("{} {args}", self.tool),
+        }
+    }
+
+    /// The output, and a line on how it ended, which a command that went well and quickly doesn't
+    /// get.
+    pub fn result(&self) -> (&str, String) {
+        match self.state {
+            CallState::Denied if self.output.is_empty() => return ("", "not run".to_owned()),
+            CallState::Denied => {
+                return ("", format!("not run: {}", first_line(&self.output, 200)));
+            }
+            CallState::Asking | CallState::Running => return (&self.output, String::new()),
+            CallState::Done | CallState::Failed => {}
+        }
+        let took = if self.ms >= 1000 {
+            duration(self.ms)
+        } else {
+            String::new()
+        };
+        if !(self.is_shell() || self.is_agent()) {
+            let failed =
+                took.is_empty() && self.state == CallState::Failed && self.output.trim().is_empty();
+            return (
+                &self.output,
+                if failed { "failed".to_owned() } else { took },
+            );
+        }
+        // The last line of a command's output, and of an agent's answer, says how it ended.
+        let t = self.output.trim_end();
+        let (body, last) = t.rsplit_once('\n').unwrap_or(("", t));
+        // In a session that is read back it is what the model was told.
+        let told = last
+            .strip_prefix('[')
+            .and_then(|l| l.split_once("; context "));
+        let status = match told {
+            Some((head, _)) => head.replace(',', " ·"),
+            None if took.is_empty() => last.to_owned(),
+            None => format!("{last} · {took}"),
+        };
+        let dull = self.state == CallState::Done
+            && took.is_empty()
+            && (status == "exit 0" || status.starts_with("exit 0 · 0."));
+        (body, if dull { String::new() } else { status })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    /// What a new session begins with.
+    Hello,
+    User(String),
+    Answer(String),
+    Thinking(String),
+    Call(Call),
+    Note(String),
+    Error(String),
+    /// The files a turn changed. The diff is there once it was asked for.
+    Changed {
+        turn: String,
+        files: Vec<FileChange>,
+        diff: String,
+    },
+    Summary {
+        head: String,
+        text: String,
+    },
+    /// A question on the side.
+    Aside {
+        question: String,
+        answer: String,
+    },
+    /// What fills the context.
+    Context {
+        parts: Vec<ContextPart>,
+        limit: u64,
+        compact_at: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// Tells it from every other entry of this front end.
+    pub key: u64,
+    /// Changes whenever it does, so that what was drawn of it can be kept until then.
+    pub rev: u64,
+    /// Pieces are still coming.
+    pub live: bool,
+    /// The user opened or folded it. Otherwise it goes with the rest.
+    pub open: Option<bool>,
+    pub body: Body,
+}
+
+impl Entry {
+    /// Whether there is more to it than what shows at first.
+    pub fn folds(&self) -> bool {
+        matches!(
+            self.body,
+            Body::Call(_) | Body::Thinking(_) | Body::Changed { .. } | Body::Summary { .. }
+        )
+    }
+
+    pub fn call(&self) -> Option<&Call> {
+        match &self.body {
+            Body::Call(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn call_mut(&mut self) -> Option<&mut Call> {
+        match &mut self.body {
+            Body::Call(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// What copying it takes, and what to call that.
+    pub fn source(&self) -> (String, &'static str) {
+        match &self.body {
+            Body::Changed { diff, files, .. } if diff.is_empty() => {
+                let names: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+                (names.join("\n"), "the names")
+            }
+            Body::Changed { diff, .. } => (diff.clone(), "the diff"),
+            Body::Call(c) => match c.result().0 {
+                "" => (c.args.clone(), "the command"),
+                body => (clean(body).into_owned(), "the output"),
+            },
+            Body::Answer(t) => (t.clone(), "the answer"),
+            Body::Aside { answer, .. } => (answer.clone(), "the answer"),
+            Body::User(t) | Body::Thinking(t) | Body::Note(t) | Body::Error(t) => {
+                (t.clone(), "the block")
+            }
+            Body::Summary { text, .. } => (text.clone(), "the summary"),
+            Body::Hello => (String::new(), ""),
+            Body::Context { parts, .. } => {
+                let rows: Vec<_> = parts
+                    .iter()
+                    .map(|p| format!("{} {}", p.name, p.tokens))
+                    .collect();
+                (rows.join("\n"), "the block")
+            }
+        }
+    }
+
+    /// The texts that a search looks through.
+    pub(crate) fn texts(&self) -> Vec<&str> {
+        match &self.body {
+            Body::Hello | Body::Context { .. } => Vec::new(),
+            Body::User(t)
+            | Body::Answer(t)
+            | Body::Thinking(t)
+            | Body::Note(t)
+            | Body::Error(t) => vec![t],
+            Body::Call(c) => vec![&c.args, &c.output],
+            Body::Changed { diff, files, .. } if diff.is_empty() => {
+                files.iter().map(|f| f.path.as_str()).collect()
+            }
+            Body::Changed { diff, .. } => vec![diff],
+            Body::Summary { text, .. } => vec![text],
+            Body::Aside { question, answer } => vec![question, answer],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bash(state: CallState, output: &str, ms: u64) -> Call {
+        Call {
+            tool: "bash".into(),
+            args: "ls".into(),
+            state,
+            output: output.into(),
+            ms,
+            ..Call::default()
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_command_shows_when_it_says_something() {
+        use CallState::{Denied, Done, Failed, Running};
+        for (c, body, status) in [
+            (bash(Done, "a\nexit 0", 20), "a", ""),
+            (bash(Done, "a\nexit 0", 2000), "a", "exit 0 · 2.0s"),
+            (bash(Failed, "exit 3", 20), "", "exit 3"),
+            (bash(Running, "a\nb", 0), "a\nb", ""),
+            (bash(Denied, "", 0), "", "not run"),
+            (bash(Denied, "use rg", 0), "", "not run: use rg"),
+            (
+                bash(Done, "a\n[exit 0, 3.1s; context 1k of 200k tokens]", 0),
+                "a",
+                "exit 0 · 3.1s",
+            ),
+        ] {
+            let (b, s) = c.result();
+            assert_eq!((b, s.as_str()), (body, status));
+        }
+    }
+}

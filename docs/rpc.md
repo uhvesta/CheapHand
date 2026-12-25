@@ -5,7 +5,7 @@
 - **Address:** the Unix socket `~/.cheaphand/server.sock` (or `$CHEAPHAND_HOME/server.sock`). Only the user who started it can open it (mode `0600`); it never listens on the network. That matters, because whoever can open it can run commands as you.
 - **Format:** [JSON-RPC 2.0](https://www.jsonrpc.org/specification), one UTF-8 JSON object per line in both directions, with no batches.
 - **Lifetime:** the UI starts a server by itself when none runs, with `cheaphand serve --leave`, which exits five seconds after the last client and session are gone. `cheaphand serve` stays until Ctrl-C or `cheaphand stop`. One folder has one server.
-- **Protocol:** version 1, in `server.info`. New events, fields and methods can appear within a version, so ignore what you don't know.
+- **Protocol:** version 2, in `server.info`. New events, fields and methods can appear within a version, so ignore what you don't know.
 
 ## A session in five lines
 
@@ -20,7 +20,7 @@ The answer to `session.open` names the session. After it, events come as they ha
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{"session":"3a4088d6-…","joined":false}}
-{"jsonrpc":"2.0","method":"event","params":{"session":"3a4088d6-…","event":"ready","model":"…","effort":"","yolo":false,"cwd":"/home/me/project","resumed":false}}
+{"jsonrpc":"2.0","method":"event","params":{"session":"3a4088d6-…","event":"ready","model":"…","effort":"","mode":"chat","permissions":"ask","cwd":"/home/me/project","resumed":false}}
 ```
 
 A command such as `session.prompt` is answered with `{}` as soon as it is taken. What comes of it arrives as events, and the first of them can come before that answer.
@@ -31,7 +31,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 |---|---|---|
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
-| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills` (`name`, `description`, `path`), `agents` and `commands` (`name`, `description`), `plugins` (what each `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
+| `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents` and `commands` (each with `name`, `description`, `path`), `plugins` (`name`, `description`, `version`, `root`, `project`, and what it `brings`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
@@ -45,7 +45,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 |---|---|---|
 | `session.list` | `cwd` (optional) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` (milliseconds of Unix time), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
 | `session.export` | `session`, `path` (optional) | `path`: the Markdown file that was written. A file that is there already is never replaced |
-| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `yolo`, `env` | `session`, `joined` |
+| `session.open` | `cwd`, or `resume` with a session's id. Optional: `model`, `effort`, `mode`, `permissions`, `allow`, `ask` and `deny` (lists of rules for this session), `dirs` (more folders that belong to the work), `most_turns` (how often autopilot or a goal may go on), `unattended` (nobody is there for the model's questions), `env` | `session`, `joined` |
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it for everybody |
 
@@ -57,21 +57,39 @@ Commands all take `session`:
 
 | Method | Parameters | What it does |
 |---|---|---|
-| `session.prompt` | `text` | Sends a message. While the model works, it reaches the model at its next step. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along |
+| `session.prompt` | `text`, `queue` | Sends a message. While the model works, it reaches the model at its next step, or with `queue` once the turn is over. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along |
+| `session.unqueue` | `id` | Takes back a message that waits |
 | `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for |
-| `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback` | Answers a `permission` event. `feedback` goes to the model with a refusal |
-| `session.abort` | | Stops the turn and every command it runs |
+| `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
+| `session.reply` | `id`, `text` | Answers a `question` event |
+| `session.abort` | | Stops the turn and every command it runs, but those in the background |
 | `session.shell` | `command`, `share` | Runs a command for the user. With `share` the model gets it and its output with the next message |
+| `session.background` | `call` | Moves the command of this tool call into the background |
+| `session.kill` | `id` | Ends a command in the background |
+| `session.mode` | `mode` (`chat`, `plan`, `autopilot`) | How it goes about a message |
+| `session.permissions` | `mode` (`ask`, `edits`, `auto`, `all`, `never`) | What runs without asking |
+| `session.yolo` | `on` | The same with `all` or `ask`, for a front end that knows no more than that |
+| `session.rule` | `verdict` (`allow`, `ask`, `deny`), `rule`, `keep`, `remove` | Adds a rule, or takes one away |
+| `session.rules` | | Asks for a `rules` event |
+| `session.goal` | `text` | Works toward it until a check finds it met. Without `text`, gives the goal up |
+| `session.resume` | | Goes on with a goal that is paused |
+| `session.btw` | `text` | Asks on the side: the model sees the conversation, and the conversation not the question. An `aside` event has the answer |
+| `session.schedule` | `text`, `seconds`, `once` | Sends `text` every so many seconds, or once after them |
+| `session.unschedule` | `id` | |
 | `session.models` | | Asks for a `models` event |
 | `session.model` | `id`, `effort` (optional) | Changes the model |
-| `session.yolo` | `on` | Runs tool calls without asking, or asks again |
-| `session.compact` | `focus` (optional) | Has the runtime summarize the conversation, with what `focus` says kept |
+| `session.compact` | `focus` (optional) | Summarizes the conversation, with what `focus` says kept |
+| `session.context` | | Asks for a `context` event: what fills the context |
 | `session.rename` | `title` | |
 | `session.points` | | Asks for a `points` event: the messages to go back to |
 | `session.fork` | `at` (optional) | Copies the conversation, all of it or up to before the message `at`. A `moved` event names the copy |
 | `session.plan` | `at` | Asks for a `plan` event: what going back would do to the files. `at` is a message, or `back` for the last rewind |
 | `session.rewind` | `at`, `talk`, `files`, `mine` | Goes back to before the message `at`. With `files`, the files become what the last plan for `at` said, but not those marked `mine` unless `mine` is true. With `talk`, the conversation goes on in a copy that a `moved` event names |
 | `session.diff` | `turn` | Asks for a `diff` event |
+| `session.add_dir` | `path` | Another folder that belongs to the work |
+| `session.mcp` | | Asks for an `mcp` event: the MCP servers and how they are |
+| `session.mcp_login` | `name` | Signs in to a server that wants it: a `device` event has the address |
+| `session.mcp_switch` | `name`, `on` | Turns a server on or off for this session |
 | `session.login` | | Signs in to GitHub Copilot: a `device` event, then `signed_in` |
 
 ## Events
@@ -80,7 +98,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 | Event | Fields | |
 |---|---|---|
-| `ready` | `model`, `effort`, `yolo`, `cwd`, `resumed` | The session takes messages |
+| `ready` | `model`, `effort`, `mode`, `permissions`, `cwd`, `resumed` | The session takes messages |
 | `user` | `text` | A message was sent, by any client |
 | `busy`, `idle` | `aborted` (of `idle`) | The model's turn begins and ends |
 | `delta`, `thinking` | `text` | Pieces of the answer and of the model's reasoning |
@@ -88,9 +106,12 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `tool_start` | `id`, `tool`, `args` | A tool call; for `bash`, `args` is the command. The tool `!` is the user's own command |
 | `tool_output` | `id`, `text` | A piece of its output |
 | `tool_end` | `id`, `ok`, `output`, `ms` | Its result, whole, in place of the pieces |
-| `permission` | `id`, `call`, `tool`, `detail` | The turn waits for `session.answer` with this `id`. `call` is the tool call's id |
+| `permission` | `id`, `call`, `tool`, `detail`, `why`, `suggest` | The turn waits for `session.answer` with this `id`. `call` is the tool call's id, `why` says why this is asked where it isn't plain, and `suggest` are rules that together would let it through |
 | `settled` | `id`, `allowed` | That question is answered, perhaps by another client |
-| `usage` | `context`, `limit`, `input`, `output`, `cached` | Tokens in the context now, the most it can hold, and this session's totals |
+| `question` | `id`, `text`, `choices` (each a `label` and `about`) | The model asks the user something, and the turn waits for `session.reply` |
+| `answered` | `id`, `text` | That question is answered |
+| `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals |
+| `queue` | `list` of `id`, `text` | The messages that wait for the turn to end |
 | `title` | `text` | |
 | `models` | `list` of `id`, `name`, `context`, `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account) | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
@@ -99,8 +120,17 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `plan` | `at`, `files`, `left`, `why` | What would happen to the files; `mine` marks one that also changed outside the turns. `left` can't be put back. `why` says why there are no copies |
 | `moved` | `to`, `how` (`fork`, `rewind`, `back`), `text` | The copy is the session `to`, for the front end that asked to open with `resume`. The old one stays as it is. `text` is the message a rewind went back to |
 | `model_changed` | `id`, `effort` | |
-| `yolo` | `on` | |
+| `mode` | `mode`, `permissions` | Either has changed |
+| `rules` | `list` of `verdict`, `rule`, `keep` | The rules in force |
+| `goal` | `text`, `state` (`on`, `paused`, `met`, `impossible`, `off`), `turns`, `why` | |
+| `landed` | `how` (`done`, `blocked`, `limit`, `failed`), `why` | Autopilot stopped going on by itself |
+| `aside` | `question`, `answer` | |
+| `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
+| `tasks` | `list` of `id`, `command`, `status`, `ms`, `log` (the file its output goes to) | The commands in the background |
+| `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools` | |
+| `context` | `parts` (each a `name` and `tokens`), `limit`, `compact_at` | |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
+| `compacting` | | The conversation is being summarized |
 | `compacted` | `before`, `after`, `summary` | |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
@@ -113,4 +143,4 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 `code` is JSON-RPC's: `-32700` for a line that isn't JSON, `-32601` for an unknown method, `-32602` for bad parameters, and `1` for anything else, with a `message` a user can read.
 
-In Blood, the package `cheaphand.server` has a client: `reach` connects and starts a server if need be, `send` and `receive` move frames.
+In Rust, the crate `cheaphand-client` is a client, `cheaphand-protocol` has every method and event as a type, and `cheaphand-view` keeps what a front end shows of a session.

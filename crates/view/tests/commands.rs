@@ -1,0 +1,478 @@
+//! Every slash command, typed in every situation a session can be in, with the real server and
+//! runtime. What it comes to is compared with `commands.txt`. After a change that is meant,
+//! `UPDATE_COMMANDS=1 cargo test -p cheaphand-view --test commands` writes that file anew; read
+//! its diff before you commit it.
+
+use std::fmt::Write;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use cheaphand_client::{Client, Events, connect};
+use cheaphand_protocol::{Command, Event, OpenSession};
+use cheaphand_server::{Serving, serve};
+use cheaphand_testkit::{Script, World, bash, says};
+use cheaphand_view::{Ask, Body, Chat, Effect, builtins};
+use serde_json::{Value, json};
+use tokio::time::{Instant, sleep, timeout};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A front end without a window.
+struct Front {
+    w: World,
+    chat: Chat,
+    client: Client,
+    events: Events,
+    told: mpsc::Sender<(Ask, Result<Value, String>)>,
+    answers: mpsc::Receiver<(Ask, Result<Value, String>)>,
+    /// What the chat did besides asking the server.
+    did: Vec<String>,
+    waiting: usize,
+}
+
+impl Front {
+    async fn new(script: Script) -> Option<Self> {
+        let mut w = World::new(script).await?;
+        w.set("trusted", json!([w.path("work")]));
+        let s = Serving {
+            home: w.path("home"),
+            leave: false,
+            build: "test".into(),
+        };
+        tokio::spawn(async move { serve(s).await.expect("a server") });
+        let from = Instant::now();
+        let (client, events) = loop {
+            match connect(&w.path("home")).await {
+                Ok(c) => break c,
+                Err(e) if from.elapsed() > PATIENCE => panic!("{e}"),
+                Err(_) => sleep(Duration::from_millis(10)).await,
+            }
+        };
+        let (told, answers) = mpsc::channel();
+        let opening = OpenSession {
+            env: w.env(),
+            ..OpenSession::default()
+        };
+        let cwd = w.path("work").display().to_string();
+        let mut chat = Chat::new(&cwd, &w.env()["HOME"], opening);
+        chat.now = 100_000;
+        chat.keys_help = "(keys)";
+        chat.open("");
+        let mut f = Self {
+            w,
+            chat,
+            client,
+            events,
+            told,
+            answers,
+            did: Vec::new(),
+            waiting: 0,
+        };
+        f.until(|c| c.ready).await;
+        f.settle().await;
+        Some(f)
+    }
+
+    /// Takes in what there is, for at most a few milliseconds.
+    async fn pump(&mut self) -> bool {
+        for e in self.chat.effects() {
+            match e {
+                Effect::Ask(a) => {
+                    let (method, params) = a.request();
+                    let answer = self.client.call(&method, params);
+                    let told = self.told.clone();
+                    self.waiting += 1;
+                    tokio::spawn(async move {
+                        let r = answer.await.map_err(|e| e.message);
+                        let _ = told.send((a, r));
+                    });
+                }
+                Effect::Copy(t) => self.did.push(format!("copied {t:?}")),
+                Effect::Leave(how) => self.did.push(format!("left: {how:?}")),
+                Effect::Draft(t) if !t.is_empty() => self.did.push(format!("in the box: {t:?}")),
+                _ => {}
+            }
+        }
+        let mut any = false;
+        while let Ok((a, r)) = self.answers.try_recv() {
+            self.waiting -= 1;
+            self.chat.answered(a, r);
+            any = true;
+        }
+        if let Ok(Some((s, h))) = timeout(Duration::from_millis(5), self.events.recv()).await {
+            self.chat.happened(&s, h);
+            any = true;
+        }
+        any
+    }
+
+    async fn until(&mut self, fits: impl Fn(&Chat) -> bool) {
+        let from = Instant::now();
+        while !fits(&self.chat) {
+            self.pump().await;
+            assert!(from.elapsed() < PATIENCE, "{:#?}", self.chat.entries);
+        }
+    }
+
+    /// Waits until nothing more comes.
+    async fn settle(&mut self) {
+        let mut quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_millis(120) || self.waiting > 0 {
+            if self.pump().await {
+                quiet = Instant::now();
+            }
+        }
+    }
+
+    fn submit(&mut self, text: &str) {
+        self.chat.typed(text, text.len());
+        self.chat.submit(false);
+    }
+
+    async fn turn(&mut self, text: &str) {
+        self.submit(text);
+        self.until(|c| c.busy).await;
+        self.until(|c| !c.busy).await;
+        self.settle().await;
+    }
+
+    /// Types a command and says what came of it.
+    async fn types(&mut self, text: &str) -> String {
+        self.did.clear();
+        // What the command before said is over.
+        self.chat.now += 10_000;
+        let session = self.chat.session.clone();
+        let last = self.chat.entries.last().map_or(0, |e| e.key);
+        self.submit(text);
+        self.did.clear();
+        // Something comes of every command, though for some it takes a program or two.
+        let from = Instant::now();
+        let before = (self.chat.mode, self.chat.permissions);
+        let told = |f: &Self| {
+            let c = &f.chat;
+            c.entries.last().is_some_and(|e| e.key > last && !e.live)
+                || c.menu.is_some()
+                || c.flashed().is_some()
+                || c.reveal.is_some()
+                || (c.mode, c.permissions) != before
+                || c.session != session
+                || !f.did.is_empty()
+        };
+        while !told(self) && from.elapsed() < Duration::from_secs(5) {
+            self.pump().await;
+        }
+        self.settle().await;
+        let mut out = std::mem::take(&mut self.did);
+        if self.chat.session != session {
+            out.push("another session".to_owned());
+        }
+        for e in self.chat.entries.iter().filter(|e| e.key > last) {
+            out.push(match &e.body {
+                Body::Note(t) => format!("· {}", t.lines().next().unwrap_or_default()),
+                Body::Error(t) => format!("! {t}"),
+                Body::User(t) => format!("› {}", t.chars().take(40).collect::<String>()),
+                Body::Context { parts, .. } => format!("context in {} parts", parts.len()),
+                Body::Aside { answer, .. } => format!("aside: {answer}"),
+                Body::Summary { head, .. } => format!("summary: {head}"),
+                Body::Hello => "greeting".to_owned(),
+                _ => continue,
+            });
+        }
+        if self.chat.reveal.take().is_some() {
+            out.push("shows it".to_owned());
+        }
+        if let Some(t) = self.chat.flashed() {
+            out.push(format!("({t})"));
+        }
+        if let Some(m) = self.chat.menu.take() {
+            let first = m.shown().first().map_or("", |i| &i.label).to_owned();
+            out.push(format!("[{}: {} lines, {first}]", m.title, m.shown().len()));
+        }
+        let text = out.join(" | ");
+        // Folders and sizes differ from run to run.
+        let home = self.w.path("").display().to_string();
+        let text = text.replace(home.trim_end_matches('/'), "HOME");
+        match text.split_once(" of 128k tokens") {
+            Some((_, rest)) => format!("· Context: SOME of 128k tokens{rest}"),
+            None => text,
+        }
+    }
+}
+
+/// What is typed: commands that stay in the session and change nothing for the ones after them.
+const TYPED: &[&str] = &[
+    "/help",
+    "/model",
+    "/model other high",
+    "/model scripted default",
+    "/model a b c",
+    "/effort",
+    "/effort high",
+    "/effort none",
+    "/mode",
+    "/mode plan",
+    "/mode chat",
+    "/mode x",
+    "/goal",
+    "/goal off",
+    "/goal resume",
+    "/permissions",
+    "/permissions edits",
+    "/permissions x",
+    "/yolo",
+    "/yolo",
+    "/allow bash(npm test:*)",
+    "/deny",
+    "/ask bash(",
+    "/settings",
+    "/settings compact_at 60%",
+    "/settings compact_at much",
+    "/settings nothing 1",
+    "/settings theme",
+    "/rewind",
+    "/undo",
+    "/fork",
+    "/diff",
+    "/btw what is this?",
+    "/context",
+    "/usage",
+    "/copy",
+    "/copy code",
+    "/copy output",
+    "/copy command",
+    "/copy that",
+    "/find zebra",
+    "/find numbers",
+    "/rename",
+    "/rename A name",
+    "/export",
+    "/tasks",
+    "/every 10m look",
+    "/every look",
+    "/schedules",
+    "/queue",
+    "/add-dir",
+    "/add-dir /nowhere",
+    "/skills",
+    "/agents",
+    "/plugins",
+    "/mcp",
+    "/trust",
+    "/resume",
+    "/nope",
+];
+
+const STATES: [&str; 6] = [
+    "new",
+    "after two turns",
+    "while it works",
+    "while it asks",
+    "forked",
+    "rewound",
+];
+
+async fn in_state(state: &str) -> Option<Front> {
+    let two = [
+        bash("seq 3 > n.txt; cat n.txt"),
+        says("Three numbers:\n```\n1 2 3\n```"),
+        says("They are still there."),
+    ];
+    let long = bash("sleep 60");
+    let script = match state {
+        "new" => Script::new([]),
+        "while it works" => Script::new(two.into_iter().chain([long])),
+        "while it asks" => Script::new(two.into_iter().chain([bash("touch asked")])),
+        _ => Script::new(two),
+    };
+    let mut f = Front::new(script.when("what is this?", [says("A test.")])).await?;
+    if state == "new" {
+        return Some(f);
+    }
+    f.turn("write numbers").await;
+    f.turn("and now?").await;
+    match state {
+        "while it works" => {
+            f.submit("wait");
+            let runs = |c: &Chat| matches!(&c.entries.last().map(|e| &e.body), Some(Body::Call(c)) if c.args == "sleep 60");
+            f.until(runs).await;
+        }
+        "while it asks" => {
+            f.submit("/permissions ask");
+            f.settle().await;
+            f.submit("touch it");
+            f.until(|c| !c.questions.is_empty()).await;
+        }
+        "forked" => {
+            f.submit("/fork");
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.until(|c| {
+                c.ready
+                    && c.has_talk()
+                    && matches!(c.entries.last().map(|e| &e.body), Some(Body::Note(_)))
+            })
+            .await;
+        }
+        "rewound" => {
+            f.submit("/rewind");
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.settle().await;
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.until(|c| {
+                c.ready && matches!(c.entries.last().map(|e| &e.body), Some(Body::Note(_)))
+            })
+            .await;
+            f.chat.typed("", 0);
+        }
+        _ => {}
+    }
+    f.settle().await;
+    Some(f)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_command_in_every_state() {
+    let mut all = Vec::new();
+    for state in STATES {
+        all.push(tokio::spawn(async move {
+            let mut f = in_state(state).await?;
+            let busy = f.chat.busy;
+            let mut out = Vec::new();
+            for t in TYPED {
+                out.push(f.types(t).await);
+                // One that lets the command through which waits ends that turn.
+                assert!(
+                    f.chat.busy == busy || state == "while it asks",
+                    "{state}: {t}"
+                );
+                assert!(!f.chat.ended && !f.chat.session.is_empty(), "{state}: {t}");
+            }
+            Some(out)
+        }));
+    }
+    let mut columns = Vec::new();
+    for a in all {
+        let Some(c) = a.await.unwrap() else { return };
+        columns.push(c);
+    }
+    let mut now = String::new();
+    for (i, t) in TYPED.iter().enumerate() {
+        let _ = writeln!(now, "{t}");
+        // What most states have in common is said once.
+        let mut said: Vec<(&str, Vec<&str>)> = Vec::new();
+        for (state, c) in STATES.iter().zip(&columns) {
+            match said.iter_mut().find(|s| s.0 == c[i]) {
+                Some(s) => s.1.push(state),
+                None => said.push((&c[i], vec![state])),
+            }
+        }
+        for (text, states) in &said {
+            let when = if said.len() == 1 {
+                "always".to_owned()
+            } else {
+                states.join(", ")
+            };
+            let _ = writeln!(now, "    {when}: {text}");
+        }
+    }
+    let was = include_str!("commands.txt");
+    if std::env::var_os("UPDATE_COMMANDS").is_some() {
+        let at = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.txt");
+        return std::fs::write(at, now).unwrap();
+    }
+    let other = was.lines().zip(now.lines()).position(|(a, b)| a != b);
+    let Some(at) = other else {
+        return assert_eq!(was.lines().count(), now.lines().count());
+    };
+    let near = |t: &str| {
+        let lines = t.lines().skip(at.saturating_sub(3)).take(8);
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    panic!("--- it was\n{}\n--- it is\n{}", near(was), near(&now));
+}
+
+/// None is left out here without a reason.
+#[test]
+fn every_builtin_is_typed() {
+    let elsewhere = [
+        // They begin a turn, or leave the session.
+        "plan",
+        "autopilot",
+        "review",
+        "init",
+        "compact",
+        "new",
+        "detach",
+        "quit",
+        // It asks GitHub for a code.
+        "login",
+        // The same as /every, but it would come due.
+        "after",
+    ];
+    for b in builtins() {
+        let typed = |t: &&str| t[1..].split(' ').next() == Some(b.name);
+        assert!(
+            TYPED.iter().any(typed) || elsewhere.contains(&b.name),
+            "/{}",
+            b.name
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_that_begin_a_turn_or_leave() {
+    let Some(mut f) = Front::new(Script::new([
+        says("1. Look"),
+        says("Looked."),
+        says("Nothing is wrong."),
+        says("It is written."),
+        says("The gist."),
+        says("ok"),
+    ]))
+    .await
+    else {
+        return;
+    };
+    f.turn("/plan look at it").await;
+    assert_eq!(f.chat.menu.as_ref().unwrap().title, "The plan is ready");
+    f.chat.choose();
+    f.until(|c| c.busy).await;
+    f.until(|c| !c.busy).await;
+    f.settle().await;
+    assert_eq!(f.chat.mode, cheaphand_protocol::AgentMode::Chat);
+    f.turn("/review the last commit").await;
+    assert!(
+        f.w.model
+            .last("user", None)
+            .contains("Review the last commit.")
+    );
+    f.turn("/init").await;
+    assert!(f.w.model.last("user", None).contains("AGENTS.md"));
+    let compacts = f.types("/compact the numbers").await;
+    f.until(|c| !c.compacting).await;
+    f.settle().await;
+    let summed = |e: &cheaphand_view::Entry| matches!(e.body, Body::Summary { .. });
+    assert!(
+        f.chat.entries.iter().any(summed),
+        "{compacts} {:#?}",
+        f.chat.entries
+    );
+    assert_eq!(f.types("/detach").await, "left: Detach");
+    assert_eq!(f.types("/exit").await, "left: Close");
+    let s = f.chat.session.clone();
+    assert!(f.types("/new").await.contains("another session"));
+    assert_ne!(f.chat.session, s);
+    // The one before is there to go back to.
+    f.submit("/resume");
+    f.until(|c| c.menu.is_some()).await;
+    f.chat.choose();
+    f.until(|c| c.ready && c.session == s).await;
+    f.settle().await;
+    assert!(f.chat.has_talk());
+    f.chat.tell(Command::Abort);
+    f.settle().await;
+    f.chat.happened(&s, Event::Stopped.into());
+    assert!(f.chat.ended);
+}

@@ -19,6 +19,8 @@ pub struct Say {
     /// Tokens it claims to have read.
     tokens: u64,
     after: Duration,
+    /// The time between its words.
+    pace: Duration,
 }
 
 pub fn says(text: &str) -> Say {
@@ -60,6 +62,10 @@ impl Say {
             after: wait,
             ..self
         }
+    }
+
+    pub fn paced(self, pace: Duration) -> Self {
+        Self { pace, ..self }
     }
 
     fn response(&self, n: usize) -> String {
@@ -233,6 +239,14 @@ async fn answer(
     };
     let say = whole(&script).next(&body);
     tokio::time::sleep(say.after).await;
-    s.write_all(say.response(n).as_bytes()).await.ok()?;
+    let response = say.response(n);
+    if say.pace.is_zero() {
+        s.write_all(response.as_bytes()).await.ok()?;
+    } else {
+        for part in response.split_inclusive("\n\n") {
+            s.write_all(part.as_bytes()).await.ok()?;
+            tokio::time::sleep(say.pace).await;
+        }
+    }
     s.shutdown().await.ok()
 }

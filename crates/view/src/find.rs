@@ -1,0 +1,56 @@
+//! Looking for words in the conversation.
+
+use crate::chat::Chat;
+
+/// A place where the words are: the entry, and which of the places in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    pub entry: usize,
+    pub nth: usize,
+}
+
+impl Chat {
+    /// Goes to the last place that has `what`, and with nothing to the one before the last found.
+    /// What is folded is looked through too, and opened.
+    pub fn find(&mut self, what: &str) {
+        let (want, before) = match (&self.sought, what) {
+            (None, "") => return self.write_find(),
+            (Some((w, at)), "") => (w.clone(), Some(*at)),
+            _ => (what.to_lowercase(), None),
+        };
+        let mut places = Vec::new();
+        for (entry, e) in self.entries.iter().enumerate() {
+            let n: usize = e
+                .texts()
+                .iter()
+                .map(|t| t.to_lowercase().matches(&want).count())
+                .sum();
+            places.extend((0..n).map(|nth| Found { entry, nth }));
+        }
+        let Some(last) = places.len().checked_sub(1) else {
+            self.flash(format!("Nothing here says \"{want}\"."));
+            self.sought = Some((want, 0));
+            return;
+        };
+        let at = match before {
+            Some(at) if at > 0 && at <= last => at - 1,
+            _ => last,
+        };
+        self.sought = Some((want, at));
+        let e = &mut self.entries[places[at].entry];
+        if e.folds() {
+            e.open = Some(true);
+        }
+        self.found = Some(places[at]);
+        self.flash(format!(
+            "{} of {} from the end. Ctrl-F goes to the one before.",
+            last + 1 - at,
+            last + 1
+        ));
+    }
+
+    /// The words that were looked for last, in small letters.
+    pub fn words_sought(&self) -> &str {
+        self.sought.as_ref().map_or("", |s| s.0.as_str())
+    }
+}

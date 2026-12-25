@@ -6,6 +6,7 @@ DEPS = all_crate_deps(normal = True) + [
     "//crates/core",
     "//crates/protocol",
     "//crates/server",
+    "//crates/tui",
 ]
 
 rust_binary(
@@ -23,6 +24,18 @@ rust_test(
 rust_test(
     name = "program",
     srcs = ["tests/cli.rs"],
+    data = [":cheaphand"],
+    rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        "//crates/testkit",
+    ],
+)
+
+rust_test(
+    name = "window",
+    srcs = ["tests/window.rs"],
     data = [":cheaphand"],
     rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
     # The Copilot runtime that these tests need. Without it they pass and do nothing.

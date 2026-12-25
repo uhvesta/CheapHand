@@ -73,6 +73,9 @@ pub(super) struct Files {
     planned: Option<Planned>,
     /// What a rewind did to the files, until its session is there.
     done: Option<TurnFiles>,
+    /// A copy of the conversation that waits for those of the files, or it would go without the
+    /// last turn's: up to which message, and whether it is for a rewind.
+    branch: Option<(String, bool)>,
 }
 
 impl Files {
@@ -94,7 +97,14 @@ impl Files {
             work: 0,
             planned: None,
             done: None,
+            branch: None,
         }
+    }
+
+    /// Whether the last turn's files are still being copied.
+    fn unsettled(&self) -> bool {
+        let of_turn = |w: &What| matches!(w, What::Before { .. } | What::After { .. });
+        self.off.is_empty() && self.now.iter().chain(&self.queue).any(of_turn)
     }
 
     /// Whether commands have to wait for a copy of the files.
@@ -284,13 +294,18 @@ impl Engine {
         }
     }
 
-    /// Starts the commands that waited for the copy.
+    /// Starts what waited for the copy.
     pub(super) async fn let_go(&mut self) {
         if self.files.holds() {
             return;
         }
         for (who, spec) in std::mem::take(&mut self.held) {
             Box::pin(self.start_job(&who, spec)).await;
+        }
+        if !self.files.unsettled()
+            && let Some((at, rewind)) = self.files.branch.take()
+        {
+            Box::pin(self.branch(&at, rewind)).await;
         }
     }
 
@@ -447,6 +462,10 @@ impl Engine {
 
     /// Asks the runtime for a copy of the conversation up to the message `at`, or all of it.
     async fn branch(&mut self, at: &str, rewind: bool) {
+        if self.files.unsettled() {
+            self.files.branch = Some((at.to_owned(), rewind));
+            return;
+        }
         let title = if rewind {
             self.core.title.clone()
         } else {

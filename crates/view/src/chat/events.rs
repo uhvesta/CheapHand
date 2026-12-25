@@ -1,0 +1,607 @@
+//! What the session reports.
+
+use cheaphand_protocol::{AgentMode, Event, GoalState, Happened, Permissions};
+use cheaphand_text::{count, first_line, plural};
+
+use super::questions::{Asked, Subject};
+use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
+use crate::entry::{Body, Call, CallState, Entry, Step};
+use crate::menu::{Item, Menu, Pick};
+use crate::show::plain_text;
+
+/// How much output of a running command is kept.
+const MOST_RUNNING: usize = 256 << 10;
+
+/// Keeps the end of what a running command wrote: all of it comes when it ends.
+fn grow(output: &mut String, text: &str) {
+    output.push_str(text);
+    if output.len() > MOST_RUNNING {
+        let from = output.ceil_char_boundary(output.len() - MOST_RUNNING / 2);
+        output.drain(..from);
+    }
+}
+
+impl Chat {
+    pub fn happened(&mut self, session: &str, h: Happened) {
+        if session != self.session {
+            // The answer that says which session is ours may still be on its way.
+            if self.opens {
+                self.early.push((session.to_owned(), h));
+            }
+            return;
+        }
+        match h.agent {
+            Some(call) => self.agent_did(&call, h.event),
+            None => self.did(h.event),
+        }
+    }
+
+    /// The tool call `id`, looked for from the end.
+    pub(super) fn call_at(&self, id: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|e| e.call().is_some_and(|c| c.id == id))
+    }
+
+    pub(super) fn change_call(&mut self, id: &str, change: impl FnOnce(&mut Call)) {
+        let Some(at) = self.call_at(id) else { return };
+        let e = &mut self.entries[at];
+        e.rev += 1;
+        if let Some(c) = e.call_mut() {
+            change(c);
+        }
+    }
+
+    /// Changes how a call stands, or a call of the sub-agent that `agent` started, if it stands
+    /// as `from`.
+    pub(super) fn mark(&mut self, agent: Option<&str>, call: &str, from: CallState, to: CallState) {
+        self.change_call(agent.unwrap_or(call), |c| match agent {
+            None if c.state == from => c.state = to,
+            None => {}
+            Some(_) => {
+                for s in &mut c.steps {
+                    if s.id == call && s.state == from {
+                        s.state = to;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Something a sub-agent did, kept under the call that started it.
+    fn agent_did(&mut self, id: &str, e: Event) {
+        let Some(at) = self.call_at(id) else { return };
+        match e {
+            Event::ToolStart {
+                id: call,
+                tool,
+                args,
+            } => self.change_call(id, |c| {
+                c.steps.push(Step {
+                    id: call,
+                    tool,
+                    args,
+                    ..Step::default()
+                });
+            }),
+            Event::ToolEnd {
+                id: call,
+                ok,
+                output,
+                ..
+            } => self.change_call(id, |c| {
+                for s in c.steps.iter_mut().filter(|s| s.id == call) {
+                    if s.state != CallState::Denied {
+                        s.state = if ok {
+                            CallState::Done
+                        } else {
+                            CallState::Failed
+                        };
+                        s.output.clone_from(&output);
+                    }
+                }
+            }),
+            Event::Permission {
+                id: question,
+                call,
+                tool,
+                detail,
+                why,
+                suggest,
+            } => {
+                let task = self.entries[at].call().map_or("", |c| &c.args);
+                let who = first_line(task, 40);
+                self.asked(
+                    Asked {
+                        id: question,
+                        agent: Some(id.to_owned()),
+                        subject: Subject::Permission {
+                            call,
+                            tool: tool.clone(),
+                            detail: detail.clone(),
+                            why,
+                            suggest,
+                        },
+                    },
+                    &format!("The sub-agent {who} asks: run {tool}? {detail}"),
+                );
+            }
+            Event::Settled { id, allowed } => self.settled(&id, allowed),
+            Event::Answer { text } => self.change_call(id, |c| c.output = text),
+            Event::Note { text } => self.note(format!("Sub-agent: {text}")),
+            Event::Error { text } => self.error(format!("Sub-agent: {text}")),
+            _ => {}
+        }
+    }
+
+    /// Adds a piece to what is being written, or begins it.
+    fn piece(&mut self, body: Body) {
+        if let Some(e) = self.entries.last_mut().filter(|e| e.live) {
+            match (&mut e.body, &body) {
+                (Body::Answer(had), Body::Answer(t)) | (Body::Thinking(had), Body::Thinking(t)) => {
+                    had.push_str(t);
+                    e.rev += 1;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.written();
+        self.add(body).live = true;
+    }
+
+    /// Nothing is being written any more.
+    fn written(&mut self) {
+        // An answer on the side comes after what is written meanwhile, so it isn't always the last.
+        for e in self.entries.iter_mut().rev().take(8) {
+            if e.live && !matches!(e.body, Body::Aside { .. }) {
+                e.live = false;
+                e.rev += 1;
+            }
+        }
+    }
+
+    fn did(&mut self, e: Event) {
+        match e {
+            Event::Ready {
+                model,
+                effort,
+                cwd,
+                mode,
+                permissions,
+                ..
+            } => {
+                self.model = model;
+                self.effort = effort;
+                self.mode = mode;
+                self.permissions = permissions;
+                if !cwd.is_empty() && cwd != self.cwd {
+                    // It was begun in another folder.
+                    self.cwd = cwd;
+                    self.files_since = None;
+                    self.look_around();
+                }
+                self.is_ready();
+            }
+            Event::User { text } => {
+                self.written();
+                self.add(Body::User(text));
+            }
+            Event::Delta { text } => self.piece(Body::Answer(text)),
+            Event::Thinking { text } => self.piece(Body::Thinking(text)),
+            Event::Answer { text } => {
+                let last = self.entries.last_mut();
+                if let Some(Entry {
+                    live: true,
+                    rev,
+                    body: Body::Answer(had),
+                    ..
+                }) = last
+                {
+                    *had = text;
+                    *rev += 1;
+                    self.written();
+                } else {
+                    self.written();
+                    self.add(Body::Answer(text));
+                }
+            }
+            Event::ToolStart { id, tool, args } => {
+                self.written();
+                if self.call_at(&id).is_none() {
+                    self.add(Body::Call(Call {
+                        id,
+                        tool,
+                        args,
+                        ..Call::default()
+                    }));
+                }
+            }
+            Event::ToolOutput { id, text } => {
+                self.change_call(&id, |c| grow(&mut c.output, &text));
+            }
+            Event::ToolEnd { id, ok, output, ms } => self.change_call(&id, |c| {
+                if c.state != CallState::Denied {
+                    c.state = if ok {
+                        CallState::Done
+                    } else {
+                        CallState::Failed
+                    };
+                    c.output = output;
+                }
+                c.ms = ms;
+            }),
+            Event::Permission {
+                id,
+                call,
+                tool,
+                detail,
+                why,
+                suggest,
+            } => {
+                let said = format!("Run {tool}? {detail}");
+                let subject = Subject::Permission {
+                    call,
+                    tool,
+                    detail,
+                    why,
+                    suggest,
+                };
+                self.asked(
+                    Asked {
+                        id,
+                        agent: None,
+                        subject,
+                    },
+                    &said,
+                );
+            }
+            Event::Settled { id, allowed } => self.settled(&id, allowed),
+            Event::Question { id, text, choices } => {
+                let subject = Subject::Question {
+                    text: text.clone(),
+                    choices,
+                };
+                self.asked(
+                    Asked {
+                        id,
+                        agent: None,
+                        subject,
+                    },
+                    &text,
+                );
+            }
+            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
+            Event::Usage {
+                context,
+                limit,
+                compact_at,
+                input,
+                output,
+                cached,
+            } => {
+                self.usage = Usage {
+                    context,
+                    limit,
+                    compact_at,
+                    input,
+                    output,
+                    cached,
+                }
+            }
+            Event::Busy => {
+                if !self.busy {
+                    self.since = self.now;
+                }
+                self.busy = true;
+            }
+            Event::Idle { aborted } => self.idle(aborted),
+            Event::Queue { list } => self.queue = list,
+            Event::Title { text } => self.title = text,
+            Event::Models { list } => self.offer_models(list),
+            Event::ModelChanged { id, effort } => self.model_is(id, effort),
+            Event::Mode { mode, permissions } => self.mode_is(mode, permissions),
+            Event::Rules { list } => {
+                self.rules = list;
+                if self.shows.take_if(|s| *s == Shows::Rules).is_some() {
+                    self.offer_permissions();
+                }
+            }
+            Event::Goal {
+                text,
+                state,
+                turns,
+                why,
+            } => self.goal_is(Goal {
+                text,
+                state,
+                turns,
+                why,
+            }),
+            Event::Landed { how, why } => self.landed(&how, &why),
+            Event::Aside { question, answer } => self.got_aside(question, answer),
+            Event::Schedules { list } => self.schedules = list,
+            Event::Tasks { list } => self.tasks = list,
+            Event::Mcp { list } => {
+                self.servers = list;
+                if self.shows.take_if(|s| *s == Shows::Servers).is_some() {
+                    self.offer_servers();
+                }
+            }
+            Event::ContextEdited { before, after } => self.note(format!(
+                "The model edited its context: about {} to {} tokens.",
+                count(before),
+                count(after)
+            )),
+            Event::Compacting => self.compacting = true,
+            Event::Compacted {
+                before,
+                after,
+                summary,
+            } => {
+                self.compacting = false;
+                let head = format!(
+                    "The conversation was summarized: {} to {} tokens.",
+                    count(before),
+                    count(after)
+                );
+                if summary.is_empty() {
+                    self.note(head);
+                } else {
+                    self.add(Body::Summary {
+                        head,
+                        text: summary,
+                    });
+                }
+            }
+            Event::Context {
+                parts,
+                limit,
+                compact_at,
+            } => {
+                self.add(Body::Context {
+                    parts,
+                    limit,
+                    compact_at,
+                });
+            }
+            Event::Changed { turn, files } => {
+                self.add(Body::Changed {
+                    turn,
+                    files,
+                    diff: String::new(),
+                });
+            }
+            Event::Diff { turn, text } => {
+                for e in &mut self.entries {
+                    if let Body::Changed { turn: t, diff, .. } = &mut e.body
+                        && *t == turn
+                    {
+                        diff.clone_from(&text);
+                        e.rev += 1;
+                    }
+                }
+            }
+            Event::Points { list, back } => self.offer_points(&list, back),
+            Event::Plan {
+                at,
+                files,
+                left,
+                why,
+            } => self.offer_plan(&at, &files, &left, &why),
+            Event::Moved { to, how, text } => self.moved(&to, &how, &text),
+            Event::Device { url, code } => self.note(if code.is_empty() {
+                format!("Open {url} to sign in.")
+            } else {
+                format!("Open {url} and enter the code {code} to sign in.")
+            }),
+            Event::SignedIn { login } => self.note(format!("Signed in as {login}.")),
+            Event::Note { text } => self.note(text),
+            Event::Error { text } => {
+                self.choosing = super::Choosing::default();
+                self.shows = None;
+                self.compacting = false;
+                if self.busy {
+                    self.notify(NoticeKind::Error, &text);
+                }
+                self.error(text);
+            }
+            Event::Stopped => {
+                self.written();
+                self.ended = true;
+                self.busy = false;
+                self.ready = false;
+                self.compacting = false;
+                self.questions.clear();
+                self.note(if self.has_talk() {
+                    "The session ended. Your next message goes on from here."
+                } else {
+                    "The session ended. Your next message starts a new one."
+                });
+            }
+        }
+    }
+
+    fn is_ready(&mut self) {
+        self.ready = true;
+        // A call that was cut off in an earlier run never got its end.
+        for e in &mut self.entries {
+            if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {
+                c.state = CallState::Failed;
+                "stopped".clone_into(&mut c.output);
+                e.rev += 1;
+            }
+        }
+        if let Some(text) = self.later.take() {
+            self.note(text);
+        }
+        for c in std::mem::take(&mut self.after) {
+            self.tell(c);
+        }
+    }
+
+    /// The turn is over.
+    fn idle(&mut self, aborted: bool) {
+        self.written();
+        if self.busy && !aborted {
+            let body = match self.entries.last().map(|e| &e.body) {
+                // It has said so.
+                Some(Body::Error(_)) => None,
+                Some(Body::Answer(t)) => Some(plain_text(t)),
+                _ => Some("Finished.".to_owned()),
+            };
+            if let Some(b) = body.filter(|_| self.queue.is_empty()) {
+                self.notify(NoticeKind::Done, &b);
+            }
+        }
+        self.busy = false;
+        self.compacting = false;
+        self.questions.clear();
+        if aborted {
+            self.note("Stopped.");
+        } else if self.mode == AgentMode::Plan {
+            self.offer_to_go();
+        }
+    }
+
+    /// Asks what to do with a plan that was just written.
+    fn offer_to_go(&mut self) {
+        let planned = matches!(self.entries.last().map(|e| &e.body), Some(Body::Answer(_)));
+        if !planned || !self.draft.is_empty() || self.menu.is_some() || !self.queue.is_empty() {
+            return;
+        }
+        let now = self.permissions;
+        let go = |label: &str, hint: &str, mode, permissions| {
+            Item::new(label, hint, Pick::Go(mode, permissions))
+        };
+        let mut items = Vec::new();
+        if now == Permissions::Ask {
+            items.push(go(
+                "Carry it out",
+                "asking before each change",
+                AgentMode::Chat,
+                now,
+            ));
+            items.push(go(
+                "Carry it out, and edit files without asking",
+                "in this project",
+                AgentMode::Chat,
+                Permissions::Edits,
+            ));
+        } else {
+            items.push(go(
+                "Carry it out",
+                &format!("permissions stay at {now}"),
+                AgentMode::Chat,
+                now,
+            ));
+        }
+        items.push(go(
+            "Carry it out on autopilot",
+            "it goes on until all of it is done",
+            AgentMode::Autopilot,
+            now,
+        ));
+        items.push(Item::new(
+            "Not yet",
+            "say what to change in the plan",
+            Pick::Nothing,
+        ));
+        self.menu = Some(Menu::new("The plan is ready", items));
+    }
+
+    fn mode_is(&mut self, mode: AgentMode, permissions: Permissions) {
+        if mode != self.mode {
+            self.mode = mode;
+            self.flash(match mode {
+                AgentMode::Chat => "Chat mode: it does what you ask, and stops.",
+                AgentMode::Plan => "Plan mode: it looks around and writes a plan first.",
+                AgentMode::Autopilot => "Autopilot: it goes on by itself until the task is done.",
+            });
+        }
+        if permissions != self.permissions {
+            let was = std::mem::replace(&mut self.permissions, permissions);
+            if permissions == Permissions::All {
+                self.note("Everything runs without asking now, as you. /permissions ask changes that back.");
+            } else if was == Permissions::All {
+                self.note(format!("Permissions: {}.", permissions.about()));
+            } else {
+                self.flash(format!("{}.", permissions.about()));
+            }
+        }
+    }
+
+    fn goal_is(&mut self, g: Goal) {
+        let old = self.goal.take().filter(|_| g.state != GoalState::Off);
+        let same = old
+            .as_ref()
+            .is_some_and(|o| o.text == g.text && o.state == g.state);
+        let why = if g.why.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", g.why)
+        };
+        let turns = plural(g.turns as usize, "turn");
+        match g.state {
+            _ if same => {}
+            // One that was paused goes on.
+            GoalState::On if old.is_some_and(|o| o.text == g.text) => {
+                self.note("Going on with the goal.");
+            }
+            GoalState::On => self.note(format!(
+                "Working toward this goal, checked after each turn: {}",
+                g.text
+            )),
+            GoalState::Paused => {
+                self.note(format!("The goal is paused.{why} /goal resume goes on."))
+            }
+            GoalState::Met => self.note(format!("The goal is met, after {turns}.{why}")),
+            GoalState::Impossible => self.note(format!("The goal can't be met.{why}")),
+            GoalState::Off => self.note("There is no goal any more."),
+        }
+        self.goal = Some(g).filter(|g| matches!(g.state, GoalState::On | GoalState::Paused));
+    }
+
+    fn landed(&mut self, how: &str, why: &str) {
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(" {why}")
+        };
+        self.note(match how {
+            "done" => format!("Autopilot: the task is done.{why}"),
+            "blocked" => format!("Autopilot stopped, because it needs you.{why}"),
+            "limit" => format!("Autopilot stopped.{why}"),
+            _ => format!("Autopilot stopped, because something went wrong.{why}"),
+        });
+    }
+
+    fn got_aside(&mut self, question: String, answer: String) {
+        let waits = |e: &&mut Entry| {
+            e.live && matches!(&e.body, Body::Aside { question: q, .. } if *q == question)
+        };
+        if let Some(e) = self.entries.iter_mut().rev().find(waits) {
+            e.live = false;
+            e.rev += 1;
+            e.body = Body::Aside { question, answer };
+        } else {
+            self.add(Body::Aside { question, answer });
+        }
+    }
+
+    /// Shows a list once the session has told of what is in it.
+    pub(super) fn show_when_told(&mut self, what: Shows, ask: cheaphand_protocol::Command) {
+        if self.session.is_empty() || !self.ready {
+            return self.flash("The session isn't open yet.");
+        }
+        self.shows = Some(what);
+        self.tell(ask);
+    }
+
+    pub(super) fn leave_session(&mut self) {
+        let session = std::mem::take(&mut self.session);
+        if !session.is_empty() {
+            self.ask(Ask::Leave(session));
+        }
+    }
+}

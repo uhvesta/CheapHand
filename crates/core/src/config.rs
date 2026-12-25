@@ -1,10 +1,11 @@
 //! Settings: `config.json` in cheaphand's own folder (`$CHEAPHAND_HOME`, or `~/.cheaphand`).
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cheaphand_protocol::{AgentMode, Permissions};
 use serde_json::{Map, Value, json};
@@ -281,26 +282,37 @@ impl Config {
             return Ok(());
         }
         self.trusted.push(dir.to_owned());
-        let list: Vec<_> = self
-            .trusted
-            .iter()
-            .map(|t| t.display().to_string())
-            .collect();
-        self.save_key("trusted", json!(list))
+        self.change_key("trusted", |now| {
+            let mut list = now.as_array().cloned().unwrap_or_default();
+            list.push(json!(dir.display().to_string()));
+            json!(list)
+        })
     }
 
     /// Writes one setting into the file, or takes it out when `value` is null, leaving the others
     /// as they are. A file that can't be read as settings is left alone.
     pub fn save_key(&self, key: &str, value: Value) -> Result<(), ConfigError> {
+        self.change_key(key, |_| value)
+    }
+
+    /// Makes one setting what `change` makes of its value in the file, which is null for none.
+    /// Others who change the file wait until this is done.
+    pub(crate) fn change_key(
+        &self,
+        key: &str,
+        change: impl FnOnce(&Value) -> Value,
+    ) -> Result<(), ConfigError> {
+        make_home(&self.home);
+        let _held = hold(&self.home);
         // The file may be a link into a folder of dotfiles, which has to stay one.
         let path = fs::canonicalize(self.path()).unwrap_or_else(|_| self.path());
         let mut all = read_object(&path)?.unwrap_or_default();
+        let value = change(all.get(key).unwrap_or(&Value::Null));
         if value.is_null() {
             all.shift_remove(key);
         } else {
             all.insert(key.to_owned(), value);
         }
-        make_home(&self.home);
         let mut out = serde_json::to_string_pretty(&all).unwrap_or_default();
         out.push('\n');
         write_whole(&path, &out).map_err(|source| ConfigError::Write { path, source })
@@ -342,10 +354,20 @@ pub(crate) fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, Con
     }
 }
 
+/// Keeps others from changing the settings and the kept rules while it lives. Two sessions may do
+/// so at once, and neither may lose what the other wrote.
+pub(crate) fn hold(home: &Path) -> Option<File> {
+    let lock = File::create(home.join("settings.lock")).ok()?;
+    lock.lock().ok()?;
+    Some(lock)
+}
+
 /// Writes a file so that a crash leaves either the old text or the new.
 pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let n = LAST.fetch_add(1, Ordering::Relaxed);
     let mut near = path.as_os_str().to_owned();
-    near.push(format!(".{}.new", std::process::id()));
+    near.push(format!(".{}.{n}.new", std::process::id()));
     let near = PathBuf::from(near);
     fs::write(&near, text)?;
     fs::rename(&near, path).inspect_err(|_| {
@@ -381,6 +403,21 @@ mod tests {
             ("CHEAPHAND_HOME".into(), home.display().to_string()),
             ("HOME".into(), "/home/me".into()),
         ])
+    }
+
+    #[test]
+    fn changes_at_the_same_time_all_stay() {
+        let t = tempfile::tempdir().unwrap();
+        let env = [("CHEAPHAND_HOME".to_owned(), t.path().display().to_string())].into();
+        let c = Config::load(&env).unwrap();
+        std::thread::scope(|s| {
+            for i in 0..24 {
+                let c = &c;
+                s.spawn(move || c.save_key(&format!("own_{i}"), json!(i)).unwrap());
+            }
+        });
+        let now = Config::load(&env).unwrap();
+        assert_eq!(now.raw.as_object().unwrap().len(), 24);
     }
 
     #[test]

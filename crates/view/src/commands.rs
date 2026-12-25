@@ -1,0 +1,122 @@
+//! The slash commands that are built in.
+
+/// A slash command: its name, what it takes and what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Builtin {
+    pub name: &'static str,
+    pub takes: &'static str,
+    pub about: &'static str,
+}
+
+const fn c(name: &'static str, takes: &'static str, about: &'static str) -> Builtin {
+    Builtin { name, takes, about }
+}
+
+#[rustfmt::skip]
+const BUILTINS: &[Builtin] = &[
+    c("help", "", "keys and commands"),
+    c("model", "[NAME [EFFORT]] [default]", "pick or name a model"),
+    c("effort", "[LEVEL] [default]", "how hard the model thinks"),
+    c("mode", "[chat|plan|autopilot]", "how it works; Shift-Tab goes through them"),
+    c("plan", "[TASK]", "look around and write a plan first"),
+    c("autopilot", "[TASK]", "go on until the task is done"),
+    c("goal", "[GOAL|resume|off]", "work until a check finds this met"),
+    c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the rules; Ctrl-P switches"),
+    c("allow", "[project|everywhere] RULE", "let this run without asking"),
+    c("ask", "[project|everywhere] RULE", "always ask about this"),
+    c("deny", "[project|everywhere] RULE", "never run this"),
+    c("yolo", "", "run everything without asking, or stop doing so"),
+    c("settings", "[KEY VALUE]", "see and change the settings"),
+    c("new", "", "start a new session"),
+    c("resume", "", "go on with an earlier session"),
+    c("rewind", "", "go back to an earlier message, with or without the files"),
+    c("undo", "", "put back the files the last turn changed"),
+    c("fork", "", "go on in a copy, from here or an earlier message"),
+    c("diff", "", "what the last turn changed in the files"),
+    c("review", "[WHAT]", "look for bugs in the changes here"),
+    c("init", "", "write an AGENTS.md for this project"),
+    c("btw", "QUESTION", "ask on the side, outside the conversation"),
+    c("compact", "[WHAT TO KEEP]", "summarize to free up context"),
+    c("context", "", "what fills the context"),
+    c("usage", "", "tokens of this session"),
+    c("copy", "[code|output|command]", "copy the last answer, or part of it"),
+    c("find", "WORDS", "look for words in the conversation, the last first"),
+    c("rename", "NAME", "name this session"),
+    c("export", "[FILE]", "write the conversation to a Markdown file"),
+    c("tasks", "", "commands in the background"),
+    c("every", "TIME MESSAGE", "send a message again and again, such as /every 10m"),
+    c("after", "TIME MESSAGE", "send a message once, later"),
+    c("schedules", "", "messages that are sent later"),
+    c("queue", "", "messages that wait for the turn to end"),
+    c("add-dir", "FOLDER", "another folder that belongs to the work"),
+    c("skills", "", "list the skills (/NAME runs one)"),
+    c("agents", "", "list the named sub-agents"),
+    c("plugins", "", "list the plugins"),
+    c("mcp", "", "the MCP servers: sign in, turn on and off"),
+    c("trust", "", "load this project's instructions, skills and servers"),
+    c("login", "", "sign in to GitHub Copilot"),
+    c("detach", "", "leave while the model goes on"),
+    c("quit", "", "end the session and leave"),
+];
+
+/// Names that people know from elsewhere.
+const ALIASES: &[(&str, &str)] = &[
+    ("exit", "quit"),
+    ("clear", "new"),
+    ("reset", "new"),
+    ("continue", "resume"),
+    ("sessions", "resume"),
+    ("branch", "fork"),
+    ("config", "settings"),
+    ("models", "model"),
+    ("allow-all", "yolo"),
+    ("cost", "usage"),
+    ("stats", "usage"),
+    ("loop", "every"),
+    ("search", "find"),
+    ("bashes", "tasks"),
+    ("signin", "login"),
+    ("checkpoint", "rewind"),
+];
+
+/// Every built-in command, in the order of the help.
+pub fn builtins() -> &'static [Builtin] {
+    BUILTINS
+}
+
+/// The command that `name` stands for.
+pub(crate) fn known(name: &str) -> Option<&'static str> {
+    let own = BUILTINS.iter().map(|b| b.name).find(|n| *n == name);
+    own.or_else(|| ALIASES.iter().find(|a| a.0 == name).map(|a| a.1))
+}
+
+pub(crate) const INIT: &str = "Write an AGENTS.md at the root of this repository, for coding agents that have never seen it: how to build it, run it, test all of it and one test, and lint it; how it is laid out where that isn't plain from the names; and the conventions and traps that someone would get wrong. Read the code and the scripts, and try each command you write down. Keep it under a page and leave out what holds for any project. If there is one already, correct and tighten it.";
+
+pub(crate) fn review(what: &str) -> String {
+    let what = if what.is_empty() {
+        "the changes in the working tree, or, where there are none, those of this branch against the one it came from"
+    } else {
+        what
+    };
+    format!(
+        "Review {what}. Look for bugs, cases that aren't handled and security holes. Read the code around the changes, and check each suspicion before you report it. List what matters with file and line, the worst first, and say how each goes wrong. If there is nothing, say so. Change no files."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_means_one_thing() {
+        let mut names: Vec<_> = BUILTINS.iter().map(|b| b.name).collect();
+        names.extend(ALIASES.iter().map(|a| a.0));
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n);
+        for (_, to) in ALIASES {
+            assert!(BUILTINS.iter().any(|b| b.name == *to), "{to}");
+        }
+    }
+}

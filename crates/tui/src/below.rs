@@ -1,0 +1,340 @@
+//! What stands between the transcript and the message box: a list to pick from or a question, and
+//! the messages that wait. And what the last line says.
+
+use cheaphand_protocol::{AgentMode, GoalState, Permissions};
+use cheaphand_text::{count, duration, first_line, plural};
+use cheaphand_view::{Asked, Menu, Subject, plain_command};
+
+use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of, wrap};
+use crate::screen::Screen;
+use crate::select::{Hit, Target};
+
+/// Most lines of a list, of what a question is about, and of the messages that wait.
+const LIST_ROWS: usize = 10;
+const QUESTION_ROWS: usize = 12;
+const QUEUE_ROWS: usize = 3;
+
+const ACCENT: Look = Look::of(Ink::Accent);
+const WARN: Look = Look::of(Ink::Warn);
+
+/// `lines` two columns in.
+fn within(lines: Vec<Line>) -> impl Iterator<Item = Line> {
+    lines.into_iter().map(|l| l.after("  ", TEXT))
+}
+
+impl Screen {
+    /// At most `room` lines. What can be clicked in them goes into `hits`, by its row in them.
+    pub fn below(&mut self, width: usize, room: usize) -> Vec<Line> {
+        let mut out = if let Some(m) = &self.chat.menu {
+            let (lines, hits) = list(m, self.chat.about_chosen(), width, room);
+            self.hits.extend(hits);
+            lines
+        } else if let Some(q) = self.chat.questions.first() {
+            let more = self.chat.questions.len() - 1;
+            let who = q.agent.as_ref().and_then(|id| {
+                let e = self.chat.entries.iter().rev();
+                let mut calls = e.filter_map(|e| e.call());
+                calls.find(|c| c.id == *id).map(|c| first_line(&c.args, 40))
+            });
+            let (lines, hits) = question(q, who, more, self.chat.answer_at, width, room);
+            self.hits.extend(hits);
+            lines
+        } else {
+            let queue = &self.chat.queue;
+            let mut out = Vec::new();
+            for q in queue.iter().take(QUEUE_ROWS) {
+                let text = first_line(&plain_command(&q.text), width);
+                let mut l = Line::of("  next: ", FAINT);
+                l.add(fit(&text, width.saturating_sub(9)), QUIET);
+                out.push(l);
+            }
+            if queue.len() > QUEUE_ROWS {
+                let more = queue.len() - QUEUE_ROWS;
+                out.push(Line::of(format!("  … {more} more"), FAINT));
+            }
+            out
+        };
+        out.truncate(room);
+        self.hits.retain(|h| h.row < room);
+        out
+    }
+
+    /// What the left of the last line says: what goes on.
+    pub fn state(&self) -> Line {
+        let c = &self.chat;
+        let spin = || {
+            const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+            FRAMES[(c.now / 120 % 10) as usize]
+        };
+        if c.warned() {
+            return Line::of("Ctrl-C again ends the session and leaves", WARN);
+        }
+        if c.gone {
+            return Line::of("The server is gone", WARN);
+        }
+        if let Some(t) = c.flashed() {
+            return Line::of(t, ACCENT);
+        }
+        if !c.questions.is_empty() {
+            return Line::of("Waiting for you", WARN);
+        }
+        if c.busy {
+            let took = c.now.saturating_sub(c.since) / 1000 * 1000;
+            let what = if c.compacting {
+                "Summarizing"
+            } else {
+                "Working"
+            };
+            let agents = match c.agents_at_work() {
+                0 => String::new(),
+                n => format!(", {}", plural(n, "agent")),
+            };
+            let time = duration(took).replace(".0s", "s");
+            let text = format!("{} {what} {time}{agents}, Esc stops", spin());
+            return Line::of(text, ACCENT);
+        }
+        if !c.session.is_empty() && !c.ready && !c.ended {
+            return Line::of(format!("{} Starting the Copilot runtime", spin()), ACCENT);
+        }
+        if !c.tasks.is_empty() {
+            let text = format!(
+                "{} in the background, /tasks",
+                plural(c.tasks.len(), "command")
+            );
+            return Line::of(text, FAINT);
+        }
+        let title = if c.title.is_empty() {
+            c.place()
+        } else {
+            c.title.clone()
+        };
+        Line::of(title, FAINT)
+    }
+
+    /// What its right says, in at most `room` columns: how the session works, the model and the
+    /// context. What runs without asking is always there.
+    pub fn facts(&self, room: usize) -> Line {
+        let c = &self.chat;
+        let mut parts: Vec<(String, Look)> = Vec::new();
+        match c.mode {
+            AgentMode::Chat => {}
+            m => parts.push((m.name().to_owned(), ACCENT.bold())),
+        }
+        if let Some(g) = &c.goal {
+            let text = if g.state == GoalState::Paused {
+                "goal paused".to_owned()
+            } else {
+                format!("goal, turn {}", g.turns + 1)
+            };
+            parts.push((text, ACCENT.bold()));
+        }
+        match c.permissions {
+            Permissions::Ask => {}
+            Permissions::Edits => parts.push(("edits run".to_owned(), ACCENT)),
+            Permissions::Auto => parts.push(("auto-approve".to_owned(), WARN)),
+            Permissions::All => parts.push(("EVERYTHING RUNS".to_owned(), WARN.bold())),
+            Permissions::Never => parts.push(("never asks".to_owned(), ACCENT)),
+        }
+        let needed = parts.len();
+        if !c.schedules.is_empty() {
+            parts.push((format!("{} scheduled", c.schedules.len()), FAINT));
+        }
+        if !c.model.is_empty() {
+            let effort = if c.effort.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", c.effort)
+            };
+            parts.push((format!("{}{effort}", c.model), FAINT));
+        }
+        let u = c.usage;
+        if u.limit > 0 {
+            let full = if u.compact_at > 0 {
+                u.compact_at
+            } else {
+                u.limit
+            };
+            // It is worth knowing when a summary is near.
+            let look = if u.context * 10 >= full * 9 {
+                WARN
+            } else {
+                FAINT
+            };
+            parts.push((format!("{}/{}", count(u.context), count(full)), look));
+        }
+        let wide = |p: &[(String, Look)]| p.iter().map(|p| width_of(&p.0) + 3).sum::<usize>();
+        while parts.len() > needed && wide(&parts) > room + 3 {
+            // The context says more than the model, which seldom changes.
+            parts.remove(needed);
+        }
+        let mut l = Line::default();
+        for (i, (text, look)) in parts.into_iter().enumerate() {
+            if i > 0 {
+                l.add(" · ", FAINT);
+            }
+            l.add(text, look);
+        }
+        l
+    }
+}
+
+fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> (Vec<Line>, Vec<Hit>) {
+    let mut out = Vec::new();
+    let mut hits = Vec::new();
+    if !m.title.is_empty() {
+        let mut l = Line::of(fit(&m.title, width.saturating_sub(4)), TEXT.bold());
+        match m.sought.as_deref() {
+            Some("") => l.add("  type to search", FAINT),
+            Some(s) => {
+                l.add("  ", FAINT);
+                l.add(s, ACCENT);
+            }
+            None => {}
+        }
+        out.push(l);
+    }
+    let mut tail = Vec::new();
+    let inner = width.saturating_sub(4).max(1);
+    for a in about.into_iter().chain(m.about.iter().map(String::as_str)) {
+        let text = plain_command(a).replace('\n', "↵");
+        tail.extend(within(wrap(&text, inner, FAINT)));
+    }
+    tail.push(Line::of(
+        if m.typed {
+            "  Enter takes it, Tab writes it out, Esc closes the list"
+        } else {
+            "  Enter or a click picks, Esc leaves it as it is"
+        },
+        FAINT,
+    ));
+    let items = m.shown();
+    // The choices come before the words on them.
+    let rows = LIST_ROWS
+        .min(items.len())
+        .min(room.saturating_sub(out.len()).max(1));
+    tail.truncate(room.saturating_sub(out.len() + rows));
+    let from = (m.at + 1).saturating_sub(rows);
+    let wide = items.iter().map(|i| width_of(&i.label)).max().unwrap_or(0);
+    let hints = items.iter().any(|i| !i.hint.is_empty());
+    let most = if hints { 48.min(width / 2) } else { inner };
+    let wide = wide.clamp(12, most.max(12));
+    for (i, item) in items.iter().enumerate().skip(from).take(rows) {
+        hits.push(Hit::new(out.len(), 0..width, Target::Choice(i)));
+        let on = i == m.at;
+        let mut l = Line::of(if on { "› " } else { "  " }, ACCENT.bold());
+        let label = fit(&first_line(&plain_command(&item.label), wide), wide);
+        let pad = " ".repeat(wide + 2 - width_of(&label));
+        l.add(label, if on { ACCENT.bold() } else { TEXT });
+        l.add(pad, TEXT);
+        let hint = plain_command(&item.hint).replace('\n', " ");
+        l.add(fit(&hint, width.saturating_sub(wide + 5)), FAINT);
+        out.push(l);
+    }
+    if items.is_empty() {
+        out.push(Line::of("  Nothing fits.", QUIET));
+    } else if items.len() > rows {
+        let last = from + rows;
+        let text = format!("  {} to {last} of {}", from + 1, items.len());
+        tail.insert(0, Line::of(text, FAINT));
+        tail.truncate(room.saturating_sub(out.len()));
+    }
+    out.extend(tail);
+    (out, hits)
+}
+
+fn question(
+    q: &Asked,
+    who: Option<String>,
+    more: usize,
+    at: usize,
+    width: usize,
+    room: usize,
+) -> (Vec<Line>, Vec<Hit>) {
+    let inner = width.saturating_sub(3).max(1);
+    let (head, body, why) = match &q.subject {
+        Subject::Permission {
+            tool, detail, why, ..
+        } => {
+            let head = if tool == "sign-in" {
+                "Allow this?".to_owned()
+            } else {
+                format!("Run {tool}?")
+            };
+            (
+                head,
+                wrap(&plain_command(detail), inner, TEXT),
+                why.as_str(),
+            )
+        }
+        Subject::Question { text, .. } => {
+            let head = "The model asks".to_owned();
+            (head, wrap(text, inner, TEXT.bold()), "")
+        }
+    };
+    let mut l = Line::of(head, WARN.bold());
+    if more > 0 {
+        l.add(format!("  and {more} more after this"), FAINT);
+    }
+    if let Some(who) = who {
+        l.add(format!("  for the sub-agent: {who}"), FAINT);
+    }
+    let choices = q.choices();
+    let mut answers = Vec::new();
+    let mut hits = Vec::new();
+    for (i, c) in choices.iter().enumerate() {
+        let on = i == at;
+        let mark = if on { "› " } else { "  " };
+        let mut first = Line::of(mark, WARN.bold());
+        first.add(format!("{} ", c.key), WARN.bold());
+        let look = if on { TEXT.bold() } else { TEXT };
+        // What an answer allows has to be read whole.
+        let label = wrap(
+            &plain_command(&c.label),
+            inner.saturating_sub(4).max(8),
+            look,
+        );
+        let fits = label.len() == 1 && label[0].width() + width_of(&c.about) + 6 < width;
+        for (k, part) in label.into_iter().enumerate() {
+            let mut row = if k == 0 {
+                std::mem::take(&mut first)
+            } else {
+                Line::of("    ", TEXT)
+            };
+            row.spans.extend(part.spans);
+            if k == 0 && fits && !c.about.is_empty() {
+                row.add(format!("  {}", c.about), FAINT);
+            }
+            hits.push(Hit::new(answers.len(), 0..row.width(), Target::Answer(i)));
+            answers.push(row);
+        }
+    }
+    let mut out = vec![l];
+    if !why.is_empty() {
+        out.extend(within(wrap(why, inner, QUIET)).take(3));
+    }
+    // Every answer has to be in view, and what is approved as well: when the middle doesn't fit,
+    // the end shows too.
+    let rows = QUESTION_ROWS
+        .min(room.saturating_sub(out.len() + answers.len()))
+        .max(3);
+    let hidden = if body.len() > rows {
+        body.len() + 1 - rows
+    } else {
+        0
+    };
+    let head = if hidden > 0 { rows / 2 } else { body.len() };
+    for (i, b) in body.into_iter().enumerate() {
+        if hidden > 0 && i == head {
+            let text = format!("  … {hidden} more lines: Ctrl-O shows them above");
+            out.push(Line::of(fit(&text, width), WARN));
+        }
+        if i < head || i >= head + hidden {
+            out.push(b.after("  ", TEXT));
+        }
+    }
+    for h in &mut hits {
+        h.row += out.len();
+    }
+    out.extend(answers);
+    (out, hits)
+}

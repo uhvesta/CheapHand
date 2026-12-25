@@ -4,7 +4,7 @@ CheapHand is under the MIT License (see [LICENSE](LICENSE)). It also holds or co
 
 ## FreeHand
 
-The system prompt in `runtime/prompt.blood` is adapted from [FreeHand](https://github.com/microsoft/freehand)'s, and so is the idea of a context file that the model edits.
+The system prompt in `crates/core/src/prompt.rs` is adapted from [FreeHand](https://github.com/microsoft/freehand)'s, and so is the idea of a context file that the model edits.
 
     MIT License
 
@@ -28,9 +28,9 @@ The system prompt in `runtime/prompt.blood` is adapted from [FreeHand](https://g
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-## Blood
+## Rust crates
 
-A built program contains parts of [Blood](https://github.com/anomalyco/blood)'s standard library and packages, which are under the MIT License and include third-party works of their own. A release made with `tools/release.sh` carries Blood's license and notices in `licenses/blood/`.
+A built program contains the crates that `Cargo.lock` names, under the MIT License, the Apache License 2.0 and others that ask for no more than to be named. `tools/licenses.py` writes the text of each, and a release made with `tools/release.sh` carries them in `LICENSES-OF-CRATES.txt`. Among them is GitHub's Copilot SDK for Rust, under the MIT License.
 
 ## GitHub Copilot runtime
 

@@ -1,0 +1,690 @@
+//! One session as a front end sees it: what was said and done, what it waits for, and what the
+//! user is about to do.
+
+pub(crate) mod ask;
+mod events;
+mod lists;
+mod models;
+pub(crate) mod questions;
+mod slash;
+mod travel;
+
+use cheaphand_protocol::{
+    AgentMode, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo, OpenSession,
+    Permissions, Queued, Rule, Schedule, SettingsView, TaskInfo,
+};
+use cheaphand_text::{dropped_image, first_line, image_word, tilde};
+
+use self::ask::Ask;
+use self::models::Choosing;
+use self::questions::Asked;
+use self::travel::Trip;
+use crate::entry::{Body, Entry};
+use crate::find::Found;
+use crate::history::History;
+use crate::menu::{Item, Menu, Pick};
+
+/// What a front end has to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Send this to the server, and give its answer to [`Chat::answered`].
+    Ask(Ask),
+    /// Put this into the message box, with the caret at its end.
+    Draft(String),
+    /// Put this on the clipboard.
+    Copy(String),
+    Notify(Notice),
+    /// Add this to the folder's message history.
+    Remember(String),
+    Leave(Leaving),
+}
+
+/// How the user leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// The session ends with them.
+    Close,
+    /// It goes on in the server.
+    Detach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Done,
+    Question,
+    Error,
+}
+
+impl NoticeKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Question => "question",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Something the user wants to know of while they look elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    /// What it is from: the project's folder.
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Tokens in the context now, what the model holds, and where it is summarized.
+    pub context: u64,
+    pub limit: u64,
+    pub compact_at: u64,
+    /// Tokens of the whole session.
+    pub input: u64,
+    pub output: u64,
+    pub cached: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub text: String,
+    pub state: GoalState,
+    pub turns: u64,
+    pub why: String,
+}
+
+/// How long a word at the edge of the window stays, in milliseconds.
+const FLASH: u64 = 3000;
+/// How long after a first Escape or Ctrl-C a second one counts with it.
+const TWICE: u64 = 1500;
+
+pub struct Chat {
+    /// Milliseconds of any clock that only goes forward. The front end sets it before it calls.
+    pub now: u64,
+    /// Whether the user looks at this window, once that is known.
+    pub focused: Option<bool>,
+
+    pub session: String,
+    pub cwd: String,
+    home: String,
+    pub title: String,
+    pub model: String,
+    pub effort: String,
+    pub mode: AgentMode,
+    pub permissions: Permissions,
+    pub usage: Usage,
+    /// The session takes messages.
+    pub ready: bool,
+    /// The session ended without being told to. The next message takes it up again.
+    pub ended: bool,
+    /// The connection to the server is lost.
+    pub gone: bool,
+    pub busy: bool,
+    /// When the turn began.
+    pub since: u64,
+    pub compacting: bool,
+    pub goal: Option<Goal>,
+    pub queue: Vec<Queued>,
+    pub tasks: Vec<TaskInfo>,
+    pub schedules: Vec<Schedule>,
+    pub servers: Vec<McpServer>,
+    pub rules: Vec<Rule>,
+
+    pub entries: Vec<Entry>,
+    pub questions: Vec<Asked>,
+    /// The answer that Enter would give, and since when the question is in view.
+    pub answer_at: usize,
+    asked_since: u64,
+
+    pub menu: Option<Menu>,
+    pub folder: FolderInfo,
+    pub settings: SettingsView,
+    pub history: History,
+    models: Vec<ModelInfo>,
+    files: Vec<String>,
+    files_since: Option<u64>,
+
+    /// The text of the message box, and where the caret is in it.
+    draft: String,
+    caret: usize,
+    flash: Option<(String, u64)>,
+    last_escape: Option<u64>,
+    last_break: Option<u64>,
+
+    /// What every session of this front end is opened with, and what only the first is.
+    opening: OpenSession,
+    first: Option<OpenSession>,
+    /// Messages to send once the session takes them.
+    after: Vec<Command>,
+    /// What to say once the session is open and its history is in view.
+    later: Option<String>,
+    /// What came before it was known which session is this one.
+    early: Vec<(String, Happened)>,
+    opens: bool,
+    /// This front end asked to go on in another session.
+    moving: bool,
+    trip: Option<Trip>,
+    back_to: String,
+    back_text: String,
+    undoing: bool,
+    can_back: String,
+    /// The event that is waited for to show it as a list.
+    shows: Option<Shows>,
+    choosing: Choosing,
+    /// Where the settings list was left.
+    setting: String,
+    /// What was looked for last, and which place it was at.
+    pub(crate) sought: Option<(String, usize)>,
+    /// A place or an entry that the front end is to bring into view. It takes them.
+    pub found: Option<Found>,
+    pub reveal: Option<usize>,
+    /// What the help says of this front end's keys.
+    pub keys_help: &'static str,
+
+    effects: Vec<Effect>,
+    keys: u64,
+}
+
+/// A list that the server's answer is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    Rules,
+    Servers,
+}
+
+impl Chat {
+    /// `opening` is what every session of this front end is opened with, such as its environment;
+    /// `first` is what the user asked for the first one. `home` is the user's home directory.
+    pub fn new(cwd: &str, home: &str, opening: OpenSession) -> Self {
+        Self {
+            now: 0,
+            focused: None,
+            session: String::new(),
+            cwd: cwd.to_owned(),
+            home: home.to_owned(),
+            title: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            mode: AgentMode::default(),
+            permissions: Permissions::default(),
+            usage: Usage::default(),
+            ready: false,
+            ended: false,
+            gone: false,
+            busy: false,
+            since: 0,
+            compacting: false,
+            goal: None,
+            queue: Vec::new(),
+            tasks: Vec::new(),
+            schedules: Vec::new(),
+            servers: Vec::new(),
+            rules: Vec::new(),
+            entries: Vec::new(),
+            questions: Vec::new(),
+            answer_at: 0,
+            asked_since: 0,
+            menu: None,
+            folder: FolderInfo {
+                trusted: true,
+                ..FolderInfo::default()
+            },
+            settings: SettingsView {
+                path: String::new(),
+                settings: Vec::new(),
+            },
+            history: History::default(),
+            models: Vec::new(),
+            files: Vec::new(),
+            files_since: None,
+            draft: String::new(),
+            caret: 0,
+            flash: None,
+            last_escape: None,
+            last_break: None,
+            first: Some(opening.clone()),
+            opening: OpenSession {
+                env: opening.env,
+                dirs: opening.dirs,
+                ..OpenSession::default()
+            },
+            after: Vec::new(),
+            later: None,
+            early: Vec::new(),
+            opens: false,
+            moving: false,
+            trip: None,
+            back_to: String::new(),
+            back_text: String::new(),
+            undoing: false,
+            can_back: String::new(),
+            shows: None,
+            choosing: Choosing::default(),
+            setting: String::new(),
+            sought: None,
+            found: None,
+            reveal: None,
+            keys_help: "",
+            effects: Vec::new(),
+            keys: 0,
+        }
+    }
+
+    /// What there is to do since the last time, in order.
+    pub fn effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    // ------------------------------------------------------------ small things
+
+    fn add(&mut self, body: Body) -> &mut Entry {
+        self.keys += 1;
+        self.entries.push(Entry {
+            key: self.keys,
+            rev: 0,
+            live: false,
+            open: None,
+            body,
+        });
+        let at = self.entries.len() - 1;
+        &mut self.entries[at]
+    }
+
+    pub fn note(&mut self, text: impl Into<String>) {
+        self.add(Body::Note(text.into()));
+    }
+
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.add(Body::Error(text.into()));
+    }
+
+    fn ask(&mut self, a: Ask) {
+        self.effects.push(Effect::Ask(a));
+    }
+
+    /// Gives the open session a command.
+    pub fn tell(&mut self, command: Command) {
+        let session = self.session.clone();
+        self.ask(Ask::Command { session, command });
+    }
+
+    /// Says something for a moment, outside the conversation.
+    pub fn flash(&mut self, text: impl Into<String>) {
+        self.flash = Some((text.into(), self.now + FLASH));
+    }
+
+    pub fn flashed(&self) -> Option<&str> {
+        let (text, until) = self.flash.as_ref()?;
+        (self.now < *until).then_some(text)
+    }
+
+    pub fn setting(&self, key: &str) -> &str {
+        let all = &self.settings.settings;
+        all.iter()
+            .find(|s| s.key == key)
+            .map_or("", |s| s.value.as_str())
+    }
+
+    /// The session's folder as a person writes it.
+    pub fn place(&self) -> String {
+        tilde(&self.cwd, &self.home)
+    }
+
+    /// Whether the user has said anything, so that the session is worth going on with.
+    pub fn has_talk(&self) -> bool {
+        self.entries.iter().any(|e| matches!(e.body, Body::User(_)))
+    }
+
+    fn notify(&mut self, kind: NoticeKind, body: &str) {
+        let when = self.setting("notify");
+        if when == "off" || (when != "always" && self.focused == Some(true)) {
+            return;
+        }
+        if !self.setting("notify_on").contains(kind.name()) {
+            return;
+        }
+        let one = |s: &str| {
+            let words = crate::clean(s);
+            words.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let folder = self.cwd.rsplit('/').next().unwrap_or_default();
+        self.effects.push(Effect::Notify(Notice {
+            kind,
+            title: format!("cheaphand: {}", cheaphand_text::cut(&one(folder), 60)),
+            body: cheaphand_text::cut(&one(body), 160),
+        }));
+    }
+
+    pub fn copy(&mut self, text: String, what: &str) {
+        if text.trim().is_empty() {
+            return self.flash("There is nothing to copy.");
+        }
+        self.effects.push(Effect::Copy(text));
+        self.flash(format!("Copied {what}."));
+    }
+
+    // ------------------------------------------------------------ sessions
+
+    /// Opens a session, new or `resume`, in place of the one there is.
+    pub fn open(&mut self, resume: &str) {
+        self.close();
+        self.entries.clear();
+        self.questions.clear();
+        self.menu = None;
+        self.session.clear();
+        self.title.clear();
+        self.ready = false;
+        self.ended = false;
+        self.busy = false;
+        self.compacting = false;
+        self.usage = Usage::default();
+        self.goal = None;
+        self.queue.clear();
+        self.tasks.clear();
+        self.schedules.clear();
+        self.servers.clear();
+        self.rules.clear();
+        self.moving = false;
+        self.trip = None;
+        self.shows = None;
+        self.sought = None;
+        self.early.clear();
+        self.opens = true;
+        if resume.is_empty() {
+            self.add(Body::Hello);
+        }
+        // What the command line names is for the first session.
+        let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
+        if resume.is_empty() {
+            o.cwd.clone_from(&self.cwd);
+        } else {
+            resume.clone_into(&mut o.resume);
+        }
+        self.look_around();
+        self.ask(Ask::Open(Box::new(o)));
+    }
+
+    /// Asks for the folder and the settings again.
+    fn look_around(&mut self) {
+        let cwd = self.cwd.clone();
+        self.ask(Ask::Folder { cwd, says: None });
+        self.ask(Ask::Settings { show: false });
+    }
+
+    /// Takes the session up again on a new connection.
+    pub fn reconnect(&mut self) {
+        let id = if self.has_talk() {
+            std::mem::take(&mut self.session)
+        } else {
+            String::new()
+        };
+        self.effects.retain(|e| !matches!(e, Effect::Ask(_)));
+        self.gone = false;
+        self.session.clear();
+        self.open(&id);
+        let text = if id.is_empty() {
+            "The server ended, so this is a new session."
+        } else {
+            "The server ended and was started again. What was running has stopped."
+        };
+        self.later = Some(text.to_owned());
+    }
+
+    /// The connection is lost.
+    pub fn lost(&mut self) {
+        self.gone = true;
+        self.busy = false;
+    }
+
+    pub fn close(&mut self) {
+        if !self.session.is_empty() && !self.ended {
+            let session = self.session.clone();
+            self.ask(Ask::Close(session));
+        }
+    }
+
+    // ------------------------------------------------------------ the message box
+
+    pub fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    /// Puts `text` into the message box.
+    fn write(&mut self, text: &str) {
+        text.clone_into(&mut self.draft);
+        self.caret = text.len();
+        self.effects.push(Effect::Draft(text.to_owned()));
+    }
+
+    /// Begins a search in the message box.
+    pub(crate) fn write_find(&mut self) {
+        self.write("/find ");
+    }
+
+    /// The user changed what is in the message box, or moved the caret.
+    pub fn typed(&mut self, text: &str, caret: usize) {
+        let changed = self.draft != text;
+        if changed {
+            text.clone_into(&mut self.draft);
+            self.history.rest();
+        }
+        self.caret = caret.min(text.len());
+        self.offer();
+    }
+
+    /// What pasting `text` puts into the message box.
+    pub fn pasted(text: &str) -> String {
+        match dropped_image(text) {
+            Some(path) => format!("{} ", image_word(&path)),
+            None => text.replace("\r\n", "\n").replace('\r', "\n"),
+        }
+    }
+
+    /// Brings back an earlier message, or a later one. `false` where there is none.
+    pub fn recall(&mut self, back: bool) -> bool {
+        // What waits in the queue is the last that was said.
+        if back
+            && self.draft.is_empty()
+            && let Some(q) = self.queue.pop()
+        {
+            self.tell(Command::Unqueue { id: q.id });
+            self.write(&q.text);
+            return true;
+        }
+        let Some(text) = self.history.step(back, &self.draft) else {
+            return false;
+        };
+        self.write(&text);
+        self.menu = None;
+        true
+    }
+
+    /// The list of earlier messages.
+    pub fn look_through_history(&mut self) {
+        let items: Vec<_> = self
+            .history
+            .latest()
+            .into_iter()
+            .map(|t| Item::new(first_line(t, 200), "", Pick::Say(t.to_owned())))
+            .collect();
+        if items.is_empty() {
+            return self.flash("There are no earlier messages here.");
+        }
+        self.menu = Some(Menu::new("Earlier messages", items).searched());
+    }
+
+    /// Sends what is in the message box, or does what it says. With `queue` a message waits for
+    /// the end of the turn.
+    pub fn submit(&mut self, queue: bool) {
+        let t = self.draft.trim().to_owned();
+        if t.is_empty() {
+            return;
+        }
+        self.write("");
+        self.menu = None;
+        if self.history.add(&t) {
+            self.effects.push(Effect::Remember(t.clone()));
+        }
+        if let Some(line) = t.strip_prefix('/')
+            && self.slash(line)
+        {
+            return;
+        }
+        let c = if let Some(command) = t.strip_prefix("!!") {
+            Command::Shell {
+                command: command.trim().to_owned(),
+                share: false,
+            }
+        } else if let Some(command) = t.strip_prefix('!') {
+            Command::Shell {
+                command: command.trim().to_owned(),
+                share: true,
+            }
+        } else if !queue && !self.questions.is_empty() {
+            return self.say_instead(&t);
+        } else {
+            Command::Prompt { text: t, queue }
+        };
+        if matches!(&c, Command::Shell { command, .. } if command.is_empty()) {
+            return;
+        }
+        self.send(c);
+    }
+
+    /// Gives the session a command that is worth opening one for.
+    fn send(&mut self, c: Command) {
+        if !self.session.is_empty() && !self.ended {
+            return self.tell(c);
+        }
+        self.after.push(c);
+        if !self.opens {
+            // Tried again with each message, since what stood in the way may be dealt with.
+            let id = if self.has_talk() {
+                self.session.clone()
+            } else {
+                String::new()
+            };
+            self.open(&id);
+        }
+    }
+
+    // ------------------------------------------------------------ leaving things
+
+    /// Leaves the list, else stops the turn. Twice with nothing else to leave offers the earlier
+    /// messages to go back to.
+    pub fn escape(&mut self) {
+        if self.menu.take().is_some() {
+            return;
+        }
+        if self.busy {
+            return self.tell(Command::Abort);
+        }
+        if self.draft.is_empty() && self.has_talk() {
+            if self.last_escape.is_some_and(|t| self.now < t + TWICE) {
+                self.last_escape = None;
+                return self.travel(Trip::Rewind);
+            }
+            self.last_escape = Some(self.now);
+            self.flash("Esc again goes back to an earlier message.");
+        }
+    }
+
+    /// Empties the message box, and with nothing in it leaves the second time.
+    pub fn interrupt(&mut self) {
+        if self.menu.as_ref().is_some_and(|m| !m.typed) {
+            self.menu = None;
+        } else if !self.draft.is_empty() {
+            self.write("");
+            self.menu = None;
+        } else if self.warned() {
+            self.leave(Leaving::Close);
+        } else {
+            self.last_break = Some(self.now);
+        }
+    }
+
+    /// A first Ctrl-C was pressed, and a second one leaves.
+    pub fn warned(&self) -> bool {
+        self.last_break.is_some_and(|t| self.now < t + TWICE)
+    }
+
+    pub fn leave(&mut self, how: Leaving) {
+        self.effects.push(Effect::Leave(how));
+    }
+
+    // ------------------------------------------------------------ modes
+
+    /// Goes on to the next way of working: chat, plan, autopilot.
+    pub fn next_mode(&mut self) {
+        let mode = self.mode.next();
+        self.set_mode(mode);
+    }
+
+    /// Goes on to the next of the permission modes that still guard something. The others have to
+    /// be picked by name.
+    pub fn next_permissions(&mut self) {
+        let mode = match self.permissions {
+            Permissions::Ask => Permissions::Edits,
+            Permissions::Edits => Permissions::Auto,
+            _ => Permissions::Ask,
+        };
+        self.send(Command::Permissions { mode });
+    }
+
+    fn set_mode(&mut self, mode: AgentMode) {
+        if mode != self.mode {
+            self.send(Command::Mode { mode });
+        }
+    }
+
+    // ------------------------------------------------------------ entries
+
+    /// Opens an entry that is folded, and folds one that is open. `whole` says that entries are
+    /// open unless the user folded them.
+    pub fn fold(&mut self, at: usize, whole: bool) {
+        let Some(e) = self.entries.get_mut(at).filter(|e| e.folds()) else {
+            return;
+        };
+        let open = !e.open.unwrap_or(whole);
+        e.open = Some(open);
+        if let Body::Changed { turn, diff, .. } = &e.body
+            && open
+            && diff.is_empty()
+        {
+            let turn = turn.clone();
+            self.tell(Command::Diff { turn });
+        }
+    }
+
+    /// The entries go with the rest again.
+    pub fn unfold_all(&mut self) {
+        for e in &mut self.entries {
+            e.open = None;
+        }
+    }
+
+    /// How many sub-agents are at work.
+    pub fn agents_at_work(&self) -> usize {
+        let works = |e: &&Entry| {
+            e.call()
+                .is_some_and(|c| c.is_agent() && c.state == crate::CallState::Running)
+        };
+        self.entries.iter().filter(works).count()
+    }
+
+    /// Moves the command that runs into the background.
+    pub fn to_background(&mut self) {
+        let running = self.entries.iter().rev().find_map(|e| {
+            let c = e.call()?;
+            (c.tool == "bash" && c.state == crate::CallState::Running).then(|| c.id.clone())
+        });
+        match running {
+            Some(call) => self.tell(Command::Background { call }),
+            None => self.flash("No command is running."),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

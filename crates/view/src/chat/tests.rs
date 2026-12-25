@@ -1,0 +1,706 @@
+use cheaphand_protocol::{
+    Choice as Offer, Decision, Event, FileChange, Keep, Kept, Point, SettingKind, SettingView,
+};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::entry::CallState;
+
+const S: &str = "s1";
+
+/// A chat with an open session, and what the server was asked for since.
+struct T(Chat);
+
+fn setting(key: &str, value: &str) -> SettingView {
+    SettingView {
+        key: key.into(),
+        kind: SettingKind::Text,
+        value: value.into(),
+        default: String::new(),
+        set: !value.is_empty(),
+        choices: Vec::new(),
+        about: format!("about {key}"),
+    }
+}
+
+impl T {
+    fn new() -> Self {
+        let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
+        c.now = 10_000;
+        c.open("");
+        let mut t = Self(c);
+        t.serve();
+        t.on(Event::Ready {
+            model: "m1".into(),
+            effort: String::new(),
+            cwd: "/home/me/shop".into(),
+            resumed: false,
+            mode: AgentMode::Chat,
+            permissions: Permissions::Ask,
+        });
+        t.asks();
+        t
+    }
+
+    fn on(&mut self, e: Event) {
+        self.0.happened(S, e.into());
+    }
+
+    fn by(&mut self, agent: &str, event: Event) {
+        let agent = Some(agent.to_owned());
+        self.0.happened(S, Happened { agent, event });
+    }
+
+    /// The effects, with each answer a small server would give already given.
+    fn serve(&mut self) -> Vec<Effect> {
+        let all = self.0.effects();
+        for e in &all {
+            let Effect::Ask(a) = e else { continue };
+            let v = match a {
+                Ask::Open(_) => json!({"session": S}),
+                Ask::Folder { .. } => json!({"trusted": true}),
+                Ask::Settings { .. } | Ask::Set { .. } => serde_json::to_value(SettingsView {
+                    path: "/c.json".into(),
+                    settings: vec![
+                        setting("model", ""),
+                        setting("notify", "away"),
+                        setting("notify_on", "done, question, error"),
+                    ],
+                })
+                .unwrap(),
+                _ => Value::Null,
+            };
+            if !v.is_null() {
+                self.0.answered(a.clone(), Ok(v));
+            }
+        }
+        all
+    }
+
+    /// The methods that the server was asked for, with their parameters.
+    fn asks(&mut self) -> Vec<(String, Value)> {
+        let asks = self.serve().into_iter().filter_map(|e| match e {
+            Effect::Ask(a) => Some(a.request()),
+            _ => None,
+        });
+        asks.collect()
+    }
+
+    fn say(&mut self, text: &str) -> Vec<(String, Value)> {
+        self.0.typed(text, text.len());
+        self.0.submit(false);
+        self.asks()
+    }
+
+    fn last(&self) -> &Body {
+        &self.0.entries.last().unwrap().body
+    }
+
+    fn noted(&self) -> &str {
+        match self.last() {
+            Body::Note(t) | Body::Error(t) => t,
+            b => panic!("{b:?}"),
+        }
+    }
+
+    fn labels(&self) -> Vec<String> {
+        let m = self.0.menu.as_ref().expect("a list");
+        m.shown().iter().map(|i| i.label.clone()).collect()
+    }
+
+    fn permission(&mut self, id: &str) {
+        self.on(Event::ToolStart {
+            id: "c1".into(),
+            tool: "bash".into(),
+            args: "make".into(),
+        });
+        self.on(Event::Permission {
+            id: id.into(),
+            call: "c1".into(),
+            tool: "bash".into(),
+            detail: "make".into(),
+            why: String::new(),
+            suggest: vec!["bash(make:*)".into(), "bash(cp:*)".into()],
+        });
+    }
+}
+
+fn method(a: &[(String, Value)]) -> Vec<&str> {
+    a.iter().map(|a| a.0.as_str()).collect()
+}
+
+#[test]
+fn a_message_goes_to_the_session_and_its_answer_grows() {
+    let mut t = T::new();
+    let a = t.say("hello");
+    assert_eq!(
+        a,
+        [(
+            "session.prompt".to_owned(),
+            json!({"text": "hello", "session": S})
+        )]
+    );
+    t.on(Event::Busy);
+    t.on(Event::User {
+        text: "hello".into(),
+    });
+    for p in ["He", "llo."] {
+        t.on(Event::Delta { text: p.into() });
+    }
+    assert!(t.0.entries.last().unwrap().live && t.0.busy);
+    t.on(Event::Answer {
+        text: "Hello.".into(),
+    });
+    t.on(Event::Idle { aborted: false });
+    assert_eq!(*t.last(), Body::Answer("Hello.".into()));
+    assert!(!t.0.entries.last().unwrap().live && !t.0.busy);
+    assert_eq!(t.0.entries.len(), 3);
+}
+
+#[test]
+fn what_is_typed_before_the_session_is_open_is_sent_once_it_is() {
+    let mut c = Chat::new("/w", "/h", OpenSession::default());
+    c.open("");
+    c.typed("first", 5);
+    c.submit(false);
+    c.typed("/plan", 5);
+    c.submit(false);
+    let mut t = T(c);
+    // Its events may be here before the answer that names it.
+    t.on(Event::Ready {
+        model: "m".into(),
+        effort: String::new(),
+        cwd: "/w".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    assert!(!t.0.ready);
+    assert_eq!(
+        method(&t.asks()),
+        ["folder.info", "settings.get", "session.open"]
+    );
+    assert!(t.0.ready);
+    assert_eq!(method(&t.asks()), ["session.prompt", "session.mode"]);
+}
+
+#[test]
+fn what_cant_be_sent_comes_back_into_the_box() {
+    let mut c = Chat::new("/w", "/h", OpenSession::default());
+    c.open("");
+    c.typed("do it", 5);
+    c.submit(false);
+    let open = c.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Open(_)) => Some(a),
+        _ => None,
+    });
+    c.answered(open.unwrap(), Err("No runtime.".into()));
+    assert_eq!(c.draft(), "do it");
+    // The next message tries again.
+    c.submit(false);
+    let again = c.effects();
+    assert!(again.iter().any(|e| matches!(e, Effect::Ask(Ask::Open(_)))));
+}
+
+#[test]
+fn a_command_waits_for_a_yes() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.permission("q1");
+    let state = |t: &T| t.0.entries.last().unwrap().call().unwrap().state;
+    assert_eq!(state(&t), CallState::Asking);
+    // A key that was meant for the message doesn't answer it.
+    assert!(!t.0.answer_key('y'));
+    t.0.now += 1000;
+    assert!(!t.0.answer_key('x') && t.0.answer_key('p'));
+    assert_eq!(state(&t), CallState::Running);
+    let a = t.asks();
+    assert_eq!(a[0].0, "session.answer");
+    assert_eq!(a[0].1["decision"], "always");
+    assert_eq!(a[0].1["rule"], "bash(make:*)\nbash(cp:*)");
+    assert_eq!(a[0].1["keep"], "project");
+    assert!(t.0.questions.is_empty());
+}
+
+#[test]
+fn words_refuse_a_command_and_answer_a_question() {
+    let mut t = T::new();
+    t.permission("q1");
+    let a = t.say("use ninja");
+    assert_eq!(a[0].1["decision"], json!(Decision::Deny));
+    assert_eq!(a[0].1["feedback"], "use ninja");
+    let c = t.0.entries.last().unwrap().call().unwrap();
+    assert_eq!(c.result().1, "not run: use ninja");
+    let offers = ["red", "blue"].map(|l| Offer {
+        label: l.into(),
+        about: String::new(),
+    });
+    let ask = Event::Question {
+        id: "q2".into(),
+        text: "Which?".into(),
+        choices: offers.to_vec(),
+    };
+    t.on(ask.clone());
+    assert_eq!(t.say("green")[0].1["text"], "green");
+    t.on(ask);
+    t.0.now += 1000;
+    t.0.step_answer(false);
+    assert!(t.0.answer(t.0.answer_at));
+    assert_eq!(t.asks()[0].1["text"], "blue");
+}
+
+#[test]
+fn an_answer_given_elsewhere_settles_the_question_here() {
+    let mut t = T::new();
+    t.permission("q1");
+    t.on(Event::Settled {
+        id: "q1".into(),
+        allowed: false,
+    });
+    assert!(t.0.questions.is_empty());
+    assert_eq!(
+        t.0.entries.last().unwrap().call().unwrap().state,
+        CallState::Denied
+    );
+    // Its end doesn't make it look as if it ran.
+    t.on(Event::ToolEnd {
+        id: "c1".into(),
+        ok: false,
+        output: "refused".into(),
+        ms: 0,
+    });
+    assert_eq!(
+        t.0.entries.last().unwrap().call().unwrap().state,
+        CallState::Denied
+    );
+}
+
+#[test]
+fn what_a_sub_agent_does_stays_under_its_call() {
+    let mut t = T::new();
+    t.on(Event::ToolStart {
+        id: "a".into(),
+        tool: "agent".into(),
+        args: "look".into(),
+    });
+    t.by(
+        "a",
+        Event::ToolStart {
+            id: "s".into(),
+            tool: "bash".into(),
+            args: "ls".into(),
+        },
+    );
+    t.by(
+        "a",
+        Event::Permission {
+            id: "q".into(),
+            call: "s".into(),
+            tool: "bash".into(),
+            detail: "ls".into(),
+            why: String::new(),
+            suggest: Vec::new(),
+        },
+    );
+    let step = |t: &T| t.0.entries.last().unwrap().call().unwrap().steps[0].clone();
+    assert_eq!(step(&t).state, CallState::Asking);
+    t.0.now += 1000;
+    assert!(t.0.answer_key('y'));
+    t.by(
+        "a",
+        Event::ToolEnd {
+            id: "s".into(),
+            ok: true,
+            output: "x".into(),
+            ms: 1,
+        },
+    );
+    assert_eq!(
+        (step(&t).state, step(&t).output),
+        (CallState::Done, "x".into())
+    );
+    assert_eq!(t.0.agents_at_work(), 1);
+}
+
+#[test]
+fn commands_are_offered_while_one_is_typed() {
+    let mut t = T::new();
+    t.0.folder.skills = vec![Kept {
+        name: "release".into(),
+        description: "cut a release".into(),
+        path: "/s/SKILL.md".into(),
+    }];
+    t.0.typed("/re", 3);
+    let l = t.labels();
+    assert!(
+        l.starts_with(&["/resume".into(), "/rewind".into(), "/review".into()]),
+        "{l:?}"
+    );
+    assert!(l.contains(&"/release".into()));
+    t.0.typed("/clear", 6);
+    assert_eq!(t.labels(), ["/new"]);
+    t.0.typed("/release now", 12);
+    assert!(t.0.menu.is_none());
+    t.0.submit(false);
+    let a = t.asks();
+    assert_eq!(a[0].1["text"], "Use the release skill (/s/SKILL.md). now");
+    // A path isn't a command.
+    assert_eq!(t.say("/usr/bin is full")[0].1["text"], "/usr/bin is full");
+    assert!(t.say("/nope").is_empty());
+    assert!(t.noted().contains("no command /nope"));
+}
+
+#[test]
+fn files_are_offered_after_an_at_sign() {
+    let mut t = T::new();
+    t.0.typed("see @ca and more", 7);
+    let ask = t.0.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Files { .. }) => Some(a),
+        _ => None,
+    });
+    t.0.answered(
+        ask.unwrap(),
+        Ok(json!({"files": ["src/cart.rs", "README.md"]})),
+    );
+    assert_eq!(t.labels(), ["src/cart.rs"]);
+    t.0.complete();
+    assert_eq!(t.0.draft(), "see @src/cart.rs and more");
+    t.0.typed("me@ca", 5);
+    assert!(t.0.menu.is_none());
+}
+
+#[test]
+fn modes_are_switched_and_a_plan_is_carried_out() {
+    let mut t = T::new();
+    t.0.next_mode();
+    assert_eq!(t.asks()[0].1["mode"], "plan");
+    let mode = |mode, permissions| Event::Mode { mode, permissions };
+    t.on(mode(AgentMode::Plan, Permissions::Ask));
+    assert!(t.0.flashed().unwrap().starts_with("Plan mode"));
+    t.on(Event::Busy);
+    t.on(Event::Answer {
+        text: "1. Do it".into(),
+    });
+    t.on(Event::Idle { aborted: false });
+    assert_eq!(t.labels().len(), 4);
+    t.0.menu.as_mut().unwrap().step(false);
+    t.0.choose();
+    let a = t.asks();
+    assert_eq!(
+        method(&a),
+        ["session.permissions", "session.mode", "session.prompt"]
+    );
+    assert_eq!(
+        (&a[0].1["mode"], &a[1].1["mode"]),
+        (&json!("edits"), &json!("chat"))
+    );
+    // Running everything has to be picked by name, and is said where it stays in view.
+    t.on(mode(AgentMode::Chat, Permissions::Auto));
+    t.0.next_permissions();
+    assert_eq!(t.asks()[0].1["mode"], "ask");
+    t.on(mode(AgentMode::Chat, Permissions::All));
+    assert!(t.noted().contains("Everything runs without asking"));
+}
+
+#[test]
+fn a_goal_is_followed() {
+    let mut t = T::new();
+    assert_eq!(t.say("/goal tests pass")[0].1["text"], "tests pass");
+    let goal = |state, turns, why: &str| Event::Goal {
+        text: "tests pass".into(),
+        state,
+        turns,
+        why: why.into(),
+    };
+    t.on(goal(GoalState::On, 0, ""));
+    let n = t.0.entries.len();
+    t.on(goal(GoalState::On, 1, "two fail"));
+    assert_eq!(t.0.entries.len(), n, "a check that goes on is no news");
+    assert_eq!(t.0.goal.as_ref().unwrap().turns, 1);
+    t.on(goal(GoalState::Paused, 1, "You stopped it."));
+    assert_eq!(method(&t.say("/goal resume")), ["session.resume"]);
+    t.on(goal(GoalState::Met, 2, "All pass."));
+    assert_eq!(t.noted(), "The goal is met, after 2 turns. All pass.");
+    assert!(t.0.goal.is_none());
+}
+
+#[test]
+fn the_queue_can_be_taken_back() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.0.typed("later", 5);
+    t.0.submit(true);
+    assert_eq!(t.asks()[0].1["queue"], true);
+    t.on(Event::Queue {
+        list: vec![Queued {
+            id: 7,
+            text: "later".into(),
+        }],
+    });
+    assert!(t.0.recall(true));
+    assert_eq!(t.0.draft(), "later");
+    assert_eq!(t.asks()[0].1["id"], 7);
+}
+
+#[test]
+fn a_model_is_picked_with_its_effort() {
+    let mut t = T::new();
+    assert_eq!(method(&t.say("/model")), ["session.models"]);
+    t.on(Event::Models {
+        list: vec![
+            ModelInfo {
+                id: "m1".into(),
+                ..ModelInfo::default()
+            },
+            ModelInfo {
+                id: "m2".into(),
+                name: "Two".into(),
+                efforts: vec!["low".into(), "high".into()],
+                context: 1_000_000,
+                ..ModelInfo::default()
+            },
+            ModelInfo {
+                id: "m3".into(),
+                off: true,
+                ..ModelInfo::default()
+            },
+        ],
+    });
+    assert_eq!(t.labels(), ["m1", "Two", "m3"]);
+    t.0.pick(Pick::Model("m2".into()));
+    t.0.pick(Pick::Effort("high".into()));
+    t.0.pick(Pick::Scope(true));
+    let a = t.asks();
+    assert_eq!(
+        (&a[0].1["id"], &a[0].1["effort"]),
+        (&json!("m2"), &json!("high"))
+    );
+    t.on(Event::ModelChanged {
+        id: "m2".into(),
+        effort: "high".into(),
+    });
+    let a = t.asks();
+    assert_eq!(method(&a), ["settings.set", "settings.set"]);
+    assert_eq!(
+        (&a[1].1["key"], &a[1].1["value"]),
+        (&json!("effort"), &json!("high"))
+    );
+    t.0.pick(Pick::Model("m3".into()));
+    assert!(t.noted().contains("turned off"));
+}
+
+#[test]
+fn a_rewind_shows_what_it_would_do_first() {
+    let mut t = T::new();
+    t.on(Event::User { text: "one".into() });
+    let file = |path: &str, mine| FileChange {
+        path: path.into(),
+        kind: "changed".into(),
+        add: 2,
+        del: 1,
+        mine,
+    };
+    t.0.escape();
+    assert!(t.0.menu.is_none() && t.asks().is_empty());
+    t.0.escape();
+    assert_eq!(method(&t.asks()), ["session.points"]);
+    t.on(Event::Points {
+        list: vec![Point {
+            id: "p1".into(),
+            text: "one".into(),
+            files: vec![file("a", false)],
+        }],
+        back: String::new(),
+    });
+    t.0.choose();
+    assert_eq!(t.asks()[0].1["at"], "p1");
+    t.on(Event::Plan {
+        at: "p1".into(),
+        files: vec![file("a", false), file("b", true)],
+        left: Vec::new(),
+        why: String::new(),
+    });
+    assert_eq!(t.labels().len(), 5);
+    t.0.choose();
+    let a = t.asks();
+    assert_eq!(
+        (&a[0].1["talk"], &a[0].1["files"], &a[0].1["mine"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
+    t.on(Event::Moved {
+        to: "s2".into(),
+        how: "rewind".into(),
+        text: "one".into(),
+    });
+    assert_eq!(t.0.draft(), "one");
+    let a = t.asks();
+    assert_eq!(
+        method(&a),
+        [
+            "session.leave",
+            "folder.info",
+            "settings.get",
+            "session.open"
+        ]
+    );
+    assert_eq!(a[3].1["resume"], "s2");
+}
+
+#[test]
+fn a_rewind_that_another_front_end_asked_for_changes_nothing_here() {
+    let mut t = T::new();
+    t.on(Event::Moved {
+        to: "s2".into(),
+        how: "fork".into(),
+        text: String::new(),
+    });
+    assert_eq!(t.0.session, S);
+}
+
+#[test]
+fn the_user_hears_of_what_waits_while_they_are_away() {
+    let mut t = T::new();
+    let mut heard = |focused, e: Event| {
+        t.0.focused = focused;
+        t.on(e);
+        let all = t.0.effects();
+        all.into_iter()
+            .filter_map(|e| match e {
+                Effect::Notify(n) => Some((n.kind.name(), n.title, n.body)),
+                _ => None,
+            })
+            .next()
+    };
+    assert_eq!(heard(Some(false), Event::Busy), None);
+    assert_eq!(
+        heard(
+            Some(false),
+            Event::Answer {
+                text: "**Done** it.\n\nAll of it.".into()
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        heard(Some(false), Event::Idle { aborted: false }),
+        Some((
+            "done",
+            "cheaphand: shop".into(),
+            "Done it. All of it.".into()
+        ))
+    );
+    heard(None, Event::Busy);
+    assert_eq!(heard(Some(true), Event::Idle { aborted: false }), None);
+    heard(None, Event::Busy);
+    let e = heard(
+        None,
+        Event::Error {
+            text: "It\u{1b}[31m broke".into(),
+        },
+    );
+    assert_eq!(e.unwrap().2, "It broke");
+    assert_eq!(heard(None, Event::Idle { aborted: false }), None);
+}
+
+#[test]
+fn words_are_found_from_the_end_on() {
+    let mut t = T::new();
+    t.on(Event::User {
+        text: "Cart cart".into(),
+    });
+    t.on(Event::Answer {
+        text: "the cart".into(),
+    });
+    t.0.find("cart");
+    assert_eq!(t.0.found.take(), Some(Found { entry: 2, nth: 0 }));
+    t.0.find("");
+    assert_eq!(t.0.found.take(), Some(Found { entry: 1, nth: 1 }));
+    t.0.find("");
+    t.0.find("");
+    assert_eq!(t.0.found.take(), Some(Found { entry: 2, nth: 0 }));
+    t.0.find("zebra");
+    assert!(t.0.found.is_none() && t.0.flashed().unwrap().contains("zebra"));
+}
+
+#[test]
+fn a_side_question_stands_where_it_was_asked() {
+    let mut t = T::new();
+    assert_eq!(method(&t.say("/btw why?")), ["session.btw"]);
+    t.on(Event::Delta {
+        text: "work".into(),
+    });
+    t.on(Event::Aside {
+        question: "why?".into(),
+        answer: "because".into(),
+    });
+    assert!(matches!(&t.0.entries[1].body, Body::Aside { answer, .. } if answer == "because"));
+    assert!(t.0.entries[2].live && !t.0.entries[1].live);
+}
+
+#[test]
+fn a_session_that_ended_is_taken_up_by_the_next_message() {
+    let mut t = T::new();
+    t.on(Event::User { text: "hi".into() });
+    t.on(Event::Stopped);
+    t.0.typed("go on", 5);
+    t.0.submit(false);
+    let a = t.asks();
+    assert_eq!(method(&a), ["folder.info", "settings.get", "session.open"]);
+    assert_eq!(a[2].1["resume"], S);
+}
+
+#[test]
+fn the_first_session_alone_gets_what_the_command_line_asked_for() {
+    let opening = OpenSession {
+        model: "big".into(),
+        dirs: vec!["/lib".into()],
+        ..OpenSession::default()
+    };
+    let mut c = Chat::new("/w", "/h", opening);
+    c.open("");
+    let mut t = T(c);
+    assert_eq!(t.asks()[2].1["model"], "big");
+    let a = t.say("/new");
+    let open = &a.last().unwrap().1;
+    assert_eq!((open.get("model"), &open["dirs"]), (None, &json!(["/lib"])));
+}
+
+#[test]
+fn leaving_takes_two_breaks() {
+    let mut t = T::new();
+    t.0.typed("x", 1);
+    t.0.interrupt();
+    assert_eq!(t.0.draft(), "");
+    t.0.interrupt();
+    assert!(t.0.warned());
+    t.0.now += 5000;
+    t.0.interrupt();
+    let left = |t: &mut T| {
+        t.0.effects()
+            .iter()
+            .any(|e| matches!(e, Effect::Leave(Leaving::Close)))
+    };
+    assert!(!left(&mut t));
+    t.0.interrupt();
+    assert!(left(&mut t));
+}
+
+#[test]
+fn a_rule_is_added_and_shown() {
+    let mut t = T::new();
+    let a = t.say("/allow project bash(npm test:*)");
+    assert_eq!(method(&a), ["session.rule", "session.rules"]);
+    assert_eq!(
+        (&a[0].1["rule"], &a[0].1["keep"]),
+        (&json!("bash(npm test:*)"), &json!("project"))
+    );
+    let list = vec![Rule {
+        verdict: cheaphand_protocol::Verdict::Allow,
+        rule: "bash(npm test:*)".into(),
+        keep: Keep::Project,
+    }];
+    // The first list may be the one that the change itself brings.
+    t.on(Event::Rules { list });
+    assert_eq!(t.labels().last().unwrap(), "allow bash(npm test:*)");
+    assert!(t.say("/allow").is_empty());
+}

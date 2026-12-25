@@ -1,0 +1,503 @@
+//! Runs the window: waits for keys, for the server and for the clock, and draws what changed.
+
+use std::future::pending;
+use std::io::{self, BufWriter, Stdout, Write};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::time::Duration;
+
+use cheaphand_client::{Client, Events, NoServer, reach};
+use cheaphand_protocol::OpenSession;
+use cheaphand_view::{Ask, Chat, Effect, Leaving};
+use crossterm::cursor::Show;
+use crossterm::event::{
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, EventStream, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::terminal::{
+    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen,
+    LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
+};
+use crossterm::{execute, queue};
+use futures_util::StreamExt;
+use ratatui_core::terminal::Terminal;
+use ratatui_crossterm::CrosstermBackend;
+use serde_json::Value;
+use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
+use thiserror::Error;
+use tokio::process::Command;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::keys::{Act, HELP};
+use crate::said::Said;
+use crate::screen::Screen;
+use crate::theme::Theme;
+use crate::{clipboard, notify};
+
+/// What the window begins with.
+pub struct Start {
+    /// The folder of cheaphand's settings and sessions, and the user's home directory.
+    pub home: PathBuf,
+    pub user_home: String,
+    /// The path of this program, which also is the server.
+    pub program: PathBuf,
+    /// Where the server's complaints go.
+    pub log: Option<std::fs::File>,
+    pub cwd: String,
+    /// What the command line asks of the session.
+    pub opening: OpenSession,
+    /// The session to go on with, or empty.
+    pub resume: String,
+    /// The first message, or empty. It may be a slash command.
+    pub message: String,
+    /// `dark` or `light`; anything else goes by the terminal's background.
+    pub theme: String,
+}
+
+#[derive(Debug, Error)]
+pub enum CantShow {
+    #[error(transparent)]
+    Server(#[from] NoServer),
+    #[error("The server keeps ending. Run `cheaphand serve` to see why.")]
+    Unsteady,
+    #[error("The terminal can't be used: {0}.")]
+    Terminal(#[from] io::Error),
+}
+
+type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
+type Reaching = Pin<Box<dyn Future<Output = Result<(Client, Events), NoServer>> + Send>>;
+
+/// The eye needs no more pictures than this.
+const FRAME: Duration = Duration::from_millis(16);
+/// How often what moves is drawn while nothing happens.
+const TICK: Duration = Duration::from_millis(120);
+/// How often the server may end within a minute before it isn't started again.
+const TRIES: usize = 3;
+
+/// Makes the terminal the window's.
+fn enter() -> io::Result<()> {
+    enable_raw_mode()?;
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste,
+        EnableFocusChange,
+        // Terminals that can't tell Shift-Enter from Enter pass this over.
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+}
+
+/// Gives the terminal back as it was.
+fn leave() -> io::Result<()> {
+    execute!(
+        io::stdout(),
+        PopKeyboardEnhancementFlags,
+        DisableFocusChange,
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        Show
+    )?;
+    disable_raw_mode()
+}
+
+/// A window that draws everything the first time.
+fn window() -> io::Result<Window> {
+    let out = BufWriter::with_capacity(64 << 10, io::stdout());
+    Terminal::new(CrosstermBackend::new(out))
+}
+
+/// The terminal is given back also where this ends with an error.
+struct Held;
+
+impl Held {
+    fn new() -> io::Result<Self> {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |why| {
+            let _ = leave();
+            before(why);
+        }));
+        enter()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = leave();
+        let _ = std::panic::take_hook();
+    }
+}
+
+fn theme_of(name: &str) -> Theme {
+    if clipboard::set("NO_COLOR") {
+        return Theme::plain();
+    }
+    let depth = std::env::var("COLORTERM").unwrap_or_default();
+    let exact = depth.contains("truecolor") || depth.contains("24bit");
+    let mut ask = QueryOptions::default();
+    ask.timeout = Duration::from_millis(300);
+    let light = match name {
+        "light" => true,
+        "dark" => false,
+        _ => theme_mode(ask).is_ok_and(|m| m == ThemeMode::Light),
+    };
+    if light {
+        Theme::light(exact)
+    } else {
+        Theme::dark(exact)
+    }
+}
+
+/// What the window needs besides its screen.
+struct App {
+    st: Start,
+    screen: Screen,
+    window: Window,
+    said: Said,
+    from: Instant,
+    client: Option<Client>,
+    /// Requests that wait for the connection.
+    held: Vec<Ask>,
+    answers: mpsc::UnboundedSender<(Ask, Result<Value, String>)>,
+    notices: u64,
+    pictures: u64,
+    titled: String,
+    leaving: Option<Leaving>,
+}
+
+/// Shows the window until the user leaves. Gives the session if it is worth going on with.
+pub async fn run(st: Start) -> Result<Option<String>, CantShow> {
+    let theme = theme_of(&st.theme);
+    let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
+    let (said, history) = Said::open(&st.home, &st.cwd);
+    chat.history = history;
+    chat.keys_help = HELP;
+    chat.open(&st.resume);
+    if !st.message.is_empty() {
+        chat.typed(&st.message, st.message.len());
+        chat.submit(false);
+    }
+    let held = Held::new()?;
+    let window = window()?;
+    let (answers, answered) = mpsc::unbounded_channel();
+    let mut app = App {
+        st,
+        screen: Screen::new(chat, theme),
+        window,
+        said,
+        from: Instant::now(),
+        client: None,
+        held: Vec::new(),
+        answers,
+        notices: 0,
+        pictures: 0,
+        titled: String::new(),
+        leaving: None,
+    };
+    let done = app.turn(answered).await;
+    drop(held);
+    done?;
+    let c = &app.screen.chat;
+    Ok((c.has_talk() && !c.session.is_empty()).then(|| c.session.clone()))
+}
+
+fn reaching(st: &Start) -> Reaching {
+    let (home, program) = (st.home.clone(), st.program.clone());
+    let log = st.log.as_ref().and_then(|l| l.try_clone().ok());
+    Box::pin(async move { reach(&home, &program, log).await })
+}
+
+async fn event_of(events: &mut Option<Events>) -> Option<(String, cheaphand_protocol::Happened)> {
+    match events {
+        Some(e) => e.recv().await,
+        None => pending().await,
+    }
+}
+
+async fn link_of(r: &mut Option<Reaching>) -> Result<(Client, Events), NoServer> {
+    match r {
+        Some(f) => f.await,
+        None => pending().await,
+    }
+}
+
+impl App {
+    async fn turn(
+        &mut self,
+        mut answered: mpsc::UnboundedReceiver<(Ask, Result<Value, String>)>,
+    ) -> Result<(), CantShow> {
+        let mut input = Some(EventStream::new());
+        let mut events: Option<Events> = None;
+        let mut link = Some(reaching(&self.st));
+        let mut ends: Vec<Instant> = Vec::new();
+        let mut hup = signal(SignalKind::hangup())?;
+        let mut term = signal(SignalKind::terminate())?;
+        let mut dirty = true;
+        let mut drawn = Instant::now() - FRAME;
+        loop {
+            self.screen.chat.now = self.from.elapsed().as_millis() as u64;
+            self.carry_out()?;
+            if self.leaving.is_some() {
+                break;
+            }
+            if dirty && drawn.elapsed() >= FRAME {
+                self.draw()?;
+                drawn = Instant::now();
+                dirty = false;
+            }
+            let wake = if dirty {
+                Some(drawn + FRAME)
+            } else {
+                self.next_tick().map(|t| drawn + t)
+            };
+            let clock = async {
+                match wake {
+                    Some(at) => sleep_until(at).await,
+                    None => pending().await,
+                }
+            };
+            let keys = async {
+                match &mut input {
+                    Some(i) => i.next().await,
+                    None => pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                e = keys => {
+                    self.screen.chat.now = self.from.elapsed().as_millis() as u64;
+                    let Some(e) = e else { return Ok(()) };
+                    let act = self.input(e?);
+                    // An answer to a key shows at once.
+                    drawn = drawn.min(Instant::now() - FRAME);
+                    if matches!(act, Act::Suspend | Act::Edit) {
+                        // Nothing else may read the keys meanwhile.
+                        drop(input.take());
+                        self.aside(act).await?;
+                        input = Some(EventStream::new());
+                    } else if act == Act::Picture {
+                        self.picture();
+                    } else if act == Act::Repaint {
+                        self.repaint()?;
+                    }
+                }
+                e = event_of(&mut events) => {
+                    if let Some((session, h)) = e {
+                        self.screen.chat.happened(&session, h);
+                        // Much comes at once while an answer is written.
+                        while let Some((s, h)) = events.as_mut().and_then(|e| e.try_recv().ok()) {
+                            self.screen.chat.happened(&s, h);
+                        }
+                    } else {
+                        ends.retain(|t| t.elapsed() < Duration::from_mins(1));
+                        ends.push(Instant::now());
+                        if ends.len() > TRIES {
+                            return Err(CantShow::Unsteady);
+                        }
+                        events = None;
+                        self.client = None;
+                        self.held.clear();
+                        self.screen.chat.lost();
+                        self.screen.chat.reconnect();
+                        link = Some(reaching(&self.st));
+                    }
+                }
+                Some((ask, answer)) = answered.recv() => {
+                    // What an old connection didn't answer was asked again.
+                    if self.client.is_some() {
+                        self.screen.chat.answered(ask, answer);
+                    }
+                }
+                l = link_of(&mut link) => {
+                    let (client, e) = l?;
+                    link = None;
+                    events = Some(e);
+                    self.client = Some(client);
+                    for a in std::mem::take(&mut self.held) {
+                        self.send(a);
+                    }
+                }
+                _ = hup.recv() => return Ok(()),
+                _ = term.recv() => self.leaving = Some(Leaving::Close),
+                () = clock => {}
+            }
+            dirty = true;
+        }
+        if self.leaving == Some(Leaving::Close) {
+            let session = self.screen.chat.session.clone();
+            if let Some(c) = self.client.as_ref().filter(|_| !session.is_empty()) {
+                // The server ends it whether or not this waits, but it has to hear of it.
+                let _ = tokio::time::timeout(Duration::from_millis(500), c.close(&session)).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// How soon the window changes by itself, if it does.
+    fn next_tick(&self) -> Option<Duration> {
+        let c = &self.screen.chat;
+        if self.screen.creeping() {
+            return Some(Duration::from_millis(60));
+        }
+        let starts = !c.ready && !c.ended && !c.session.is_empty();
+        let moves = c.busy || starts || c.compacting;
+        (moves || c.flashed().is_some() || c.warned()).then_some(TICK)
+    }
+
+    fn input(&mut self, e: Event) -> Act {
+        match e {
+            Event::Key(k) => return self.screen.key(k),
+            Event::Mouse(m) => self.screen.mouse(m),
+            Event::Paste(t) => self.screen.paste(&t),
+            Event::FocusGained => self.screen.chat.focused = Some(true),
+            Event::FocusLost => self.screen.chat.focused = Some(false),
+            Event::Resize(..) => {}
+        }
+        Act::Nothing
+    }
+
+    fn draw(&mut self) -> io::Result<()> {
+        let c = &self.screen.chat;
+        let folder = c.cwd.rsplit('/').next().unwrap_or_default();
+        let title = if c.title.is_empty() {
+            format!("cheaphand: {folder}")
+        } else {
+            format!("{} ({folder})", cheaphand_text::one_line(&c.title))
+        };
+        queue!(self.window.backend_mut(), BeginSynchronizedUpdate)?;
+        if title != self.titled {
+            let shown: String = title.chars().filter(|c| !c.is_control()).collect();
+            queue!(self.window.backend_mut(), SetTitle(shown))?;
+            self.titled = title;
+        }
+        let screen = &mut self.screen;
+        self.window.draw(|f| {
+            if let Some(at) = screen.draw(f.buffer_mut()) {
+                f.set_cursor_position(at);
+            }
+        })?;
+        queue!(self.window.backend_mut(), EndSynchronizedUpdate)?;
+        io::Write::flush(self.window.backend_mut())
+    }
+
+    /// Does what the screen wants done.
+    fn carry_out(&mut self) -> io::Result<()> {
+        for e in self.screen.effects() {
+            match e {
+                Effect::Ask(a) => self.send(a),
+                Effect::Copy(text) => {
+                    if !clipboard::put(&text)? {
+                        let text = "Sent to the terminal, which may not allow copying.";
+                        self.screen.chat.flash(text);
+                    }
+                }
+                Effect::Notify(n) => {
+                    self.notices += 1;
+                    notify::send(&self.screen.chat, &n, self.notices)?;
+                }
+                Effect::Remember(text) => {
+                    // A history that can't be written is no reason to stop.
+                    let _ = self.said.add(&text);
+                }
+                Effect::Leave(how) => self.leaving = Some(how),
+                Effect::Draft(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, a: Ask) {
+        let Some(c) = &self.client else {
+            return self.held.push(a);
+        };
+        let (method, params) = a.request();
+        let answer = c.call(&method, params);
+        let back = self.answers.clone();
+        tokio::spawn(async move {
+            let r = answer.await.map_err(|e| e.message);
+            let _ = back.send((a, r));
+        });
+    }
+
+    /// Gives the terminal to the shell or to the user's editor for a while.
+    async fn aside(&mut self, act: Act) -> io::Result<()> {
+        leave()?;
+        if act == Act::Suspend {
+            let me = rustix::process::getpid();
+            rustix::process::kill_process(me, rustix::process::Signal::TSTP)?;
+            // The signal may take a moment to arrive.
+            sleep(Duration::from_millis(50)).await;
+        } else {
+            let text = self.screen.editor.text().to_owned();
+            match edited(&self.st.home, &text).await {
+                Ok(new) => {
+                    self.screen.editor.set(new.trim_end_matches('\n'));
+                    self.screen.typed();
+                }
+                Err(e) => self
+                    .screen
+                    .chat
+                    .error(format!("Your editor can't be opened: {e}.")),
+            }
+        }
+        enter()?;
+        self.repaint()
+    }
+
+    /// Draws everything anew. The library's own way of it asks the terminal where the cursor is,
+    /// and that answer would go to whoever reads the keys.
+    fn repaint(&mut self) -> io::Result<()> {
+        execute!(io::stdout(), Clear(ClearType::All))?;
+        self.window = window()?;
+        Ok(())
+    }
+
+    fn picture(&mut self) {
+        self.pictures += 1;
+        match clipboard::picture(self.pictures) {
+            Some(path) => self.screen.paste(&path.display().to_string()),
+            None => self
+                .screen
+                .chat
+                .flash("There is no picture on the clipboard."),
+        }
+    }
+}
+
+/// Lets the user change `text` in the editor that the environment names.
+async fn edited(home: &Path, text: &str) -> io::Result<String> {
+    let editor = ["VISUAL", "EDITOR"]
+        .iter()
+        .find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "vi".to_owned());
+    let at = home.join(format!("message-{}.md", std::process::id()));
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&at)?;
+        f.write_all(text.as_bytes())?;
+    }
+    // The variable may hold arguments, such as `code --wait`.
+    let ran = Command::new("sh")
+        .args(["-c", &format!("{editor} \"$1\""), "sh"])
+        .arg(&at)
+        .status()
+        .await;
+    let new = std::fs::read_to_string(&at);
+    let _ = std::fs::remove_file(&at);
+    let status = ran?;
+    if status.success() {
+        new
+    } else {
+        Err(io::Error::other(format!("{editor} ended with {status}")))
+    }
+}

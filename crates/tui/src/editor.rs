@@ -1,0 +1,393 @@
+//! The message box: a text with a caret, and the keys that change it.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::line::{Line, TEXT, width_of};
+
+/// Most states that can be taken back.
+const MOST_UNDO: usize = 200;
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Editor {
+    text: String,
+    /// The byte before which typing goes.
+    caret: usize,
+    /// What Ctrl-K, Ctrl-U or Ctrl-W took away last.
+    cut: String,
+    undo: Vec<(String, usize)>,
+    /// The last change was a letter, so the next one belongs to it.
+    typing: bool,
+}
+
+impl Editor {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn set(&mut self, text: &str) {
+        self.remember();
+        text.clone_into(&mut self.text);
+        self.caret = text.len();
+    }
+
+    fn remember(&mut self) {
+        self.typing = false;
+        if self.undo.last().is_none_or(|(t, _)| *t != self.text) {
+            self.undo.push((self.text.clone(), self.caret));
+            if self.undo.len() > MOST_UNDO {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    pub fn undo(&mut self) {
+        self.typing = false;
+        while let Some((text, caret)) = self.undo.pop() {
+            if text != self.text {
+                (self.text, self.caret) = (text, caret);
+                return;
+            }
+        }
+    }
+
+    pub fn insert(&mut self, s: &str) {
+        // Letters are taken back a word at a time.
+        let letter = s.chars().count() == 1 && !s.starts_with(char::is_whitespace);
+        if !(letter && self.typing) {
+            self.remember();
+        }
+        self.typing = letter;
+        self.text.insert_str(self.caret, s);
+        self.caret += s.len();
+    }
+
+    fn remove(&mut self, from: usize, to: usize) -> String {
+        if from >= to {
+            return String::new();
+        }
+        self.remember();
+        self.caret = from;
+        self.text.drain(from..to).collect()
+    }
+
+    fn before(&self) -> usize {
+        let last = self.text[..self.caret].graphemes(true).next_back();
+        self.caret - last.map_or(0, str::len)
+    }
+
+    fn after(&self) -> usize {
+        let next = self.text[self.caret..].graphemes(true).next();
+        self.caret + next.map_or(0, str::len)
+    }
+
+    fn word_before(&self) -> usize {
+        let head = &self.text[..self.caret];
+        let head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
+        head.trim_end_matches(char::is_alphanumeric).len()
+    }
+
+    fn word_after(&self) -> usize {
+        let rest = &self.text[self.caret..];
+        let rest = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
+        self.text.len() - rest.trim_start_matches(char::is_alphanumeric).len()
+    }
+
+    fn line_start(&self) -> usize {
+        self.text[..self.caret].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    fn line_end(&self) -> usize {
+        let rest = &self.text[self.caret..];
+        rest.find('\n').map_or(self.text.len(), |i| self.caret + i)
+    }
+
+    pub fn backspace(&mut self) {
+        self.remove(self.before(), self.caret);
+    }
+
+    pub fn delete(&mut self) {
+        let to = self.after();
+        self.remove(self.caret, to);
+    }
+
+    pub fn left(&mut self) {
+        self.move_to(self.before());
+    }
+
+    pub fn right(&mut self) {
+        self.move_to(self.after());
+    }
+
+    pub fn word_left(&mut self) {
+        self.move_to(self.word_before());
+    }
+
+    pub fn word_right(&mut self) {
+        self.move_to(self.word_after());
+    }
+
+    pub fn home(&mut self) {
+        self.move_to(self.line_start());
+    }
+
+    pub fn end(&mut self) {
+        self.move_to(self.line_end());
+    }
+
+    fn move_to(&mut self, at: usize) {
+        self.typing = false;
+        self.caret = at;
+    }
+
+    /// Takes away the word before the caret, up to the last blank as shells do.
+    pub fn cut_word(&mut self) {
+        let head = self.text[..self.caret].trim_end();
+        let from = head
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace())
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        self.cut = self.remove(from, self.caret);
+    }
+
+    pub fn delete_word_left(&mut self) {
+        self.cut = self.remove(self.word_before(), self.caret);
+    }
+
+    pub fn delete_word_right(&mut self) {
+        self.cut = self.remove(self.caret, self.word_after());
+    }
+
+    pub fn cut_to_start(&mut self) {
+        self.cut = self.remove(self.line_start(), self.caret);
+    }
+
+    /// Takes away the rest of the line, or at its end the line end.
+    pub fn cut_to_end(&mut self) {
+        let end = self.line_end();
+        let to = if end == self.caret { self.after() } else { end };
+        self.cut = self.remove(self.caret, to);
+    }
+
+    pub fn put_back(&mut self) {
+        let s = self.cut.clone();
+        self.insert(&s);
+    }
+
+    /// Goes up or down a line of a box that is `width` columns wide. `false` where there is none.
+    pub fn vertical(&mut self, up: bool, width: usize) -> bool {
+        let rows = self.rows(width);
+        let (row, col) = place(&self.text, &rows, self.caret);
+        let to = if up {
+            row.checked_sub(1)
+        } else {
+            Some(row + 1).filter(|r| *r < rows.len())
+        };
+        let Some(to) = to else { return false };
+        self.move_to(at_column(&self.text, &rows, to, col));
+        true
+    }
+
+    /// Puts the caret where a click was.
+    pub fn click(&mut self, row: usize, col: usize, width: usize) {
+        let rows = self.rows(width);
+        let row = row.min(rows.len() - 1);
+        self.move_to(at_column(&self.text, &rows, row, col));
+    }
+
+    /// The bytes of each row at `width` columns. Unlike other text every character has its place,
+    /// also blanks at the end, because the caret can be there.
+    fn rows(&self, width: usize) -> Vec<(usize, usize)> {
+        let width = width.max(1);
+        let mut out = Vec::new();
+        let (mut from, mut col) = (0, 0);
+        // Where the last word of the row begins.
+        let mut word = 0;
+        for (i, g) in self.text.grapheme_indices(true) {
+            if g == "\n" || g == "\r\n" {
+                out.push((from, i));
+                (from, col, word) = (i + g.len(), 0, i + g.len());
+                continue;
+            }
+            let w = shown_width(g);
+            if col + w > width && i > from {
+                let cut = if word > from && g != " " { word } else { i };
+                out.push((from, cut));
+                from = cut;
+                col = width_of(&self.text[cut..i]);
+            }
+            col += w;
+            if g == " " {
+                word = i + 1;
+            }
+        }
+        out.push((from, self.text.len()));
+        // The caret needs a place after a row that is full.
+        if col >= width {
+            out.push((self.text.len(), self.text.len()));
+        }
+        out
+    }
+
+    /// Its rows at `width` columns, and the row and the column of the caret.
+    pub fn view(&self, width: usize) -> (Vec<Line>, usize, usize) {
+        let rows = self.rows(width);
+        let (row, col) = place(&self.text, &rows, self.caret);
+        let lines = rows
+            .iter()
+            .map(|(a, b)| Line::of(shown(&self.text[*a..*b]), TEXT))
+            .collect();
+        (lines, row, col)
+    }
+}
+
+/// What can't be seen is shown as a mark, so that nothing is sent by accident.
+fn shown(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' => ' ',
+            c if c.is_control() => '·',
+            c => c,
+        })
+        .collect()
+}
+
+fn shown_width(g: &str) -> usize {
+    width_of(&shown(g))
+}
+
+/// The row and the column of the byte `at`.
+fn place(text: &str, rows: &[(usize, usize)], at: usize) -> (usize, usize) {
+    let row = rows.iter().rposition(|(a, _)| *a <= at).unwrap_or(0);
+    (row, width_of(&shown(&text[rows[row].0..at])))
+}
+
+/// The byte at a column of a row, or the row's end.
+fn at_column(text: &str, rows: &[(usize, usize)], row: usize, col: usize) -> usize {
+    let (a, b) = rows[row];
+    let mut at = a;
+    let mut c = 0;
+    for g in text[a..b].graphemes(true) {
+        c += shown_width(g);
+        if c > col {
+            break;
+        }
+        at += g.len();
+    }
+    // The end of a row that was broken is the begin of the next.
+    if at == b && rows.get(row + 1).is_some_and(|n| n.0 == b) && b > a {
+        at -= text[a..b].graphemes(true).next_back().map_or(0, str::len);
+    }
+    at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(text: &str) -> Editor {
+        let mut e = Editor::default();
+        e.insert(text);
+        e
+    }
+
+    fn rows(e: &Editor, w: usize) -> Vec<String> {
+        e.view(w).0.iter().map(Line::text).collect()
+    }
+
+    #[test]
+    fn words_and_lines() {
+        let mut e = with("fix the cart.rs\nnow");
+        e.word_left();
+        e.home();
+        e.cut_to_end();
+        assert_eq!(e.text(), "fix the cart.rs\n");
+        e.backspace();
+        e.cut_word();
+        assert_eq!(e.text(), "fix the ");
+        e.put_back();
+        assert_eq!(e.text(), "fix the cart.rs");
+        e.delete_word_left();
+        e.delete_word_left();
+        assert_eq!(e.text(), "fix the ");
+        e.cut_to_start();
+        assert!(e.is_empty());
+        e.undo();
+        assert_eq!(e.text(), "fix the ");
+    }
+
+    #[test]
+    fn letters_are_taken_back_by_words() {
+        let mut e = Editor::default();
+        for c in "one two".chars() {
+            e.insert(&c.to_string());
+        }
+        e.undo();
+        assert_eq!(e.text(), "one ");
+        e.undo();
+        e.undo();
+        assert_eq!(e.text(), "");
+        e.undo();
+    }
+
+    #[test]
+    fn whole_characters_go_at_once() {
+        let mut e = with("a👩‍💻é");
+        e.left();
+        e.backspace();
+        assert_eq!(e.text(), "aé");
+        e.delete();
+        assert_eq!(e.text(), "a");
+    }
+
+    #[test]
+    fn rows_are_broken_between_words_and_the_caret_is_always_in_one() {
+        let e = with("aaa bbb ccc");
+        assert_eq!(rows(&e, 8), ["aaa bbb ", "ccc"]);
+        assert_eq!(rows(&with("aaaaaaaa"), 4), ["aaaa", "aaaa", ""]);
+        assert_eq!(rows(&with("a\n"), 4), ["a", ""]);
+        for text in [
+            "aaa bbb ccc\nd  \n\nlooooooooong 日本語 x",
+            "",
+            "\n",
+            "    ",
+        ] {
+            for w in 1..14 {
+                let mut e = with(text);
+                loop {
+                    let (lines, row, col) = e.view(w);
+                    assert!(row < lines.len() && col <= w.max(2), "{text:?} {w}");
+                    if e.caret() == 0 {
+                        break;
+                    }
+                    e.left();
+                }
+                let whole: String = rows(&e, w).concat();
+                assert_eq!(whole, text.replace('\n', ""));
+            }
+        }
+    }
+
+    #[test]
+    fn going_up_and_down_keeps_the_column() {
+        let mut e = with("first line\nab\nthird line");
+        assert!(e.vertical(true, 40));
+        assert_eq!(e.caret(), 13);
+        assert!(e.vertical(true, 40) && !e.vertical(true, 40));
+        assert_eq!(e.caret(), 2);
+        e.click(2, 5, 40);
+        assert_eq!(&e.text()[e.caret()..], " line");
+        e.click(9, 99, 40);
+        assert_eq!(e.caret(), e.text().len());
+        let mut e = with("aaa bbb ccc");
+        e.click(0, 50, 8);
+        assert_eq!(e.view(8).1, 0);
+    }
+}

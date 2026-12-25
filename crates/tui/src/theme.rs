@@ -1,0 +1,122 @@
+//! Colors.
+
+use cheaphand_view::Token;
+use ratatui_core::style::{Color, Modifier, Style};
+
+use crate::line::{Ground, Ink, Look};
+
+/// The colors of one kind of background. Text without a color of its own has the terminal's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Theme {
+    quiet: Color,
+    faint: Color,
+    accent: Color,
+    ok: Color,
+    warn: Color,
+    danger: Color,
+    word: Color,
+    string: Color,
+    number: Color,
+    said: Color,
+    added: Color,
+    removed: Color,
+    /// The terminal shows no colors, or the user wants none.
+    plain: bool,
+}
+
+impl Theme {
+    /// `exact` says that the terminal shows any color and not only those of the usual table.
+    pub fn dark(exact: bool) -> Self {
+        Self {
+            quiet: Color::Indexed(248),
+            faint: Color::Indexed(242),
+            accent: Color::Indexed(111),
+            ok: Color::Indexed(114),
+            warn: Color::Indexed(215),
+            danger: Color::Indexed(210),
+            word: Color::Indexed(176),
+            string: Color::Indexed(150),
+            number: Color::Indexed(180),
+            said: Color::Indexed(236),
+            added: tint(exact, 0x12, 0x29, 0x1d),
+            removed: tint(exact, 0x33, 0x1a, 0x1d),
+            plain: false,
+        }
+    }
+
+    pub fn light(exact: bool) -> Self {
+        Self {
+            quiet: Color::Indexed(240),
+            faint: Color::Indexed(246),
+            accent: Color::Indexed(26),
+            ok: Color::Indexed(28),
+            warn: Color::Indexed(130),
+            danger: Color::Indexed(160),
+            word: Color::Indexed(90),
+            string: Color::Indexed(28),
+            number: Color::Indexed(130),
+            said: Color::Indexed(254),
+            added: tint(exact, 0xdd, 0xf4, 0xe4),
+            removed: tint(exact, 0xfb, 0xe3, 0xe4),
+            plain: false,
+        }
+    }
+
+    pub fn plain() -> Self {
+        Self {
+            plain: true,
+            ..Self::dark(false)
+        }
+    }
+
+    pub fn style(&self, l: Look) -> Style {
+        let mut s = Style::new();
+        for (on, m) in [
+            (l.bold, Modifier::BOLD),
+            (l.italic, Modifier::ITALIC),
+            (l.underline, Modifier::UNDERLINED),
+            (l.strike, Modifier::CROSSED_OUT),
+            (l.reverse, Modifier::REVERSED),
+            (self.plain && l.ink == Ink::Faint, Modifier::DIM),
+        ] {
+            if on {
+                s = s.add_modifier(m);
+            }
+        }
+        let color = match l.ink {
+            _ if self.plain => return s,
+            Ink::Text | Ink::Code(Token::Plain) => return s,
+            Ink::Quiet => self.quiet,
+            Ink::Faint | Ink::Code(Token::Comment) => self.faint,
+            Ink::Accent => self.accent,
+            Ink::Ok => self.ok,
+            Ink::Warn => self.warn,
+            Ink::Danger => self.danger,
+            Ink::Code(Token::Word) => self.word,
+            Ink::Code(Token::Text) => self.string,
+            Ink::Code(Token::Number) => self.number,
+        };
+        s.fg(color)
+    }
+
+    /// What is behind a whole line.
+    pub fn ground(&self, g: Ground) -> Option<Style> {
+        let color = match g {
+            _ if self.plain => return None,
+            Ground::None => return None,
+            Ground::Said => self.said,
+            Ground::Added => self.added,
+            Ground::Removed => self.removed,
+        };
+        (color != Color::Reset).then(|| Style::new().bg(color))
+    }
+}
+
+/// A color that the usual table has nothing near enough to, and then none.
+fn tint(exact: bool, r: u8, g: u8, b: u8) -> Color {
+    if exact {
+        Color::Rgb(r, g, b)
+    } else {
+        Color::Reset
+    }
+}

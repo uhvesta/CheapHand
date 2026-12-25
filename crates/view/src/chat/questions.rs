@@ -1,0 +1,257 @@
+//! What waits for the user's word.
+
+use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep};
+
+use super::{Chat, NoticeKind};
+use crate::entry::CallState;
+
+/// How long a question has to be in view before a key or a click answers it, so that one meant for
+/// what was there before doesn't. In milliseconds.
+const SETTLED: u64 = 600;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    /// Whether a tool may run.
+    Permission {
+        call: String,
+        tool: String,
+        detail: String,
+        /// Why this is asked, where it isn't plain.
+        why: String,
+        /// Rules that together would let it through.
+        suggest: Vec<String>,
+    },
+    /// Something the model wants to know.
+    Question { text: String, choices: Vec<Offer> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub id: String,
+    /// The call that started the sub-agent which asks.
+    pub agent: Option<String>,
+    pub subject: Subject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Once,
+    Always(Keep),
+    Deny,
+    Offer(usize),
+}
+
+/// An answer the user can give with one key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub key: char,
+    pub label: String,
+    pub about: String,
+    pub(crate) answer: Answer,
+}
+
+impl Asked {
+    /// The rules that "don't ask again" would add, as one line.
+    fn rules(&self) -> String {
+        match &self.subject {
+            Subject::Permission { suggest, .. } => suggest.join(" and "),
+            Subject::Question { .. } => String::new(),
+        }
+    }
+
+    pub fn choices(&self) -> Vec<Choice> {
+        let choice = |key, label: String, about: &str, answer| Choice {
+            key,
+            label,
+            about: about.to_owned(),
+            answer,
+        };
+        match &self.subject {
+            Subject::Permission { suggest, tool, .. } => {
+                let mut out = vec![choice('y', "Yes".to_owned(), "", Answer::Once)];
+                if !suggest.is_empty() {
+                    let r = self.rules();
+                    out.push(choice(
+                        'a',
+                        format!("Yes, and don't ask again for {r}"),
+                        "in this session",
+                        Answer::Always(Keep::Session),
+                    ));
+                    out.push(choice(
+                        'p',
+                        format!("Yes, and never ask here for {r}"),
+                        "in this project, from now on",
+                        Answer::Always(Keep::Project),
+                    ));
+                } else if tool == "sign-in" {
+                    out.clear();
+                    out.push(choice('y', "Allow".to_owned(), "", Answer::Once));
+                }
+                out.push(choice(
+                    'n',
+                    "No".to_owned(),
+                    "or type what to do instead",
+                    Answer::Deny,
+                ));
+                out
+            }
+            Subject::Question { choices, .. } => choices
+                .iter()
+                .take(9)
+                .enumerate()
+                .map(|(i, c)| {
+                    let key = char::from_digit(i as u32 + 1, 10).unwrap_or('9');
+                    choice(key, c.label.clone(), &c.about, Answer::Offer(i))
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Chat {
+    /// Something waits for the user, who is told so in the words of `said`.
+    pub(super) fn asked(&mut self, q: Asked, said: &str) {
+        if self.questions.is_empty() {
+            self.notify(NoticeKind::Question, said);
+            self.asked_since = self.now;
+            self.answer_at = 0;
+            // What would cover the question goes away.
+            self.menu = self.menu.take().filter(|m| m.typed);
+        }
+        if let Subject::Permission { call, .. } = &q.subject {
+            let call = call.clone();
+            self.mark(
+                q.agent.as_deref(),
+                &call,
+                CallState::Running,
+                CallState::Asking,
+            );
+        }
+        self.questions.push(q);
+    }
+
+    /// Whether the question in view has been there long enough for a key to mean it.
+    pub fn takes_answers(&self) -> bool {
+        !self.questions.is_empty() && self.now >= self.asked_since + SETTLED
+    }
+
+    /// A question is answered, here or elsewhere.
+    pub(super) fn settled(&mut self, id: &str, allowed: bool) {
+        let Some(q) = self.take_question(id) else {
+            return;
+        };
+        if let Subject::Permission { call, .. } = &q.subject {
+            let to = if allowed {
+                CallState::Running
+            } else {
+                CallState::Denied
+            };
+            self.mark(q.agent.as_deref(), call, CallState::Asking, to);
+        }
+    }
+
+    fn take_question(&mut self, id: &str) -> Option<Asked> {
+        let at = self.questions.iter().position(|q| q.id == id)?;
+        if at == 0 {
+            self.asked_since = self.now;
+            self.answer_at = 0;
+        }
+        Some(self.questions.remove(at))
+    }
+
+    /// Moves between the answers to the question in view.
+    pub fn step_answer(&mut self, back: bool) {
+        let n = self.questions.first().map_or(0, |q| q.choices().len());
+        if n > 0 {
+            self.answer_at = (self.answer_at + if back { n - 1 } else { 1 }) % n;
+        }
+    }
+
+    /// Gives the answer that `key` stands for. `false` when it stands for none, or it is too soon.
+    pub fn answer_key(&mut self, key: char) -> bool {
+        let choices = self.questions.first().map(Asked::choices);
+        let at = choices.and_then(|c| c.iter().position(|c| c.key == key));
+        at.is_some_and(|at| self.answer(at))
+    }
+
+    /// Gives the answer at `at`. `false` when there is none, or it is too soon.
+    pub fn answer(&mut self, at: usize) -> bool {
+        if !self.takes_answers() {
+            return false;
+        }
+        let Some(c) = self
+            .questions
+            .first()
+            .and_then(|q| q.choices().into_iter().nth(at))
+        else {
+            return false;
+        };
+        match c.answer {
+            Answer::Once => self.decide(Decision::Once, "", Keep::Session),
+            Answer::Always(keep) => self.decide(Decision::Always, "", keep),
+            Answer::Deny => self.decide(Decision::Deny, "", Keep::Session),
+            Answer::Offer(_) => self.reply(&c.label),
+        }
+        true
+    }
+
+    /// Words in place of one of the answers: the reason to refuse a call, or the answer itself.
+    pub(super) fn say_instead(&mut self, text: &str) {
+        match self.questions.first().map(|q| &q.subject) {
+            Some(Subject::Permission { .. }) => self.decide(Decision::Deny, text, Keep::Session),
+            Some(Subject::Question { .. }) => self.reply(text),
+            None => {}
+        }
+    }
+
+    fn decide(&mut self, decision: Decision, feedback: &str, keep: Keep) {
+        let Some(id) = self.questions.first().map(|q| q.id.clone()) else {
+            return;
+        };
+        let rules = match &self.questions[0].subject {
+            Subject::Permission { suggest, .. } => suggest.clone(),
+            Subject::Question { .. } => Vec::new(),
+        };
+        let q = &self.questions[0];
+        if let (Subject::Permission { call, .. }, None, false) =
+            (&q.subject, &q.agent, feedback.is_empty())
+        {
+            let call = call.clone();
+            self.change_call(&call, |c| feedback.clone_into(&mut c.output));
+        }
+        self.settled(&id, decision != Decision::Deny);
+        if decision == Decision::Always {
+            let whose = if keep == Keep::Project {
+                "in this project"
+            } else {
+                "in this session"
+            };
+            self.flash(format!(
+                "Won't ask again for {} {whose}.",
+                rules.join(" and ")
+            ));
+        }
+        self.tell(Command::Answer {
+            id,
+            decision,
+            feedback: feedback.to_owned(),
+            rule: if decision == Decision::Always {
+                rules.join("\n")
+            } else {
+                String::new()
+            },
+            keep,
+        });
+    }
+
+    fn reply(&mut self, text: &str) {
+        let Some(id) = self.questions.first().map(|q| q.id.clone()) else {
+            return;
+        };
+        self.take_question(&id);
+        self.tell(Command::Reply {
+            id,
+            text: text.to_owned(),
+        });
+    }
+}

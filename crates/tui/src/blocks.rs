@@ -1,0 +1,384 @@
+//! What each entry of the conversation looks like.
+
+use cheaphand_protocol::{ContextPart, FileChange, VERSION};
+use cheaphand_text::{count, first_line, plural};
+use cheaphand_view::{Body, Call, CallState, Entry, clean, plain_command, tail_lines};
+
+use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, TEXT, fit, marked, width_of, wrap};
+use crate::markdown::{finished, markdown};
+
+/// How much of a tool call shows until the user asks for all of it.
+const FEW_ARGS: usize = 6;
+const FEW_OUTPUT: usize = 5;
+const FEW_STEPS: usize = 4;
+/// How much of the output those few lines are looked for in.
+const FEW_BYTES: usize = 16 << 10;
+/// Lines of output, and of a diff, worth laying out at all. The rest is in the session.
+const MOST_OUTPUT: usize = 2000;
+const MOST_DIFF: usize = 3000;
+
+const ACCENT: Look = Look::of(Ink::Accent);
+const DANGER: Look = Look::of(Ink::Danger);
+const OK: Look = Look::of(Ink::Ok);
+
+/// The lines of an entry, kept until it changes.
+#[derive(Debug, Default)]
+pub(crate) struct Drawn {
+    pub lines: Vec<Line>,
+    pub key: u64,
+    rev: u64,
+    width: usize,
+    whole: bool,
+    live: bool,
+    /// Of an answer that is being written: the text before `done_at` made the first `done` lines,
+    /// which what follows won't change.
+    done_at: usize,
+    done: usize,
+}
+
+impl Drawn {
+    /// Lays `e` out for `width` columns, if anything changed since the last time.
+    pub fn update(&mut self, e: &Entry, width: usize, whole: bool, place: &str) {
+        let whole = e.open.unwrap_or(whole);
+        let same = self.key == e.key && self.width == width && self.whole == whole;
+        if same && self.rev == e.rev && self.live == e.live && !self.lines.is_empty() {
+            return;
+        }
+        if let (true, Body::Answer(text)) = (e.live, &e.body) {
+            if !same || !self.live {
+                (self.done_at, self.done) = (0, 0);
+                self.lines.clear();
+            }
+            self.grow(text, width);
+        } else {
+            self.lines = draw(e, width, whole, place);
+        }
+        (self.key, self.rev, self.width) = (e.key, e.rev, width);
+        (self.whole, self.live) = (whole, e.live);
+    }
+
+    /// Lays out what is new of an answer that is being written. The blocks that are finished stay
+    /// as they are, so a piece of a long answer costs no more than one of a short one.
+    fn grow(&mut self, text: &str, width: usize) {
+        self.lines.truncate(self.done);
+        let rest = &text[self.done_at..];
+        let cut = finished(rest);
+        if cut > 0 {
+            self.put_block(&rest[..cut], width);
+            self.done_at += cut;
+            self.done = self.lines.len();
+        }
+        self.put_block(&rest[cut..], width);
+    }
+
+    fn put_block(&mut self, text: &str, width: usize) {
+        let ls = marked("  ", TEXT, markdown(text, inner(width)));
+        if ls.is_empty() {
+            return;
+        }
+        if !self.lines.is_empty() {
+            self.lines.push(Line::default().after("  ", TEXT));
+        }
+        self.lines.extend(ls);
+    }
+}
+
+fn inner(width: usize) -> usize {
+    width.saturating_sub(2).max(2)
+}
+
+fn draw(e: &Entry, width: usize, whole: bool, place: &str) -> Vec<Line> {
+    let w = inner(width);
+    match &e.body {
+        Body::Hello => greeting(place, width),
+        Body::User(t) => {
+            let mut ls = marked("› ", ACCENT.bold(), wrap(t, w, TEXT.bold()));
+            for l in &mut ls {
+                l.ground = Ground::Said;
+            }
+            ls
+        }
+        Body::Answer(t) => marked("  ", TEXT, markdown(t, w)),
+        Body::Thinking(t) => thinking(t, w, e.live, whole),
+        Body::Call(c) => call(c, w, whole),
+        Body::Note(t) => marked("· ", QUIET, wrap(t, w, QUIET)),
+        Body::Error(t) => marked("! ", DANGER.bold(), wrap(t, w, DANGER)),
+        Body::Changed { files, diff, .. } => {
+            marked("± ", ACCENT.bold(), changed(files, diff, w, whole))
+        }
+        Body::Summary { head, text } => {
+            let mut ls = wrap(head, w, QUIET);
+            if whole {
+                ls.extend(markdown(text, w));
+            } else {
+                let open = " Open this to read the summary.";
+                ls = wrap(&format!("{head}{open}"), w, QUIET);
+            }
+            marked("· ", QUIET, ls)
+        }
+        Body::Aside { question, answer } => {
+            let mut ls = wrap(question, w, ACCENT);
+            if answer.is_empty() {
+                ls.push(Line::of("…", FAINT));
+            } else {
+                ls.extend(markdown(answer, w));
+            }
+            marked("? ", ACCENT.bold(), ls)
+        }
+        Body::Context {
+            parts,
+            limit,
+            compact_at,
+        } => marked("· ", QUIET, context(parts, *limit, *compact_at, w)),
+    }
+}
+
+/// What a new session begins with, in the folder `place`.
+fn greeting(place: &str, width: usize) -> Vec<Line> {
+    let mut out = vec![
+        Line::of(format!("cheaphand {VERSION}"), TEXT.bold()),
+        Line::of(fit(place, width), QUIET),
+        Line::default(),
+    ];
+    for (keys, about) in [
+        ("/", "commands, and /help for all of them and the keys"),
+        ("@", "name a file"),
+        ("!", "run a command yourself"),
+        ("Shift-Tab", "chat, plan or autopilot"),
+        ("Ctrl-P", "what runs without asking"),
+    ] {
+        let mut l = Line::of(format!("  {keys:<11}"), ACCENT);
+        l.add(fit(about, width.saturating_sub(13)), QUIET);
+        out.push(l);
+    }
+    out
+}
+
+fn thinking(text: &str, w: usize, live: bool, whole: bool) -> Vec<Line> {
+    let look = FAINT.italic();
+    let t = clean(text.trim());
+    if whole {
+        return marked("~ ", look, wrap(&t, w, look));
+    }
+    // The latest line while it thinks, and how it began afterwards.
+    let shown = if live {
+        t.rsplit('\n').next().unwrap_or_default().to_owned()
+    } else {
+        first_line(&t, 400)
+    };
+    let mut ls = wrap(&shown.replace("**", ""), w, look);
+    if ls.len() > 1 {
+        let head = fit(&ls[0].text(), w.saturating_sub(2));
+        let head = head.trim_end_matches([' ', '…']);
+        ls = vec![Line::of(format!("{head} …"), look)];
+    }
+    marked("~ ", look, ls)
+}
+
+fn ink_of(s: CallState) -> Ink {
+    match s {
+        CallState::Asking => Ink::Warn,
+        CallState::Running => Ink::Accent,
+        CallState::Done => Ink::Ok,
+        CallState::Failed | CallState::Denied => Ink::Danger,
+    }
+}
+
+fn call(c: &Call, w: usize, whole: bool) -> Vec<Line> {
+    let mut ls = wrap(&plain_command(&c.head()), w, TEXT);
+    if !whole && ls.len() > FEW_ARGS + 1 {
+        let more = ls.len() - FEW_ARGS;
+        ls.truncate(FEW_ARGS);
+        ls.push(Line::of(format!("… {}", plural(more, "more line")), FAINT));
+    }
+    if c.is_agent() {
+        steps(c, w, whole, &mut ls);
+    }
+    let (body, status) = c.result();
+    if !body.trim().is_empty() {
+        output(body, w, whole, &mut ls);
+    }
+    if !status.is_empty() {
+        let look = if c.state == CallState::Done {
+            FAINT
+        } else {
+            DANGER
+        };
+        ls.push(Line::of(fit(&status, w), look));
+    }
+    let mark = match c.tool.as_str() {
+        "!" => "! ",
+        "bash" => "$ ",
+        "agent" => "@ ",
+        "ask" => "? ",
+        _ => "* ",
+    };
+    marked(mark, Look::of(ink_of(c.state)).bold(), ls)
+}
+
+/// The output, or its end, which is what matters while a command runs and mostly afterwards.
+fn output(body: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
+    let from = if whole {
+        0
+    } else {
+        body.ceil_char_boundary(body.len().saturating_sub(FEW_BYTES))
+    };
+    let (head, rest) = body.split_at(from);
+    let rows = clean(rest.trim_end());
+    let (tail, mut hidden) = tail_lines(&rows, MOST_OUTPUT);
+    hidden += head.matches('\n').count();
+    let mut out = wrap(tail, w, QUIET);
+    if !whole && out.len() > FEW_OUTPUT + usize::from(hidden == 0) {
+        hidden += out.len() - FEW_OUTPUT;
+        out.drain(..out.len() - FEW_OUTPUT);
+    }
+    if hidden > 0 {
+        ls.push(Line::of(
+            format!("… {} above", plural(hidden, "line")),
+            FAINT,
+        ));
+    }
+    ls.extend(out);
+}
+
+/// The sub-agent's commands, the last ones unless all are asked for, each on one line.
+fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
+    let from = if whole {
+        0
+    } else {
+        c.steps.len().saturating_sub(FEW_STEPS)
+    };
+    if from > 0 {
+        let text = format!("… {} before", plural(from, "command"));
+        ls.push(Line::of(text, FAINT));
+    }
+    let room = w.saturating_sub(6).max(1);
+    for s in &c.steps[from..] {
+        let bash = s.tool == "bash";
+        let look = Look::of(ink_of(s.state)).bold();
+        let mut l = Line::of(if bash { "  $ " } else { "  * " }, look);
+        let text = if bash {
+            s.args.clone()
+        } else {
+            format!("{} {}", s.tool, s.args)
+        };
+        let text = plain_command(&text).into_owned();
+        l.add(fit(&first_line(&text, room), room), QUIET);
+        ls.push(l);
+        if whole && !s.output.trim().is_empty() {
+            let rows = clean(s.output.trim_end());
+            for o in tail_lines(&rows, MOST_OUTPUT).0.split('\n') {
+                ls.push(Line::of(format!("    {}", fit(o, room)), FAINT));
+            }
+        }
+    }
+}
+
+/// A turn's files, and with them their diff once it is there.
+fn changed(files: &[FileChange], diff: &str, w: usize, whole: bool) -> Vec<Line> {
+    let mut head = Line::of(format!("{} changed ", plural(files.len(), "file")), QUIET);
+    let (add, del) = files
+        .iter()
+        .fold((0, 0), |(a, d), f| (a + f.add, d + f.del));
+    head.add(format!("+{add}"), OK);
+    head.add(format!(" −{del}"), DANGER);
+    let mut out = vec![head];
+    if whole && !diff.is_empty() {
+        draw_diff(diff, w, &mut out);
+        return out;
+    }
+    let most = if whole { 200 } else { 5 };
+    let most = if files.len() == most + 1 {
+        most + 1
+    } else {
+        most
+    };
+    for f in files.iter().take(most) {
+        let path = plain_command(&f.path).replace('\n', "↵");
+        let mut l = Line::of(fit(&path, w.saturating_sub(20).max(8)), TEXT);
+        match f.kind.as_str() {
+            "added" => l.add("  new", OK),
+            "deleted" => l.add("  deleted", DANGER),
+            _ => {}
+        }
+        l.add(format!("  +{} −{}", f.add, f.del), FAINT);
+        out.push(l);
+    }
+    if files.len() > most {
+        out.push(Line::of(format!("… {} more", files.len() - most), FAINT));
+    }
+    out
+}
+
+fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
+    const HEADERS: [&str; 7] = [
+        "new file",
+        "deleted file",
+        "rename from",
+        "rename to",
+        "Binary files",
+        "old mode",
+        "new mode",
+    ];
+    // Until its first change a file's part is headers, of which its names are enough.
+    let mut head = true;
+    let text = clean(text);
+    for (n, l) in text.lines().enumerate() {
+        if n >= MOST_DIFF {
+            let more = text.lines().count() - n;
+            out.push(Line::of(format!("… {}", plural(more, "more line")), FAINT));
+            return;
+        }
+        if let Some(names) = l.strip_prefix("diff --git ") {
+            head = true;
+            let name = names.rsplit_once(" b/").map_or(names, |x| x.1);
+            out.push(Line::default());
+            out.push(Line::of(fit(name, w), TEXT.bold()));
+        } else if l.starts_with("@@") {
+            head = false;
+            out.push(Line::of(fit(l, w), ACCENT));
+        } else if head {
+            if HEADERS.iter().any(|h| l.starts_with(h)) {
+                out.push(Line::of(fit(l, w), FAINT));
+            }
+        } else {
+            let (look, ground) = match l.as_bytes().first() {
+                Some(b'+') => (OK, Ground::Added),
+                Some(b'-') => (DANGER, Ground::Removed),
+                _ => (QUIET, Ground::None),
+            };
+            for mut x in wrap(l, w, look) {
+                x.ground = ground;
+                out.push(x);
+            }
+        }
+    }
+}
+
+/// What fills the context, each kind with a bar as long as its share.
+fn context(parts: &[ContextPart], limit: u64, compact_at: u64, w: usize) -> Vec<Line> {
+    let used: u64 = parts.iter().map(|p| p.tokens).sum();
+    let share = |n: u64| (n * 100).checked_div(limit).unwrap_or(0);
+    let mut head = format!(
+        "{} of {} tokens in use, {}%.",
+        count(used),
+        count(limit),
+        share(used)
+    );
+    if compact_at > 0 && compact_at < limit {
+        head.push_str(&format!(" It is summarized at {}.", count(compact_at)));
+    }
+    let mut out = wrap(&head, w, QUIET);
+    let name = parts.iter().map(|p| width_of(&p.name)).max().unwrap_or(0);
+    let bar = w.saturating_sub(name + 12).min(40) as u64;
+    let most = parts.iter().map(|p| p.tokens).max().unwrap_or(0).max(1);
+    for p in parts {
+        let pad = " ".repeat(name - width_of(&p.name));
+        let mut l = Line::of(format!("{}{pad} ", p.name), TEXT);
+        l.add(format!("{:>7}  ", count(p.tokens)), QUIET);
+        let long = (p.tokens * bar).div_ceil(most) as usize;
+        l.add("█".repeat(long), ACCENT);
+        out.push(l);
+    }
+    out
+}

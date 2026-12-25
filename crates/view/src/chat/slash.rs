@@ -1,0 +1,471 @@
+//! What a list's lines and the slash commands do.
+
+use cheaphand_protocol::{AgentMode, Command, Permissions, Verdict};
+use cheaphand_text::{count, first_line, image_word, match_files};
+
+use super::ask::Says;
+use super::travel::Trip;
+use super::{Ask, Chat, Leaving, Shows};
+use crate::commands::{INIT, builtins, known, review};
+use crate::entry::Body;
+use crate::menu::{Item, Menu, Pick};
+use crate::show::code_blocks;
+
+/// How long the list of files is good for, in milliseconds.
+const FILES: u64 = 10_000;
+
+impl Chat {
+    // ------------------------------------------------------------ completing what is typed
+
+    /// Offers what goes with what is being typed: files for an `@word`, commands for a `/word`.
+    pub(super) fn offer(&mut self) {
+        if self.menu.as_ref().is_some_and(|m| !m.typed) {
+            return;
+        }
+        let at = self.menu.take().map_or(0, |m| m.at);
+        let items = match self.at_word() {
+            Some((_, word)) => {
+                let word = word.to_owned();
+                self.files_for(&word)
+            }
+            None => self.commands_for(),
+        };
+        if !items.is_empty() {
+            self.menu = Some(Menu::completing(items, at));
+        }
+    }
+
+    /// The `@word` that the caret is at the end of: where it begins, and what follows the `@`.
+    fn at_word(&self) -> Option<(usize, &str)> {
+        let (before, after) = self.draft.split_at_checked(self.caret)?;
+        if after.starts_with(|c: char| !c.is_whitespace()) {
+            return None;
+        }
+        let from = before.rfind(char::is_whitespace).map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let word = before[from..].strip_prefix('@')?;
+        (!word.contains('"')).then_some((from, word))
+    }
+
+    fn files_for(&mut self, word: &str) -> Vec<Item> {
+        if self.files_since.is_none_or(|t| self.now > t + FILES) {
+            self.files_since = Some(self.now);
+            let cwd = self.cwd.clone();
+            self.ask(Ask::Files { cwd });
+        }
+        let found = match_files(&self.files, word, 50);
+        // One that is written out is no longer a question.
+        if found.contains(&word) {
+            return Vec::new();
+        }
+        found
+            .into_iter()
+            .map(|f| Item::new(f, "", Pick::File(f.to_owned())))
+            .collect()
+    }
+
+    fn commands_for(&self) -> Vec<Item> {
+        let Some(word) = self.draft.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if word.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let item = |name: &str, about: &str| {
+            Item::new(
+                format!("/{name}"),
+                first_line(about, 100),
+                Pick::Command(name.to_owned()),
+            )
+        };
+        let own = builtins().iter().map(|b| (b.name, b.about));
+        let kept = self.folder.commands.iter().chain(&self.folder.skills);
+        let kept = kept.map(|k| (k.name.as_str(), k.description.as_str()));
+        let mut first = Vec::new();
+        let mut rest = Vec::new();
+        for (name, about) in own.chain(kept) {
+            if name.starts_with(word) {
+                first.push(item(name, about));
+            } else if word.len() > 1 && name.contains(word) {
+                rest.push(item(name, about));
+            }
+        }
+        // `/clear` is what some look for, and finds what it is called here.
+        if let Some(name) = known(word).filter(|n| !n.starts_with(word)) {
+            let about = builtins().iter().find(|b| b.name == name);
+            first.insert(0, item(name, about.map_or("", |b| b.about)));
+        }
+        first.extend(rest);
+        first
+    }
+
+    /// Writes out the chosen line of a list that completes what is typed.
+    pub fn complete(&mut self) {
+        let chosen = self.menu.as_ref().filter(|m| m.typed);
+        let Some(pick) = chosen.and_then(|m| m.chosen()).map(|i| i.pick.clone()) else {
+            return;
+        };
+        match pick {
+            Pick::Command(name) => {
+                self.menu = None;
+                self.write(&format!("/{name} "));
+            }
+            pick => self.pick(pick),
+        }
+    }
+
+    // ------------------------------------------------------------ picking
+
+    /// Does what the chosen line of the list means.
+    pub fn choose(&mut self) {
+        let Some(m) = &self.menu else { return };
+        if let Some(pick) = m.chosen().map(|i| i.pick.clone()) {
+            self.pick(pick);
+        }
+    }
+
+    pub fn pick(&mut self, pick: Pick) {
+        self.menu = None;
+        match pick {
+            Pick::Command(name) => {
+                self.write(&format!("/{name}"));
+                self.submit(false);
+            }
+            Pick::File(path) => self.take_file(&path),
+            Pick::Say(text) => self.write(&text),
+            Pick::Model(id) => self.pick_model(id),
+            Pick::Effort(e) => self.pick_effort(e),
+            Pick::Scope(both) => self.pick_scope(both),
+            Pick::Session { id, .. } => self.open(&id),
+            Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
+            Pick::Copy(text) => self.copy(text, "the code block"),
+            Pick::Setting(key) => self.pick_setting(&key),
+            Pick::Value { key, value } => self.change_setting(&key, &value),
+            Pick::Point { id, text } => self.look_back(&id, &text),
+            Pick::Fork(at) => self.fork(at),
+            Pick::Rewind { talk, files, mine } => self.go_back(talk, files, mine),
+            Pick::Mode(mode) => self.set_mode(mode),
+            Pick::Permissions(mode) => self.send(Command::Permissions { mode }),
+            Pick::Rule(r) => self.offer_rule(r),
+            Pick::Forget(r) => {
+                self.tell(Command::Rule {
+                    verdict: r.verdict,
+                    rule: r.rule,
+                    keep: r.keep,
+                    remove: true,
+                });
+                self.show_when_told(Shows::Rules, Command::Rules);
+            }
+            Pick::Go(mode, permissions) => {
+                if permissions != self.permissions {
+                    self.tell(Command::Permissions { mode: permissions });
+                }
+                self.set_mode(mode);
+                self.tell(Command::Prompt {
+                    text: "Carry out the plan.".to_owned(),
+                    queue: false,
+                });
+            }
+            Pick::Server(name) => self.offer_server(&name),
+            Pick::ServerLogin(name) => self.tell(Command::McpLogin { name }),
+            Pick::ServerSwitch(name, on) => {
+                self.flash(format!("Turning {name} {}.", if on { "on" } else { "off" }));
+                self.tell(Command::McpSwitch { name, on });
+            }
+            Pick::ServerTools(name) => self.tell_tools(&name),
+            Pick::Task(id) => self.offer_task(&id),
+            Pick::TaskOutput(id) => self.show_output(&id),
+            Pick::Kill(id) => self.tell(Command::Kill { id }),
+            Pick::Schedule(s) => {
+                let items = vec![
+                    Item::new("Take it away", "", Pick::Unschedule(s.id)),
+                    Item::new("Leave it", "", Pick::Nothing),
+                ];
+                self.menu = Some(Menu::new(first_line(&s.text, 80), items));
+            }
+            Pick::Unschedule(id) => self.tell(Command::Unschedule { id }),
+            Pick::Unqueue(id) => {
+                let text = self.queue.iter().find(|q| q.id == id);
+                let text = text.map(|q| q.text.clone()).unwrap_or_default();
+                self.queue.retain(|q| q.id != id);
+                self.tell(Command::Unqueue { id });
+                if self.draft.is_empty() {
+                    self.write(&text);
+                }
+            }
+            Pick::Nothing => {}
+        }
+    }
+
+    fn take_file(&mut self, path: &str) {
+        let Some((from, _)) = self.at_word() else {
+            return;
+        };
+        let rest = &self.draft[self.caret..];
+        let text = format!(
+            "{}{} {}",
+            &self.draft[..from],
+            image_word(path),
+            rest.trim_start()
+        );
+        self.write(&text);
+    }
+
+    // ------------------------------------------------------------ slash commands
+
+    /// Does a slash command. `false` means that `line` is none, such as a path that starts a
+    /// message.
+    pub(super) fn slash(&mut self, line: &str) -> bool {
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        let Some(command) = known(name) else {
+            return self.kept(name, rest);
+        };
+        match command {
+            "help" => self.help(),
+            "model" => self.name_model(rest),
+            "effort" => self.name_effort(rest),
+            "mode" if rest.is_empty() => self.offer_modes(),
+            "mode" => match rest.parse::<AgentMode>() {
+                Ok(m) => self.set_mode(m),
+                Err(e) => self.error(format!("Sorry, {e}.")),
+            },
+            "plan" => self.work(AgentMode::Plan, rest),
+            "autopilot" => self.work(AgentMode::Autopilot, rest),
+            "goal" => self.name_goal(rest),
+            "permissions" if rest.is_empty() => self.show_when_told(Shows::Rules, Command::Rules),
+            "permissions" => match rest.parse::<Permissions>() {
+                Ok(mode) => self.send(Command::Permissions { mode }),
+                Err(e) => self.error(format!("Sorry, {e}.")),
+            },
+            "allow" => self.name_rule(Verdict::Allow, rest),
+            "ask" => self.name_rule(Verdict::Ask, rest),
+            "deny" => self.name_rule(Verdict::Deny, rest),
+            "yolo" => {
+                let mode = if self.permissions == Permissions::All {
+                    Permissions::Ask
+                } else {
+                    Permissions::All
+                };
+                self.send(Command::Permissions { mode });
+            }
+            "settings" => self.name_setting(rest),
+            "new" => self.open(""),
+            "resume" => {
+                let cwd = self.cwd.clone();
+                self.ask(Ask::Sessions { cwd });
+            }
+            "rewind" => self.travel(Trip::Rewind),
+            "undo" => self.travel(Trip::Undo),
+            "fork" => self.travel(Trip::Fork),
+            "diff" => self.show_diff(),
+            "review" => self.send(Command::Prompt {
+                text: review(rest),
+                queue: false,
+            }),
+            "init" => self.send(Command::Prompt {
+                text: INIT.to_owned(),
+                queue: false,
+            }),
+            "btw" => self.ask_aside(rest),
+            "compact" => self.tell_open(Command::Compact {
+                focus: rest.to_owned(),
+            }),
+            "context" => self.tell_open(Command::Context),
+            "usage" => self.tell_usage(),
+            "copy" => self.copy_named(rest),
+            "find" => {
+                self.find(rest);
+            }
+            "rename" if rest.is_empty() => self.error("Give it a name: /rename NAME."),
+            "rename" => self.tell_open(Command::Rename {
+                title: rest.to_owned(),
+            }),
+            "export" if self.session.is_empty() => self.flash("The session isn't open yet."),
+            "export" => self.ask(Ask::Export {
+                session: self.session.clone(),
+                path: rest.to_owned(),
+            }),
+            "tasks" => self.offer_tasks(),
+            "every" => self.schedule(rest, false),
+            "after" => self.schedule(rest, true),
+            "schedules" => self.offer_schedules(),
+            "queue" => self.offer_queue(),
+            "add-dir" if rest.is_empty() => self.error("Name a folder: /add-dir FOLDER."),
+            "add-dir" => self.tell_open(Command::AddDir {
+                path: rest.to_owned(),
+            }),
+            "skills" => self.ask_folder(Says::Skills),
+            "agents" => self.ask_folder(Says::Agents),
+            "plugins" => self.ask_folder(Says::Plugins),
+            "mcp" => self.show_when_told(Shows::Servers, Command::Mcp),
+            "trust" if self.busy => self.note("The model is working; stop it first."),
+            "trust" if self.folder.trusted => self.note("This folder is trusted already."),
+            "trust" => {
+                let cwd = self.cwd.clone();
+                self.ask(Ask::Trust { cwd });
+            }
+            "login" => self.send(Command::Login),
+            "detach" => self.leave(Leaving::Detach),
+            "quit" => self.leave(Leaving::Close),
+            _ => return false,
+        }
+        true
+    }
+
+    /// What is in the folder is looked up anew each time it is told.
+    fn ask_folder(&mut self, says: Says) {
+        let cwd = self.cwd.clone();
+        self.ask(Ask::Folder {
+            cwd,
+            says: Some(says),
+        });
+    }
+
+    /// Runs a kept message or a skill.
+    fn kept(&mut self, name: &str, rest: &str) -> bool {
+        if self.folder.commands.iter().any(|c| c.name == name) {
+            self.send(Command::Run {
+                name: name.to_owned(),
+                args: rest.to_owned(),
+            });
+            return true;
+        }
+        if let Some(s) = self.folder.skills.iter().find(|s| s.name == name) {
+            let mut text = format!("Use the {name} skill ({}).", s.path);
+            if !rest.is_empty() {
+                text.push(' ');
+                text.push_str(rest);
+            }
+            self.send(Command::Prompt { text, queue: false });
+            return true;
+        }
+        if name.is_empty() || name.contains('/') {
+            return false;
+        }
+        self.error(format!("There is no command /{name}. /help lists them."));
+        true
+    }
+
+    /// Gives a command that only makes sense in an open session.
+    fn tell_open(&mut self, c: Command) {
+        if self.ready {
+            self.tell(c);
+        } else {
+            self.flash("The session isn't open yet.");
+        }
+    }
+
+    /// Switches to `mode`, and begins with `task` if there is one.
+    fn work(&mut self, mode: AgentMode, task: &str) {
+        if mode == self.mode && task.is_empty() {
+            return self.set_mode(AgentMode::Chat);
+        }
+        self.set_mode(mode);
+        if !task.is_empty() {
+            self.send(Command::Prompt {
+                text: task.to_owned(),
+                queue: false,
+            });
+        }
+    }
+
+    fn name_goal(&mut self, rest: &str) {
+        match (rest, &self.goal) {
+            ("", None) => self.note("No goal is set. /goal GOAL sets one: the model works until a check after each turn finds it met."),
+            ("", Some(g)) => {
+                let text = format!("The goal: {}\n{} so far. {} /goal off gives it up.", g.text, cheaphand_text::plural(g.turns as usize, "turn"), g.why);
+                self.note(text);
+            }
+            ("off" | "clear" | "stop", _) => self.tell_open(Command::Goal { text: String::new() }),
+            ("resume" | "continue", _) => self.tell_open(Command::Resume),
+            _ => self.send(Command::Goal { text: rest.to_owned() }),
+        }
+    }
+
+    fn tell_usage(&mut self) {
+        let u = self.usage;
+        self.note(format!(
+            "Context: {} of {} tokens. This session sent {} ({} from cache) and got {}.",
+            count(u.context),
+            count(u.limit),
+            count(u.input),
+            count(u.cached),
+            count(u.output)
+        ));
+    }
+
+    /// `/copy`, `/copy code`, `/copy output` and `/copy command`.
+    pub fn copy_named(&mut self, what: &str) {
+        let latest = self.entries.iter().rev();
+        let found = match what {
+            "code" => return self.copy_code(),
+            "" => latest
+                .filter_map(|e| match &e.body {
+                    Body::Answer(t) => Some((t.clone(), "the last answer")),
+                    _ => None,
+                })
+                .next(),
+            "output" => latest
+                .filter_map(|e| e.call())
+                .map(|c| crate::clean(c.result().0).into_owned())
+                .find(|t| !t.trim().is_empty())
+                .map(|t| (t, "the last output")),
+            "command" => latest
+                .filter_map(|e| e.call())
+                .find(|c| c.is_shell())
+                .map(|c| (c.args.clone(), "the last command")),
+            _ => {
+                return self
+                    .error("/copy takes code, output or command, or nothing for the last answer.");
+            }
+        };
+        match found {
+            Some((text, what)) => self.copy(text, what),
+            None => self.flash("There is nothing to copy yet."),
+        }
+    }
+
+    fn copy_code(&mut self) {
+        let mut blocks: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Answer(t) => Some(code_blocks(t)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        match blocks.len() {
+            0 => self.flash("No answer has a code block."),
+            1 => self.copy(blocks.remove(0), "the code block"),
+            _ => {
+                // The latest is what is mostly meant.
+                let items = blocks
+                    .into_iter()
+                    .rev()
+                    .map(|b| {
+                        let lines = b.lines().count();
+                        let hint = cheaphand_text::plural(lines, "line");
+                        Item::new(first_line(&b, 40), hint, Pick::Copy(b))
+                    })
+                    .collect();
+                self.menu = Some(Menu::new("Copy which one?", items));
+            }
+        }
+    }
+
+    fn help(&mut self) {
+        let mut text = self.keys_help.to_owned();
+        for b in builtins() {
+            let takes = if b.takes.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", b.takes)
+            };
+            text.push_str(&format!("\n  /{}{takes}  {}", b.name, b.about));
+        }
+        self.note(text);
+    }
+}

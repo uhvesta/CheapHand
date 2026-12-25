@@ -1,0 +1,520 @@
+=== a diff
+  test cart::case_20 ... ok
+  test cart::case_21 ... ok
+  test cart::case_22 ... ok
+  test cart::case_23 ... ok
+  test cart::case_24 ... ok
+  test cart::case_25 ... ok
+  test cart::case_26 ... ok
+  test cart::case_27 ... ok
+  test cart::case_28 ... ok
+  test cart::case_29 ... ok
+  test cart::case_30 ... ok
+  exit 0 · 4.2s
+
+  The coupon was taken off twice. It is fixed in src/cart.rs:
+
+    // Once is enough.
+    let total = sum - coupon;
+
+  • 30 tests pass
+  • the rounding stays as it was
+
+± 1 file changed +1 −2
+
+  src/cart.rs
+  @@ -10,4 +10,3 @@
+   fn total() {
+  -    let sum = sum - coupon;
+  -    let total = sum - coupon;
+  +    let total = sum - coupon;
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+Fix the cart total                               gpt-x high · 12.3k/160k
+
+=== a diff in a narrow window
+  The coupon was taken off twice. It is
+  fixed in src/cart.rs:
+
+    // Once is enough.
+    let total = sum - coupon;
+
+  • 30 tests pass
+  • the rounding stays as it was
+
+± 1 file changed +1 −2
+
+  src/cart.rs
+  @@ -10,4 +10,3 @@
+   fn total() {
+  -    let sum = sum - coupon;
+  -    let total = sum - coupon;
+  +    let total = sum - coupon;
+────────────────────────────────────────────
+› Ask for something, or / for commands
+Fix the cart total   gpt-x high · 12.3k/160k
+
+=== a long command in a small window
+  … 34 more lines
+────────────────────────────────────────
+Run bash?
+  echo 0
+  echo 1
+  … 36 more lines: Ctrl-O shows them ab…
+  echo 38
+  echo 39
+› y Yes
+  a Yes, and don't ask again for
+    bash(echo:*)
+  p Yes, and never ask here for
+    bash(echo:*)
+  n No  or type what to do instead
+› Or say what to do instead
+Waiting for you  gpt-x high · 12.3k/160k
+
+=== a long message
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› one
+  two
+  three
+  four five six seven eight nine ten eleven twelve thirteen fourteen
+  fifteen
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== a permission
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+$ rm -rf build && git push origin main
+
+
+────────────────────────────────────────────────────────────────────────
+Run bash?
+  It pushes to a remote.
+  rm -rf build && git push origin main
+› y Yes
+  a Yes, and don't ask again for bash(rm:*) and bash(git push:*)
+  p Yes, and never ask here for bash(rm:*) and bash(git push:*)
+  n No  or type what to do instead
+› Or say what to do instead
+Waiting for you                                  gpt-x high · 12.3k/160k
+
+=== a permission, the second answer
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+$ rm -rf build && git push origin main
+
+
+────────────────────────────────────────────────────────────────────────
+Run bash?
+  It pushes to a remote.
+  rm -rf build && git push origin main
+  y Yes
+› a Yes, and don't ask again for bash(rm:*) and bash(git push:*)
+  p Yes, and never ask here for bash(rm:*) and bash(git push:*)
+  n No  or type what to do instead
+› Or say what to do instead
+Waiting for you                                  gpt-x high · 12.3k/160k
+
+=== a question
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+The model asks
+  Which database should the shop use?
+› 1 SQLite  one file, nothing to run
+  2 Postgres  for more than one server
+› Or answer in your own words
+Waiting for you                                  gpt-x high · 12.3k/160k
+
+=== a refusal
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+$ rm -rf build && git push origin main
+  not run: Do not
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Steer it, Ctrl-Q to queue, or Esc to stop
+⠙ Working 1s, Esc stops                          gpt-x high · 12.3k/160k
+
+=== a selection
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /h…
+  @          name a file
+  !          run a command yo…
+  Shift-Tab  chat, plan or au…
+  Ctrl-P     what runs withou…
+
+› go
+
+  one two three four five six
+  seven eight nine ten
+
+    code  here
+
+
+──────────────────────────────
+› Ask for something, or / for
+~/shop              12.3k/160k
+
+=== a sub-agent
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+@ Find where the total is computed
+  … 2 commands before
+    $ rg -n 'total 2' src
+    $ rg -n 'total 3' src
+    $ rg -n 'total 4' src
+    $ rg -n 'total 5' src
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Steer it, Ctrl-Q to queue, or Esc to stop
+⠸ Working 0s, 1 agent, Esc stops                 gpt-x high · 12.3k/160k
+
+=== a sub-agent that is done
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+@ Find where the total is computed
+  … 2 commands before
+    $ rg -n 'total 2' src
+    $ rg -n 'total 3' src
+    $ rg -n 'total 4' src
+    $ rg -n 'total 5' src
+  In src/cart.rs, line 12.
+  agent done, 6 commands · 12s
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Steer it, Ctrl-Q to queue, or Esc to stop
+⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
+
+=== a task
+  Ctrl-P     what runs without asking
+
+› The cart total is wrong when a coupon is used. Fix it and run the
+  tests.
+
+~ Looking at the cart …
+
+$ rg -n total src
+  src/cart.rs:12:    let total = sum - coupon;
+
+$ cargo test
+  … 25 lines above
+  test cart::case_26 ... ok
+  test cart::case_27 ... ok
+  test cart::case_28 ... ok
+  test cart::case_29 ... ok
+  test cart::case_30 ... ok
+  exit 0 · 4.2s
+
+  The coupon was taken off twice. It is fixed in src/cart.rs:
+
+    // Once is enough.
+    let total = sum - coupon;
+
+  • 30 tests pass
+  • the rounding stays as it was
+
+± 1 file changed +1 −2
+  src/cart.rs  +1 −2
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+Fix the cart total                               gpt-x high · 12.3k/160k
+
+=== autopilot with a goal
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+· Everything runs without asking now, as you. /permissions ask changes
+  that back.
+
+· Working toward this goal, checked after each turn: all tests pass
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+  next: then write the changelog
+› Steer it, Ctrl-Q to queue, or Esc to stop
+⠴ Working 1m 05s, Esc stops   autopilot · goal, turn 3 · EVERYTHING RUNS
+
+=== commands
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› /compact      summarize to free up context
+  /context      what fills the context
+  /copy         copy the last answer, or part of it
+  Enter takes it, Tab writes it out, Esc closes the list
+› /co
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== context
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+· 12.3k of 200k tokens in use, 6%. It is summarized at 160k.
+  System prompt     900  ████
+  Tools            1.2k  █████
+  Messages        10.2k  ████████████████████████████████████████
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== files
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› src/cart.rs
+  src/card.rs
+  Enter takes it, Tab writes it out, Esc closes the list
+› look at @ca
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== models
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Models  type to search
+› GPT X         in use  gpt-x  200k tokens  1x
+  Tiny          off in your Copilot settings  tiny  64k tokens  0.33x
+  Enter or a click picks, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== new session
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== settings
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Settings  type to search
+  model         (empty)  (default)
+› compact_at    60%
+  theme         auto
+  How full the context may get before it is summarized: a share such
+  as 60%, or tokens such as 400k.
+  Enter or a click picks, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+
+=== settings, looked through
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Settings  the
+› theme         auto
+  The colors.
+  Enter or a click picks, Esc leaves it as it is
+› Ask for something, or / for commands
+~/shop                                           gpt-x high · 12.3k/160k
+

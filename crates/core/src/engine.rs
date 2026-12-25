@@ -28,7 +28,6 @@ use self::jobs::Running;
 use self::subs::Sub;
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{AgentSpec, Ask, Core, CoreOptions, Fx, JobSpec, Outgoing, rules_of};
-use crate::images::images_in;
 use crate::job::News;
 use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
@@ -42,6 +41,7 @@ use crate::runtime::{
 use crate::sandbox;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::store::{Origin, SessionInfo, load_session, now_ms, open_log, save_session};
+use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
 
 /// What a session is started with.
