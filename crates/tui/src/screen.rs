@@ -106,7 +106,7 @@ pub(crate) struct Spot {
 }
 
 /// Whether the terminal is one of a Mac, also where this runs elsewhere and iTerm says so.
-fn on_a_mac() -> bool {
+pub(crate) fn on_a_mac() -> bool {
     let is = |name, value| std::env::var(name).is_ok_and(|v| v == value);
     cfg!(target_os = "macos")
         || is("LC_TERMINAL", "iTerm2")

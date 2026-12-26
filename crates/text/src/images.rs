@@ -1,5 +1,7 @@
 //! Pictures in a message: a word such as `@shot.png` or `@"my shot.png"` sends that file along.
 
+use std::path::PathBuf;
+
 const KINDS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
 pub fn is_image(path: &str) -> bool {
@@ -44,6 +46,15 @@ pub fn image_word(path: &str) -> String {
     }
 }
 
+/// The same for a file that isn't sent along, only named.
+pub fn file_word(path: &str) -> String {
+    if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// The path in what a terminal pastes when a file is dropped on it: quoted, with escapes, or as a
 /// URL. `None` when it isn't just the path of a picture.
 pub fn dropped_image(pasted: &str) -> Option<String> {
@@ -68,6 +79,29 @@ pub fn dropped_image(pasted: &str) -> Option<String> {
     (path.starts_with('/') || path.starts_with("~/")).then_some(path)
 }
 
+/// The same where several pictures were dropped at once. `None` unless all are whole paths of some.
+pub fn dropped_images(pasted: &str) -> Option<Vec<PathBuf>> {
+    let mut all = vec![String::new()];
+    let (mut quote, mut escaped) = (None, false);
+    for c in pasted.trim().chars() {
+        let last = all.last_mut()?;
+        if std::mem::take(&mut escaped) {
+            last.push(c);
+            continue;
+        }
+        match c {
+            '\\' if quote != Some('\'') => escaped = true,
+            c if quote == Some(c) => quote = None,
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            c if c.is_whitespace() && quote.is_none() => all.push(String::new()),
+            c => last.push(c),
+        }
+    }
+    all.retain(|p| !p.is_empty());
+    let whole = all.iter().all(|p| p.starts_with('/') && is_image(p));
+    (whole && all.len() > 1).then(|| all.into_iter().map(Into::into).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +124,16 @@ mod tests {
             "file:///tmp/my%20shot.png",
         ] {
             assert_eq!(dropped_image(s).as_deref(), Some("/tmp/my shot.png"), "{s}");
+        }
+        let all = dropped_images("/tmp/my\\ shot.png '/tmp/b c.jpg' \"/tmp/d.png\"\n");
+        let paths = ["/tmp/my shot.png", "/tmp/b c.jpg", "/tmp/d.png"].map(PathBuf::from);
+        assert_eq!(all.unwrap(), paths);
+        for s in [
+            "/tmp/a.png",
+            "/tmp/a.png and /tmp/b.png",
+            "/tmp/a.png /tmp/b.txt",
+        ] {
+            assert_eq!(dropped_images(s), None, "{s}");
         }
         for s in ["see /tmp/a.png", "a.png", "/tmp/a.txt"] {
             assert_eq!(dropped_image(s), None, "{s}");

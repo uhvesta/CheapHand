@@ -444,6 +444,9 @@ impl Desktop for Seen {
         if data.is_empty() {
             return Err(std::io::Error::other("it is empty"));
         }
+        if kind == "tiff" {
+            return Err(std::io::Error::other("no such picture can be sent"));
+        }
         Ok(format!("/tmp/shot.{kind}").into())
     }
 
@@ -1028,6 +1031,15 @@ impl Scene {
     pub fn copy_picture(&mut self, kind: gpui::ImageFormat, data: &[u8]) {
         let i = gpui::Image::from_bytes(kind, data.to_vec());
         let item = gpui::ClipboardItem::new_image(&i);
+        self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
+    /// Files, as a file manager copies them.
+    pub fn copy_files(&mut self, files: &[PathBuf]) {
+        let all = gpui::ExternalPaths(files.iter().cloned().collect());
+        let item = gpui::ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(all)],
+        };
         self.cx.update(|cx| cx.write_to_clipboard(item));
     }
 

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -198,6 +199,8 @@ pub enum Do {
     },
     /// A long text is pasted, for which a word stands in the message box.
     Pasted(Arc<str>),
+    /// Files that were pasted or dropped go into the box.
+    Files(Vec<PathBuf>),
     /// Opens the pasted text of a word, which ends there in the box.
     OpenPaste {
         word: String,
@@ -2590,7 +2593,11 @@ impl Desking {
                     d.in_view_mut().refill += 1;
                 }
             }
-            Do::Pasted(_) | Do::OpenPaste { .. } | Do::ClosePaste | Do::PutPaste { .. } => {
+            Do::Pasted(_)
+            | Do::Files(_)
+            | Do::OpenPaste { .. }
+            | Do::ClosePaste
+            | Do::PutPaste { .. } => {
                 with_paste(c, it);
             }
             Do::Submit { queue } => {
@@ -2778,6 +2785,7 @@ fn typed(c: &mut Chat, text: &str, caret: usize) -> bool {
 fn with_paste(c: &mut Chat, it: Do) {
     match it {
         Do::Pasted(text) => drop(c.pasted(&text)),
+        Do::Files(files) => drop(c.files(&files)),
         // A second click closes it.
         Do::OpenPaste { word, .. } if c.opened_paste().is_some_and(|p| p.word == word) => {
             c.close_paste();
@@ -2795,7 +2803,11 @@ fn do_beside(t: &mut Talk, it: Do) {
     let c = &mut b.chat;
     match it {
         Do::Typed { text, caret } => b.refill += u64::from(typed(c, &text, caret)),
-        Do::Pasted(_) | Do::OpenPaste { .. } | Do::ClosePaste | Do::PutPaste { .. } => {
+        Do::Pasted(_)
+        | Do::Files(_)
+        | Do::OpenPaste { .. }
+        | Do::ClosePaste
+        | Do::PutPaste { .. } => {
             with_paste(c, it);
         }
         Do::Submit { queue } => {

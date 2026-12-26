@@ -1,6 +1,6 @@
 //! A pasted text that is looked at before it is sent.
 
-use cheaphand_text::{Paste, paste_label, plural};
+use cheaphand_text::{Paste, plural};
 use cheaphand_view::{Painted, Token, clean, guess};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -84,7 +84,7 @@ impl Peek {
         }
         self.room = room.saturating_sub(2).clamp(1, ROWS).min(self.rows.len());
         self.scroll(0, false);
-        let mut head = Line::of(format!("[{}]", paste_label(&p.text)), PILL);
+        let mut head = Line::of(format!("[{}]", p.label()), PILL);
         if self.rows.len() > self.room {
             let (from, to) = (self.from + 1, self.from + self.room);
             let all = plural(self.rows.len(), "row");
@@ -100,7 +100,15 @@ impl Peek {
         let mut keys = Line::default().after("  ", TEXT);
         let mut hits = Vec::new();
         for (key, does, what) in [
-            ("Enter", "puts it in the message", Target::PutIn),
+            (
+                "Enter",
+                if p.is_picture() {
+                    "writes its path"
+                } else {
+                    "puts it in the message"
+                },
+                Target::PutIn,
+            ),
             ("Delete", "takes it out", Target::TakeOut),
             ("Esc", "closes it", Target::Close),
         ] {

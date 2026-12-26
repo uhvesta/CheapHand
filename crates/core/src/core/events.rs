@@ -10,7 +10,7 @@ use super::{Ask, Core, CoreOptions, Fx, said};
 use crate::json::Json;
 use crate::spending::{For, tally_of};
 use crate::store::time_of;
-use crate::text::{first_line, one_line};
+use crate::text::{first_line, one_line, without_paths};
 use crate::transcript::fold;
 
 /// The name that a provider of the user's own is given in the runtime.
@@ -322,7 +322,12 @@ impl Core {
     /// The runtime names the session by the beginning of the first message. One that ends within
     /// what was pasted says less than the name it has.
     fn is_titled(&mut self, title: &str) {
-        let title = first_line(&said(title), 80);
+        let mut title = first_line(&said(title), 80);
+        // The path of a picture says little, and may fill all of it.
+        let asked = said(&self.sent);
+        if title.contains('@') && asked.starts_with(title.trim_end_matches('…')) {
+            title = first_line(&without_paths(&asked), 80);
+        }
         if self.title.is_empty() || !title.contains("<pasted") {
             self.title = title;
         }
