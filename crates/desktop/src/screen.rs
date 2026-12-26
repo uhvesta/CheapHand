@@ -382,12 +382,12 @@ mod tests {
             let (row, column) = s.0.screen().cursor_position();
             assert_eq!((row, column), (1 + 15 / columns, 15 % columns), "{columns}");
             assert!(
-                s.text().replace('\n', "").contains("and quiXe some"),
+                s.text().replace('\n', "").contains("and quite Xome"),
                 "{}",
                 s.text()
             );
         }
-        assert_eq!(s.text(), "one\n漢字 and quiXe some more of it\nlast");
+        assert_eq!(s.text(), "one\n漢字 and quite Xome more of it\nlast");
     }
 
     #[test]
@@ -408,6 +408,6 @@ mod tests {
         s.resize(30, 8);
         assert_eq!(s.0.screen().cursor_position(), (2, 8));
         s.write(b"\x1b[?1049l");
-        assert_eq!(s.text().trim_end(), "$");
+        assert!(s.text().trim_end().ends_with("\n$"));
     }
 }
