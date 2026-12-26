@@ -836,6 +836,8 @@ fn a_draft_is_marked_as_ready_from_its_chat() {
     t.p.wish(Wish::New("stop".into()), "Wish lists");
     assert!(t.has("There is nothing to stop here now."));
     // One under it is made from here too.
+    t.click("Wish lists");
+    assert!(!t.p.at_chat);
     t.click("new one under it");
     t.write("Share a list");
     t.press(KeyCode::Enter);

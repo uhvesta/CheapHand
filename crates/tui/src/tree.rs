@@ -892,7 +892,6 @@ impl Planner {
         if id == self.main {
             return self.say("You are in this session. /archive there puts it away.");
         }
-        self.says = None;
         self.out.push(Want::Ask(To::Archive {
             session: id,
             force: sure,
@@ -1021,6 +1020,7 @@ impl Planner {
         if k.kind == KeyEventKind::Release {
             return Act::Nothing;
         }
+        self.says = None;
         if self.entry.is_some() {
             self.entry_key(k);
             return Act::Nothing;
@@ -1217,8 +1217,10 @@ impl Planner {
                 let hit = { self.hits.iter() }
                     .find(|h| h.holds(at))
                     .map(|h| h.what.clone());
-                if let Some(what) = hit {
-                    self.click(what);
+                match hit {
+                    Some(what) => self.click(what),
+                    None if self.view == View::Intent => self.at_chat = false,
+                    None => {}
                 }
             }
             _ => {}

@@ -17,7 +17,7 @@ use crate::line::{FAINT, Ink, Line, Look, QUIET, RULE, TEXT, fit, marked, wrap};
 use crate::theme::Theme;
 
 /// How wide the names before what they stand for are.
-const NAMES: usize = 11;
+const NAMES: usize = 13;
 
 /// A name with its text beside it, or below it where there is little room.
 pub(super) fn named(out: &mut Page, name: &str, width: usize, text: impl Fn(usize) -> Page) {

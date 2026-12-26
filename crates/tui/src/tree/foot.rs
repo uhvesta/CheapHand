@@ -191,6 +191,10 @@ impl Planner {
 
     /// The keys, in as many lines as they take.
     pub(super) fn foot(&self, width: usize) -> Page {
+        if self.at_chat && self.entry.is_none() {
+            // They would go to the chat.
+            return Page::default();
+        }
         let all = self.entry.as_ref().map_or_else(|| self.keys(), entry_keys);
         let shown = all.iter().filter(|k| self.all_keys || !k.seldom);
         keys(shown.map(|k| (k.code, k.name, k.does.as_str())), width)
@@ -225,7 +229,11 @@ impl Planner {
         let name = fit(title_of(i), inner.saturating_sub(does.len()));
         let head = format!("{name}{does}");
         let mut l = Line::of(&head, look.bold());
-        let text = why.text.trim();
+        let text = match why.kind {
+            WhyKind::Permission => why.text.trim(),
+            // A block of code is for the chat.
+            _ => why.text.split("```").next().unwrap_or_default().trim(),
+        };
         // A short one stands beside it.
         if !text.contains('\n') && width_of(&head) + width_of(text) < inner {
             l.add(format!(" {text}"), TEXT);

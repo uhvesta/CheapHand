@@ -175,7 +175,12 @@ impl Planner {
         press(&mut l, "[−]", '-', if least { FAINT } else { ACCENT });
         l.add(format!(" {} at once ", t.at_once.max(1)), TEXT);
         press(&mut l, "[+]", '+', ACCENT);
-        let says = run_line(t);
+        // How many work stands in the head already.
+        let says = if t.ready() > 0 || !t.paused.is_empty() {
+            run_line(t)
+        } else {
+            String::new()
+        };
         if !says.is_empty() {
             let look = if t.paused.is_empty() { QUIET } else { WARN };
             let room = width.saturating_sub(l.width() + 3);
