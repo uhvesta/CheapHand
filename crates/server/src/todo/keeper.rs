@@ -183,6 +183,11 @@ impl Keeper {
         told
     }
 
+    /// Its agent has to be told of the item anew.
+    pub fn untold(&mut self, id: u64) {
+        self.kept.told.remove(&id);
+    }
+
     /// The item that a session works on, or that is planned in it.
     pub fn item_of(&self, session: &str, beside: Option<&(String, String)>) -> Option<u64> {
         let works = self.todo().of_session(session).map(|i| i.id);

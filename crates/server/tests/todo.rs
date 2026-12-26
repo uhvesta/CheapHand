@@ -717,3 +717,77 @@ async fn a_sub_agent_has_nothing_to_say_of_the_item() {
     assert!(!tools(&sub).contains(&"todo".to_owned()));
     f.client.stop(true).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_item_is_begun_by_hand_changed_taken_back_and_rewound() {
+    let w = world!(Script::new([]).when(
+        "# Roof",
+        [
+            says("Slate or tiles?"),
+            bash("sleep 60"),
+            done("It is on."),
+            says("Bye."),
+            says("Back."),
+        ]
+    ));
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let roof = f.ready("Roof", 0).await;
+    let o = OpenSession {
+        item: roof,
+        ..OpenSession::default()
+    };
+    let s = f.client.open(&o).await.unwrap().session;
+    // What its user writes themselves is no reason to ask why the agent stopped.
+    f.turn(&s, "What do you need?").await;
+    let t = f.until(|t| is(t, roof, Stage::NeedsYou)).await;
+    let slate = (WhyKind::Stopped, "Slate or tiles?");
+    assert_eq!(why(t.item(roof).unwrap()), slate);
+    assert_eq!(w.model.asked().len(), 1);
+
+    let go = Command::Prompt {
+        text: "Slate".into(),
+        queue: false,
+    };
+    f.client.command(&s, &go).await.unwrap();
+    f.event(|e| matches!(e, Event::ToolStart { .. })).await;
+    assert!(is(&f.todo().await, roof, Stage::Working));
+    f.change(roof, ItemChange::Draft).await;
+    f.event(|e| matches!(e, Event::Idle { aborted: true }))
+        .await;
+    let t = f.todo().await;
+    let i = t.item(roof).unwrap();
+    assert!(i.draft && i.stage == Stage::Open && t.inbox.is_empty());
+
+    f.change(roof, ItemChange::Ready { under: false }).await;
+    f.call("todo.start", json!({"id": roof})).await.unwrap();
+    f.until(|t| is(t, roof, Stage::NeedsYou)).await;
+
+    // After a rewind another session goes on with it.
+    f.client.command(&s, &Command::Points).await.unwrap();
+    let points = f.event(|e| matches!(e, Event::Points { .. })).await;
+    let Event::Points { list, .. } = points else {
+        unreachable!()
+    };
+    let c = Command::Rewind {
+        at: list[0].id.clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    f.client.command(&s, &c).await.unwrap();
+    let Event::Moved { to, .. } = f.event(|e| matches!(e, Event::Moved { .. })).await else {
+        unreachable!()
+    };
+    let o = OpenSession {
+        resume: to.clone(),
+        ..OpenSession::default()
+    };
+    f.client.open(&o).await.unwrap();
+    assert_eq!(f.todo().await.item(roof).unwrap().session, to);
+    f.turn(&to, "Again").await;
+    let last = w.model.asked().pop().unwrap();
+    assert!(tools(&last).contains(&"todo".to_owned()));
+    assert!(last["messages"].to_string().contains("# Roof"));
+    f.client.stop(true).await.unwrap();
+}

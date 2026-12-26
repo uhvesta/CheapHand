@@ -778,6 +778,8 @@ impl Hub {
         let item = left.and_then(|o| t.of_session(&o.from)).map(|i| i.id);
         if let Some(id) = item {
             self.works_on(id, session);
+            // The rewind may have taken away what it was told.
+            self.todo.untold(id);
         }
         self.todo.todo().of_session(session).is_some()
     }
