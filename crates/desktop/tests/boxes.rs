@@ -48,7 +48,7 @@ const BOXES: [(&str, Go); 6] = [
         s.press(with(","));
         s.send(Action::MoreSettings);
         s.calm();
-        s.click(1044., 682.);
+        s.click(1044., 736.);
         s.press(with("a"));
         s.press("backspace");
     }),

@@ -273,10 +273,8 @@ async fn a_session_on_another_machine() {
     t.sees("It counted to eight.");
     t.sees("A red square.");
     // What new sessions begin with there is a setting of that machine, and says so.
-    t.press("/permissions\r");
-    t.sees("now Everything runs, on box");
-    t.press("\u{1b}[B\t\r");
-    t.sees("New sessions start with");
+    t.press("/settings permissions never\r");
+    t.sees("on box");
     let there = || {
         let text = fs::read_to_string(b.w.path("home/config.json")).unwrap();
         let all: serde_json::Value = serde_json::from_str(&text).unwrap();

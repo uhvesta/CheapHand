@@ -889,21 +889,21 @@ Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 ────────────────────────────────────────────────────────────────────────
 Settings  type to search
   New sessions
-  Model                                    Copilot's choice
-› How hard it thinks                       Its own
-  What runs without asking                 Edits run
-  How a session begins                     Chat
+  Model                                     Copilot's choice
+› How hard it thinks                        Its own
+  What runs without asking                  Edits run
+  How a session begins                      Chat
   Look
-  Colors                                   As the system
-  What each turn took, under it            Off
+  Colors                                    As the system
+  Show what the session and each turn took  Off
   Long conversations
-  Summarize long conversations             On
-  Summarize once the context is this full  60%
+  Summarize long conversations              On
+  Summarize once the context is this full   60%
   Safety
-  Keep commands in a sandbox               Off
+  Keep commands in a sandbox                Off
   Agent
-  Model for side chats                     The session's own
-  Turns for a goal at most                 50                         ↓
+  Model for side chats                      The session's own
+  Turns for a goal at most                  50                        ↓
 
   For models that let you choose. In the file: effort.
 Enter changes it · Esc closes

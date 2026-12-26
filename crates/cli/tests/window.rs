@@ -22,10 +22,10 @@ async fn a_task_in_the_window() {
     };
     w.set("permissions", json!("ask"));
     let mut t = Window::open(&w, &["count", "to", "forty"]);
-    t.sees("Run bash?");
+    t.sees("Change files with this command?");
     // A key that comes with the question isn't an answer to it.
     sleep(Duration::from_millis(700));
-    t.press("y");
+    t.press("1");
     t.sees("There are 40 numbers.");
     t.sees("n.txt (new)");
     t.sees("$ seq 40");
