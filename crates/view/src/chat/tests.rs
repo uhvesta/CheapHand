@@ -2255,7 +2255,8 @@ fn a_session_that_is_left_goes_on() {
         t.on(Event::User { text: "go".into() });
         t
     };
-    let ways: [(&str, fn(&mut T)); 4] = [
+    type Way = fn(&mut T);
+    let ways: [(&str, Way); 4] = [
         ("/sub", |t| {
             t.0.command("sub");
         }),
