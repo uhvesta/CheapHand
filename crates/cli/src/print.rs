@@ -164,6 +164,11 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     } else {
         rest.await;
     }
+    if o.why.contains("/retry") {
+        // The advice is for the window.
+        let short: String = id.chars().take(8).collect();
+        say(format!("cheaphand -r {short} opens the session for that."));
+    }
     match format {
         Output::Text if !o.answer.is_empty() => put!("{}", fit(&o.answer, &stdout())),
         Output::Json => put!(

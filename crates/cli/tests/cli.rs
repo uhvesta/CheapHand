@@ -3,7 +3,7 @@
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
-use cheaphand_testkit::{Script, World, bash, call, says};
+use cheaphand_testkit::{Say, Script, World, bash, call, says};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
@@ -135,6 +135,20 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
     c.args(["-c", &line]).env_clear().envs(w.env());
     let o = c.current_dir(w.path("work")).output().await.unwrap();
     assert_eq!(text(&o.stdout), "Read.\n", "{}", text(&o.stderr));
+}
+
+#[tokio::test]
+async fn a_task_that_failed_says_where_to_go_on() {
+    let Some(w) = World::new(Script::new([Say::fails(400, "Not like that")])).await else {
+        return;
+    };
+    let o = cheaphand(&w, &["-p", "x"]).await;
+    let said = text(&o.stderr);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        said.contains("Go on with /retry.\ncheaphand -r ") && said.contains("opens the session"),
+        "{said}"
+    );
 }
 
 #[tokio::test]
