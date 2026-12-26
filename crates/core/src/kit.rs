@@ -369,4 +369,23 @@ mod tests {
         assert!(at("- ship: Ships.") < at("Date: 2026-01-02"));
         assert!(at("Date: 2026-01-02") < at("- s: ") && at("root rules") < at("sub rules"));
     }
+
+    /// Whoever has many plugins has many folders of skills. Asking of each skill whether it is in each
+    /// of them took minutes with these.
+    #[test]
+    fn hundreds_of_folders_of_skills_are_told_at_once() {
+        let env = Env::from([("CHEAPHAND_HOME".into(), "/none".into())]);
+        let c = Config::load(&env).unwrap();
+        let mut k = Kit::gather(&c, &env, Path::new("/none"));
+        let of = |i| Skill {
+            path: format!("/p{}/skills/s{i}/SKILL.md", i % 500).into(),
+            knows: Vec::new(),
+            ..k.skills[0].clone()
+        };
+        k.skills = (0..5000).map(of).collect();
+        let facts = crate::prompt::Facts::now();
+        let from = std::time::Instant::now();
+        crate::prompt::Prompts::gather(&c, &k, &facts);
+        assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+    }
 }
