@@ -268,8 +268,9 @@ pub fn run_line(t: &Intents) -> String {
 }
 
 /// Whether a session was only handed a piece of work by another, and nothing goes on there any more.
+/// One that failed isn't done.
 pub fn is_through(s: &SessionEntry) -> bool {
-    s.how == "handed" && !s.working && !s.asks && s.about.unread == 0
+    s.how == "handed" && !s.working && !s.asks && !s.failed && s.about.unread == 0
 }
 
 /// A line of the tree.

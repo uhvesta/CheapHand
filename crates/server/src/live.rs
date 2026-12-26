@@ -370,6 +370,8 @@ impl Live {
             Event::Busy if main => {
                 if !self.busy {
                     self.since = Instant::now();
+                    // It goes on, also without a new message.
+                    self.wrong = false;
                 }
                 (self.busy, self.coming) = (true, false);
             }
@@ -523,6 +525,20 @@ mod tests {
             d("x"),
         ]);
         assert_eq!(l.log(), [answer.into(), end.into(), d("x").into()]);
+    }
+
+    #[test]
+    fn one_that_goes_on_after_an_error_has_failed_no_more() {
+        let error = Event::Error {
+            text: "The provider refused.".into(),
+            way: cheaphand_protocol::Way::None,
+        };
+        let over = || Event::Idle { aborted: false };
+        let mut l = live([Event::Busy, error, over()]);
+        assert!(l.wrong);
+        l.remember(&Event::Busy.into());
+        l.remember(&over().into());
+        assert!(!l.wrong);
     }
 
     #[test]

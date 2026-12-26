@@ -302,6 +302,18 @@ fn a_goal_is_laid_out_under_its_session() {
 }
 
 #[test]
+fn what_failed_isnt_among_what_is_done() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    let mut all = others();
+    let one = all.iter_mut().find(|s| s.id == "two").unwrap();
+    one.failed = true;
+    s.set_intents(shop(), all);
+    open(&mut s, "Open the shop");
+    assert!(s.has_row("Look for other payments"));
+    assert!(!s.has_row("Compare two banks"));
+}
+
+#[test]
 fn agents_begin_and_how_many_at_once_is_changed_there() {
     let mut s = with_shop("light");
     click(&mut s, AT_ONCE);
