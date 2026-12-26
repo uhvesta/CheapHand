@@ -503,6 +503,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let planning = opts.item == ForItem::Plan;
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);
     core.hears = [s.hears, old.hears.clone()].concat();
+    core.came.clone_from(&old.came);
     core.model = model;
     core.effort = effort;
     core.sizes = load_sizes(&c.home);
@@ -1248,6 +1249,7 @@ impl Engine {
             created: self.created,
             named: core.named,
             hears: core.hears.clone(),
+            came: core.came.clone(),
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),

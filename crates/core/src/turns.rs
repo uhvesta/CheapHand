@@ -1,7 +1,7 @@
 //! The turns of a session: which message began each, and the project's files before and after it.
 //! Kept in the session's folder, so that a session that is resumed can still go back.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -62,6 +62,33 @@ impl Turns {
             &path(home, id),
             &serde_json::to_string(self).unwrap_or_default(),
         );
+    }
+
+    /// The copies that it needs.
+    pub fn trees(&self) -> Vec<String> {
+        let own = self.turns.iter().flat_map(|t| [&t.before, &t.after]);
+        let back = self.back.iter().filter_map(|b| b.files.as_ref());
+        let back = back.flat_map(|f| [&f.before, &f.after]);
+        let all = own.chain(back).map(|s| s.tree.clone());
+        let mut out: Vec<String> = all.filter(|t| !t.is_empty()).collect();
+        out.dedup();
+        out
+    }
+
+    /// The same with other copies in their places, which lack the files that are named with each.
+    pub fn renamed(&self, new: &BTreeMap<String, (String, Vec<String>)>) -> Self {
+        let mut out = self.clone();
+        let own = out.turns.iter_mut();
+        let own = own.flat_map(|t| [&mut t.before, &mut t.after]);
+        let back = out.back.iter_mut().filter_map(|b| b.files.as_mut());
+        let back = back.flat_map(|f| [&mut f.before, &mut f.after]);
+        for s in own.chain(back) {
+            if let Some((tree, without)) = new.get(&s.tree) {
+                s.tree.clone_from(tree);
+                s.skipped.extend(without.iter().cloned());
+            }
+        }
+        out
     }
 
     /// The name a front end asks for a turn by.
