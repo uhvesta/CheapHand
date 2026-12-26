@@ -44,6 +44,44 @@ impl Intent {
     }
 }
 
+/// An answer without the draft of an intent in it, for where that shows by itself. While it is `live`,
+/// what may become the beginning of one is held back.
+pub(crate) fn but_draft(answer: &str, live: bool) -> String {
+    const OPENS: &str = "```intent";
+    let mut out: Vec<&str> = Vec::new();
+    let (mut within, mut cut) = (false, false);
+    for l in answer.lines() {
+        let bare = l.trim();
+        if within {
+            within = !(bare.len() > 2 && bare.chars().all(|c| c == '`'));
+        } else if bare.trim_end_matches(':').eq_ignore_ascii_case(OPENS) {
+            (within, cut) = (true, true);
+            // What comes after it is a paragraph of its own.
+            if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                out.push("");
+            }
+        } else if !(cut && bare.is_empty() && out.last().is_none_or(|l| l.trim().is_empty())) {
+            out.push(l);
+        }
+    }
+    if live
+        && !answer.ends_with('\n')
+        && out
+            .last()
+            .is_some_and(|l| !l.trim().is_empty() && OPENS.starts_with(l.trim()))
+    {
+        (cut, _) = (true, out.pop());
+    }
+    if !cut {
+        return answer.to_owned();
+    }
+    let text = out.join("\n").trim_end().to_owned();
+    if text.is_empty() && !live {
+        return "The draft is below.".to_owned();
+    }
+    text
+}
+
 /// What a chat beside a session is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -219,6 +257,8 @@ impl Chat {
             effort: effort.to_owned(),
             like_model: self.model.clone(),
             like_effort: self.effort.clone(),
+            // What the user lets run here may run there.
+            permissions: self.ready.then_some(self.permissions),
             env: self.env().clone(),
             ..OpenSession::default()
         };
@@ -260,6 +300,27 @@ mod tests {
         assert_eq!(want("@askew why?"), None);
         assert_eq!(want("why @ask"), None);
         assert_eq!(Side::Kind("ask").title(), "Ask");
+    }
+
+    #[test]
+    fn a_draft_is_taken_out_of_its_answer() {
+        let all = "Is that it?\n\n```intent\nWhat: a\n```\n\nOr more?\n\n```sh\nls\n```";
+        assert_eq!(
+            but_draft(all, false),
+            "Is that it?\n\nOr more?\n\n```sh\nls\n```"
+        );
+        // Letter by letter nothing of it shows.
+        for at in 0..=all.len() {
+            let now = but_draft(&all[..at], true);
+            assert!(!now.contains("intent") && !now.contains("What"), "{now:?}");
+        }
+        assert_eq!(
+            but_draft("```intent\nWhat: a", false),
+            "The draft is below."
+        );
+        assert_eq!(but_draft("```intent\nWhat: a", true), "");
+        let other = "```sh\nls\n```\n";
+        assert_eq!(but_draft(other, true), other);
     }
 
     #[test]

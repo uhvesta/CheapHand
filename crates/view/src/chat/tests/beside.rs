@@ -10,6 +10,8 @@ fn side(t: &T) -> T {
     let mut c = T(t.0.beside(Side::Chat, false));
     c.serve();
     c.on(ready(&c.0.model.clone()));
+    // What the folder brings was looked at a moment ago.
+    c.0.folder_since = Some(c.0.now);
     c
 }
 
@@ -153,6 +155,67 @@ fn a_side_chat_is_deleted_by_itself() {
     assert_eq!(open.1["resume"], "c");
     // It is gone, so there is nothing to close.
     assert!(!asks.iter().any(|a| a.0 == "session.close"), "{asks:?}");
+}
+
+/// It would be asked about there what the user lets run here.
+#[test]
+fn as_much_runs_beside_a_session_as_in_it() {
+    let mut main = T::new();
+    main.on(Event::Mode {
+        mode: AgentMode::Chat,
+        permissions: Permissions::All,
+    });
+    let opens = |t: &mut T| {
+        let open = t.asks().into_iter().find(|a| a.0 == "session.open");
+        open.unwrap().1["permissions"].clone()
+    };
+    for kind in [Side::Chat, Side::Intent] {
+        let mut t = T(main.0.beside(kind, false));
+        assert_eq!(opens(&mut t), "all", "{kind:?}");
+    }
+    // What was picked there holds for the next one.
+    let mut t = side(&main);
+    t.on(Event::Mode {
+        mode: AgentMode::Chat,
+        permissions: Permissions::Edits,
+    });
+    t.asks();
+    t.0.submit(false);
+    t.0.typed("/clear", 6);
+    t.0.submit(false);
+    assert_eq!(opens(&mut t), "edits");
+}
+
+#[test]
+fn a_chat_beside_a_session_has_the_skills() {
+    for kind in [Side::Chat, Side::Intent] {
+        // It was opened before the session knew them.
+        let mut t = T(T::new().0.beside(kind, false));
+        t.serve();
+        t.on(ready("m1"));
+        t.asks();
+        t.0.typed("/", 1);
+        let ask = Ask::Folder {
+            cwd: t.0.cwd.clone(),
+            says: None,
+        };
+        assert!(
+            t.0.effects().contains(&Effect::Ask(ask.clone())),
+            "{kind:?}"
+        );
+        let now = json!({"skills": [{"name": "tidy", "path": "/s/tidy/SKILL.md"}]});
+        t.0.answered(ask, Ok(now));
+        assert!(
+            t.labels()[..2].contains(&"/tidy".to_owned()),
+            "{:?}",
+            t.labels()
+        );
+        let asks = t.say("/tidy the shop");
+        assert_eq!(
+            asks[0].1["text"], "Use the tidy skill (/s/tidy/SKILL.md). the shop",
+            "{kind:?}: {asks:?}"
+        );
+    }
 }
 
 #[test]

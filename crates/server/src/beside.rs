@@ -107,17 +107,20 @@ impl Hub {
                 of.next().map(|k| k.id.clone())
             };
             if let Some(id) = new.map(|n| n.0.clone()).or_else(last) {
-                // It keeps the model that it had.
+                // It keeps the model that it had, and what may run there.
                 o.model.clear();
                 o.effort.clear();
+                o.permissions = None;
                 o.resume = id;
                 return Ok(o);
             }
         }
-        if o.like_model.is_empty()
-            && let Some(s) = saved
-        {
-            (o.like_model, o.like_effort) = (s.model, s.effort);
+        if let Some(s) = saved {
+            // As much runs without asking as in the session, unless something else is wanted.
+            o.permissions = o.permissions.or(s.permissions);
+            if o.like_model.is_empty() {
+                (o.like_model, o.like_effort) = (s.model, s.effort);
+            }
         }
         if o.cwd.is_empty() {
             o.parent.clone_from(&o.beside);

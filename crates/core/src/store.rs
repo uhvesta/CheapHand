@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cheaphand_protocol::{About, AgentMode, Permissions};
+use cheaphand_protocol::{About, AgentMode, Permissions, Rule};
 use serde::{Deserialize, Serialize};
 
 use crate::config::write_whole;
@@ -47,6 +47,9 @@ pub struct SessionInfo {
     pub effort: String,
     pub mode: AgentMode,
     pub permissions: Option<Permissions>,
+    /// The rules that hold for it alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
     /// What it worked toward, if that wasn't reached.
     pub goal: String,
     /// The named agent whose instructions it follows.

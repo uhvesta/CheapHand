@@ -578,6 +578,7 @@ impl Engine {
             effort: using.effort,
             mode: core.mode,
             permissions: Some(core.permissions),
+            rules: core.own_rules(),
             goal: String::new(),
             used: now_ms(),
             created: now_ms(),

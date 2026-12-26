@@ -400,6 +400,13 @@ impl Core {
         self.judge_again(fx);
     }
 
+    /// The rules that hold for this session alone.
+    pub fn own_rules(&self) -> Vec<Rule> {
+        let mut all = self.rules.list();
+        all.retain(|r| r.keep == Keep::Session);
+        all
+    }
+
     /// The tool that the question `id` is about, if this core asked it.
     pub fn asked(&self, id: &str) -> Option<&str> {
         self.pending

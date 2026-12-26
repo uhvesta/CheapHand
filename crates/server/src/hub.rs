@@ -1007,7 +1007,9 @@ impl Hub {
                 s.title.clone_from(&p.title);
                 s.hears = pulls::line_of(p);
             }
-            if pull.is_some() || pulls::pull_for(&self.s.home, &o.resume).is_some() {
+            // A chat beside such a session is in the same checkout.
+            let about = |id: &str| pulls::pull_for(&self.s.home, id).is_some();
+            if pull.is_some() || about(&o.resume) || about(&o.beside) {
                 s.ask.extend(pulls::asks());
             }
             self.launch(s)

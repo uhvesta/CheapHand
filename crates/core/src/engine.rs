@@ -311,14 +311,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         s.side.clone_from(&old.origin.how);
         s.maker.clone_from(&old.origin.from);
     }
-    // It has nobody to pass anything on to, and asks before it changes anything.
+    // It has nobody to pass anything on to.
     let beside = !s.side.is_empty();
     s.sessions &= !beside;
     if beside {
         kit.skills.retain(|s| s.from != SkillFrom::Own);
     }
     if beside && known.is_none() {
-        s.permissions = s.permissions.or(Some(Permissions::Ask));
         s.mode = s.mode.or(Some(AgentMode::Chat));
     }
     let agent = [&s.agent, &old.agent].into_iter().find(|a| !a.is_empty());
@@ -543,6 +542,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
                 .add(verdict, rule, Keep::Session)
                 .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
         }
+    }
+    // What was allowed for this session holds as long as there is this session.
+    for r in &old.rules {
+        let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
     }
     core.begin_in(
         s.mode
@@ -970,6 +973,7 @@ impl Engine {
                     | Event::ModelChanged { .. }
                     | Event::Mode { .. }
                     | Event::Goal { .. }
+                    | Event::Rules { .. }
             )
         });
         let (idle, stopped) = (
@@ -1119,6 +1123,7 @@ impl Engine {
             effort: using.effort,
             mode: core.mode,
             permissions: Some(core.permissions),
+            rules: core.own_rules(),
             goal: core.open_goal().to_owned(),
             used: now_ms(),
             created: self.created,
