@@ -37,13 +37,13 @@ pub(crate) fn sessions(h: &Here, all: bool) {
             String::new()
         };
         let id: String = s.id.chars().take(8).collect();
-        println!(
+        put!(
             "{id}  {} ago  {}{place}",
             duration(now.saturating_sub(s.used)),
             s.called()
         );
         if let Some(path) = &s.damaged {
-            println!("          {} can't be read", h.short(path));
+            put!("          {} can't be read", h.short(path));
         }
     }
     if !any {
@@ -64,7 +64,7 @@ pub(crate) fn skills(h: &Here) {
     let k = h.kit();
     let on = k.skills.iter().map(|s| (s, ""));
     for (s, off) in on.chain(k.skills_off.iter().map(|s| (s, " (off)"))) {
-        println!(
+        put!(
             "{}{off}: {}\n    {}",
             s.name,
             s.description,
@@ -91,7 +91,7 @@ pub(crate) fn mcp(h: &Here) {
             .chain(args)
             .collect::<Vec<_>>()
             .join(" ");
-        println!("{name}: {}", v["url"].as_str().unwrap_or(&command));
+        put!("{name}: {}", v["url"].as_str().unwrap_or(&command));
     }
     for n in &k.notes {
         say(format!("note: {n}"));
@@ -111,7 +111,7 @@ pub(crate) fn plugins(h: &Here) {
         } else {
             format!(" {}", p.version)
         };
-        println!(
+        put!(
             "{}{version}{off}: {}\n    {}",
             p.name,
             p.brings(),
@@ -126,7 +126,7 @@ pub(crate) fn plugins(h: &Here) {
 
 pub(crate) fn prompt(h: &Here, profile: &str) -> Result<(), Stop> {
     let text = system_prompt(&h.config, &h.kit(), profile).map_err(Stop::usage)?;
-    println!("{text}");
+    put!("{text}");
     Ok(())
 }
 
@@ -135,18 +135,18 @@ pub(crate) fn profiles(h: &Here, name: Option<&str>) -> Result<(), Stop> {
     let k = h.kit();
     if let Some(name) = name {
         let p = k.profiles.get(name).map_err(Stop::usage)?;
-        print!("{}", p.source);
+        put!("{}", p.source.trim_end_matches('\n'));
         return Ok(());
     }
     for p in &k.profiles.list {
         let from = p.path.as_deref().map(|f| h.short(f));
-        println!("{}: {}", p.name, p.description);
-        println!("    for {}", p.models.join(", "));
-        println!("    {}", from.as_deref().unwrap_or("built in"));
+        put!("{}: {}", p.name, p.description);
+        put!("    for {}", p.models.join(", "));
+        put!("    {}", from.as_deref().unwrap_or("built in"));
     }
     for t in &k.profiles.tools {
-        println!("tool {}: {}", t.name, first_line(&t.description, 160));
-        println!("    {}", h.short(&t.path));
+        put!("tool {}: {}", t.name, first_line(&t.description, 160));
+        put!("    {}", h.short(&t.path));
     }
     for b in &k.profiles.broken {
         say(format!("{b}."));
@@ -166,7 +166,7 @@ pub(crate) fn config(h: &Here, key: Option<&str>, value: &str) -> Result<(), Sto
                 &s.value
             };
             let note = if s.set { "" } else { "  (default)" };
-            println!("{} = {value}{note}\n    {}", s.key, s.about);
+            put!("{} = {value}{note}\n    {}", s.key, s.about);
         }
         let how = "Change a setting with cheaphand config KEY VALUE, or KEY default.";
         say(format!("The file is {}. {how}", h.short(&h.config.path())));
@@ -180,7 +180,7 @@ pub(crate) fn config(h: &Here, key: Option<&str>, value: &str) -> Result<(), Sto
             "There is no setting {key:?}. See cheaphand config"
         )));
     };
-    println!("{}", s.value);
+    put!("{}", s.value);
     Ok(())
 }
 
@@ -208,7 +208,7 @@ pub(crate) async fn models(h: &Here) -> Result<ExitCode, Stop> {
                     } else {
                         format!("  effort: {efforts}")
                     };
-                    println!("{}  {} tokens{efforts}", m.id, count(m.context));
+                    put!("{}  {} tokens{efforts}", m.id, count(m.context));
                 }
                 return Ok(ExitCode::SUCCESS);
             }

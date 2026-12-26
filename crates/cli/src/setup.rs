@@ -13,7 +13,7 @@ use crate::{Here, Stop, say};
 
 /// Asks something at the terminal and waits for a line. Nobody there is the same as an empty one.
 pub(crate) fn ask(question: &str) -> String {
-    print!("{question} ");
+    let _ = write!(stdout(), "{question} ");
     let _ = stdout().flush();
     let mut line = String::new();
     let _ = stdin().lock().read_line(&mut line);
@@ -47,7 +47,10 @@ pub(crate) async fn install(h: &Here) -> Result<(), Stop> {
     let done = match done {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => download_runtime(&dir).await,
         Ok(s) if s.success() => Ok(()),
-        _ => Err("npm didn't install the runtime".to_owned()),
+        _ => Err(
+            "npm didn't install the runtime, for the reason above. Run cheaphand setup to try again"
+                .to_owned(),
+        ),
     };
     if let Err(why) = done {
         return Err(Stop { code: 1, why });

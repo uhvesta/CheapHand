@@ -1,5 +1,12 @@
 //! The `cheaphand` program: reads the command line and picks a front end.
 
+/// A line on standard output.
+macro_rules! put {
+    ($($text:tt)*) => {
+        $crate::put_out(&format!("{}\n", format_args!($($text)*)))
+    };
+}
+
 mod args;
 mod bridge;
 mod doctor;
@@ -13,7 +20,7 @@ mod show;
 mod window;
 
 use std::borrow::Cow;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -61,7 +68,11 @@ pub(crate) struct Here {
 
 /// Goes to standard error, so that what a command prints stays alone on standard output.
 pub(crate) fn say(text: impl std::fmt::Display) {
-    eprintln!("{}", fit(&text.to_string(), &std::io::stderr()));
+    let _ = writeln!(
+        std::io::stderr(),
+        "{}",
+        fit(&text.to_string(), &std::io::stderr())
+    );
 }
 
 /// The text as `to` may have it: a terminal would act on what a model or a project puts in it, and
@@ -74,6 +85,16 @@ pub(crate) fn fit<'a>(text: &'a str, to: &impl IsTerminal) -> Cow<'a, str> {
     }
 }
 
+/// Whoever reads this may have seen enough and be gone, as `head` is, which is no reason to fail.
+pub(crate) fn put_out(text: &str) {
+    if let Err(e) = std::io::stdout().write_all(text.as_bytes())
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        say(format!("cheaphand: The output can't be written: {e}."));
+        std::process::exit(1);
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     if let Some(at) = std::env::var_os(cheaphand_client::ASKS) {
@@ -81,7 +102,7 @@ async fn main() -> ExitCode {
         let text = std::env::args().nth(1).unwrap_or_default();
         return match cheaphand_client::pass_on(at.as_ref(), &text) {
             Some(answer) => {
-                println!("{}", answer.0);
+                put!("{}", answer.0);
                 ExitCode::SUCCESS
             }
             None => ExitCode::FAILURE,
@@ -122,12 +143,13 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     match cli.verb {
         Some(Verb::Doctor) => return Ok(doctor::run(&env, &cwd).await),
         Some(Verb::Review { title, body, base }) => {
-            println!("{}", review(&env, &cwd, &title, body, &base)?);
+            put!("{}", review(&env, &cwd, &title, body, &base)?);
             return Ok(ExitCode::SUCCESS);
         }
         Some(Verb::Completions { shell }) => {
-            let mut out = std::io::stdout();
+            let mut out = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "cheaphand", &mut out);
+            put!("{}", String::from_utf8_lossy(&out).trim_end());
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}

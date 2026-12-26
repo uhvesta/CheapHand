@@ -1,17 +1,22 @@
 //! `cheaphand -p`: one task from start to end, with the answer on standard output and everything
 //! else on standard error.
 
+use std::future::pending;
 use std::io::{Read, Write, stdin, stdout};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use cheaphand_core::text::{count, first_line};
 use cheaphand_core::{Agent, Start, start};
 use cheaphand_protocol::{Command, Decision, Event, GoalState, Happened, Keep};
 use serde_json::{Value, json};
+use tokio::signal::unix::{SignalKind, signal};
 
 use crate::args::{Output, Task};
 use crate::{Here, Stop, fit, pick_session, say};
 
+/// How long the end may take once somebody wants it.
+const PATIENCE: Duration = Duration::from_secs(5);
 const NOBODY: &str = "Nobody is here to approve this.";
 
 /// What came of the task.
@@ -29,11 +34,29 @@ struct Outcome {
     refused: Vec<String>,
 }
 
+/// Waits until somebody wants the task to end, and gives the number of the signal that said so.
+async fn ended() -> u8 {
+    let on = |kind: SignalKind| async move {
+        let Ok(mut s) = signal(kind) else {
+            return pending().await;
+        };
+        s.recv().await;
+        kind.as_raw_value() as u8
+    };
+    tokio::select! {
+        n = on(SignalKind::interrupt()) => n,
+        n = on(SignalKind::terminate()) => n,
+        n = on(SignalKind::hangup()) => n,
+    }
+}
+
 pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     let mut prompt = t.print.clone().unwrap_or_default();
     if prompt == "-" {
-        prompt.clear();
-        stdin().read_to_string(&mut prompt)?;
+        // What a log or a diff holds may be written in anything.
+        let mut all = Vec::new();
+        stdin().read_to_end(&mut all)?;
+        prompt = String::from_utf8_lossy(&all).into_owned();
     }
     if prompt.trim().is_empty() {
         return Err(Stop::usage("The message is empty"));
@@ -81,9 +104,21 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         usage: Value::Null,
         ..Outcome::default()
     };
-    while let Some(e) = events.recv().await {
+    let end = ended();
+    tokio::pin!(end);
+    let mut cut = None;
+    loop {
+        let e = tokio::select! {
+            e = events.recv() => e,
+            n = &mut end => {
+                cut = Some(n);
+                break;
+            }
+        };
+        let Some(e) = e else { break };
         if format == Output::Stream {
-            line(&Value::Object(e.to_params()));
+            // Without a reader the task goes on all the same.
+            let _ = writeln!(stdout(), "{}", Value::Object(e.to_params()));
         } else {
             narrate(&e);
         }
@@ -112,25 +147,39 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     }
     // What was said is written down before the program ends.
     drop(commands);
-    while events.recv().await.is_some() {}
+    let rest = async { while events.recv().await.is_some() {} };
+    if let Some(n) = cut {
+        // The commands run in groups of their own, so none of them hears of it but from here.
+        let again = ended();
+        tokio::select! {
+            () = rest => {}
+            _ = again => {}
+            () = tokio::time::sleep(PATIENCE) => {}
+        }
+        if format == Output::Text {
+            return Ok(ExitCode::from(128 + n));
+        }
+        o.why = "stopped".to_owned();
+        o.ok = false;
+    } else {
+        rest.await;
+    }
     match format {
-        Output::Text if !o.answer.is_empty() => println!("{}", fit(&o.answer, &stdout())),
-        Output::Json => line(&json!({
-            "ok": o.ok, "result": o.answer, "error": o.why, "session": id,
-            "goal": o.goal, "turns": o.turns, "usage": o.usage, "spending": o.spending, "refused": o.refused,
-        })),
+        Output::Text if !o.answer.is_empty() => put!("{}", fit(&o.answer, &stdout())),
+        Output::Json => put!(
+            "{}",
+            json!({
+                "ok": o.ok, "result": o.answer, "error": o.why, "session": id,
+                "goal": o.goal, "turns": o.turns, "usage": o.usage, "spending": o.spending, "refused": o.refused,
+            })
+        ),
         _ => {}
     }
-    Ok(if o.ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    Ok(match cut {
+        Some(n) => ExitCode::from(128 + n),
+        None if o.ok => ExitCode::SUCCESS,
+        None => ExitCode::FAILURE,
     })
-}
-
-fn line(v: &Value) {
-    // A reader that has seen enough may be gone.
-    let _ = writeln!(stdout(), "{v}");
 }
 
 impl Outcome {
