@@ -40,8 +40,8 @@ mod trust;
 mod turns;
 mod worktree;
 
-pub use crate::core::{keep_draft, said_path};
-pub use between::{Errand, Word, conversation_path};
+pub use crate::core::{intent_of, keep_draft, said_path};
+pub use between::{Errand, TodoCall, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use checkout::{checkouts, count_changes, review};
 pub use config::{

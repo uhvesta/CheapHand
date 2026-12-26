@@ -76,6 +76,17 @@ pub(crate) fn save_intent(home: &Path, id: &str, i: &Intent) -> std::io::Result<
     write_whole(&intent_path(home, id), &json!(i).to_string())
 }
 
+/// What the user wants of a session, as it was last pinned or drafted.
+pub fn intent_of(home: &Path, id: &str) -> String {
+    let i = load_intent(home, id);
+    let text = if i.text.trim().is_empty() {
+        i.draft
+    } else {
+        i.text
+    };
+    text.trim().to_owned()
+}
+
 /// Keeps a draft for a session that isn't open.
 pub fn keep_draft(home: &Path, id: &str, text: &str) -> std::io::Result<()> {
     let i = Intent {

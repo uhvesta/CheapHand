@@ -27,7 +27,7 @@ pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model};
 pub(crate) use intent::Beside;
-pub use intent::{keep_draft, said_path};
+pub use intent::{intent_of, keep_draft, said_path};
 use login::Login;
 pub(crate) use own::{load_own, save_own};
 use permit::Pending;
@@ -35,6 +35,7 @@ use pills::Put;
 pub(crate) use pills::{START, Want};
 use swap::{Moving, Stage, Withheld};
 
+use crate::between::TodoCall;
 use crate::between::{find_session, from_other};
 use crate::config::expand_home;
 use crate::filetools::FileCall;
@@ -206,6 +207,8 @@ pub(crate) struct AgentSpec {
     pub background: bool,
     /// Empty for a sub-agent, `new` for a session of its own, or the id of one that it is for.
     pub session: String,
+    /// It is for the todo tree instead.
+    pub todo: Option<TodoCall>,
 }
 
 /// A tool call for a second model to look at.
@@ -324,6 +327,8 @@ pub(crate) struct CoreOptions {
     pub questions: bool,
     /// The tool `agent` can start sessions too.
     pub sessions: bool,
+    /// It is the chat of an item in the todo tree, and has the tool `todo`.
+    pub todo: bool,
     /// It works for another agent.
     pub child: bool,
     /// The models come from a provider with the user's own key.
@@ -603,6 +608,9 @@ impl Core {
             &o.builtins,
         );
         self.tools.sessions = o.sessions;
+        if o.todo {
+            self.tools.add_todo();
+        }
         self.profile = Some(p);
     }
 
@@ -1232,6 +1240,21 @@ impl Core {
                     kind: args.text("agent").to_owned(),
                     background: args.flag("background"),
                     session,
+                    todo: None,
+                });
+            }
+            Doer::Todo => {
+                let todo = match TodoCall::read(args) {
+                    Ok(t) => Some(t),
+                    Err(why) => return refuse(fx, &why),
+                };
+                return fx.agents.push(AgentSpec {
+                    call,
+                    task: String::new(),
+                    kind: String::new(),
+                    background: false,
+                    session: String::new(),
+                    todo,
                 });
             }
             Doer::Ask => return self.ask_user(call, args, fx),
