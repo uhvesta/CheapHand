@@ -362,9 +362,18 @@ impl Engine {
     }
 
     /// Ends one command, by its name in the background or by the call that runs it.
-    pub(super) fn kill_task(&mut self, id: &str) {
+    pub(super) async fn kill_task(&mut self, id: &str) {
+        // One that waits until the files are copied never begins.
+        let waits: Vec<_> = { self.held.extract_if(.., |h| h.1.call == id) }.collect();
+        for (who, spec) in &waits {
+            let d = JobDone {
+                status: BY_USER.to_owned(),
+                ..JobDone::default()
+            };
+            self.finish(who, spec, d).await;
+        }
         let is = |j: &&Running| j.task.as_deref() == Some(id) || j.spec.call == id;
-        let mut found = false;
+        let mut found = !waits.is_empty();
         for j in self.jobs.values().filter(is) {
             found = true;
             let _ = j.control.send(Control::Kill(BY_USER));

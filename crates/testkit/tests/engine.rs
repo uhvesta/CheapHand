@@ -2352,6 +2352,35 @@ async fn what_only_looks_does_not_wait_for_the_copy_of_the_files() {
     assert_eq!(w.read("work/work.txt"), "new\n");
 }
 
+/// One that waits for that copy can be stopped too, and never begins.
+#[tokio::test]
+async fn a_command_that_waits_for_the_copy_of_the_files_is_stopped() {
+    let w = world!(Script::new([
+        says("Hi."),
+        bash("touch late"),
+        says("Fine.")
+    ]));
+    let mut s = w.open().await;
+    s.turn("hi").await;
+    let dir = std::fs::read_dir(w.path("home/snapshots"));
+    let dir = dir.unwrap().next().unwrap().unwrap().path();
+    let lock = std::fs::File::create(dir.join("cheaphand.lock")).unwrap();
+    lock.lock().unwrap();
+    s.say("go");
+    let start = s.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    let Event::ToolStart { id, .. } = start.event else {
+        unreachable!()
+    };
+    s.tell(Command::Kill { id });
+    s.until(|e| matches!(e, Event::ToolEnd { ok: false, .. }))
+        .await;
+    lock.unlock().unwrap();
+    s.idle().await;
+    let last = w.model.last("tool", None);
+    assert!(last.contains("Don't start it again"), "{last}");
+    assert!(!w.path("work/late").exists());
+}
+
 /// Whoever counts on `/undo` hears once that it can't do that here, and it is tried again later.
 #[tokio::test]
 async fn that_a_project_is_too_big_for_copies_is_said_once() {

@@ -1424,7 +1424,7 @@ impl Engine {
             });
         }
         for id in fx.kill_tasks {
-            self.kill_task(&id);
+            self.kill_task(&id).await;
             if let Some(call) = self.sub_named(&id) {
                 Box::pin(self.halt_sub(&call)).await;
             }
