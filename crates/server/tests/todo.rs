@@ -609,3 +609,111 @@ async fn a_chat_that_an_item_comes_from_can_be_read_where_it_is_planned() {
     assert_eq!((count("# Cards"), count("- x (draft): y")), (2, 1));
     f.client.stop(true).await.unwrap();
 }
+
+/// What `cheaphand review` leaves for the server, which isn't there to run in these tests.
+fn send(title: &str) -> Say {
+    bash(&format!(
+        "mkdir -p $CHEAPHAND_SENDS && echo '{{\"root\": \"'$PWD'\", \"branch\": \"b\", \"base\": \"main\", \"title\": \"{title}\", \"files\": 1, \"add\": 1, \"del\": 0}}' > $CHEAPHAND_SENDS/1.json"
+    ))
+}
+
+#[tokio::test]
+async fn reviews_and_what_agents_came_to_are_in_the_inbox() {
+    let w = world!(
+        Script::new([says("Whole.")])
+            .when("NOT MET", [says("MET: all there")])
+            .when(
+                "# Part",
+                [
+                    send("The part"),
+                    done("Look at it."),
+                    says("Bye."),
+                    says("Because.")
+                ]
+            )
+            .when("send it", [send("The rest"), says("Sent.")])
+    );
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let part = f.ready("Part", 0).await;
+    f.run(true, 1).await;
+    let t = f
+        .until(|t| is(t, part, Stage::NeedsYou) && t.inbox.iter().any(|w| w.review.is_some()))
+        .await;
+    // One entry for both.
+    let [one] = t.inbox.as_slice() else {
+        panic!("{:#?}", t.inbox)
+    };
+    assert_eq!(
+        (one.item, one.why.kind, one.title.as_str()),
+        (part, WhyKind::Review, "The part")
+    );
+    let i = t.item(part).unwrap();
+    assert_eq!(i.links[0].name, "The part");
+
+    // Its user asks something by hand, and it is still done as the agent said.
+    let o = OpenSession {
+        item: part,
+        ..OpenSession::default()
+    };
+    let o = f.client.open(&o).await.unwrap();
+    assert_eq!(o.session, i.session);
+    f.turn(&o.session, "Why so?").await;
+    let t = f.until(|t| is(t, part, Stage::NeedsYou)).await;
+    assert_eq!(
+        why(t.item(part).unwrap()),
+        (WhyKind::SaysDone, "Look at it.")
+    );
+    f.change(part, ItemChange::Agree).await;
+    assert!(f.todo().await.inbox.is_empty());
+
+    // Sessions outside the tree have theirs there as well.
+    let o = OpenSession {
+        cwd: w.path("work").display().to_string(),
+        env: w.env(),
+        ..OpenSession::default()
+    };
+    let s = f.client.open(&o).await.unwrap().session;
+    f.turn(&s, "send it").await;
+    let t = f.until(|t| t.inbox.len() == 1).await;
+    let id = t.inbox[0].review.as_ref().unwrap().id;
+    let c = json!({"session": s, "change": {"do": "dealt", "id": id}});
+    f.call("about.change", c).await.unwrap();
+    f.until(|t| t.inbox.is_empty()).await;
+
+    let s = f.client.open(&o).await.unwrap().session;
+    let c = Command::Goal {
+        text: "make it whole".into(),
+    };
+    f.client.command(&s, &c).await.unwrap();
+    let t = f.until(|t| t.inbox.len() == 1).await;
+    assert_eq!(
+        (t.inbox[0].session.as_str(), t.inbox[0].why.kind),
+        (s.as_str(), WhyKind::SaysDone)
+    );
+    f.call("session.look", json!({"session": s, "on": true}))
+        .await
+        .unwrap();
+    f.until(|t| t.inbox.is_empty()).await;
+    f.client.stop(true).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_sub_agent_has_nothing_to_say_of_the_item() {
+    let w = world!(Script::new([]).when("Paint it", [says("Painted.")]).when(
+        "# Fence",
+        [
+            call("agent", json!({"task": "Paint it"})),
+            done("Done."),
+            says("Bye.")
+        ]
+    ));
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let fence = f.ready("Fence", 0).await;
+    f.run(true, 1).await;
+    f.until(|t| is(t, fence, Stage::NeedsYou)).await;
+    let sub = asked_of(&w, "You are a sub-agent");
+    assert!(!tools(&sub).contains(&"todo".to_owned()));
+    f.client.stop(true).await.unwrap();
+}
