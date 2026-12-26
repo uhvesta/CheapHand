@@ -753,7 +753,10 @@ async fn those_that_wait_for_their_own_leave_their_place() {
     let mut s = w.open().await;
     s.turn("split it").await;
     let last = w.model.asked().last().unwrap().to_string();
-    assert_eq!(last.matches("from above\\n[agent done").count(), MANY);
+    assert_eq!(
+        last.matches("from above\\n[agent done, 1 step,").count(),
+        MANY
+    );
     // Never more than six at once, but more than one.
     let (mut now, mut most) = (0, 0);
     for l in w.read("work/log").lines() {

@@ -342,9 +342,6 @@ impl Engine {
     }
 
     pub(super) async fn finish(&mut self, who: &str, spec: &JobSpec, d: JobDone) {
-        if let Some(s) = self.subs.iter_mut().find(|s| s.core.session == who) {
-            s.commands += 1;
-        }
         Box::pin(self.with(who, |c, now, fx| {
             c.job_done(&spec.call, spec.runner, &spec.command, d, now, fx)
         }))

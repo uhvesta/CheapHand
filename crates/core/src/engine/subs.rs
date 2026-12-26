@@ -32,7 +32,8 @@ pub(super) struct Sub {
     pub created: u64,
     pub used: u64,
     answer: String,
-    pub commands: u64,
+    /// How many tools it called, and whether other ones than `bash`.
+    steps: (u64, bool),
     /// How it ended, once it has, and whether well.
     ended: Option<(String, bool)>,
     /// Whoever started it has its answer. It goes on only if somebody talks to it.
@@ -161,7 +162,7 @@ impl Engine {
             created: now_ms(),
             used: now_ms(),
             answer: String::new(),
-            commands: 0,
+            steps: (0, false),
             ended: None,
             told: false,
             said: false,
@@ -398,7 +399,12 @@ impl Engine {
             // The server says when one is over.
             Event::Stopped => return,
             Event::Busy => s.failed = false,
-            Event::Delta { .. } | Event::ToolStart { .. } => s.said = true,
+            Event::Delta { .. } => s.said = true,
+            Event::ToolStart { tool, .. } => {
+                s.said = true;
+                s.steps.0 += 1;
+                s.steps.1 |= tool != "bash";
+            }
             Event::Answer { text } => {
                 s.said = true;
                 s.answer.clone_from(text);
@@ -439,7 +445,7 @@ impl Engine {
             let (who, parent, spec) = (s.core.session.clone(), s.parent.clone(), s.spec.clone());
             let (task, answer) = (s.task.take(), s.answer.clone());
             s.done = ok;
-            let (commands, ms) = (s.commands, s.from.elapsed().as_millis() as u64);
+            let (steps, ms) = (s.steps, s.from.elapsed().as_millis() as u64);
             // It may have failed while its own were at work.
             let why = format!("stopped, since the sub-agent above {how}");
             self.stop_below(who.clone(), Some(spec.call.clone()), &why, true);
@@ -451,11 +457,13 @@ impl Engine {
                     self.keep_sub(s);
                 }
             }
-            let status = format!(
-                "agent {how}, {} command{}",
-                commands,
-                if commands == 1 { "" } else { "s" }
-            );
+            let (steps, others) = steps;
+            let what = if others { "step" } else { "command" };
+            let status = match steps {
+                0 => format!("agent {how}"),
+                1 => format!("agent {how}, 1 {what}"),
+                n => format!("agent {how}, {n} {what}s"),
+            };
             let d = JobDone {
                 text: answer,
                 status,
