@@ -996,6 +996,50 @@ fn the_inbox_as_it_is_drawn() {
     t.check("the inbox in a small window");
 }
 
+#[test]
+fn what_was_said_when_the_server_died_is_said_to_the_next_one() {
+    let mut t = T::shop();
+    // The server takes it, and is gone before it answers.
+    let dies = |t: &mut T| {
+        t.p.wants(&mut t.both);
+        t.p.renew();
+        t.serve();
+    };
+    t.go_to("Refunds");
+    t.strike(KeyCode::Char('t'), KeyModifiers::NONE);
+    t.p.paste(" and returns");
+    t.p.key(KeyCode::Enter.into());
+    dies(&mut t);
+    t.intent("Refunds and returns");
+    // What was answered isn't said again.
+    let said = t.asked.len();
+    dies(&mut t);
+    assert!(t.asked[said..].iter().all(|a| a.0 != "intents.change"));
+    // An agent isn't told twice, and the words aren't lost.
+    t.turns("Refunds and returns", |i| {
+        i.why.as_mut().unwrap().kind = WhyKind::SaysDone;
+    });
+    t.later(700);
+    t.strike(KeyCode::Char('n'), KeyModifiers::NONE);
+    t.p.paste("no tests");
+    t.p.key(KeyCode::Enter.into());
+    dies(&mut t);
+    assert!(t.asked[said..].iter().all(|a| a.0 != "intents.change"));
+    assert!(t.has("They wait in the chat"));
+    t.press(KeyCode::Enter);
+    assert!(t.has("no tests"));
+    // What isn't done again is said.
+    t.press(KeyCode::Esc);
+    t.press(KeyCode::Esc);
+    t.wish(Wish::Show);
+    t.go_to("Coupon codes");
+    t.later(700);
+    t.p.key(KeyCode::Char('s').into());
+    dies(&mut t);
+    assert!(t.asked.iter().all(|a| a.0 != "intents.stop"));
+    assert!(t.has("The server ended before that was done."));
+}
+
 /// The inbox with these commands that wait to be allowed.
 fn commands(all: &[&str]) -> T {
     let mut t = T::new(shop());

@@ -11,7 +11,7 @@ use cheaphand_client::{
     Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, Stop, Told,
     open_app,
 };
-use cheaphand_protocol::{Haul, Leg, OpenSession};
+use cheaphand_protocol::{Haul, Leg, OpenSession, RpcError};
 use cheaphand_view::{Ask, CarryWish, Chat, Effect, HERE, History, Leaving, MachineWish};
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
@@ -988,8 +988,12 @@ impl App {
         let answer = self.fleet.call(&self.on, &method, params);
         let (back, on) = (self.plans.clone(), self.on.clone());
         tokio::spawn(async move {
-            let answer = answer.await.map_err(|e| e.message);
-            let _ = back.send((on, to, answer));
+            let answer = answer.await;
+            // The tree hears that the server is gone, and sees to it.
+            if answer.as_ref().is_err_and(|e| e.code == RpcError::GONE) {
+                return;
+            }
+            let _ = back.send((on, to, answer.map_err(|e| e.message)));
         });
     }
 

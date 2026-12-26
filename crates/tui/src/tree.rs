@@ -181,6 +181,8 @@ pub(crate) struct Planner {
     goes: Option<String>,
     left: Option<String>,
     out: Vec<Want>,
+    /// What the user had done, until the server says that it is.
+    sent: Vec<To>,
     env: BTreeMap<String, String>,
     now: u64,
 }
@@ -229,6 +231,7 @@ impl Planner {
             goes: None,
             left: None,
             out: Vec::new(),
+            sent: Vec::new(),
             env,
             now: 0,
         };
@@ -539,6 +542,9 @@ impl Planner {
     }
 
     pub fn answered(&mut self, to: To, answer: Result<Value, String>) {
+        if let Some(n) = self.sent.iter().position(|s| *s == to) {
+            self.sent.remove(n);
+        }
         match to {
             To::Intents(a) => self.told(&a, answer),
             To::Sessions => {
@@ -647,7 +653,16 @@ impl Planner {
 
     /// The connection is another one.
     pub fn renew(&mut self) {
-        self.out.retain(|w| !matches!(w, Want::Ask(_)));
+        let mut sent = std::mem::take(&mut self.sent);
+        for w in std::mem::take(&mut self.out) {
+            match w {
+                Want::Ask(to) => sent.push(to),
+                w => self.out.push(w),
+            }
+        }
+        for to in sent {
+            self.undone(to);
+        }
         (self.asked, self.stale) = (false, false);
         (self.lists, self.old_list) = (false, false);
         if let Some(t) = &mut self.talk {
@@ -663,6 +678,46 @@ impl Planner {
         self.get();
         if self.is_open() {
             self.list();
+        }
+    }
+
+    /// The server that is gone never said that it did this.
+    fn undone(&mut self, to: To) {
+        match to {
+            To::Intents(IntentAsk::Get) | To::Sessions | To::Talk(..) => {}
+            // The question went with the server, and an agent isn't told twice. The words wait in
+            // the chat.
+            To::Intents(
+                IntentAsk::Reply { session, text, .. }
+                | IntentAsk::Change {
+                    session,
+                    change: IntentChange::NotYet { text },
+                },
+            ) => {
+                let here = self.talk.as_mut().filter(|t| t.session == session);
+                match here.filter(|t| t.screen.chat.message().trim().is_empty()) {
+                    Some(t) => t.screen.fill(&text),
+                    None => {
+                        let d = self.drafts.entry(session).or_default();
+                        if !d.is_empty() {
+                            d.push('\n');
+                        }
+                        d.push_str(&text);
+                    }
+                }
+                self.say("The server ended before it had your words. They wait in the chat of that session.");
+            }
+            // Doing it twice changes nothing, or adds a draft that can be put away.
+            To::Intents(
+                IntentAsk::Add(_)
+                | IntentAsk::Change { .. }
+                | IntentAsk::AtOnce(_)
+                | IntentAsk::Dealt { .. }
+                | IntentAsk::Seen { .. },
+            ) => self.out.push(Want::Ask(to)),
+            To::Intents(_) | To::Archive { .. } | To::Stop(_) => {
+                self.say("The server ended before that was done. Do it again if it has to be.");
+            }
         }
     }
 
@@ -684,6 +739,12 @@ impl Planner {
             t.screen.chat.read_sent(of);
         }
         self.do_effects();
+        let asks = self.out.iter().filter_map(|w| match w {
+            Want::Ask(To::Intents(IntentAsk::Get) | To::Sessions | To::Talk(..)) => None,
+            Want::Ask(to) => Some(to.clone()),
+            _ => None,
+        });
+        self.sent.extend(asks);
         std::mem::take(&mut self.out)
     }
 
