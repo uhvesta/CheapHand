@@ -21,6 +21,10 @@ pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a 
 
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 
+pub(crate) const TODO: &str = "Keep the user's item up to date. steps: all of them each time, short, as you go. link: a page, pull request or file that belongs to it. later: work you come across that isn't part of it; it is noted for the user, so leave it alone. done: once all of what done means holds, what you did, in a sentence or two; then end your turn. The user has the last word on that.";
+
+pub(crate) const PROPOSE: &str = "Show the user what the item should say and what should stand under it. outcome is what done means, so that anyone can check it. items are pieces that can each be done and checked by themselves, in the order to do them; leave out what is there already. The user changes it and takes what they want. A new proposal takes the place of the last, so give all of it.";
+
 pub(crate) const READ: &str = "Read a file: its text, or a picture to look at. Of a long file you get the first lines and are told how to go on.";
 
 pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file once, as it is there, with enough of the lines around it to be the only one. All are looked for in the file as it was before this call.";

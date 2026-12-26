@@ -3,6 +3,8 @@
 
 use cheaphand_protocol::{Event, Keep, Verdict};
 
+use serde_json::Value;
+
 use super::Engine;
 use crate::between::{Errand, Word};
 use crate::core::{AgentSpec, JobDone};
@@ -26,9 +28,23 @@ impl Engine {
             mode: core.mode,
             permissions: core.permissions,
             rules: core.rules.list().into_iter().filter(less).collect(),
+            todo: None,
         };
         self.errands.push(spec);
         let _ = self.wants.send(e);
+    }
+
+    /// Passes on what the agent says of its item of the todo tree.
+    pub(super) fn say_of_item(&mut self, call: String, said: Value) {
+        self.errands.push(AgentSpec {
+            call: call.clone(),
+            ..AgentSpec::default()
+        });
+        let _ = self.wants.send(Errand {
+            call,
+            todo: Some(said),
+            ..Errand::default()
+        });
     }
 
     pub(super) async fn word(&mut self, w: Word) {
