@@ -7,25 +7,6 @@ permissions:
 env:
   BAZEL: bazelisk
 jobs:
-  terminal:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/cargo
-        with:
-          name: check
-      - run: cargo build --locked -p cheaphand-testkit --bin demo
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.2.172 -p '*-linux_x86_64.tar.gz' -D dl
-          (cd dl && for f in *.tar.gz; do tar xzf "$f"; done; find . -maxdepth 2)
-          sudo apt-get install -y tmux ripgrep
-          at="$HOME/copilot-runtime"
-          npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-linux-x64@2.0.16
-          export CHEAPHAND_TEST_RUNTIME=$at/node_modules/@microsoft/copilot-sdk-linux-x64/prebuilds/linux-x64/copilot-runtime
-          bash tools/mac/tui.sh "$(find "$PWD/dl" -path '*cheaphand-0*' -name cheaphand -type f | head -1)"
   new:
     runs-on: macos-15
     timeout-minutes: 40
