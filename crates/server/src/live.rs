@@ -1,7 +1,7 @@
 //! An open session, and what happened in it, for clients that join later.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cheaphand_core::{Bounds, Env, Pressed, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
@@ -11,6 +11,9 @@ use crate::handed::Handed;
 
 /// How much of a running command's output is kept.
 const MOST_OUTPUT: usize = 256 << 10;
+
+/// How long a session may take to begin with what it was told.
+const HEARS: Duration = Duration::from_secs(10);
 
 /// How far back the last word of a sub-agent is looked for, and what clients said.
 const NEAR: usize = 64;
@@ -62,6 +65,8 @@ pub(crate) struct Live {
     pub env: Env,
     /// Something went wrong since the last message.
     pub wrong: bool,
+    /// When a client said something of which nothing has come yet.
+    waits: Option<Instant>,
     /// What clients said last, and what of it came too late, because the session was ending.
     said: VecDeque<(u64, Command)>,
     pub late: Vec<(u64, Command)>,
@@ -187,6 +192,7 @@ impl Live {
             tasks: false,
             compacting: false,
             own: Vec::new(),
+            waits: None,
             said: VecDeque::new(),
             late: Vec::new(),
             does: Vec::new(),
@@ -212,6 +218,7 @@ impl Live {
                 self.said.pop_front();
             }
             self.said.push_back((peer, c.clone()));
+            self.waits = Some(Instant::now());
         }
         if let Err(SendError(c)) = to.send(c)
             && says(&c)
@@ -229,7 +236,9 @@ impl Live {
     /// Whether it can go once nobody looks at it. What runs in the background doesn't keep one that was
     /// stopped.
     pub fn is_through(&self) -> bool {
-        !self.at_work() && (self.halted || !self.tasks)
+        // Whoever says something and leaves at once wants it done all the same.
+        let waits = self.waits.is_some_and(|t| t.elapsed() < HEARS);
+        !waits && !self.at_work() && (self.halted || !self.tasks)
     }
 
     /// Fills in for the client `who` what only the server knows, and keeps in mind that it is to do
@@ -416,6 +425,9 @@ impl Live {
                 | Event::Idle { .. } => false,
                 _ => self.compacting,
             };
+        }
+        if main && let Event::Busy | Event::Idle { .. } | Event::Error { .. } = h.event {
+            self.waits = None;
         }
         match &h.event {
             Event::Busy if main => {
@@ -640,6 +652,26 @@ mod tests {
         );
         assert_eq!(l.log().len(), all.len() - 1);
         assert!(l.log().iter().all(|h| h.event != last));
+    }
+
+    /// Its client leaves right after a message.
+    #[test]
+    fn a_message_is_heard_before_the_session_goes() {
+        let user = Event::User { text: "go".into() };
+        let mut l = live([]);
+        assert!(l.is_through());
+        // The other end is kept, so that it is taken.
+        let (commands, _heard) = mpsc::unbounded_channel();
+        l.commands = Some(commands);
+        let text = "go".to_owned();
+        l.give(1, Command::Prompt { text, queue: false });
+        assert!(!l.is_through());
+        for e in [user, Event::Busy] {
+            l.remember(&e.into());
+            assert!(!l.is_through());
+        }
+        l.remember(&Event::Idle { aborted: false }.into());
+        assert!(l.is_through());
     }
 
     #[test]

@@ -96,6 +96,19 @@ impl Front {
     async fn pump(&mut self) -> bool {
         for e in self.chat.effects() {
             match e {
+                Effect::Ask(a @ Ask::InApp { .. }) => {
+                    let Ask::InApp { session, .. } = &a else {
+                        unreachable!()
+                    };
+                    let which = if *session == self.chat.session {
+                        "this one"
+                    } else {
+                        "another one"
+                    };
+                    self.did.push(format!("shows {which} in the desktop app"));
+                    self.waiting += 1;
+                    let _ = self.told.send((a, Ok(serde_json::Value::Null)));
+                }
                 Effect::Ask(a) => {
                     let (method, params) = a.request();
                     let answer = self.client.call(&method, params);
@@ -292,7 +305,8 @@ const TYPED: &[&str] = &[
     "/pr update",
     "/pair",
     "/app",
-    "/app Fix it & go",
+    "/app copilot",
+    "/app copilot Fix it & go",
     "/intents",
     "/intents Take coupon codes",
     "/inbox",
@@ -363,6 +377,8 @@ const TYPED: &[&str] = &[
     "/unread",
     "/vim plain",
     "/nope",
+    // It leaves another session, which the lists above would have.
+    "/app Fix it & go",
 ];
 
 const STATES: [&str; 10] = [

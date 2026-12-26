@@ -26,6 +26,8 @@ pub struct Asked {
     pub cwd: String,
     /// Another machine, as `--host` of `cheaphand` takes it.
     pub host: String,
+    /// The session to begin with, in place of a new one.
+    pub session: String,
     pub version: bool,
 }
 
@@ -36,6 +38,7 @@ pub fn read_args(args: impl IntoIterator<Item = String>) -> Result<Asked, String
         match arg.as_str() {
             "--version" | "-V" => a.version = true,
             "--host" => a.host = args.next().ok_or("--host needs a machine")?,
+            "--session" => a.session = args.next().ok_or("--session needs its ID")?,
             // The Finder gives a number to what it starts.
             a if a.starts_with("-psn_") => {}
             o if o.starts_with('-') => return Err(format!("There is no option {o}")),
@@ -209,6 +212,8 @@ mod tests {
     fn the_command_line() {
         assert_eq!(args(&["shop"]).unwrap().cwd, "shop");
         assert_eq!(args(&["--host", "box:shop"]).unwrap().host, "box:shop");
+        let one = args(&["--session", "ab-1", "shop"]).unwrap();
+        assert_eq!((one.session.as_str(), one.cwd.as_str()), ("ab-1", "shop"));
         assert_eq!(args(&["-psn_0_1234"]), Ok(Asked::default()));
         assert!(args(&["--host"]).is_err());
         assert!(args(&["--what"]).is_err());

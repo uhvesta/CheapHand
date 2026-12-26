@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use cheaphand_client::{Fleet, Hush, News, Place, Said, Stop, Told, ssh_names};
+use cheaphand_client::{Fleet, Hush, News, Place, Said, ShowIt, Stop, Told, ssh_names};
 use cheaphand_protocol::{Haul, Take};
 use cheaphand_text::is_image;
 use cheaphand_view::{EPOCH, Notice};
@@ -161,6 +161,8 @@ impl Server for LiveServer {
 pub enum Chore {
     Copy(String),
     Notify(u64, Notice),
+    /// Another window wants to have this session shown.
+    Show(ShowIt),
 }
 
 pub struct LiveDesktop {

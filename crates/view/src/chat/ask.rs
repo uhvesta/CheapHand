@@ -50,6 +50,16 @@ pub enum Ask {
         cwd: String,
         words: String,
     },
+    /// Begins another session than the one here with this message, to be shown in the desktop app.
+    Begin {
+        open: Box<OpenSession>,
+        text: String,
+    },
+    /// Shows a session in the desktop app. This is for the front end and not for the server.
+    InApp {
+        session: String,
+        cwd: String,
+    },
     /// All saved sessions, as seen from a folder.
     Sessions {
         near: String,
@@ -197,6 +207,9 @@ pub enum Ask {
 impl Ask {
     /// What the user said with it, as they typed it.
     fn said(&self) -> Option<String> {
+        if let Self::Begin { text, .. } = self {
+            return Some(format!("/app {text}"));
+        }
         let Self::Command { command, .. } = self else {
             return None;
         };
@@ -280,6 +293,8 @@ impl Ask {
                 json!({"cwd": "", "near": near, "elsewhere": true}),
             ),
             Self::OnGitHub { cwd, .. } => ("folder.github", json!({"cwd": cwd})),
+            Self::Begin { open, .. } => ("session.open", json!(open)),
+            Self::InApp { session, .. } => ("app.show", json!({"session": session})),
             Self::Said { text } => ("session.find", json!({"text": text})),
             Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
             Self::Archived | Self::Links | Self::Places | Self::Reviews => {
@@ -545,6 +560,12 @@ impl Chat {
                 let at: OnGitHub = read(v)?;
                 self.app_begins(&at, &words);
             }
+            Ask::Begin { text, .. } => self.begun_for_app(read(v)?, text),
+            Ask::InApp { session, .. } => self.flash(if session == self.session {
+                "It is in the desktop app too now. Both windows show the same."
+            } else {
+                "The new session is in the desktop app."
+            }),
             Ask::Said { text } => {
                 let all: Vec<SaidIn> = read(v["sessions"].clone()).unwrap_or_default();
                 if let Some(m) = &mut self.menu {

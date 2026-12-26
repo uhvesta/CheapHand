@@ -8,8 +8,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use cheaphand_client::{
-    Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, Stop, Told,
-    open_app,
+    Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, ShowIt, Stop, Told,
+    open_app, show_in_desktop,
 };
 use cheaphand_protocol::{Haul, Leg, OpenSession, RpcError};
 use cheaphand_view::{Ask, CarryWish, Chat, EPOCH, Effect, HERE, History, Leaving, MachineWish};
@@ -261,6 +261,18 @@ fn theme_of(name: &str, own: bool, colorblind: bool, background: Option<Backdrop
         theme.without_red_and_green(light, exact)
     } else {
         theme
+    }
+}
+
+/// A session for the desktop app, and the folder of cheaphand that the app is for.
+struct ForApp(PathBuf, ShowIt);
+
+impl ForApp {
+    /// Shows it there, for which the app may have to be started first, and tells how that went.
+    fn in_app(self, then: impl FnOnce(Result<Value, String>) + Send + 'static) {
+        tokio::task::spawn_blocking(move || {
+            then(show_in_desktop(&self.0, &self.1).map(|()| Value::Null));
+        });
     }
 }
 
@@ -982,6 +994,12 @@ impl App {
         if !self.there {
             return self.asked.push(to);
         }
+        if let To::Talk(_, a) = &to
+            && let Some(show) = self.for_app(a)
+        {
+            let (back, on) = (self.plans.clone(), self.on.clone());
+            return show.in_app(move |r| drop(back.send((on, to, r))));
+        }
         let (method, params) = to.request();
         let answer = self.fleet.call(&self.on, &method, params);
         let (back, on) = (self.plans.clone(), self.on.clone());
@@ -995,7 +1013,25 @@ impl App {
         });
     }
 
+    /// What the desktop app is asked for with this, if it is for that and not for the server.
+    fn for_app(&self, a: &Ask) -> Option<ForApp> {
+        let Ask::InApp { session, cwd } = a else {
+            return None;
+        };
+        let show = ShowIt {
+            session: session.clone(),
+            cwd: cwd.clone(),
+            machine: self.on.clone(),
+        };
+        Some(ForApp(self.st.home.clone(), show))
+    }
+
     fn send(&mut self, who: Who, a: Ask) {
+        if let Some(show) = self.for_app(&a) {
+            let (back, on) = (self.answers.clone(), self.on.clone());
+            show.in_app(move |r| drop(back.send((who, on, a, r))));
+            return;
+        }
         if !self.there {
             return self.held.push((who, a));
         }

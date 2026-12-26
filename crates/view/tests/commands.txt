@@ -102,11 +102,14 @@
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/pair is for a session, and this is a chat beside one.)
 /app
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: shows this one in the desktop app | (It is in the desktop app too now. Both windows show the same.)
+    side, intent, helper: (/app is for a session, and this is a chat beside one.)
+/app copilot
     new: ! Nothing was said here yet, and this folder isn't of a repository on GitHub, so there is nothing to open in the GitHub Copilot app.
     after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/app is for a session, and this is a chat beside one.)
-/app Fix it & go
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The GitHub Copilot app begins a session only in a repository on GitHub, and this folder isn't of one. /app alone opens this session there.
+/app copilot Fix it & go
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The GitHub Copilot app begins a session only in a repository on GitHub, and this folder isn't of one. /app copilot alone opens this session there.
     side, intent, helper: (/app is for a session, and this is a chat beside one.)
 /intents
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
@@ -297,3 +300,6 @@
     always: (editor_mode is plain from now on.)
 /nope
     always: ! There is no command /nope. /help lists them.
+/app Fix it & go
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: shows another one in the desktop app | (The new session is in the desktop app.)
+    side, intent, helper: (/app is for a session, and this is a chat beside one.)

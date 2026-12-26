@@ -24,7 +24,7 @@ pub use chat::{
     app_link, in_use, since,
 };
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
-pub use commands::{Builtin, builtins};
+pub use commands::{APP_THERE, Builtin, builtins};
 pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step, SubAgent, Summed};
 pub use find::{Found, has_words};
 pub use history::History;

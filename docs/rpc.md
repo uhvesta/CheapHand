@@ -119,6 +119,18 @@ A wire between machines can be cut at any time, so a connection can be made to o
 - The server keeps a client that is away for 30 minutes, with its sessions. If it answers a name that it should know with `known: false`, it has ended or given the client up: begin anew, and open the session with `resume`.
 - **The token** is in `~/.cheaphand/token` (mode `0600`), made by the first `serve --port`. Whoever comes by the port has 10 seconds to say `link.begin` with it, and is let go for saying anything else first. The socket wants none.
 
+## The desktop app
+
+The desktop app has a socket of its own, `desktop.sock` in the same folder and for its user alone, with one use: another window has it show a session. That is a line such as
+
+```json
+{"show":{"session":"ID","cwd":"/home/me/project","machine":""}}
+```
+
+with `machine` as the app calls one of its other machines, or empty. The answer is `{"ok":true,"app":"..."}`, where `app` is the bundle that it runs from on a Mac, and the window comes to the front. Everything else is answered with `"ok":false`: nothing can be sent, begun or changed there. `cheaphand-desktop --session ID [FOLDER]` starts the app with a session.
+
+A session that gets a message goes on although its client leaves right after it, so `/app MESSAGE` opens the session, sends the message, leaves, and has the app show it.
+
 ## Moving sessions
 
 A client that is connected to two servers moves a session from one, *A*, to the other, *B*. The servers never talk to each other. The client asks and carries, and every step can be asked again when its answer was lost.
