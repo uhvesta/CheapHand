@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use cheaphand_core::Start;
 use cheaphand_protocol::{Command, Event, Permissions, Queued, Waits};
 use cheaphand_testkit::{Script, Session, World, bash, call, says};
 use serde_json::json;
@@ -358,6 +359,48 @@ async fn what_waits_when_the_model_fails_goes_with_the_next_try() {
         all.contains("then this") && all.contains("and that"),
         "{all}"
     );
+}
+
+/// Only the user's own stop holds what waits. What was at work when the session ended, for whatever
+/// other reason, goes on with that once it is open again.
+#[tokio::test]
+async fn what_waited_for_a_turn_that_nobody_stopped_goes_once_the_session_is_open_again() {
+    let queue = |text: &str| Command::Prompt {
+        text: text.into(),
+        queue: true,
+    };
+    for stops in [false, true] {
+        let w = world!(Script::new([bash("sleep 20"), says("and that too")]));
+        let mut s = w.open().await;
+        s.say("go");
+        works(&mut s).await;
+        s.tell(queue("then this"));
+        s.until(|e| matches!(e, Event::Queue { list, .. } if list.len() == 1))
+            .await;
+        if stops {
+            s.tell(Command::Abort);
+        }
+        let id = s.agent.id.clone();
+        s.close().await;
+        let asked = w.model.asked().len();
+        let mut s = w
+            .open_with(Start {
+                resume: id,
+                ..w.begin()
+            })
+            .await;
+        if stops {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(s.told().contains("\"held\":true"), "{}", s.told());
+            assert_eq!(w.model.asked().len(), asked, "{}", s.told());
+        } else {
+            s.idle().await;
+            assert_eq!(said(&s), ["go", "then this"]);
+            assert!(!s.told().contains("/retry"), "{}", s.told());
+            assert_eq!(w.model.asked().len(), asked + 1);
+        }
+        s.close().await;
+    }
 }
 
 /// It doesn't wait for a goal to be met, which may be hours.

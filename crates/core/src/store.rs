@@ -101,6 +101,8 @@ pub struct Owed {
     /// The last message that the model had read by then. While the session is closed it may read
     /// more of these.
     pub after: String,
+    /// What waited goes by itself since the session was opened again, and that isn't through.
+    pub went: bool,
 }
 
 impl Owed {

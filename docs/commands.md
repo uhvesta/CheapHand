@@ -21,7 +21,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/yolo [off]` | Run everything without asking; `off` asks again |
 | `/settings [KEY VALUE]` | See and change the settings |
 | `/new [MESSAGE]` | Start afresh in this folder, as `/clear` does; `/resume` has this session |
-| `/sub [MESSAGE]` | Start a new session under this one, which goes on with what it does |
+| `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |
 | `/cd [FOLDER]` | Start a new session in another folder |
 | `/resume [WORDS]` | Every earlier session, those of Copilot CLI too, of all folders with this one first. Type to search names, folders, IDs and what was said; `/resume ID` opens that one right away |
 | `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |
@@ -96,7 +96,7 @@ What you send while the model works, or while it writes a summary, stands over t
 
 - **Up** in the empty box brings the last of it back to edit: a message with all that joined it, a command, or the choice of another model. When the model got it at that moment, it says so.
 - **Alt-M** sends what is typed and what waits right now, without waiting for the turn, which stops where it is. A command that runs is stopped with it. A sub-agent isn't: it goes on in the background, and the model hears of it once it is done. A summary is given up, and the conversation stays as it was. The line under what waits says which of these it is. In the window, `Send now` beside that line sends only what waits, and leaves alone what you are writing. In the terminal Ctrl-Enter does it too, where the terminal tells it from Enter, and so does Ctrl-X Ctrl-S. A question that waits for your yes counts as not answered, and what it was about isn't done.
-- **Esc** stops the turn and sends nothing: what waits is held, and goes with your next message.
+- **Esc** stops the turn and sends nothing: what waits is held, and goes with your next message. Where something else ended the turn, such as a crash or `/quit`, what waits goes by itself once the session is open again.
 - **Another model** shows as `old → new, queued` at the bottom until it is there, and a line in the conversation says when it is. Picking the one that is there drops the change, and a third one takes its place.
 
 In the desktop app `/clear` waits for nothing: it opens a new session, and the one before works on.

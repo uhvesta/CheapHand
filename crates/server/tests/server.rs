@@ -2269,23 +2269,19 @@ async fn what_an_agent_didnt_hear_before_its_session_was_closed_it_hears_after()
     f.until(|e| matches!(e, Event::ToolStart { args, .. } if args == "sleep 60"))
         .await;
     f.say(&id, "in blue").await;
-    let waits = |e: &Event, is: bool| matches!(e, Event::Queue { list, held } if *held == is && list.iter().any(|q| q.text == "in blue"));
-    f.until(|e| waits(e, false)).await;
+    let waits = |e: &Event| matches!(e, Event::Queue { list, .. } if list.iter().any(|q| q.text == "in blue"));
+    f.until(waits).await;
     f.client.close(&id).await.unwrap();
     f.until(|e| matches!(e, Event::Stopped)).await;
 
     f.seen.clear();
     f.client.open(&r.again(&id)).await.unwrap();
-    f.until(|e| matches!(e, Event::Error { text, .. } if text.contains("wasn't finished")))
-        .await;
-    assert!(f.seen.iter().any(|(_, h)| waits(&h.event, true)));
-    f.say(&id, "please").await;
+    // Nobody stopped it, so what waited goes by itself.
     f.idle().await;
     // The runtime may have come to it while the session was closed.
     let sent = r.w.model.asked().pop().unwrap()["messages"].clone();
     let sent = sent.to_string();
     assert_eq!(sent.matches("in blue").count(), 1, "{sent}");
-    assert!(sent.contains("please"), "{sent}");
     assert!(sent.contains("`echo one; sleep 60`, ended when the session was closed"));
     r.end(&f).await;
 }

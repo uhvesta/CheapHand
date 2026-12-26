@@ -687,6 +687,50 @@ fn nothing_that_is_on_its_way_is_lost_with_the_session() {
     assert_eq!(p.core.owed(), owed);
 }
 
+/// A server that ends again and again doesn't have the model asked again and again.
+#[test]
+fn what_waits_goes_by_itself_once() {
+    let opens = |owed: Owed, unfinished: bool| {
+        let mut p = Play::new(|_| {});
+        let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+        core.ground = p.core.ground.clone();
+        core.was_at_work = unfinished;
+        core.owes(owed);
+        p.core = core;
+        p.calls.clear();
+        p.events.clear();
+        p.act(|c, _, fx| c.start(fx));
+        opened(&mut p, "byok/m");
+        let was =
+            json!({"events": [{"type": "user.message", "id": "a", "data": {"content": "go"}}]});
+        p.reply(|a| *a == Ask::History, was);
+        p.reply(|a| matches!(a, Ask::Tools { .. }), json!({}));
+        p.reply(|a| matches!(a, Ask::Room { .. }), json!({}));
+        p
+    };
+    let owed = Owed {
+        waits: vec!["one".into(), "two".into()],
+        after: "a".into(),
+        ..Owed::default()
+    };
+    // After a stop it waits for the user.
+    assert!(opens(owed.clone(), false).nothing_sent());
+    let mut p = opens(owed, true);
+    assert_eq!(p.sent(), "one");
+    p.turn("one");
+    let left = p.core.owed();
+    assert!(left.went && left.waits == ["two"], "{left:?}");
+    let mut again = opens(left, true);
+    assert!(again.nothing_sent());
+    let held = |e: &Event| matches!(e, Event::Queue { held: true, .. });
+    assert!(again.events.iter().any(held));
+    // Once a turn came to its end, all is as before.
+    p.answer("ok");
+    assert!(!p.core.owed().went);
+    again.say("go on");
+    assert!(!again.core.owed().went);
+}
+
 #[test]
 fn a_stopped_turn_is_over_also_where_the_conversation_doesnt_say() {
     let mut p = Play::new(|_| {});

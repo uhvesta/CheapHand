@@ -287,6 +287,7 @@ impl Core {
             self.push_goal(fx);
         }
         self.busy = false;
+        self.goes_by_itself &= self.failed;
         self.rests = aborted && !forced;
         self.tell_cost(fx);
         fx.events.push(Event::Idle { aborted });

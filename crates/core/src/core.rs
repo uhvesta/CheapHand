@@ -591,6 +591,8 @@ pub(crate) struct Core {
     pub was_over: bool,
     /// It was closed at work, which ends a turn like a stop by the user.
     pub was_at_work: bool,
+    /// What waited goes since the session was opened, and no turn came to its end after that.
+    goes_by_itself: bool,
     /// The user was told so, and nothing was said since.
     cut_off: bool,
     last_answer: String,
@@ -1317,16 +1319,16 @@ impl Core {
         if std::mem::take(&mut self.again) && !self.has_next() {
             return self.retry(now, fx);
         }
-        if std::mem::take(&mut self.unfinished)
-            && !self.was_over
-            && !self.has_next()
-            && !self.opts.child
-        {
-            self.cut_off = true;
-            fx.failed(
-                "The last turn wasn't finished.\nGo on with /retry.",
-                Way::Retry,
-            );
+        if std::mem::take(&mut self.unfinished) && !self.was_over && !self.opts.child {
+            if !self.has_next() {
+                self.cut_off = true;
+                fx.failed(
+                    "The last turn wasn't finished.\nGo on with /retry.",
+                    Way::Retry,
+                );
+            } else if self.goes_by_itself {
+                fx.note("The last turn wasn't finished. What waited for it goes now.");
+            }
         }
         self.serve(now, fx);
     }
@@ -1438,6 +1440,7 @@ impl Core {
             waits,
             notices,
             after,
+            went: self.goes_by_itself,
         }
     }
 
@@ -1448,7 +1451,11 @@ impl Core {
         if self.unsent.is_some() || !o.waits.is_empty() {
             self.owed_after = Some(o.after);
         }
-        self.waits_again(o.waits);
+        // Nobody stopped what was at work, so what waits for it goes on by itself. But that is done
+        // once: where it doesn't end well either, its user has to look.
+        self.goes_by_itself =
+            !o.waits.is_empty() && self.was_at_work && !o.went && !self.opts.child;
+        self.waits_again(o.waits, !self.goes_by_itself);
     }
 
     /// Forgets of that what the model did read while the session was closed.
@@ -1475,7 +1482,8 @@ impl Core {
 
     /// Whether the last turn is at work or failed.
     pub fn is_unfinished(&self) -> bool {
-        self.busy || self.failed || self.cut_off || (self.unfinished && !self.was_over)
+        let works = self.busy && !self.was_stopped();
+        works || self.failed || self.cut_off || (self.unfinished && !self.was_over)
     }
 
     pub(super) fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {

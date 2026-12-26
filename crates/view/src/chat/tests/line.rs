@@ -345,3 +345,24 @@ fn nobody_waits_for_an_agent_in_the_background() {
     assert_eq!(why, "Waits for the model's next step");
     assert_eq!(now, "sends now, the agent goes on");
 }
+
+#[test]
+fn what_is_held_says_why() {
+    let mut t = T::new();
+    let list = vec![command(1, "/compact x")];
+    let held = |t: &mut T| {
+        t.on(Event::Queue {
+            list: list.clone(),
+            held: true,
+        });
+        t.0.waits_for().0
+    };
+    assert!(held(&mut t).contains("since you stopped it"));
+    t.on(Event::error("The model can't be reached."));
+    t.on(Event::Idle { aborted: false });
+    let why = held(&mut t);
+    assert!(
+        why.contains("since the error") && why.contains("/retry"),
+        "{why}"
+    );
+}

@@ -4,6 +4,7 @@ use cheaphand_protocol::{Command, Queued, Waits};
 use cheaphand_text::without_paths;
 
 use super::{Chat, Next};
+use crate::Body;
 use crate::entry::{Call, CallState, Entry};
 use crate::show::plain_command;
 
@@ -120,10 +121,12 @@ impl Chat {
     pub fn waits_for(&self) -> (String, String) {
         let to = |why: &str, now: &str| (why.to_owned(), now.to_owned());
         if self.stays {
-            return to(
-                "Held since the stop, goes with your next message",
-                "sends now",
-            );
+            let why = if self.is_wrong() {
+                "Held since the error, goes with /retry or your next message"
+            } else {
+                "Held since you stopped it, goes with your next message"
+            };
+            return to(why, "sends now");
         }
         if !self.ready {
             return to("Waits for the session to open", "sends now");
@@ -168,6 +171,13 @@ impl Chat {
             ),
         };
         (why, now)
+    }
+
+    /// The last that there is to say of the model is that something went wrong.
+    fn is_wrong(&self) -> bool {
+        let own = |e: &&Entry| !matches!(e.body, Body::Note(_) | Body::Changed { .. });
+        let last = self.entries.iter().rev().find(own);
+        last.is_some_and(|e| matches!(e.body, Body::Error(_)))
     }
 
     /// What of the user's own waits, as they typed it, for when the session is gone.

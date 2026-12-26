@@ -310,8 +310,9 @@ impl Core {
             .flat_map(|g| &g.notices)
     }
 
-    /// Takes up what waited when the session was closed. It is held until the user says something.
-    pub(super) fn waits_again(&mut self, words: Vec<String>) {
+    /// Takes up what waited when the session was closed. After a stop it is `held` until the user says
+    /// something.
+    pub(super) fn waits_again(&mut self, words: Vec<String>, held: bool) {
         for text in words {
             let from = read_from_other(&text).map(|(title, t)| (title.to_owned(), t.to_owned()));
             let mut say = match from {
@@ -320,7 +321,7 @@ impl Core {
             };
             say.waited = true;
             self.stand(usize::MAX, What::Say(say));
-            self.line.held = true;
+            self.line.held = held;
         }
     }
 
@@ -405,6 +406,7 @@ impl Core {
             return;
         }
         let own = s.is_own();
+        self.goes_by_itself &= !own;
         if self.line.doing.is_some_and(|d| d.1 == 0) {
             // The command that is being done says it.
             let mut s = s;
@@ -665,6 +667,11 @@ impl Core {
     /// The user stops the turn.
     pub(super) fn stops(&mut self) {
         self.line.stop = Some(self.line.count);
+    }
+
+    /// The user stopped the turn, which may take a moment to end.
+    pub(super) fn was_stopped(&self) -> bool {
+        self.line.stop.is_some()
     }
 
     pub(super) fn stops_no_more(&mut self) {

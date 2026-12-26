@@ -1447,7 +1447,8 @@ impl Engine {
         // A session with nothing in it isn't worth listing.
         let owed = mine.then(|| self.core.owed());
         let owes = owed.filter(|o| *o != self.owed);
-        let save = save || owes.is_some();
+        // Whoever opens it next has to know of a stop, also if it is closed before the turn ends.
+        let save = save || fx.kill || owes.is_some();
         if let Some(o) = owes {
             self.owed = o;
         }
