@@ -107,7 +107,7 @@ SESSIONS=1000 cargo test --release -p cheaphand --test many -- --nocapture many_
 
 ## The prompt cache
 
-What a request costs depends most on how much of it the provider still has. A session's requests all begin with the very words of the one before, also after it rested or was opened again: by itself the Copilot runtime leaves out then what a GPT model thought before, and the cache would be lost with that.
+What a request costs depends most on how much of it the provider still has. A session's requests all begin with the very words of the one before, also after it rested or was opened again: by itself the Copilot runtime leaves out then what a GPT model thought before, and the cache would be lost with that. A new session or a sub-agent in the same folder begins with the same words too, down to the last paragraph, which has the path of its own context. That spares models whose cache goes by the longest common beginning, such as GPT, most of the first request again.
 
 While tools work, [a tiny request](../README.md#keeping-the-cache-warm) keeps it. How long it stays through Copilot, as far as anybody has measured or said:
 

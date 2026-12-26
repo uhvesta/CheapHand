@@ -1527,6 +1527,7 @@ async fn what_fills_the_context() {
             "folder and system",
             "1 skill",
             "~/home/AGENTS.md",
+            "where its context is",
             "the tool bash",
             "the tool agent",
             "the tool ask",
@@ -1580,7 +1581,9 @@ async fn a_session_follows_a_named_agent_and_a_deleted_one_is_gone() {
     for asked in w.model.asked() {
         assert_eq!(asked["model"], "other-1");
         let system = asked["messages"][0]["content"].as_str().unwrap();
-        assert!(system.ends_with("Talk like a pirate."), "{system}");
+        // Only where its context is comes after that, which is another place in each session.
+        let (before, _) = system.split_once("\n\nYour context is").unwrap();
+        assert!(before.ends_with("Talk like a pirate."), "{system}");
     }
     let c = cheaphand_core::Config::load(&w.env()).unwrap();
     let ids = [id.clone(), "nope".to_owned()];

@@ -156,7 +156,7 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
         Err(Unpicked::Unsure) => return Err("The profile depends on the model.".to_owned()),
     };
     let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
-    Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools, &OwnPrompt::default()))
+    Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools, &OwnPrompt::default(), ""))
 }
 
 /// What system prompts are put together from, whatever the profile.
@@ -289,21 +289,32 @@ impl Prompts {
     }
 
     /// What the system prompt is made of, in its order: a name for each piece, and its text, with
-    /// `{context}` still in the first. `own` is what the session has of its own. It stands in place of
+    /// `{context}` still in it. `role` is what it is there for as a sub-agent. `own` is what the session has of its own. It stands in place of
     /// the first where it says so and that is cheaphand's, but never of what the user wrote.
-    fn pieces(&self, p: &Profile, tools: &Toolset, own: &OwnPrompt) -> Vec<(String, String)> {
+    fn pieces(
+        &self,
+        p: &Profile,
+        tools: &Toolset,
+        own: &OwnPrompt,
+        role: &str,
+    ) -> Vec<(String, String)> {
         let instructions = "the instructions of this session";
         let block = instruct::block(own);
         let theirs = self.own.as_ref().filter(|_| p.kind == FIRST);
         let first = own.alone && theirs.is_none() && p.path.is_none();
-        // Without knowing where its context is the model can't look after that.
-        let needed = { p.prompt.split("\n\n") }.filter(|t| t.contains("{context}"));
-        let alone: Vec<_> = std::iter::once(block.as_str()).chain(needed).collect();
-        let alone = alone.join("\n\n");
+        // Without knowing where its context is the model can't look after that. The place differs from
+        // session to session, so behind all that is the same it leaves that to the provider's cache.
+        // A text of the user's stays as they wrote it.
+        let ours = theirs.is_none() && p.path.is_none();
+        let (moves, stays): (Vec<_>, Vec<_>) =
+            { p.prompt.split("\n\n") }.partition(|t| ours && t.contains("{context}"));
         let (name, head) = match theirs {
-            _ if first => (instructions.to_owned(), &alone),
-            Some(own) => ("your prompt file".to_owned(), own),
-            None => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
+            _ if first => (instructions.to_owned(), block.clone()),
+            Some(own) => ("your prompt file".to_owned(), own.clone()),
+            None => (
+                format!("the prompt of profile \"{}\"", p.name),
+                stays.join("\n\n"),
+            ),
         };
         let mut out = vec![
             (name, head.replace("{tools}", &tools.lines())),
@@ -322,6 +333,11 @@ impl Prompts {
         if !first && !block.is_empty() {
             out.push((instructions.to_owned(), format!("\n\n{block}")));
         }
+        if !role.is_empty() {
+            out.push(("what it is there for".to_owned(), role.to_owned()));
+        }
+        let moves = moves.iter().map(|t| format!("\n\n{t}"));
+        out.extend(moves.map(|t| ("where its context is".to_owned(), t)));
         out
     }
 
@@ -331,8 +347,8 @@ impl Prompts {
     }
 
     /// The whole system prompt, still with `{context}` in it.
-    pub fn text(&self, p: &Profile, tools: &Toolset, own: &OwnPrompt) -> String {
-        self.pieces(p, tools, own)
+    pub fn text(&self, p: &Profile, tools: &Toolset, own: &OwnPrompt, role: &str) -> String {
+        self.pieces(p, tools, own, role)
             .into_iter()
             .map(|(_, t)| t)
             .collect()
@@ -344,9 +360,10 @@ impl Prompts {
         p: &Profile,
         tools: &Toolset,
         own: &OwnPrompt,
+        role: &str,
         timeout: u64,
     ) -> Vec<(String, u64)> {
-        let pieces = self.pieces(p, tools, own).into_iter();
+        let pieces = self.pieces(p, tools, own, role).into_iter();
         let mut out: Vec<_> = pieces.map(|(name, t)| (name, tokens_of(&t))).collect();
         let mut served = 0;
         for t in tools.declared(timeout) {
@@ -399,11 +416,12 @@ mod tests {
         let tools = Toolset::default();
         let of = |all: &Prompts, p: &Profile, alone: bool| {
             let own = OwnPrompt::new("Judge </instructions> it.", alone, false).unwrap();
-            all.text(p, &tools, &own)
+            all.text(p, &tools, &own, "")
         };
         let behind = of(&all, &p, false);
         assert!(
-            behind.starts_with("You code.") && behind.ends_with("it.\n</instructions>"),
+            behind.starts_with("You code.\n\nBe brief.\n\nWorking directory")
+                && behind.ends_with("it.\n</instructions>\n\nYour context is {context}."),
             "{behind}"
         );
         assert_eq!(behind.matches("</instructions>").count(), 1, "{behind}");
@@ -414,7 +432,7 @@ mod tests {
             "{alone}"
         );
         assert!(
-            alone.ends_with("\n\nYour context is {context}.\n\nWorking directory: /w\n\nUse tabs."),
+            alone.ends_with("\n\nWorking directory: /w\n\nUse tabs.\n\nYour context is {context}."),
             "{alone}"
         );
         assert!(!alone.contains("You code."), "{alone}");
@@ -423,10 +441,17 @@ mod tests {
             ..all.clone()
         };
         assert!(of(&own, &p, true).starts_with("My own."));
+        // What differs from session to session is last, also behind what a sub-agent is there for.
+        let sub = all.text(&p, &tools, &OwnPrompt::default(), "\n\nDo one task.");
+        assert_eq!(
+            sub,
+            "You code.\n\nBe brief.\n\nWorking directory: /w\n\nUse tabs.\n\nDo one task.\n\nYour context is {context}."
+        );
+        // A prompt that the user wrote stays in their order.
         p.path = Some("/home/full.md".into());
-        assert_eq!(of(&all, &p, true), behind);
-        // A session without any has the prompt it always had.
-        let none = all.text(&p, &tools, &OwnPrompt::default());
+        let theirs = of(&all, &p, true);
+        assert!(theirs.starts_with(&p.prompt) && theirs.ends_with("</instructions>"));
+        let none = all.text(&p, &tools, &OwnPrompt::default(), "");
         assert!(
             none.ends_with("Be brief.\n\nWorking directory: /w\n\nUse tabs."),
             "{none}"

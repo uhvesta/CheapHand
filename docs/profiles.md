@@ -111,7 +111,7 @@ Tools:
 | `mcp_listed` | `true` tells the model every tool of your MCP servers whole, as `SERVER-TOOL`, for one that doesn't manage to look them up with `mcp`. |
 | `description` | One line for `/profile`. |
 
-In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile.
+In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile. The paragraph of cheaphand's own prompts that names `{context}` comes last, since the path is another one in each session and the rest can then come from the provider's cache; your own text stays in your order.
 
 The setting `prompt_file` replaces the text of every profile for sessions and leaves their tools as they are.
 

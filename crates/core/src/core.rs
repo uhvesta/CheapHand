@@ -764,7 +764,11 @@ impl Core {
         let Some(p) = &self.profile else {
             return String::new();
         };
-        let text = self.opts.prompts.text(p, &self.tools, &self.own_prompt) + &self.opts.role;
+        let role = &self.opts.role;
+        let text = self
+            .opts
+            .prompts
+            .text(p, &self.tools, &self.own_prompt, role);
         text.replace("{context}", &self.context_path().display().to_string())
     }
 
@@ -773,11 +777,10 @@ impl Core {
         let mut all = Vec::new();
         if let Some(p) = &self.profile {
             let timeout = self.opts.bash_timeout;
-            all = self
-                .opts
-                .prompts
-                .sizes(p, &self.tools, &self.own_prompt, timeout);
-            all[0].1 += tokens_of(&self.opts.role);
+            all =
+                self.opts
+                    .prompts
+                    .sizes(p, &self.tools, &self.own_prompt, &self.opts.role, timeout);
         }
         let intent = self.told_intent.as_deref().unwrap_or_default();
         all.push(("the pinned intent".to_owned(), tokens_of(intent)));

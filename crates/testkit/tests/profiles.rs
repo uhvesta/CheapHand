@@ -172,7 +172,9 @@ async fn a_sub_agent_gets_the_profile_for_its_own_model() {
             (&LEAN[..], &FULL[..2])
         };
         assert_eq!((tools(&w, 0), tools(&w, 1)), (own(mine), own(theirs)));
-        assert!(w.model.last("system", Some(1)).ends_with("Help."));
+        let system = w.model.last("system", Some(1));
+        let before = system.split("\n\nYour context is").next();
+        assert!(before.unwrap().ends_with("Help."), "{system}");
     }
 }
 

@@ -133,10 +133,10 @@ pub fn describe_kinds(c: &Config, k: &Kit) -> KindsView {
             tools: p.tools.clone(),
             prompt: p.prompt.clone(),
             without: words(&p.without, told),
-            sent: prompts.text(p, &tools, &OwnPrompt::default()),
+            sent: prompts.text(p, &tools, &OwnPrompt::default(), ""),
             sizes: {
                 prompts
-                    .sizes(p, &tools, &OwnPrompt::default(), c.bash_timeout)
+                    .sizes(p, &tools, &OwnPrompt::default(), "", c.bash_timeout)
                     .into_iter()
             }
             .filter(|s| s.1 > 0)

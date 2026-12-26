@@ -356,7 +356,7 @@ mod tests {
                 prompt: p.prompt + "{tools}",
                 ..p
             };
-            crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools, &Default::default())
+            crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools, &Default::default(), "")
         };
         assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.tools.is_empty());
 
