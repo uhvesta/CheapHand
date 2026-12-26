@@ -37,7 +37,11 @@ pub(crate) async fn lay(to: &Path, text: &str) -> Result<String, Stop> {
             program: program(),
         };
         let (client, _events) = join(&here, None, false, None).await.ok()?;
-        Some(client.call("intents.laid", json!({"session": session})).await)
+        Some(
+            client
+                .call("intents.laid", json!({"session": session}))
+                .await,
+        )
     };
     let told = tokio::time::timeout(PATIENCE, told).await.ok().flatten();
     let told = match told.transpose() {

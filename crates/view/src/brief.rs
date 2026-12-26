@@ -126,10 +126,19 @@ impl Call {
         if let Some(all) = self.laid() {
             let new = all.iter().filter(|p| p.id.is_empty()).count();
             let (verb, what) = match all.as_slice() {
-                _ if new > 0 => ("Laid out", format!("{} under this one", plural(new, "chat"))),
+                _ if new > 0 => (
+                    "Laid out",
+                    format!("{} under this one", plural(new, "chat")),
+                ),
                 [p] if p.id == "this" => ("Wrote down", "the goal of this session".to_owned()),
-                [p] => ("Wrote down", format!("the intent of \u{201c}{}\u{201d}", p.title)),
-                _ => ("Wrote down", format!("the intents of {}", plural(all.len(), "chat"))),
+                [p] => (
+                    "Wrote down",
+                    format!("the intent of \u{201c}{}\u{201d}", p.title),
+                ),
+                _ => (
+                    "Wrote down",
+                    format!("the intents of {}", plural(all.len(), "chat")),
+                ),
             };
             return Brief {
                 verb: verb.into(),

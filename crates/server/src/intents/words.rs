@@ -97,7 +97,7 @@ mod tests {
         let of = |id: &str| words_of(&t, t.get(id).unwrap(), "", "");
         assert_eq!(
             of("pay"),
-            "State: ready\nTitle: PAY\n\nCards work\nand vouchers\n\nIt is a part of these, the nearest first:\n- SHOP: It sells\n\nThese stand under it:\n- bank BANK (draft, needs an intent)\n  open: Which?"
+            "State: ready\nTitle: PAY\n\nCards work\nand vouchers\n\nIt is a part of these, the nearest first:\n- SHOP: It sells\n\nThese stand under it:\n- bank BANK (draft, next to settle)\n  open: Which?"
         );
         assert!(of("bank").starts_with("State: draft\nTitle: BANK\n\nTo be found out first: Which?\n\nIt is a part of these, the nearest first:\n- PAY: Cards work\n  and vouchers\n- SHOP"));
         let with = words_of(&t, t.get("shop").unwrap(), "/w", "/s/above.md");

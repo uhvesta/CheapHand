@@ -11,7 +11,14 @@ Your sessions are a tree: any session can have others under it. Each can have an
 
 **Finding out.** A session with an intent is a chat like any other. You find out there with its agent what there is to know: it reads, tries and talks things through. Once you know enough, `/intent` has it write the intent. The same agent then does the work, in the same session, so it knows all that was said.
 
-**A tree at once.** Ask the agent of a session to lay out a goal, or start its skill with `/lay-out`. It makes a draft under that session for each piece of the goal. Those that nobody can describe yet say what is open, and wait for you to find that out there. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
+**A tree, step by step.** `/lay-out` in a session makes a tree of what it is for. It goes with you from the top down, and never lays out all of it at once:
+
+1. **The goal.** The agent settles with you what the session is for. Once you agree, that is the intent of this session.
+2. **One level.** It says what the goal falls into, a line for each, and makes drafts of those once you agree.
+3. **Each of them in turn.** The tree says which one is next. You settle it there or in its own chat, where `/lay-out` does the same.
+4. What is too large for one agent falls into pieces only once its own intent holds. All of a level come first.
+
+cheaphand holds to that: an agent can't lay out anything under an intent that doesn't say yet what done means, or where something is still open. Tell it to go on by itself, for a level or for all, and it may. What you add by hand goes anywhere at any time. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
 
 A session that was never opened costs nothing: it has no process and asks no model.
 

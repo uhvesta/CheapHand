@@ -10,9 +10,9 @@ use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Word, above_path, aim_path, drop_empty_space, drop_session, edit_session, left_for, list_sessions,
-    load_about, load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of,
-    take_trees,
+    Word, above_path, aim_path, drop_empty_space, drop_session, edit_session, left_for,
+    list_sessions, load_about, load_session, make_named_space, now_ms, read_about, save_about,
+    sends_of, space_of, take_trees,
     text::{first_line, plural},
     write_session,
 };
@@ -433,8 +433,8 @@ impl Hub {
         if title.is_empty() {
             return;
         }
-        match self.live.get_mut(id) {
-            Some(l) => l.give(0, Command::Rename { title }),
+        match self.live.get(id) {
+            Some(l) => drop(l.words.send(Word::Called { title })),
             None => {
                 let new = |s: &mut cheaphand_core::SessionInfo| {
                     (s.title, s.named) = (title, true);
@@ -562,46 +562,16 @@ impl Hub {
                 self.rename(&i.id, &i.title);
             }
         }
-        let new = lot.added.len();
-        let goal = lot.changed.iter().any(|(was, i)| i.id == by && was.text != i.text);
-        let changed = lot.changed.iter().filter(|(_, i)| i.id != by).count();
-        let titles = |ids: Vec<&str>| -> Vec<String> {
-            let all = ids.into_iter().filter_map(|id| t.get(id));
-            all.map(|i| i.title.clone()).collect()
-        };
-        let family = t.family(by);
-        let next = t.to_settle().into_iter();
-        let next = titles(next.filter(|n| family.iter().any(|f| f == n)).collect());
+        let goal = lot
+            .changed
+            .iter()
+            .any(|(was, i)| i.id == by && was.text != i.text);
         let done = self.intents.change(|all| {
             *all = t;
             Ok(())
         });
         self.or_drop(&lot.added, done)?;
         self.intents.laid(by, lot);
-        let mut said = Vec::new();
-        if goal {
-            said.push("Wrote down the goal of this session".to_owned());
-        }
-        if new > 0 {
-            said.push(format!(
-                "{} under {}",
-                if goal {
-                    format!("with {}", plural(new, "draft"))
-                } else {
-                    format!("Laid out {}", plural(new, "draft"))
-                },
-                if goal { "it" } else { "this session" },
-            ));
-        }
-        if changed > 0 {
-            said.push(format!("{changed} changed"));
-        }
-        let mut text = format!("{}.", said.join(", "));
-        if let [next] = next.as_slice() {
-            text.push_str(&format!(" Next to settle: {next}."));
-        }
-        text.push_str(" /intents undo takes that back.");
-        self.say(by, Event::Note { text });
         self.announce();
         let under = self.intents.all().words_under(by);
         let mut told = if goal {
