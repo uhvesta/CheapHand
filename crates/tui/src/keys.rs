@@ -131,10 +131,15 @@ pub(crate) enum Act {
 
 impl Screen {
     pub fn paste(&mut self, text: &str) {
-        if let Some(m) = &mut self.chat.menu
-            && let Some(s) = m.sought.clone()
-        {
-            return m.look_for(s + text.trim());
+        if let Some(m) = &mut self.chat.menu {
+            if let Some(s) = m.sought.clone() {
+                let one = text.trim().replace("\r\n", " ");
+                return m.look_for(s + &one.replace(['\r', '\n'], " "));
+            }
+            // As with a letter, the list goes.
+            if !m.typed {
+                self.chat.menu = None;
+            }
         }
         let put = self.chat.pasted(text);
         self.editor.insert(&put);

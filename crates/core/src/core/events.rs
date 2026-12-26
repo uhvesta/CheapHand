@@ -296,7 +296,7 @@ pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
         (hint, Way::Retry)
     } else if code == "request_too_large"
         || status == 413
-        || has(&["too long", "context length", "too large"])
+        || has(&["too long", "context length", "too large", "prompt budget"])
     {
         let hint = "Make room with /compact, then go on with /retry. Or go back with /rewind.";
         (hint, Way::Compact)
@@ -481,6 +481,7 @@ impl Core {
             "user.message" => {
                 let text = data.text("content");
                 self.steered.retain(|p| !text.contains(p.as_str()));
+                self.begins.take_if(|p| text.contains(p.as_str()));
                 self.reads(data, now, fx);
             }
             "model.call_failure" => {
@@ -528,6 +529,7 @@ impl Core {
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
                 self.steered.clear();
+                self.begins = None;
                 let stopped = data.flag("aborted") && (self.stopping || !self.failed);
                 self.turn_over(stopped, now, fx)
             }
@@ -542,6 +544,10 @@ impl Core {
             "session.error" => {
                 self.failed = true;
                 self.writing = false;
+                // Without a sign-in it takes the message, and says no before it writes that down.
+                if data.text("errorType") == "authentication" {
+                    self.never_began(fx);
+                }
                 let (text, way) = explain(data, &self.opts);
                 fx.failed(text, way);
                 // The runtime would leave the turn hanging, and all that is said to it after that.
@@ -582,7 +588,10 @@ impl Core {
                     });
                 }
             }
-            "session.compaction_start" if !self.compacting => fx.events.push(Event::Compacting),
+            // With no turn at work it is late word of a summary that failed already.
+            "session.compaction_start" if self.running && !self.compacting => {
+                fx.events.push(Event::Compacting)
+            }
             "session.compaction_complete" => self.compaction(data, now, fx),
             "session.mcp_servers_loaded" => data
                 .list("servers")

@@ -1,12 +1,16 @@
 //! `cheaphand -p`: one task from start to end, with the answer on standard output and everything
 //! else on standard error.
 
+use std::fs::File;
 use std::future::pending;
 use std::io::{Read, Write, stdin, stdout};
+use std::os::fd::AsFd as _;
+use std::os::unix::fs::FileTypeExt as _;
 use std::process::ExitCode;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
-use cheaphand_core::text::{count, first_line};
+use cheaphand_core::text::{count, first_line, paste_block};
 use cheaphand_core::{Agent, Start, start};
 use cheaphand_protocol::{Command, Decision, Event, GoalState, Happened, Keep};
 use serde_json::{Value, json};
@@ -17,6 +21,10 @@ use crate::{Here, Stop, fit, pick_session, say};
 
 /// How long the end may take once somebody wants it.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long to wait for what is piped in to begin, and again for more of it before saying so.
+const SILENCE: Duration = Duration::from_secs(3);
+/// More than this can be piped in by mistake, and helps no model.
+const MOST: usize = 64 << 20;
 const NOBODY: &str = "Nobody is here to approve this.";
 
 /// What came of the task.
@@ -50,6 +58,56 @@ async fn ended() -> u8 {
     }
 }
 
+/// What a pipe or a file gives on standard input, beside the message. A pipe that was only left open,
+/// as `ssh` and some programs do, must not hold the task up.
+fn piped() -> Result<Option<String>, Stop> {
+    let from = File::from(stdin().as_fd().try_clone_to_owned()?);
+    let kind = from.metadata()?.file_type();
+    if !(kind.is_file() || kind.is_fifo() || kind.is_socket()) {
+        return Ok(None);
+    }
+    let (give, take) = channel();
+    std::thread::spawn(move || {
+        let mut some = vec![0; 1 << 16];
+        loop {
+            let read = stdin().read(&mut some).map(|n| some[..n].to_vec());
+            let last = read.as_ref().is_ok_and(Vec::is_empty) || read.is_err();
+            if give.send(read).is_err() || last {
+                break;
+            }
+        }
+    });
+    let (mut all, mut waits) = (Vec::new(), false);
+    loop {
+        match take.recv_timeout(SILENCE) {
+            Ok(read) => match read? {
+                some if some.is_empty() => break,
+                some => all.extend(some),
+            },
+            Err(RecvTimeoutError::Timeout) if all.is_empty() => {
+                say(
+                    "Nothing came from standard input in 3 seconds, so this goes on without it. With < /dev/null it doesn't wait.",
+                );
+                return Ok(None);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if !waits {
+                    say("Reading standard input until it ends.");
+                }
+                waits = true;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if all.len() > MOST {
+            return Err(Stop::usage(
+                "Standard input is larger than 64 MB. Put it in a file and name that in the message",
+            ));
+        }
+    }
+    let text = String::from_utf8_lossy(&all).into_owned();
+    Ok(Some(text).filter(|t| !t.trim().is_empty()))
+}
+
 pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     let mut prompt = t.print.clone().unwrap_or_default();
     if prompt == "-" {
@@ -57,6 +115,10 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         let mut all = Vec::new();
         stdin().read_to_end(&mut all)?;
         prompt = String::from_utf8_lossy(&all).into_owned();
+    } else if !prompt.trim().is_empty()
+        && let Some(text) = piped()?
+    {
+        prompt = format!("{prompt}\n\n{}", paste_block(&text));
     }
     if prompt.trim().is_empty() {
         return Err(Stop::usage("The message is empty"));

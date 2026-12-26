@@ -88,12 +88,19 @@ impl Kit {
                 .extend([".cheaphand/hooks", ".github/hooks"].map(|d| texts_in(&base.join(d))));
         }
         if place.trusted {
+            let (mut of_agents, mut of_prompts) = (Vec::new(), Vec::new());
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
-                collect_agents(&base.join(d), &mut agents);
+                collect_agents(&base.join(d), &mut of_agents);
             }
             for d in [".cheaphand/commands", ".github/prompts", ".claude/commands"] {
-                collect_prompts(&base.join(d), &mut prompts);
+                collect_prompts(&base.join(d), &mut of_prompts);
             }
+            of_agents.retain(|a| !place.leaks(c, &a.path));
+            of_prompts.retain(|p| !place.leaks(c, &p.path));
+            add_new(&mut agents, &of_agents, |a| &a.name);
+            add_new(&mut prompts, &of_prompts, |p| &p.name);
+            let project = |s: &Skill| s.from == SkillFrom::Project;
+            skills.retain(|s| !(project(s) && place.leaks(c, &s.path)));
         }
         for p in &plugins {
             let theirs = p.skills.iter().cloned();
@@ -361,5 +368,24 @@ mod tests {
         };
         assert!(at("- ship: Ships.") < at("Date: 2026-01-02"));
         assert!(at("Date: 2026-01-02") < at("- s: ") && at("root rules") < at("sub rules"));
+    }
+
+    /// Whoever has many plugins has many folders of skills. Asking of each skill whether it is in each
+    /// of them took minutes with these.
+    #[test]
+    fn hundreds_of_folders_of_skills_are_told_at_once() {
+        let env = Env::from([("CHEAPHAND_HOME".into(), "/none".into())]);
+        let c = Config::load(&env).unwrap();
+        let mut k = Kit::gather(&c, &env, Path::new("/none"));
+        let of = |i| Skill {
+            path: format!("/p{}/skills/s{i}/SKILL.md", i % 500).into(),
+            knows: Vec::new(),
+            ..k.skills[0].clone()
+        };
+        k.skills = (0..5000).map(of).collect();
+        let facts = crate::prompt::Facts::now();
+        let from = std::time::Instant::now();
+        crate::prompt::Prompts::gather(&c, &k, &facts);
+        assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
     }
 }

@@ -1,5 +1,7 @@
 //! What of a session its user hasn't seen: where that begins, until it was looked at.
 
+use cheaphand_protocol::Opened;
+
 use super::{Ask, Chat};
 use crate::entry::Body;
 use crate::menu::Menu;
@@ -14,6 +16,8 @@ pub(super) struct Unread {
     turns: u64,
     /// What is still to come of the past.
     past: u64,
+    /// How long the turn had gone on that ran there when it was opened.
+    works: u64,
     /// The first entry that is new, by its key.
     new: Option<u64>,
     /// The server knows that the user has the end before their eyes.
@@ -62,13 +66,18 @@ impl Chat {
         }
     }
 
+    /// What comes now is of the past.
+    pub(super) fn is_past(&self) -> bool {
+        self.unread.past > 0
+    }
+
     /// The session was opened: `past` events follow of what was, and of that so many turns are
     /// new.
-    pub(super) fn opened_with(&mut self, past: u64, turns: u64) {
+    pub(super) fn opened_with(&mut self, o: &Opened) {
         // Nobody is told of what is new in a chat beside a session.
-        let turns = if self.is_beside() { 0 } else { turns };
+        let turns = if self.is_beside() { 0 } else { o.turns };
         let u = &mut self.unread;
-        (u.past, u.turns, u.told) = (past, turns, false);
+        (u.past, u.works, u.turns, u.told) = (o.past, o.works, turns, false);
     }
 
     /// Whether what was said last answers comments on the changes, so that it shows among those.
@@ -103,6 +112,9 @@ impl Chat {
         } else {
             whole
         };
+        if last && self.busy && u.works > 0 {
+            self.since = self.now.saturating_sub(std::mem::take(&mut u.works));
+        }
         if !last || u.turns == 0 {
             return;
         }

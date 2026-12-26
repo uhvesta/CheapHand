@@ -9,6 +9,33 @@ use crate::line::{
 
 /// Lays Markdown out in lines of `width` columns.
 pub(crate) fn markdown(text: &str, width: usize) -> Vec<Line> {
+    lay(text, width, TEXT, false)
+}
+
+/// The same for a question, which stands out and keeps the lines that it was written in.
+pub(crate) fn asked(text: &str, width: usize) -> Vec<Line> {
+    lay(text, width, TEXT.bold(), true)
+}
+
+/// The same for words within a line, whatever they begin with.
+pub(crate) fn within_line(text: &str, width: usize, look: Look) -> Vec<Line> {
+    // Behind this nothing begins a list or a heading.
+    const LEAD: &str = ". ";
+    let one = lay(
+        &format!("{LEAD}{}", text.replace('\n', " ")),
+        usize::MAX / 4,
+        look,
+        false,
+    );
+    let mut spans: Vec<_> = one.into_iter().flat_map(|l| l.spans).collect();
+    if let Some(s) = spans.first_mut() {
+        let rest = s.text.strip_prefix(LEAD.trim_end());
+        s.text = rest.unwrap_or(&s.text).trim_start().to_owned();
+    }
+    flow(&spans, width)
+}
+
+fn lay(text: &str, width: usize, look: Look, breaks: bool) -> Vec<Line> {
     let text = clean(text);
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -17,7 +44,8 @@ pub(crate) fn markdown(text: &str, width: usize) -> Vec<Line> {
         width: width.max(4),
         frames: Vec::new(),
         spans: Vec::new(),
-        looks: vec![TEXT],
+        looks: vec![look],
+        breaks,
         lists: Vec::new(),
         code: None,
         table: None,
@@ -80,6 +108,8 @@ struct Writer {
     /// The text of the block that is being read.
     spans: Vec<Span>,
     looks: Vec<Look>,
+    /// Lines end where they do in the text.
+    breaks: bool,
     lists: Vec<Item>,
     /// The language and the text of a code block.
     code: Option<(String, String)>,
@@ -131,6 +161,7 @@ impl Writer {
                     self.text(l, QUIET);
                 }
             }
+            Event::SoftBreak if self.breaks => self.flush(),
             Event::SoftBreak => self.text(" ", self.look()),
             Event::HardBreak => self.flush(),
             Event::Rule => {

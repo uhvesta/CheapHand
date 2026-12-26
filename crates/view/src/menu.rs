@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
-use crate::{Ask, CarryPick, KindPick, Which};
+use crate::{Ask, CarryPick, KindPick, Which, has_words};
 
 /// What picking a line does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,18 +318,8 @@ impl Menu {
     /// The lines that go with what was typed.
     pub fn shown(&self) -> Vec<&Item> {
         let want = self.sought.as_deref().unwrap_or_default();
-        let want = want.trim().to_lowercase();
-        let found = |t: &str| t.to_lowercase().contains(&want);
-        self.items
-            .iter()
-            .filter(|i| {
-                want.is_empty()
-                    || found(&i.label)
-                    || found(&i.hint)
-                    || found(&i.also)
-                    || found(i.group)
-            })
-            .collect()
+        let fits = |i: &&Item| has_words(want, &[&i.label, &i.hint, &i.also, i.group]);
+        self.items.iter().filter(fits).collect()
     }
 
     pub fn chosen(&self) -> Option<&Item> {
@@ -526,6 +516,9 @@ mod tests {
             assert!(m.seek(Some(c)));
         }
         assert_eq!((m.shown().len(), m.at), (2, 0));
+        m.sought = Some("ago cart ".into());
+        assert_eq!(m.shown().len(), 1);
+        m.sought = Some("fix".into());
         m.step(false);
         m.step(false);
         assert_eq!(m.chosen().unwrap().label, "Fix the cart");

@@ -208,7 +208,10 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         let _ = leave();
-        let _ = std::panic::take_hook();
+        // Taking it while a panic ends the program would hide what the panic says.
+        if !std::thread::panicking() {
+            let _ = std::panic::take_hook();
+        }
     }
 }
 
@@ -592,6 +595,7 @@ impl App {
                     }
                 });
             }
+            News::Says(what) => c.note(what),
             News::Lost => {
                 self.there = false;
                 self.held.clear();
@@ -599,10 +603,9 @@ impl App {
                 self.both.renew();
                 self.tree.renew();
             }
-            // Without its first machine the window has nothing to show.
-            News::Away(why) | News::Stuck(_, why)
-                if self.on.is_empty() || !self.was_there && first =>
-            {
+            // Without its first machine the window has nothing to show. Once it had one, a draft may
+            // be in it, and the machine is tried again.
+            News::Away(why) | News::Stuck(_, why) if !self.was_there && first => {
                 return Err(CantShow::Away(why));
             }
             News::Away(why) | News::Stuck(_, why) => {

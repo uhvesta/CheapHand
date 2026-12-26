@@ -451,6 +451,7 @@ impl Desking {
                 }
                 return self.link(d, name, Link::Up);
             }
+            News::Says(what) => return self.link(d, name, Link::Says(what)),
             News::Happened(session, h) => {
                 return self.link(d, name, Link::Happened(session, h));
             }

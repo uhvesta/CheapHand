@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cheaphand_protocol::{Command, Event, FileChange, Point};
+use cheaphand_protocol::{About, Command, Event, FileChange, Point};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
@@ -13,7 +13,9 @@ use crate::config::Config;
 use crate::core::{Branched, Fx, START, save_own};
 use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
 use crate::spending::Ledger;
-use crate::store::{SessionInfo, is_full, list_sessions, now_ms, save_session, session_dir};
+use crate::store::{
+    SessionInfo, is_full, list_sessions, load_about, now_ms, save_about, save_session, session_dir,
+};
 use crate::text::first_line;
 use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
 
@@ -389,6 +391,9 @@ impl Engine {
             self.files.seen.clone_from(&now.tree);
         }
         match (w, o) {
+            (What::Warm, _) => {
+                let _ = std::fs::remove_file(off_mark(&self.c.home, &self.files.root));
+            }
             (What::Seen { who }, Outcome::Took { files, .. }) if !files.is_empty() => {
                 let root = self.files.root.display().to_string();
                 self.show(&who, Event::Wrote { root, files });
@@ -505,7 +510,14 @@ impl Engine {
             why.clone_into(&mut self.files.off);
             if lasts {
                 let mark = off_mark(&self.c.home, &self.files.root);
+                let known = mark.exists();
                 let _ = std::fs::write(mark, format!("{why}\n"));
+                if !known {
+                    let text = format!(
+                        "/undo and /rewind can't put files back in this project: {why}. Files that Git ignores don't count."
+                    );
+                    self.tell(Event::Note { text });
+                }
             }
         }
     }
@@ -557,6 +569,27 @@ impl Engine {
         }
     }
 
+    /// What its owner keeps about the session, its reviews and the comments on them are those of the
+    /// one that a rewind goes on as.
+    fn hand_over(&self, to: &str) {
+        let home = &self.core.opts.home;
+        let about = About {
+            unread: 0,
+            turns: 0,
+            ..load_about(home, &self.core.session)
+        };
+        if !about.is_empty() {
+            let _ = save_about(home, to, &about);
+        }
+        let (from, to) = (session_dir(home, &self.core.session), session_dir(home, to));
+        let _ = std::fs::copy(from.join("notes.json"), to.join("notes.json"));
+        let (from, to) = (from.join("reviews"), to.join("reviews"));
+        for f in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            let _ = std::fs::create_dir_all(&to);
+            let _ = std::fs::copy(f.path(), to.join(f.file_name()));
+        }
+    }
+
     /// The copy is made: it gets what cheaphand knows of the conversation.
     pub(super) fn branched(&mut self, b: Branched) {
         let core = &self.core;
@@ -586,6 +619,8 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.copied(&core.session, b.rewind, at),
+            owed: Default::default(),
+            unfinished: Some(b.at.is_empty() && core.is_unfinished()),
             damaged: None,
         };
         let _ = save_session(&core.opts.home, &info);
@@ -608,6 +643,9 @@ impl Engine {
         }
         let intent = |id: &str| session_dir(&core.opts.home, id).join("intent.json");
         let _ = std::fs::copy(intent(&core.session), intent(&b.id));
+        if b.rewind {
+            self.hand_over(&b.id);
+        }
         if let Some(start) = &b.start {
             let _ = std::fs::create_dir_all(&to);
             let start = serde_json::json!(start).to_string();

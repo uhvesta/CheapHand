@@ -1,11 +1,13 @@
 //! cheaphand's own record of its sessions, one folder each under `sessions/`. The runtime keeps the
 //! conversations; this says which are cheaphand's, and where each ran.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cheaphand_protocol::{About, AgentMode, Permissions, Rule};
@@ -82,6 +84,24 @@ impl Origin {
     }
 }
 
+/// What a session's agent is still to hear with the next message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Owed {
+    /// Messages of the user's that show as said, as the model was to get them.
+    pub said: Vec<String>,
+    /// Those that still waited.
+    pub waits: Vec<String>,
+    /// What the harness has to say.
+    pub notices: Vec<String>,
+}
+
+impl Owed {
+    fn is_none(&self) -> bool {
+        self.said.is_empty() && self.waits.is_empty() && self.notices.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionInfo {
@@ -114,6 +134,12 @@ pub struct SessionInfo {
     /// What its agent is to hear with the first message, while none was sent.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hears: String,
+    /// What was said and noted that its agent didn't hear before it was closed.
+    #[serde(skip_serializing_if = "Owed::is_none")]
+    pub owed: Owed,
+    /// Its last turn was at work or failed, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<bool>,
     /// What its agent is to hear with the next message, since it came from another machine.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub came: String,
@@ -153,6 +179,64 @@ impl SessionInfo {
         ))
     }
 }
+
+/// What a file is known by: another one under its name, or a change to it, has another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mark {
+    file: (u64, u64),
+    size: u64,
+    changed: (i64, i64),
+}
+
+impl Mark {
+    /// `None` without a file, and for one that changed a moment ago: it could change again without
+    /// getting another time.
+    pub fn of(path: &Path) -> Option<Self> {
+        const MOMENT: i64 = 2;
+        let m = fs::metadata(path).ok()?;
+        let now = (now_ms() / 1000) as i64;
+        (m.ctime() + MOMENT < now).then(|| Self {
+            file: (m.dev(), m.ino()),
+            size: m.len(),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+}
+
+/// What was read of the files of many sessions, so that a list of them reads only those anew that
+/// changed.
+pub(crate) struct Known<K, T>(LazyLock<Mutex<HashMap<PathBuf, (K, T)>>>);
+
+impl<K: PartialEq, T: Clone> Known<K, T> {
+    pub const fn new() -> Self {
+        Self(LazyLock::new(Mutex::default))
+    }
+
+    /// What is known of `path` as long as it has the same mark, or else what `read` gives.
+    pub fn get(&self, path: &Path, mark: Option<K>, read: impl FnOnce() -> T) -> T {
+        let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(mark) = mark else {
+            return read();
+        };
+        if let Some((_, t)) = all().get(path).filter(|(m, _)| *m == mark) {
+            return t.clone();
+        }
+        let t = read();
+        all().insert(path.to_owned(), (mark, t.clone()));
+        t
+    }
+
+    /// Lets go of those that aren't `there` any more. There are `count` that are.
+    pub fn keep(&self, count: usize, there: impl Fn(&Path) -> bool) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.len() > count {
+            all.retain(|p, _| there(p));
+        }
+    }
+}
+
+static SESSIONS: Known<Mark, Option<SessionInfo>> = Known::new();
+static ABOUTS: Known<Mark, About> = Known::new();
 
 /// Where a record that couldn't be read is put.
 const OLD: &str = "session.json.damaged";
@@ -312,9 +396,12 @@ pub fn load_about(home: &Path, id: &str) -> About {
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
         return About::default();
     }
-    let text = fs::read_to_string(session_dir(home, id).join(ABOUT));
-    let read = text.ok().and_then(|t| serde_json::from_str(&t).ok());
-    read.unwrap_or_default()
+    let path = session_dir(home, id).join(ABOUT);
+    ABOUTS.get(&path, Mark::of(&path), || {
+        let text = fs::read_to_string(&path).ok();
+        let read = text.and_then(|t| serde_json::from_str(&t).ok());
+        read.unwrap_or_default()
+    })
 }
 
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
@@ -347,14 +434,21 @@ pub fn put_beside(home: &Path, id: &str, main: &str) -> io::Result<()> {
 }
 
 fn all_sessions(home: &Path) -> Vec<SessionInfo> {
-    let names = fs::read_dir(home.join("sessions"))
-        .into_iter()
-        .flatten()
-        .flatten();
-    let mut out: Vec<_> = names
-        .filter_map(|e| load_session(home, &e.file_name().to_string_lossy()))
-        .collect();
-    out.sort_by_key(|s| std::cmp::Reverse(s.used));
+    let dirs = fs::read_dir(home.join("sessions")).into_iter().flatten();
+    let ids = dirs.flatten().map(|e| e.file_name());
+    let ids: HashSet<String> = ids.map(|n| n.to_string_lossy().into_owned()).collect();
+    let read = |id: &String| {
+        let path = session_dir(home, id).join("session.json");
+        SESSIONS.get(&path, Mark::of(&path), || load_session(home, id))
+    };
+    let mut out: Vec<_> = ids.iter().filter_map(read).collect();
+    let there = |p: &Path| {
+        let id = p.parent().and_then(Path::file_name);
+        id.is_some_and(|id| ids.contains(&*id.to_string_lossy()))
+    };
+    SESSIONS.keep(ids.len(), there);
+    ABOUTS.keep(ids.len(), there);
+    out.sort_by(|a, b| (b.used, &a.id).cmp(&(a.used, &b.id)));
     out
 }
 
@@ -424,6 +518,9 @@ pub fn log_path(home: &Path, name: &str) -> PathBuf {
 const MOST_LOG: u64 = 1_048_576;
 /// How long the whole output of a command stays after it was too long for the model.
 const OUTPUT_STAYS: Duration = Duration::from_secs(14 * 86_400);
+/// Most of all that output together, but for that of the last day, which may still be written.
+const MOST_OUTPUT: u64 = 1_073_741_824;
+const DAY: Duration = Duration::from_secs(86_400);
 
 /// Opens a log to add to. One that has grown long is put aside first.
 pub fn open_log(home: &Path, name: &str) -> io::Result<File> {
@@ -441,23 +538,28 @@ pub fn open_log(home: &Path, name: &str) -> io::Result<File> {
         .open(path)
 }
 
-/// Removes the output that commands left behind weeks ago.
+/// Removes the output that commands left behind weeks ago, and the oldest where it is too much.
 pub fn sweep_output(home: &Path) {
     let dirs = fs::read_dir(home.join("sessions"))
         .into_iter()
         .flatten()
         .flatten();
-    for f in dirs
-        .filter_map(|d| fs::read_dir(d.path()).ok())
+    let files = dirs.filter_map(|d| fs::read_dir(d.path()).ok()).flatten();
+    let mut all: Vec<_> = files
         .flatten()
-        .flatten()
-    {
-        let old = f
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > OUTPUT_STAYS));
-        if old && f.file_name().to_string_lossy().starts_with("output-") {
-            let _ = fs::remove_file(f.path());
+        .filter(|f| f.file_name().to_string_lossy().starts_with("output-"))
+        .filter_map(|f| {
+            let m = f.metadata().ok()?;
+            let age = m.modified().ok()?.elapsed().unwrap_or_default();
+            Some((age, m.len(), f.path()))
+        })
+        .collect();
+    all.sort_unstable();
+    let mut sum = 0;
+    for (age, size, path) in all {
+        sum += size;
+        if age > OUTPUT_STAYS || age > DAY && sum > MOST_OUTPUT {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -478,6 +580,64 @@ mod tests {
         let gone = t.path().join("gone");
         assert!(!is_full(&gone) && room_in(&gone).is_err());
         assert_eq!(no_way_in(&gone), Some("is gone"));
+    }
+
+    #[test]
+    fn only_a_file_that_changed_is_read_anew() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("f");
+        fs::write(&at, "1").unwrap();
+        // Another change now could go unseen, so it isn't remembered yet.
+        assert_eq!(
+            (Mark::of(&at), Mark::of(&t.path().join("none"))),
+            (None, None)
+        );
+        let mark = |size| {
+            Some(Mark {
+                file: (1, 1),
+                size,
+                changed: (1, 1),
+            })
+        };
+        let known = Known::new();
+        let read = |mark, now| known.get(&at, mark, || now);
+        assert_eq!((read(None, 1), read(mark(1), 2)), (1, 2));
+        assert_eq!((read(mark(1), 3), read(mark(2), 4)), (2, 4));
+        assert_eq!((read(mark(2), 5), read(None, 6)), (4, 6));
+        known.keep(0, |_| false);
+        assert_eq!(read(mark(2), 7), 7);
+    }
+
+    #[test]
+    fn old_output_goes_and_too_much_of_it_too() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("sessions/s");
+        fs::create_dir_all(&dir).unwrap();
+        // None of it is on the disk.
+        let put = |name: &str, days: u32, size: u64| {
+            let f = File::create(dir.join(name)).unwrap();
+            f.set_len(size).unwrap();
+            f.set_modified(SystemTime::now() - DAY * days).unwrap();
+        };
+        put("output-1-1.txt", 0, MOST_OUTPUT);
+        put("output-1-2.txt", 0, MOST_OUTPUT);
+        put("output-2-1.txt", 3, 5);
+        put("said.md", 90, MOST_OUTPUT);
+        sweep_output(t.path());
+        let left = || {
+            let all = fs::read_dir(&dir).unwrap();
+            let mut all: Vec<_> = all.map(|f| f.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(left(), ["output-1-1.txt", "output-1-2.txt", "said.md"]);
+        fs::remove_file(dir.join("output-1-1.txt")).unwrap();
+        put("output-1-2.txt", 2, MOST_OUTPUT / 2);
+        put("output-3-1.txt", 4, MOST_OUTPUT / 4);
+        put("output-4-1.txt", 5, MOST_OUTPUT / 2);
+        put("output-5-1.txt", 15, 5);
+        sweep_output(t.path());
+        assert_eq!(left(), ["output-1-2.txt", "output-3-1.txt", "said.md"]);
     }
 
     #[test]

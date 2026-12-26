@@ -140,7 +140,8 @@ impl Chat {
                 group: GROUPS[2],
                 ..Item::new(
                     first_line(&plain_command(text), 200),
-                    self.so_long(call.map_or(0, |c| c.since)),
+                    // The call isn't known where the window came later.
+                    self.so_long(call.map(|c| c.since).filter(|s| *s > 0).unwrap_or(t.ms)),
                     Pick::Task {
                         id: t.id.clone(),
                         call: t.call.clone(),

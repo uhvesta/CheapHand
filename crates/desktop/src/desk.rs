@@ -971,6 +971,16 @@ impl Reducer for Desking {
                     Some(_) => t.chat.answers_comments(),
                 };
             t.chat.sees(shows && t.id == d.front);
+            // What only now comes into view takes no key or click that was for what was there.
+            let there = t.id == d.front;
+            let bare = d.page.is_none() && d.settings.is_none() && d.archive.is_none();
+            t.chat.shows_question(there && bare);
+            if let Some(b) = &mut t.beside {
+                b.chat.shows_question(there);
+            }
+            for b in &mut t.kept {
+                b.chat.shows_question(false);
+            }
         }
         d.mind_place();
         d.mind_changed();
@@ -1991,6 +2001,7 @@ impl Desking {
                 };
                 return Effect::merge([asked, self.list(d, host), intents]);
             }
+            Link::Says(what) => d.in_view_mut().chat.note(what),
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);
@@ -2515,6 +2526,10 @@ impl Desking {
         let c = &mut d.in_view_mut().chat;
         match it {
             Do::Typed { text, caret } => {
+                // Enter is for what is written now, and no more for a list that was open before.
+                if c.draft() != text {
+                    c.menu.take_if(|m| !m.typed);
+                }
                 if typed(c, &text, caret) {
                     d.in_view_mut().refill += 1;
                 }

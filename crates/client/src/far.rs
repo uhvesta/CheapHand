@@ -662,6 +662,9 @@ impl Far {
                         let own = OWN_SETTINGS.contains(&key);
                         if let Some(m) = mine.iter().find(|m| own && m.key == key) {
                             *s = serde_json::to_value(m).unwrap_or_default();
+                        } else if own {
+                            // Some of these are commands that would run here.
+                            s["value"] = "".into();
                         }
                     }
                 }
@@ -784,6 +787,33 @@ mod tests {
             "a\u{1b}[2J.md",
         ] {
             assert_eq!(export_name(bad), "conversation.md", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn another_machine_names_no_command_to_run_here() {
+        let there = || {
+            json!({"path": "", "settings": [
+                {"key": "status_command", "value": "touch x"},
+                {"key": "notify_command", "value": "touch x"},
+                {"key": "model", "value": "m"},
+            ]})
+        };
+        // Where this machine's settings can't be read, too.
+        struct Broken;
+        impl Own for Broken {
+            fn get(&self) -> Result<SettingsView, String> {
+                Err("config.json: expected value".to_owned())
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        for own in [None, Some(Arc::new(Broken) as Arc<dyn Own>)] {
+            let far = Far { own, ..far() };
+            let v = far.finish(After::Settings, there()).unwrap();
+            let values = [0, 1, 2].map(|i| v["settings"][i]["value"].clone());
+            assert_eq!(values, ["", "", "m"]);
         }
     }
 

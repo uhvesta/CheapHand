@@ -17,6 +17,8 @@ use crate::drafts::Drafts;
 #[derive(Debug, Clone)]
 pub enum Link {
     Up,
+    /// Something to know about the server.
+    Says(String),
     Happened(String, Happened),
     /// The wire to another machine is cut, and why, or is there again. Nothing is lost by that.
     Cut(Option<String>),

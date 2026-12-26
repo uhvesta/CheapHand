@@ -14,10 +14,18 @@ use crate::look::MONO;
 use crate::shells::{Typing, keys, pasted};
 
 const HIGH: f32 = 268.;
+/// How low it gets for the sake of the conversation, and what that has before the terminal gives way.
+const LOW: f32 = 110.;
+const ABOVE: f32 = 300.;
 const LINE: f32 = 18.;
 const LETTERS: f32 = 12.;
 /// Room at the left and at the right.
 const SIDE: f32 = 16.;
+
+/// How high the terminal is in this window.
+pub(super) fn high(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) - ABOVE).clamp(LOW, HIGH)
+}
 
 /// What the window keeps of the terminal in view.
 pub(super) struct Held {
@@ -252,7 +260,7 @@ impl Shell {
         });
         Some(
             div()
-                .h(px(HIGH))
+                .h(px(high(window)))
                 .w_full()
                 .flex_none()
                 .flex()

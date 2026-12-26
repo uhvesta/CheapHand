@@ -30,16 +30,21 @@ impl Drop for AtWork {
     }
 }
 
-/// Ends the commands of a server that isn't there any more.
+/// Ends the commands of a server that isn't there any more, and takes its temporary folders away.
 pub fn end_leftovers(home: &Path) {
+    let temp = std::env::temp_dir();
+    std::thread::spawn(move || crate::runtime::sweep_temp(&temp));
     let notes = fs::read_dir(home.join("running"));
     for note in notes.into_iter().flatten().flatten() {
         let group = note.file_name().to_string_lossy().parse().ok();
         let text = fs::read_to_string(note.path()).unwrap_or_default();
         let (owner, since) = text.split_once(' ').unwrap_or_default();
-        // `cheaphand -p` has no server, and its commands are its own.
-        let owner = owner.parse().ok().and_then(Pid::from_raw);
-        if owner.is_some_and(|p| age(p).is_some()) {
+        // `cheaphand -p` has no server, and its commands are its own. Another process may have the
+        // number of one that is gone, but none that was there when the command began.
+        let owner = owner.parse().ok().and_then(Pid::from_raw).and_then(age);
+        let began = |age: Duration| now_ms().saturating_sub(age.as_millis() as u64);
+        if owner.is_some_and(|a| began(a) < since.parse().unwrap_or(u64::MAX).saturating_add(ABOUT))
+        {
             continue;
         }
         if let (Some(group), Ok(since)) = (group.and_then(Pid::from_raw), since.parse::<u64>())
@@ -135,6 +140,31 @@ mod tests {
             c.wait().unwrap();
         }
         assert_eq!(fs::read_dir(t.path().join("running")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_temporary_folder_of_a_killed_server_goes_and_no_other() {
+        let t = tempfile::tempdir().unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let make = |name: &str, at| {
+            let at_ = t.path().join(name);
+            fs::create_dir(&at_).unwrap();
+            let f = fs::File::open(&at_).unwrap();
+            f.set_modified(at).unwrap();
+            f
+        };
+        let used = make("cheaphand-rt-used", long_ago);
+        used.try_lock().unwrap();
+        make("cheaphand-rt-left", long_ago);
+        make("cheaphand-rt-new", std::time::SystemTime::now());
+        make("cheaphand-output", long_ago);
+        crate::runtime::sweep_temp(t.path());
+        let mut names: Vec<_> = { fs::read_dir(t.path()).unwrap().flatten() }
+            .map(|e| e.file_name())
+            .collect();
+        names.sort();
+        let kept = ["cheaphand-output", "cheaphand-rt-new", "cheaphand-rt-used"];
+        assert_eq!(names, kept);
     }
 
     #[test]

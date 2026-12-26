@@ -159,3 +159,55 @@ fn the_keys_work_while_the_conversation_is_covered() {
     s.press("1");
     assert!(s.asked("session.answer").len() == 1);
 }
+
+/// All answers and the message box are there in a low window, and the rest of what it is about.
+#[test]
+fn a_low_window_has_room_for_a_question_and_for_lists() {
+    let mut s = Scene::sized(620., 420., "light").readied();
+    let many: Vec<_> = (0..30).map(|i| format!("echo {i} >> out")).collect();
+    s.all([
+        user("write a lot"),
+        Event::Busy,
+        start("1", "bash", &many.join("\n")),
+        permission("1", &many.join("\n"), &["bash(echo:*)"]),
+    ]);
+    s.calm();
+    s.check("low-asks");
+    // It takes a key once it was there for a moment.
+    s.wait(1000);
+    s.press("1");
+    assert_eq!(s.asked("session.answer").len(), 1);
+    let choices = (0..12).map(|i| cheaphand_protocol::Choice {
+        label: format!("The way with number {i}"),
+        about: "It has a reason".into(),
+    });
+    s.on(Event::Question {
+        id: "q".into(),
+        text: "Which way?".into(),
+        choices: choices.collect(),
+    });
+    s.press("up up up");
+    s.calm();
+    s.check("low-question");
+    s.press("escape");
+    s.on(Event::Idle { aborted: true });
+    s.write("/");
+    s.calm();
+    s.check("low-commands");
+}
+
+/// An open terminal leaves room for the message box in a low window.
+#[test]
+fn a_terminal_gives_way_in_a_low_window() {
+    use cheaphand_desktop::desk::Action;
+    let mut s = Scene::sized(700., 400., "light").readied();
+    s.all([user("run the tests"), Event::Idle { aborted: false }]);
+    s.send(Action::NewTerminal);
+    let id = s.terminals()[0];
+    s.send(Action::Shell {
+        id,
+        bytes: b"$ ls\r\nCargo.toml  src\r\n$ ".to_vec(),
+    });
+    s.calm();
+    s.check("low-terminal");
+}

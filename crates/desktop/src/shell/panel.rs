@@ -11,7 +11,7 @@ use gpui::{
 
 use super::reach::Reach as _;
 use super::side::{color_of, dot};
-use super::{Click, Shell, icon};
+use super::{Click, Shell, icon, open_page};
 use crate::aside::{Purpose, files_changed, last_change, pulls_said};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
@@ -464,6 +464,7 @@ impl Shell {
             c.notes.iter().filter(of).count()
         });
         let it = a.clone();
+        let on = d.in_view().chat.host.clone();
         let open = cx.listener(move |this, _: &ClickEvent, window, cx| match it.kind {
             AttachmentKind::Pull => {
                 let attachment = it.clone();
@@ -477,9 +478,12 @@ impl Shell {
                 );
             }
             AttachmentKind::Review => this.send(Action::Review(it.id), window, cx),
-            // Another machine may have named it.
-            AttachmentKind::Web if !it.target.starts_with("http") => {}
-            AttachmentKind::Web => cx.open_url(&it.target),
+            AttachmentKind::Web => open_page(&it.target, cx),
+            // What it names here is another file.
+            AttachmentKind::File if !on.is_empty() => {
+                let text = format!("It is on {on}, where no program here can open it.");
+                this.send(Action::Say(text), window, cx);
+            }
             AttachmentKind::File => cx.open_with_system(std::path::Path::new(&it.target)),
         });
         div()

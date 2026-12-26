@@ -96,7 +96,7 @@ impl Stops {
         at.unwrap_or_default()
     }
 
-    fn go(&self, y: Pixels) {
+    pub(super) fn go(&self, y: Pixels) {
         let most = self.scroll.max_offset().y;
         let y = y.clamp(-most, px(0.));
         self.scroll.set_offset(point(px(0.), y));

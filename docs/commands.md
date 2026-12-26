@@ -15,7 +15,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/inbox` | What waits for you, from every session |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
 | `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the exceptions to that |
-| `/allow [all\|auto\|edits\|ask\|COMMAND]` | Let everything run, some of it, or commands that begin like this, such as `/allow npm test`. `/allow project COMMAND` keeps that for this project and `/allow everywhere COMMAND` for all. A tool goes by its name, one of a server as `SERVER/TOOL`, and one of your own as `/allow tool NAME`. `/allow off` asks again |
+| `/allow [all\|auto\|edits\|ask\|COMMAND]` | Let everything run, some of it, or commands that begin like this, such as `/allow npm test`. `/allow project COMMAND` keeps that for this project and `/allow everywhere COMMAND` for all; `/allow project edits` lets the project's files be changed. A tool goes by its name, one of a server as `SERVER/TOOL`, and one of your own as `/allow tool NAME`. `/allow off` asks again |
 | `/ask COMMAND` | Always ask about commands that begin like this, written as for `/allow` |
 | `/deny COMMAND` | Never run them |
 | `/yolo [off]` | Run everything without asking; `off` asks again |

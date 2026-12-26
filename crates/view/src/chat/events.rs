@@ -327,7 +327,7 @@ impl Chat {
                     &text,
                 );
             }
-            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
+            Event::Answered { id, .. } => drop(self.take_question(&id)),
             // What it says later is no longer the answer that was given.
             Event::Answer { text } => self.change_call(id, |c| {
                 if c.state == CallState::Running {
@@ -355,8 +355,40 @@ impl Chat {
             }
         }
         self.written();
+        let answer = matches!(body, Body::Answer(_));
         self.add(body).live = true;
+        if answer {
+            self.pieces.push(self.keys);
+        }
         self.stands_after(at);
+    }
+
+    /// The whole of an answer stands where its pieces do. A model may think in between, so there
+    /// may be several, and a thought after the last.
+    fn whole_answer(&mut self, text: String) {
+        let pieces = std::mem::take(&mut self.pieces);
+        let is = |e: &Entry| pieces.contains(&e.key) && matches!(e.body, Body::Answer(_));
+        let at = self.at_work();
+        self.written();
+        let Some(last) = self.entries.iter().rposition(is) else {
+            self.add(Body::Answer(text));
+            return self.stands_after(at);
+        };
+        let mut rest = Some(text.as_str());
+        for e in self.entries[..last].iter().filter(|e| is(e)) {
+            if let Body::Answer(had) = &e.body {
+                rest = rest.and_then(|r| r.trim_start().strip_prefix(had.trim()));
+            }
+        }
+        let rest = rest.map(str::trim_start).filter(|r| !r.is_empty());
+        let split = rest.is_some();
+        let rest = rest.map_or_else(|| text.clone(), str::to_owned);
+        let e = &mut self.entries[last];
+        (e.body, e.rev) = (Body::Answer(rest), e.rev + 1);
+        if !split {
+            let key = e.key;
+            self.entries.retain(|e| e.key == key || !is(e));
+        }
     }
 
     /// A piece of an answer whose draft of an intent shows elsewhere.
@@ -512,29 +544,17 @@ impl Chat {
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
                 let Some(mut text) = self.but_answers(text) else {
+                    self.pieces.clear();
                     return self.written();
                 };
                 if self.drafts_apart || self.in_tree {
                     text = but_draft(&text, false);
                 }
-                let at = self.at_work();
-                if let Some(Entry {
-                    rev,
-                    body: Body::Answer(had),
-                    ..
-                }) = at.map(|at| &mut self.entries[at])
-                {
-                    *had = text;
-                    *rev += 1;
-                    self.written();
-                } else {
-                    self.written();
-                    self.add(Body::Answer(text));
-                    self.stands_after(at);
-                }
+                self.whole_answer(text);
             }
             Event::ToolStart { id, tool, args } => {
                 self.written();
+                self.pieces.clear();
                 if self.call_at(&id).is_none() {
                     self.add(Body::Call(Box::new(Call {
                         short: short(&tool, &args, &self.cwd, &self.home),
@@ -653,7 +673,13 @@ impl Chat {
             Event::Busy => {
                 if !self.busy {
                     self.since = self.now;
-                    self.turn_from = self.entries.last().map_or(0, |e| e.key);
+                    // Something may have been noted between the message and this.
+                    let near = self.entries.iter().rev().take_while(|e| {
+                        matches!(e.body, Body::User(_) | Body::Note(_) | Body::Error(_))
+                    });
+                    let first = near.filter(|e| matches!(e.body, Body::User(_))).last();
+                    let from = first.or(self.entries.last());
+                    self.turn_from = from.map_or(0, |e| e.key);
                 }
                 self.way_changes();
                 self.way = None;
@@ -700,7 +726,7 @@ impl Chat {
             Event::Aside { question, answer } => self.got_aside(question, answer),
             Event::Schedules { list } => self.schedules = list,
             Event::Tasks { list } => {
-                self.tasks = list;
+                self.tasks_are(list);
                 self.agents_go_on();
             }
             Event::Mcp { list, off } => {
@@ -835,10 +861,8 @@ impl Chat {
                 self.note(text);
             }
             Event::Again => {
-                let half = |at: &usize| matches!(self.entries[*at].body, Body::Answer(_));
-                if let Some(at) = self.at_work().filter(half) {
-                    self.entries.remove(at);
-                }
+                let half = std::mem::take(&mut self.pieces);
+                self.entries.retain(|e| !half.contains(&e.key));
             }
             Event::Error { text, way } => {
                 // What was said to be done wasn't.
@@ -895,14 +919,7 @@ impl Chat {
         self.past_comes();
         self.mend_cut_off();
         // A call that was cut off in an earlier run never got its end.
-        for e in &mut self.entries {
-            if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {
-                c.state = CallState::Failed;
-                "stopped".clone_into(&mut c.output);
-                c.sub.works = false;
-                e.rev += 1;
-            }
-        }
+        self.cut_calls(|_| true);
         if let Some(text) = self.later.take() {
             self.note(text);
         }
@@ -912,7 +929,19 @@ impl Chat {
         self.go_on_behind();
     }
 
-    /// The turn is over.
+    /// Ends the calls of which nobody tells any more.
+    fn cut_calls(&mut self, which: impl Fn(&Call) -> bool) {
+        for e in &mut self.entries {
+            let running = |c: &&mut Call| c.state == CallState::Running && which(c);
+            if let Some(c) = e.call_mut().filter(running) {
+                c.state = CallState::Failed;
+                "stopped".clone_into(&mut c.output);
+                c.sub.works = false;
+                e.rev += 1;
+            }
+        }
+    }
+
     /// Takes over the comments on the changes as they are now.
     pub fn notes_are(&mut self, threads: Vec<Thread>) {
         self.notes = threads;
@@ -961,6 +990,7 @@ impl Chat {
     fn idle(&mut self, aborted: bool) {
         self.way_changes();
         self.written();
+        self.pieces.clear();
         self.noted.clear();
         if self.busy && !aborted {
             let body = match self.entries.last().map(|e| &e.body) {
@@ -982,6 +1012,8 @@ impl Chat {
             self.over();
         }
         if aborted {
+            // A command and a sub-agent tell of their end themselves.
+            self.cut_calls(|c| !c.is_shell() && !c.is_agent());
             self.note("Stopped.");
         } else if self.mode == AgentMode::Plan {
             self.offer_to_go();

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::shell::sensitive;
 use crate::worktree::main_repository;
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +56,15 @@ impl Place {
     /// The repository, or the folder itself without one.
     pub fn root(&self) -> &Path {
         self.repository.as_deref().unwrap_or(&self.cwd)
+    }
+
+    /// Whether `file`, one of the project's with words for the model, is a link to where keys are
+    /// kept, or into cheaphand's own folder. A `git pull` can bring one, and words are read unasked.
+    pub(crate) fn leaks(&self, c: &Config, file: &Path) -> bool {
+        let real = |p: &Path| p.canonicalize().ok();
+        let Some(to) = real(file) else { return false };
+        let within = |dir: &Path| real(dir).is_some_and(|d| to.starts_with(d));
+        !within(self.root()) && (within(&c.home) || sensitive(&to.to_string_lossy()))
     }
 
     /// Whether this folder holds anything that trust would load.

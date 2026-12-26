@@ -23,6 +23,7 @@ mod leftover;
 mod limits;
 mod mcp;
 mod past;
+mod picture;
 mod place;
 mod plugins;
 mod profile;
@@ -85,12 +86,15 @@ pub use review_base::{
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;
-pub use sending::{SENDS, read_sends, send_review, send_tree, sends_of, take_trees, took_send};
+pub use sending::{
+    SENDS, name_program, read_sends, send_review, send_tree, sends_of, take_trees, took_send,
+};
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};
 pub use spaces::{
-    drop_empty_space, losses, make_named_space, make_space, remove_space, space_of, spaces_left,
+    drop_empty_space, losses, make_named_space, make_space, quiet_git, remove_space, space_of,
+    spaces_left,
 };
 pub use store::{
     HANDED, Origin, SessionInfo, drop_session, edit_session, list_sessions, load_about,

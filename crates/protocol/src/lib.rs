@@ -47,8 +47,8 @@ pub use notes::{
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use spending::{AgentUse, ModelUse, Parts, SessionUse, Spending, Tally};
 pub use wire::{
-    Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
-    socket_path,
+    Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, reply_text,
+    request_line, socket_path,
 };
 
 /// Behind a model's name: the same model with long context.

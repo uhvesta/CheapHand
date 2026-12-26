@@ -239,6 +239,7 @@ pub struct Chat {
     /// Something was asked of the session for that, and isn't there yet.
     plans: bool,
     pub next: Next,
+    /// Each with the time here at which it was seen to begin as its `ms`, or 0.
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
     pub servers: Vec<McpServer>,
@@ -259,6 +260,8 @@ pub struct Chat {
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
     asked_since: u64,
+    /// When an answer last came too soon to be meant.
+    pressed_early: u64,
     /// How long that holds, where it is a choice.
     answer_scope: usize,
     /// What is typed goes with that answer.
@@ -293,6 +296,8 @@ pub struct Chat {
     pub in_tree: bool,
     /// The answer that is being written, with its draft.
     whole: String,
+    /// What the pieces of the answer that is being written stand in.
+    pieces: Vec<u64>,
     /// When the folder was last looked at for what it brings.
     folder_since: Option<u64>,
 
@@ -436,6 +441,7 @@ impl Chat {
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
+            pressed_early: 0,
             answer_scope: 0,
             amends: false,
             held: String::new(),
@@ -463,6 +469,7 @@ impl Chat {
             drafts_apart: false,
             in_tree: false,
             whole: String::new(),
+            pieces: Vec::new(),
             folder_since: None,
             draft: String::new(),
             caret: 0,
@@ -785,6 +792,8 @@ impl Chat {
         self.sought = None;
         self.early.clear();
         self.getting = 0;
+        self.stands_in = None;
+        self.cut_off = CutOff::default();
     }
 
     /// Asks for the folder and the settings again.
@@ -818,9 +827,11 @@ impl Chat {
         }
         self.gone = false;
         self.session.clear();
+        let cut_off = std::mem::take(&mut self.cut_off);
         let shown = std::mem::take(&mut self.entries);
         let title = std::mem::take(&mut self.title);
         self.open(&id);
+        self.cut_off = cut_off;
         if !id.is_empty() {
             (self.entries, self.title, self.stands_in) = (shown, title, Some(self.keys));
         }
@@ -894,9 +905,11 @@ impl Chat {
             Body::User(t) => Some(t.as_str()),
             _ => None,
         });
-        let mut known: Vec<_> = users.collect();
-        let mut back: Vec<_> = said
+        let waits = self.queue.iter().map(|q| q.text.as_str());
+        let mut known: Vec<_> = users.chain(waits).collect();
+        let back: Vec<_> = said
             .into_iter()
+            .chain(waited)
             .filter(|t| match known.iter().rposition(|k| k == t) {
                 Some(at) => {
                     known.remove(at);
@@ -905,7 +918,6 @@ impl Chat {
                 None => true,
             })
             .collect();
-        back.extend(waited);
         if !back.is_empty() {
             if let Some(why) = &mut self.later {
                 why.push_str(" What it hadn't come to is in the message box again.");
@@ -1137,8 +1149,11 @@ impl Chat {
     /// messages to go back to.
     pub fn escape(&mut self) {
         if let Some(m) = self.menu.take() {
-            if m.back {
-                self.offer_settings();
+            // The models can be picked for a kind of chat too.
+            match self.chooses_for().filter(|_| m.has_model()) {
+                Some(k) if m.back => self.offer_kind(&k),
+                _ if m.back => self.offer_settings(),
+                _ => {}
             }
             return;
         }

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use cheaphand_core::Env;
+use cheaphand_core::{Env, name_program};
 use cheaphand_protocol::{Event, RpcError, ShellInfo, event_line};
 use rustix::fs::{Mode, OFlags};
 use rustix::process::{Pid, Signal, ioctl_tiocsctty, kill_process_group, setsid};
@@ -409,7 +409,9 @@ impl Hub {
                     (None, Some(l)) => folder_of(&l.cwd)?,
                     _ => return Err(RpcError::bad("\"cwd\" is missing.")),
                 };
-                let env = live.map_or_else(|| self.env.clone(), |l| l.env.clone());
+                let mut env = live.map_or_else(|| self.env.clone(), |l| l.env.clone());
+                // The window says to run it here, and brings one that is in no folder of the PATH.
+                name_program(&self.s.home, &mut env);
                 let s = self
                     .shells
                     .open(session, &cwd, &env, size(p), self.notes.clone());

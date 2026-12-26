@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use cheaphand_protocol::FileChange;
@@ -48,11 +49,24 @@ fn path(home: &Path, id: &str) -> PathBuf {
 }
 
 impl Turns {
-    pub fn load(home: &Path, id: &str) -> Self {
-        fs::read_to_string(path(home, id))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+    /// What was kept, and what there is to say of it if it can't be read. It is put aside then,
+    /// since the next turn writes it anew.
+    pub fn load(home: &Path, id: &str) -> (Self, Option<String>) {
+        let at = path(home, id);
+        let read = match fs::read(&at) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Default::default(),
+            r => r.ok().and_then(|t| serde_json::from_slice(&t).ok()),
+        };
+        if let Some(t) = read {
+            return (t, None);
+        }
+        let old = at.with_extension("json.damaged");
+        let _ = fs::rename(&at, &old);
+        let text = format!(
+            "The record of what this session changed in files can't be read, so what earlier turns did can't be shown or taken back: {}. The files themselves are as they were.",
+            old.display()
+        );
+        (Self::default(), Some(text))
     }
 
     /// Without it a later session can't go back that far, and everything else goes on.
@@ -303,7 +317,15 @@ mod tests {
         assert_eq!((t.target(BACK), t.back_kind()), ("1".into(), "both"));
         let dir = tempfile::tempdir().unwrap();
         t.save(dir.path(), "s");
-        assert_eq!(Turns::load(dir.path(), "s"), t);
+        assert_eq!(Turns::load(dir.path(), "s"), (t, None));
+
+        let at = path(dir.path(), "s");
+        fs::write(&at, b"{\"turns\":[\xff").unwrap();
+        let (none, why) = Turns::load(dir.path(), "s");
+        assert_eq!(none, Turns::default());
+        let kept = at.with_extension("json.damaged");
+        assert!(why.unwrap().contains(&kept.display().to_string()));
+        assert!(kept.exists() && Turns::load(dir.path(), "s").1.is_none());
     }
 
     #[test]
@@ -312,7 +334,7 @@ mod tests {
         fs::create_dir_all(session_dir(dir.path(), "s")).unwrap();
         let old = r#"{"turns":[{"event":"e","before":{"tree":"1","skipped":[]},"after":{"tree":"2","skipped":["big"]},"files":[{"path":"a","kind":"added","add":1,"del":0}],"loose":false}],"back":{"session":"x"}}"#;
         fs::write(path(dir.path(), "s"), old).unwrap();
-        let t = Turns::load(dir.path(), "s");
+        let (t, _) = Turns::load(dir.path(), "s");
         assert_eq!(
             (
                 t.turns[0].after.skipped[0].as_str(),

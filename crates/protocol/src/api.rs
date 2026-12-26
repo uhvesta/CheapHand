@@ -182,6 +182,8 @@ pub struct Opened {
     /// It has an intent in the tree of them, so that is found out and worked on right there.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub intent: bool,
+    /// How long the turn that runs has gone on, in milliseconds.
+    pub works: u64,
 }
 
 /// A skill, a sub-agent or a kept message.

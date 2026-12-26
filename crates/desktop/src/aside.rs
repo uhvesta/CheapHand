@@ -7,7 +7,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_text::{first_line, one_line};
 use cheaphand_view::intents::IntentAsk;
-use cheaphand_view::{Body, Chat, Entry};
+use cheaphand_view::{Body, Chat, Entry, has_words};
 use serde_json::Value;
 
 use crate::beside::Stands;
@@ -306,7 +306,7 @@ impl Desk {
     /// One that went along with another only shows by itself when it is looked for.
     pub fn put_away(&self) -> Vec<(&SessionEntry, usize)> {
         let sought = self.archive.as_deref().unwrap_or_default();
-        let sought = sought.trim().to_lowercase();
+        let sought = sought.trim();
         let up = parents(&self.sessions);
         let away = |id: &str| {
             let s = self.entry_of(id);
@@ -330,7 +330,7 @@ impl Desk {
                 && if sought.is_empty() {
                     !with_other
                 } else {
-                    self.title_of(&s.id).to_lowercase().contains(&sought)
+                    has_words(sought, &[&self.title_of(&s.id)])
                 }
         };
         let all = self.sessions.iter().filter(shows);
@@ -500,9 +500,7 @@ impl Desk {
                     && s.about.standing != Standing::Archived
                     // What is kept about a session can only name others on its own machine.
                     && (p.purpose == Purpose::Go || s.host == *on)
-                    && (self.title_of(&s.id).to_lowercase().contains(&want)
-                        || name_of(&s.cwd).to_lowercase().contains(&want)
-                        || s.host.to_lowercase().contains(&want))
+                    && has_words(&want, &[&self.title_of(&s.id), name_of(&s.cwd), &s.host])
             };
             let all = self.sessions.iter().filter(fits).take(50);
             all.map(|s| Offer {

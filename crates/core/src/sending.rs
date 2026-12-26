@@ -35,7 +35,7 @@ pub fn sends_of(home: &Path, session: &str) -> PathBuf {
 }
 
 /// Has `cheaphand` in a command mean the program that runs here, wherever that is.
-pub(crate) fn name_program(home: &Path, env: &mut Env) {
+pub fn name_program(home: &Path, env: &mut Env) {
     let own = std::env::current_exe().ok();
     let Some(own) = own.filter(|p| p.file_name().is_some_and(|n| n == "cheaphand")) else {
         return;

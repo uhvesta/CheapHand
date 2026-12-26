@@ -44,6 +44,8 @@ pub(super) struct Line {
     pulled: Vec<Pulled>,
     /// The user wants what waits to go now, and the runtime is still being told of some of it.
     forcing: bool,
+    /// How much was said when the user stopped the turn. What came after that isn't held.
+    stop: Option<u64>,
     /// One that the runtime had no name for yet was not looked for, so that is still to do.
     unsure: bool,
 }
@@ -124,6 +126,8 @@ struct Given {
 
 impl Say {
     pub fn new(text: String) -> Self {
+        // As in what a command writes.
+        let text = text.replace('\0', "\u{FFFD}");
         let shown = text.clone();
         Self {
             parts: vec![Part { text, shown }],
@@ -275,6 +279,26 @@ impl Core {
     /// Something that waits stands before what comes now, whatever that is.
     pub(super) fn has_line(&self) -> bool {
         !self.line.all.is_empty()
+    }
+
+    /// Something waits that comes next, and isn't held.
+    pub(super) fn has_next(&self) -> bool {
+        self.has_line() && !self.line.held
+    }
+
+    /// What the user said and the model hasn't read, for whoever opens the session next.
+    pub(super) fn own_words(&self) -> Vec<String> {
+        let own = self.line.all.iter().filter_map(Waiting::say);
+        let own = own.filter(|s| s.is_own() && s.back.is_none());
+        own.map(|s| s.whole(|p| &p.text)).collect()
+    }
+
+    /// Takes up what waited when the session was closed. It is held until the user says something.
+    pub(super) fn waits_again(&mut self, words: Vec<String>) {
+        for text in words {
+            self.stand(usize::MAX, What::Say(Say::new(text)));
+            self.line.held = true;
+        }
     }
 
     pub(super) fn waits_already(&self, text: &str) -> bool {
@@ -593,13 +617,21 @@ impl Core {
     /// The turn was stopped, or the model failed. What the user said stays, but for another model,
     /// which has nothing to wait for now.
     pub(super) fn hold(&mut self) {
+        let stop = self.line.stop.take();
         let all = &mut self.line.all;
-        self.line.held = !all.is_empty();
+        let after =
+            |w: &Waiting| stop.is_some_and(|n| w.last > n) && w.say().is_some_and(Say::is_own);
+        self.line.held = !all.is_empty() && !all.iter().any(after);
         if let Some(at) = all.iter().position(|w| w.model().is_some()) {
             let mut w = all.remove(at);
             w.free = true;
             all.insert(0, w);
         }
+    }
+
+    /// The user stops the turn.
+    pub(super) fn stops(&mut self) {
+        self.line.stop = Some(self.line.count);
     }
 
     pub(super) fn go_on(&mut self) {
@@ -622,12 +654,18 @@ impl Core {
 
     /// The user's message, or one that came by itself, begins a turn or goes along with one.
     fn enter(&mut self, s: &Say, now: u64, fx: &mut Fx) {
-        let text = s.whole(|p| &p.text);
+        let mut text = s.whole(|p| &p.text);
         self.is_said(s, fx);
         if !self.busy && self.place_gone(fx) {
             let unsent = self.unsent.take().map(|t| t + "\n\n").unwrap_or_default();
             self.unsent = Some(unsent + &text);
             return;
+        }
+        // What didn't get to the model before goes along.
+        if !self.busy
+            && let Some(before) = self.unsent.take()
+        {
+            text = format!("{before}\n\n{text}");
         }
         self.land_anew();
         if let Some(g) = &mut self.goal {

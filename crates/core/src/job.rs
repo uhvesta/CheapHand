@@ -287,15 +287,18 @@ fn whole_chars(b: &[u8]) -> usize {
     }
 }
 
+/// What a command wrote, as text. Some providers refuse a request with a zero in it, and so all that
+/// come after.
+fn text_of(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\0', "\u{FFFD}")
+}
+
 /// The output in `log`, and whether that is all of it. Too much keeps the start and, mostly, the
 /// end, and names the file.
 pub(crate) fn read_output(log: &Path, limit: usize) -> (String, bool) {
     let size = fs::metadata(log).map_or(0, |m| m.len());
     if size <= limit as u64 {
-        return (
-            String::from_utf8_lossy(&read_at(log, 0, limit)).into_owned(),
-            true,
-        );
+        return (text_of(&read_at(log, 0, limit)), true);
     }
     let head = limit / 3;
     let tail = limit - head;
@@ -308,10 +311,7 @@ pub(crate) fn read_output(log: &Path, limit: usize) -> (String, bool) {
         .take(3)
         .take_while(|b| (0x80..0xC0).contains(*b))
         .count();
-    let (a, b) = (
-        String::from_utf8_lossy(&first),
-        String::from_utf8_lossy(&last[from..]),
-    );
+    let (a, b) = (text_of(&first), text_of(&last[from..]));
     (
         format!(
             "{a}\n[... {} bytes left out; all of it is in {} ...]\n{b}",
@@ -402,6 +402,8 @@ mod tests {
             (news.as_str(), d.text.as_str()),
             ("one\ntwo\n", "one\ntwo\n")
         );
+        let (_, d) = go(job(t.path(), "printf 'a\\0b\\377'"), None).await;
+        assert_eq!(d.text, "a\u{FFFD}b\u{FFFD}");
     }
 
     #[tokio::test]

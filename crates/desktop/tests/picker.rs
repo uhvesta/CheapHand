@@ -192,3 +192,19 @@ fn a_new_session_is_written_to_at_once() {
         (&json!("s2"), &json!("hello"))
     );
 }
+
+/// Whoever writes in the message box while a list is open wants no more of it, and Enter sends.
+#[test]
+fn writing_leaves_a_list_that_was_open() {
+    let mut s = Scene::ready();
+    s.press("ctrl-shift-p");
+    s.send(Action::Do(Do::Slash("allow".into())));
+    s.on(Event::Rules { list: Vec::new() });
+    s.press("down");
+    let was = s.asked("session.mode").len();
+    s.click(600., 690.);
+    s.write("go on");
+    s.press("enter");
+    assert_eq!(s.asked("session.mode").len(), was, "nothing is picked");
+    assert_eq!(s.asked("session.prompt").last().unwrap()["text"], "go on");
+}

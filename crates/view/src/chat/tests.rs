@@ -320,6 +320,27 @@ fn what_was_being_written_waits_for_the_question() {
 }
 
 #[test]
+fn a_key_that_is_held_answers_one_question() {
+    let mut t = T::new();
+    t.permission("q1");
+    t.permission("q2");
+    t.0.now += 1000;
+    t.0.submit(false);
+    assert_eq!(method(&t.asks()), ["session.answer"]);
+    // The first repeat comes after a while, and then one after the other.
+    t.0.now += 660;
+    for _ in 0..60 {
+        t.0.submit(false);
+        assert!(!t.0.answer_key('1'));
+        t.0.now += 33;
+    }
+    assert!(t.asks().is_empty() && t.0.questions.len() == 1);
+    t.0.now += 200;
+    t.0.submit(false);
+    assert_eq!(method(&t.asks()), ["session.answer"]);
+}
+
+#[test]
 fn an_answer_given_elsewhere_settles_the_question_here() {
     let mut t = T::new();
     t.permission("q1");
@@ -1103,6 +1124,60 @@ fn a_server_that_is_killed_takes_nothing_along() {
     assert_eq!(open.1["resume"], S);
 }
 
+/// What the session kept shows in it, and isn't in the message box as well.
+#[test]
+fn what_the_server_kept_of_a_turn_is_not_given_back() {
+    let user = |t: &str| Event::User { text: t.into() };
+    let note = |t: &str| Event::Note { text: t.into() };
+    let mut t = T::new();
+    t.on(user("first"));
+    t.on(note("There is no picture."));
+    t.on(Event::Busy);
+    t.on(user("kept"));
+    let list = vec![Queued {
+        id: 1,
+        text: "queued".into(),
+        ..Queued::default()
+    }];
+    let queue = |held| Event::Queue {
+        list: list.clone(),
+        held,
+    };
+    t.on(queue(false));
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    for e in [user("kept"), queue(true)] {
+        t.on(e);
+    }
+    t.on(Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: true,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    assert_eq!(t.0.draft(), "first");
+
+    // It is of no other session.
+    t.0.typed("", 0);
+    t.on(user("again"));
+    t.on(Event::Busy);
+    t.0.lost();
+    t.0.open("");
+    t.serve();
+    t.on(Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    assert_eq!(t.0.draft(), "");
+}
+
 /// A session that couldn't start gives back what waited for it, to be sent once that is mended.
 #[test]
 fn a_session_that_never_starts_keeps_no_message() {
@@ -1204,7 +1279,14 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
 #[test]
 fn one_answer_lets_the_edits_of_a_session_run() {
     let exact = "bash(sed -i s/a/b/ x)";
-    for (tool, suggest, scopes) in [("bash", exact, 1), ("edit", "edit", 2)] {
+    // What is kept is what the words say, and no rule that lets `edit` or `cp` write anywhere.
+    for (tool, suggest, scopes) in [
+        ("bash", exact, 1),
+        ("bash", "bash(cp:*)", 1),
+        ("edit", "edit", 1),
+        ("bash", "edits", 2),
+        ("edit", "edits", 2),
+    ] {
         let mut t = T::new();
         t.on(Event::Permission {
             id: "q".into(),
@@ -1236,6 +1318,108 @@ fn a_break_stops_the_turn_first() {
     t.0.interrupt();
     let left = |e: &Effect| matches!(e, Effect::Leave(Leaving::Close));
     assert!(t.0.effects().iter().any(left));
+}
+
+#[test]
+fn escape_goes_from_the_models_back_to_the_kind_they_are_for() {
+    let mut t = T::new();
+    let kinds = json!({"kinds": [{"name": "side", "kind": "side", "given": true}]});
+    let see = Ask::Kinds {
+        cwd: String::new(),
+        wish: crate::chat::kinds::KindWish::See,
+        show: Some("side".into()),
+    };
+    t.0.answered(see, Ok(kinds));
+    let kind = t.labels();
+    assert_eq!(kind[0], "Model");
+    t.0.choose();
+    let list = vec![ModelInfo {
+        id: "m1".into(),
+        ..ModelInfo::default()
+    }];
+    let failed = String::new();
+    t.on(Event::Models { list, failed });
+    assert!(t.0.menu.as_ref().unwrap().has_model());
+    t.0.escape();
+    assert_eq!(t.labels(), kind);
+}
+
+#[test]
+fn commands_in_the_background_say_how_long_they_run() {
+    let mut t = T::new();
+    let task = |id: &str| TaskInfo {
+        id: id.into(),
+        command: "make".into(),
+        status: "running".into(),
+        ..TaskInfo::default()
+    };
+    let list = vec![task("1")];
+    t.on(Event::Tasks { list });
+    t.0.now += 60_000;
+    let list = vec![task("1"), task("2")];
+    t.on(Event::Tasks { list });
+    t.0.now += 5_000;
+    t.say("/tasks");
+    let hints = t.0.menu.as_ref().unwrap().shown();
+    let hints: Vec<_> = hints.iter().map(|i| i.hint.as_str()).collect();
+    assert_eq!(hints, ["running, 1m 05s", "running, 5.0s"]);
+}
+
+#[test]
+fn a_question_of_a_turn_that_was_stopped_runs_no_more() {
+    let mut t = T::new();
+    t.on(Event::ToolStart {
+        id: "c".into(),
+        tool: "ask".into(),
+        args: "Why?".into(),
+    });
+    t.on(Event::Idle { aborted: true });
+    let call = t.0.entries.iter().find_map(|e| e.call()).unwrap();
+    assert_eq!(call.state, CallState::Failed);
+}
+
+#[test]
+fn a_draft_is_back_when_another_window_answers_a_chat() {
+    let mut t = T::new();
+    t.0.typed("half a thought", 14);
+    let ask = Event::Question {
+        id: "q".into(),
+        text: "Why?".into(),
+        choices: Vec::new(),
+    };
+    t.by("a", ask);
+    assert_eq!(t.0.draft, "");
+    let text = "So.".into();
+    t.by(
+        "a",
+        Event::Answered {
+            id: "q".into(),
+            text,
+        },
+    );
+    assert_eq!(t.0.draft, "half a thought");
+}
+
+#[test]
+fn only_the_output_of_the_last_command_is_copied() {
+    let mut t = T::new();
+    for (id, output) in [("a", "one\nexit 0"), ("b", "exit 0")] {
+        t.on(Event::ToolStart {
+            id: id.into(),
+            tool: "bash".into(),
+            args: "make".into(),
+        });
+        t.on(Event::ToolEnd {
+            id: id.into(),
+            ok: true,
+            output: output.into(),
+            ms: 1,
+        });
+        t.0.copy_named("output");
+        let copied = |e: &Effect| matches!(e, Effect::Copy(t) if t == "one");
+        assert_eq!(t.0.effects().iter().any(copied), id == "a");
+    }
+    assert_eq!(t.0.flashed(), Some("The last command printed nothing."));
 }
 
 #[test]
@@ -1340,6 +1524,41 @@ fn a_search_gives_back_what_was_being_written() {
     t.0.find("");
     t.0.escape();
     assert_eq!(t.0.draft(), "");
+}
+
+#[test]
+fn a_thought_after_an_answer_began_doesnt_double_it() {
+    let piece = |s: &str| Event::Delta { text: s.into() };
+    let hm = || Event::Thinking { text: "hm".into() };
+    let whole = |s: &str| Event::Answer { text: s.into() };
+    let shows = |events: Vec<Event>| {
+        let mut t = T::new();
+        t.on(Event::User { text: "go".into() });
+        t.on(Event::Busy);
+        events.into_iter().for_each(|e| t.on(e));
+        let mut said = Vec::new();
+        for e in &t.0.entries {
+            if let Body::Answer(s) | Body::Thinking(s) = &e.body {
+                said.push(s.clone());
+            }
+        }
+        said
+    };
+    let one = [
+        piece("I'll "),
+        piece("fix it."),
+        hm(),
+        whole("I'll fix it."),
+    ];
+    assert_eq!(shows(one.to_vec()), ["I'll fix it.", "hm"]);
+    let two = [piece("One."), hm(), piece("Tw"), whole("One.\n\nTwo.")];
+    assert_eq!(shows(two.to_vec()), ["One.", "hm", "Two."]);
+    let other = [piece("One."), hm(), piece("Tw"), whole("Else.")];
+    assert_eq!(shows(other.to_vec()), ["hm", "Else."]);
+    let next = [whole("One."), hm(), whole("One.")];
+    assert_eq!(shows(next.to_vec()), ["One.", "hm", "One."]);
+    let anew = [piece("On"), hm(), piece("e"), Event::Again, whole("One.")];
+    assert_eq!(shows(anew.to_vec()), ["hm", "One."]);
 }
 
 #[test]
@@ -1465,8 +1684,17 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
         ("/allow bash(npm test)", "bash(npm test)", "session"),
         ("/allow project git push *", "bash(git push:*)", "project"),
         ("/allow edit", "edit", "session"),
+        ("/allow project edits", "edits", "project"),
+        ("/deny Bash", "bash", "session"),
         ("/allow tool deploy", "deploy", "session"),
         ("/allow scripts/test", "bash(scripts/test:*)", "session"),
+        ("/deny \"rm -rf\"", "bash(rm -rf:*)", "session"),
+        ("/deny npm run 'a b'", "bash(npm run a b:*)", "session"),
+        (
+            "/allow grep 'a|b' \"it's\"",
+            "bash(grep a|b it's:*)",
+            "session",
+        ),
     ] {
         let a = t.say(line);
         assert_eq!(method(&a), ["session.rule"], "{line}: no list comes up");
@@ -1474,6 +1702,19 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
             (&a[0].1["rule"], &a[0].1["keep"]),
             (&json!(rule), &json!(keep))
         );
+    }
+    // None of these would ever fit a command.
+    for line in [
+        "/allow a && b",
+        "/deny echo $(x)",
+        "/ask \"a",
+        "/allow X=1 make",
+        "/allow tool",
+        "/allow *",
+        "/allow everywhere :*",
+        "/allow project",
+    ] {
+        assert!(t.say(line).is_empty(), "{line}");
     }
     t.say("/allow");
     t.on(Event::Rules {
@@ -1618,4 +1859,28 @@ fn servers_are_turned_off_one_by_one_and_all_at_once() {
     assert_eq!(t.say("/mcp off all"), switch("", false));
     assert_eq!(t.say("/mcp on kb"), switch("kb", true));
     assert_eq!(method(&t.say("/mcp login kb")), ["session.mcp_login"]);
+}
+
+#[test]
+fn a_turn_that_runs_already_counts_from_its_beginning() {
+    let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
+    c.now = 100_000;
+    c.open(S);
+    let asked = c.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Open(_)) => Some(a),
+        _ => None,
+    });
+    let there = json!({"session": S, "joined": true, "past": 4, "works": 61_000});
+    c.answered(asked.unwrap(), Ok(there));
+    let over = Event::Idle { aborted: false };
+    let said = Event::User {
+        text: "go on".into(),
+    };
+    for e in [Event::Busy, over.clone(), said, Event::Busy] {
+        c.happened(S, e.into());
+    }
+    assert_eq!((c.busy, c.since), (true, 39_000));
+    c.happened(S, over.into());
+    c.happened(S, Event::Busy.into());
+    assert_eq!(c.since, 100_000);
 }

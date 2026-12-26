@@ -46,6 +46,14 @@ cargo test --release -p cheaphand --test speed -- --nocapture
 
 The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime looks for the sign-in, for which it may run `gh`, and checks it over the network while a session opens, which adds what these take. With a provider of your own it doesn't. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
 
+Measured by hand, on the same machine while it had other work:
+
+- With 3,000 sessions, a list of them takes the server 23 ms of a processor, and 48 ms with 3,000 more of Copilot CLI. Only records that changed are read anew.
+- With 500 skills from 50 plugins, opening a session takes the server 24 ms. They are read once for each session and not with each turn. The lines that tell the model of them are about 11,000 tokens in every request, so switch off what you don't need.
+- In a project of 80,000 files, the first copy of the files for `/undo` takes a second or more. What the model only looks at meanwhile doesn't wait for it.
+- On another machine, opening a session in a folder that you name takes less than three ways there and back once `ssh` is in, a message one, and a key none.
+- The output of commands that was too long for the model stays for 14 days in `~/.cheaphand`, a gigabyte of it at most, not counting that of the last day.
+
 After 1,500 turns in one session, the window takes 16 MB and the server 29 MB. A second window shows the end of it after 0.1 s.
 
 ## The desktop app
@@ -57,7 +65,8 @@ What it takes to lay the window out and paint it, up to the graphics card, measu
 | Opening a session of 10,000 entries, until its end shows | 1 s | 0.34 s |
 | A key there | 16 ms | 6 ms |
 | A step of the wheel there | 8 ms | 3 ms |
-| A piece of an answer there | 60 ms | 23 ms |
+| A piece of an answer there | 60 ms | 13 ms |
+| The same after 80 entries | 60 ms | 9 ms |
 | A piece of an answer after 500 paragraphs of it | 32 ms | 9 ms |
 | After 3,000 paragraphs | 32 ms | 10 ms |
 | Showing 2,000 sessions | 60 ms | 22 ms |

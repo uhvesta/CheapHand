@@ -5,7 +5,8 @@ use cheaphand_view::{Choice, Item, Menu, Subject, lang_of, plain_command};
 
 use crate::below::{ACCENT, WARN, within};
 use crate::blocks::draw_diff;
-use crate::line::{FAINT, Ground, Line, Look, QUIET, TEXT, fit, width_of, wrap};
+use crate::line::{FAINT, Ground, Line, Look, QUIET, TEXT, fit, flow, width_of, wrap};
+use crate::markdown::{asked, within_line};
 use crate::screen::{Field, Screen};
 use crate::select::{Hit, Target};
 use crate::sheet::EDGE;
@@ -31,20 +32,50 @@ pub(crate) struct Panel {
     pub keys: Vec<(&'static str, &'static str)>,
 }
 
+impl Panel {
+    /// Leaves `room` lines of the answers where there are more, with the chosen one among them.
+    fn keep(&mut self, chosen: usize, room: usize, width: usize) {
+        let n = self.lines.len();
+        if n <= room || room == 0 {
+            return;
+        }
+        let of = |h: &&Hit| h.what == Target::Answer(chosen);
+        let first = self.hits.iter().find(of).map_or(0, |h| h.row);
+        let last = self.hits.iter().rfind(of).map_or(0, |h| h.row);
+        let from = (last + 1).saturating_sub(room).min(first);
+        self.lines = self.lines.drain(from..from + room).collect();
+        mark_more(&mut self.lines, from > 0, from + room < n, width);
+        self.hits.retain(|h| (from..from + room).contains(&h.row));
+        for h in &mut self.hits {
+            h.row -= from;
+        }
+        self.caret = self.caret.and_then(|(row, col)| {
+            let row = row.checked_sub(from).filter(|r| *r < room)?;
+            Some((row, col))
+        });
+        self.field = self.field.take().and_then(|f| {
+            let row = f.row.checked_sub(from)?;
+            Some(Field { row, ..f })
+        });
+    }
+}
+
 impl Screen {
     /// What stands in place of the message box now, in at most `room` lines, right of the edge that
     /// the box has.
     pub(crate) fn panel(&self, width: usize, room: usize) -> Option<Panel> {
         let width = width - EDGE;
+        let most = room.saturating_sub(1);
         let room = room.saturating_sub(LEAST).max(4);
         if let Some(m) = self.chat.menu.as_ref().filter(|m| !m.typed) {
             return Some(list(m, self.chat.about_chosen(), width, room));
         }
         (self.chat.opened_paste().is_none() && self.chat.answers_now())
-            .then(|| self.question(width, room))
+            .then(|| self.question(width, room, most))
     }
 
-    fn question(&self, width: usize, room: usize) -> Panel {
+    /// In `room` lines if that will do, and in no more than `most`.
+    fn question(&self, width: usize, room: usize, most: usize) -> Panel {
         let c = &self.chat;
         let q = &c.questions[0];
         let inner = width.saturating_sub(3).max(1);
@@ -75,7 +106,7 @@ impl Screen {
                 };
                 (body, why.as_str())
             }
-            Subject::Question { text, .. } => (wrap(text, inner, TEXT.bold()), ""),
+            Subject::Question { text, .. } => (asked(text, inner), ""),
         };
         let mut beside = Vec::new();
         if let Some(task) = q.agent.as_ref().and_then(|id| c.task_of(id)) {
@@ -119,6 +150,7 @@ impl Screen {
         }
         out.push(Line::default());
         let first = out.len();
+        answers.keep(self.chat.answer_at, most.saturating_sub(first), width);
         for h in &mut answers.hits {
             h.row += first;
         }
@@ -147,8 +179,15 @@ impl Screen {
             field: None,
             keys: c.answer_keys(),
         };
+        // What the model wrote may have marks in it, and a rule is what it says.
+        let marks = matches!(
+            c.questions.first().map(|q| &q.subject),
+            Some(Subject::Question { .. })
+        );
         let labels = all.iter().filter(|a| !a.about.is_empty());
-        let wide = labels.map(|a| width_of(&a.label)).max().unwrap_or(0);
+        let wide = labels.map(|a| said(&a.label, marks, usize::MAX / 4, TEXT));
+        let wide = wide.map(|l| l.first().map_or(0, Line::width)).max();
+        let wide = wide.unwrap_or(0);
         for (i, a) in all.iter().enumerate() {
             let first = p.lines.len();
             let on = i == c.answer_at;
@@ -160,7 +199,7 @@ impl Screen {
             if writes || (a.is_own() && on) {
                 self.words(a, l, width, &mut p);
             } else {
-                answer(a, on, wide, l, width, &mut p.lines);
+                answer(a, on, (wide, marks), l, width, &mut p.lines);
             }
             for row in first..p.lines.len() {
                 if on {
@@ -174,7 +213,11 @@ impl Screen {
 
     /// The chosen answer with what is written behind it.
     fn words(&self, a: &Choice, mut l: Line, width: usize, p: &mut Panel) {
-        let label = plain_command(&a.with_words()).into_owned();
+        let mut label = plain_command(&a.with_words()).into_owned();
+        if let Some(s) = a.scopes.get(a.scope) {
+            // The choice of how long it holds has no room beside the words.
+            label = format!("{} {s}, ", label.trim_end_matches(", "));
+        }
         let start = l.width();
         l.add(label.trim_end(), TEXT.bold());
         if l.width() > start {
@@ -233,14 +276,32 @@ impl Screen {
     }
 }
 
-/// One answer as it stands when nothing is written for it.
-fn answer(a: &Choice, on: bool, wide: usize, first: Line, width: usize, out: &mut Vec<Line>) {
+/// The words of an answer, with the marks in them as what they mean or as they are.
+fn said(text: &str, marks: bool, width: usize, look: Look) -> Vec<Line> {
+    let text = plain_command(text);
+    if marks {
+        within_line(&text, width, look)
+    } else {
+        wrap(&text, width, look)
+    }
+}
+
+/// One answer as it stands when nothing is written for it. The labels are `wide` at most.
+fn answer(
+    a: &Choice,
+    on: bool,
+    (wide, marks): (usize, bool),
+    first: Line,
+    width: usize,
+    out: &mut Vec<Line>,
+) {
     let start = first.width();
     let inner = width.saturating_sub(start + 1).max(8);
     let look = if on { TEXT.bold() } else { TEXT };
     // What an answer allows has to be read whole.
-    let label = wrap(&plain_command(&a.label), inner, look);
+    let label = said(&a.label, marks, inner, look);
     let one = label.len() == 1;
+    let long = label.first().map_or(0, Line::width);
     let mut first = Some(first);
     for part in label {
         let blank = || Line::of(" ".repeat(start), TEXT);
@@ -265,7 +326,9 @@ fn answer(a: &Choice, on: bool, wide: usize, first: Line, width: usize, out: &mu
     } else if let Some(s) = a.scopes.get(a.scope) {
         behind.add(s.as_str(), FAINT);
     } else {
-        behind.add(a.about.as_str(), FAINT);
+        for l in said(&a.about, marks, usize::MAX / 4, FAINT) {
+            behind.spans.extend(l.spans);
+        }
     }
     if behind.width() == 0 {
         return;
@@ -273,7 +336,7 @@ fn answer(a: &Choice, on: bool, wide: usize, first: Line, width: usize, out: &mu
     let last = out.last_mut().expect("a label has a line");
     // What is offered has its words in a column of their own.
     let gap = if one && !a.about.is_empty() && wide <= width / 2 {
-        wide + 2 - width_of(&a.label)
+        wide + 2 - long
     } else {
         2
     };
@@ -285,7 +348,7 @@ fn answer(a: &Choice, on: bool, wide: usize, first: Line, width: usize, out: &mu
         row.spans.extend(behind.spans);
         out.push(row);
     } else {
-        let about = wrap(&behind.text(), inner, FAINT);
+        let about = flow(&behind.spans, inner);
         out.extend(about.into_iter().map(|l| l.after(&" ".repeat(start), TEXT)));
     }
 }

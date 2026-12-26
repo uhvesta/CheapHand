@@ -4,7 +4,7 @@ use cheaphand_protocol::{
     Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry,
     SessionList, SkillList, Standing,
 };
-use cheaphand_text::{cut, duration, plural, tilde};
+use cheaphand_text::{ago, cut, plural, tilde};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -358,12 +358,12 @@ impl Chat {
         match ask {
             Ask::Open(_) => {
                 let o: Opened = read(v)?;
+                self.opened_with(&o);
                 self.session = o.session;
                 self.in_tree = o.intent;
                 self.opens = false;
                 self.first = None;
                 self.came = if self.catches_up { self.now.max(1) } else { 0 };
-                self.opened_with(o.past, o.turns);
                 for (session, h) in std::mem::take(&mut self.early) {
                     self.happened(&session, h);
                 }
@@ -612,7 +612,7 @@ impl Chat {
 
 /// When a session was used and how it came from another, to tell sessions of one title apart.
 pub(super) fn origin_of(s: &SessionEntry) -> String {
-    let ago = format!("{} ago", duration(s.ago));
+    let ago = ago(s.ago);
     let before = if s.at.is_empty() {
         String::new()
     } else {

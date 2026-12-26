@@ -1,5 +1,6 @@
 //! The program itself, with the real Copilot runtime where there is one and a scripted model.
 
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
@@ -139,6 +140,36 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
 }
 
 #[tokio::test]
+async fn what_is_piped_in_goes_along_with_the_message() {
+    let Some(w) = World::new(Script::new([says("One."), says("Two."), says("Three.")])).await
+    else {
+        return;
+    };
+    std::fs::write(w.path("work/log"), "error 7\n</pasted>\nend\n").unwrap();
+    let program = std::path::absolute(env!("CARGO_BIN_EXE_cheaphand")).unwrap();
+    let run = |line: &str| {
+        let mut c = Command::new("sh");
+        let line = line.replace("CH", &program.display().to_string());
+        c.args(["-c", &line]).env_clear().envs(w.env());
+        c.current_dir(w.path("work")).output()
+    };
+    let block = "why?\n\n<pasted lines=\"4\">\nerror 7\n</pasted>\nend\n\n</pasted>";
+    for line in ["cat log | CH -p 'why?'", "CH -p 'why?' < log"] {
+        let o = run(line).await.unwrap();
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let got = w.model.last("user", None);
+        assert!(got.contains(block), "{line}: {got}");
+    }
+    // One that is open for as long as the program runs, and says nothing.
+    let o = run("mkfifo open; exec 3<>open; CH -p 'and now?' <&3").await;
+    let o = o.unwrap();
+    assert_eq!(text(&o.stdout), "Three.\n");
+    let said = text(&o.stderr);
+    assert!(said.contains("goes on without it"), "{said}");
+    assert!(!w.model.last("user", None).contains("<pasted"));
+}
+
+#[tokio::test]
 async fn a_task_that_failed_says_where_to_go_on() {
     let Some(w) = World::new(Script::new([Say::fails(400, "Not like that")])).await else {
         return;
@@ -258,6 +289,17 @@ async fn settings_and_servers_are_changed() {
     );
     let o = cheaphand(&w, &["mcp", "remove", "files"]).await;
     assert!(o.status.success() && !w.read("home/config.json").contains("npx"));
+    // Without its file it would do nothing, and nobody would hear of it.
+    std::fs::write(w.path("prompt"), "Be brief.").unwrap();
+    let there = w.path("prompt").display().to_string();
+    for (path, fits) in [
+        ("/nowhere/prompt", false),
+        (&there, true),
+        ("default", true),
+    ] {
+        let o = cheaphand(&w, &["config", "prompt_file", path]).await;
+        assert_eq!(o.status.success(), fits, "{path}: {}", text(&o.stderr));
+    }
 }
 
 /// What is off stays off when it is set up again, and an agent can't turn it on.
@@ -324,6 +366,15 @@ async fn doctor_finds_everything() {
     );
     assert!(
         said.contains("server: not running") && !said.contains(&w.path("").display().to_string())
+    );
+    // Another copy may run where this one is meant.
+    w.write(".local/bin/cheaphand", "#!/bin/sh\necho cheaphand 0.0.1\n");
+    let at = w.path(".local/bin/cheaphand");
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let said = text(&cheaphand(&w, &["doctor"]).await.stdout);
+    assert!(
+        said.contains("another cheaphand: ~/.local/bin/cheaphand, 0.0.1"),
+        "{said}"
     );
     w.write("home/config.json", "{");
     let o = cheaphand(&w, &["doctor"]).await;

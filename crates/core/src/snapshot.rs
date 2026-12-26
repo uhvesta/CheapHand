@@ -762,15 +762,23 @@ fn read_changes(text: &str) -> Vec<FileChange> {
     out
 }
 
+/// How long a project that couldn't have copies is left alone. Its files may be fewer by then, or the
+/// machine less busy.
+const OFF: Duration = Duration::from_secs(86_400);
+
 /// Whether a project can't have copies, written down so that not every session tries.
 pub(crate) fn off_mark(home: &Path, root: &Path) -> PathBuf {
     home.join("snapshots")
         .join(format!("{}.off", shadow_name(root)))
 }
 
-/// The text of a small file, or nothing.
+/// Why the project can't have copies, or nothing where that is long ago.
 pub(crate) fn read_mark(path: &Path) -> String {
     let mut s = String::new();
+    let since = fs::metadata(path).and_then(|m| m.modified());
+    if since.is_ok_and(|t| t.elapsed().is_ok_and(|e| e > OFF)) {
+        return s;
+    }
     let _ = File::open(path).and_then(|f| f.take(1000).read_to_string(&mut s));
     // Earlier versions wrote down what may be over by now.
     if s.starts_with("git ") {

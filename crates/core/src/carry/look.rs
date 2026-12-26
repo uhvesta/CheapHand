@@ -55,7 +55,7 @@ pub(super) fn root_of(home: &Path, cwd: &Path) -> PathBuf {
 
 /// The sessions that a rewind left behind on the way to this one.
 fn left_behind(home: &Path, id: &str, out: &mut Vec<String>) {
-    let back = Turns::load(home, id).back;
+    let back = Turns::load(home, id).0.back;
     let Some(b) = back.filter(|b| !b.session.is_empty()) else {
         return;
     };

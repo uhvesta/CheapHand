@@ -35,7 +35,7 @@ use self::writes::Writes;
 use crate::between::{Want, Word};
 use crate::config::{Config, Env, Stamp, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Work, intent_skill, load_own,
     rules_of, tier_of,
 };
 use crate::elsewhere::{FROM_CLI, TOLD};
@@ -45,12 +45,13 @@ use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
 use crate::kit::Kit;
 use crate::mcp::switch_server;
+use crate::picture::{MOST_SENT, read_picture};
 use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
     CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, own_temp, permission_result,
-    plain, provider_of, tool_result, with_pictures,
+    plain, provider_of, tool_result,
 };
 use crate::sandbox;
 use crate::sending::name_program;
@@ -59,7 +60,7 @@ use crate::skills::{INTENT, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
-    HANDED, Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room,
+    HANDED, Origin, Owed, SessionInfo, forget_session, in_words, is_full, load_session, no_room,
     no_way_in, now_ms, open_log, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
@@ -253,6 +254,8 @@ struct Engine {
     /// When something was last done in it. To open it and look isn't.
     used: u64,
     in_turn: bool,
+    /// What its record says that the agent didn't hear yet.
+    owed: Owed,
     agent: String,
     from: Instant,
 
@@ -538,12 +541,12 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             .cloned()
             .unwrap_or_default(),
     };
-    if beside {
+    let main = beside.then(|| load_session(&c.home, &s.maker).unwrap_or_default());
+    if let Some(main) = &main {
         core.ground.roots.push(session_dir(&c.home, &id));
-        let main = load_session(&c.home, &s.maker).unwrap_or_default();
         core.beside = Some(Beside {
             main: s.maker.clone(),
-            title: main.title,
+            title: main.title.clone(),
             intent: s.side == "intent",
             brief: s.brief,
         });
@@ -576,20 +579,27 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
                 .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
         }
     }
+    // What is forbidden in a session, or asked about, is so in the chats beside it too.
+    let main = main.iter().flat_map(|m| &m.rules);
+    for r in main.filter(|r| r.verdict != Verdict::Allow) {
+        let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
+    }
     // What was allowed for this session holds as long as there is this session.
     for r in &old.rules {
         let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
     }
     core.begin_in(s.mode.unwrap_or(if fresh { c.mode } else { old.mode }));
     core.own = load_own(&c.home, &s.resume);
+    core.was_over = old.unfinished == Some(false);
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
     }
-    let turns = if s.resume.is_empty() {
-        Turns::default()
+    let (turns, damaged) = if s.resume.is_empty() {
+        Default::default()
     } else {
         Turns::load(&c.home, &s.resume)
     };
+    kit.notes.extend(damaged);
     core.known_files = turns
         .turns
         .iter()
@@ -598,7 +608,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         .collect();
     let files = Files::new(&c, &root, turns);
     let ledger = Ledger::load(&c.home, &s.resume);
-    if ledger.is_none() && old.origin.how == FROM_CLI {
+    core.owes(old.owed.clone());
+    if ledger.is_none() && old.origin.how == FROM_CLI && old.owed.notices.is_empty() {
         core.learn(TOLD.to_owned());
     }
     core.recall_usage(match ledger {
@@ -667,6 +678,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             created,
             used,
             in_turn: false,
+            owed: old.owed,
             agent,
             from: Instant::now(),
             inbox,
@@ -1064,16 +1076,16 @@ impl Engine {
                 .ground
                 .cwd
                 .join(expand_home(&name, &self.c.user_home));
-            if path.exists() {
-                self.core.images.insert(name, path);
+            let why = if !path.exists() {
+                format!("There is no picture {}", path.display())
+            } else if let Err(why) = read_picture(&path, MOST_SENT) {
+                format!("{} {why}", path.display())
             } else {
-                self.tell(Event::Note {
-                    text: format!(
-                        "There is no picture {}, so only its name was sent.",
-                        path.display()
-                    ),
-                });
-            }
+                self.core.images.insert(name, path);
+                continue;
+            };
+            let text = format!("{why}, so only its name was sent.");
+            self.tell(Event::Note { text });
         }
     }
 
@@ -1109,10 +1121,8 @@ impl Engine {
                 .answer(who, id, permission_result(allow, &feedback));
         }
         for (call, text, ok) in fx.results {
-            let result = tool_result(&text, ok);
-            let cwd = &self.core.ground.cwd;
-            self.tools
-                .answer(who, call, with_pictures(result, &text, cwd));
+            let result = tool_result(&text, ok, &self.core.ground.cwd);
+            self.tools.answer(who, call, result);
         }
         if mine && has(|e| matches!(e, Event::Busy)) {
             self.begin_turn();
@@ -1217,8 +1227,12 @@ impl Engine {
             }
         }
         for spec in fx.jobs {
-            // The model's own commands wait until the files are copied.
-            if self.files.holds() && spec.runner == crate::core::Runner::Model {
+            // The model's own commands wait until the files are copied, but for those that change
+            // none.
+            if self.files.holds()
+                && spec.runner == crate::core::Runner::Model
+                && !self.only_looks(who, &spec)
+            {
                 self.held.push((who.to_owned(), spec));
             } else {
                 Box::pin(self.start_job(who, spec)).await;
@@ -1238,6 +1252,12 @@ impl Engine {
             Box::pin(self.start_again(&fx.start_without)).await;
         }
         // A session with nothing in it isn't worth listing.
+        let owed = mine.then(|| self.core.owed());
+        let owes = owed.filter(|o| *o != self.owed);
+        let save = save || owes.is_some();
+        if let Some(o) = owes {
+            self.owed = o;
+        }
         if mine && save && !self.core.title.is_empty() {
             self.save();
         }
@@ -1258,6 +1278,8 @@ impl Engine {
             came: core.untold(),
             agent: self.agent.clone(),
             origin: self.origin.clone(),
+            owed: self.owed.clone(),
+            unfinished: Some(core.is_unfinished()),
             ..record_of(core)
         };
         match save_session(&core.opts.home, &info) {
@@ -1452,6 +1474,20 @@ impl Engine {
         });
     }
 
+    /// Whether this changes no file, and comes after nothing that does and still waits.
+    fn only_looks(&self, who: &str, spec: &JobSpec) -> bool {
+        let looks = match &spec.work {
+            Work::Shell => {
+                let ground = self.core_of(who).map(|c| &c.ground);
+                !spec.background && ground.is_some_and(|g| g.only_looks(&spec.command))
+            }
+            Work::File(f) => !f.writes(),
+            Work::Look { .. } => true,
+            Work::Custom { .. } => false,
+        };
+        looks && !self.held.iter().any(|h| h.0 == who)
+    }
+
     fn core_of(&self, who: &str) -> Option<&Core> {
         if who == self.core.session {
             Some(&self.core)
@@ -1497,7 +1533,7 @@ async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, Stri
 }
 
 /// A conversation as the runtime tells it takes many times its size for a moment, in small pieces,
-/// and the C library of Linux keeps that for good unless it is asked.
+/// and the C library, that of Linux above all, keeps that for good unless it is asked.
 fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -1506,6 +1542,14 @@ fn give_back() {
         }
         // SAFETY: it only gives pages back that hold nothing, and any thread may call it.
         unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: as above. No zone means all of them, and no goal as much as there is.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     }
 }
 

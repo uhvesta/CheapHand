@@ -1,12 +1,12 @@
 //! The server with real sessions: the Copilot runtime and a scripted model.
 
 use std::os::unix::fs::PermissionsExt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
     Command, Decision, Event, Happened, IntentState, IntentTo, Keep, OpenSession, PROTOCOL,
-    Permissions, RpcError, socket_path,
+    Permissions, RpcError, Verdict, socket_path,
 };
 use cheaphand_server::{Serving, serve, serve_in};
 use cheaphand_testkit::{Script, World, bash, call, says};
@@ -1430,6 +1430,36 @@ async fn a_session_is_unread_until_it_was_looked_at() {
     r.end(&f).await;
 }
 
+/// Whoever joins a session at work hears for how long that has gone on.
+#[tokio::test]
+async fn a_turn_says_how_long_it_has_gone_on() {
+    let Some(r) = Rig::new(Script::new([bash("sleep 9"), says("done")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let s = f.client.open(&r.new_session()).await.unwrap();
+    assert_eq!(s.works, 0);
+    f.ready().await;
+    let from = Instant::now();
+    f.say(&s.session, "one").await;
+    f.until(|e| matches!(e, Event::Busy)).await;
+    let seen = Instant::now();
+    f.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    let (least, other) = (seen.elapsed(), r.front().await);
+    let o = other.client.open(&r.again(&s.session)).await.unwrap();
+    let works = Duration::from_millis(o.works);
+    assert!(
+        works + Duration::from_millis(1) >= least && works <= from.elapsed(),
+        "{works:?}"
+    );
+    f.client.command(&s.session, &Command::Abort).await.unwrap();
+    f.idle().await;
+    let o = other.client.open(&r.again(&s.session)).await.unwrap();
+    assert_eq!(o.works, 0);
+    drop(other);
+    r.end(&f).await;
+}
+
 /// The chat beside a session, as a front end asks for it.
 fn beside(r: &Rig, main: &str, side: &str) -> OpenSession {
     OpenSession {
@@ -1456,6 +1486,56 @@ fn requests(r: &Rig, with: &str) -> Vec<String> {
 }
 
 const SIDE: &str = "This is a chat beside";
+
+/// What the user forbids in the session doesn't run by way of a chat beside it.
+#[tokio::test]
+async fn a_chat_beside_a_session_may_do_no_more_than_it() {
+    let script = Script::new([says("Hello.")]).when(SIDE, [bash("touch made"), says("Tried.")]);
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.w.set("permissions", json!("all"));
+    let mut f = r.front().await;
+    let main = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    let is = |p| move |e: &Event| matches!(e, Event::Mode { permissions, .. } if *permissions == p);
+    let mode = Command::Permissions {
+        mode: Permissions::Ask,
+    };
+    f.client.command(&main, &mode).await.unwrap();
+    f.until(is(Permissions::Ask)).await;
+    // Nothing was said there yet, so no file tells of it.
+    let o = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    let (_, ready) = f.until(|e| matches!(e, Event::Ready { .. })).await;
+    let asks_first = |e: &Event| matches!(e, Event::Ready { permissions, .. } if *permissions == Permissions::Ask);
+    assert!(asks_first(&ready), "{ready:?}");
+    f.client.leave(&o.session).await.unwrap();
+
+    let mode = Command::Permissions {
+        mode: Permissions::All,
+    };
+    f.client.command(&main, &mode).await.unwrap();
+    f.say(&main, "hi").await;
+    f.idle().await;
+    let deny = Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "bash(touch:*)".into(),
+        keep: Keep::Session,
+        remove: false,
+    };
+    f.client.command(&main, &deny).await.unwrap();
+    f.until(|e| matches!(e, Event::Rules { .. })).await;
+    let new = OpenSession {
+        anew: true,
+        ..beside(&r, &main, "side")
+    };
+    let o = f.client.open(&new).await.unwrap();
+    f.ready().await;
+    f.say(&o.session, "make it").await;
+    assert_eq!(f.idle().await, o.session);
+    assert!(!r.w.path("work/made").exists());
+    r.end(&f).await;
+}
 
 #[tokio::test]
 async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
@@ -2004,5 +2084,44 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
     assert_eq!(files_in(&r.w.path(&at)), before);
     let gone = f.client.open(&r.again("no-such")).await.unwrap_err();
     assert!(gone.message.contains("There is no session no-such"));
+    r.end(&f).await;
+}
+
+#[tokio::test]
+async fn what_an_agent_didnt_hear_before_its_session_was_closed_it_hears_after() {
+    let background = call(
+        "bash",
+        json!({"command": "echo one; sleep 60", "background": true}),
+    );
+    let script = Script::new([background, bash("sleep 60"), says("All in blue.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let o = OpenSession {
+        permissions: Some(Permissions::All),
+        ..r.new_session()
+    };
+    let id = f.client.open(&o).await.unwrap().session;
+    f.ready().await;
+    f.say(&id, "go").await;
+    f.until(|e| matches!(e, Event::ToolStart { args, .. } if args == "sleep 60"))
+        .await;
+    f.say(&id, "in blue").await;
+    let waits = |e: &Event, is: bool| matches!(e, Event::Queue { list, held } if *held == is && list.iter().any(|q| q.text == "in blue"));
+    f.until(|e| waits(e, false)).await;
+    f.client.close(&id).await.unwrap();
+    f.until(|e| matches!(e, Event::Stopped)).await;
+
+    f.seen.clear();
+    f.client.open(&r.again(&id)).await.unwrap();
+    f.until(|e| matches!(e, Event::Error { text, .. } if text.contains("wasn't finished")))
+        .await;
+    assert!(f.seen.iter().any(|(_, h)| waits(&h.event, true)));
+    f.say(&id, "please").await;
+    f.idle().await;
+    let sent = r.w.model.last("user", None);
+    assert!(sent.contains("in blue\nplease\n"), "{sent}");
+    assert!(sent.contains("`echo one; sleep 60`, ended when the session was closed"));
     r.end(&f).await;
 }

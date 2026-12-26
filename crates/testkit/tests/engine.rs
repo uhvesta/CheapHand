@@ -955,7 +955,7 @@ async fn long_texts_that_are_pasted() {
     s.turn(&second).await;
     let sent = w.model.last("user", None);
     assert!(sent.len() < 12_000, "{}", sent.len());
-    assert!(sent.contains("<pasted lines=\"200001\"") && sent.contains("\nThanks"));
+    assert!(sent.contains("<pasted lines=\"200000\"") && sent.contains("\nThanks"));
     // The rest is read without a question.
     assert!(
         !s.seen.iter().any(|h| is_permission(&h.event)),
@@ -2130,4 +2130,79 @@ async fn what_failed_before_it_said_anything_is_forgotten() {
     };
     assert!(handed(&w).is_empty());
     assert!(!w.path("home/sessions").join(session).exists());
+}
+
+/// The first copy of a big project takes seconds. Going back needs it only where something changes.
+#[tokio::test]
+async fn what_only_looks_does_not_wait_for_the_copy_of_the_files() {
+    let mut w = world!(Script::new([
+        says("Hi."),
+        bash("cat work.txt"),
+        call("read", json!({"path": "work.txt"})),
+        bash("echo new > work.txt; echo wrote"),
+        says("Done."),
+    ]));
+    w.set("profile", json!("lean"));
+    w.write("work/work.txt", "old");
+    let mut s = w.open().await;
+    s.turn("hi").await;
+    // Whoever copies holds this lock, so none is made until it is let go of.
+    let dir = std::fs::read_dir(w.path("home/snapshots"));
+    let dir = dir.unwrap().next().unwrap().unwrap().path();
+    let lock = std::fs::File::create(dir.join("cheaphand.lock")).unwrap();
+    lock.lock().unwrap();
+    s.say("go");
+    let is_end = |e: &Event| matches!(e, Event::ToolEnd { .. });
+    s.until(is_end).await;
+    s.until(is_end).await;
+    let ends = tool_ends(&s);
+    assert!(ends.iter().all(|t| t.contains("old")), "{}", s.told());
+    let is_write = |e: &Event| matches!(e, Event::ToolStart { args, .. } if args.contains("echo"));
+    s.until(is_write).await;
+    assert_eq!(w.read("work/work.txt"), "old");
+    lock.unlock().unwrap();
+    let changed = s.until(|e| matches!(e, Event::Changed { .. })).await;
+    let Event::Changed { files, .. } = changed.event else {
+        unreachable!()
+    };
+    assert_eq!((files.len(), &*files[0].path), (1, "work.txt"));
+    assert_eq!(w.read("work/work.txt"), "new\n");
+}
+
+/// Whoever counts on `/undo` hears once that it can't do that here, and it is tried again later.
+#[tokio::test]
+async fn that_a_project_is_too_big_for_copies_is_said_once() {
+    let write = || [bash("date >> new.txt"), says("Done.")];
+    let w = world!(Script::new([write(), write(), write()].concat()));
+    // Of 2.3 GB, none of which is on the disk.
+    let big = |i| w.path(&format!("work/big-{i}"));
+    for i in 0..220 {
+        let f = std::fs::File::create(big(i)).unwrap();
+        f.set_len(10_485_760).unwrap();
+    }
+    let said = |s: &cheaphand_testkit::Session| {
+        let notes = s.seen.iter().filter(
+            |h| matches!(&h.event, Event::Note { text } if text.starts_with("/undo and /rewind can't")),
+        );
+        notes.count()
+    };
+    for times in [1, 0] {
+        let mut s = w.open().await;
+        s.turn("go").await;
+        assert_eq!(said(&s), times, "{}", s.told());
+        s.close().await;
+    }
+    (0..220).for_each(|i| std::fs::remove_file(big(i)).unwrap());
+    let all = std::fs::read_dir(w.path("home/snapshots")).unwrap();
+    let mark = all
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "off"));
+    let mark = mark.unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+    let f = std::fs::File::options().write(true).open(&mark).unwrap();
+    f.set_modified(old).unwrap();
+    let mut s = w.open().await;
+    s.say("go");
+    s.until(|e| matches!(e, Event::Changed { .. })).await;
+    assert!(!mark.exists());
 }

@@ -83,6 +83,7 @@ impl Server for LiveServer {
                         Link::Up
                     }
                     News::Happened(session, h) => Link::Happened(session, h),
+                    News::Says(what) => Link::Says(what),
                     News::Cut(why, _) => Link::Cut(why),
                     News::Lost => Link::Lost,
                     News::Away(why) | News::Stuck(_, why) => Link::Unreachable(why),

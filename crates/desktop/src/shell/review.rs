@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, Window, div, px};
 
 use super::reach::Reach as _;
 use super::side::dealt;
-use super::{Shell, icon};
+use super::{Shell, icon, open_page};
 use crate::aside::{PageOf, Reading};
 use crate::desk::Action;
 use crate::look::Look;
@@ -208,7 +208,8 @@ impl Shell {
             )
             .when(!url.is_empty() && !narrow, |e| {
                 e.child(
-                    word("open-page", "Open on GitHub").on_click(move |_, _, cx| cx.open_url(&url)),
+                    word("open-page", "Open on GitHub")
+                        .on_click(move |_, _, cx| open_page(&url, cx)),
                 )
             })
             .into_any_element()

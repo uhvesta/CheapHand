@@ -1,6 +1,7 @@
 //! The sessions that Copilot CLI keeps. They are only read: whoever goes on with one goes on in a
 //! copy, since the CLI may have it open and writes to the same files.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -13,7 +14,7 @@ use thiserror::Error;
 
 use crate::config::{Env, write_whole};
 use crate::json::Json;
-use crate::store::{Origin, SessionInfo, load_session, now_ms, save_session, time_of};
+use crate::store::{Known, Mark, Origin, SessionInfo, load_session, now_ms, save_session, time_of};
 
 /// How a session came to be that goes on with one of Copilot CLI's.
 pub const FROM_CLI: &str = "copilot";
@@ -130,18 +131,33 @@ fn read(dir: &Path) -> Option<Result<Foreign, CantCopy>> {
     }))
 }
 
+static SEEN: Known<(Mark, Mark), Seen> = Known::new();
+
+/// What a list says of one: `None` for one that it leaves out, and nothing in it for one that can't be
+/// read.
+type Seen = Option<Option<Foreign>>;
+
+fn seen(dir: &Path) -> Seen {
+    let mark = |f: &str| Mark::of(&dir.join(f));
+    let marks = mark("workspace.yaml").zip(mark("events.jsonl"));
+    SEEN.get(dir, marks, || read(dir).map(Result::ok))
+}
+
 /// The sessions of Copilot CLI, the latest first, and how many there are that can't be read. Those
 /// that a session here went on with are left out until the CLI writes to them again.
 pub fn list_foreign(env: &Env, home: &Path, known: &[SessionInfo]) -> (Vec<Foreign>, usize) {
     let (mut out, mut lost) = (Vec::new(), 0);
-    for e in fs::read_dir(kept_in(env)).into_iter().flatten().flatten() {
-        let id = e.file_name().to_string_lossy().into_owned();
+    let dirs = fs::read_dir(kept_in(env)).into_iter().flatten().flatten();
+    let dirs: HashSet<_> = dirs.map(|e| e.path()).collect();
+    SEEN.keep(dirs.len(), |d| dirs.contains(d));
+    for d in &dirs {
+        let id = d.file_name().unwrap_or_default().to_string_lossy();
         if !is_name(&id) || crate::store::session_dir(home, &id).exists() {
             continue;
         }
-        match read(&e.path()) {
-            Some(Ok(f)) => out.push(f),
-            Some(Err(_)) => lost += 1,
+        match seen(d) {
+            Some(Some(f)) => out.push(f),
+            Some(None) => lost += 1,
             None => {}
         }
     }
@@ -149,7 +165,7 @@ pub fn list_foreign(env: &Env, home: &Path, known: &[SessionInfo]) -> (Vec<Forei
         let mut copies = known.iter().filter(|k| is_copy_of(k, &f.id));
         !copies.any(|k| k.created >= f.used)
     });
-    out.sort_by_key(|f| std::cmp::Reverse(f.used));
+    out.sort_by(|a, b| (b.used, &a.id).cmp(&(a.used, &b.id)));
     (out, lost)
 }
 
@@ -253,7 +269,11 @@ fn copy_events(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<(Strin
         }
         let kind = |k: &str| line.starts_with(format!("{{\"type\":\"{k}\"").as_bytes());
         if first || kind("session.model_change") || kind("session.resume") {
-            let mut v: Value = serde_json::from_slice(&line)?;
+            let mut v = match serde_json::from_slice(&line) {
+                Err(e) if first => return Err(e.into()),
+                // The runtime passes over a damaged line too.
+                v => v.unwrap_or(Value::Null),
+            };
             let d = v.at("data");
             let new_model = [d.text("newModel"), d.text("selectedModel")].concat();
             if !new_model.is_empty() {
@@ -297,6 +317,8 @@ mod tests {
 
     const START: &str = r#"{"type":"session.start","data":{"sessionId":"ID","version":1,"selectedModel":"m-1","reasoningEffort":"low","context":{"cwd":"/w"}},"id":"e1"}"#;
 
+    const DAMAGED: &str = r#"{"type":"session.model_change","data":{"newM"#;
+
     fn make(all: &Path, id: &str, record: &str, events: &str) {
         let d = all.join(id);
         fs::create_dir_all(d.join("files")).unwrap();
@@ -334,7 +356,7 @@ mod tests {
             &all,
             "a",
             record,
-            &format!("{START}\n{change}\n{{\"type\":\"user.mes"),
+            &format!("{START}\n{change}\n{DAMAGED}\n{{\"type\":\"user.mes"),
         );
         fs::write(all.join("a/inuse.12.lock"), "12").unwrap();
         fs::write(all.join("a/files/plan.md"), "# Plan").unwrap();
@@ -383,7 +405,7 @@ mod tests {
             events.contains(&new) && !events.contains("\"a\""),
             "{events}"
         );
-        assert_eq!(events.lines().count(), 2);
+        assert_eq!(events.lines().count(), 3);
         let record = fs::read_to_string(to.join("workspace.yaml")).unwrap();
         assert!(record.starts_with(&format!("id: {new}\n")), "{record}");
         assert!(record.contains("  id: x\n") && !record.contains("github"));

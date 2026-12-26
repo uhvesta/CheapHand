@@ -181,10 +181,35 @@ async fn a_session_about_a_pull_request() {
     let why = f.call("pull.update", json!({"session": s})).await;
     assert!(why.unwrap_err().contains("aren't committed"));
     std::fs::remove_file(Path::new(&cwd).join("mine")).unwrap();
+    // The agent's commands may write there from within a sandbox, and this is outside of it.
+    let ran = w.path("ran");
+    let names = |line: &str| format!("touch {}; {line}", ran.display());
+    let config = |key: &str, value: &str| {
+        let mut c = std::process::Command::new("git");
+        c.args(["-C", &cwd, "config", key, value]);
+        assert!(c.status().unwrap().success());
+    };
+    for (key, program) in [
+        ("remote.origin.uploadpack", names("git-upload-pack")),
+        ("filter.x.smudge", names("cat")),
+        ("filter.x.clean", names("cat")),
+        ("core.fsmonitor", names("true")),
+    ] {
+        config(key, &program);
+    }
+    let attributes = Path::new(&cwd).join(".git/info/attributes");
+    std::fs::write(attributes, "* filter=x\n").unwrap();
+    config("protocol.ext.allow", "always");
+    let elsewhere = format!("ext::touch {}", ran.display());
+    config("remote.origin.url", &elsewhere);
+    let why = f.call("pull.update", json!({"session": s})).await;
+    assert!(why.unwrap_err().contains("can't be fetched"));
+    config("remote.origin.url", "https://github.com/acme/shop.git");
     f.call("pull.update", json!({"session": s})).await.unwrap();
     let p = f.pull(|p| p.newer == 0).await;
     assert_eq!(p.head, p.latest);
     assert_eq!(read(&cwd, "src/cart.rs"), "// new\n");
+    assert!(!ran.exists());
     f.turn(&s, "And now?").await;
     let last = w.model.asked().last().unwrap().to_string();
     assert!(last.contains("has new commits, and the checkout is at"));

@@ -51,7 +51,7 @@ use self::room::Drawer;
 use self::talk::Pane;
 use crate::aside::Purpose;
 use crate::beside::What;
-use crate::desk::{Action, Desk, Desking, Do};
+use crate::desk::{Action, Desk, Desking, Do, SettingsPage};
 use crate::look::{Look, SANS};
 use crate::marks::Marks;
 use crate::pair::Pairing;
@@ -333,6 +333,10 @@ pub struct Shell {
     at_side: bool,
     /// Sub-agents that wait for their user.
     asking: Vec<String>,
+    /// The question of the conversation, and that of the one beside.
+    asking_at: [below::Asking; 2],
+    /// How high the part with the conversation is.
+    high: f32,
     /// What is marked of the text that isn't in a box, and whether the mouse is held where that
     /// scrolls.
     pub(crate) marks: Marks,
@@ -566,6 +570,8 @@ impl Shell {
             at_beside: false,
             at_side: false,
             asking: Vec::new(),
+            asking_at: Default::default(),
+            high: 800.,
             marks: Marks::default(),
             scrolls: false,
             drawn: RefCell::new(None),
@@ -1150,6 +1156,24 @@ impl Shell {
         self.act(it, window, cx);
     }
 
+    /// The page in view has a box of its own to look for something.
+    fn on_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (settings, archive) = { &self.store }.with_state(|d| {
+            let all = |s: &SettingsPage| s.kind.is_none();
+            (d.settings.as_ref().map(all), d.archive.is_some())
+        });
+        let seek = match settings {
+            Some(true) => {
+                self.stops.go(px(0.));
+                &self.seek_settings
+            }
+            Some(false) => return,
+            None if archive => &self.seek_archive,
+            None => return self.act(Do::Find, window, cx),
+        };
+        seek.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     fn on_send_later(&mut self, _: &SendLater, window: &mut Window, cx: &mut Context<Self>) {
         self.act(Do::Submit { queue: true }, window, cx);
     }
@@ -1302,6 +1326,18 @@ fn is_dark(window: &Window) -> bool {
     )
 }
 
+/// Opens a page in the browser. The model or another machine may have written the address, so nothing
+/// but pages opens: any other kind could start a program here.
+fn open_page(url: &str, cx: &gpui::App) {
+    if is_page(url) {
+        cx.open_url(url);
+    }
+}
+
+fn is_page(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 /// A picture of the program's own, in the color of the text around it unless it gets another.
 fn icon(name: &'static str, size: f32) -> gpui::Svg {
     svg()
@@ -1317,6 +1353,10 @@ impl Render for Shell {
         let l = self.look;
         self.mind_drawer(window);
         let (sidebar, panel, _) = self.split(window);
+        self.high = f32::from(window.viewport_size().height);
+        if self.store.with_state(|d| d.terminal_in_view().is_some()) {
+            self.high -= terminal::high(window);
+        }
         let act = |it: Do| {
             cx.listener(move |this: &mut Self, (), window, cx| this.act(it.clone(), window, cx))
         };
@@ -1324,7 +1364,7 @@ impl Render for Shell {
             act(Do::Slash("settings".into())),
             act(Do::Slash("model".into())),
         );
-        let (find, earlier) = (act(Do::Find), act(Do::Earlier));
+        let earlier = act(Do::Earlier);
         let (mode, permissions) = (act(Do::NextMode), act(Do::NextPermissions));
         let behind = act(Do::Background);
         div()
@@ -1407,7 +1447,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Down, window, cx| this.on_step(false, window, cx)))
             .on_action(move |_: &Settings, window, cx| settings(&(), window, cx))
             .on_action(move |_: &Models, window, cx| models(&(), window, cx))
-            .on_action(move |_: &Find, window, cx| find(&(), window, cx))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.on_find(window, cx)))
             .on_action(move |_: &Earlier, window, cx| earlier(&(), window, cx))
             .on_action(move |_: &NextMode, window, cx| mode(&(), window, cx))
             .on_action(move |_: &NextPermissions, window, cx| permissions(&(), window, cx))
@@ -1520,5 +1560,25 @@ impl Render for Shell {
             )
             .children(self.palette(window, cx))
             .children(self.ssh(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_page;
+
+    #[test]
+    fn only_pages_open_in_the_browser() {
+        assert!(is_page("https://github.com/a/b/pull/1") && is_page("http://localhost:3000"));
+        for bad in [
+            "",
+            "file:///x.desktop",
+            "httpx://a",
+            "vscode://a",
+            "/bin/x",
+            "javascript:x",
+        ] {
+            assert!(!is_page(bad), "{bad}");
+        }
     }
 }

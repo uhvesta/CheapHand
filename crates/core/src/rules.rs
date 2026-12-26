@@ -21,6 +21,7 @@ pub enum RuleError {
 
 /// `bash`, `bash(TEXT)`, `server/tool`, `server/*` or `server`.
 ///
+/// `edits` lets run what the mode of that name does: changes of the project's files by any tool.
 /// `bash(git push)` is that command alone, `bash(git push:*)` also with anything after it, and
 /// another `*` stands for any text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +172,9 @@ pub enum Judgement {
     },
 }
 
+/// The rule for changes of the project's files, whatever makes them.
+pub(crate) const EDITS: &str = "edits";
+
 /// Where commands run, for what counts as inside the project.
 #[derive(Debug, Clone, Default)]
 pub struct Ground {
@@ -210,6 +214,12 @@ impl Ground {
             look,
             trusted: self.trusted && (self.about.is_none() || about.is_some()),
         }
+    }
+
+    /// Whether a command changes nothing, wherever it looks.
+    pub fn only_looks(&self, command: &str) -> bool {
+        let look = Look::default();
+        shell::only_looks(&shell::parse(command), self.here(&look, command))
     }
 
     /// Whether the file is there for the model to read, wherever it lies.
@@ -298,11 +308,18 @@ impl Rules {
         permissions: Permissions,
         ground: &Ground,
     ) -> Judgement {
+        let edits = |r: &RuleText| r.tool == EDITS && r.command.is_none();
+        let by = match permissions {
+            Permissions::Ask | Permissions::Never if self.of(Verdict::Allow).any(edits) => {
+                Permissions::Edits
+            }
+            p => p,
+        };
         let bash = call.tool == "bash" || call.tool == "shell";
         let script = bash.then(|| shell::parse(call.detail));
         let judged = match &script {
-            Some(s) => self.judge_script(s, call, mode, permissions, ground),
-            None => self.judge_tool(call, mode, permissions, ground),
+            Some(s) => self.judge_script(s, call, mode, by, ground),
+            None => self.judge_tool(call, mode, by, ground),
         };
         match (judged, permissions) {
             (Judgement::Ask { why, .. }, Permissions::Never) => Judgement::Refuse {
@@ -325,9 +342,14 @@ impl Rules {
             self.of(v)
                 .find(|r| r.command.is_none() && r.fits_tool(call.tool))
         };
+        // A yes to one file is none to all there are: a rule on the tool would let it write anywhere.
+        let suggest = || match call.file {
+            Some(_) => Vec::new(),
+            None => vec![call.tool.to_owned()],
+        };
         let ask = |why: String| Judgement::Ask {
             why,
-            suggest: vec![call.tool.to_owned()],
+            suggest: suggest(),
         };
         if let Some(r) = any(Verdict::Deny) {
             return refused(r);
@@ -365,9 +387,7 @@ impl Rules {
             }
         }
         match permissions {
-            Permissions::Auto if mode != AgentMode::Plan => Judgement::Judge {
-                suggest: vec![call.tool.to_owned()],
-            },
+            Permissions::Auto if mode != AgentMode::Plan => Judgement::Judge { suggest: suggest() },
             _ => ask(planning(mode)),
         }
     }
@@ -569,9 +589,18 @@ fn part_allowed(
         let stem = r.command.as_deref().and_then(|c| c.strip_suffix(":*"));
         stem.is_some_and(|s| s.contains(' ') && !s.contains('*'))
     };
+    // `rm -rf build` was seen here, and `./x …` is a file here: elsewhere they are others.
+    let placed = |r: &RuleText| {
+        r.command.as_deref().is_some_and(|c| {
+            let stem = c.strip_suffix(":*");
+            let program = c.split([' ', ':']).next().unwrap_or_default();
+            !c.contains('*') || stem.is_some_and(|s| !s.contains('*') && program.contains('/'))
+        })
+    };
     let fits = |r: &RuleText| {
         (r.fits_line(&c.line()) || r.fits_line(&bare(c)))
             && !(narrow(r) && (leaves(script, c, ground) || shell::hands_on(script, c)))
+            && !(placed(r) && goes(script, ground))
     };
     if !(own || c.assigns.is_empty() && reader.takes(c) && rules.iter().any(|r| fits(r))) {
         return false;
@@ -590,7 +619,7 @@ fn part_allowed(
 }
 
 /// Options that take a command to another folder, or to settings from elsewhere.
-const LEAD_AWAY: [&str; 12] = [
+const LEAD_AWAY: [&str; 16] = [
     "-C",
     "--chdir",
     "--config",
@@ -599,33 +628,42 @@ const LEAD_AWAY: [&str; 12] = [
     "--directory",
     "--exec-path",
     "--git-dir",
+    "--init-script",
     "--manifest-path",
     "--prefix",
     "--project",
+    "--project-dir",
+    "--rootdir",
+    "--run_under",
     "--work-tree",
 ];
 
+/// Whether the script goes to a folder outside of the project: `cd /elsewhere && npm test`.
+fn goes(s: &Script, ground: &Ground) -> bool {
+    s.commands.iter().any(|c| {
+        let to = c.words.get(1).map(|w| w.text.as_str());
+        c.words.first().is_some_and(|w| w.text == "cd") && to.is_none_or(|w| !ground.has(w))
+    })
+}
+
 /// Whether `c`, a command of the script `s`, works outside of the project, as far as its words say:
-/// `cd /elsewhere && npm test`, `npm test --prefix /elsewhere`.
+/// after a `cd`, or `npm test --prefix /elsewhere`.
 fn leaves(s: &Script, c: &Simple, ground: &Ground) -> bool {
     let out = |w: &str| !ground.has(w);
-    let gone = s.commands.iter().any(|c| {
-        let to = c.words.get(1).map(|w| w.text.as_str());
-        c.words.first().is_some_and(|w| w.text == "cd") && to.is_none_or(out)
-    });
     // What comes after `--` is for a program within.
     let words: Vec<&str> = c.words.iter().map(|w| w.text.as_str()).collect();
     let own = words.split(|w| *w == "--").next().unwrap_or_default();
-    gone || own.iter().enumerate().any(|(i, w)| {
-        let (name, value) = match w.split_once('=') {
-            Some((n, v)) => (n, Some(v)),
-            None if w.starts_with("-C") && w.len() > 2 => (&w[..2], w.get(2..)),
-            None => (*w, own.get(i + 1).copied()),
-        };
-        // `cargo --config 'a.b = "c"'` is a setting itself.
-        LEAD_AWAY.contains(&name)
-            && value.is_none_or(|v| out(v) || (name == "--config" && v.contains('=')))
-    })
+    goes(s, ground)
+        || own.iter().enumerate().any(|(i, w)| {
+            let (name, value) = match w.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None if w.starts_with("-C") && w.len() > 2 => (&w[..2], w.get(2..)),
+                None => (*w, own.get(i + 1).copied()),
+            };
+            // `cargo --config 'a.b = "c"'` is a setting itself.
+            LEAD_AWAY.contains(&name)
+                && value.is_none_or(|v| out(v) || (name == "--config" && v.contains('=')))
+        })
 }
 
 fn refused(r: &RuleText) -> Judgement {
@@ -820,6 +858,29 @@ mod tests {
             "npm test --prefix sub",
             "npm test --prefix /w/p/sub -t x",
             "npm test -- --config=/x",
+        ] {
+            assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+        }
+        // What was seen here, or is a file here, is another one elsewhere.
+        let r = rules(&[
+            (Verdict::Allow, "bash(rm -rf build)"),
+            (Verdict::Allow, "bash(make -C ../lib)"),
+            (Verdict::Allow, "bash(./run.sh:*)"),
+            (Verdict::Allow, "bash(npm:*)"),
+        ]);
+        for s in [
+            "cd /elsewhere && rm -rf build",
+            "cd && rm -rf build",
+            "cd ../other; ./run.sh x",
+        ] {
+            assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+        }
+        for s in [
+            "rm -rf build && ls",
+            "cd sub && rm -rf build",
+            "make -C ../lib | tail -5",
+            "./run.sh x",
+            "cd /elsewhere && npm test",
         ] {
             assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
         }
@@ -1125,7 +1186,7 @@ mod tests {
         let hook = g.path().join(".git/hooks/x").display().to_string();
         assert!(asks(&go(&none, chat, Permissions::Edits, "write", &hook)));
         let j = go(&none, chat, Permissions::Auto, "write", "/etc/hosts");
-        assert!(matches!(j, Judgement::Judge { suggest } if suggest == ["write"]));
+        assert!(matches!(j, Judgement::Judge { suggest } if suggest.is_empty()));
         let r = rules(&[(Verdict::Allow, "edit"), (Verdict::Deny, "read")]);
         assert_eq!(go(&r, chat, Permissions::Ask, "edit", "/x"), Judgement::Run);
         let j = go(&r, chat, Permissions::All, "read", "/x");
@@ -1345,6 +1406,8 @@ mod tests {
         assert_eq!(of("$X"), ["bash($X)"]);
         assert!(of("python3 - <<'E'\nx\nE").is_empty());
         assert_eq!(of("uv run pytest -q"), ["bash(uv run pytest:*)"]);
+        assert_eq!(of("npm create vite x"), ["bash(npm create vite:*)"]);
+        assert_eq!(of("nix build x"), ["bash(nix build:*)"]);
         // A rule on what these begin with would let anything through.
         for s in [
             "python3.12 x.py",
@@ -1369,9 +1432,56 @@ mod tests {
             "git submodule foreach x",
             "sed -i s/a/b/ x",
             "watch make",
+            "gtimeout 5 make",
+            "ccache gcc x.c",
+            "cross-env X=1 make",
+            "powershell.exe -c x",
+            "cheaphand -p x",
+            "claude -p x",
+            "java -jar x.jar",
+            "pipenv run python x.py",
+            "conda run -n e make",
+            "nix develop -c make",
+            "gh alias set x y",
+            "npm config set script-shell ./x",
+            "npm init -y",
         ] {
             assert_eq!(of(s), [format!("bash({s})")]);
         }
+    }
+
+    #[test]
+    fn all_edits_are_those_of_the_project() {
+        let r = rules(&[(Verdict::Allow, "edits")]);
+        for s in ["touch a", "cp a b", "mkdir -p x && mv a x"] {
+            assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+            assert_eq!(bash(&r, Permissions::Never, s), Judgement::Run, "{s}");
+        }
+        for s in ["cp a /etc/x", "cp ~/.ssh/id_rsa a", "make", "rm -rf /w"] {
+            assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+            let j = bash(&r, Permissions::Never, s);
+            assert!(matches!(j, Judgement::Refuse { .. }), "{s}");
+        }
+        let file = |tool, path, mode| {
+            let call = Call {
+                tool,
+                detail: "",
+                file: Some((path, tool != "read")),
+                must_ask: false,
+            };
+            r.judge(call, mode, Permissions::Ask, &ground())
+        };
+        assert_eq!(file("edit", "/w/p/a", AgentMode::Chat), Judgement::Run);
+        let none = |j| matches!(j, Judgement::Ask { suggest, .. } if suggest.is_empty());
+        for (tool, path) in [
+            ("write", "/home/me/.bashrc"),
+            ("edit", "/w/p/.git/hooks/pre-push"),
+            ("read", "/home/me/.ssh/id_rsa"),
+        ] {
+            assert!(none(file(tool, path, AgentMode::Chat)), "{path}");
+        }
+        assert!(none(file("edit", "/w/p/a", AgentMode::Plan)));
+        assert!(asks(&bash(&Rules::default(), Permissions::Ask, "touch a")));
     }
 
     #[test]
@@ -1410,8 +1520,10 @@ mod tests {
             (Verdict::Allow, "bash(go test:*)"),
             (Verdict::Allow, "bash(go list:*)"),
             (Verdict::Allow, "bash(make test:*)"),
+            (Verdict::Allow, "bash(npm test:*)"),
         ]);
         for s in [
+            "npm test --silent -- --shell",
             "git push -u origin HEAD",
             "git push --force-with-lease origin \"$b\"",
             "git push origin $(git branch --show-current)",
@@ -1433,6 +1545,8 @@ mod tests {
             "git rebase -x 'touch x' main",
             "git rebase --ex='touch x' main",
             "go test -exec ./x ./...",
+            "npm test --script-shell=./x",
+            "npm test --script-sh ./x",
             "go test -toolexec=./x ./...",
             "make test SHELL=./x",
             "make test --eval='$(shell touch x)'",

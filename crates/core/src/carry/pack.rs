@@ -352,7 +352,7 @@ fn write(
     for (s, _) in &all {
         let root = root_of(home, &s.cwd);
         let n = roots.iter().position(|r| *r == root).unwrap_or(0);
-        let t = Turns::load(home, &s.id);
+        let (t, _) = Turns::load(home, &s.id);
         let trees = t.trees();
         index.sessions.push(Packed {
             id: s.id.clone(),

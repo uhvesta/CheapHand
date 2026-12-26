@@ -6,6 +6,7 @@ use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window, div, px};
 
 use super::side::{color_of, dot};
 use super::{Shell, icon};
+use crate::aside::Purpose;
 use crate::desk::Action;
 
 const ROW: f32 = 34.;
@@ -65,7 +66,12 @@ impl Shell {
                 )
         });
         let lines: Vec<_> = lines.collect();
-        let nothing = empty && !p.text.trim().is_empty();
+        let nothing = if p.text.trim().is_empty() {
+            (p.purpose == Purpose::Agents).then_some("This session has none.")
+        } else {
+            Some("Nothing fits.")
+        };
+        let nothing = nothing.filter(|_| empty);
         let key = |k: &'static str, what: &'static str| div().flex().gap_1().child(k).child(what);
         let inner = div()
             .key_context("Palette")
@@ -121,15 +127,7 @@ impl Shell {
             .when(!lines.is_empty(), |e| {
                 e.child(div().p(px(6.)).children(lines))
             })
-            .when(nothing, |e| {
-                e.child(
-                    div()
-                        .px_4()
-                        .py_3()
-                        .text_color(l.faint)
-                        .child("Nothing fits."),
-                )
-            })
+            .children(nothing.map(|why| div().px_4().py_3().text_color(l.faint).child(why)))
             .child(
                 div()
                     .min_h(px(32.))

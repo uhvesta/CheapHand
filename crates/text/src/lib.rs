@@ -15,5 +15,5 @@ pub use pastes::{
     without_pastes,
 };
 pub use words::{
-    bytes, count, credits, cut, cut_bytes, duration, first_line, one_line, plural, span, tilde,
+    ago, bytes, count, credits, cut, cut_bytes, duration, first_line, one_line, plural, span, tilde,
 };

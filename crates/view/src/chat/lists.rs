@@ -1,7 +1,7 @@
 //! The lists of what a session has: modes and rules, servers, background commands, schedules.
 
 use cheaphand_protocol::{
-    AgentMode, Command, Keep, McpServer, Permissions, Rule, Schedule, Verdict,
+    AgentMode, Command, Keep, McpServer, Permissions, Rule, Schedule, TaskInfo, Verdict,
 };
 use cheaphand_text::{first_line, plural, span, tilde};
 
@@ -29,6 +29,7 @@ fn said(v: Verdict) -> &'static str {
 /// The tools that a word alone means.
 const TOOLS: &[&str] = &[
     "bash",
+    "edits",
     "shell",
     "edit",
     "write",
@@ -37,20 +38,65 @@ const TOOLS: &[&str] = &[
     "web_search",
 ];
 
+/// How a command begins, as rules see it: without its quotes. An error where no rule would fit it.
+fn begins(text: &str) -> Result<String, &'static str> {
+    // Some put the whole command into quotes.
+    let of = |q: char| text.strip_prefix(q)?.strip_suffix(q);
+    let whole = ['"', '\'', '`'].into_iter().find_map(of);
+    let text = whole
+        .filter(|t| t.contains(' ') && !t.contains(['"', '\'', '`']))
+        .unwrap_or(text);
+    let (mut out, mut quote) = (String::new(), None);
+    let mut all = text.chars().peekable();
+    while let Some(c) = all.next() {
+        let runs = c == '`' || c == '$' && all.peek() == Some(&'(');
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"' | '\'') => quote = Some(c),
+            (None | Some('"'), '\\') => out.extend(all.next()),
+            _ if runs && quote != Some('\'')
+                || quote.is_none() && matches!(c, ';' | '&' | '|' | '<' | '>' | '\n') =>
+            {
+                return Err(
+                    "A rule is about one command by itself, without signs such as && or | or >. Write one for each command.",
+                );
+            }
+            (_, c) => out.push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err("A quote in it has no end.");
+    }
+    if out.split_once('=').is_some_and(|(name, _)| is_name(name)) {
+        return Err(
+            "Begin with the program. What is set before it, as in X=1 make, is asked about.",
+        );
+    }
+    Ok(out)
+}
+
 /// The rule in what the user wrote, which mostly is how a command begins.
-fn rule_of(text: &str, is_server: impl Fn(&str) -> bool) -> String {
+fn rule_of(text: &str, is_server: impl Fn(&str) -> bool) -> Result<String, &'static str> {
     if let Some(tool) = text.strip_prefix("tool ") {
-        return tool.trim().to_owned();
+        return Ok(tool.trim().to_owned());
     }
     // What is wrong with one is told by who reads it.
     let is_rule = text.split_once('(').is_some_and(|(tool, _)| is_name(tool));
     let of_server = text
         .split_once('/')
         .is_some_and(|(s, t)| is_server(s) && (t == "*" || is_name(t)));
-    if is_rule || of_server || TOOLS.contains(&text) {
-        return text.to_owned();
+    if let Some(tool) = TOOLS.iter().find(|t| t.eq_ignore_ascii_case(text)) {
+        return Ok((*tool).to_owned());
     }
-    format!("bash({}:*)", text.trim_end_matches([' ', '*', ':']))
+    if is_rule || of_server {
+        return Ok(text.to_owned());
+    }
+    let begins = begins(text)?;
+    Ok(match begins.trim_end_matches([' ', '*', ':']) {
+        // A star alone would be every command there is.
+        "" => String::new(),
+        b => format!("bash({b}:*)"),
+    })
 }
 
 fn is_name(s: &str) -> bool {
@@ -160,17 +206,21 @@ impl Chat {
             "everywhere" | "user" => (Keep::User, more.trim()),
             _ => (Keep::Session, rest),
         };
+        let known = |s: &str| {
+            self.servers.iter().any(|v| v.name == s)
+                || self.folder.mcp_servers.iter().any(|v| v == s)
+        };
+        let rule = match rule_of(rule, known) {
+            Ok(r) if rule != "tool" => r,
+            Ok(_) => String::new(),
+            Err(why) => return self.error(why),
+        };
         if rule.is_empty() {
             let v = verdict(v);
             return self.error(format!(
                 "Write the command behind it, such as /{v} npm test, or a tool, such as /{v} edit."
             ));
         }
-        let known = |s: &str| {
-            self.servers.iter().any(|v| v.name == s)
-                || self.folder.mcp_servers.iter().any(|v| v == s)
-        };
-        let rule = rule_of(rule, known);
         let text = format!("{} {}, {}.", said(v), plain_rule(&rule), self.kept_in(keep));
         self.tell_open(Command::Rule {
             verdict: v,
@@ -357,6 +407,19 @@ impl Chat {
     }
 
     // ------------------------------------------------------------ what goes on by itself
+
+    /// The server tells of a command when it begins, and not how long it runs meanwhile.
+    pub(super) fn tasks_are(&mut self, mut list: Vec<TaskInfo>) {
+        let live = self.ready && !self.is_past();
+        for t in &mut list {
+            t.ms = match self.tasks.iter().find(|o| o.id == t.id) {
+                Some(old) => old.ms,
+                None if live => self.now,
+                None => 0,
+            };
+        }
+        self.tasks = list;
+    }
 
     /// Shows what a command in the background wrote so far, or once it has ended the call that
     /// started it.

@@ -195,7 +195,9 @@ impl Screen {
         }
         if let Some(why) = &c.cut {
             let why = why.trim_end_matches('.');
-            let text = if why.is_empty() {
+            let text = if c.host.is_empty() {
+                why.to_owned()
+            } else if why.is_empty() {
                 format!("Connecting to {} again", c.host)
             } else {
                 format!("Connecting to {} again: {why}", c.host)

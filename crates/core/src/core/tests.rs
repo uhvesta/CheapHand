@@ -117,10 +117,9 @@ impl Play {
             .iter()
             .position(is_send)
             .unwrap_or_else(|| panic!("nothing was sent: {:?}", self.calls));
-        self.calls.remove(at).params["prompt"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        let sent = self.calls.remove(at);
+        self.act(|c, now, fx| c.reply(Ask::Send, Ok(json!({})), now, fx));
+        sent.params["prompt"].as_str().unwrap().to_owned()
     }
 
     fn nothing_sent(&self) -> bool {
@@ -491,6 +490,187 @@ fn a_session_whose_last_turn_was_cut_off_says_so_and_goes_on() {
     for whole in [json!([said, bash, done]), json!([said, bash, stopped])] {
         assert!(!cut(&resumed(whole)));
     }
+}
+
+/// Opens the session of `p` again, with these events in its record.
+fn again(p: Play, events: &Value) -> Play {
+    let mut p = p;
+    let mut core = Core::new(p.core.opts.clone(), p.core.session.clone(), true);
+    core.ground = p.core.ground.clone();
+    core.owes(p.core.owed());
+    p.core = core;
+    p.calls.clear();
+    p.events.clear();
+    p.act(|c, _, fx| c.start(fx));
+    opened(&mut p, "byok/m");
+    p.reply(|a| *a == Ask::History, json!({"events": events}));
+    p.reply(|a| matches!(a, Ask::Tools { .. }), json!({}));
+    p.reply(|a| matches!(a, Ask::Room { .. }), json!({}));
+    p
+}
+
+#[test]
+fn a_message_that_was_sent_without_a_sign_in_is_kept() {
+    let was = json!([
+        {"type": "user.message", "id": "u", "data": {"content": "hello"}},
+        {"type": "assistant.message", "id": "b", "data": {"content": "Hi."}},
+    ]);
+    let nobody = json!({"errorType": "authentication", "errorCode": "no_account", "message": "This session is not signed in."});
+    let mut p = Play::new(|_| {});
+    p.say("fix it");
+    assert_eq!(p.sent(), "fix it");
+    p.event("session.error", nobody.clone());
+    p.event("session.idle", json!({}));
+    p.tell(Command::Retry);
+    assert_eq!(p.sent(), "fix it");
+    p.event("session.error", nobody);
+    p.event("session.idle", json!({}));
+
+    let said = |p: &Play| {
+        p.events.contains(&Event::User {
+            text: "fix it".into(),
+        })
+    };
+    let mut p = again(p, &was);
+    assert!(said(&p));
+    p.say("and test it");
+    assert_eq!(p.sent(), "fix it\n\nand test it");
+    p.turn("fix it\n\nand test it");
+    // One that the model has isn't told again, whatever goes wrong after it.
+    p.event(
+        "session.error",
+        json!({"message": "no quota", "errorType": "quota"}),
+    );
+    p.event("session.idle", json!({}));
+    p.tell(Command::Retry);
+    assert!(p.sent().contains("look before you do anything again"));
+    assert!(!said(&again(p, &was)));
+}
+
+#[test]
+fn what_the_agent_didnt_hear_waits_for_it_in_the_record() {
+    let mut p = Play::new(|_| {});
+    assert_eq!(p.core.owed(), Owed::default());
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.say("in blue");
+    p.tell(Command::Prompt {
+        text: "later".into(),
+        queue: true,
+    });
+    let bg = Started {
+        call: "c".into(),
+        id: "bg-1".into(),
+        command: "make".into(),
+        log: "/log".into(),
+    };
+    p.act(|c, now, fx| c.task_started(&bg, "", now, fx));
+    // The one that the model has isn't in it.
+    let owed = p.core.owed();
+    assert_eq!(owed.waits, ["in blue", "later"]);
+    assert!(p.core.is_unfinished());
+
+    let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+    core.ground = p.core.ground.clone();
+    core.owes(owed.clone());
+    assert_eq!(core.owed(), owed);
+    p.core = core;
+    p.calls.clear();
+    p.events.clear();
+    p.act(|c, _, fx| c.start(fx));
+    opened(&mut p, "byok/m");
+    p.reply(|a| *a == Ask::History, json!({"events": []}));
+    let held = |e: &Event| matches!(e, Event::Queue { list, held: true } if list.len() == 2);
+    assert!(p.events.iter().any(held) && p.nothing_sent());
+    p.say("now");
+    let sent = p.sent();
+    assert!(sent.starts_with("in blue\n"), "{sent}");
+    assert!(sent.contains("`make`, ended when the session was closed"));
+    assert!(sent.contains("in /log"));
+    p.turn(&sent);
+    assert_eq!(p.core.owed().waits, ["later\nnow"]);
+    p.event("user.message", json!({"content": "later\n\nnow"}));
+    p.event("user.message", json!({"content": "later\nnow"}));
+    assert_eq!(p.core.owed(), Owed::default());
+}
+
+#[test]
+fn a_stopped_turn_is_over_also_where_the_conversation_doesnt_say() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.tell(Command::Abort);
+    p.event("session.idle", json!({"aborted": true}));
+    assert!(!p.core.is_unfinished());
+    let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+    core.ground = p.core.ground.clone();
+    core.was_over = true;
+    p.core = core;
+    p.calls.clear();
+    p.events.clear();
+    p.act(|c, _, fx| c.start(fx));
+    opened(&mut p, "byok/m");
+    let said = json!({"type": "user.message", "id": "u", "data": {"content": "go"}});
+    p.reply(|a| *a == Ask::History, json!({"events": [said]}));
+    p.reply(|a| matches!(a, Ask::Tools { .. }), json!({}));
+    p.reply(|a| matches!(a, Ask::Room { .. }), json!({}));
+    assert!(!p.events.iter().any(|e| matches!(e, Event::Error { .. })));
+    assert!(!p.core.is_unfinished());
+}
+
+#[test]
+fn a_stop_is_over_though_the_turn_never_began() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    // Not before the runtime has what it is to stop.
+    p.tell(Command::Abort);
+    assert!(!p.calls.iter().any(|c| c.method == "session.abort"));
+    p.sent();
+    // It waits, since nobody knows whether this one would be dropped as well.
+    p.say("and now");
+    assert!(p.nothing_sent());
+    for _ in 0..MOST_ASKED {
+        p.reply(
+            |a| matches!(a, Ask::Stopped(_)),
+            json!({"processing": false}),
+        );
+        assert!(p.core.busy);
+    }
+    p.reply(
+        |a| matches!(a, Ask::Stopped(_)),
+        json!({"processing": false}),
+    );
+    assert!(p.events.contains(&Event::Idle { aborted: true }));
+    assert_eq!(p.sent(), "go\n\nand now");
+}
+
+#[test]
+fn a_message_that_never_got_there_goes_along_with_the_next_one() {
+    let mut p = Play::new(|_| {});
+    p.say("first");
+    let at = p.calls.iter().position(|c| c.ask == Ask::Send).unwrap();
+    p.calls.remove(at);
+    p.act(|c, now, fx| c.reply(Ask::Send, Err("no way".into()), now, fx));
+    assert_eq!(p.core.owed().said, ["first"]);
+    p.say("second");
+    assert_eq!(p.sent(), "first\n\nsecond");
+    p.event("session.idle", json!({}));
+    p.tell(Command::Retry);
+    assert!(!p.sent().contains("first"));
+}
+
+#[test]
+fn late_word_of_a_summary_that_failed_begins_none() {
+    let mut p = Play::new(|_| {});
+    let begun = |p: &Play| p.events.iter().filter(|e| **e == Event::Compacting).count();
+    p.event("session.compaction_start", json!({}));
+    assert_eq!(begun(&p), 0);
+    p.say("go");
+    p.turn("go");
+    p.event("session.compaction_start", json!({}));
+    assert_eq!(begun(&p), 1);
 }
 
 #[test]
@@ -1331,6 +1511,47 @@ fn call_tool(p: &mut Play, call: &str, tool: &str, args: Value) {
     p.event("permission.requested", json!({"requestId": format!("p-{call}"), "permissionRequest": {"kind": "custom-tool", "toolCallId": call, "toolName": tool, "args": args}}));
 }
 
+/// What was approved is the change that was shown, in the file that it was shown for.
+#[test]
+fn a_file_that_changes_while_the_question_waits_stays_as_it_is() {
+    let mut p = Play::new(|_| {});
+    let lean = p.core.opts.profiles.get("lean").unwrap().clone();
+    p.core.wear(lean);
+    let dir = p.core.ground.cwd.clone();
+    p.say("go");
+    p.turn("go");
+    let put = |f: &str, text: &str| std::fs::write(dir.join(f), text).unwrap();
+    let link = |f: &str, to: &str| {
+        let _ = std::fs::remove_file(dir.join(f));
+        std::os::unix::fs::symlink(dir.join(to), dir.join(f)).unwrap();
+    };
+    put("bashrc", "mine\n");
+    let write = json!({"path": "a", "content": "new\n"});
+    let edit = json!({"path": "a", "old": "one", "new": "two"});
+    let changes: [(&str, &Value, &dyn Fn(), bool); 6] = [
+        ("write", &write, &|| (), true),
+        ("write", &write, &|| put("a", "one, by the user\n"), false),
+        ("write", &write, &|| link("a", "bashrc"), false),
+        ("edit", &edit, &|| put("a", "one, by the user\n"), true),
+        ("edit", &edit, &|| link("a", "bashrc"), false),
+        ("read", &write, &|| link("a", "bashrc"), false),
+    ];
+    for (i, (tool, args, meanwhile, runs)) in changes.into_iter().enumerate() {
+        let _ = std::fs::remove_file(dir.join("a"));
+        put("a", "one\n");
+        let call = i.to_string();
+        call_tool(&mut p, &call, tool, args.clone());
+        meanwhile();
+        p.fx.jobs.clear();
+        p.event(
+            "external_tool.requested",
+            json!({"toolCallId": call, "toolName": tool, "arguments": args}),
+        );
+        assert_eq!(p.fx.jobs.len(), usize::from(runs), "{i}: {tool}");
+        assert_eq!(p.fx.results.pop().is_some(), !runs);
+    }
+}
+
 #[test]
 fn changes_to_files_are_asked_about_with_what_they_change() {
     let mut p = Play::new(|_| {});
@@ -1351,7 +1572,7 @@ fn changes_to_files_are_asked_about_with_what_they_change() {
         panic!("{:?}", p.events)
     };
     assert_eq!(detail, "a\n@@ -1,2 +1,2 @@\n one\n-two\n+2");
-    assert_eq!(suggest, &["edit"]);
+    assert_eq!(suggest, &["edits"]);
     p.event(
         "external_tool.requested",
         json!({"toolCallId": "2", "toolName": "edit", "arguments": edit}),

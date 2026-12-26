@@ -18,6 +18,8 @@ use crate::theme::Theme;
 
 /// How wide a window has to be for two chats.
 pub(crate) const WIDE: u16 = 110;
+/// The fewest rows in which both show.
+const LOW: u16 = 4;
 
 /// Whose something is: the session's, or that of the chat beside it.
 pub(crate) type Who = Option<Side>;
@@ -454,7 +456,7 @@ impl Both {
 
     pub fn draw(&mut self, buf: &mut Buffer) -> Option<Position> {
         let area = buf.area;
-        let wide = area.width >= WIDE;
+        let wide = area.width >= WIDE && area.height >= LOW;
         self.split = 0;
         self.width = area.width;
         self.paired = wide && !self.has_side() && self.pair.pair.open;
@@ -702,6 +704,50 @@ mod tests {
         let cells = buf.content.chunks(width as usize);
         let row = |r: &[Cell]| r.iter().map(Cell::symbol).collect::<String>();
         cells.map(|r| row(r) + "\n").collect()
+    }
+
+    fn open() -> Both {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        b
+    }
+
+    #[test]
+    fn what_has_no_caret_shows_beside_another_pane_too() {
+        for beside in ["/pair", "/side"] {
+            let mut b = open();
+            write(&mut b, beside);
+            serve(&mut b);
+            let ask = Event::Permission {
+                id: "p".into(),
+                call: "c".into(),
+                tool: "bash".into(),
+                detail: "touch x".into(),
+                why: String::new(),
+                suggest: Vec::new(),
+                edits: false,
+            };
+            b.happened("main", ask.into());
+            let seen = window(&mut b, 120);
+            assert!(seen.contains("Run this command?"), "{beside}: {seen}");
+        }
+    }
+
+    #[test]
+    fn two_panes_fit_into_any_window() {
+        for beside in ["/pair", "/side"] {
+            let mut b = open();
+            write(&mut b, beside);
+            serve(&mut b);
+            for (w, h) in [1, 9, 10, 109, 110, 140]
+                .into_iter()
+                .flat_map(|w| (1..12).map(move |h| (w, h)))
+            {
+                b.draw(&mut Buffer::empty(Rect::new(0, 0, w, h)));
+            }
+        }
     }
 
     #[test]

@@ -1,12 +1,15 @@
 //! What stands under the conversation: what goes on, a list or a question, and the message box.
 
+use std::cell::RefCell;
+
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
 use cheaphand_view::{Asked, Chat, Choice, Item, Menu, Pick, Subject, plain_command};
 use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
+    AnyElement, App, ClickEvent, Context, FontWeight, Hsla, Point, ScrollHandle, SharedString,
+    Window, canvas, div, px, uniform_list,
 };
 
 use super::reach::Reach as _;
@@ -22,6 +25,21 @@ use crate::marks::{Row, Scroll};
 const LIST: usize = 9;
 /// Most height of what a question is about.
 const ASKED: f32 = 220.;
+/// What stands around a list or a question: the bar of the window, the message box and their own.
+const AROUND: f32 = 262.;
+/// A window that is lower than this has no room for what the keys do.
+const LOW: f32 = 480.;
+
+/// What the window keeps of a question in view.
+#[derive(Default)]
+pub(super) struct Asking {
+    /// How far what it is about is scrolled, and whether there is more of it than shows.
+    body: ScrollHandle,
+    more: bool,
+    answers: ScrollHandle,
+    /// The question, and the answer that was brought into view last.
+    at: RefCell<(String, usize)>,
+}
 
 impl Shell {
     pub(super) fn below(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -366,6 +384,11 @@ impl Shell {
             .overflow_hidden()
     }
 
+    /// How much height there is for a list or a question.
+    fn room(&self) -> f32 {
+        self.high - AROUND
+    }
+
     pub(super) fn menu(&self, m: &Menu, about: Option<&str>, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let n = m.shown().len();
@@ -387,7 +410,9 @@ impl Shell {
             }),
         )
         .track_scroll(&self.list)
-        .h(px(ROW * n.min(LIST) as f32))
+        .h(px(ROW
+            * n.min(LIST).min((self.room() / ROW) as usize).max(n.min(3))
+                as f32))
         .mx_1();
         let head = (!m.title.is_empty()).then(|| {
             div()
@@ -397,7 +422,13 @@ impl Shell {
                 .items_center()
                 .gap_3()
                 .text_size(px(13.))
-                .child(div().font_weight(FontWeight::MEDIUM).child(m.title.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(m.title.clone()),
+                )
                 .when(m.sought.is_some(), |e| {
                     e.child(div().flex_1().child(Input::new(&self.seek)))
                 })
@@ -441,7 +472,9 @@ impl Shell {
                         .children(words),
                 )
             })
-            .when(!m.typed, |e| e.child(self.key_line(m.keys())))
+            .when(!m.typed && self.high >= LOW, |e| {
+                e.child(self.key_line(m.keys()))
+            })
             .into_any_element()
     }
 
@@ -571,13 +604,25 @@ impl Shell {
             }
             Subject::Question { text, .. } => (text.clone(), "", false),
         };
-        let area = ("asked", u64::from(self.at_beside));
+        let at = usize::from(self.at_beside);
+        let area = ("asked", at as u64);
         self.marks.row(area, Row::default());
         let body = self.markable(area, Scroll::Nothing, self.marks.words(body), cx);
+        let asking = &self.asking_at[at];
+        let high = (self.room() - 100.).clamp(60., ASKED);
+        if asking.at.borrow().0 != q.id {
+            asking.body.set_offset(Point::default());
+        }
+        if *asking.at.borrow() != (q.id.clone(), c.answer_at) {
+            asking.answers.scroll_to_item(c.answer_at);
+            *asking.at.borrow_mut() = (q.id.clone(), c.answer_at);
+        }
         let body = div()
             .id("asked-body")
-            .max_h(px(ASKED))
+            .flex_none()
+            .max_h(px(high))
             .overflow_y_scroll()
+            .track_scroll(&asking.body)
             .when(code, |e| {
                 e.px_3()
                     .py_2()
@@ -694,6 +739,14 @@ impl Shell {
                                 .text_color(l.faint)
                                 .child(format!("and {more} more after this")),
                         )
+                    })
+                    .when(asking.more, |e| {
+                        e.child(div().flex_1()).child(
+                            div()
+                                .flex_none()
+                                .text_color(l.warn)
+                                .child("Scroll to see all of it"),
+                        )
                     }),
             )
             .when(!why.is_empty(), |e| {
@@ -705,9 +758,36 @@ impl Shell {
                 )
             })
             .child(body)
-            .child(div().flex().flex_col().children(choices))
-            .child(self.key_line(c.answer_keys()))
+            .child(
+                div()
+                    .id("answers")
+                    .max_h(px((self.room() - high).max(100.)))
+                    .overflow_y_scroll()
+                    .track_scroll(&asking.answers)
+                    .flex()
+                    .flex_col()
+                    .children(choices),
+            )
+            .when(self.high >= LOW, |e| {
+                e.child(self.key_line(c.answer_keys()))
+            })
+            // Only once it is laid out one knows whether all of it shows.
+            .child(self.minds_more(cx))
             .into_any_element()
+    }
+
+    fn minds_more(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (at, me) = (usize::from(self.at_beside), cx.entity().downgrade());
+        let body = self.asking_at[at].body.clone();
+        let mind = move |_, _: &mut Window, cx: &mut App| {
+            let more = body.max_offset().y > px(1.);
+            let _ = me.update(cx, |this, cx| {
+                if std::mem::replace(&mut this.asking_at[at].more, more) != more {
+                    cx.notify();
+                }
+            });
+        };
+        canvas(mind, |_, (), _, _| {}).absolute().size_0()
     }
 
     /// How long an answer can hold, each to click on.

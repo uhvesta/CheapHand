@@ -104,6 +104,12 @@ impl Core {
         self.show_own("", fx);
         self.show_cost("", fx);
         self.show_due("", fx);
+        if let Some(p) = &self.unsent {
+            let text = self.picked_up(&super::said(p));
+            fx.events.push(Event::User { text });
+            fx.note(super::UNHEARD);
+        }
+        self.tell_line(fx);
         if !self.title.is_empty() {
             fx.events.push(Event::Title {
                 text: self.title.clone(),
@@ -224,6 +230,10 @@ impl Core {
                 }
                 for p in self.all_points() {
                     self.heard(&p.text);
+                }
+                // The end may have come between the conversation and the record.
+                if let Some(last) = self.points.last() {
+                    self.unsent.take_if(|p| super::said(p) == last.text);
                 }
                 if let Some(m) = start {
                     self.begin_with(m, r, fx);
@@ -385,13 +395,10 @@ impl Core {
                     code: String::new(),
                 }),
             },
+            Ask::Stopped(times) => self.is_stopped(r, times, now, fx),
             // What comes of these is told by events.
-            Ask::Send
-            | Ask::Compact
-            | Ask::SwapAbort
-            | Ask::SwapCompact
-            | Ask::SwapGo
-            | Ask::Other => {}
+            Ask::Send => self.was_sent(fx),
+            Ask::Compact | Ask::SwapAbort | Ask::SwapCompact | Ask::SwapGo | Ask::Other => {}
             Ask::McpSwitch { name, .. } => self.server_switched(&name, fx),
         }
     }
@@ -426,8 +433,11 @@ impl Core {
                 fx.events.push(Event::Stopped);
             }
             Ask::Send => {
+                self.sending = self.sending.saturating_sub(1);
                 // It never got to the conversation, so it goes along with the next try.
-                self.unsent = Some(std::mem::take(&mut self.sent)).filter(|s| !s.is_empty());
+                let sent = std::mem::take(&mut self.sent);
+                self.begins = None;
+                self.unsent = Some(sent).filter(|s| !s.is_empty());
                 let (text, way) = explain(&json!({"message": why}), &self.opts);
                 fx.failed(text, way);
                 self.mind_intent();
@@ -493,7 +503,7 @@ impl Core {
                 }
                 self.server_switched(&name, fx);
             }
-            Ask::Mcp { show: false } | Ask::GiveUp | Ask::Other => {}
+            Ask::Stopped(_) | Ask::Mcp { show: false } | Ask::GiveUp | Ask::Other => {}
         }
     }
 }

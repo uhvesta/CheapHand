@@ -65,6 +65,17 @@ pub fn duration(ms: u64) -> String {
     }
 }
 
+/// How long ago that was, as people say it.
+pub fn ago(ms: u64) -> String {
+    let (n, of) = match ms / 60_000 {
+        0 => return "just now".to_owned(),
+        m @ 1..60 => (m, "minute"),
+        m @ 60..2880 => (m / 60, "hour"),
+        m => (m / 1440, "day"),
+    };
+    format!("{} ago", plural(n as usize, of))
+}
+
 /// `45s`, `10m`, `1h 30m`: a time that was picked, and so is mostly a whole number of something.
 pub fn span(seconds: u64) -> String {
     let parts = [
@@ -148,6 +159,15 @@ mod tests {
                 duration(3_720_000)
             ],
             ["0.3s", "42s", "3m 05s", "1h 02m"]
+        );
+        assert_eq!(
+            [
+                ago(9_000),
+                ago(60_000),
+                ago(7_300_000),
+                ago(626 * 3_600_000)
+            ],
+            ["just now", "1 minute ago", "2 hours ago", "26 days ago"]
         );
         assert_eq!(
             [span(90), span(600), span(5400), span(86_400)],

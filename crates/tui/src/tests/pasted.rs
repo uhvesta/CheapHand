@@ -136,6 +136,25 @@ fn it_is_set_aside_and_goes_with_vims_keys() {
 }
 
 #[test]
+fn a_paste_goes_where_it_can_be_seen() {
+    let mut t = T::new();
+    t.write("/mode");
+    t.press(KeyCode::Enter);
+    assert!(t.s.chat.menu.is_some());
+    t.s.paste("a word");
+    assert!(t.s.chat.menu.is_none());
+    assert_eq!(t.s.editor.text(), "a word");
+    t.s.editor.set("");
+    t.set("compact_keep", "");
+    t.write("/settings compact_keep");
+    t.press(KeyCode::Enter);
+    t.s.paste("one\r\ntwo\rthree\n");
+    let menu = t.s.chat.menu.as_ref();
+    let sought = menu.and_then(|m| m.sought.as_deref());
+    assert_eq!(sought, Some("one two three"));
+}
+
+#[test]
 fn five_megabytes_show_at_once() {
     let mut t = T::new();
     let text = "0123456789 abcdefgh\n".repeat(250_000);
@@ -163,4 +182,16 @@ fn five_megabytes_show_at_once() {
     t.s.show_all();
     t.draw();
     assert!(t.s.total < 2100, "{}", t.s.total);
+}
+
+#[test]
+fn a_key_in_a_message_of_a_megabyte_is_quick() {
+    let mut t = T::new();
+    t.s.editor.insert(&"0123456789 abcdefgh\n".repeat(50_000));
+    let took = fastest(|| {
+        t.press(KeyCode::Char('a'));
+        t.draw();
+    });
+    println!("a letter took {took:?}");
+    assert!(took.as_millis() < 150, "{took:?}");
 }

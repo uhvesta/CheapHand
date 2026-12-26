@@ -715,7 +715,9 @@ pub(crate) fn draw_diff(text: &str, lang: &str, w: usize, out: &mut Vec<Line>) {
     // Until its first change a file's part is headers, of which its names are enough.
     let mut head = true;
     let mut painter = DiffPainter::new(lang);
-    let text = clean(text);
+    // A change is approved by what shows, so nothing in it may hide.
+    let text = text.replace("\r\n", "\n");
+    let text = plain_command(&text);
     for (n, l) in text.lines().enumerate() {
         if n >= MOST_DIFF {
             let more = text.lines().count() - n;

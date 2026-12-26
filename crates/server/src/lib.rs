@@ -39,6 +39,9 @@ use uuid::Uuid;
 use crate::folder::RECEIVED;
 use crate::hub::Port;
 
+/// How often what is no longer needed is looked for.
+const SWEEP: Duration = Duration::from_secs(86_400 / 4);
+
 #[derive(Debug, Clone)]
 pub struct Serving {
     pub home: PathBuf,
@@ -196,10 +199,18 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
         None => None,
     };
     let home = s.home.clone();
-    tokio::task::spawn_blocking(move || {
-        sweep_output(&home);
-        sweep_moves(&home);
-        sweep_received(&home);
+    // A server can stay for months.
+    let sweeps = tokio::spawn(async move {
+        loop {
+            let home = home.clone();
+            let swept = tokio::task::spawn_blocking(move || {
+                sweep_output(&home);
+                sweep_moves(&home);
+                sweep_received(&home);
+            });
+            let _ = swept.await;
+            tokio::time::sleep(SWEEP).await;
+        }
     });
     let mut signals = Vec::new();
     for kind in [
@@ -210,6 +221,7 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
         signals.push(signal(kind).map_err(at(&path))?);
     }
     hub::run(s, env, listener, port, signals).await;
+    sweeps.abort();
     drop(lock);
     Ok(())
 }

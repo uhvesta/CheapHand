@@ -382,7 +382,7 @@ $ rm -rf build && git push origin main  asks
 ┃   rm -rf build && git push origin main
 ┃
 ┃   1. Yes
-┃ › 2. Yes, and don't ask again for rm … and git push …,
+┃ › 2. Yes, and don't ask again for rm … and git push … in this session,
 ┃      and say what else to do
 ┃   3. No  or say what to do instead
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

@@ -20,6 +20,40 @@ fn hold() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The sessions that rewinds left, each with the one that it goes on as: the last one, where there
+/// are several. `all` has the latest first.
+pub(crate) fn rewound<'a>(
+    all: impl IntoIterator<Item = &'a SessionInfo>,
+) -> HashMap<&'a str, &'a str> {
+    let mut next = HashMap::new();
+    for s in all {
+        if let Some(from) = s.origin.rewound() {
+            next.entry(from).or_insert(s.id.as_str());
+        }
+    }
+    next
+}
+
+/// The session that this one stands under now, if a rewind left the one that it stood under.
+pub(crate) fn moved<'a>(
+    next: &HashMap<&'a str, &'a str>,
+    s: &SessionInfo,
+    a: &About,
+) -> Option<&'a str> {
+    let mut at = match a.parent.as_str() {
+        "" if s.origin.how == "rewind" => return None,
+        "" => s.origin.from.as_str(),
+        p => p,
+    };
+    let mut now = None;
+    // No more often than there are any, should they go round.
+    for _ in 0..next.len() {
+        let Some(n) = next.get(at) else { break };
+        (at, now) = (n, Some(*n));
+    }
+    now.filter(|n| *n != s.id)
+}
+
 /// The saved sessions and what is kept about each.
 struct Tree {
     all: Vec<(SessionInfo, About)>,
@@ -47,11 +81,15 @@ impl Tree {
 
     /// Which session each stands under.
     fn up(&self) -> HashMap<&str, &str> {
+        let next = rewound(self.all.iter().map(|s| &s.0));
         let up = self.all.iter().filter_map(|(s, a)| {
             let parent = match a.parent.as_str() {
-                "" => s.origin.from.as_str(),
                 "-" => return None,
-                p => p,
+                p => match moved(&next, s, a) {
+                    Some(now) => now,
+                    None if p.is_empty() => s.origin.from.as_str(),
+                    None => p,
+                },
             };
             self.get(parent)?;
             Some((s.id.as_str(), parent))

@@ -523,7 +523,7 @@ fn rewinds_work_there_and_keys_stay_out_of_them() {
     drop(shadow);
     moved(&a, &b, &take("s1")).unwrap();
     assert!(!b.at("shop/keys/id_rsa").exists());
-    let t = Turns::load(&b.home, "s1").turns.remove(0);
+    let t = Turns::load(&b.home, "s1").0.turns.remove(0);
     let there = Shadow::open(&b.home, &b.at("shop")).unwrap();
     assert!(
         !there

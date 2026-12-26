@@ -13,6 +13,7 @@ use similar::{DiffTag, TextDiff};
 use crate::config::{expand_home, replace_file};
 use crate::json::Json;
 use crate::runtime::MOST_PICTURE;
+use crate::shell::resolve;
 use crate::text::{is_image, plural};
 
 /// Most lines of a file at once, unless the model asks for more.
@@ -49,6 +50,14 @@ pub(crate) struct Replace {
 pub(crate) struct Worked {
     pub text: String,
     pub shown: String,
+}
+
+/// The file that a call was judged by, and approved: where it really is, and what a new one would be
+/// put in place of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    at: Option<PathBuf>,
+    held: Option<u64>,
 }
 
 /// What a file holds, in short, unless it isn't there or is too long to be compared.
@@ -155,6 +164,15 @@ impl FileCall {
     /// What it says with paths as they are in the folder `cwd`, which is shorter.
     pub fn short(text: &str, cwd: &Path) -> String {
         text.replace(&format!("{}/", cwd.display()), "")
+    }
+
+    /// The file as it is now.
+    pub fn seen(&self) -> Seen {
+        Seen {
+            at: resolve(self.path()),
+            // What an edit replaces is looked for anew.
+            held: self.replaces().then(|| stamp_of(self.path())).flatten(),
+        }
     }
 
     pub fn writes(&self) -> bool {

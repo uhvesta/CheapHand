@@ -1,6 +1,7 @@
 //! An open session, and what happened in it, for clients that join later.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 
 use cheaphand_core::{Env, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
@@ -30,6 +31,8 @@ pub(crate) struct Live {
     /// The last word on what holds until it changes.
     state: BTreeMap<&'static str, Happened>,
     busy: bool,
+    /// When its turn began.
+    since: Instant,
     tasks: bool,
     /// Its conversation is being summarized, which has no turn of its own.
     compacting: bool,
@@ -137,6 +140,7 @@ impl Live {
             log: Vec::new(),
             state: BTreeMap::new(),
             busy: false,
+            since: Instant::now(),
             tasks: false,
             compacting: false,
             own: Vec::new(),
@@ -236,6 +240,15 @@ impl Live {
         self.tasks
     }
 
+    /// How long its turn has gone on, in milliseconds.
+    pub fn works(&self) -> u64 {
+        if self.busy {
+            self.since.elapsed().as_millis() as u64
+        } else {
+            0
+        }
+    }
+
     /// Whether it still takes commands.
     pub fn open(&self) -> bool {
         self.commands.is_some() || self.handed.as_ref().is_some_and(|h| !h.leaves)
@@ -311,7 +324,12 @@ impl Live {
             };
         }
         match &h.event {
-            Event::Busy if main => (self.busy, self.coming) = (true, false),
+            Event::Busy if main => {
+                if !self.busy {
+                    self.since = Instant::now();
+                }
+                (self.busy, self.coming) = (true, false);
+            }
             Event::Idle { .. } if main => self.busy = false,
             Event::User { .. } | Event::Told { .. } if main => {
                 self.wrong = false;
@@ -345,6 +363,18 @@ impl Live {
             self.state.insert(name, h.clone());
             return;
         }
+        if h.event == Event::Again {
+            // It is written anew, with the thoughts that came between.
+            for at in (0..self.log.len()).rev().take(NEAR) {
+                match &self.log[at] {
+                    l if l.agent != h.agent => {}
+                    l if matches!(l.event, Event::Delta { .. }) => drop(self.log.remove(at)),
+                    l if matches!(l.event, Event::Thinking { .. }) => {}
+                    _ => break,
+                }
+            }
+            return;
+        }
         // What a sub-agent used changes with every step, and only the latest of it is told.
         if let Event::Agent { call, .. } = &h.event {
             let same = |l: &Happened| matches!(&l.event, Event::Agent { call: c, .. } if c == call);
@@ -370,13 +400,6 @@ impl Live {
                     if had.len() > MOST_OUTPUT {
                         let from = had.ceil_char_boundary(had.len() - MOST_OUTPUT / 2);
                         had.drain(..from);
-                    }
-                    return;
-                }
-                (Event::Delta { .. }, Event::Again) => {
-                    let near = |l: &Happened| l.agent == h.agent;
-                    if let Some(at) = self.log.iter().rposition(near) {
-                        self.log.remove(at);
                     }
                     return;
                 }

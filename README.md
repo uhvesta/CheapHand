@@ -36,6 +36,8 @@ cheaphand setup     # fetches the Copilot runtime (about 250 MB) from npm, or wi
 
 With Rust 1.100 or newer, `cargo build --release -p cheaphand` works as well.
 
+Have one or the other: `brew upgrade` doesn't touch a program that you built, and a terminal runs the one that comes first on your PATH. `cheaphand doctor` lists every copy with its version, and which one runs.
+
 There is nothing to sign in to if this machine already has a GitHub sign-in: a token in `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, the Copilot CLI's, or the GitHub CLI's (`gh auth login`), looked for in that order. A `GH_TOKEN` or `GITHUB_TOKEN` that Copilot doesn't take is passed over. If none is found, `/login` or `cheaphand login` signs you in with a code. The account needs Copilot.
 
 You can also run `gh auth login` in another shell while CheapHand is open: your next message uses it, with no restart. Only a session that is signed in already keeps its account, so to change to another one with `gh`, quit and start `cheaphand -c`.
@@ -48,7 +50,10 @@ cheaphand --plan "move to Postgres"   # look around and write a plan first
 cheaphand --goal "all tests pass"     # work until a check finds this met
 cheaphand -w fix-tax "fix the tax"    # on a branch of its own, in a folder beside the repository
 cheaphand -p "add a test for parse()" --permissions edits   # one task, with the answer on standard output
+make 2>&1 | cheaphand -p "explain this"   # what is piped in goes along with the message
 ```
+
+With `-p`, a pipe or a file on standard input is read to its end, and one that stays silent for 3 seconds is left alone. In a loop that reads its own list from standard input, give it `< /dev/null`.
 
 `cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest. If something doesn't work, `cheaphand doctor` says what is missing and what to do about it, and prints what a bug report needs, without keys. `cheaphand completions bash` (or `zsh`, `fish`) writes completions for your shell.
 
@@ -80,7 +85,7 @@ Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, 
 | Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/allow all`, `/yolo`), and shows for as long as it is on |
 | Never asks | `never` | What would need a question is refused, for runs with nobody there |
 
-A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run.
+A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run, which are changes of the project's files: one elsewhere, or of what Git and hooks run, still asks.
 
 What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder, nor a program that an option names, as in `git push --receive-pack=…`.
 
@@ -95,7 +100,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
+| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer. Only the word yes or ok by itself is a yes |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
@@ -176,7 +181,7 @@ On the page with the settings the arrows go from one to the next, Left and Right
 
 - **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
 - **`/resume`** has the sessions that you held in Copilot CLI too, marked as such. Picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. They are looked for in `~/.copilot`, or in `COPILOT_HOME`.
-- **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
+- **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, which takes the reviews and the sessions under it along. The one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
 - **`/compact WHAT TO KEEP`** puts the conversation aside to free up context, with a summary in its place. `/compact with TEXT` puts your own words there, `/compact show` lets you look over the summary first, and `/compact part` takes only a part.
@@ -196,7 +201,7 @@ Without these the Copilot runtime decides, as it does in Copilot CLI.
 
 Your own changes are safe in a rewind: a file that changed outside the model's turns is marked, and stays as it is unless you pick the choice that includes it. If a file changes between the list and your choice, nothing is touched. Changes you make while the model works count as the turn's, because nothing tells them apart.
 
-A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off.
+A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off. A project with more than 100,000 files or 2 GB that Git doesn't ignore has none: CheapHand says so once, and tries again after a day.
 
 ## What it used
 

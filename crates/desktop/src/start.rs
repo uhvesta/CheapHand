@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use cheaphand_client::{copies, fitting};
 use serde_json::{Value, json};
 
 pub type Env = HashMap<String, String>;
@@ -130,20 +131,16 @@ pub fn first_folder(asked: &str, env: &Env) -> Result<String, String> {
     }
 }
 
-/// The `cheaphand` program: the one that came along with this one, or else the user's.
+/// The `cheaphand` program: the one that came along with this one, or else the user's. Of several
+/// it is that of the same version, or else the newest.
 pub fn find_program(env: &Env) -> Option<PathBuf> {
     let beside = std::env::current_exe().ok();
     let beside = beside.and_then(|p| fs::canonicalize(p).ok());
-    let beside = beside.as_deref().and_then(Path::parent).map(PathBuf::from);
+    let beside = beside.map(|p| p.with_file_name("cheaphand"));
     let path = env.get("PATH").map_or("", String::as_str);
-    let home = Path::new(&user_home(env)).join(".local/bin");
-    let usual = [home, "/usr/local/bin".into(), "/opt/homebrew/bin".into()];
     beside
-        .into_iter()
-        .chain(std::env::split_paths(path))
-        .chain(usual)
-        .map(|d| d.join("cheaphand"))
-        .find(|p| p.is_file())
+        .filter(|p| p.is_file())
+        .or_else(|| fitting(copies(path, &user_home(env))))
 }
 
 /// Where the server's complaints go.

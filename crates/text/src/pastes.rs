@@ -69,7 +69,7 @@ pub fn paste_block(text: &str) -> String {
 pub fn paste_in_file(text: &str, begins: &str, file: &str) -> String {
     format!(
         "{HEAD}{}\" characters=\"{}\" shown=\"{}\" all-in=\"{file}\">\n{begins}{END}",
-        text.split('\n').count(),
+        lines_of(text),
         text.chars().count(),
         begins.split('\n').count(),
     )
@@ -482,6 +482,10 @@ mod tests {
         assert_eq!(without_pastes(&m), "see\n[Pasted 3 lines]\nthen");
         let back = change_pastes(&m, |p| p.file.map(|_| paste_block(all)));
         assert_eq!(plain_message(&back), "see\na\nb\nc\nthen");
+        // The end of the last line begins none, for the word in the message box neither.
+        let block = paste_in_file("a\nb\nc\n", "a\nb", "/h/pastes/1.txt");
+        assert_eq!(without_pastes(&block), "[Pasted 3 lines]");
+        assert_eq!(paste_label("a\nb\nc\n"), "Pasted 3 lines");
     }
 
     #[test]

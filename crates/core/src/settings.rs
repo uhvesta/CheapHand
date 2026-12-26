@@ -5,7 +5,7 @@ use cheaphand_protocol::{SettingKind, SettingView, SettingsView};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::config::{Config, ConfigError};
+use crate::config::{Config, ConfigError, expand_home};
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::rules::RuleText;
@@ -34,7 +34,7 @@ pub enum SettingError {
     Value(&'static str, String),
     #[error("{0:?} has more than one value inside, so edit it in the file")]
     Nested(&'static str),
-    #[error("folders are trusted with /trust or --trust")]
+    #[error("Folders are trusted with /trust or --trust")]
     Trust,
     #[error(transparent)]
     File(#[from] ConfigError),
@@ -275,6 +275,14 @@ pub fn set(c: &Config, key: &str, text: &str) -> Result<(), SettingError> {
     } else {
         s.parse(text)?
     };
+    // Nothing else would say why it does nothing, or why no session begins.
+    if ["prompt_file", "runtime"].contains(&key)
+        && let Some(path) = v.as_str()
+        && !expand_home(path, &c.user_home).is_file()
+    {
+        let why = format!("there is no file {path}; write its whole path");
+        return Err(SettingError::Value(s.key, why));
+    }
     Ok(c.save_key(key, v)?)
 }
 
