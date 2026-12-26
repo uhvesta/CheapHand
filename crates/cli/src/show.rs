@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use cheaphand_core::text::{count, duration, first_line, tilde};
+use cheaphand_core::text::{ago, count, first_line, tilde};
 use cheaphand_core::{
     Kit, Start, describe_settings, list_sessions, now_ms, set_setting, start, system_prompt,
 };
@@ -39,8 +39,8 @@ pub(crate) fn sessions(h: &Here, all: bool) {
         };
         let id: String = s.id.chars().take(8).collect();
         put!(
-            "{id}  {} ago  {}{place}",
-            duration(now.saturating_sub(s.used)),
+            "{id}  {}  {}{place}",
+            ago(now.saturating_sub(s.used)),
             s.called()
         );
         if let Some(path) = &s.damaged {

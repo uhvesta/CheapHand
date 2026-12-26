@@ -5,7 +5,7 @@ use cheaphand_protocol::{
     Attachment, Commit, FileChange, Opened, PullEntry, PullList, PullNote, Pulled, Reviewed,
     SessionEntry, Side, Stands, Thread, pull_of,
 };
-use cheaphand_text::plural;
+use cheaphand_text::{ago, plural};
 
 use super::{Chat, Effect};
 use crate::chat::ask::Ask;
@@ -355,17 +355,6 @@ impl Chat {
         }
         self.reveal = Some(at);
     }
-}
-
-/// How long ago that was, as people say it.
-fn ago(ms: u64) -> String {
-    let (n, of) = match ms / 60_000 {
-        0 => return "just now".to_owned(),
-        m @ 1..60 => (m, "minute"),
-        m @ 60..2880 => (m / 60, "hour"),
-        m => (m / 1440, "day"),
-    };
-    format!("{} ago", plural(n as usize, of))
 }
 
 /// The files that a diff changes.

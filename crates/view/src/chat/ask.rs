@@ -4,7 +4,7 @@ use cheaphand_protocol::{
     Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry,
     SessionList, SkillList, Standing,
 };
-use cheaphand_text::{cut, duration, plural, tilde};
+use cheaphand_text::{ago, cut, plural, tilde};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -599,7 +599,7 @@ impl Chat {
 
 /// When a session was used and how it came from another, to tell sessions of one title apart.
 pub(super) fn origin_of(s: &SessionEntry) -> String {
-    let ago = format!("{} ago", duration(s.ago));
+    let ago = ago(s.ago);
     let before = if s.at.is_empty() {
         String::new()
     } else {

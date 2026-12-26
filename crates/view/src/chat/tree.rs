@@ -2,7 +2,7 @@
 //! owner keeps about it.
 
 use cheaphand_protocol::{Archived, Losses, OpenSession, SessionEntry, Standing};
-use cheaphand_text::{duration, plural};
+use cheaphand_text::{ago, plural};
 
 use super::Chat;
 use crate::chat::ask::Ask;
@@ -137,7 +137,7 @@ impl Chat {
                     on: false,
                     force: false,
                 };
-                let hint = format!("{} ago", duration(s.ago));
+                let hint = ago(s.ago);
                 Item::new(title_of(s), hint, Pick::Act(Box::new(back)))
             })
             .collect();
