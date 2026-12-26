@@ -1484,6 +1484,16 @@ fn a_long_session_stays_quick() {
         });
         t.draw();
     });
+    let line = |i: u32| format!("    let total{i}: u32 = Cart::sum(\"{i}\"); // {i}\n");
+    timed("a line of a long piece of code", 2., 1000, &mut |i| {
+        let text = if i == 0 {
+            "\n\n```rust\n".into()
+        } else {
+            line(i)
+        };
+        t.on(Event::Delta { text });
+        t.draw();
+    });
     timed("a line of output", 2., 500, &mut |i| {
         if i == 0 {
             t.on(bash("long", "make"));
@@ -1518,6 +1528,24 @@ fn a_long_session_stays_quick() {
     });
     timed("looking for a word", 100., 2, &mut |_| {
         t.say("/find cart.rs");
+        t.draw();
+    });
+    let file: String = (0..100_000).map(line).collect();
+    let mut t = T::new();
+    t.size = (120, 50);
+    timed("opening a file of 100,000 lines", 60., 3, &mut |i| {
+        let id = format!("read{i}");
+        t.on(Event::ToolStart {
+            id: id.clone(),
+            tool: "read".into(),
+            args: "src/cart.rs".into(),
+        });
+        t.on(end(&id, true, &file, 9));
+        t.ctrl('o');
+        t.ctrl('o');
+    });
+    timed("a step of the wheel in it", 1.5, 100, &mut |_| {
+        t.mouse(MouseEventKind::ScrollUp, 3, 3);
         t.draw();
     });
     assert!(slow.is_empty(), "{slow:?}");

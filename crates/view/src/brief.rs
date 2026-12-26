@@ -2,6 +2,7 @@
 
 use cheaphand_text::first_line;
 
+use crate::code::lang_of;
 use crate::entry::{Call, CallState};
 use crate::show::{clean, lines_of, plain_command};
 
@@ -83,6 +84,21 @@ impl Call {
             what: first_line(&plain_command(&what), LONG),
             change,
             note: self.ending(!verb.is_empty()),
+        }
+    }
+
+    /// The language of what it shows: of the file that it read, or changed. Empty where that isn't
+    /// one file, or its name says nothing.
+    pub fn lang(&self) -> String {
+        let Some((_, files)) = named(&self.tool, &self.args, self.state) else {
+            return String::new();
+        };
+        let mut all = files.split(", ").filter(|f| !f.starts_with("lines "));
+        let first = all.next().map_or("", lang_of);
+        if all.all(|f| lang_of(f) == first) {
+            first.to_owned()
+        } else {
+            String::new()
         }
     }
 
@@ -507,6 +523,27 @@ mod tests {
 
     fn of(command: &str) -> String {
         step("bash", command, CallState::Done)
+    }
+
+    #[test]
+    fn what_was_read_says_its_language() {
+        for (tool, args, lang) in [
+            ("read", "src/cart.rs", "rs"),
+            ("read", "src/cart.rs, lines 1 to 200", "rs"),
+            ("bash", "sed -n '1,80p' web/a.ts", "ts"),
+            ("bash", "cat a.rs b.rs", "rs"),
+            ("bash", "cat a.rs b.py", ""),
+            ("bash", "cargo test", ""),
+            ("edit", "Makefile", "make"),
+        ] {
+            let c = Call {
+                tool: tool.into(),
+                args: args.into(),
+                state: CallState::Done,
+                ..Call::default()
+            };
+            assert_eq!(c.lang(), lang, "{args}");
+        }
     }
 
     #[test]

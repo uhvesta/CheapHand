@@ -1,12 +1,16 @@
 //! What each entry of the conversation looks like.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 use std::ops::Range;
+use std::rc::Rc;
 
 use cheaphand_protocol::{ContextPart, FileChange, Way};
 use cheaphand_text::{count, first_line, plural, without_pastes};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, Entry, Pill, Shown, Table, clean, plain_command, tail_lines,
-    turn_line,
+    Body, Brief, Call, CallState, DiffPainter, Entry, Pill, Shown, Table, clean, lang_of,
+    plain_command, tail_lines, turn_line,
 };
 use gpui::base::text::TextView;
 use gpui::prelude::*;
@@ -49,6 +53,37 @@ pub(super) fn mono(marks: &Marks, t: impl Into<SharedString>, color: Hsla) -> Wo
         line_height: Some(px(19.).into()),
         ..TextStyleRefinement::default()
     })
+}
+
+type Looks = Vec<(Range<usize>, HighlightStyle)>;
+
+/// Each with what tells whether it still is what it was.
+type Kept<K, V> = HashMap<K, (u64, V)>;
+
+/// The colors of code, by the entry that it is in and which part of that. A window is drawn many
+/// times while an answer comes, and what is open in it stays the same.
+#[derive(Default)]
+pub(super) struct Colored {
+    code: RefCell<Kept<(u64, usize), Rc<Looks>>>,
+    diffs: RefCell<Kept<u64, Diff>>,
+}
+
+/// The pieces of a diff, each with its colors, and how many lines are left out.
+type Diff = Rc<(Vec<(Kind, SharedString, Looks)>, usize)>;
+
+impl Colored {
+    /// More of them than anybody has open.
+    const MOST: usize = 200;
+
+    /// Tells whether it is still the same code.
+    fn sum(lang: &str, code: &str) -> u64 {
+        BuildHasherDefault::<DefaultHasher>::default().hash_one((lang, code))
+    }
+
+    pub fn forget(&self) {
+        self.code.borrow_mut().clear();
+        self.diffs.borrow_mut().clear();
+    }
 }
 
 fn color_of(s: CallState, l: &Look) -> Hsla {
@@ -691,12 +726,15 @@ impl Shell {
         let command = plain_command(&c.args).into_owned();
         let known = matches!(c.tool.as_str(), "read" | "edit" | "write");
         if open && !known && (c.is_shell() || command.chars().count() > 80) {
-            under.push(mono(&self.marks, command, l.text).into_any_element());
+            let shell = if c.is_shell() { "sh" } else { "" };
+            let command = self.in_colors((key, 1), shell, command);
+            under.push(command.into_any_element());
         }
-        if c.is_diff() {
+        let lang = c.lang();
+        if c.is_diff() || (open && c.shows_diff()) {
             return div()
                 .child(row)
-                .child(draw_diff(&self.marks, body, &l))
+                .child(self.diff(key, body, &lang))
                 .into_any_element();
         }
         let most = if open { MOST } else { FEW };
@@ -707,7 +745,14 @@ impl Shell {
                 let more = format!("… {} above", cheaphand_view::lines_of(hidden, &rows));
                 under.push(faint(more, &l));
             }
-            under.push(mono(&self.marks, tail.to_owned(), l.quiet).into_any_element());
+            // What the tool says of the part that it read isn't the file's.
+            let (tail, part) = match tail.rsplit_once('\n') {
+                Some((code, t)) if !lang.is_empty() && t.starts_with("[lines ") => (code, Some(t)),
+                _ => (tail, None),
+            };
+            let shown = self.in_colors((key, 0), &lang, tail.to_owned());
+            under.push(shown.into_any_element());
+            under.extend(part.map(|t| faint(t.to_owned(), &l)));
         }
         div()
             .child(row)
@@ -978,6 +1023,45 @@ impl Shell {
 }
 
 impl Shell {
+    /// Code in the colors of its language, or like the rest without one.
+    pub(super) fn in_colors(&self, of: (u64, usize), lang: &str, code: String) -> Words {
+        let l = self.look;
+        if lang.is_empty() {
+            return mono(&self.marks, code, l.quiet);
+        }
+        let mut all = self.colored.code.borrow_mut();
+        if all.len() > Colored::MOST {
+            all.clear();
+        }
+        let sum = Colored::sum(lang, &code);
+        let looks = if let Some(c) = all.get(&of).filter(|c| c.0 == sum) {
+            c.1.clone()
+        } else {
+            let looks = Rc::new(l.paint_code(lang, &code));
+            all.insert(of, (sum, looks.clone()));
+            looks
+        };
+        mono(&self.marks, code, l.text).looks(looks.iter().cloned())
+    }
+
+    /// A diff of files in the language `lang`, unless they are named in it.
+    fn diff(&self, key: u64, diff: &str, lang: &str) -> impl IntoElement + use<> {
+        let mut all = self.colored.diffs.borrow_mut();
+        if all.len() > Colored::MOST {
+            all.clear();
+        }
+        let sum = Colored::sum(lang, diff);
+        let kept = all.get(&key).filter(|d| d.0 == sum);
+        let pieces = if let Some(d) = kept {
+            d.1.clone()
+        } else {
+            let pieces = Rc::new(diff_pieces(diff, lang, &self.look));
+            all.insert(key, (sum, pieces.clone()));
+            pieces
+        };
+        draw_diff(&self.marks, &pieces, &self.look)
+    }
+
     /// What the session used, with a column for each figure.
     fn usage(&self, t: &Table) -> impl IntoElement + use<> {
         let l = self.look;
@@ -1059,8 +1143,19 @@ fn faint(t: String, l: &Look) -> AnyElement {
         .into_any_element()
 }
 
-/// A diff, with lines of a kind that follow each other in one piece.
-fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
+/// What the lines of a part of a diff are.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Name,
+    Hunk,
+    Head,
+    Same,
+    Added,
+    Removed,
+}
+
+/// Takes a diff apart: lines of a kind that follow each other are one piece.
+fn diff_pieces(diff: &str, lang: &str, l: &Look) -> (Vec<(Kind, SharedString, Looks)>, usize) {
     const HEADERS: [&str; 7] = [
         "new file",
         "deleted file",
@@ -1070,16 +1165,8 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
         "old mode",
         "new mode",
     ];
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        Name,
-        Hunk,
-        Head,
-        Same,
-        Added,
-        Removed,
-    }
-    let mut pieces: Vec<(Kind, String)> = Vec::new();
+    let mut pieces: Vec<(Kind, String, Looks)> = Vec::new();
+    let mut painter = DiffPainter::new(lang);
     // Until its first change a file's part is headers, of which its names are enough.
     let mut head = true;
     let diff = clean(diff);
@@ -1087,9 +1174,12 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
     for line in lines.by_ref().take(MOST_DIFF) {
         let (kind, line) = if let Some(names) = line.strip_prefix("diff --git ") {
             head = true;
-            (Kind::Name, names.rsplit_once(" b/").map_or(names, |x| x.1))
+            let name = names.rsplit_once(" b/").map_or(names, |x| x.1);
+            painter = DiffPainter::new(lang_of(name));
+            (Kind::Name, name)
         } else if line.starts_with("@@") {
             head = false;
+            painter.hunk();
             (Kind::Hunk, line)
         } else if head {
             if !HEADERS.iter().any(|h| line.starts_with(h)) {
@@ -1103,24 +1193,57 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
                 _ => (Kind::Same, line),
             }
         };
-        match pieces.last_mut() {
-            Some((k, t)) if *k == kind && !matches!(kind, Kind::Name | Kind::Hunk) => {
-                t.push('\n');
-                t.push_str(line);
+        let looks = match kind {
+            Kind::Name => vec![(
+                0..line.len(),
+                HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..HighlightStyle::default()
+                },
+            )],
+            Kind::Hunk | Kind::Head => Vec::new(),
+            Kind::Same | Kind::Added | Kind::Removed => {
+                let mark = match kind {
+                    Kind::Added => Some(l.good),
+                    Kind::Removed => Some(l.bad),
+                    _ => None,
+                };
+                let mark = mark.map(|c| (0..1, HighlightStyle::color(c)));
+                let code = l.paint_pieces(painter.line(line));
+                mark.into_iter().chain(code).collect()
             }
-            _ => pieces.push((kind, line.to_owned())),
+        };
+        match pieces.last_mut() {
+            Some((k, t, all)) if *k == kind && !matches!(kind, Kind::Name | Kind::Hunk) => {
+                t.push('\n');
+                let at = t.len();
+                t.push_str(line);
+                all.extend(
+                    looks
+                        .into_iter()
+                        .map(|(r, s)| (r.start + at..r.end + at, s)),
+                );
+            }
+            _ => pieces.push((kind, line.to_owned(), looks)),
         }
     }
-    let more = lines.count();
+    let shown = pieces.into_iter().map(|(k, t, looks)| (k, t.into(), looks));
+    (shown.collect(), lines.count())
+}
+
+fn draw_diff(marks: &Marks, pieces: &Diff, l: &Look) -> impl IntoElement + use<> {
+    let more = pieces.1;
     let l = *l;
-    let shown = pieces.into_iter().enumerate().map(|(i, (kind, t))| {
+    let pieces = pieces.clone();
+    let shown = (0..pieces.0.len()).map(move |i| {
+        let (kind, t, looks) = &pieces.0[i];
+        let kind = *kind;
         let (color, ground) = match kind {
-            Kind::Name => (l.text, None),
             Kind::Hunk => (l.accent, None),
             Kind::Head => (l.faint, None),
-            Kind::Same => (l.quiet, None),
-            Kind::Added => (l.good, Some(l.added)),
-            Kind::Removed => (l.bad, Some(l.removed)),
+            Kind::Name | Kind::Same => (l.text, None),
+            Kind::Added => (l.text, Some(l.added)),
+            Kind::Removed => (l.text, Some(l.removed)),
         };
         div()
             .px_3()
@@ -1130,16 +1253,7 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
                     .when(i > 0, |e| e.mt_2().border_t_1().border_color(l.line))
             })
             .when_some(ground, |e, g| e.bg(g))
-            .child(if kind == Kind::Name {
-                let bold: Range<usize> = 0..t.len();
-                let look = HighlightStyle {
-                    font_weight: Some(FontWeight::BOLD),
-                    ..HighlightStyle::default()
-                };
-                mono(marks, t, color).looks([(bold, look)])
-            } else {
-                mono(marks, t, color)
-            })
+            .child(mono(marks, t.clone(), color).looks(looks.iter().cloned()))
     });
     let shown: Vec<_> = shown.collect();
     div()

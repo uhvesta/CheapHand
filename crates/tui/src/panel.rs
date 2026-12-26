@@ -1,7 +1,7 @@
 //! What takes the place of the message box: a list to pick from, or a question.
 
 use cheaphand_text::{first_line, plural};
-use cheaphand_view::{Choice, Item, Menu, Subject, plain_command};
+use cheaphand_view::{Choice, Item, Menu, Subject, lang_of, plain_command};
 
 use crate::below::{ACCENT, WARN, within};
 use crate::blocks::draw_diff;
@@ -54,7 +54,12 @@ impl Screen {
                 let body = match detail.split_once("\n@@ ") {
                     Some((path, change)) if matches!(tool.as_str(), "edit" | "write") => {
                         let mut ls = wrap(&plain_command(path), inner, TEXT.bold());
-                        draw_diff(&format!("@@ {change}"), inner, &mut ls);
+                        draw_diff(
+                            &format!("@@ {change}"),
+                            lang_of(path.trim_end()),
+                            inner,
+                            &mut ls,
+                        );
                         ls
                     }
                     _ => {

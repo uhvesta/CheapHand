@@ -117,6 +117,11 @@ impl Call {
         matches!(self.tool.as_str(), "edit" | "write") && self.output.starts_with("@@ ")
     }
 
+    /// Whether it is a command that printed one, such as `git diff`.
+    pub fn shows_diff(&self) -> bool {
+        self.is_shell() && self.state == CallState::Done && self.output.starts_with("diff --git ")
+    }
+
     /// The command, or the tool and what it is given.
     pub fn head(&self) -> String {
         let known = self.is_shell() || self.is_agent() || self.tool == "ask";

@@ -28,6 +28,8 @@ In a session of 1,000 turns:
 | A step of selecting text past the edge | 3 ms | 0.4 ms |
 | Opening everything, or another width of the window | 200 ms | 55 ms |
 | Looking for a word | 100 ms | 7 ms |
+| Drawing after a line of a long piece of code, in its colors | 2 ms | 0.2 ms |
+| Opening a file of 100,000 lines, of which the last 2,000 show | 60 ms | 34 ms |
 
 A piece of a long answer costs what a piece of a short one does, which has a test of its own. Every picture goes to the terminal as one piece, changes only the cells that differ and never empties the window first, so nothing flickers in a terminal that knows synchronized output, and hardly in others.
 

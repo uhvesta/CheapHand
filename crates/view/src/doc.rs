@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use crate::code::lang_of;
+
 /// What a line is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mark {
@@ -78,8 +80,7 @@ impl Doc {
 
     /// What the file is written in, by the end of its name.
     pub fn lang(&self) -> &str {
-        let name = self.path.rsplit('/').next().unwrap_or_default();
-        name.rsplit_once('.').map_or("", |x| x.1)
+        lang_of(&self.path)
     }
 
     /// How many lines show.

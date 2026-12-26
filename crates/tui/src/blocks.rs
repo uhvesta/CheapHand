@@ -3,11 +3,13 @@
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
 use cheaphand_text::{Passage, count, first_line, has_pastes, lines_of, passages, plural};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, Entry, Shown, Step, Table, clean, plain_command, tail_lines,
+    Body, Brief, Call, CallState, DiffPainter, Entry, Painter, Shown, Step, Table, Token, clean,
+    guess, lang_of, plain_command, tail_lines,
 };
 
 use crate::line::{
-    FAINT, Ground, Ink, Line, Look, PILL, QUIET, Span, TEXT, fit, flow, marked, width_of, wrap,
+    FAINT, Ground, Ink, Line, Look, PILL, QUIET, Span, TEXT, code_spans, fit, flow, marked,
+    width_of, wrap, wrap_code,
 };
 use crate::markdown::{finished, markdown};
 
@@ -46,6 +48,8 @@ pub(crate) struct Drawn {
     /// which what follows won't change.
     done_at: usize,
     done: usize,
+    /// It is in a piece of code there, of which each line is finished once it has its end.
+    code: Option<Painter>,
 }
 
 impl Drawn {
@@ -68,7 +72,7 @@ impl Drawn {
         }
         if let (true, Body::Answer(text)) = (e.live, &e.body) {
             if !same || !self.live {
-                (self.done_at, self.done) = (0, 0);
+                (self.done_at, self.done, self.code) = (0, 0, None);
                 self.lines.clear();
             }
             self.grow(text, width);
@@ -107,6 +111,12 @@ impl Drawn {
     /// as they are, so a piece of a long answer costs no more than one of a short one.
     fn grow(&mut self, text: &str, width: usize) {
         self.lines.truncate(self.done);
+        if self.code.is_some() {
+            self.grow_code(text, width);
+            if self.code.is_some() {
+                return;
+            }
+        }
         let rest = &text[self.done_at..];
         let cut = finished(rest);
         if cut > 0 {
@@ -114,7 +124,73 @@ impl Drawn {
             self.done_at += cut;
             self.done = self.lines.len();
         }
-        self.put_block(&rest[cut..], width);
+        let rest = &rest[cut..];
+        let begun = rest.trim_start_matches('\n').strip_prefix("```");
+        if let Some((lang, _)) = begun.and_then(|r| r.split_once('\n')) {
+            let painter = Painter::new(lang.trim());
+            // One that says no language may be told by its text, and a diff is another thing.
+            if painter.knows() {
+                if !self.lines.is_empty() {
+                    self.lines.push(Line::default().after("  ", TEXT));
+                }
+                let ahead = rest.len() - rest.trim_start_matches('\n').len();
+                self.done_at += ahead + 3 + lang.len() + 1;
+                self.done = self.lines.len();
+                self.code = Some(painter);
+                self.grow_code(text, width);
+                if self.code.is_none() {
+                    self.put_block(&text[self.done_at..], width);
+                }
+                return;
+            }
+        }
+        self.put_block(rest, width);
+    }
+
+    /// The same within a piece of code, up to its end.
+    fn grow_code(&mut self, text: &str, width: usize) {
+        let Some(painter) = &mut self.code else {
+            return;
+        };
+        let room = inner(width) - 2;
+        let put = |lines: &mut Vec<Line>, l: &str, p: &mut Painter| {
+            let l = clean(l);
+            let all = flow(&code_spans(p.paint(&l), Ink::Code), room);
+            lines.extend(marked(
+                "  ",
+                TEXT,
+                all.into_iter().map(|l| l.after("  ", TEXT)).collect(),
+            ));
+        };
+        // Empty lines at the end of the code don't show, so they wait for what comes after them.
+        let mut waits = 0;
+        let mut at = self.done_at;
+        loop {
+            let rest = &text[at..];
+            let Some((l, _)) = rest.split_once('\n') else {
+                if rest.trim_end() != "```" && !rest.trim().is_empty() {
+                    let mut p = painter.clone();
+                    for l in text[self.done_at..].split('\n') {
+                        put(&mut self.lines, l, &mut p);
+                    }
+                }
+                return;
+            };
+            at += l.len() + 1;
+            if l.trim() == "```" {
+                (self.done_at, self.done, self.code) = (at, self.lines.len(), None);
+                return;
+            }
+            if l.trim().is_empty() {
+                waits += 1;
+                continue;
+            }
+            for _ in 0..std::mem::take(&mut waits) {
+                put(&mut self.lines, "", painter);
+            }
+            put(&mut self.lines, l, painter);
+            (self.done_at, self.done) = (at, self.lines.len());
+        }
     }
 
     fn put_block(&mut self, text: &str, width: usize) {
@@ -239,7 +315,7 @@ fn said(message: &str, w: usize, look: Look, whole: bool) -> Vec<Line> {
                     let text = p.text.trim_end_matches('\n');
                     let some = first_lines(text, MOST_OUTPUT);
                     let some = &some[..some.floor_char_boundary(MOST_OUTPUT * 100)];
-                    out.extend(wrap(some, w, TEXT));
+                    out.extend(wrap_code(some, guess(some), w, TEXT));
                     if some.len() < text.len() {
                         let more = lines_of(&text[some.len()..]);
                         out.push(Line::of(format!("… {} more", plural(more, "line")), FAINT));
@@ -383,7 +459,8 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         };
         return marked(mark, look, vec![brief(&b, c.state, w)]);
     }
-    let mut ls = wrap(&plain_command(&c.head()), w, TEXT);
+    let shell = if c.is_shell() { "sh" } else { "" };
+    let mut ls = wrap_code(&plain_command(&c.head()), shell, w, TEXT);
     if !whole && ls.len() > FEW_ARGS + 1 {
         let more = ls.len() - FEW_ARGS;
         ls.truncate(FEW_ARGS);
@@ -393,9 +470,10 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         steps(c, w, whole, &mut ls);
     }
     let (body, status) = c.result();
-    if c.is_diff() {
+    let lang = c.lang();
+    if c.is_diff() || c.shows_diff() {
         let mut all = Vec::new();
-        draw_diff(body, w, &mut all);
+        draw_diff(body, &lang, w, &mut all);
         let more = all.len().saturating_sub(FEW_CHANGES);
         if !whole && more > 1 {
             all.truncate(FEW_CHANGES);
@@ -406,7 +484,7 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         // A file is there to look at; how much was read is enough here.
         ls.push(Line::of(plural(body.lines().count(), "line"), FAINT));
     } else if !body.trim().is_empty() {
-        output(body, w, whole, &mut ls);
+        output(body, &lang, w, whole, &mut ls);
     }
     if !status.is_empty() {
         let look = if c.state == CallState::Done {
@@ -420,7 +498,7 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
 }
 
 /// The output, or its end, which is what matters while a command runs and mostly afterwards.
-fn output(body: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
+fn output(body: &str, lang: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
     let from = if whole {
         0
     } else {
@@ -430,7 +508,13 @@ fn output(body: &str, w: usize, whole: bool, ls: &mut Vec<Line>) {
     let rows = clean(rest.trim_end());
     let (tail, mut hidden) = tail_lines(&rows, MOST_OUTPUT);
     hidden += head.matches('\n').count();
-    let mut out = wrap(tail, w, QUIET);
+    // What the tool says of the part that it read isn't the file's.
+    let (tail, part) = match tail.rsplit_once('\n') {
+        Some((code, l)) if !lang.is_empty() && l.starts_with("[lines ") => (code, Some(l)),
+        _ => (tail, None),
+    };
+    let mut out = wrap_code(tail, lang, w, QUIET);
+    out.extend(part.iter().flat_map(|l| wrap(l, w, FAINT)));
     if !whole && out.len() > FEW_OUTPUT + usize::from(hidden == 0) {
         hidden += out.len() - FEW_OUTPUT;
         out.drain(..out.len() - FEW_OUTPUT);
@@ -507,7 +591,7 @@ fn changed(files: &[FileChange], diff: &str, w: usize, shown: Shown) -> Vec<Line
     }
     let mut out = vec![head];
     if whole && !diff.is_empty() {
-        draw_diff(diff, w, &mut out);
+        draw_diff(diff, "", w, &mut out);
         return out;
     }
     let most = if whole { 200 } else { 5 };
@@ -533,7 +617,8 @@ fn changed(files: &[FileChange], diff: &str, w: usize, shown: Shown) -> Vec<Line
     out
 }
 
-pub(crate) fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
+/// A diff, whose files are in the language `lang` unless they are named in it.
+pub(crate) fn draw_diff(text: &str, lang: &str, w: usize, out: &mut Vec<Line>) {
     const HEADERS: [&str; 7] = [
         "new file",
         "deleted file",
@@ -545,6 +630,7 @@ pub(crate) fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
     ];
     // Until its first change a file's part is headers, of which its names are enough.
     let mut head = true;
+    let mut painter = DiffPainter::new(lang);
     let text = clean(text);
     for (n, l) in text.lines().enumerate() {
         if n >= MOST_DIFF {
@@ -555,22 +641,28 @@ pub(crate) fn draw_diff(text: &str, w: usize, out: &mut Vec<Line>) {
         if let Some(names) = l.strip_prefix("diff --git ") {
             head = true;
             let name = names.rsplit_once(" b/").map_or(names, |x| x.1);
+            painter = DiffPainter::new(lang_of(name));
             out.push(Line::default());
             out.push(Line::of(fit(name, w), TEXT.bold()));
         } else if l.starts_with("@@") {
             head = false;
+            painter.hunk();
             out.push(Line::of(fit(l, w), ACCENT));
         } else if head {
             if HEADERS.iter().any(|h| l.starts_with(h)) {
                 out.push(Line::of(fit(l, w), FAINT));
             }
         } else {
-            let (look, ground) = match l.as_bytes().first() {
-                Some(b'+') => (OK, Ground::Added),
-                Some(b'-') => (DANGER, Ground::Removed),
-                _ => (QUIET, Ground::None),
+            let (mark, ink, ground): (_, fn(Token) -> Ink, _) = match l.as_bytes().first() {
+                Some(b'+') => (OK, Ink::Came, Ground::Added),
+                Some(b'-') => (DANGER, Ink::Went, Ground::Removed),
+                _ => (QUIET, Ink::Code, Ground::None),
             };
-            for mut x in wrap(l, w, look) {
+            let mut spans = code_spans(painter.line(l), ink);
+            if let Some(first) = spans.first_mut() {
+                first.look = mark;
+            }
+            for mut x in flow(&spans, w) {
                 x.ground = ground;
                 out.push(x);
             }
@@ -677,4 +769,39 @@ fn context(parts: &[ContextPart], limit: u64, compact_at: u64, w: usize) -> Vec<
         out.push(l);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_that_is_written_looks_as_it_does_at_once() {
+        let text = "Look:\n\n```rust\nfn a() {\n    /* one\n\n\n two */ let x = \"y and a long line that is broken\";\n}\n\n```\n\nSo **that** is it.\n\n```py\nx = 1\n```\nBye\n\n```\nplain\n```\n";
+        for step in [1, 3, 7, text.len()] {
+            let mut d = Drawn::default();
+            let mut at = 0;
+            while at < text.len() {
+                at = (at + step).min(text.len());
+                d.grow(&text[..at], 30);
+                // Code that isn't closed yet looks the same too.
+                let whole = marked("  ", TEXT, markdown(&text[..at], inner(30)));
+                let words = |ls: &[Line]| ls.iter().map(Line::text).collect::<Vec<_>>();
+                let trim = |mut all: Vec<String>| {
+                    while all.last().is_some_and(|l| l.trim().is_empty()) {
+                        all.pop();
+                    }
+                    all
+                };
+                assert_eq!(
+                    trim(words(&d.lines)),
+                    trim(words(&whole)),
+                    "{at}: {}",
+                    &text[..at]
+                );
+            }
+            let whole = marked("  ", TEXT, markdown(text, inner(30)));
+            assert!(d.lines == whole, "{step}");
+        }
+    }
 }

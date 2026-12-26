@@ -305,6 +305,8 @@ pub struct Shell {
     scrolls: bool,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
+    /// The colors of the code that shows, kept until it or they change.
+    colored: entries::Colored,
     /// The keys came to where they are by Tab.
     by_tab: bool,
     /// What lies over the conversation for want of room, and what was in view with it.
@@ -519,6 +521,7 @@ impl Shell {
             marks: Marks::default(),
             scrolls: false,
             drawn: RefCell::new(None),
+            colored: entries::Colored::default(),
             by_tab: false,
             drawer: None,
             drawn_at: (0, false, false),
@@ -772,6 +775,7 @@ impl Shell {
                 }
                 if l != self.look {
                     self.look = l;
+                    self.colored.forget();
                     l.install(cx);
                 }
                 self.looked = look;
