@@ -342,3 +342,55 @@ async fn a_runtime_that_is_killed_hurts_nobody() {
     assert_eq!(said.matches("\"long one\"").count(), 1, "{said}");
     runtimes.end().await;
 }
+
+/// The runtime tells of a message a moment before it writes it down.
+#[tokio::test]
+async fn a_message_that_the_runtime_had_no_time_to_write_down_is_sent_again() {
+    let slow = |text| says(text).after(Duration::from_secs(20));
+    let w = world!(
+        Script::default()
+            .when("first word", [says("Noted.")])
+            .when("plum", [slow("Late."), says("Plum.")])
+            .when("pear", [slow("Late."), says("Pear.")])
+    );
+    for (early, late) in [("first word", "plum"), ("", "pear")] {
+        let mut s = w.open().await;
+        if !early.is_empty() {
+            s.turn(early).await;
+        }
+        let before = w.model.asked().len();
+        s.say(late);
+        until("the model was asked", || w.model.asked().len() > before).await;
+        signal(started(&w).last().unwrap(), "-9");
+        s.idle().await;
+        let said = asked(&w)["messages"].to_string();
+        assert_eq!(said.matches(late).count(), 1, "{said}");
+        assert!(!said.contains("cut off by an error"), "{said}");
+        let users = { s.seen.iter() }.filter(|h| matches!(h.event, Event::User { .. }));
+        assert_eq!(users.count(), 1 + usize::from(!early.is_empty()));
+        assert!(wrong(&s).is_empty(), "{}", s.told());
+        s.close().await;
+    }
+}
+
+/// What it says of a conversation that is gone is no word of a new one.
+#[tokio::test]
+async fn a_session_whose_conversation_is_gone_says_so_after_a_rest() {
+    let w = world!(Script::new([says("Noted."), says("Which word?")]));
+    let mut s = w.open_with(resting(&w)).await;
+    s.turn("the word is plum").await;
+    rested(&w).await;
+    let kept = w.path("copilot/session-state").join(&s.agent.id);
+    std::fs::remove_file(kept.join("events.jsonl")).unwrap();
+    s.say("which word?");
+    s.until(|e| matches!(e, Event::Stopped)).await;
+    let gone =
+        |e: &&Event| matches!(e, Event::Error { text, .. } if text.contains("can't be resumed"));
+    assert_eq!(
+        wrong(&s).into_iter().filter(gone).count(),
+        1,
+        "{}",
+        s.told()
+    );
+    assert_eq!(w.model.asked().len(), 1);
+}

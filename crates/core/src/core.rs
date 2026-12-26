@@ -530,6 +530,8 @@ pub(crate) struct Core {
     owed_after: Option<String>,
     /// The prompt that a turn began with, until it is in the conversation.
     begins: Option<String>,
+    /// The messages of the turn that are, by their ids. The runtime writes them down a moment later.
+    read: Vec<(String, String)>,
     /// How many the runtime hasn't said it has. A stop that comes before it has one doesn't stop it.
     sending: usize,
     timers: Vec<Timer>,
@@ -860,6 +862,12 @@ impl Core {
         !self.resuming && self.seen.is_empty()
     }
 
+    /// Whether something was said in it before the turn that runs.
+    pub fn is_begun(&self) -> bool {
+        let new = |p: &Point| self.read.iter().any(|r| r.0 == p.id);
+        !self.points.iter().all(new)
+    }
+
     /// Whether it can go on where the runtime ended in the middle of it: not while that had the
     /// conversation in parts, was asked for something that can't be asked twice, or the user stops
     /// the turn.
@@ -889,8 +897,49 @@ impl Core {
         if std::mem::take(&mut self.writing) {
             fx.events.push(Event::Again);
         }
-        self.never_began(&mut Fx::default());
+        let begins = self.begins.take();
+        let steered = std::mem::take(&mut self.steered);
+        begins
+            .into_iter()
+            .chain(steered)
+            .for_each(|p| self.comes_again(&p));
         fx.call("session.getMessages", self.of(json!({})), Ask::Caught);
+    }
+
+    /// The runtime ended with this prompt, so the next one gets it.
+    fn comes_again(&mut self, prompt: &str) {
+        if !said(prompt).is_empty() {
+            let before = self.unsent.take().map(|t| t + "\n\n").unwrap_or_default();
+            self.unsent = Some(before + prompt);
+            return;
+        }
+        let new = |t: &&str| *t != drive::AGAIN && !self.notices.iter().any(|n| n == t);
+        let new: Vec<_> = intent::asides(prompt)
+            .filter(new)
+            .map(str::to_owned)
+            .collect();
+        self.notices.extend(new);
+    }
+
+    /// Takes the messages out of the conversation that the runtime ended before it wrote down.
+    fn give_back_unwritten(&mut self, r: &Value, fx: &mut Fx) {
+        let there: HashSet<_> = r.list("events").iter().map(|e| e.text("id")).collect();
+        let lost: Vec<_> = { self.read.drain(..) }
+            .skip_while(|(id, _)| there.contains(id.as_str()))
+            .collect();
+        let Some((_, first)) = lost.first() else {
+            return;
+        };
+        let is = |i: &Item| matches!(i, Item::User { text, .. } if text == first);
+        if let Some(at) = self.items.iter().rposition(is) {
+            self.items.truncate(at);
+        }
+        self.points.retain(|p| !lost.iter().any(|l| l.0 == p.id));
+        fx.renamed = lost.iter().map(|l| (l.0.clone(), String::new())).collect();
+        fx.repointed = true;
+        let after = self.unsent.take();
+        lost.iter().for_each(|l| self.comes_again(&l.1));
+        after.iter().for_each(|p| self.comes_again(p));
     }
 
     /// Goes on with the turn, once what it lacks of the conversation is there.
@@ -901,6 +950,7 @@ impl Core {
                 fold(&mut self.items, kind, data);
             }
         }
+        self.give_back_unwritten(r, fx);
         // Or the user stopped it meanwhile.
         if !self.busy || !self.again {
             return;
@@ -1177,6 +1227,7 @@ impl Core {
         self.cut_off = false;
         self.turn_from = now;
         self.ended.clear();
+        self.read.clear();
         fx.events.push(Event::Busy);
     }
 

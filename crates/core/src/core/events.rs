@@ -484,6 +484,7 @@ impl Core {
                 self.steered.retain(|p| !text.contains(p.as_str()));
                 self.begins.take_if(|p| text.contains(p.as_str()));
                 self.reads(data, now, fx);
+                self.read.push((id.to_owned(), text.to_owned()));
             }
             "model.call_failure" => {
                 let broke = data.text("transportErrorKind").to_owned();

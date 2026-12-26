@@ -65,7 +65,7 @@ const LANDED: &str = "Is the task done and checked? If not, go on with it. If it
 const MOST_PAST: (u32, u32) = (20, 5);
 const SPENT: &str = "The credits for this are used up. Stop here and say where things stand.";
 const FAILED: &str = "The model failed.";
-const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
+pub(super) const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
 /// Whether this only says which mode the session is in.
 pub(super) fn is_mode(notice: &str) -> bool {
     notice.contains(PLAN) || notice.contains(AUTOPILOT)
@@ -269,6 +269,7 @@ impl Core {
     /// `forced` is one that the user stopped only to go on with what waits.
     pub(super) fn turn_ends(&mut self, aborted: bool, forced: bool, now: u64, fx: &mut Fx) {
         self.turning = false;
+        self.read.clear();
         self.forced = false;
         self.force_no_more();
         if !aborted && !self.opts.child && self.goes_on(fx) {

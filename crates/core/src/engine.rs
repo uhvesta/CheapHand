@@ -1604,8 +1604,10 @@ impl Engine {
             vision: o.vision,
             compact: Some(compaction(&self.c)),
         };
-        // The runtime writes a session down with its first message, and knows of none before.
-        let resume = core.resuming() || wakes && self.is_written(who);
+        // The runtime writes a session down with its first message, and knows of none before. Where
+        // more was said it can't go on without that.
+        let resume = core.resuming() || wakes && (core.is_begun() || self.is_written(who));
+        self.rests.opens(who, resume);
         if who == self.core.session {
             self.core.servers.begin(names.into_iter());
         }
