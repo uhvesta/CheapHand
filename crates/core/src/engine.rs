@@ -233,6 +233,9 @@ struct Engine {
     origin: Origin,
     /// When it was begun.
     created: u64,
+    /// When something was last done in it. To open it and look isn't.
+    used: u64,
+    in_turn: bool,
     agent: String,
     from: Instant,
 
@@ -592,6 +595,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         now_ms()
     };
+    let used = if known.is_some() { old.used } else { now_ms() };
     let origin = if s.maker.is_empty() {
         old.origin
     } else {
@@ -634,6 +638,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             kit: Arc::new(kit),
             origin,
             created,
+            used,
+            in_turn: false,
             agent,
             from: Instant::now(),
             inbox,
@@ -1003,6 +1009,13 @@ impl Engine {
             has(|e| matches!(e, Event::Idle { .. })),
             has(|e| matches!(e, Event::Stopped)),
         );
+        if mine {
+            self.in_turn |= has(|e| matches!(e, Event::Busy));
+            if self.in_turn {
+                self.used = now_ms();
+            }
+            self.in_turn &= !idle;
+        }
         for (id, allow, feedback) in fx.permits {
             self.permits
                 .answer(who, id, permission_result(allow, &feedback));
@@ -1148,7 +1161,7 @@ impl Engine {
             permissions: Some(core.permissions),
             rules: core.own_rules(),
             goal: core.open_goal().to_owned(),
-            used: now_ms(),
+            used: self.used,
             created: self.created,
             named: core.named,
             hears: core.hears.clone(),

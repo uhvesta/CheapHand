@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use cheaphand_core::Start;
 use cheaphand_core::text::paste_block;
+use cheaphand_core::{Start, load_session};
 use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions,
 };
@@ -1089,6 +1089,27 @@ async fn a_session_that_is_resumed_past_its_limit_is_summarized_first() {
         last.contains("KEPT") && last.contains("go on") && !last.contains("2999"),
         "{last}"
     );
+}
+
+/// The list of sessions goes by when something was done in them, and looking is nothing.
+#[tokio::test]
+async fn a_session_that_is_only_looked_at_isnt_used() {
+    let mut w = world!(Script::new([says("One."), says("Two.")]));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    let id = s.close().await;
+    let used = |w: &World| load_session(&w.path("home"), &id).unwrap().used;
+    let was = used(&w);
+    let begin = Start {
+        resume: id.clone(),
+        ..w.begin()
+    };
+    w.open_with(begin.clone()).await.close().await;
+    assert_eq!(used(&w), was);
+    let mut s = w.open_with(begin).await;
+    s.turn("go on").await;
+    s.close().await;
+    assert!(used(&w) > was);
 }
 
 #[tokio::test]
