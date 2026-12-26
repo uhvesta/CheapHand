@@ -149,3 +149,19 @@ async fn much_that_is_typed_at_once_is_there_at_once() {
     t.press(&format!("{} the end", "word ".repeat(600)));
     t.sees("word  the end");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_d_installs_nothing() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut c = Command::new(program());
+    c.current_dir(w.path("work"))
+        .env_clear()
+        .envs(w.env())
+        .env("CHEAPHAND_HOME", w.path("empty"));
+    let mut t = Window::of(c);
+    t.sees("[Y/n]");
+    t.press("\u{4}");
+    t.sees("Then install it with cheaphand setup");
+}

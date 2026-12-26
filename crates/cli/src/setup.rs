@@ -11,13 +11,15 @@ use cheaphand_protocol::{Command, Decision, Event, Keep};
 
 use crate::{Here, Stop, say};
 
-/// Asks something at the terminal and waits for a line. Nobody there is the same as an empty one.
+/// Asks something at the terminal and waits for a line. Ctrl-D, or nobody there, is a no.
 pub(crate) fn ask(question: &str) -> String {
     let _ = write!(stdout(), "{question} ");
     let _ = stdout().flush();
     let mut line = String::new();
-    let _ = stdin().lock().read_line(&mut line);
-    line.trim().to_lowercase()
+    match stdin().lock().read_line(&mut line) {
+        Ok(0) | Err(_) => "n".to_owned(),
+        Ok(_) => line.trim().to_lowercase(),
+    }
 }
 
 /// Installs the official runtime package of the Copilot SDK under cheaphand's own folder.
