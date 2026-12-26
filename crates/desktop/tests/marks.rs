@@ -269,13 +269,13 @@ fn a_question_is_marked() {
     s.front();
     s.pass(1_000);
     s.calm();
-    s.click(700., 597.);
+    s.click(700., 528.);
     s.press(with("a"));
     assert_eq!(copied(&mut s), "cargo test --all");
-    s.clicks(320., 597., 2);
+    s.clicks(320., 528., 2);
     assert_eq!(copied(&mut s), "cargo");
     // It is answered all the same.
-    s.press("y");
+    s.press("1");
     assert_eq!(s.asked("session.answer").len(), 1);
 }
 

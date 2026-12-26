@@ -145,6 +145,10 @@ impl Chat {
         let lower = word.to_lowercase();
         let mut found = Vec::new();
         for (name, about, own) in all {
+            // What it is called elsewhere stands for it below.
+            if own != word && name != word && known(word) == Some(own) {
+                continue;
+            }
             // `/new` is called something else in a chat beside.
             let rank = if name == word || own == word {
                 0

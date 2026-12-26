@@ -120,7 +120,7 @@ impl T {
                                     unset("effort", SettingKind::Text, ""),
                                     setting("permissions", "edits", "What runs without asking."),
                                     unset("mode", SettingKind::Text, "chat"),
-                                    unset("show_credits", SettingKind::Flag, "false"),
+                                    unset("show_credits", SettingKind::Flag, "true"),
                                     unset("compact", SettingKind::Flag, "true"),
                                     unset("sandbox", SettingKind::Flag, "false"),
                                     unset("side_model", SettingKind::Text, ""),
@@ -892,7 +892,11 @@ fn what_the_session_and_a_turn_took_shows_unless_it_is_not_wanted() {
         },
         Event::Spent { turn, used },
     ]);
-    assert!(t.rows().iter().any(|r| r.trim() == "1.84 credits"));
+    assert!(
+        t.rows().iter().any(|r| r.trim() == "1.84 credits"),
+        "{:#?}",
+        t.rows()
+    );
     // There is none in the bottom line before anything was spent, and no zero.
     assert!(!t.rows().last().unwrap().contains("credits"));
     t.on(Event::Usage {

@@ -108,11 +108,10 @@
 /context
     always: context in 3 parts
 /usage
-    new: used: Conversation 300, Checks ?, Together 300, Conversation 300, Checks ?, Together 300
-    after two turns: used: Conversation 300, Checks ?, Together 300, Conversation 600, Checks ?, Together 600
+    new, forked: used: Conversation 300, Checks ?, Together 300, Conversation 300, Checks ?, Together 300
+    after two turns, rewound: used: Conversation 300, Checks ?, Together 300, Conversation 600, Checks ?, Together 600
     while it works: used: Conversation 100, Conversation 400
     while it asks: used: Conversation 300, Checks ?, Together 300, Conversation 800, Checks ?, Together 800
-    forked, rewound: ! The server is gone. | ! The server is gone.
 /status
     always: · This session:
 /cd
@@ -145,78 +144,62 @@
 /rename
     always: ! Give it a name: /rename NAME.
 /rename A name
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · This session is called "A name" now.
+    always: · This session is called "A name" now.
 /export
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · Wrote the conversation to ~/work/A-name.md.
+    always: · Wrote the conversation to ~/work/A-name.md.
 /tasks
     always: · No command runs in the background.
 /every 10m look
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · Every 10m it is sent, while this session is open: look
+    always: · Every 10m it is sent, while this session is open: look
 /every look
     always: ! Say when and what: /every 10m MESSAGE. Times are like 90s, 10m, 2h or 1h30m.
 /schedules
-    new, after two turns, while it asks, forked, rewound: · Nothing is scheduled. /every 10m MESSAGE sends one again and again, and /after 10m MESSAGE once.
-    while it works: [Scheduled messages: 1 lines, look]
+    always: [Scheduled messages: 1 lines, look]
 /queue
     always: · No message waits. While the model works, Ctrl-Q sends one once the turn is over.
 /add-dir
     always: ! Name a folder: /add-dir FOLDER.
 /add-dir /nowhere
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: ! There is no folder /nowhere.
+    always: ! There is no folder /nowhere.
 /skills
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: [2 skills. The model uses them by itself, or run one with /NAME: 3 lines, /send-review]
+    always: [2 skills. The model uses them by itself, or run one with /NAME: 3 lines, /send-review]
 /agents
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · There are no named agents here. The model can still hand tasks to plain sub-agents.
+    always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
 /profile
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
+    always: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
 /profile none
     always: ! There is no profile none here. /profile lists them.
 /skills tidy
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: [/tidy: 3 lines, Run it]
+    always: [/tidy: 3 lines, Run it]
 /skills off nothing
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: ! There is no skill nothing here. /skills lists them, and /skills add SOURCE adds some.
+    always: ! There is no skill nothing here. /skills lists them, and /skills add SOURCE adds some.
 /plugins
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: [1 plugin: 2 lines, kit]
+    always: [1 plugin: 2 lines, kit]
 /plugins kit
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: [kit: 2 lines, Turn it off]
+    always: [kit: 2 lines, Turn it off]
 /plugins on kit
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: (kit is on already.)
+    always: (kit is on already.)
 /plugins on
     always: ! Say which one: /plugins on NAME.
 /plugins add
     always: ! Say what: /plugins add SOURCE, which is a folder, OWNER/REPO on GitHub, a Git address, or NAME@ and a marketplace.
 /plugins add /nowhere
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: ! There is no folder /nowhere.
+    always: ! There is no folder /nowhere.
 /plugins frobnicate it
     always: ! /plugins takes add SOURCE, update, remove NAME, on NAME, off NAME or reload, and nothing for the list.
 /mcp
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · No MCP servers are set up here. Add one under "mcp_servers" in ~/home/config.json, or in a terminal with cheaphand mcp add NAME COMMAND.
+    always: · No MCP servers are set up here. Add one under "mcp_servers" in ~/home/config.json, or in a terminal with cheaphand mcp add NAME COMMAND.
 /trust
     new, after two turns, while it asks, forked, rewound: · This folder is trusted already.
     while it works: · The model is working; stop it first.
 /resume
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: [This folder has no other sessions: 1 lines, Sessions of every folder]
+    new, after two turns, while it works, while it asks: [This folder has no other sessions: 1 lines, Sessions of every folder]
+    forked, rewound: [1 other session in this folder: 2 lines, write numbers]
 /resume zebra
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · There are no other sessions.
+    new, after two turns, while it works, while it asks: · There are no other sessions.
+    forked, rewound: [1 other session: 0 lines, ]
 /links
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · Status: Open
+    always: · Status: Open
 /reviews
     always: · The agent of this session has sent you nothing to review. /send-review asks it to.
 /go
@@ -228,17 +211,14 @@
 /go -
     always: (There is no session to go back to yet.)
 /archived
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: · There is nothing in the archive.
+    always: · There is nothing in the archive.
 /machine
     always: machines: Show("")
 /machine me@box
     always: machines: Show("me@box")
 /unread
-    new, after two turns, while it asks, forked, rewound: ! The server is gone. | (Marked as unread, until you come back to it.)
-    while it works: (Marked as unread, until you come back to it.)
+    always: (Marked as unread, until you come back to it.)
 /vim plain
-    new, after two turns, while it asks, forked, rewound: ! The server is gone.
-    while it works: (editor_mode is plain from now on.)
+    always: (editor_mode is plain from now on.)
 /nope
     always: ! There is no command /nope. /help lists them.
