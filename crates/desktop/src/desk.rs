@@ -685,6 +685,7 @@ impl Desk {
         }
         self.turn_to(None);
         self.front = id;
+        self.palette = None;
         self.archive = None;
         self.settings = None;
         self.shows += 1;
