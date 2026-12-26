@@ -601,9 +601,34 @@ fn stopped(text: &str) -> String {
 }
 
 fn friendly(why: &str) -> String {
+    // The runtime begins with which of its requests it was, which says nothing to a person.
+    let why = { why.strip_prefix("Request ") }
+        .and_then(|w| w.split_once(" failed with message: "))
+        .map_or(why, |w| w.1);
     if why.starts_with("Not authenticated") {
         "You're not signed in yet. Sign in with /login.".to_owned()
     } else {
         why.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_runtime_says_of_a_request_is_told_plainly() {
+        let not = "Not authenticated. Please authenticate first";
+        for why in [
+            not,
+            &format!("Request models.list failed with message: {not}"),
+        ] {
+            assert_eq!(
+                friendly(why),
+                "You're not signed in yet. Sign in with /login."
+            );
+        }
+        assert_eq!(friendly("Request a.b failed with message: No."), "No.");
+        assert_eq!(friendly("Request to stop."), "Request to stop.");
     }
 }

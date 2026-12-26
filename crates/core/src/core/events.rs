@@ -273,6 +273,7 @@ fn again_since(reason: &str, (status, broke): &(u64, String)) -> String {
         _ if reason == "rate_limit" => "The model is over its rate limit for now".to_owned(),
         (503 | 529, _) => format!("The model is overloaded ({status})"),
         (500.., _) => format!("The model's provider has trouble ({status})"),
+        (400.., _) => format!("The model's provider refused ({status})"),
         (_, "timeout") => "The model took too long".to_owned(),
         (_, "dns" | "tls" | "connection_reset") => "The connection to the model broke".to_owned(),
         _ => "The model didn't answer".to_owned(),
@@ -679,6 +680,15 @@ pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_it_is_tried_again_is_what_came() {
+        let since = |status: u64, broke: &str| again_since("", &(status, broke.to_owned()));
+        assert_eq!(since(401, ""), "The model's provider refused (401)");
+        assert_eq!(since(500, ""), "The model's provider has trouble (500)");
+        assert_eq!(since(429, ""), "The model is over its rate limit for now");
+        assert_eq!(since(0, ""), "The model didn't answer");
+    }
 
     #[test]
     fn what_the_cli_did_looks_like_what_is_done_here() {
