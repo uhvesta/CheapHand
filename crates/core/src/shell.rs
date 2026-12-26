@@ -138,6 +138,92 @@ const RUNS_ANYTHING: [&str; 103] = [
     "zip",
     "zsh",
 ];
+/// Programs that do what they are for by themselves, and run anything if they are told to. A rule on
+/// one of them would allow that as well.
+const RUNS_IF_TOLD: [&str; 25] = [
+    "asdf",
+    "crontab",
+    "dc",
+    "direnv",
+    "fakeroot",
+    "fd",
+    "fdfind",
+    "hyperfine",
+    "less",
+    "m4",
+    "man",
+    "mise",
+    "mysql",
+    "ncat",
+    "nix-shell",
+    "perf",
+    "proot",
+    "psql",
+    "rg",
+    "setpriv",
+    "sftp",
+    "socat",
+    "sort",
+    "sqlite3",
+    "valgrind",
+];
+/// Words by which a command that a rule names would run, or write to, whatever comes with them.
+const HANDS_ON: [(&str, &[&str], &[&str]); 10] = [
+    ("git", &["push"], &["--receive-pack", "--exec", "ext::"]),
+    ("git", &["fetch", "pull"], &["--upload-pack", "ext::"]),
+    (
+        "git",
+        &["clone"],
+        &[
+            "--upload-pack",
+            "-u",
+            "--template",
+            "--config",
+            "-c",
+            "ext::",
+        ],
+    ),
+    ("git", &["init"], &["--template"]),
+    (
+        "git",
+        &["remote", "ls-remote"],
+        &["--upload-pack", "--exec", "ext::"],
+    ),
+    ("git", &["rebase"], &["--exec", "-x"]),
+    (
+        "git",
+        &["diff", "grep", "log", "show"],
+        &["--output", "--open-files-in-pager", "-O"],
+    ),
+    ("git", &["archive"], &["--exec", "--output", "-o"]),
+    (
+        "go",
+        &["build", "generate", "install", "list", "run", "test", "vet"],
+        &[
+            "-exec",
+            "-toolexec",
+            "-vettool",
+            "--exec",
+            "--toolexec",
+            "--vettool",
+        ],
+    ),
+    (
+        "make",
+        &[],
+        &[
+            "--eval",
+            "--file",
+            "--makefile",
+            "-E",
+            "-f",
+            "SHELL=",
+            "MAKEFLAGS=",
+            "$(",
+            "${",
+        ],
+    ),
+];
 /// Second words whose third is a program or a script: `uv run pytest`.
 const RUNNERS: [&str; 4] = ["run", "exec", "x", "dlx"];
 /// Commands that take another one along, or a setting that names one, wherever it stands.
@@ -173,6 +259,54 @@ pub(crate) fn runs_anything(name: &str) -> bool {
     [low.as_str(), bare]
         .iter()
         .any(|n| (!n.is_empty() || low == ".") && RUNS_ANYTHING.contains(n))
+}
+
+/// Whether the command, one of `s`, is told to run or to write to something that a rule on its first
+/// two words says nothing of: `git push --receive-pack='…'`.
+pub(crate) fn hands_on(s: &Script, c: &Simple) -> bool {
+    let w = unwrapped(&c.words);
+    let Some((first, rest)) = w.split_first() else {
+        return false;
+    };
+    let name = short(&first.text);
+    let sub = rest.first().map_or("", |w| w.text.as_str());
+    let hands = |t: &str, by: &str| {
+        let option = t.split('=').next().unwrap_or(t);
+        if name == "git" && by.starts_with("--") {
+            // Git takes the beginning of an option for the whole.
+            option.len() > 3 && by.starts_with(option)
+        } else if by.len() == 2 && by.starts_with('-') {
+            t.starts_with('-') && !t.starts_with("--") && t.contains(&by[1..])
+        } else if by.starts_with('-') {
+            option == by
+        } else {
+            t.starts_with(by) || (by.starts_with('$') && t.contains(by))
+        }
+    };
+    let known = HANDS_ON
+        .iter()
+        .find(|(n, subs, _)| *n == name && (subs.is_empty() || subs.contains(&sub)));
+    let Some((_, _, by)) = known else {
+        return false;
+    };
+    // Its variables may hold such words, and so may what another command says.
+    let set = s.commands.iter().flat_map(|c| &c.assigns).map(|(_, w)| w);
+    let looped = s.loops.iter().flat_map(|(_, l)| l);
+    // `go test $(go list ./...)`: names, as the program itself says them.
+    let own = |w: &Word| {
+        let mut all = w.from.iter().flat_map(|f| &s.commands[f.clone()]);
+        all.all(|c| {
+            let by = c.words.first().map(|w| w.text.as_str());
+            by == Some(name)
+                || by.is_some_and(|b| ["git", "grep", "head", "sort", "tail"].contains(&b))
+        })
+    };
+    rest.iter().any(|w| w.text.starts_with("$(…)") && !own(w))
+        || rest
+            .iter()
+            .chain(set)
+            .chain(looped)
+            .any(|w| by.iter().any(|b| hands(&w.text.replace("$(…)", ""), b)))
 }
 
 /// Most scripts within scripts that are looked at.
@@ -331,6 +465,9 @@ pub(crate) fn stem(c: &Simple) -> Option<String> {
         return None;
     }
     let short = short(name);
+    if RUNS_IF_TOLD.contains(&short) {
+        return None;
+    }
     if !WITH_SUBCOMMANDS.contains(&short) {
         return Some(name.to_owned());
     }

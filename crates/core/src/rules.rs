@@ -534,7 +534,8 @@ impl Rules {
         {
             let outside = c.redirects.iter().any(|r| r.writes);
             // A rule on the program would let through what this one is asked about for.
-            let special = shell::only_looks(s, here) || leaves(s, c, ground);
+            let special =
+                shell::only_looks(s, here) || leaves(s, c, ground) || shell::hands_on(s, c);
             let Some(stem) = shell::stem(c).filter(|_| !outside && !special) else {
                 return exact();
             };
@@ -565,7 +566,7 @@ fn part_allowed(
     };
     let fits = |r: &RuleText| {
         (r.fits_line(&c.line()) || r.fits_line(&bare(c)))
-            && !(narrow(r) && leaves(script, c, ground))
+            && !(narrow(r) && (leaves(script, c, ground) || shell::hands_on(script, c)))
     };
     if !(own || c.assigns.is_empty() && reader.takes(c) && rules.iter().any(|r| fits(r))) {
         return false;
@@ -1378,6 +1379,69 @@ mod tests {
                 bash(&r, Permissions::Ask, s),
                 Judgement::Run,
                 "{s} with {suggest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_takes_no_program_along() {
+        let r = rules(&[
+            (Verdict::Allow, "bash(git push:*)"),
+            (Verdict::Allow, "bash(git fetch:*)"),
+            (Verdict::Allow, "bash(git rebase:*)"),
+            (Verdict::Allow, "bash(go test:*)"),
+            (Verdict::Allow, "bash(go list:*)"),
+            (Verdict::Allow, "bash(make test:*)"),
+        ]);
+        for s in [
+            "git push -u origin HEAD",
+            "git push --force-with-lease origin \"$b\"",
+            "git push origin $(git branch --show-current)",
+            "git fetch --all --tags --prune",
+            "git rebase -i --autosquash main",
+            "go test $(go list ./... | grep -v x) -run Exec",
+            "make test -j4 ARGS='-k foo'",
+        ] {
+            assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+        }
+        for s in [
+            "git push --receive-pack='touch x' .",
+            "git push --rec 'touch x' .",
+            "git push 'ext::sh -c touch% x'",
+            "x='ext::sh -c touch% x'; git push \"$x\"",
+            "for x in --exec=./x; do git push $x .; done",
+            "git push $(echo --exec=./x) .",
+            "git fetch --upload-pack ./x .",
+            "git rebase -x 'touch x' main",
+            "git rebase --ex='touch x' main",
+            "go test -exec ./x ./...",
+            "go test -toolexec=./x ./...",
+            "make test SHELL=./x",
+            "make test --eval='$(shell touch x)'",
+            "make test X='$(shell touch x)'",
+            "make test -f x",
+        ] {
+            let j = bash(&r, Permissions::Ask, s);
+            assert!(asks(&j), "{s}");
+            // What it offers is that one alone.
+            if let Judgement::Ask { suggest, .. } = j {
+                assert!(
+                    suggest.iter().all(|r| !r.contains(":*")),
+                    "{s}: {suggest:?}"
+                );
+            }
+        }
+        for s in [
+            "fd -x touch",
+            "sort -o a b",
+            "man -P ./x ls",
+            "sqlite3 a .tables",
+        ] {
+            let j = bash(&Rules::default(), Permissions::Ask, s);
+            let exact = format!("bash({s})");
+            assert!(
+                matches!(&j, Judgement::Ask { suggest, .. } if *suggest == [exact]),
+                "{s}: {j:?}"
             );
         }
     }
