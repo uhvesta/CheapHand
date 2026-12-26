@@ -53,6 +53,14 @@ const TAKES: &str = "It takes steps: a list of {text, state: open, doing or done
 /// Longest title that is made of what an intent says.
 const TITLE: usize = 60;
 
+/// What an intent is called by what it says: by what is wanted, or else by when it is done.
+fn title_by(text: &str) -> Option<String> {
+    let all = parts_of(text);
+    let (_, what) = all.iter().find(|p| p.0 == "What").or(all.first())?;
+    let title = first_line(what, TITLE);
+    Some(title.trim_end_matches('.').to_owned()).filter(|t| !t.is_empty())
+}
+
 /// A question that waits, of any session.
 pub(crate) struct Wait {
     pub session: String,
@@ -394,6 +402,17 @@ impl Hub {
         {
             return Err(RpcError::failed(why));
         }
+        if let IntentChange::Text { text } = &c
+            && self
+                .intents
+                .all()
+                .of(id)
+                .is_some_and(|i| i.title.is_empty())
+            && let Some(text) = title_by(text)
+        {
+            // Else it is called by the first thing that its agent is told, as all of them are.
+            self.change_intent(id, IntentChange::Title { text })?;
+        }
         match &c {
             IntentChange::Move { parent, .. } => self.move_session(id, parent)?,
             IntentChange::Title { text } => self.rename(id, text),
@@ -478,10 +497,8 @@ impl Hub {
             return;
         }
         let named = load_session(&self.s.home, session).is_some_and(|s| s.named);
-        let what = parts_of(text).into_iter().find(|p| p.0 == "What");
-        if let Some((_, what)) = what.filter(|_| !named) {
-            let title = first_line(&what, TITLE);
-            self.rename(session, title.trim_end_matches('.'));
+        if let Some(title) = title_by(text).filter(|_| !named) {
+            self.rename(session, &title);
         }
         let text = text.to_owned();
         let _ = self.change_intent(session, IntentChange::Text { text });

@@ -5,6 +5,7 @@ Your sessions are a tree: any session can have others under it. Each can have an
 ## Intents
 
 - An intent says what is to be done, why, and what done means ("Done when").
+- One that you write by hand is called by its `What:`, or else by when it is done, until you name it.
 - A new one is a **draft**. Once it says what done means you can mark it as **ready**. Nothing starts in a draft, however deep.
 - One that has others with intents under it is done by doing those.
 - They can be moved at any time, and `Draft` takes one back, which stops its agent and those of all under it.

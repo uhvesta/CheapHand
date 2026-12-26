@@ -993,6 +993,28 @@ async fn one_that_cant_be_taken_leaves_no_session() {
     assert_eq!(f.list().await.sessions[0].title, of(&f.intents().await));
 }
 
+/// Its user made it with nothing in it, and wrote it by hand.
+#[tokio::test]
+async fn one_that_is_written_by_hand_is_called_by_what_it_says() {
+    let w = world!(Script::new([]));
+    serve(&w);
+    let f = front(&w.path("home")).await;
+    let write = |text: &str| IntentChange::Text { text: text.into() };
+    let one = f.add("", "", "").await;
+    let text = "Why: it is slow\nWhat: Make the parser faster.\nDone when: it is";
+    f.change(&one, write(text)).await;
+    let two = f.add("", "", "").await;
+    f.change(&two, write("the docs say how")).await;
+    // It has a name from then on.
+    f.change(&two, write("the docs say why")).await;
+    let list = f.list().await.sessions;
+    let title = |id: &str| list.iter().find(|s| s.id == id).unwrap().title.clone();
+    assert_eq!(title(&one), "Make the parser faster");
+    assert_eq!(title(&two), "the docs say how");
+    let all = f.intents().await;
+    assert_eq!(all.get(&one).unwrap().title, title(&one));
+}
+
 #[tokio::test]
 async fn one_that_cant_be_kept_leaves_no_session() {
     let w = world!(Script::new([]));
