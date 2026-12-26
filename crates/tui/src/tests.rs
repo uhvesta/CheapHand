@@ -1478,6 +1478,18 @@ fn a_piece_of_a_long_answer_costs_no_more_than_one_of_a_short() {
     assert!(long < short * 6, "{short:?} and {long:?}");
 }
 
+#[test]
+fn a_long_paragraph_is_laid_out_once_over() {
+    let lay = |n: usize| {
+        let text = "see `this` and **that** ".repeat(n);
+        fastest(|| {
+            crate::markdown::markdown(&text, 80);
+        })
+    };
+    let (short, long) = (lay(500), lay(16_000));
+    assert!(long < short * 250, "{short:?} and {long:?}");
+}
+
 /// What the window takes in a session of a thousand turns, each with its limit. `cargo test
 /// --release -p cheaphand-tui -- --nocapture a_long_session` tells the numbers.
 #[test]
