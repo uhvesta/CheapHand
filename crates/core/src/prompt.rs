@@ -1,6 +1,7 @@
 //! What the model is told before the conversation: the text of its profile, the facts of the
 //! machine, the repository's own instructions and one line for each skill.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -140,20 +141,24 @@ impl Prompts {
             skills.push_str("\n\nSkills: instructions for particular kinds of task. Read a skill's file before a task it fits.");
             let most = width(told().map(|s| s.description.as_str()));
             // The path to a folder with several of them is told once.
-            let folder = |s: &Skill| s.path.parent().and_then(Path::parent).map(Path::to_owned);
-            let mut shared: Vec<(PathBuf, usize)> = Vec::new();
-            for f in told().filter(|s| s.knows.is_empty()).filter_map(folder) {
-                match shared.iter_mut().find(|(g, _)| *g == f) {
-                    Some((_, n)) => *n += 1,
-                    None => shared.push((f, 1)),
-                }
-            }
-            shared.retain(|(_, n)| *n > 1);
-            let within = |s: &Skill| {
-                let f = folder(s).filter(|_| s.knows.is_empty())?;
-                shared.iter().position(|(g, _)| *g == f)
+            let folder = |s: &Skill| {
+                let f = s.path.parent().and_then(Path::parent);
+                f.filter(|_| s.knows.is_empty()).map(Path::to_owned)
             };
-            for s in told().filter(|s| within(s).is_none()) {
+            let mut folders: Vec<(PathBuf, Vec<&Skill>)> = Vec::new();
+            let mut at: HashMap<PathBuf, usize> = HashMap::new();
+            for (s, f) in told().filter_map(|s| Some((s, folder(s)?))) {
+                let i = *at.entry(f).or_insert_with_key(|f| {
+                    folders.push((f.clone(), Vec::new()));
+                    folders.len() - 1
+                });
+                folders[i].1.push(s);
+            }
+            let alone = |s: &Skill| {
+                let i = folder(s).and_then(|f| at.get(&f).copied());
+                i.is_none_or(|i| folders[i].1.len() == 1)
+            };
+            for s in told().filter(|s| alone(s)) {
                 skills.push_str(&format!(
                     "\n- {}: {} ({}",
                     s.name,
@@ -165,12 +170,12 @@ impl Prompts {
                 }
                 skills.push(')');
             }
-            for (i, (folder, _)) in shared.iter().enumerate() {
+            for (folder, all) in folders.iter().filter(|(_, all)| all.len() > 1) {
                 skills.push_str(&format!(
                     "\nIn {}, each as NAME/SKILL.md:",
                     folder.display()
                 ));
-                for s in told().filter(|s| within(s) == Some(i)) {
+                for s in all {
                     skills.push_str(&format!("\n- {}: {}", s.name, cut(&s.description, most)));
                     let name = s
                         .path
