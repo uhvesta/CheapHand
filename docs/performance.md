@@ -6,7 +6,7 @@ What a user waits for, and the most it may take. The tests check every limit on 
 |---|---|---|
 | First picture, without a server running | 100 ms | 5 ms |
 | First picture | 60 ms | 4 ms |
-| The session takes messages | 1.5 s, without a sign-in to check | 0.16 s |
+| The session takes messages | 1.5 s, without a sign-in to check | 0.06 s |
 | A key, until the terminal shows it | 16 ms | 0.1 ms |
 | A key while a long answer is written | 16 ms | 0.3 ms |
 | Of one processor, while an answer comes at 1,000 words a second | 20% | 8% |
@@ -15,6 +15,7 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Memory of the window and of the server | 50 MB each | 12 and 17 MB |
 | The same after 200 turns | 50 MB each | 12 and 19 MB |
 | Another window on that session, until its end shows | 0.5 s | 0.02 s |
+| A key after an `@`, in a project of 100,000 files | 16 ms | 3 to 12 ms |
 | Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,573 bytes, about 620 tokens |
 
 In a session of 1,000 turns:
@@ -33,14 +34,14 @@ In a session of 1,000 turns:
 
 A piece of a long answer costs what a piece of a short one does, which has a test of its own. Only a block that isn't finished is laid out anew with each piece, so one of thousands of lines of code gets fewer pictures a second: drawing takes a fifth of the time at most, and a key still shows at once. Every picture goes to the terminal as one piece, changes only the cells that differ and never empties the window first, so nothing flickers in a terminal that knows synchronized output, and hardly in others.
 
-The limits are in [the window's tests](../crates/tui/src/tests.rs) and [the program's](../crates/cli/tests/speed.rs). To see the numbers:
+The limits are in [the window's tests](../crates/tui/src/tests.rs) and [the program's](../crates/cli/tests/speed.rs), and that of the `@` is [beside its code](../crates/text/src/files.rs). To see the numbers:
 
 ```sh
 cargo test --release -p cheaphand-tui -- --nocapture a_long_session
 cargo test --release -p cheaphand --test speed -- --nocapture
 ```
 
-The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime checks the sign-in over the network while a session opens, which adds what the network takes. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
+The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime looks for the sign-in, for which it may run `gh`, and checks it over the network while a session opens, which adds what these take. With a provider of your own it doesn't. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
 
 After 1,500 turns in one session, the window takes 14 MB and the server 62 MB. A second window shows the end of it after 0.1 s.
 

@@ -608,9 +608,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let text = format!("{b}, so it isn't used.");
         let _ = out.send(Event::Note { text }.into());
     }
+    let signs_in = provider.is_none();
     tokio::spawn(async move {
         let log = open_log(&c.home, "runtime").ok();
-        let runtime = match Runtime::start(&program, &s.env, log).await {
+        let runtime = match Runtime::start(&program, &s.env, log, signs_in).await {
             Ok(r) => r,
             Err(e) => {
                 let _ = out.send(Event::error(e.to_string()).into());
@@ -1321,6 +1322,7 @@ impl Engine {
             &self.program,
             &self.env,
             open_log(&self.c.home, "runtime").ok(),
+            true,
         )
         .await
         {
@@ -1361,7 +1363,8 @@ pub async fn delete_sessions(
     let program = find_runtime(c, env).ok_or_else(|| {
         CantStart("The Copilot runtime isn't installed, and it keeps the conversations.".to_owned())
     })?;
-    let runtime = Runtime::start(&program, env, open_log(&c.home, "runtime").ok())
+    let log = open_log(&c.home, "runtime").ok();
+    let runtime = Runtime::start(&program, env, log, c.provider.is_null())
         .await
         .map_err(|e| CantStart(e.to_string()))?;
     let mut left = Vec::new();

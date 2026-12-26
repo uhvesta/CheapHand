@@ -176,13 +176,21 @@ pub(crate) fn own_temp(server: &mut Value, env: &Env) {
 }
 
 impl Runtime {
-    pub async fn start(program: &Path, env: &Env, log: Option<File>) -> Result<Self, RuntimeError> {
+    /// Without `signs_in` it doesn't look for a GitHub sign-in, for which it would run `gh` three
+    /// times before it answers.
+    pub async fn start(
+        program: &Path,
+        env: &Env,
+        log: Option<File>,
+        signs_in: bool,
+    ) -> Result<Self, RuntimeError> {
         // It looks for its other half beside itself, and on macOS a program that is started by a link
         // finds itself where the link is.
         let real = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_owned());
         let temp = Temp::new(env);
         let mut child = Command::new(real)
             .args(["--headless", "--no-auto-update", "--stdio"])
+            .args((!signs_in).then_some("--no-auto-login"))
             .env_clear()
             .envs(env)
             .envs(temp.as_ref().map(|t| ("TMPDIR", &t.0)))

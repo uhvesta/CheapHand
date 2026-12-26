@@ -36,6 +36,27 @@ fn tool_ends(s: &cheaphand_testkit::Session) -> Vec<String> {
         .collect()
 }
 
+/// Each look takes the time of a program's start, or more, before the session opens.
+#[tokio::test]
+async fn with_a_provider_of_the_users_own_nobody_looks_for_a_github_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world!(Script::new([says("Hi.")]));
+    let looked = w.path("looked");
+    w.write(
+        "bin/gh",
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", looked.display()),
+    );
+    let run = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(w.path("bin/gh"), run).unwrap();
+    let mut start = w.begin();
+    let path = format!("{}:{}", w.path("bin").display(), start.env["PATH"]);
+    start.env.insert("PATH".to_owned(), path);
+    let mut s = w.open_with(start).await;
+    s.turn("hi").await;
+    s.close().await;
+    assert_eq!(w.read("looked"), "");
+}
+
 #[tokio::test]
 async fn a_task_from_start_to_end() {
     let w = world!(Script::new([bash("echo hi there"), says("All done.")]));

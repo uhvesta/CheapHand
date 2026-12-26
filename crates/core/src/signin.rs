@@ -154,7 +154,7 @@ pub async fn find_sign_in(program: &Path, env: &Env) -> SignIn {
 }
 
 async fn ask(program: &Path, env: &Env) -> SignIn {
-    let r = match Runtime::start(program, env, None).await {
+    let r = match Runtime::start(program, env, None, true).await {
         Ok(r) => r,
         Err(e) => return SignIn::Broken { why: e.to_string() },
     };
