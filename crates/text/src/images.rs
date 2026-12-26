@@ -9,6 +9,21 @@ pub fn is_image(path: &str) -> bool {
     KINDS.iter().any(|k| p.len() > k.len() && p.ends_with(k))
 }
 
+/// What the end of a sentence has, which isn't part of a name before it.
+const ENDS: [char; 7] = [',', '.', ';', ':', '!', '?', ')'];
+
+/// Whether a picture's word may stand right behind `before`, and be found.
+pub(crate) fn may_begin_after(before: &str) -> bool {
+    let last = before.chars().next_back();
+    last.is_none_or(|c| c.is_whitespace() || c == '(')
+}
+
+/// Whether one may stand right before `after`.
+pub(crate) fn may_end_before(after: &str) -> bool {
+    let next = after.split(char::is_whitespace).next();
+    next.unwrap_or_default().trim_end_matches(ENDS).is_empty()
+}
+
 /// The pictures that `text` names, as it names them.
 pub fn images_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -24,11 +39,10 @@ pub fn images_in(text: &str) -> Vec<String> {
         let name = if let Some(quoted) = rest.strip_prefix('"') {
             quoted.split('"').next().unwrap_or_default()
         } else {
-            // The end of a sentence isn't part of the name.
             rest.split(char::is_whitespace)
                 .next()
                 .unwrap_or_default()
-                .trim_end_matches([',', '.', ';', ':', '!', '?', ')'])
+                .trim_end_matches(ENDS)
         };
         if is_image(name) && !out.iter().any(|o| o == name) {
             out.push(name.to_owned());

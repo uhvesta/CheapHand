@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::images::{image_word, images_in};
+use crate::images::{image_word, images_in, may_begin_after, may_end_before};
 use crate::words::count;
 
 const HEAD: &str = "<pasted lines=\"";
@@ -380,7 +380,15 @@ impl Pastes {
         let (mut out, mut from) = (String::new(), 0);
         for (r, p) in self.spans(boxed) {
             out.push_str(&boxed[from..r.start]);
+            // In the box a pill may touch the words around it. In the message, the picture would be
+            // a part of them then and not be sent along.
+            if p.is_picture() && !may_begin_after(&out) {
+                out.push(' ');
+            }
             out.push_str(&each(p));
+            if p.is_picture() && !may_end_before(&boxed[r.end..]) {
+                out.push(' ');
+            }
             from = r.end;
         }
         out.push_str(&boxed[from..]);

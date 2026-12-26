@@ -93,6 +93,20 @@ fn a_picture_goes_into_a_file() {
     assert_eq!(sent(&mut s), "What is @/tmp/shot.png here?");
 }
 
+/// The pill of a picture may touch the words around it, which are no part of its name.
+#[test]
+fn a_picture_between_words_is_sent_along() {
+    let mut s = Scene::ready();
+    s.copy_picture(ImageFormat::Png, b"shot");
+    s.write("What is this:");
+    s.press("ctrl-v");
+    s.press("backspace");
+    s.write("and why?");
+    let boxed = "What is this:[Picture\u{a0}shot.png]and why?";
+    assert_eq!(s.drafts().0, boxed);
+    assert_eq!(sent(&mut s), "What is this: @/tmp/shot.png and why?");
+}
+
 /// It can be looked at and taken out before it is sent.
 #[test]
 fn a_picture_is_looked_at_and_taken_out() {
