@@ -584,11 +584,12 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
     }
-    let turns = if s.resume.is_empty() {
-        Turns::default()
+    let (turns, damaged) = if s.resume.is_empty() {
+        Default::default()
     } else {
         Turns::load(&c.home, &s.resume)
     };
+    kit.notes.extend(damaged);
     core.known_files = turns
         .turns
         .iter()
