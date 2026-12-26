@@ -286,7 +286,7 @@ impl Chat {
                     &text,
                 );
             }
-            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
+            Event::Answered { id, .. } => drop(self.take_question(&id)),
             // What it says later is no longer the answer that was given.
             Event::Answer { text } => self.change_call(id, |c| {
                 if c.state == CallState::Running {

@@ -1278,6 +1278,28 @@ fn a_question_of_a_turn_that_was_stopped_runs_no_more() {
 }
 
 #[test]
+fn a_draft_is_back_when_another_window_answers_a_chat() {
+    let mut t = T::new();
+    t.0.typed("half a thought", 14);
+    let ask = Event::Question {
+        id: "q".into(),
+        text: "Why?".into(),
+        choices: Vec::new(),
+    };
+    t.by("a", ask);
+    assert_eq!(t.0.draft, "");
+    let text = "So.".into();
+    t.by(
+        "a",
+        Event::Answered {
+            id: "q".into(),
+            text,
+        },
+    );
+    assert_eq!(t.0.draft, "half a thought");
+}
+
+#[test]
 fn only_the_output_of_the_last_command_is_copied() {
     let mut t = T::new();
     for (id, output) in [("a", "one\nexit 0"), ("b", "exit 0")] {
