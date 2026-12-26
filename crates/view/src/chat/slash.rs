@@ -350,6 +350,7 @@ impl Chat {
             Pick::Plugin(name) => self.offer_plugin(&name),
             Pick::Skill(name) => self.offer_skill(&name),
             Pick::Reload => self.reload(),
+            Pick::Kind(k) => self.pick_kind(k),
             Pick::Act(ask) => self.act_on(*ask),
             Pick::Nothing => {}
         }
@@ -459,6 +460,7 @@ impl Chat {
                 }
             }
             "settings" => self.name_setting(rest),
+            "kinds" => self.name_kind(rest),
             "new" | "sub" => {
                 if command == "sub" {
                     if !self.has_talk() {

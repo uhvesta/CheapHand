@@ -13,7 +13,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::talk::WIDE;
-use super::{Shell, icon};
+use super::{Shell, icon, kinds};
 use crate::aside::Purpose;
 use crate::desk::{Action, Do};
 use crate::look::ring;
@@ -41,6 +41,12 @@ impl Stops {
         let mut all = self.handles.borrow_mut();
         let new = || cx.focus_handle().tab_stop(true);
         all.entry(id.to_owned()).or_insert_with(new).clone()
+    }
+
+    /// Something on a line of its own, for whatever isn't a setting.
+    pub(super) fn alone(&self, id: &str, cx: &Context<Shell>) -> FocusHandle {
+        self.lines.borrow_mut().push(Vec::new());
+        self.take(id, cx)
     }
 
     fn handle(&self, id: &str) -> Option<FocusHandle> {
@@ -211,9 +217,17 @@ impl Shell {
             let file = c.settings.path.clone();
             let here = c.host.is_empty();
             self.stops.lines.borrow_mut().clear();
-            let seeks = !open.sought.trim().is_empty();
-            let all = found(parts(c, &d.own), &open.sought);
-            for p in all.into_iter().filter(|p| seeks || open.more || !p.more) {
+            let kind = open.kind.as_ref().and_then(|name| c.kind(name));
+            if let Some(k) = kind {
+                body.extend(self.kind_page(c, k, open, cx));
+            }
+            let seeks = !open.sought.trim().is_empty() && kind.is_none();
+            let mut kinds = Some(()).filter(|()| kind.is_none());
+            let all = found(parts(c, &d.own), &open.sought).into_iter();
+            for p in all.filter(|p| kind.is_none() && (seeks || open.more || !p.more)) {
+                if p.more && kinds.take().is_some() {
+                    body.extend(self.kinds(c, open, cx));
+                }
                 let first = self.stops.lines.borrow().len();
                 let spots = self.stops.spots.clone();
                 let lines = p.lines.into_iter();
@@ -254,6 +268,9 @@ impl Shell {
                                 })),
                         ),
                 );
+            }
+            if kinds.is_some() {
+                body.extend(self.kinds(c, open, cx));
             }
             let foot_at = self.stops.lines.borrow().len();
             self.stops.lines.borrow_mut().push(Vec::new());
@@ -318,7 +335,7 @@ impl Shell {
                                     .w_full()
                                     .max_w(px(WIDE))
                                     .p(px(24.))
-                                    .child(
+                                    .children(kind.is_none().then(|| {
                                         div()
                                             .h(px(36.))
                                             .mb(px(18.))
@@ -334,8 +351,8 @@ impl Shell {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .child(Input::new(&self.seek_settings)),
-                                            ),
-                                    )
+                                            )
+                                    }))
                                     .when(seeks && body.is_empty(), |e| {
                                         e.child(
                                             div()
@@ -346,7 +363,7 @@ impl Shell {
                                         )
                                     })
                                     .children(body)
-                                    .child(foot),
+                                    .children(kind.is_none().then_some(foot)),
                             ),
                     )
                     .children(list.map(|list| {
@@ -596,6 +613,17 @@ impl Shell {
             return;
         };
         let value = self.setting_box.read(cx).value().to_string();
+        let part = self.sets.as_ref().map(|s| s.0 == kinds::PART);
+        if part == Some(true) {
+            let open = |d: &crate::desk::Desk| d.settings.as_ref()?.kind.clone();
+            let open = self.store.with_state(open);
+            let to = kinds::kind_written(open.as_deref(), &key, value);
+            self.send(Action::WriteSetting(None), window, cx);
+            if let Some(to) = to {
+                self.send(to, window, cx);
+            }
+            return;
+        }
         self.send(Action::WriteSetting(None), window, cx);
         self.send(Action::SetSetting { key, value }, window, cx);
     }

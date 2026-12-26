@@ -18,6 +18,12 @@ fn last(s: &Scene, method: &str) -> Value {
     s.asked(method).last().cloned().unwrap_or(Value::Null)
 }
 
+fn press(s: &mut Scene, id: &str) {
+    let (x, y) = s.middle_of(id);
+    s.click(x, y);
+    s.calm();
+}
+
 fn at_end(s: &mut Scene) -> bool {
     let shell = s.shell.clone();
     s.cx.update(|cx| shell.read(cx).at_end())
@@ -349,6 +355,7 @@ fn settings_are_changed_with_a_click() {
     s.press("escape");
     s.press("ctrl-,");
     s.send(Action::MoreSettings);
+    s.scroll(-60.);
     s.check("settings-more");
     s.send(Action::WriteSetting(Some((
         "Long conversations".into(),
@@ -360,6 +367,59 @@ fn settings_are_changed_with_a_click() {
     // A click on the session goes back to it.
     let (x, y) = s.row("New session");
     s.click(x, y);
+    s.write("on");
+    assert_eq!(s.drafts().0, "on", "the page is closed");
+}
+
+#[test]
+fn each_kind_of_chat_has_a_page() {
+    let mut s = Scene::ready();
+    s.send(Action::Settings);
+    s.calm();
+    s.check("kinds");
+    s.send(Action::Kind(Some("ask".into())));
+    s.calm();
+    s.check("kind-ask");
+
+    // A tool is taken away with a click, and the prompt is written there.
+    press(&mut s, "tool-write");
+    let set = last(&s, "kinds.set");
+    assert_eq!(
+        (&set["name"], &set["key"]),
+        (&json!("ask"), &json!("tools"))
+    );
+    assert_eq!(set["value"], "read, bash, edit, agent, custom, mcp");
+    press(&mut s, "kind-prompt-box");
+    s.press("ctrl-a");
+    s.write("Say why.");
+    s.calm();
+    s.check("kind-written");
+    press(&mut s, "prompt-save");
+    assert_eq!(last(&s, "kinds.set")["value"], "Say why.");
+    press(&mut s, "back-prompt");
+    assert_eq!(last(&s, "kinds.set")["value"], serde_json::Value::Null);
+
+    // What some models get of it.
+    s.send(Action::Kind(Some("ask".into())));
+    let add = |to: &str| Action::WriteSetting(Some(("kinds".into(), to.into())));
+    s.send(add("for:ask"));
+    s.write("local-*");
+    s.press("enter");
+    let new = last(&s, "kinds.add");
+    assert_eq!(
+        (&new["of"], &new["models"]),
+        (&json!("ask"), &json!("local-*"))
+    );
+    s.calm();
+    s.check("kind-some");
+    // One more of one's own, from the list.
+    s.send(Action::Kind(None));
+    s.send(add("add:ask"));
+    s.write("@Speed");
+    s.press("enter");
+    assert_eq!(last(&s, "kinds.add")["name"], "speed");
+    s.press("escape");
+    s.press("escape");
     s.write("on");
     assert_eq!(s.drafts().0, "on", "the page is closed");
 }

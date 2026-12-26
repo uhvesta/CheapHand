@@ -25,7 +25,7 @@ use tokio::time::{Instant, interval, sleep_until, timeout_at};
 
 use crate::Serving;
 use crate::beside::beside_of;
-use crate::folder::{Task, folder_of, put_file, work};
+use crate::folder::{KindChange, Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::names::Names;
 use crate::notes::Notes;
@@ -688,6 +688,27 @@ impl Hub {
                 key: text("key"),
                 value: text("value"),
             },
+            "kinds.get" | "kinds.set" | "kinds.add" | "kinds.remove" => {
+                let name = text("name");
+                let change = match method {
+                    "kinds.set" => KindChange::Set {
+                        name,
+                        key: text("key"),
+                        value: p["value"].as_str().map(str::to_owned),
+                    },
+                    "kinds.add" => KindChange::Add {
+                        name,
+                        of: text("of"),
+                        models: text("models"),
+                    },
+                    "kinds.remove" => KindChange::Remove { name },
+                    _ => KindChange::None,
+                };
+                Task::Kinds {
+                    cwd: text("cwd"),
+                    change,
+                }
+            }
             "folder.files" => Task::Files { cwd: text("cwd") },
             "folder.info" => Task::Folder {
                 cwd: text("cwd"),

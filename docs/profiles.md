@@ -37,7 +37,9 @@ A chat beside a session and an answer to a comment are for something else than a
 | `intent` | `/intent`: looks around and works out with you what you want built | chats |
 | `ask` | `@ask` in front of a comment on a change: explains the code, and leaves it as it is | reviews |
 
-A file with one of these names changes it, and one with another name that is for no models is a kind of chat of your own. Say only what is different. This has `@ask` answered by a cheap model:
+In the desktop app each has its page under Settings, and in the terminal `/kinds` lists them: the model, the tools, the prompt, what is really sent and about how many tokens that is. You can change each there, for some models only as well, add kinds of your own, and go back to the default. What you change is written into `~/.cheaphand/profiles`, and nothing else is, so the rest still gets better with updates.
+
+The same can be done in the files. One with one of these names changes that kind, and one with another name that is for no models is a kind of chat of your own. Say only what is different. This has `@ask` answered by a cheap model:
 
 ```markdown
 ---

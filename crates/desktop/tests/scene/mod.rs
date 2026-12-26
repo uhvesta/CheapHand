@@ -15,8 +15,8 @@ use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
-    ItemChange, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
-    SettingsView, Standing, Stands, Thread, Todo, addressed, item_named,
+    ItemChange, KindsView, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind,
+    SettingView, SettingsView, Standing, Stands, Thread, Todo, addressed, item_named,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -62,6 +62,8 @@ pub struct Outside {
     pub said: Mutex<Vec<String>>,
     pub drafts: Mutex<Drafts>,
     settings: Mutex<Vec<SettingView>>,
+    /// As the server told of them, with a few that were changed or added.
+    kinds: Mutex<KindsView>,
     pub sessions: Mutex<Vec<SessionEntry>>,
     /// The chats beside the session.
     pub chats: Mutex<Vec<SessionEntry>>,
@@ -140,6 +142,45 @@ impl Outside {
                 self.view()
             }
             "settings.get" => self.view(),
+            "kinds.get" | "kinds.remove" => json!(*whole(&self.kinds)),
+            "kinds.set" => {
+                let mut all = whole(&self.kinds);
+                let first: KindsView = serde_json::from_str(include_str!("kinds.json")).unwrap();
+                let kinds = all.kinds.iter_mut();
+                for k in kinds.filter(|k| params["name"] == k.name.as_str()) {
+                    let value = params["value"].as_str().unwrap_or_default();
+                    let key = params["key"].as_str().unwrap_or_default();
+                    match key {
+                        "model" => value.clone_into(&mut k.model),
+                        "effort" => value.clone_into(&mut k.effort),
+                        "prompt" if value.is_empty() => {
+                            let first = first.kinds.iter().find(|o| o.name == k.name);
+                            first.unwrap().prompt.clone_into(&mut k.prompt);
+                        }
+                        "prompt" => value.clone_into(&mut k.prompt),
+                        "tools" => k.tools = value.split(", ").map(str::to_owned).collect(),
+                        _ => {}
+                    }
+                    k.own.retain(|o| o != key);
+                    if !params["value"].is_null() {
+                        k.own.push(key.to_owned());
+                    }
+                }
+                json!(*all)
+            }
+            "kinds.add" => {
+                let mut all = whole(&self.kinds);
+                let of = all.kinds.iter().find(|k| params["of"] == k.name.as_str());
+                let mut new = of.unwrap().clone();
+                params["name"].as_str().unwrap().clone_into(&mut new.name);
+                new.given = false;
+                match params["models"].as_str().unwrap_or_default() {
+                    "" => new.kind.clone_from(&new.name),
+                    models => new.models = vec![models.to_owned()],
+                }
+                all.kinds.push(new);
+                json!(*all)
+            }
             "about.change" => {
                 let id = params["session"].as_str().unwrap_or_default();
                 let change = serde_json::from_value(params["change"].clone()).unwrap();
@@ -437,6 +478,7 @@ impl Scene {
         let outside = Arc::new(Outside::default());
         outside.now.store(100_000, Ordering::Relaxed);
         drafts.clone_into(&mut whole(&outside.drafts));
+        *whole(&outside.kinds) = serde_json::from_str(include_str!("kinds.json")).unwrap();
         *whole(&outside.settings) = vec![
             setting(
                 "model",

@@ -13,7 +13,9 @@ use cheaphand_protocol::{
     Spot, Stands, pull_of,
 };
 use cheaphand_view::todo::TodoAsk;
-use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Wanted};
+use cheaphand_view::{
+    Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
+};
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
@@ -180,6 +182,9 @@ pub struct SettingsPage {
     pub writes: Option<(String, String)>,
     /// What is looked for among all of them.
     pub sought: String,
+    /// The kind of chat whose page is open, and whether all that is sent shows there.
+    pub kind: Option<String>,
+    pub sent: bool,
 }
 
 /// Something done to the session in view.
@@ -533,6 +538,25 @@ pub enum Action {
     Settings,
     MoreSettings,
     WriteSetting(Option<(String, String)>),
+    /// Opens the page of a kind of chat, or goes back to all settings.
+    Kind(Option<String>),
+    /// Shows all that is sent with it, or folds that.
+    KindSent,
+    /// The models to pick its own from.
+    KindModel(String),
+    /// Changes something about it, or without a value takes that back.
+    SetKind {
+        name: String,
+        key: String,
+        value: Option<String>,
+    },
+    /// Adds one that starts from `of`, or with `models` what that goes by with those.
+    AddKind {
+        of: String,
+        name: String,
+        models: String,
+    },
+    RemoveKind(String),
     /// Nothing takes the setting back to what it is by itself.
     SetSetting {
         key: String,
@@ -1727,6 +1751,51 @@ impl Desking {
                 let c = &mut d.in_view_mut().chat;
                 c.menu = None;
                 c.ask_about(Ask::Settings { show: false });
+                c.with_kinds(KindWish::See, None);
+            }
+            Action::Kind(name) => {
+                let name = name.filter(|n| !n.is_empty());
+                let s = d.settings.get_or_insert_default();
+                (s.writes, s.sent) = (None, false);
+                s.kind.clone_from(&name);
+                d.archive = None;
+                let c = &mut d.in_view_mut().chat;
+                c.menu = None;
+                if c.kinds.kinds.is_empty() {
+                    c.ask_about(Ask::Settings { show: false });
+                    c.with_kinds(KindWish::See, None);
+                }
+            }
+            Action::KindSent => {
+                if let Some(s) = &mut d.settings {
+                    s.sent = !s.sent;
+                }
+            }
+            Action::KindModel(name) => {
+                let pick = Pick::Kind(KindPick::Key(name, "model"));
+                d.in_view_mut().chat.pick(pick);
+            }
+            Action::SetKind { name, key, value } => {
+                let c = &mut d.in_view_mut().chat;
+                c.set_kind(&name, &key, value.as_deref(), None);
+            }
+            Action::AddKind { of, name, models } => {
+                let line = match models.as_str() {
+                    "" => format!("kinds add {name} of {of}"),
+                    models => format!("kinds {of} for {models}"),
+                };
+                d.in_view_mut().chat.command(&line);
+            }
+            Action::RemoveKind(name) => {
+                let c = &mut d.in_view_mut().chat;
+                // One that came from elsewhere is still there.
+                let k = c.kind(&name).cloned().unwrap_or_default();
+                c.with_kinds(KindWish::Remove(name), None);
+                if !k.given
+                    && let Some(s) = &mut d.settings
+                {
+                    s.kind = (!k.leads()).then_some(k.kind);
+                }
             }
             Action::SeekSettings(text) => {
                 if let Some(s) = &mut d.settings {
@@ -2001,6 +2070,7 @@ impl Desking {
                     Wish::Pull(url) => pulls.push(Action::OpenPull(url)),
                     Wish::PullChanges => pulls.push(Action::PullChanges),
                     Wish::Review(id) => pulls.push(Action::Review(id)),
+                    Wish::KindPrompt(name) => pulls.push(Action::Kind(Some(name))),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
                     Wish::Todo(title) => pulls.push(Action::Todo(if title.is_empty() {
                         Deed::Tree

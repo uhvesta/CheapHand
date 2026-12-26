@@ -11,6 +11,7 @@ mod editor;
 mod entries;
 mod inbox;
 mod item;
+mod kinds;
 mod machines;
 mod pair;
 mod palette;
@@ -271,6 +272,9 @@ pub struct Shell {
     seek_settings: Entity<InputState>,
     /// A setting that is being written, and which one that is.
     setting_box: Entity<InputState>,
+    /// The prompt of a kind of chat, and which was put in there last.
+    kind_box: Entity<TextareaState>,
+    kind_was: Option<(String, String)>,
     sets: Option<(String, String)>,
     /// What `ssh` asks for, and the question that it is for.
     secret: Entity<InputState>,
@@ -484,6 +488,7 @@ impl Shell {
             cx.on_focus_lost(window, Self::on_lost),
         ];
         let setting_box = cx.new(|cx| InputState::new(window, cx));
+        let kind_box = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 24));
         let mut subscriptions = subscriptions;
         subscriptions.push(cx.subscribe_in(
             &setting_box,
@@ -508,6 +513,8 @@ impl Shell {
             seek_archive,
             seek_settings,
             setting_box,
+            kind_box,
+            kind_was: None,
             sets: None,
             secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
             ssh_asks: 0,
@@ -770,7 +777,14 @@ impl Shell {
             }
             self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
             let writes = d.settings.as_ref().and_then(|s| s.writes.as_ref());
-            let value = writes.map_or("", |w| c.setting(&w.1)).to_owned();
+            let kind = d.settings.as_ref().and_then(|s| c.kind(s.kind.as_ref()?));
+            let value = match writes {
+                Some((part, key)) if part == kinds::PART => {
+                    kind.map_or_else(String::new, |k| kinds::kind_value(k, key))
+                }
+                w => w.map_or("", |w| c.setting(&w.1)).to_owned(),
+            };
+            self.mind_kind(kind, window, cx);
             self.mind_setting(writes, &value, window, cx);
             if d.settings.is_none() {
                 self.settings_left(window, cx);

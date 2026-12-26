@@ -494,6 +494,7 @@ impl Planner {
                 | Effect::Elsewhere { .. }
                 | Effect::Machine(_)
                 | Effect::Pull(_)
+                | Effect::KindPrompt(_)
                 | Effect::Pair => c.flash("That is for your conversation. Esc goes back to it."),
                 Effect::Notify(_) | Effect::Remember(_) | Effect::Draft(_) | Effect::Put { .. } => {
                 }
