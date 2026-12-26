@@ -39,6 +39,22 @@ fn asks(s: &mut Scene, call: &str) {
     s.pass(1_000);
 }
 
+/// A key that comes just as a list goes away was for the list, however long the question waited
+/// behind it.
+#[test]
+fn a_question_behind_a_list_takes_no_key_until_it_shows() {
+    let mut s = Scene::ready();
+    asks(&mut s, "1");
+    s.send(Action::Do(Do::Slash("allow".into())));
+    s.on(Event::Rules { list: Vec::new() });
+    s.wait(5_000);
+    s.press("escape enter");
+    assert!(s.asked("session.answer").is_empty());
+    s.wait(5_000);
+    s.press("enter");
+    assert_eq!(s.asked("session.answer").len(), 1);
+}
+
 #[test]
 fn a_word_answers_a_question() {
     let mut s = Scene::ready();

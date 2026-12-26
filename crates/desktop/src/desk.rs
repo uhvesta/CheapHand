@@ -974,7 +974,10 @@ impl Reducer for Desking {
             // What only now comes into view takes no key or click that was for what was there.
             let there = t.id == d.front;
             let bare = d.page.is_none() && d.settings.is_none() && d.archive.is_none();
-            t.chat.shows_question(there && bare);
+            // A list stands in its place, unless it is that of the pane beside, or a pasted text does.
+            let picks = t.chat.menu.is_some() && !t.beside.as_ref().is_some_and(Beside::picks);
+            let covered = picks || t.chat.opened_paste().is_some();
+            t.chat.shows_question(there && bare && !covered);
             if let Some(b) = &mut t.beside {
                 b.chat.shows_question(there);
             }
