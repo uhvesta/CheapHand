@@ -1738,19 +1738,20 @@ fn a_long_session_stays_quick() {
     timed("letting go of all that", 300., 1, &mut |_| {
         t.mouse(MouseEventKind::Up(LEFT), 3, 0);
     });
-    timed("opening everything", 300., 2, &mut |_| t.ctrl('o'));
-    timed("another width", 200., 4, &mut |i| {
+    // Every second time closes it, which is quicker.
+    timed("opening everything", 300., 6, &mut |_| t.ctrl('o'));
+    timed("another width", 200., 7, &mut |i| {
         t.size.0 = 100 + i as u16;
         t.draw();
     });
-    timed("looking for a word", 100., 2, &mut |_| {
+    timed("looking for a word", 100., 5, &mut |_| {
         t.say("/find cart.rs");
         t.draw();
     });
     let file: String = (0..100_000).map(line).collect();
     let mut t = T::new();
     t.size = (120, 50);
-    timed("opening a file of 100,000 lines", 120., 3, &mut |i| {
+    timed("opening a file of 100,000 lines", 120., 7, &mut |i| {
         let id = format!("read{i}");
         t.on(Event::ToolStart {
             id: id.clone(),
