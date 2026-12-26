@@ -1,8 +1,8 @@
-//! `/app`: what is in view, in the GitHub Copilot app. The app takes links that GitHub documents:
-//! one to a pull request, one to a session by its id, since both keep theirs in the same folder, and
-//! one that begins a session with a first message.
+//! `/app`: what is in view, in cheaphand's desktop app, or in the GitHub Copilot app. That one takes
+//! links that GitHub documents: one to a pull request, one to a session by its id, since both keep
+//! theirs in the same folder, and one that begins a session with a first message.
 
-use cheaphand_protocol::pull_of;
+use cheaphand_protocol::{Command, Opened, pull_of};
 use serde::Deserialize;
 
 use super::ask::Ask;
@@ -53,6 +53,48 @@ fn begins(repo: &str, about: &str, words: &str) -> String {
 
 impl Chat {
     pub(super) fn go_to_app(&mut self, words: &str) {
+        let (first, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+        if first == "copilot" {
+            return self.go_to_copilot(rest.trim());
+        }
+        // The desktop app needn't open itself.
+        if self.has_page {
+            return self.go_to_copilot(words);
+        }
+        if self.session.is_empty() {
+            return self.error("The session is still being opened, so /app can't show it yet.");
+        }
+        if words.is_empty() {
+            return self.show_in_app(self.session.clone());
+        }
+        // The app only shows sessions, so this one begins here.
+        let mut open = self.as_here();
+        open.cwd.clone_from(&self.cwd);
+        self.ask(Ask::Begin {
+            open: Box::new(open),
+            text: words.to_owned(),
+        });
+    }
+
+    fn show_in_app(&mut self, session: String) {
+        self.ask(Ask::InApp {
+            session,
+            cwd: self.cwd.clone(),
+        });
+    }
+
+    /// The session for the app is open, and gets its message. It goes on without this window.
+    pub(super) fn begun_for_app(&mut self, o: Opened, text: String) {
+        self.early.retain(|(s, _)| *s != o.session);
+        self.ask(Ask::Command {
+            session: o.session.clone(),
+            command: Command::Prompt { text, queue: false },
+        });
+        self.ask(Ask::Leave(o.session.clone()));
+        self.show_in_app(o.session);
+    }
+
+    fn go_to_copilot(&mut self, words: &str) {
         let pull = self.pull.as_ref().map(|p| p.name.clone());
         let known = pull.as_deref().and_then(pull_of);
         let said = !self.session.is_empty() && self.has_talk();
@@ -84,7 +126,7 @@ impl Chat {
             } else if words.is_empty() {
                 "This session is on another machine, and its folder isn't of a repository on GitHub, so the GitHub Copilot app here can't open it."
             } else {
-                "The GitHub Copilot app begins a session only in a repository on GitHub, and this folder isn't of one. /app alone opens this session there."
+                "The GitHub Copilot app begins a session only in a repository on GitHub, and this folder isn't of one. /app copilot alone opens this session there."
             });
         }
         let about = match at.branch.as_str() {
@@ -110,6 +152,85 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chat() -> Chat {
+        let mut c = Chat::new("/w", "/h", cheaphand_protocol::OpenSession::default());
+        c.session = "ab-1".into();
+        c
+    }
+
+    fn asks(c: &mut Chat) -> Vec<Ask> {
+        let all = c.effects().into_iter();
+        let all = all.filter_map(|e| match e {
+            Effect::Ask(a) => Some(a),
+            _ => None,
+        });
+        all.collect()
+    }
+
+    fn in_app(session: &str) -> Ask {
+        Ask::InApp {
+            session: session.into(),
+            cwd: "/w".into(),
+        }
+    }
+
+    /// Also one in which nothing was said yet, in a folder that GitHub knows nothing of.
+    #[test]
+    fn the_session_shows_in_the_desktop_app() {
+        let mut c = chat();
+        c.command("app");
+        assert_eq!(asks(&mut c), [in_app("ab-1")]);
+        c.answered(in_app("ab-1"), Err("The desktop app isn't here.".into()));
+        let last = c.entries.last().unwrap().body.clone();
+        assert_eq!(
+            last,
+            crate::Body::Error("The desktop app isn't here.".into())
+        );
+    }
+
+    /// The app only shows sessions, so the message is sent from here, and the session that is here
+    /// stays.
+    #[test]
+    fn a_message_begins_a_session_for_the_app() {
+        let mut c = chat();
+        c.command("app fix it");
+        let begin = asks(&mut c).pop().unwrap();
+        assert!(
+            matches!(&begin, Ask::Begin { open, text } if open.cwd == "/w" && open.resume.is_empty() && text == "fix it")
+        );
+        c.answered(begin.clone(), Ok(serde_json::json!({"session": "cd-2"})));
+        let prompt = Command::Prompt {
+            text: "fix it".into(),
+            queue: false,
+        };
+        let session = "cd-2".to_owned();
+        let command = Ask::Command {
+            session: session.clone(),
+            command: prompt,
+        };
+        assert_eq!(asks(&mut c), [command, Ask::Leave(session), in_app("cd-2")]);
+        assert_eq!(c.session, "ab-1");
+        // One that can't begin loses nothing of what was written.
+        c.on_way.push(begin.clone());
+        c.answered(begin, Err("No.".into()));
+        assert_eq!(c.draft(), "/app fix it");
+    }
+
+    #[test]
+    fn the_github_copilot_app_has_a_word_of_its_own() {
+        for (page, line) in [
+            (false, "app copilot fix it"),
+            (true, "app fix it"),
+            (true, "app copilot fix it"),
+        ] {
+            let mut c = chat();
+            c.has_page = page;
+            c.command(line);
+            let asked = asks(&mut c).pop();
+            assert!(matches!(asked, Some(Ask::OnGitHub { words, .. }) if words == "fix it"));
+        }
+    }
 
     #[test]
     fn links_are_as_github_documents_them() {

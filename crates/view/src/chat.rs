@@ -867,6 +867,12 @@ impl Chat {
         self.ask(Ask::Open(Box::new(o)));
     }
 
+    /// Whether this is the session here, or the one that is being opened.
+    pub fn is_or_opens(&self, session: &str) -> bool {
+        let opens = |(o, left): &(OpenSession, bool)| !left && o.resume == session;
+        self.session == session || self.openings.iter().any(opens)
+    }
+
     /// Goes from the session that was here to `next`. What it does goes on without a window, with
     /// its sub-agents and what waits. Only the same one is closed, to be opened anew.
     fn part_with(&mut self, next: &str) {

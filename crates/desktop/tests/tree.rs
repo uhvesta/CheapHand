@@ -4,6 +4,7 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
+use cheaphand_client::ShowIt;
 use cheaphand_desktop::desk::Action;
 use cheaphand_protocol::Event;
 use scene::{Scene, session, wide};
@@ -258,6 +259,36 @@ fn a_session_opens_in_the_github_app() {
     s.press("enter");
     let opened = s.outside.copied.lock().unwrap().clone();
     assert_eq!(opened, ["ghapp://sessions/api"]);
+}
+
+/// `/app` in a terminal has this window show its session, be it open here, saved, or new and empty.
+#[test]
+fn another_window_has_a_session_shown() {
+    let mut s = wide();
+    let show = |s: &mut Scene, session: &str, machine: &str| {
+        s.send(Action::Show(ShowIt {
+            session: session.into(),
+            cwd: "/w/shop".into(),
+            machine: machine.into(),
+        }));
+        s.calm();
+    };
+    let opened = |s: &Scene| s.asked("session.open").len();
+    let before = opened(&s);
+    show(&mut s, "just-begun", "");
+    let open = s.asked("session.open").last().cloned().unwrap();
+    assert_eq!(open["resume"], "just-begun", "{open}");
+    assert_eq!(opened(&s), before + 1);
+    // It is there by now, so it isn't opened once more.
+    let (x, y) = s.row("Release notes");
+    s.click(x, y);
+    let before = opened(&s);
+    show(&mut s, "just-begun", "");
+    assert_eq!(opened(&s), before);
+    // On a machine that isn't known here nothing is reached for.
+    show(&mut s, "far", "box");
+    assert_eq!(opened(&s), before);
+    assert!(s.asked("session.prompt").is_empty());
 }
 
 #[test]

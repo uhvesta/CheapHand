@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheaphand_client::{News, Question};
+use cheaphand_client::{News, Question, ShowIt};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo,
     NoteChange, OpenSession, Permissions, Pulled, Review, SessionEntry, SettingView, SettingsView,
@@ -131,6 +131,10 @@ pub struct Desk {
     pub archive: Option<String>,
     /// A session on its way to another machine, and the one that it is to stand under there.
     pub(crate) lands_under: Option<(String, String)>,
+    /// The session that the window begins with, or empty for a new one.
+    first: String,
+    /// One that another window wants to have shown, until it is known which machines there are.
+    to_show: Option<ShowIt>,
     /// The settings of this computer, by which the window looks whatever session is in view.
     pub own: Vec<SettingView>,
     /// The page with the settings is in view.
@@ -403,6 +407,8 @@ pub enum Action {
         session: String,
         cwd: String,
     },
+    /// One that another window wants to have shown here.
+    Show(ShowIt),
     /// An open one.
     Front(u64),
     Delete(Vec<String>),
@@ -634,6 +640,8 @@ impl Desk {
             everywhere: Vec::new(),
             archive: None,
             lands_under: None,
+            first: String::new(),
+            to_show: None,
             own: Vec::new(),
             settings: None,
             page: None,
@@ -669,6 +677,11 @@ impl Desk {
         let talk = d.make(cwd, "");
         d.front = talk;
         d
+    }
+
+    /// Has the window begin with this session, unless it is empty.
+    pub fn begin_with(&mut self, session: &str) {
+        session.clone_into(&mut self.first);
     }
 
     /// Adds a talk that has no session yet.
@@ -1069,7 +1082,8 @@ impl Desking {
             Action::Start => {
                 d.look();
                 d.drafts = self.world.desktop.drafts();
-                self.begin(d, d.front, "");
+                let first = std::mem::take(&mut d.first);
+                self.begin(d, d.front, &first);
                 let server = self.world.server.clone();
                 return Effect::run(move |tell| server.link(tell));
             }
@@ -1096,6 +1110,9 @@ impl Desking {
                         self.mind_list(d, v);
                     }
                     d.settings_are(&host, v);
+                    if let Some(s) = d.to_show.take() {
+                        self.show(d, s);
+                    }
                 }
                 if let Some(t) = d.talk_mut(talk) {
                     let opens = matches!(
@@ -1235,6 +1252,7 @@ impl Desking {
                 d.last_on = machine;
             }
             Action::Go { session, cwd } => self.go(d, &session, &cwd),
+            Action::Show(s) => self.show(d, s),
             Action::Front(id) => {
                 if d.talk(id).is_some() {
                     d.show(id);
@@ -2403,6 +2421,24 @@ impl Desking {
             self.let_go(d);
         }
         say(&mut d.in_view_mut().chat, says);
+    }
+
+    /// Shows a session that is open in another window too. One on another machine waits until it is
+    /// known which machines there are.
+    fn show(&self, d: &mut Desk, s: ShowIt) {
+        let there = |t: &&Talk| t.chat.host == s.machine && t.chat.is_or_opens(&s.session);
+        if let Some(id) = d.talks.iter().find(there).map(|t| t.id) {
+            d.show(id);
+        } else if s.machine.is_empty() || d.machine_of(&s.machine).is_some() {
+            self.go_at(d, &s.session, &s.cwd, &s.machine);
+        } else if d.own.is_empty() {
+            d.to_show = Some(s);
+        } else {
+            let m = &s.machine;
+            d.in_view_mut().chat.note(format!(
+                "That session is on {m}, which this app doesn't know yet. /machine {m} adds it."
+            ));
+        }
     }
 
     pub(crate) fn go(&self, d: &mut Desk, session: &str, cwd: &str) {

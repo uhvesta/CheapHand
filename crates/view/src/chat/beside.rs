@@ -6,7 +6,7 @@ use cheaphand_text::plural;
 
 use super::ask::origin_of;
 use super::{Ask, Chat};
-use crate::commands::Builtin;
+use crate::commands::{APP_THERE, Builtin};
 use crate::intent::Side;
 use crate::menu::{Item, Menu, Pick};
 
@@ -134,6 +134,9 @@ impl Chat {
             return Some("fill in the intent of this session from what the two of you found out");
         }
         if !self.is_beside() {
+            if b.name == "app" && self.has_page {
+                return Some(APP_THERE);
+            }
             // Nothing tells of what is off until somebody turns it on.
             return (b.name != "move" || self.can_move()).then_some(b.about);
         }

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cheaphand_client::Place;
+use cheaphand_client::{Place, listen};
 use cheaphand_desktop::desk::{Action, Desk};
 use cheaphand_desktop::live::{Chore, LiveDesktop, LiveServer};
 use cheaphand_desktop::look::{Assets, fonts};
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(why) => {
             eprintln!("cheaphand-desktop: {why}.");
-            eprintln!("usage: cheaphand-desktop [--host MACHINE] [FOLDER]");
+            eprintln!("usage: cheaphand-desktop [--host MACHINE] [--session ID] [FOLDER]");
             return ExitCode::from(2);
         }
     };
@@ -82,10 +82,16 @@ fn run(asked: &Asked) -> Result<(), String> {
         },
         ..OpenSession::default()
     };
-    let desk = Desk::new(&cwd, &user_home, opening);
+    let mut desk = Desk::new(&cwd, &user_home, opening);
+    desk.begin_with(&asked.session);
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     let handle = runtime.handle().clone();
     let (chores, mut todo) = unbounded_channel();
+    // The sessions of this folder aren't in a window on another machine alone.
+    if asked.host.is_empty() {
+        let shows = chores.clone();
+        listen(&home, move |s| drop(shows.send(Chore::Show(s))));
+    }
     let server = Arc::new(LiveServer::new(
         place,
         &home,
@@ -144,19 +150,25 @@ fn run(asked: &Asked) -> Result<(), String> {
             let Some(shell) = shell.get().cloned() else {
                 return;
             };
+            let come = Rc::new(move |a: Action, cx: &mut App| {
+                cx.activate(true);
+                let _ = window.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    shell.update(cx, |s, cx| s.send(a, window, cx));
+                });
+            });
+            let front = come.clone();
             cx.update(|cx| {
                 cx.on_system_notification_response(move |r, cx| {
-                    let Ok(talk) = r.tag.parse() else { return };
-                    cx.activate(true);
-                    let _ = window.update(cx, |_, window, cx| {
-                        window.activate_window();
-                        shell.update(cx, |s, cx| s.send(Action::Front(talk), window, cx));
-                    });
+                    if let Ok(talk) = r.tag.parse() {
+                        front(Action::Front(talk), cx);
+                    }
                 });
                 cx.activate(true);
             });
             while let Some(chore) = todo.recv().await {
                 cx.update(|cx| match chore {
+                    Chore::Show(s) => come(Action::Show(s), cx),
                     Chore::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                     Chore::Notify(talk, n) => cx.show_system_notification(SystemNotification {
                         tag: talk.to_string().into(),
