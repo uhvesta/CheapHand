@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use crate::{
     AgentMode, Command, Field, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally,
@@ -703,25 +702,32 @@ impl From<Event> for Happened {
 }
 
 impl Happened {
-    pub fn to_params(&self) -> Map<String, Value> {
-        let mut o = Map::new();
-        if let Some(a) = &self.agent {
-            o.insert("agent".to_owned(), Value::from(a.as_str()));
+    /// It in one JSON object, written and read without a tree of values between.
+    pub fn to_json(&self) -> String {
+        #[derive(Serialize)]
+        struct Flat<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            agent: Option<&'a str>,
+            #[serde(flatten)]
+            event: &'a Event,
         }
-        if let Ok(Value::Object(own)) = serde_json::to_value(&self.event) {
-            o.extend(own);
-        }
-        o
+        let flat = Flat {
+            agent: self.agent.as_deref(),
+            event: &self.event,
+        };
+        serde_json::to_string(&flat).unwrap_or_default()
     }
 
-    /// `None` for an event that this version doesn't know.
-    pub fn from_params(v: Value) -> Option<Self> {
-        let agent = v
-            .get("agent")
-            .and_then(Value::as_str)
-            .filter(|a| !a.is_empty())
-            .map(str::to_owned);
-        let event = Event::deserialize(v).ok()?;
+    /// Reads what [`Happened::to_json`] wrote. `None` for an event that this version doesn't know.
+    pub fn from_json(text: &str) -> Option<Self> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Whose {
+            agent: Option<String>,
+        }
+        let Whose { agent } = serde_json::from_str(text).ok()?;
+        let agent = agent.filter(|a| !a.is_empty());
+        let event = serde_json::from_str(text).ok()?;
         Some(Self { agent, event })
     }
 }

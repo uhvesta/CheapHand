@@ -187,7 +187,7 @@ impl Session {
     /// What happened, for a person to read.
     pub fn told(&self) -> String {
         self.seen.iter().fold(String::new(), |mut s, h| {
-            let _ = writeln!(s, "  {}", Value::Object(h.to_params()));
+            let _ = writeln!(s, "  {}", h.to_json());
             s
         })
     }

@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use cheaphand_core::{Bounds, Env, Pressed, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
-use serde_json::Value;
 use tokio::sync::mpsc::{self, error::SendError};
 
 use crate::handed::Handed;
@@ -139,8 +138,7 @@ fn momentary(e: &Event) -> bool {
 const MUCH: usize = 64 * 1024;
 
 fn happened(p: &Pressed) -> Vec<Happened> {
-    let read = |l: &str| Happened::from_params(serde_json::from_str(l).ok()?);
-    p.text().lines().filter_map(read).collect()
+    p.text().lines().filter_map(Happened::from_json).collect()
 }
 
 /// About how much memory it takes.
@@ -349,7 +347,7 @@ impl Live {
         if self.busy || !self.is_much() || self.written != Some(self.passed + self.log.len()) {
             return;
         }
-        let line = |h: &Happened| Value::Object(h.to_params()).to_string() + "\n";
+        let line = |h: &Happened| h.to_json() + "\n";
         let Some(p) = Pressed::of(&self.log.iter().map(line).collect::<String>()) else {
             return;
         };

@@ -287,16 +287,7 @@ async fn output_without_end_and_output_that_is_no_text() {
         sent.len()
     );
     assert!(sent.contains("the end"));
-    let told: usize = s
-        .seen
-        .iter()
-        .map(|h| {
-            h.to_params()
-                .values()
-                .map(|v| v.to_string().len())
-                .sum::<usize>()
-        })
-        .sum();
+    let told: usize = s.seen.iter().map(|h| h.to_json().len()).sum();
     // Of 30 million, and the slower the machine is, the more looks at it there are.
     assert!(told < 5_000_000, "{told} bytes went to the window");
 }

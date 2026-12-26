@@ -2,10 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::Happened;
+use crate::{Event, Happened};
 
 /// The generation of the methods and events. It changes when an older client would misread them.
 pub const PROTOCOL: u64 = 3;
@@ -99,15 +101,71 @@ pub fn fault_line(id: &Value, e: &RpcError) -> String {
     line(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": e.code, "message": e.message}}))
 }
 
+#[derive(Serialize)]
+struct EventLine<'a> {
+    jsonrpc: &'a str,
+    method: &'a str,
+    params: EventParams<'a>,
+}
+
+#[derive(Serialize)]
+struct EventParams<'a> {
+    session: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<&'a str>,
+    #[serde(flatten)]
+    event: &'a Event,
+}
+
+/// Events are nearly all there is on a wire, so they are written and read without a tree of values
+/// between.
 pub fn event_line(session: &str, h: &Happened) -> String {
-    let mut params = Map::new();
-    params.insert("session".to_owned(), Value::from(session));
-    params.extend(h.to_params());
-    line(&json!({"jsonrpc": "2.0", "method": "event", "params": params}))
+    let all = EventLine {
+        jsonrpc: "2.0",
+        method: "event",
+        params: EventParams {
+            session,
+            agent: h.agent.as_deref(),
+            event: &h.event,
+        },
+    };
+    let mut s = serde_json::to_string(&all).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// What every line has at its top.
+#[derive(Deserialize)]
+struct Top<'a> {
+    #[serde(borrow)]
+    method: Option<&'a RawValue>,
+    #[serde(borrow)]
+    params: Option<&'a RawValue>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Whose {
+    session: String,
+}
+
+/// The event that a line is, if it is one.
+fn read_event(text: &str) -> Option<Frame> {
+    let top: Top = serde_json::from_str(text).ok()?;
+    if top.method?.get() != "\"event\"" {
+        return None;
+    }
+    let params = top.params?.get();
+    let Whose { session } = serde_json::from_str(params).ok()?;
+    let happened = Happened::from_json(params);
+    Some(happened.map_or(Frame::Other, |happened| Frame::Event { session, happened }))
 }
 
 /// Reads one line from either side.
 pub fn read_frame(text: &str) -> Result<Frame, RpcError> {
+    if let Some(e) = read_event(text) {
+        return Ok(e);
+    }
     let mut v: Value = serde_json::from_str(text).map_err(|e| RpcError {
         code: RpcError::NOT_JSON,
         message: format!("This line isn't JSON: {e}."),
@@ -118,14 +176,7 @@ pub fn read_frame(text: &str) -> Result<Frame, RpcError> {
         .unwrap_or_default()
         .to_owned();
     if method == "event" {
-        let params = v["params"].take();
-        let session = params
-            .get("session")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        return Ok(Happened::from_params(params)
-            .map_or(Frame::Other, |happened| Frame::Event { session, happened }));
+        return Ok(Frame::Other);
     }
     if !method.is_empty() {
         return Ok(Frame::Request {

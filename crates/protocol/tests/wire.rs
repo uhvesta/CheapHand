@@ -82,6 +82,42 @@ fn what_was_used_survives_the_wire() {
 }
 
 #[test]
+fn an_event_is_one_flat_object_on_its_line() {
+    let line = |agent: Option<&str>, event| {
+        let agent = agent.map(str::to_owned);
+        event_line("s\"1", &Happened { agent, event })
+    };
+    assert_eq!(
+        line(
+            Some("c"),
+            Event::Note {
+                text: "a\nb".into()
+            }
+        ),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"session\":\"s\\\"1\",\"agent\":\"c\",\"event\":\"note\",\"text\":\"a\\nb\"}}\n"
+    );
+    assert_eq!(
+        line(None, Event::Busy),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"session\":\"s\\\"1\",\"event\":\"busy\"}}\n"
+    );
+}
+
+#[test]
+fn an_event_is_read_in_any_order_and_with_more_in_it() {
+    let got = read_frame(
+        r#"{"new":1,"params":{"text":"h\u0069","later":{"a":[1]},"event":"note","agent":"","session":"s"},"method":"event"}"#,
+    );
+    let happened = Event::Note { text: "hi".into() }.into();
+    let session = "s".to_owned();
+    assert_eq!(got, Ok(Frame::Event { session, happened }));
+    for (text, code) in [("{", -32700), ("[]", -32600), ("3", -32600), ("{}", -32600)] {
+        assert_eq!(read_frame(text).unwrap_err().code, code, "{text}");
+    }
+    let bare = r#"{"method":"event"}"#;
+    assert_eq!(read_frame(bare), Ok(Frame::Other));
+}
+
+#[test]
 fn an_event_of_a_later_version_is_passed_over() {
     let got = read_frame(
         r#"{"jsonrpc":"2.0","method":"event","params":{"session":"s","event":"hologram"}}"#,

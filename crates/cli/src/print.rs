@@ -185,7 +185,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         }
         if format == Output::Stream {
             // Without a reader the task goes on all the same.
-            let _ = writeln!(stdout(), "{}", Value::Object(e.to_params()));
+            let _ = writeln!(stdout(), "{}", e.to_json());
         } else {
             narrate(&e);
         }
