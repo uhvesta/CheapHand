@@ -1393,6 +1393,26 @@ fn what_is_asked_behind_the_tree_takes_no_answer_unseen() {
 }
 
 #[test]
+fn a_conversation_behind_the_tree_is_not_looked_at() {
+    let mut t = T::new(shop());
+    t.both.happened("main", ready().into());
+    let draw = |t: &mut T| {
+        let mut b = Buffer::empty(Rect::new(0, 0, 72, 24));
+        t.both.draw(&mut b);
+        t.serve();
+    };
+    draw(&mut t);
+    assert_eq!(t.last("main session.look")["on"], true);
+    // What it asks is in the inbox now, and so it is as long as another one is in view.
+    t.p.open_inbox();
+    t.serve();
+    assert_eq!(t.last("main session.look")["on"], false);
+    t.press(KeyCode::Esc);
+    draw(&mut t);
+    assert_eq!(t.last("main session.look")["on"], true);
+}
+
+#[test]
 fn a_question_takes_no_number_before_it_shows() {
     let mut t = T::new(shop());
     t.p.open_inbox();

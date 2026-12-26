@@ -727,6 +727,8 @@ impl Planner {
         self.begin(&mut both.main);
         if self.is_open() {
             both.hide_questions();
+            // What it waits for is in the inbox now.
+            both.main.chat.sees(false);
         }
         self.away = both.main.away();
         if let Some(t) = &mut self.talk {

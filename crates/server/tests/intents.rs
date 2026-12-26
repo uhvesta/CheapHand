@@ -679,6 +679,15 @@ async fn two_are_at_work_at_once_and_a_question_is_answered_from_the_inbox() {
     f.call("session.look", json!({"session": q.session, "on": false}))
         .await
         .unwrap();
+    assert_eq!(f.intents().await.inbox.len(), 2);
+    // Nobody sees it any more who left without a word on that.
+    f.call("session.look", json!({"session": q.session, "on": true}))
+        .await
+        .unwrap();
+    f.call("session.leave", json!({"session": q.session}))
+        .await
+        .unwrap();
+    assert_eq!(f.intents().await.inbox.len(), 2);
 
     let c = Command::reply(q.why.id, "B");
     f.client.command(&q.session, &c).await.unwrap();

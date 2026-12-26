@@ -1172,6 +1172,7 @@ impl Hub {
                     p.watching.retain(|w| *w != session);
                     p.pairing.retain(|w| *w != session);
                 }
+                self.looks(peer, &session, false);
             }
             "pair" => {
                 if let Some(q) = self.peers.get_mut(&peer) {
