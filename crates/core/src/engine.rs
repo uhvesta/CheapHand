@@ -64,6 +64,7 @@ use crate::store::{
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
+use crate::unlisted::keep_out;
 
 /// How long a new session waits for Copilot's list of models.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -829,6 +830,13 @@ impl Engine {
                     "assistant.turn_start" | "permission.requested"
                 ) {
                     self.look_at_servers().await;
+                }
+                if matches!(
+                    event.event_type.as_str(),
+                    "assistant.turn_start" | "session.idle"
+                ) {
+                    let (env, id) = (self.env.clone(), who.clone());
+                    tokio::task::spawn_blocking(move || keep_out(&env, &id));
                 }
                 if self.writing(&who, &event) {
                     return;

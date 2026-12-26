@@ -19,7 +19,7 @@ use crate::store::{Origin, SessionInfo, load_session, now_ms, save_session, time
 pub const FROM_CLI: &str = "copilot";
 /// What the CLI calls itself in its records, and what cheaphand does.
 const CLI: &str = "github/cli";
-const OURS: &str = "cheaphand";
+pub(crate) const OURS: &str = "cheaphand";
 /// The one format of its events that is known.
 const FORMAT: u64 = 1;
 /// What the first record of a session has that is in none of the CLI's lists.
@@ -51,11 +51,12 @@ pub struct Foreign {
 /// The part of `workspace.yaml` that says something here.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct Record {
+pub(crate) struct Record {
     cwd: Option<String>,
     name: Option<String>,
     summary: Option<String>,
-    client_name: Option<String>,
+    pub client_name: Option<String>,
+    pub last_client_name: Option<String>,
     repository: Option<String>,
     created_at: Option<String>,
     updated_at: Option<String>,
@@ -139,6 +140,12 @@ fn files_of(all: &Path, id: &str) -> Option<(Option<PathBuf>, PathBuf)> {
     alone.is_file().then_some((None, alone))
 }
 
+/// What the runtime keeps of a session beside what was said.
+pub(crate) fn record_of(dir: &Path) -> Option<Record> {
+    let text = fs::read_to_string(dir.join("workspace.yaml")).ok()?;
+    serde_yaml_ng::from_str(&text).ok()
+}
+
 /// What is known of the one that is called `id`. `None` for one of cheaphand's, or that holds
 /// nothing yet.
 fn read(all: &Path, id: &str) -> Option<Foreign> {
@@ -149,10 +156,8 @@ fn read(all: &Path, id: &str) -> Option<Foreign> {
     }
     let written = meta.modified().ok();
     let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-    let text = dir.and_then(|d| fs::read_to_string(d.join("workspace.yaml")).ok());
     // Without its record, or with a damaged one, there is still the conversation.
-    let r = text.and_then(|t| serde_yaml_ng::from_str::<Record>(&t).ok());
-    let r = r.unwrap_or_default();
+    let r = dir.and_then(|d| record_of(&d)).unwrap_or_default();
     if r.client_name.as_deref() == Some(OURS) {
         return None;
     }

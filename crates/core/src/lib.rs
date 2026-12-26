@@ -46,6 +46,7 @@ mod toolset;
 mod transcript;
 mod trust;
 mod turns;
+mod unlisted;
 mod worktree;
 
 pub use crate::core::{BEGUN, DRAFT, above_path, aim_path, keep_draft, said_path};
@@ -98,4 +99,5 @@ pub use store::{
     sessions_beside, sweep_output, time_of, write_session,
 };
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
+pub use unlisted::keep_all_out;
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree, repository_of};

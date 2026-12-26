@@ -2016,6 +2016,22 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
         .collect();
     assert_eq!(all, [(&*new, "copilot", id)]);
     assert_eq!(files_in(&r.w.path(&at)), before);
+    // And the CLI doesn't list the copy.
+    let events = format!("copilot/session-state/{new}/events.jsonl");
+    let marked = || {
+        let text = r.w.read(&events);
+        let first = text.lines().next().unwrap_or_default();
+        first.contains("\"detachedFromSpawningParentSessionId\":\"cheaphand\"")
+    };
+    let since = Instant::now();
+    while !marked() {
+        assert!(
+            since.elapsed() < Duration::from_secs(9),
+            "{}",
+            r.w.read(&events)
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let gone = f.client.open(&r.again("no-such")).await.unwrap_err();
     assert!(gone.message.contains("There is no session no-such"));
     r.end(&f).await;
