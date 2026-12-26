@@ -914,6 +914,7 @@ impl Core {
             Command::Say { .. }
             | Command::Report { .. }
             | Command::Halt { .. }
+            | Command::Within { .. }
             | Command::Pair { .. } => {}
             Command::AddDir { path } => self.add_dir(&path, fx),
             Command::Mcp => self.tell_servers(fx),

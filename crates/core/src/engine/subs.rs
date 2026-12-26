@@ -233,15 +233,18 @@ impl Engine {
     }
 
     /// The turn that started them is about to be stopped, and they are to go on without it.
-    pub(super) async fn leave_subs(&mut self) {
-        let main = self.core.session.clone();
+    pub(super) async fn leave_subs(&mut self, parent: &str) {
+        let mut stay = Vec::new();
         for (who, spec) in &mut self.waiting_subs {
-            if *who == main && !spec.background {
-                spec.background = true;
-                self.core.sub_stays(&first_line(&spec.task, 60));
+            if who == parent && !std::mem::replace(&mut spec.background, true) {
+                stay.push(first_line(&spec.task, 60));
             }
         }
-        let theirs = self.subs.iter().filter(|s| s.parent == main);
+        self.with(parent, |c, _, _| {
+            stay.iter().for_each(|task| c.sub_stays(task));
+        })
+        .await;
+        let theirs = self.subs.iter().filter(|s| s.parent == parent);
         let calls: Vec<_> = theirs.map(|s| s.spec.call.clone()).collect();
         for call in calls {
             self.sub_goes_on(&call).await;
@@ -259,9 +262,25 @@ impl Engine {
                 "It goes on in a session of its own now. Open that one to write in it.".to_owned(),
             ));
         };
+        let images = self.images_of(&text);
         let c = Command::Prompt { text, queue: false };
-        self.with(&who, |core, now, fx| core.command(c, now, fx))
-            .await;
+        self.with(&who, |core, now, fx| {
+            core.images.extend(images);
+            core.command(c, now, fx);
+        })
+        .await;
+    }
+
+    /// Does something with what waits for a sub-agent.
+    pub(super) async fn within_sub(&mut self, call: &str, c: Command) {
+        let waits = matches!(
+            c,
+            Command::TakeBack { .. } | Command::Unqueue { .. } | Command::Force
+        );
+        if let Some(who) = self.sub_of(call).filter(|_| waits) {
+            self.with(&who, |core, now, fx| core.command(c, now, fx))
+                .await;
+        }
     }
 
     /// Gives whoever started a sub-agent what it said last.
@@ -360,6 +379,8 @@ impl Engine {
                 s.said = true;
                 s.answer.clone_from(text);
             }
+            // The next one begins with what the user said to it.
+            Event::Idle { .. } if s.core.goes_on_with_line() => {}
             Event::Idle { aborted } => {
                 let how = match aborted {
                     false => "done",

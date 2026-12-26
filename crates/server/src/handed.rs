@@ -223,6 +223,12 @@ impl Hub {
         let c = match c {
             Command::Prompt { text, .. } if working => Command::Say { agent, text },
             Command::Abort if working => Command::Halt { agent },
+            Command::TakeBack { .. } | Command::Unqueue { .. } | Command::Force if working => {
+                Command::Within {
+                    agent,
+                    command: Box::new(c),
+                }
+            }
             Command::Abort => return Ok(()),
             Command::Answer { .. }
             | Command::Reply { .. }

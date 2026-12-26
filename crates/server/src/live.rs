@@ -173,6 +173,7 @@ impl Live {
                 }
             }
             Command::TakeBack { to, .. } | Command::Gone { to } => *to = who,
+            Command::Within { command, .. } => self.sign(command, who),
             _ => {}
         }
     }
