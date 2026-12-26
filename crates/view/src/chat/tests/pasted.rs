@@ -200,6 +200,8 @@ fn five_megabytes_are_quick() {
     paste(&mut t.0, &text);
     t.0.typed(&format!("{} and more", t.0.draft().to_owned()), 40);
     let took = from.elapsed();
-    assert!(took.as_millis() < 500, "{took:?}");
+    // A build for tests is much slower, and other tests run beside this one.
+    let most = if cfg!(debug_assertions) { 3000 } else { 500 };
+    assert!(took.as_millis() < most, "{took:?}");
     assert_eq!(t.0.message().len(), paste_block(&text).len() + 9);
 }
