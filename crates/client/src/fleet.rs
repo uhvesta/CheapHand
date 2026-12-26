@@ -277,7 +277,7 @@ impl Fleet {
         method: &str,
         params: Value,
     ) -> impl Future<Output = Result<Value, RpcError>> + Send + use<> {
-        let lists = method == "session.list" && params["cwd"] == "" && params["elsewhere"] != true;
+        let lists = method == "session.list" && params["cwd"] == "";
         let sets = name.is_empty() && method.starts_with("settings.");
         let begins = method == "session.open"
             && ["resume", "parent", "beside"]

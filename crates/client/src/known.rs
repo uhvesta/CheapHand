@@ -53,9 +53,14 @@ fn write(at: &Path, text: &str) -> std::io::Result<()> {
     fs::rename(new, at)
 }
 
-/// Keeps a list as the server gave it.
+/// Keeps a list as the server gave it, without the sessions of other programs: those are in the
+/// trees and lists only where they are asked for.
 pub(crate) fn keep(home: &Path, machine: &str, list: &Value) {
-    let text = json!({"at": now(), "sessions": list["sessions"]}).to_string();
+    let mut sessions = list["sessions"].clone();
+    if let Some(all) = sessions.as_array_mut() {
+        all.retain(|s| s["kept_by"].as_str().unwrap_or_default().is_empty());
+    }
+    let text = json!({"at": now(), "sessions": sessions}).to_string();
     // It is only for show, and there tomorrow if not today.
     let _ = write(&file(home, machine), &text);
 }
@@ -113,7 +118,10 @@ mod tests {
     fn a_list_is_there_the_next_time() {
         let d = tempfile::tempdir().unwrap();
         assert!(read(d.path(), "box").is_empty() && last(d.path()).is_empty());
-        let list = json!({"sessions": [{"id": "a", "title": "Count", "ago": 1000}]});
+        let list = json!({"sessions": [
+            {"id": "a", "title": "Count", "ago": 1000},
+            {"id": "b", "title": "Theirs", "kept_by": "Copilot CLI"},
+        ]});
         for m in ["me@box", "ssh://me@box:22", "../../x"] {
             keep(d.path(), m, &list);
             let all = read(d.path(), m);
