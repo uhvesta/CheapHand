@@ -1014,7 +1014,7 @@ mod tests {
             tool: "bash".into(),
             args: "cheaphand intents lay - <<'EOF'\n[{\"title\": \"Pay\", \"open\": \"Which [bank]?\", \"under\": [{\"title\": \"Look\", \"intent\": \"What: x\\nDone when: A table\"}]}]\nEOF".into(),
             state: CallState::Done,
-            output: "Laid out. What came of it is told to you next.\nexit 0".into(),
+            output: "Laid out. They are drafts.\nexit 0".into(),
             ..Call::default()
         };
         let all = c.laid().unwrap();
@@ -1031,6 +1031,10 @@ mod tests {
             (c.brief().verb, c.brief().what),
             ("Laid out".into(), "2 chats under this one".into())
         );
+        // The server may still refuse it.
+        let mut later = c.clone();
+        later.output = "Handed over. What came of it is told to you next.\nexit 0".into();
+        assert!(later.laid().is_none() && later.brief().verb != "Laid out");
         let mut of = |list: &str| {
             c.args = format!("cheaphand intents lay - <<'EOF'\n{list}\nEOF");
             let b = c.brief();

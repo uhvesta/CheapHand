@@ -24,6 +24,10 @@ fn line(r: &Row) -> String {
 /// How long an agent waits for the server to say what came of what it laid out.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// What the agent hears where the server didn't say it. It may still refuse, so this doesn't say that
+/// something was laid out, which the windows would list.
+const LATER: &str = "Handed over. What came of it is told to you next.";
+
 /// Lays out what the agent of a session wrote under that. `to` is where the session finds it. Gives
 /// what stands there now.
 pub(crate) async fn lay(to: &Path, text: &str) -> Result<String, Stop> {
@@ -51,7 +55,7 @@ pub(crate) async fn lay(to: &Path, text: &str) -> Result<String, Stop> {
     Ok(match told["told"].as_str() {
         Some(t) if !t.is_empty() => format!("Laid out. {t}"),
         // The session finds it by itself when the command ends.
-        _ => "Laid out. What came of it is told to you next.".to_owned(),
+        _ => LATER.to_owned(),
     })
 }
 
@@ -81,4 +85,27 @@ pub(crate) async fn print(h: &Here, json: bool) -> Result<(), Stop> {
         say(format!("Paused: {}", t.all.paused));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use cheaphand_view::{Call, CallState};
+
+    use super::LATER;
+
+    /// The windows go by these words.
+    #[test]
+    fn what_the_server_didnt_answer_isnt_listed_as_laid_out() {
+        let of = |output: &str| Call {
+            tool: "bash".into(),
+            args:
+                "cheaphand intents lay - <<'EOF'\n[{\"title\": \"Pay\", \"open\": \"How?\"}]\nEOF"
+                    .into(),
+            state: CallState::Done,
+            output: format!("{output}\nexit 0"),
+            ..Call::default()
+        };
+        assert!(of("Laid out. They are drafts.").laid().is_some());
+        assert!(of(LATER).laid().is_none());
+    }
 }
