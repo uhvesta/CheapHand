@@ -154,10 +154,9 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Alt-Down, Ctrl-Alt-Up | The next line at the left and the one before: sessions, and the reviews, sub-agents and chats under them |
 | Ctrl-Alt-Left | Back to where you were, and there again |
 | Tab | Goes to what can be opened or pressed, Up and Down from block to block, Enter opens, Esc goes back |
-| Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
+| Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done. With an intent, R is ready and D draft, and Alt with the arrows moves it |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
 | Ctrl-Shift-X, Ctrl-, | The archive, and the settings |
-| Ctrl-Shift-T | To the todo tree, once there is one: arrows move and fold, with Alt they move the item, Enter opens it, R is ready, D draft, N adds one in it, A one after it, X drops it, Space shows all that can be done |
 | Ctrl-W, Ctrl-Q | Close the window, and leave |
 | **Beside the conversation** |  |
 | Ctrl-Shift-R | All changes of the checkout |

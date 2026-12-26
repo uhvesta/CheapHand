@@ -14,9 +14,9 @@ use cheaphand_desktop::look::{Assets, fonts};
 use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
-    ItemChange, KindsView, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind,
-    SettingView, SettingsView, Standing, Stands, Thread, Todo, addressed, item_named,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened, Intent,
+    IntentChange, Intents, KindsView, NoteChange, OpenSession, Permissions, Said, SessionEntry,
+    SettingKind, SettingView, SettingsView, Standing, Stands, Thread, addressed,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -74,7 +74,7 @@ pub struct Outside {
     pub names: Mutex<serde_json::Map<String, Value>>,
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
-    pub todo: Mutex<Todo>,
+    pub intents: Mutex<Intents>,
     tell: Mutex<Option<Sender<Action>>>,
     now: AtomicU64,
     opened: AtomicU64,
@@ -83,14 +83,6 @@ pub struct Outside {
 impl Outside {
     fn answer(&self, method: &str, params: &Value) -> Value {
         match method {
-            "session.open" if params["item"].is_u64() => {
-                json!({"session": format!("work-{}", params["item"])})
-            }
-            "session.open"
-                if item_named(params["beside"].as_str().unwrap_or_default()).is_some() =>
-            {
-                json!({"session": format!("plan-{}", params["beside"].as_str().unwrap())})
-            }
             "session.open" => {
                 let resume = params["resume"].as_str().unwrap_or_default();
                 let id = if resume.is_empty() {
@@ -98,21 +90,26 @@ impl Outside {
                 } else {
                     resume.to_owned()
                 };
+                let intent = whole(&self.intents).of(&id).is_some();
+                json!({"session": id, "intent": intent})
+            }
+            "intents.get" => serde_json::to_value(&*whole(&self.intents)).unwrap(),
+            "intents.add" => {
+                let new = serde_json::from_value(params.clone()).unwrap();
+                let mut all = whole(&self.intents);
+                let id = format!("new-{}", all.intents.len());
+                all.add(&id, new, NOW).unwrap();
+                whole(&self.sessions).push(of_intent(all.get(&id).unwrap()));
                 json!({"session": id})
             }
-            "todo.get" => serde_json::to_value(&*whole(&self.todo)).unwrap(),
-            "todo.add" => {
-                let new = serde_json::from_value(params.clone()).unwrap();
-                json!({"id": whole(&self.todo).add(new, NOW).unwrap()})
-            }
-            "todo.run" => {
-                let mut todo = whole(&self.todo);
-                todo.run = params["on"].as_bool().unwrap_or(todo.run);
-                todo.at_once = params["at_once"].as_u64().unwrap_or(todo.at_once);
+            "intents.run" => {
+                let mut all = whole(&self.intents);
+                all.run = params["on"].as_bool().unwrap_or(all.run);
+                all.at_once = params["at_once"].as_u64().unwrap_or(all.at_once);
                 json!({})
             }
             "session.reply" | "session.answer" => {
-                whole(&self.todo)
+                whole(&self.intents)
                     .inbox
                     .retain(|w| params["id"] != w.why.id.as_str());
                 json!({})
@@ -360,14 +357,14 @@ impl Server for Seen {
     fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
         whole(&self.sent).push((machine.to_owned(), method.to_owned()));
         let why = whole(&self.refuses).clone();
-        let answer = if method == "todo.change" {
+        let answer = if method == "intents.change" {
             let change = serde_json::from_value(params["change"].clone()).unwrap();
-            let id = params["id"].as_u64().unwrap();
-            let mut todo = whole(&self.todo);
-            if matches!(change, ItemChange::Agree | ItemChange::NotYet { .. }) {
-                todo.inbox.retain(|w| w.item != id);
+            let id = params["session"].as_str().unwrap().to_owned();
+            let mut all = whole(&self.0.intents);
+            if matches!(change, IntentChange::Agree | IntentChange::NotYet { .. }) {
+                all.inbox.retain(|w| w.session != id);
             }
-            todo.change(id, change, NOW).map(|()| json!({}))
+            all.change(&id, change, NOW).map(|()| json!({}))
         } else if method.starts_with("notes.") && !why.is_empty() {
             Err(why)
         } else {
@@ -434,6 +431,13 @@ fn setting(key: &str, value: &str, choices: &[&str], about: &str) -> SettingView
         choices: choices.iter().map(|c| (*c).to_owned()).collect(),
         about: about.into(),
     }
+}
+
+/// The session of an intent, as the list has it.
+fn of_intent(i: &Intent) -> SessionEntry {
+    let mut s = session(&i.id, "work", &i.title, HOUR);
+    s.about.parent.clone_from(&i.parent);
+    s
 }
 
 pub fn session(id: &str, folder: &str, title: &str, ago: u64) -> SessionEntry {
@@ -1074,18 +1078,14 @@ impl Scene {
         let shell = self.shell.clone();
         let at = self.cx.update(|cx| shell.read(cx).row_of(title));
         let at = at.unwrap_or_else(|| panic!("{title} isn't in the tree"));
-        (130., 94. + at as f32 * 28. + 14.)
-    }
-
-    /// The item that is chosen in the todo tree.
-    pub fn item_at(&mut self) -> u64 {
-        let shell = self.shell.clone();
-        self.cx.update(|cx| shell.read(cx).item_at().0)
-    }
-
-    pub fn items_shown(&mut self) -> usize {
-        let shell = self.shell.clone();
-        self.cx.update(|cx| shell.read(cx).item_at().1)
+        // The inbox and the line for the agents stand over them.
+        let over = {
+            let all = whole(&self.outside.intents);
+            let used = all.intents.iter().any(|i| !i.plain);
+            let lines = usize::from(!all.inbox.is_empty()) + usize::from(used);
+            lines as f32 * 28. + if lines > 0 { 8. } else { 0. }
+        };
+        (130., 94. + over + at as f32 * 28. + 14.)
     }
 
     pub fn has_row(&mut self, title: &str) -> bool {
@@ -1164,10 +1164,15 @@ impl Scene {
         *whole(&self.outside.chats) = chats;
     }
 
-    /// The server has this todo tree.
-    pub fn set_todo(&mut self, todo: Todo) {
-        *whole(&self.outside.todo) = todo;
-        self.happened("", Event::Todo.into());
+    /// The server has these intents, each with its session, and these other sessions.
+    pub fn set_intents(&mut self, all: Intents, others: Vec<SessionEntry>) {
+        let new = |i: &&Intent| !others.iter().any(|s| s.id == i.id);
+        let own = all.intents.iter().filter(new).map(of_intent);
+        let own: Vec<_> = own.collect();
+        let sessions = others.into_iter().chain(own).collect();
+        *whole(&self.outside.intents) = all;
+        self.set_sessions(sessions);
+        self.happened("", Event::Intents.into());
     }
 
     pub fn set_sessions(&mut self, sessions: Vec<SessionEntry>) {

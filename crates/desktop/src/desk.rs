@@ -8,11 +8,10 @@ use std::time::Duration;
 
 use cheaphand_client::{News, Question};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo, NewItem,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo,
     NoteChange, OpenSession, Permissions, Pulled, Review, SessionEntry, SettingView, SettingsView,
     Spot, Stands, pull_of,
 };
-use cheaphand_view::todo::TodoAsk;
 use cheaphand_view::{
     Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
 };
@@ -23,12 +22,12 @@ use crate::aside::{Changed, Head, Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, What};
 use crate::changes::spot_of;
 use crate::drafts::{Drafts, Place};
+use crate::intents::{Deed, Plan};
 use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::shells::Typing;
 use crate::subs::{Of, Where};
-use crate::todo::{Deed, Plan};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 use cheaphand_view::settings::LOOKS;
@@ -60,13 +59,9 @@ pub struct Talk {
     pub puts: u64,
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
-    /// The item of the todo tree whose chat this is, or 0, and whether that is the one it is planned
-    /// in.
-    pub item: u64,
-    pub planned: bool,
-    /// The second conversation, while there is one.
     /// The session whose draft is in the box.
     drafts: String,
+    /// The second conversation, while there is one.
     pub beside: Option<Beside>,
     /// The chats beside it that are put away, to go on with them.
     pub kept: Vec<Beside>,
@@ -131,7 +126,7 @@ pub struct Desk {
     /// The page with the settings is in view.
     pub settings: Option<SettingsPage>,
     pub page: Option<Page>,
-    /// The todo tree and the inbox.
+    /// The intents and the inbox.
     pub plan: Plan,
     /// The pages that were left, each with its conversation, the last one at the end.
     pub(crate) pages: Vec<(u64, Page)>,
@@ -566,8 +561,8 @@ pub enum Action {
     },
     /// What the settings of this computer are now, for a session that is on another.
     OwnSettings(Result<Value, String>),
-    /// Something about the todo tree or the inbox.
-    Todo(Deed),
+    /// Something about the intents or the inbox.
+    Intents(Deed),
 }
 
 impl Desk {
@@ -647,8 +642,6 @@ impl Desk {
             put: None,
             puts: 0,
             parent: String::new(),
-            item: 0,
-            planned: false,
             drafts: String::new(),
             beside: None,
             kept: Vec::new(),
@@ -700,11 +693,8 @@ impl Desk {
     /// Its id, which is known while it is still being opened for a review.
     fn session_in_view(&self) -> &str {
         let open = &self.in_view().chat.session;
-        let item = self.plan.item(self.in_view().item);
-        match (&self.plan.reviews, item) {
-            _ if !open.is_empty() => open,
-            (Some(w), _) => &w.session,
-            (_, Some(i)) => &i.session,
+        match &self.plan.reviews {
+            Some(w) if open.is_empty() => &w.session,
             _ => open,
         }
     }
@@ -744,7 +734,7 @@ impl Desk {
         self.palette = None;
         self.archive = None;
         self.settings = None;
-        self.plan.sheet = None;
+        self.plan.inbox = false;
         self.plan.reviews = None;
         self.shows += 1;
         let shows = self.shows;
@@ -757,7 +747,7 @@ impl Desk {
     /// Tells each chat whether it is looked at.
     pub(crate) fn look(&mut self) {
         // What waits in a chat that a page lies over stands in the inbox.
-        let (front, active) = (self.front, self.active && self.plan.sheet.is_none());
+        let (front, active) = (self.front, self.active && !self.plan.inbox);
         for t in &mut self.talks {
             let looked = active && t.id == front;
             t.chat.look(looked);
@@ -961,7 +951,7 @@ impl Reducer for Desking {
         for t in &mut d.talks {
             // Beside the changes only the answers to comments on them show.
             let shows = d.archive.is_none()
-                && d.plan.sheet.is_none()
+                && !d.plan.inbox
                 && match d.page {
                     None => d.at_end && d.settings.is_none(),
                     Some(_) => t.chat.answers_comments(),
@@ -1023,7 +1013,7 @@ impl Desking {
             Action::Link(l) => return self.link(d, "", l),
             Action::Far(machine, news) => return self.news(d, &machine, news),
             Action::Fleet(it) => return self.with_fleet(d, it),
-            Action::Todo(it) => return self.with_todo(d, it),
+            Action::Intents(it) => return self.with_intents(d, it),
             Action::Places { last, names } => (d.last_on, d.ssh_names) = (last, names),
             Action::Answered {
                 talk,
@@ -1195,11 +1185,12 @@ impl Desking {
                 return Effect::merge(all.collect::<Vec<_>>());
             }
             Action::Sidebar => d.sidebar = !d.sidebar,
+            Action::Panel if d.intent_in_view().is_some() => d.plan.shut = !d.plan.shut,
             Action::Panel => d.panel = !d.panel,
             Action::Search(text) => d.sought = text,
             Action::Archive => {
                 d.settings = None;
-                d.plan.sheet = None;
+                d.plan.inbox = false;
                 d.archive = if d.archive.is_none() {
                     Some(String::new())
                 } else {
@@ -1290,12 +1281,12 @@ impl Desking {
                 if at < offers.len() {
                     // One that asks for more does so about the same session.
                     let was = d.palette.take();
-                    let todo = offers.swap_remove(at).go;
-                    if let [Action::Palette(Some(_))] = todo[..] {
+                    let go = offers.swap_remove(at).go;
+                    if let [Action::Palette(Some(_))] = go[..] {
                         d.palette = was;
                     }
-                    let todo = todo.into_iter().map(|a| self.act(d, a));
-                    return Effect::merge(todo.collect::<Vec<_>>());
+                    let go = go.into_iter().map(|a| self.act(d, a));
+                    return Effect::merge(go.collect::<Vec<_>>());
                 }
             }
             Action::Pull { attachment, again } => {
@@ -1780,7 +1771,7 @@ impl Desking {
                     None => Some(SettingsPage::default()),
                 };
                 d.archive = None;
-                d.plan.sheet = None;
+                d.plan.inbox = false;
                 let c = &mut d.in_view_mut().chat;
                 c.menu = None;
                 c.ask_about(Ask::Settings { show: false });
@@ -1978,20 +1969,20 @@ impl Desking {
                 d.held = later;
                 let asked = now.into_iter().map(|(talk, h, a)| self.send(talk, h, a));
                 let asked = Effect::merge(asked.collect::<Vec<_>>());
-                let todo = if host.is_empty() {
-                    self.get_todo()
+                let intents = if host.is_empty() {
+                    self.get_intents()
                 } else {
                     Effect::none()
                 };
-                return Effect::merge([asked, self.list(d, host), todo]);
+                return Effect::merge([asked, self.list(d, host), intents]);
             }
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);
                 }
-                if matches!(h.event, Event::Todo) {
+                if matches!(h.event, Event::Intents) {
                     return if host.is_empty() {
-                        self.get_todo()
+                        self.get_intents()
                     } else {
                         Effect::none()
                     };
@@ -2113,16 +2104,11 @@ impl Desking {
                     Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::KindPrompt(name) => pulls.push(Action::Kind(Some(name))),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
-                    Wish::Todo(title) => pulls.push(Action::Todo(if title.is_empty() {
-                        Deed::Tree
-                    } else {
-                        Deed::Ask(TodoAsk::Add(NewItem {
-                            title,
-                            chat: t.chat.session.clone(),
-                            ..NewItem::default()
-                        }))
+                    Wish::Intents(wish) => pulls.push(Action::Intents(Deed::Wish {
+                        session: t.chat.session.clone(),
+                        wish,
                     })),
-                    Wish::Inbox => pulls.push(Action::Todo(Deed::Inbox)),
+                    Wish::Inbox => pulls.push(Action::Intents(Deed::Inbox)),
                 }
             }
         }
@@ -2238,7 +2224,7 @@ impl Desking {
         let unused = |t: &&Talk| {
             let c = &t.chat;
             let there = c.cwd == cwd || cwd.is_empty() && c.folder.space;
-            there && t.item == 0 && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
+            there && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
         };
         if let Some(id) = d.talks.iter().find(unused).map(|t| t.id) {
             return d.show(id);
@@ -2277,9 +2263,6 @@ impl Desking {
     }
 
     pub(crate) fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
-        if let Some(id) = d.entry_of(session).map(|s| s.item).filter(|i| *i != 0) {
-            return self.open_item(d, id, Some(false));
-        }
         let open = |t: &&Talk| t.chat.session == session;
         if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
             return d.show(id);

@@ -17,9 +17,6 @@ const MOST: usize = 200;
 pub struct Drafts {
     pub messages: Vec<Message>,
     pub comments: Vec<Comment>,
-    /// The todo tree is unfolded over the sessions.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub tree: bool,
 }
 
 /// What stands in a message box. No session is one that nothing was said in yet.
@@ -95,9 +92,6 @@ impl Drafts {
         }
         let old = all.messages.len().saturating_sub(MOST);
         all.messages.drain(..old);
-        if self.tree != was.tree {
-            all.tree = self.tree;
-        }
         all.save(home)
     }
 
@@ -260,12 +254,6 @@ mod tests {
         a.set_comment(&place("one"), "");
         a.save_after(&was, dir.path()).unwrap();
         assert_eq!(Drafts::load(dir.path()), b);
-        // How the todo tree stood last is how it is there the next time.
-        let was = a.clone();
-        a.tree = true;
-        a.save_after(&was, dir.path()).unwrap();
-        b.save_after(&b, dir.path()).unwrap();
-        assert!(Drafts::load(dir.path()).tree);
     }
 
     #[test]

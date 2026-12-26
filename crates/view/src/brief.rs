@@ -108,7 +108,12 @@ impl Call {
         if let Some(all) = self.laid() {
             return Brief {
                 verb: "Laid out",
-                what: plural(all.len(), "session"),
+                what: format!("{} under this one", plural(all.len(), "chat")),
+                note: match all.iter().filter(|p| p.needs).count() {
+                    0 => String::new(),
+                    1 => "1 needs an intent first".to_owned(),
+                    n => format!("{n} need an intent first"),
+                },
                 ..Brief::default()
             };
         }
@@ -702,7 +707,7 @@ mod tests {
         );
         assert_eq!(
             (c.brief().verb, c.brief().what),
-            ("Laid out", "2 sessions".into())
+            ("Laid out", "2 chats under this one".into())
         );
         c.output = "It can't be read".into();
         assert_eq!(c.laid(), None);

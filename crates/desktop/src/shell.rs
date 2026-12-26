@@ -1,6 +1,7 @@
 //! The window: the sessions at the left, the conversation with the message box under it, and what
 //! is kept about the session at the right.
 
+mod aim;
 mod archive;
 mod bars;
 mod below;
@@ -11,7 +12,7 @@ mod editor;
 mod entries;
 mod heads;
 mod inbox;
-mod item;
+mod intents;
 mod kinds;
 mod machines;
 mod pair;
@@ -26,7 +27,6 @@ mod settings;
 mod side;
 mod talk;
 mod terminal;
-mod todo;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -54,7 +54,6 @@ use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
 use crate::marks::Marks;
 use crate::pair::Pairing;
-use crate::todo::{Deed, Sheet};
 use crate::tree::{At, Row};
 use crate::world::World;
 
@@ -94,7 +93,6 @@ actions!(
         TogglePair,
         SendNotes,
         AllChanges,
-        TodoTree,
         Settings,
         Find,
         Models,
@@ -181,11 +179,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Next, Some("Beside > Input")),
         KeyBinding::new("shift-tab", Before, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Intent > Input")),
-        // There it takes an item out from under its own.
-        KeyBinding::new("alt-left", gpui::NoAction {}, Some("Todo")),
-        KeyBinding::new("escape", Escape, Some("Todo > Input")),
-        KeyBinding::new("tab", Next, Some("Todo > Input")),
-        KeyBinding::new("shift-tab", Before, Some("Todo > Input")),
+        // There it takes an intent out from under its own.
+        KeyBinding::new("alt-left", gpui::NoAction {}, Some("Tree")),
+        KeyBinding::new("escape", Escape, Some("Aim > Input")),
+        KeyBinding::new("tab", Next, Some("Aim > Input")),
+        KeyBinding::new("shift-tab", Before, Some("Aim > Input")),
+        KeyBinding::new("escape", Escape, Some("Inbox > Input")),
+        KeyBinding::new("tab", Next, Some("Inbox > Input")),
+        KeyBinding::new("shift-tab", Before, Some("Inbox > Input")),
         KeyBinding::new("enter", inbox::SayIt, Some("Reply > Input")),
         KeyBinding::new("shift-enter", inbox::LineThere, Some("Reply > Input")),
         KeyBinding::new("tab", Down, ASK),
@@ -204,7 +205,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-e"), TogglePair, SHELL),
         KeyBinding::new(with!("shift-enter"), SendNotes, SHELL),
         KeyBinding::new(with!("shift-r"), AllChanges, SHELL),
-        KeyBinding::new(with!("shift-t"), TodoTree, SHELL),
         KeyBinding::new("enter", Send, ASK),
         KeyBinding::new("up", Up, ASK),
         KeyBinding::new("down", Down, ASK),
@@ -245,7 +245,8 @@ pub fn bind_keys(cx: &mut App) {
         Some("Beside > Input"),
         Some("Intent > Input"),
         Some("Tree > Input"),
-        Some("Todo > Input"),
+        Some("Aim > Input"),
+        Some("Inbox > Input"),
     ] {
         cx.bind_keys([
             KeyBinding::new(with!("shift-a"), Agents, at),
@@ -258,7 +259,6 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-`", ToggleTerminal, at),
             KeyBinding::new(with!("shift-e"), TogglePair, at),
             KeyBinding::new(with!("shift-r"), AllChanges, at),
-            KeyBinding::new(with!("shift-t"), TodoTree, at),
             KeyBinding::new(with!("alt-down"), NextLine, at),
             KeyBinding::new(with!("alt-up"), LineBefore, at),
             KeyBinding::new(with!("alt-left"), WayBack, at),
@@ -337,7 +337,7 @@ pub struct Shell {
     by_tab: bool,
     /// What lies over the conversation for want of room, and what was in view with it.
     drawer: Option<Drawer>,
-    drawn_at: (u64, bool, Option<Option<Sheet>>),
+    drawn_at: (u64, bool, Option<bool>),
     /// The message box isn't drawn, and the keys are to go there once it is.
     hidden: bool,
     to_message: bool,
@@ -348,8 +348,8 @@ pub struct Shell {
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
-    /// The boxes of the pages of the todo tree and the inbox.
-    plan: todo::Boxes,
+    /// The box with an intent, and that of the inbox.
+    plan: intents::Boxes,
     stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
@@ -572,7 +572,7 @@ impl Shell {
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
             terminal: terminal::Held::new(cx),
-            plan: todo::Boxes::new(window, cx),
+            plan: intents::Boxes::new(window, cx),
             stops: settings::Stops::default(),
             parts: None,
             shelf: Vec::new(),
@@ -941,7 +941,7 @@ impl Shell {
             return self.to_settings(window, cx);
         }
         self.by_tab = false;
-        if self.store.with_state(|d| d.plan.sheet.is_some()) {
+        if self.store.with_state(|d| d.plan.inbox) {
             return self.plan.focus.focus(window, cx);
         }
         self.message.read(cx).focus_handle(cx).focus(window, cx);
@@ -961,7 +961,7 @@ impl Shell {
             return;
         }
         // There the keys do something without a box.
-        let shell = if self.store.with_state(|d| d.plan.sheet.is_some()) {
+        let shell = if self.store.with_state(|d| d.plan.inbox) {
             self.plan.focus.clone()
         } else {
             self.focus.clone()
@@ -1430,12 +1430,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &TodoTree, window, cx| {
-                // It is no key for who has no such thing.
-                if this.store.with_state(|d| d.plan.tree.is_used()) {
-                    this.deed(Deed::Tree, window, cx);
-                }
-            }))
             .on_action(cx.listener(|this, _: &inbox::SayIt, window, cx| this.say_it(window, cx)))
             .on_action(cx.listener(|this, _: &inbox::LineThere, window, cx| {
                 this.plan
@@ -1462,10 +1456,7 @@ impl Render for Shell {
                         // The agent writes nothing more there before it has its answer.
                         let asks = |d: &Desk| !d.in_view().chat.questions.is_empty();
                         let asks = alone && self.store.with_state(asks);
-                        let (sheet, words) = self.store.with_state(|d| {
-                            let words = d.plan.over_chat && d.item_in_view() != 0;
-                            (d.plan.sheet.is_some(), words && alone)
-                        });
+                        let sheet = self.store.with_state(|d| d.plan.inbox);
                         let beside = (!sheet).then(|| self.beside(window, cx)).flatten();
                         let beside = beside.or_else(|| (!asks && !sheet).then(|| self.pair(cx))?);
                         let covered = beside.is_some() && alone;
@@ -1477,11 +1468,10 @@ impl Render for Shell {
                             let page = page.or_else(|| self.sheet(window, cx));
                             page.or_else(|| self.review(window, cx))
                         };
-                        self.mind_message(covered || page.is_some() || words, window, cx);
+                        self.mind_message(covered || page.is_some(), window, cx);
                         let main = match page {
                             None if covered => None,
-                            None if beside.is_some() => Some(self.talk(window, cx)),
-                            None => Some(self.with_item(Self::talk, window, cx)),
+                            None => Some(self.talk(window, cx)),
                             page => page,
                         };
                         let both = div().flex_1().min_h_0().flex();

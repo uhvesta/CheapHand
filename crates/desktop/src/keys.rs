@@ -59,17 +59,13 @@ pub const KEYS: Keys = &[
             ),
             (
                 "Ctrl-0",
-                "to the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done",
+                "to the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done. With an intent, R is ready and D draft, and Alt with the arrows moves it",
             ),
             (
                 "Ctrl-B, Ctrl-Shift-I",
                 "show or hide the sessions, and the panel of this one",
             ),
             ("Ctrl-Shift-X, Ctrl-,", "the archive, and the settings"),
-            (
-                "Ctrl-Shift-T",
-                "to the todo tree, once there is one: arrows move and fold, with Alt they move the item, Enter opens it, R is ready, D draft, N adds one in it, A one after it, X drops it, Space shows all that can be done",
-            ),
             ("Ctrl-W, Ctrl-Q", "close the window, and leave"),
         ],
     ),

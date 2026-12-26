@@ -5,8 +5,8 @@ use gpui::{Context, Div, FocusHandle, Focusable, Hsla, Stateful, Window};
 
 use super::Shell;
 use crate::desk::{Action, Desk, Do};
+use crate::intents::Deed;
 use crate::look::{Look, ring};
-use crate::todo::Deed;
 
 /// Something to press that Tab reaches as well. Enter or Space press it then.
 pub(super) trait Reach: Sized {
@@ -35,8 +35,8 @@ pub(super) enum At {
     Options(bool),
     /// The boxes of the pane beside the conversation.
     Beside,
-    /// The boxes with what an item says, and with an answer in the inbox.
-    Item,
+    /// The box with an intent, and that with an answer in the inbox.
+    Intent,
     /// A block, a button or the tree.
     Thing,
     Nowhere,
@@ -54,7 +54,7 @@ pub(super) struct Open {
     pub setting: bool,
     pub settings: bool,
     pub archive: bool,
-    /// The todo tree or the inbox.
+    /// The inbox.
     pub sheet: bool,
     pub page: bool,
 }
@@ -93,7 +93,7 @@ pub(super) const fn nearest(o: Open) -> Leave {
         Open { setting: true, .. } => Leave::Setting,
         Open { drawer: true, .. } => Leave::Drawer,
         Open {
-            at: At::Sessions(false) | At::Item,
+            at: At::Sessions(false) | At::Intent,
             ..
         } => Leave::Place,
         Open { settings: true, .. } => Leave::Settings,
@@ -175,7 +175,7 @@ impl Shell {
             return At::Beside;
         }
         if self.plan.has_keys(window, cx) {
-            return At::Item;
+            return At::Intent;
         }
         match window.focused(cx) {
             Some(f) if f != self.focus => At::Thing,
@@ -214,7 +214,7 @@ impl Shell {
             setting,
             settings,
             archive,
-            sheet: self.store.with_state(|d| d.plan.sheet.is_some()),
+            sheet: self.store.with_state(|d| d.plan.inbox),
             page,
         };
         let leave = nearest(open);
@@ -270,6 +270,11 @@ impl Shell {
             Leave::Archive => {
                 self.write_on(window, cx);
                 self.send(Action::Archive, window, cx);
+            }
+            Leave::Place
+                if at == At::Intent && self.store.with_state(|d| !d.plan.edits.is_empty()) =>
+            {
+                self.deed(Deed::Edit(false), window, cx);
             }
             Leave::Sheet => {
                 // An entry that shows in place of the list goes back to it first.

@@ -9,6 +9,7 @@ pub mod changes;
 pub mod desk;
 pub mod drafts;
 mod finds;
+pub mod intents;
 pub mod keys;
 pub mod live;
 pub mod look;
@@ -21,7 +22,6 @@ pub mod shell;
 pub mod shells;
 pub mod start;
 pub mod subs;
-pub mod todo;
 pub mod tree;
 pub mod world;
 

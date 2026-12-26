@@ -3,17 +3,21 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use cheaphand_protocol::{IntentChange, NewIntent};
+use cheaphand_view::intents::{IntentAsk, Mark};
 use gpui::base::{Input, Scrollbar};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
 };
 
+use super::intents::{chip, mark};
 use super::reach::Reach as _;
 use super::room::Drawer;
 use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::{Action, Desk, Do, Linked};
+use crate::intents::{Deed, Shift};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
 use crate::subs::{Of, Sub, Turn};
@@ -73,7 +77,8 @@ impl Shell {
             d.only,
             d.folds,
             d.archive.is_some(),
-            d.plan.sheet.is_some(),
+            d.plan.inbox,
+            d.plan.rev,
             &self.held,
         )
             .hash(&mut h);
@@ -134,10 +139,12 @@ impl Shell {
             .key_context("Tree")
             .track_focus(&self.tree)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
-                let plain = !e.keystroke.modifiers.modified();
-                if plain
-                    && this.tree.is_focused(window)
-                    && this.tree_key(&e.keystroke.key, window, cx)
+                let m = e.keystroke.modifiers;
+                let key = e.keystroke.key.as_str();
+                let alt = m.alt && !(m.control || m.platform || m.shift);
+                let on = this.tree.is_focused(window);
+                if on && !m.modified() && this.tree_key(key, window, cx)
+                    || on && alt && this.shift_key(key, window, cx)
                 {
                     cx.stop_propagation();
                 }
@@ -190,7 +197,7 @@ impl Shell {
                             .child(self.button("new-session", "plus", false, cx, || Action::Add)),
                     ),
             )
-            .children(self.todo_lines(cx))
+            .children(self.plan_lines(cx))
             .child(
                 div()
                     .id("sessions-area")
@@ -377,6 +384,7 @@ impl Shell {
                     .into_any_element()
             }
             Row::Session(n) => self.session(line, at, row, n, cx),
+            Row::Through { .. } => self.through(line, row, cx),
             Row::Sub(s) => {
                 let line = line.pl(px(4. + 16. * s.depth as f32));
                 self.sub(line, at, row, s, cx)
@@ -459,9 +467,9 @@ impl Shell {
     pub(super) fn step_line(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let front = self.front_row();
         let rows = self.rows.iter().enumerate();
+        let rows = rows.filter(|(_, r)| !matches!(r, Row::Through { .. }));
         let rows = rows.filter_map(|(i, r)| Some((front == Some(i), r.go()?)));
-        // The todo tree stands over the sessions.
-        let mut all: Vec<_> = self.left_stops().chain(rows).collect();
+        let mut all: Vec<_> = rows.collect();
         let n = all.len();
         let at = all.iter().position(|(front, _)| *front);
         let to = match (at, back) {
@@ -544,6 +552,65 @@ impl Shell {
         true
     }
 
+    /// Moves the intent that the keys are on.
+    fn shift_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let row = self.tree_row().map(|at| self.rows[at].clone());
+        let Some(Row::Session(n)) =
+            row.filter(|r| matches!(r, Row::Session(n) if n.mark.is_some()))
+        else {
+            return false;
+        };
+        let how = match key {
+            "up" => Shift::Up,
+            "down" => Shift::Down,
+            "right" => Shift::In,
+            "left" => Shift::Out,
+            _ => return false,
+        };
+        self.deed(Deed::Shift(n.session, how), window, cx);
+        true
+    }
+
+    /// The line for those that are through with what this session handed them.
+    fn through(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        row: &Row,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let l = self.look;
+        let Row::Through {
+            count,
+            others,
+            depth,
+            open,
+            ..
+        } = row
+        else {
+            return line.into_any_element();
+        };
+        let words = if *others {
+            format!("{count} more done")
+        } else {
+            format!("{count} done")
+        };
+        let go = row.go();
+        line.gap(px(6.))
+            .pl(px(4. + 16. * *depth as f32))
+            .cursor_pointer()
+            .text_color(l.faint)
+            .hover(move |s| s.bg(l.hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if let Some(go) = go.clone() {
+                    this.send(go, window, cx);
+                }
+            }))
+            .child(div().size(px(12.)).flex_none().child(self.arrow(*open)))
+            .child(mark(Mark::Done, None, &l))
+            .child(div().flex_1().min_w_0().truncate().child(words))
+            .into_any_element()
+    }
+
     /// Puts the keys on that line.
     fn put_keys(&mut self, to: usize) {
         self.tree_at = self.stop_at(to);
@@ -581,6 +648,29 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let id = n.session.clone();
+        if n.mark.is_some() {
+            let change = |change| {
+                let session = id.clone();
+                Deed::Ask(IntentAsk::Change { session, change })
+            };
+            let it = match key {
+                "r" => Some(change(IntentChange::Ready { under: false })),
+                "d" => Some(change(IntentChange::Draft)),
+                "n" => Some(Deed::Ask(IntentAsk::Add(NewIntent {
+                    parent: id.clone(),
+                    ..NewIntent::default()
+                }))),
+                _ => None,
+            };
+            if let Some(it) = it {
+                self.deed(it, window, cx);
+                if key == "n" {
+                    self.write_on(window, cx);
+                }
+                cx.notify();
+                return true;
+            }
+        }
         match key {
             "right" if n.under && !n.open => self.send(Action::Fold(id), window, cx),
             "right" if n.under => self.put_keys(at + 1),
@@ -743,12 +833,20 @@ impl Shell {
         // While something of it shows, that has the color.
         let front = n.front && !n.inside;
         let fold = n.session.clone();
-        let new = n.session.clone();
+        let under = if n.mark.is_some() {
+            Action::Intents(Deed::Ask(IntentAsk::Add(NewIntent {
+                parent: n.session.clone(),
+                ..NewIntent::default()
+            })))
+        } else {
+            Action::Under(n.session.clone())
+        };
         let mut color = color_of(n.group, &l);
         if n.group == Group::Works {
             color = color.opacity(self.pulse());
         }
-        let put_away = matches!(n.group, Group::Archived | Group::Done | Group::Shelved);
+        let put_away = matches!(n.group, Group::Archived | Group::Done | Group::Shelved)
+            || n.mark == Some(Mark::Done);
         let menu = n.session.clone();
         let over = n.session.clone();
         let taken = Dragged {
@@ -796,16 +894,18 @@ impl Shell {
                         )
                     }),
             )
-            .child(
-                div()
+            .child(match n.mark {
+                Some(m) => mark(m, front.then_some(l.on_accent), &l),
+                None => div()
                     .size(px(8.))
+                    .when(n.wide, |e| e.mx(px(4.)))
                     .flex_none()
                     .rounded_full()
                     .when(n.group.calls(), |e| {
                         e.bg(color)
                             .when(front, |e| e.border_1().border_color(l.on_accent))
                     }),
-            )
+            })
             .child(
                 div()
                     .flex_1()
@@ -826,7 +926,15 @@ impl Shell {
                         .child(SharedString::from(n.apart.clone())),
                 )
             })
-            .when(n.made, |e| {
+            .when(n.needs, |e| {
+                let (color, line) = if front {
+                    (l.on_accent, l.on_accent.opacity(0.5))
+                } else {
+                    (l.quiet, l.line)
+                };
+                e.child(chip("Needs intent", color, line))
+            })
+            .when(n.made && n.mark.is_none(), |e| {
                 let color = if front { l.on_accent } else { l.faint };
                 e.child(icon("bot", 13.).text_color(color))
             })
@@ -849,7 +957,7 @@ impl Shell {
                 self.hover_button(("under", at), "plus", front)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.send(Action::Under(new.clone()), window, cx);
+                        this.send(under.clone(), window, cx);
                         this.write_on(window, cx);
                     })),
             )

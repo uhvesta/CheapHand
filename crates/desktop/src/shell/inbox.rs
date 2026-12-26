@@ -1,21 +1,21 @@
-//! The inbox: what waits for its user, from the todo tree and from any chat, and what is said to
+//! The inbox: what waits for its user, from any session, and what is said to
 //! that right there.
 
-use cheaphand_protocol::{ItemChange, Waiting, WhyKind};
+use cheaphand_protocol::{IntentChange, Waiting, WhyKind};
 use cheaphand_text::plural;
-use cheaphand_view::todo::{Mark, TodoAsk, path_of, why_line};
+use cheaphand_view::intents::{IntentAsk, Mark, path_of, why_line};
 use gpui::base::text::{TextView, TextViewState};
 use gpui::base::{SelectableText, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Window, actions, div, px};
 
+use super::intents::mark;
 use super::panel::plus_minus;
 use super::reach::Reach as _;
-use super::todo::mark;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk};
+use crate::intents::{Deed, Key};
 use crate::look::MONO;
-use crate::todo::{Deed, Key};
 use crate::tree::ago;
 
 actions!(inbox, [SayIt, LineThere]);
@@ -24,10 +24,12 @@ actions!(inbox, [SayIt, LineThere]);
 const LIST: f32 = 400.;
 
 /// What the box for the answer says while it is empty, or nothing where there is none.
-pub(super) const fn hint(w: &Waiting) -> &'static str {
+pub(super) fn hint(d: &Desk, w: &Waiting) -> &'static str {
     match w.why.kind {
         WhyKind::Question => "Your answer",
-        WhyKind::SaysDone | WhyKind::AllDone if w.item != 0 => "What is missing?",
+        WhyKind::SaysDone | WhyKind::AllDone if d.plan.of(&w.session).is_some() => {
+            "What is missing?"
+        }
         _ => "",
     }
 }
@@ -44,7 +46,7 @@ const fn kind_of(w: &Waiting) -> &'static str {
         WhyKind::Question => "Question",
         WhyKind::Permission => "Asks for permission",
         WhyKind::SaysDone => "Says it's done",
-        WhyKind::AllDone => "All in it is done",
+        WhyKind::AllDone => "All under it is done",
         WhyKind::Stopped => "Stopped before it was done",
         WhyKind::Failed => "Something went wrong",
         WhyKind::Review => "Review",
@@ -78,7 +80,7 @@ impl Shell {
                     .into_any_element();
             };
             let one = narrow && d.plan.picked;
-            let all = d.plan.tree.todo.inbox.iter().enumerate();
+            let all = d.plan.all.inbox.iter().enumerate();
             let rows: Vec<_> = all
                 .map(|(i, w)| self.entry_line(d, i, w, i == at && !narrow, cx))
                 .collect();
@@ -147,11 +149,8 @@ impl Shell {
                 .child(format!("in {}", plural(r.files as usize, "file"))),
             None => kind,
         };
-        let mut path = path_of(&d.plan.tree.todo, w);
+        let mut path = path_of(&d.plan.all, w);
         path.retain(|p| !p.is_empty());
-        if w.item != 0 {
-            path.insert(0, "Todo".to_owned());
-        }
         div()
             .id(("entry", at))
             .px(px(16.))
@@ -163,7 +162,7 @@ impl Shell {
             .cursor_pointer()
             .when(on, |e| e.bg(l.raised))
             .when(!on, |e| e.hover(move |s| s.bg(l.panel)))
-            .on_click(self.sends(move || Action::Todo(Deed::Entry(Some(key.clone()))), cx))
+            .on_click(self.sends(move || Action::Intents(Deed::Entry(Some(key.clone()))), cx))
             .child(div().pt(px(3.)).child(self.entry_sign(w)))
             .child(
                 div()
@@ -220,12 +219,7 @@ impl Shell {
         let l = self.look;
         let review = w.review.as_ref().and_then(|a| a.review.as_deref());
         let is_code = w.why.kind == WhyKind::Permission;
-        let place = if w.item == 0 {
-            (!w.chat.is_empty()).then(|| w.chat.clone())
-        } else {
-            let i = d.plan.item(w.item);
-            i.map(|i| cheaphand_view::todo::title_of(i).to_owned())
-        };
+        let place = (!w.chat.is_empty()).then(|| w.chat.clone());
         let place = place.map(|p| {
             self.deed_link("entry-from", p, Deed::Chatting(Box::new(w.clone())), cx)
                 .min_w_0()
@@ -315,14 +309,14 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .children((!hint(w).is_empty()).then(|| self.reply_box()))
+                    .children((!hint(d, w).is_empty()).then(|| self.reply_box()))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .children(self.entry_buttons(w, cx))
+                            .children(self.entry_buttons(d, w, cx))
                             .child(div().flex_1())
                             .children(foot),
                     ),
@@ -394,22 +388,25 @@ impl Shell {
     }
 
     /// What can be said to an entry at once, the most likely first.
-    fn entry_buttons(&self, w: &Waiting, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn entry_buttons(&self, d: &Desk, w: &Waiting, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let mut add = |id: &'static str, word: &'static str, main: bool, it: Deed| {
             out.push(self.deed_button(id, word, main, it, cx).into_any_element());
         };
-        let id = w.item;
-        let ask = |change| Deed::Ask(TodoAsk::Change { id, change });
+        let aims = d.plan.of(&w.session).is_some();
+        let ask = |change| {
+            let session = w.session.clone();
+            Deed::Ask(IntentAsk::Change { session, change })
+        };
         let allow = |yes| {
-            Deed::Ask(TodoAsk::Allow {
+            Deed::Ask(IntentAsk::Allow {
                 session: w.session.clone(),
                 question: w.why.id.clone(),
                 yes,
             })
         };
         let seen = || {
-            Deed::Ask(TodoAsk::Seen {
+            Deed::Ask(IntentAsk::Seen {
                 session: w.session.clone(),
             })
         };
@@ -427,17 +424,27 @@ impl Shell {
                 add("entry-no", "Don't allow", false, allow(false));
             }
             WhyKind::Question => {}
-            WhyKind::SaysDone | WhyKind::AllDone if id != 0 => {
-                add("entry-main", "Yes, it's done", true, ask(ItemChange::Agree));
+            WhyKind::SaysDone | WhyKind::AllDone if aims => {
+                add(
+                    "entry-main",
+                    "Yes, it's done",
+                    true,
+                    ask(IntentChange::Agree),
+                );
             }
-            WhyKind::Stopped | WhyKind::Failed if id != 0 => {
-                add("entry-main", "Start again", true, Deed::Start(id));
+            WhyKind::Stopped | WhyKind::Failed if aims => {
+                add(
+                    "entry-main",
+                    "Start again",
+                    true,
+                    Deed::Start(w.session.clone()),
+                );
             }
             _ => add("entry-main", "OK", true, seen()),
         }
         let word = match w.why.kind {
             WhyKind::Question => Some(("Answer", true)),
-            WhyKind::SaysDone | WhyKind::AllDone if id != 0 => Some(("Not yet", false)),
+            WhyKind::SaysDone | WhyKind::AllDone if aims => Some(("Not yet", false)),
             _ => None,
         };
         out.extend(word.map(|(word, main)| {
@@ -471,14 +478,14 @@ impl Shell {
             let (_, w) = d.plan.chosen()?;
             let text = text.to_owned();
             Some(match w.why.kind {
-                WhyKind::Question => TodoAsk::Reply {
+                WhyKind::Question => IntentAsk::Reply {
                     session: w.session.clone(),
                     question: w.why.id.clone(),
                     text,
                 },
-                _ => TodoAsk::Change {
-                    id: w.item,
-                    change: ItemChange::NotYet { text },
+                _ => IntentAsk::Change {
+                    session: w.session.clone(),
+                    change: IntentChange::NotYet { text },
                 },
             })
         });
@@ -495,16 +502,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let chosen = self
-            .store
-            .with_state(|d| d.plan.chosen().map(|c| c.1.clone()));
-        let Some(w) = chosen else { return false };
+        let chosen = self.store.with_state(|d| {
+            let w = d.plan.chosen()?.1;
+            Some((w.clone(), !hint(d, w).is_empty()))
+        });
+        let Some((w, says)) = chosen else {
+            return false;
+        };
         match key {
             "up" | "down" => self.deed(Deed::Step { back: key == "up" }, window, cx),
             "enter" if w.why.kind == WhyKind::Review => {
                 self.deed(Deed::Review(Box::new(w)), window, cx);
             }
-            "enter" if !hint(&w).is_empty() => {
+            "enter" if says => {
                 self.deed(Deed::Entry(Some(Key::of(&w))), window, cx);
                 let to = self.plan.reply.read(cx).focus_handle(cx);
                 to.focus(window, cx);

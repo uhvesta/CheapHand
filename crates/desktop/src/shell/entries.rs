@@ -730,6 +730,10 @@ impl Shell {
         let l = self.look;
         let open = shown == Shown::All;
         let row = self.brief(key, &c.brief(), c, open, cx);
+        if let Some(pieces) = c.laid().filter(|_| !open && !self.at_beside) {
+            let card = self.laid_out_card(key, &pieces, cx);
+            return div().child(row).child(card).into_any_element();
+        }
         // What a sub-agent does shows once it is opened.
         if shown == Shown::Line || c.is_agent() {
             return row.into_any_element();
@@ -811,6 +815,7 @@ impl Shell {
         let picture = match b.verb {
             _ if c.session.is_some() => "session",
             _ if sent.is_some() => "pull",
+            "Laid out" => "session",
             "" => picture_of(&c.tool),
             "Read" | "Reading" => "file",
             _ => "pen",

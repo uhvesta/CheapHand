@@ -3,8 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use cheaphand_client::Need;
-use cheaphand_protocol::{About, SessionEntry, Standing};
+use cheaphand_protocol::{About, Intent, SessionEntry, Standing};
 use cheaphand_text::one_line;
+use cheaphand_view::intents::{Mark, is_through};
 
 use crate::aside::is_space;
 use crate::desk::{Action, Desk, Talk};
@@ -139,6 +140,15 @@ pub enum Row {
     Session(Node),
     /// Something that belongs to the session over it.
     Sub(Sub),
+    /// Those that were handed something by this session, and are through with it.
+    Through {
+        session: String,
+        count: usize,
+        /// Others stand above it that go on.
+        others: bool,
+        depth: usize,
+        open: bool,
+    },
     /// Room between two parts.
     Gap,
 }
@@ -169,6 +179,13 @@ pub struct Node {
     pub host: String,
     pub away: bool,
     pub group: Group,
+    /// How its intent stands, if it has one, and whether that has to be found out first.
+    pub mark: Option<Mark>,
+    pub needs: bool,
+    /// Some have an intent, whose signs need more room than those of the others.
+    pub wide: bool,
+    /// It was handed something by the session above it, and is through with that.
+    pub through: bool,
     pub depth: usize,
     /// It is the one in view.
     pub front: bool,
@@ -202,6 +219,7 @@ impl Row {
         match self {
             Self::Session(n) => n.depth,
             Self::Sub(s) => s.depth,
+            Self::Through { depth, .. } => *depth,
             _ => 0,
         }
     }
@@ -213,6 +231,7 @@ impl Row {
             Self::Session(n) if n.front => Some(Action::Alone),
             Self::Session(n) => Some(n.go()),
             Self::Sub(s) => Some(s.go()),
+            Self::Through { session, .. } => Some(Action::Fold(through(session))),
             _ => None,
         }
     }
@@ -280,6 +299,12 @@ pub fn parents(sessions: &[SessionEntry]) -> HashMap<&str, &str> {
     up
 }
 
+/// The name by which those under a session fold that are through. They are folded unless somebody
+/// unfolds them.
+fn through(session: &str) -> String {
+    format!("through:{session}")
+}
+
 /// The lines of the tree. Those among `held` stay, in that order, whatever happens meanwhile.
 pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
     let mut nodes: Vec<(Node, usize)> = Vec::new();
@@ -287,18 +312,17 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
     for t in d.talks.iter().rev() {
         let c = &t.chat;
         let known = d.sessions.iter().any(|s| s.id == c.session);
-        if known || t.item != 0 || !(c.has_talk() || t.id == d.front) {
+        if known || !(c.has_talk() || t.id == d.front) {
             continue;
         }
         nodes.push((node(d, None, Some(t)), usize::MAX));
     }
-    // Those that work on an item stand with that one.
-    let own = |s: &&SessionEntry| s.item == 0;
-    for (i, s) in d.sessions.iter().enumerate().filter(|s| own(&s.1)) {
+    for (i, s) in d.sessions.iter().enumerate() {
         let t = d.talks.iter().find(|t| t.chat.session == s.id);
         nodes.push((node(d, Some(s), t), i));
     }
     tell_apart(d, &mut nodes);
+    with_intents(d, &mut nodes);
     if !held.is_empty() {
         let place = |n: &Node| held.iter().position(|h| h.session == n.session);
         // One that came meanwhile goes to the end, where it moves nothing.
@@ -311,7 +335,13 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
         let first = all.next();
         let count = usize::from(first.is_some()) + all.count();
         let on = d.only == Some(group);
-        if (group.calls() && count > 0) || on {
+        // The line of the inbox says so already.
+        let said = group == Group::Asks && {
+            let asks = |n: &&(Node, usize)| n.0.group == group;
+            let waits = |id: &str| d.plan.all.inbox.iter().any(|w| w.session == id);
+            nodes.iter().filter(asks).all(|n| waits(&n.0.session))
+        };
+        if (group.calls() && count > 0 && !said) || on {
             let one = first.filter(|_| count == 1);
             let one = one.map(|n| Box::new(n.0.clone()));
             calls.push(Calls {
@@ -349,6 +379,29 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
         sessions(d, nodes, held, &mut out);
     }
     out
+}
+
+/// Those with an intent stand first and in the order that these have, and say how they stand.
+fn with_intents(d: &Desk, nodes: &mut [(Node, usize)]) {
+    let all = d.plan.all.intents.iter().enumerate();
+    let all: HashMap<&str, (usize, &Intent)> = all.map(|(n, i)| (i.id.as_str(), (n, i))).collect();
+    if all.is_empty() {
+        return;
+    }
+    let of = |n: &Node| {
+        let here = n.host.is_empty();
+        all.get(n.session.as_str()).filter(|_| here)
+    };
+    nodes.sort_by_key(|(n, at)| match of(n) {
+        _ if *at == usize::MAX => (0, 0),
+        Some((n, _)) => (1, *n),
+        None => (2, 0),
+    });
+    for (n, _) in nodes {
+        let own = of(n).map(|i| i.1).filter(|i| !i.plain);
+        n.wide = true;
+        (n.mark, n.needs) = (own.map(Mark::of), own.is_some_and(Intent::needs_intent));
+    }
 }
 
 /// Two with the same title get a word beside it: the folder where that says it, and else the time.
@@ -409,8 +462,12 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         apart: String::new(),
         forked,
         group,
+        mark: None,
+        needs: false,
+        wide: false,
+        through: s.is_some_and(is_through),
         depth: 0,
-        front: d.archive.is_none() && d.plan.sheet.is_none() && t.is_some_and(|t| t.id == d.front),
+        front: d.archive.is_none() && !d.plan.inbox && t.is_some_and(|t| t.id == d.front),
         inside: false,
         unseen: about_of(d, s, t).is_some_and(|a| a.unread > 0),
         under: false,
@@ -465,9 +522,23 @@ fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, held: &[At], out: &mut Vec<Row>
     }
     let subs = nodes.iter().filter(|_| !flat);
     let subs = subs.map(|n| (n.session.as_str(), d.subs(&n.session, &n.cwd, held)));
+    // Those that are through stand in one line behind the others.
+    let mut through_with: HashMap<&str, bool> = HashMap::new();
+    let aside = |n: &&Node| n.through && !n.front && !held.iter().any(|h| h.session == n.session);
+    if !flat {
+        for (p, kids) in &mut under {
+            let (done, rest): (Vec<_>, _) = kids.iter().copied().partition(aside);
+            if !done.is_empty() {
+                *kids = rest.into_iter().chain(done).collect();
+                through_with.insert(p, !d.shows(&through(p)));
+            }
+        }
+    }
     let all = All {
         under,
         subs: subs.collect(),
+        through: through_with,
+        aside: &aside,
     };
     for n in tops {
         all.put(n, 0, out);
@@ -480,6 +551,9 @@ type Under<'a> = HashMap<&'a str, Vec<&'a Node>>;
 struct All<'a> {
     under: Under<'a>,
     subs: HashMap<&'a str, Vec<Sub>>,
+    /// Those with some under them that are through, and whether these show one by one.
+    through: HashMap<&'a str, bool>,
+    aside: &'a dyn Fn(&&Node) -> bool,
 }
 
 impl All<'_> {
@@ -511,8 +585,21 @@ impl All<'_> {
             let depth = depth + s.depth;
             Row::Sub(Sub { depth, ..s.clone() })
         }));
-        for k in kids {
-            self.put(k, depth + 1, out);
+        let Some(open) = self.through.get(n.session.as_str()).copied() else {
+            return kids.iter().for_each(|k| self.put(k, depth + 1, out));
+        };
+        let at = kids.iter().position(self.aside).unwrap_or(kids.len());
+        let (rest, done) = kids.split_at(at);
+        rest.iter().for_each(|k| self.put(k, depth + 1, out));
+        out.push(Row::Through {
+            session: n.session.clone(),
+            count: done.len(),
+            others: !rest.is_empty(),
+            depth: depth + 1,
+            open,
+        });
+        if open {
+            done.iter().for_each(|k| self.put(k, depth + 2, out));
         }
     }
 }

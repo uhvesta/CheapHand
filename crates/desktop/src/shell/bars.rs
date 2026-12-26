@@ -10,8 +10,9 @@ use super::side::SIDE;
 use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::{Action, Desk};
+use crate::intents::Deed;
 use crate::machines::short;
-use crate::todo::{Deed, Sheet};
+use cheaphand_view::intents::title_of;
 
 const TOP: f32 = 50.;
 /// Room for the buttons of a window on a Mac.
@@ -24,7 +25,7 @@ impl Shell {
         // Its button stands over the sessions, if they stand there.
         let (sidebar, panel, _) = self.split(window);
         let panel = panel || self.drawer == Some(Drawer::Panel);
-        if let Some(own) = self.todo_top(sidebar, window, cx) {
+        if let Some(own) = self.plan_top(sidebar, window, cx) {
             return own;
         }
         let (title, under, color, folder, session, page) = store.with_state(|d| {
@@ -141,15 +142,14 @@ impl Shell {
             )
     }
 
-    /// The bar while the todo tree, one of its items or the inbox is in view.
-    fn todo_top(&self, sidebar: bool, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The bar while the inbox, a session with an intent or a review from there is in view.
+    fn plan_top(&self, sidebar: bool, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let l = self.look;
-        let narrow = self.alone(window);
+        let narrow = window.viewport_size().width < px(760.);
         let (title, under, buttons) = self.store.with_state(|d| {
             if d.settings.is_some() || d.archive.is_some() {
                 return None;
             }
-            let id = d.item_in_view();
             let says = |t: String, color| vec![div().truncate().text_color(color).child(t)];
             let flash = d
                 .in_view()
@@ -160,20 +160,16 @@ impl Shell {
                 let all = flash.unwrap_or_else(|| says(t, l.faint));
                 all.into_iter().map(IntoElement::into_any_element).collect()
             };
-            Some(match (d.plan.sheet, d.judged()) {
-                (Some(Sheet::Tree), _) => {
-                    let about = "Your plan. Agents work through what is ready.";
-                    ("Todo".to_owned(), plain(about.to_owned()), Vec::new())
-                }
-                (Some(Sheet::Inbox), _) => {
-                    let about = match d.plan.tree.todo.inbox.len() {
+            Some(match (d.plan.inbox, d.judged()) {
+                (true, _) => {
+                    let about = match d.plan.all.inbox.len() {
                         0 => "Nothing waits for you.".to_owned(),
                         1 => "1 waits for you".to_owned(),
                         n => format!("{n} wait for you"),
                     };
                     ("Inbox".to_owned(), plain(about), Vec::new())
                 }
-                (None, Some(of_item)) => {
+                (false, Some(of_intent)) => {
                     let p = d.page.as_ref()?;
                     let mut from = if d.plan.reviews.is_some() {
                         let inbox = self.deed_link("to-inbox", "Inbox", Deed::Inbox, cx);
@@ -182,17 +178,22 @@ impl Shell {
                         Vec::new()
                     };
                     if from.is_empty() {
-                        from = self.crumbs(d, id, cx);
+                        from = self.crumbs(d, &d.in_view().chat.session, cx);
                     }
-                    (p.title.clone(), from, self.judge_buttons(d, of_item, cx))
+                    (p.title.clone(), from, self.judge_buttons(d, of_intent, cx))
                 }
-                (None, None) if id != 0 => {
-                    let i = d.plan.item(id);
-                    let title = i.map_or("", cheaphand_view::todo::title_of);
-                    let buttons = self.item_buttons(d, narrow, cx);
-                    (title.to_owned(), self.crumbs(d, id, cx), buttons)
+                (false, None) => {
+                    let i = d.intent_in_view()?;
+                    let mut buttons = self.aim_buttons(d, i, narrow, cx);
+                    let panel = self.split(window).1 || self.drawer == Some(Drawer::Panel);
+                    let panel = self.button("panel", "panel-right", panel, cx, || Action::Panel);
+                    buttons.push(panel.into_any_element());
+                    let mut under = self.crumbs(d, &i.id, cx);
+                    if let Some(t) = d.in_view().chat.flashed() {
+                        under = plain(t.to_owned());
+                    }
+                    (title_of(i).to_owned(), under, buttons)
                 }
-                _ => return None,
             })
         })?;
         Some(
@@ -225,11 +226,11 @@ impl Shell {
         )
     }
 
-    /// What its user says to a review: of an item whether that is done, and otherwise that it is
+    /// What its user says to a review: of an intent whether that is done, and otherwise that it is
     /// dealt with.
-    fn judge_buttons(&self, d: &Desk, of_item: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn judge_buttons(&self, d: &Desk, of_intent: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let written = d.in_view().unsent() > 0;
-        let (no, yes) = match (of_item, written) {
+        let (no, yes) = match (of_intent, written) {
             (true, true) => (Some("Not yet, see comments"), "Yes, it's done"),
             (true, false) => (Some("Not yet"), "Yes, it's done"),
             (false, true) => (Some("Send comments"), "Done with it"),

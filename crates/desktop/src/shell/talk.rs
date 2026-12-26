@@ -445,16 +445,15 @@ impl Shell {
     pub(super) fn talk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
-        let (front, place, own, bare, wrong, away, item) = store.with_state(|d| {
+        let (front, place, own, bare, wrong, away, intent) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let bare = c.entries.iter().all(|e| matches!(e.body, Body::Hello));
             let own = c.own_folder();
             let place = own.clone().unwrap_or_else(|| c.place());
             let away = self.out_of_reach(d, cx);
             let wrong = trouble(&d.linked, &l);
-            let t = d.in_view();
-            let item = (t.item, t.planned);
-            (d.front, place, own.is_some(), bare, wrong, away, item)
+            let intent = d.intent_in_view().cloned();
+            (d.front, place, own.is_some(), bare, wrong, away, intent)
         });
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
@@ -502,7 +501,6 @@ impl Shell {
                     }))
             }))
             .children(away)
-            .children(self.item_chats(cx))
             .children(self.over(cx))
             .child(
                 div()
@@ -517,15 +515,15 @@ impl Shell {
                     ))
                     .children(head)
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
-                    .when(bare, |e| match item {
-                        (0, _) => e.child(self.hello(&place, own, cx)),
-                        (_, planned) => e.child(self.item_hello(planned)),
+                    .when(bare, |e| match &intent {
+                        None => e.child(self.hello(&place, own, cx)),
+                        Some(i) => e.child(self.aim_hello(i)),
                     })
                     .when(!following && !bare, |e| {
                         e.child(self.to_the_end(cx, state.clone()))
                     }),
             )
-            .children(self.make_item(cx))
+            .children(self.make_intent(cx))
             .child(self.below(window, cx))
             .into_any_element()
     }

@@ -56,6 +56,9 @@ type More = (&'static str, Click);
 impl Shell {
     pub(super) fn panel(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
+        if let Some(intent) = self.aim(cx) {
+            return intent;
+        }
         let store = self.store.clone();
         let parts = store.with_state(|d| self.parts(d, cx));
         div()
@@ -82,7 +85,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn attach(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn attach(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.store.with_state(|d| d.in_view().chat.session.clone());
         let change = AboutChange::Attach {
             target: target.to_owned(),
@@ -226,7 +229,7 @@ impl Shell {
     }
 
     #[expect(clippy::too_many_lines, reason = "one part after another")]
-    fn parts(&self, d: &Desk, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn parts(&self, d: &Desk, cx: &Context<Self>) -> Vec<AnyElement> {
         let l = self.look;
         let c = &d.in_view().chat;
         let session = c.session.as_str();
@@ -346,7 +349,9 @@ impl Shell {
             out.push(self.part(d, "panel:files", name, vec![], inner, cx));
         }
 
-        if let Some(p) = d.parent_of(session) {
+        // Those over one with an intent stand over the window.
+        let above = d.parent_of(session);
+        if let Some(p) = above.filter(|_| d.intent_in_view().is_none()) {
             let parent = self.session_link(d, ("parent", 0), p, "", cx);
             let parent = vec![parent.into_any_element()];
             out.push(self.part(d, "panel:parent", "Parent", vec![], parent, cx));

@@ -18,7 +18,7 @@ pub mod settings;
 mod show;
 mod spending;
 
-pub use brief::Brief;
+pub use brief::{Brief, Piece};
 pub use chat::{Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage};
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
