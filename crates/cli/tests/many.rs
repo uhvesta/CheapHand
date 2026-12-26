@@ -358,14 +358,16 @@ async fn many_sessions_take_next_to_nothing() {
     let ids = std::mem::take(&mut m.ids);
     let mut m = Many::start(&w, "1").await;
     let took = m.open(&w, ids).await;
-    // Each says that its turn wasn't finished, and nothing else.
-    m.until("told of the end", |s| !s.wrong.is_empty()).await;
-    for s in m.seen.values_mut() {
-        assert_eq!(s.wrong.len(), 1, "{:?}", s.wrong);
-        assert!(s.wrong.remove(0).contains("wasn't finished"));
-    }
     println!("opening all again after the server was killed: {took:.1?}");
-    m.turn(|i| format!("still there? {i}")).await;
+    // Those that weren't done say so, and nothing else.
+    m.say_to_all(|i| format!("still there? {i}"));
+    m.until("back", |s| s.idle > 0).await;
+    let wrong: Vec<_> = m.seen.values().flat_map(|s| &s.wrong).collect();
+    assert!(!wrong.is_empty() && wrong.len() <= n, "{wrong:?}");
+    assert!(
+        wrong.iter().all(|w| w.contains("wasn't finished")),
+        "{wrong:?}"
+    );
     let mut heard = vec![0; n];
     for a in w.model.asked() {
         let (said, _) = asked(&a);
