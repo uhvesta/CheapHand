@@ -23,7 +23,7 @@ use super::copying::{plain, talk_area};
 use super::panel::plus_minus;
 use super::reach::Reach as _;
 use super::talk::WIDE;
-use super::{Click, Shell, icon};
+use super::{Click, Shell, icon, open_page};
 use crate::beside::{Stands, What};
 use crate::desk::{Action, Do};
 use crate::look::{Look, MONO, ring};
@@ -578,10 +578,7 @@ impl Shell {
                     .child(icon("copy", 14.).text_color(l.faint))
             })
             .on_link_click(|url, _, _, cx| {
-                // What the model writes opens nothing but pages.
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    cx.open_url(url);
-                }
+                open_page(url, cx);
             });
         let (page, marked) = self.marks.page(&state, view, cx);
         if let Some(k) = self

@@ -1297,6 +1297,18 @@ fn is_dark(window: &Window) -> bool {
     )
 }
 
+/// Opens a page in the browser. The model or another machine may have written the address, so nothing
+/// but pages opens: any other kind could start a program here.
+fn open_page(url: &str, cx: &gpui::App) {
+    if is_page(url) {
+        cx.open_url(url);
+    }
+}
+
+fn is_page(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 /// A picture of the program's own, in the color of the text around it unless it gets another.
 fn icon(name: &'static str, size: f32) -> gpui::Svg {
     svg()
@@ -1522,5 +1534,25 @@ impl Render for Shell {
             )
             .children(self.palette(window, cx))
             .children(self.ssh(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_page;
+
+    #[test]
+    fn only_pages_open_in_the_browser() {
+        assert!(is_page("https://github.com/a/b/pull/1") && is_page("http://localhost:3000"));
+        for bad in [
+            "",
+            "file:///x.desktop",
+            "httpx://a",
+            "vscode://a",
+            "/bin/x",
+            "javascript:x",
+        ] {
+            assert!(!is_page(bad), "{bad}");
+        }
     }
 }
