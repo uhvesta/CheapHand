@@ -407,7 +407,11 @@ fn put_record(from: Option<&Path>, to: &Path, of: &Foreign, new: &str) -> io::Re
         Some(("client_name" | "last_client_name", _)) => String::new(),
         _ => format!("{l}\n"),
     });
-    let text = lines.collect::<String>() + &format!("client_name: {OURS}\n");
+    let mut text = lines.collect::<String>() + &format!("client_name: {OURS}\n");
+    // Without a name the runtime calls it after what is said in it next.
+    if !text.lines().any(|l| l.starts_with("name:")) && !of.title.is_empty() {
+        text.push_str(&format!("name: {}\n", Value::from(of.title.as_str())));
+    }
     write_whole(&to.join("workspace.yaml"), &text)
 }
 
@@ -552,7 +556,9 @@ mod tests {
             let record = fs::read_to_string(to.join("workspace.yaml")).unwrap();
             assert_eq!(
                 record,
-                format!("id: {new}\ncwd: \"/w\"\nclient_name: cheaphand\n")
+                format!(
+                    "id: {new}\ncwd: \"/w\"\nclient_name: cheaphand\nname: \"Why is it slow?\"\n"
+                )
             );
             let events = fs::read_to_string(to.join("events.jsonl")).unwrap();
             assert!(events.contains(&new) && events.contains("slow"), "{events}");
