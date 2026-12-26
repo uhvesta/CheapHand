@@ -494,6 +494,18 @@ fn a_session_whose_last_turn_was_cut_off_says_so_and_goes_on() {
 }
 
 #[test]
+fn late_word_of_a_summary_that_failed_begins_none() {
+    let mut p = Play::new(|_| {});
+    let begun = |p: &Play| p.events.iter().filter(|e| **e == Event::Compacting).count();
+    p.event("session.compaction_start", json!({}));
+    assert_eq!(begun(&p), 0);
+    p.say("go");
+    p.turn("go");
+    p.event("session.compaction_start", json!({}));
+    assert_eq!(begun(&p), 1);
+}
+
+#[test]
 fn a_goal_is_checked_after_each_turn_until_it_is_met() {
     let mut p = Play::new(|_| {});
     p.tell(Command::Goal {

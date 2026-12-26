@@ -557,7 +557,10 @@ impl Core {
                     });
                 }
             }
-            "session.compaction_start" if !self.compacting => fx.events.push(Event::Compacting),
+            // With no turn at work it is late word of a summary that failed already.
+            "session.compaction_start" if self.running && !self.compacting => {
+                fx.events.push(Event::Compacting)
+            }
             "session.compaction_complete" => self.compaction(data, now, fx),
             "session.mcp_servers_loaded" => data
                 .list("servers")
