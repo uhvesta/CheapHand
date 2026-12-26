@@ -113,8 +113,8 @@ impl Chat {
         self.files_since = None;
         self.first = None;
         self.add(Body::Hello);
+        self.opened_with(&o);
         self.session = o.session;
-        self.opened_with(o.past, o.turns);
         for (session, h) in early {
             self.happened(&session, h);
         }

@@ -1804,3 +1804,27 @@ fn servers_are_turned_off_one_by_one_and_all_at_once() {
     assert_eq!(t.say("/mcp on kb"), switch("kb", true));
     assert_eq!(method(&t.say("/mcp login kb")), ["session.mcp_login"]);
 }
+
+#[test]
+fn a_turn_that_runs_already_counts_from_its_beginning() {
+    let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
+    c.now = 100_000;
+    c.open(S);
+    let asked = c.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Open(_)) => Some(a),
+        _ => None,
+    });
+    let there = json!({"session": S, "joined": true, "past": 4, "works": 61_000});
+    c.answered(asked.unwrap(), Ok(there));
+    let over = Event::Idle { aborted: false };
+    let said = Event::User {
+        text: "go on".into(),
+    };
+    for e in [Event::Busy, over.clone(), said, Event::Busy] {
+        c.happened(S, e.into());
+    }
+    assert_eq!((c.busy, c.since), (true, 39_000));
+    c.happened(S, over.into());
+    c.happened(S, Event::Busy.into());
+    assert_eq!(c.since, 100_000);
+}

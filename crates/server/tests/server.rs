@@ -1,7 +1,7 @@
 //! The server with real sessions: the Copilot runtime and a scripted model.
 
 use std::os::unix::fs::PermissionsExt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
@@ -1426,6 +1426,36 @@ async fn a_session_is_unread_until_it_was_looked_at() {
         .unwrap();
     f.say(&a, "four").await;
     f.idle().await;
+    r.end(&f).await;
+}
+
+/// Whoever joins a session at work hears for how long that has gone on.
+#[tokio::test]
+async fn a_turn_says_how_long_it_has_gone_on() {
+    let Some(r) = Rig::new(Script::new([bash("sleep 9"), says("done")])).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let s = f.client.open(&r.new_session()).await.unwrap();
+    assert_eq!(s.works, 0);
+    f.ready().await;
+    let from = Instant::now();
+    f.say(&s.session, "one").await;
+    f.until(|e| matches!(e, Event::Busy)).await;
+    let seen = Instant::now();
+    f.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    let (least, other) = (seen.elapsed(), r.front().await);
+    let o = other.client.open(&r.again(&s.session)).await.unwrap();
+    let works = Duration::from_millis(o.works);
+    assert!(
+        works + Duration::from_millis(1) >= least && works <= from.elapsed(),
+        "{works:?}"
+    );
+    f.client.command(&s.session, &Command::Abort).await.unwrap();
+    f.idle().await;
+    let o = other.client.open(&r.again(&s.session)).await.unwrap();
+    assert_eq!(o.works, 0);
+    drop(other);
     r.end(&f).await;
 }
 

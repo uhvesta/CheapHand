@@ -183,6 +183,8 @@ pub struct Opened {
     pub past: u64,
     /// How many turns are over that nobody has seen.
     pub turns: u64,
+    /// How long the turn that runs has gone on, in milliseconds.
+    pub works: u64,
 }
 
 /// A skill, a sub-agent or a kept message.

@@ -1,6 +1,7 @@
 //! An open session, and what happened in it, for clients that join later.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 
 use cheaphand_core::{Env, Word};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
@@ -22,6 +23,8 @@ pub(crate) struct Live {
     /// The last word on what holds until it changes.
     state: BTreeMap<&'static str, Happened>,
     busy: bool,
+    /// When its turn began.
+    since: Instant,
     tasks: bool,
     /// Its conversation is being summarized, which has no turn of its own.
     compacting: bool,
@@ -114,6 +117,7 @@ impl Live {
             log: Vec::new(),
             state: BTreeMap::new(),
             busy: false,
+            since: Instant::now(),
             tasks: false,
             compacting: false,
             own: Vec::new(),
@@ -189,6 +193,15 @@ impl Live {
         self.tasks
     }
 
+    /// How long its turn has gone on, in milliseconds.
+    pub fn works(&self) -> u64 {
+        if self.busy {
+            self.since.elapsed().as_millis() as u64
+        } else {
+            0
+        }
+    }
+
     /// Whether it still takes commands.
     pub fn open(&self) -> bool {
         self.commands.is_some()
@@ -255,7 +268,12 @@ impl Live {
             };
         }
         match &h.event {
-            Event::Busy if main => (self.busy, self.coming) = (true, false),
+            Event::Busy if main => {
+                if !self.busy {
+                    self.since = Instant::now();
+                }
+                (self.busy, self.coming) = (true, false);
+            }
             Event::Idle { .. } if main => self.busy = false,
             Event::User { .. } | Event::Told { .. } if main => {
                 self.wrong = false;

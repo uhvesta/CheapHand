@@ -1103,6 +1103,7 @@ impl Hub {
             joined: past.is_some(),
             past: past.unwrap_or(0) as u64,
             turns: load_about(&self.s.home, session).turns,
+            works: self.live.get(session).map_or(0, Live::works),
         };
         serde_json::to_value(o).unwrap_or_default()
     }
