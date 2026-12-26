@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::events::{explain, mcp_server, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
+use crate::between::conversation_path;
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
 use crate::runtime::CantOpen;
@@ -20,6 +21,20 @@ impl Core {
     }
 
     /// The session is open, or can't be opened.
+    /// Says so, and where what was said is still to be read.
+    fn cant_open(&self, why: &str, fx: &mut Fx) {
+        let how = if self.resuming { "resumed" } else { "opened" };
+        let mut text = format!("The session can't be {how}: {why}");
+        let said = conversation_path(&self.opts.home, &self.session);
+        if self.resuming && said.exists() {
+            text.push_str(&format!(
+                "\nWhat was said in it is still to be read in {}.",
+                said.display()
+            ));
+        }
+        fx.error(text);
+    }
+
     pub fn opened(&mut self, r: Result<(), CantOpen>, fx: &mut Fx) {
         let why = match r {
             Ok(()) => {
@@ -57,10 +72,7 @@ impl Core {
             self.model.clear();
             return self.open(fx);
         }
-        fx.error(format!(
-            "The session can't be {}: {why}",
-            if self.resuming { "resumed" } else { "opened" }
-        ));
+        self.cant_open(&why, fx);
         fx.events.push(Event::Stopped);
     }
 
@@ -417,7 +429,7 @@ impl Core {
             // The session is open; it only can't say which model it has.
             Ask::ModelNow => self.told(Ask::ModelNow, &Value::Null, now, fx),
             Ask::History => {
-                fx.error(format!("The session can't be resumed: {why}"));
+                self.cant_open(&why, fx);
                 fx.events.push(Event::Stopped);
             }
             Ask::Send => {
