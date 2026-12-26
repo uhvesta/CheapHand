@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::core::{JudgeSpec, plain_model};
 use crate::json::Json;
+use crate::prompt::CONTEXT;
 use crate::runtime::{SessionSetup, plain};
 use crate::spending::tally_of;
 use crate::text::cut_bytes;
@@ -30,14 +31,32 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// How long one more event of a session that is over may take.
 const NEXT: Duration = Duration::from_millis(200);
 
+/// Whether it names the file of the conversation by its variable, and nowhere the variable alone, as
+/// what sets it to something else does.
+fn goes_by_context(call: &str) -> bool {
+    let mut around = call.split(CONTEXT);
+    let first = around.next().unwrap_or_default();
+    let before = std::iter::once(first).chain(around.clone());
+    let named = around.count();
+    named > 0
+        && before
+            .take(named)
+            .all(|b| b.ends_with('$') || b.ends_with("${"))
+}
+
 fn question(s: &JudgeSpec, cwd: &Path) -> String {
     let said: String = s
         .said
         .iter()
         .map(|t| format!("- {}\n", cut_bytes(t, 2000).replace('\n', "\n  ")))
         .collect();
+    let own = if goes_by_context(&s.detail) {
+        format!("\n${CONTEXT} is the agent's own copy of this conversation, which it may change.")
+    } else {
+        String::new()
+    };
     format!(
-        "The user said, the latest last:\n{said}\nThe folder: {}\nThe tool: {}\nThe call:\n{}",
+        "The user said, the latest last:\n{said}\nThe folder: {}{own}\nThe tool: {}\nThe call:\n{}",
         cwd.display(),
         s.tool,
         s.detail
@@ -133,6 +152,30 @@ mod tests {
             "ALLOW only if the user agrees",
         ] {
             assert!(read(s).is_some(), "{s}");
+        }
+    }
+
+    #[test]
+    fn it_is_told_of_the_file_with_the_conversation() {
+        let told = |detail: &str| {
+            let s = JudgeSpec {
+                id: "1".into(),
+                tool: "bash".into(),
+                detail: detail.into(),
+                said: vec!["build".into()],
+            };
+            question(&s, Path::new("/w")).contains("own copy of this conversation")
+        };
+        assert!(told("sed -i 3d $CHEAPHAND_CONTEXT"));
+        assert!(told(
+            "f=${CHEAPHAND_CONTEXT}; sed -i 3d \"$CHEAPHAND_CONTEXT\""
+        ));
+        for other in [
+            "make",
+            "CHEAPHAND_CONTEXT=/etc/hosts; rm $CHEAPHAND_CONTEXT",
+            "rm $CHEAPHAND_CONTEXT; read CHEAPHAND_CONTEXT",
+        ] {
+            assert!(!told(other), "{other}");
         }
     }
 

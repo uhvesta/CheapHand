@@ -21,6 +21,7 @@ use thiserror::Error;
 use crate::core::tier_of;
 use crate::glob::fits;
 use crate::json::Json;
+use crate::prompt::names_context;
 use crate::skills::{names_in, split_front};
 use crate::text::one_line;
 
@@ -230,11 +231,11 @@ impl Draft {
         let prompt = Some(&self.prompt)
             .filter(|p| !p.is_empty())
             .unwrap_or(&b.prompt);
-        if edited != prompt.contains("{context}") {
+        if edited != names_context(prompt) {
             return Err(if edited {
-                "with \"context: edited\" the prompt has to tell the model of its file, as {context}"
+                "with \"context: edited\" the prompt has to tell the model of its file, as $CHEAPHAND_CONTEXT"
             } else {
-                "the prompt speaks of {context}, which there is only with \"context: edited\""
+                "the prompt speaks of the file with its context, which there is only with \"context: edited\""
             }
             .to_owned());
         }
@@ -1010,7 +1011,10 @@ mod tests {
                 "unknown variant `mine`",
             ),
             ("---\ntools: bash\n---\n", "the system prompt is missing"),
-            ("---\ntools: bash\ncontext: edited\n---\nP", "as {context}"),
+            (
+                "---\ntools: bash\ncontext: edited\n---\nP",
+                "as $CHEAPHAND_CONTEXT",
+            ),
             (
                 "---\ntools: bash\n---\nP {context}",
                 "only with \"context: edited\"",

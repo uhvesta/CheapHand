@@ -192,7 +192,7 @@ async fn edits_are_let_go_from_the_question_about_one() {
 
 #[tokio::test]
 async fn the_model_edits_its_context() {
-    let trim = r#"f=$(ls -t $CHEAPHAND_HOME/sessions/*/context.jsonl | head -1); sed -i.old 's/"role":"tool","tool_call_id":"call_1_0","content":"[^"]*"/"role":"tool","tool_call_id":"call_1_0","content":"counted to 2000"/' $f; echo trimmed"#;
+    let trim = r#"sed -i.old 's/"role":"tool","tool_call_id":"call_1_0","content":"[^"]*"/"role":"tool","tool_call_id":"call_1_0","content":"counted to 2000"/' $CHEAPHAND_CONTEXT; echo trimmed"#;
     let break_it = "echo oops > $(ls -t $CHEAPHAND_HOME/sessions/*/context.jsonl | head -1)";
     let w = world!(Script::new([
         bash("seq 1 2000"),
@@ -221,6 +221,35 @@ async fn the_model_edits_its_context() {
             .last("tool", None)
             .contains("Your edit of the context was not used")
     );
+}
+
+#[tokio::test]
+async fn each_finds_its_own_context_by_the_same_prompt() {
+    let look = "grep -c 'the first [t]ask' $CHEAPHAND_CONTEXT";
+    let w = world!(Script::new([
+        bash(look),
+        call("agent", json!({"task": "the other"})),
+        bash(look),
+        says("none"),
+        says("ok"),
+        says("hi"),
+    ]));
+    let mut s = w.open().await;
+    s.turn("the first task").await;
+    s.close().await;
+    let mut s = w.open().await;
+    s.turn("hello").await;
+    let asked = w.model.asked();
+    let last =
+        |n: usize| asked[n]["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(last(1).starts_with("\"1\\n"), "{}", last(1));
+    assert!(
+        last(3).starts_with("\"0\\n"),
+        "a sub-agent has its own: {}",
+        last(3)
+    );
+    assert_eq!(asked[0]["tools"], asked[5]["tools"]);
+    assert_eq!(asked[0]["messages"][0], asked[5]["messages"][0]);
 }
 
 #[tokio::test]
@@ -1530,7 +1559,6 @@ async fn what_fills_the_context() {
             "folder and system",
             "1 skill",
             "~/home/AGENTS.md",
-            "where its context is",
             "the tool bash",
             "the tool agent",
             "the tool ask",
@@ -1584,9 +1612,7 @@ async fn a_session_follows_a_named_agent_and_a_deleted_one_is_gone() {
     for asked in w.model.asked() {
         assert_eq!(asked["model"], "other-1");
         let system = asked["messages"][0]["content"].as_str().unwrap();
-        // Only where its context is comes after that, which is another place in each session.
-        let (before, _) = system.split_once("\n\nYour context is").unwrap();
-        assert!(before.ends_with("Talk like a pirate."), "{system}");
+        assert!(system.ends_with("Talk like a pirate."), "{system}");
     }
     let c = cheaphand_core::Config::load(&w.env()).unwrap();
     let ids = [id.clone(), "nope".to_owned()];

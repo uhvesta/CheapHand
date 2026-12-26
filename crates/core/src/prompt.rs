@@ -17,6 +17,15 @@ use crate::skills::Skill;
 use crate::text::one_line;
 use crate::toolset::{Doer, Toolset};
 
+/// Where a command finds the file with the conversation that the model edits. Its path is another one
+/// in each session, and with the variable the prompt is the same in all, for the provider's cache.
+pub(crate) const CONTEXT: &str = "CHEAPHAND_CONTEXT";
+
+/// Whether a prompt says where that file is.
+pub(crate) fn names_context(prompt: &str) -> bool {
+    prompt.contains("{context}") || prompt.contains(CONTEXT)
+}
+
 pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. After timeout seconds it is killed. With background it runs on, and you are told when it ends. A line image:PATH in the output shows you that picture.";
 
 pub(crate) const AGENT: &str = "Hand a task to a sub-agent in the same folder. It sees only the task, and you get its last reply. Calls in one step run side by side.";
@@ -302,18 +311,15 @@ impl Prompts {
         let block = instruct::block(own);
         let theirs = self.own.as_ref().filter(|_| p.kind == FIRST);
         let first = own.alone && theirs.is_none() && p.path.is_none();
-        // Without knowing where its context is the model can't look after that. The place differs from
-        // session to session, so behind all that is the same it leaves that to the provider's cache.
-        // A text of the user's stays as they wrote it.
-        let ours = theirs.is_none() && p.path.is_none();
-        let (moves, stays): (Vec<_>, Vec<_>) =
-            { p.prompt.split("\n\n") }.partition(|t| ours && t.contains("{context}"));
+        // Without knowing where its context is the model can't look after that.
+        let place = { p.prompt.split("\n\n") }.find(|t| first && names_context(t));
+        let place = place.map(|t| format!("\n\n{t}"));
         let (name, head) = match theirs {
             _ if first => (instructions.to_owned(), block.clone()),
             Some(own) => ("your prompt file".to_owned(), own.clone()),
             None => (
                 format!("the prompt of profile \"{}\"", p.name),
-                stays.join("\n\n"),
+                p.prompt.clone(),
             ),
         };
         let mut out = vec![
@@ -336,8 +342,7 @@ impl Prompts {
         if !role.is_empty() {
             out.push(("what it is there for".to_owned(), role.to_owned()));
         }
-        let moves = moves.iter().map(|t| format!("\n\n{t}"));
-        out.extend(moves.map(|t| ("where its context is".to_owned(), t)));
+        out.extend(place.map(|t| ("where its context is".to_owned(), t)));
         out
     }
 
@@ -410,7 +415,7 @@ mod tests {
         let mut p = Profile {
             name: "full".into(),
             kind: FIRST.into(),
-            prompt: "You code.\n\nYour context is {context}.\n\nBe brief.".into(),
+            prompt: "You code.\n\nYour context is $CHEAPHAND_CONTEXT.\n\nBe brief.".into(),
             ..Profile::default()
         };
         let tools = Toolset::default();
@@ -420,8 +425,9 @@ mod tests {
         };
         let behind = of(&all, &p, false);
         assert!(
-            behind.starts_with("You code.\n\nBe brief.\n\nWorking directory")
-                && behind.ends_with("it.\n</instructions>\n\nYour context is {context}."),
+            behind.starts_with(
+                "You code.\n\nYour context is $CHEAPHAND_CONTEXT.\n\nBe brief.\n\nWorking directory"
+            ) && behind.ends_with("it.\n</instructions>"),
             "{behind}"
         );
         assert_eq!(behind.matches("</instructions>").count(), 1, "{behind}");
@@ -432,7 +438,9 @@ mod tests {
             "{alone}"
         );
         assert!(
-            alone.ends_with("\n\nWorking directory: /w\n\nUse tabs.\n\nYour context is {context}."),
+            alone.ends_with(
+                "\n\nWorking directory: /w\n\nUse tabs.\n\nYour context is $CHEAPHAND_CONTEXT."
+            ),
             "{alone}"
         );
         assert!(!alone.contains("You code."), "{alone}");
@@ -441,13 +449,7 @@ mod tests {
             ..all.clone()
         };
         assert!(of(&own, &p, true).starts_with("My own."));
-        // What differs from session to session is last, also behind what a sub-agent is there for.
-        let sub = all.text(&p, &tools, &OwnPrompt::default(), "\n\nDo one task.");
-        assert_eq!(
-            sub,
-            "You code.\n\nBe brief.\n\nWorking directory: /w\n\nUse tabs.\n\nDo one task.\n\nYour context is {context}."
-        );
-        // A prompt that the user wrote stays in their order.
+        // A prompt that the user wrote stays as it is, with the path in it.
         p.path = Some("/home/full.md".into());
         let theirs = of(&all, &p, true);
         assert!(theirs.starts_with(&p.prompt) && theirs.ends_with("</instructions>"));

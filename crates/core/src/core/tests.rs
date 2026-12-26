@@ -1830,7 +1830,7 @@ fn the_model_picks_the_profile_as_long_as_nothing_was_said() {
     switch(&mut p, "big");
     assert!(p.fx.open && p.fx.anew && !p.core.ready);
     assert_eq!(p.core.profile_name(), "full");
-    assert!(p.core.system().contains("/sessions/s/context.jsonl"));
+    assert!(p.core.system().contains("$CHEAPHAND_CONTEXT"));
     // What is said meanwhile waits, and nobody is greeted twice.
     p.say("go");
     assert!(p.nothing_sent());

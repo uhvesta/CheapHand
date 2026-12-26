@@ -1116,13 +1116,12 @@ async fn other_sessions_are_told_nothing_of_it() {
     let s = f.client.open(&o()).await.unwrap().session;
     f.turn(&s, "hello").await;
     let all = w.model.asked();
-    // Each has a file named for it and the time in its message, and is the same otherwise.
+    // Each has the time in its message, and is the same otherwise.
     let of = |r: &Value| {
         let text = json!([r["tools"], r["messages"]]).to_string();
-        let (head, rest) = text.split_once("/sessions/").unwrap();
-        let (told, time) = rest[36..].split_once("<current_datetime>").unwrap();
+        let (told, time) = text.split_once("<current_datetime>").unwrap();
         let (_, said) = time.split_once('<').unwrap();
-        [head, told, said].map(str::to_owned)
+        [told, said].map(str::to_owned)
     };
     assert_eq!(of(&all[0]), of(&all[all.len() - 1]));
     assert!(!all[0].to_string().contains("propose"));

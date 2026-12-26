@@ -111,7 +111,11 @@ async fn a_conversation_keeps_its_profile() {
     switch(&mut s, "large").await;
     s.turn("one").await;
     assert_eq!(tools(&w, 0), FULL);
-    assert!(w.model.last("system", Some(0)).contains("context.jsonl"));
+    assert!(
+        w.model
+            .last("system", Some(0))
+            .contains("$CHEAPHAND_CONTEXT")
+    );
     switch(&mut s, "wee-mini").await;
     s.turn("two").await;
     let asked = w.model.asked();
@@ -173,8 +177,7 @@ async fn a_sub_agent_gets_the_profile_for_its_own_model() {
         };
         assert_eq!((tools(&w, 0), tools(&w, 1)), (own(mine), own(theirs)));
         let system = w.model.last("system", Some(1));
-        let before = system.split("\n\nYour context is").next();
-        assert!(before.unwrap().ends_with("Help."), "{system}");
+        assert!(system.ends_with("Help."), "{system}");
     }
 }
 

@@ -13,6 +13,7 @@ use crate::core::{BY_USER, JobDone, JobSpec, Runner, Started, Work};
 use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::past::LOOKS_FOR;
+use crate::prompt::CONTEXT;
 use crate::review_base::SESSION;
 use crate::sandbox::Sandbox;
 use crate::sending::{SENDS, sends_of};
@@ -220,6 +221,8 @@ impl Engine {
             vars.push((SENDS.to_owned(), to.display().to_string()));
             // A sub-agent isn't told that what it looks for was said by whoever asked it.
             vars.push((LOOKS_FOR.to_owned(), self.core.session.clone()));
+            let context = session_dir(&self.c.home, who).join("context.jsonl");
+            vars.push((CONTEXT.to_owned(), context.display().to_string()));
             // What it writes with review-base's own program is marked as this session's.
             vars.push((SESSION.to_owned(), who.to_owned()));
         }

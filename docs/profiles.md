@@ -106,12 +106,12 @@ Tools:
 | `model`, `effort` | What a new chat of this kind begins with. |
 | `offered` | Where a kind of your own is there to be picked: `chat`, `review` or `both` (the default). |
 | `without` | What the prompt leaves out after the text: `skills`, `instructions` or both. |
-| `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command, and what the model makes of it is what it sees next. The prompt has to name the file as `{context}`. |
+| `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command, and what the model makes of it is what it sees next. The prompt has to name the file, as `$CHEAPHAND_CONTEXT` or `{context}`. |
 | `meter` | Whether each command's result ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
 | `mcp_listed` | `true` tells the model every tool of your MCP servers whole, as `SERVER-TOOL`, for one that doesn't manage to look them up with `mcp`. |
 | `description` | One line for `/profile`. |
 
-In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile. The paragraph of cheaphand's own prompts that names `{context}` comes last, since the path is another one in each session and the rest can then come from the provider's cache; your own text stays in your order.
+In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile. In a text of yours `{context}` becomes the path of the file, which is another one in each session. Commands also find it in `$CHEAPHAND_CONTEXT`. CheapHand's own prompts name that variable, so that chats and sub-agents in a folder share what the provider has cached, and yours can do the same.
 
 The setting `prompt_file` replaces the text of every profile for sessions and leaves their tools as they are.
 
