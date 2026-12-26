@@ -3,6 +3,8 @@
 use std::ops::Range;
 
 use cheaphand_view::{MOST_CODE, Painter, Token};
+use compact_str::CompactString;
+use smallvec::{SmallVec, smallvec};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -94,7 +96,8 @@ pub(crate) const RULE: Look = Look::of(Ink::Rule);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Span {
-    pub text: String,
+    /// Most are a word, a mark or a few blanks, which take no memory of their own.
+    pub text: CompactString,
     pub look: Look,
 }
 
@@ -110,7 +113,7 @@ pub(crate) enum Join {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Line {
-    pub spans: Vec<Span>,
+    pub spans: SmallVec<[Span; 2]>,
     /// How many of its first columns are marks and not text.
     pub margin: usize,
     pub join: Join,
@@ -118,20 +121,22 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    pub fn of(text: impl Into<String>, look: Look) -> Self {
+    pub fn of(text: impl AsRef<str> + Into<CompactString>, look: Look) -> Self {
         let mut l = Self::default();
         l.add(text, look);
         l
     }
 
-    pub fn add(&mut self, text: impl Into<String>, look: Look) {
-        let text = text.into();
-        if text.is_empty() {
+    pub fn add(&mut self, text: impl AsRef<str> + Into<CompactString>, look: Look) {
+        if text.as_ref().is_empty() {
             return;
         }
         match self.spans.last_mut() {
-            Some(s) if s.look == look => s.text.push_str(&text),
-            _ => self.spans.push(Span { text, look }),
+            Some(s) if s.look == look => s.text.push_str(text.as_ref()),
+            _ => self.spans.push(Span {
+                text: text.into(),
+                look,
+            }),
         }
     }
 
@@ -148,7 +153,7 @@ impl Line {
     pub fn after(mut self, mark: &str, look: Look) -> Self {
         self.margin += width_of(mark);
         if !mark.is_empty() {
-            let text = mark.to_owned();
+            let text = mark.into();
             self.spans.insert(0, Span { text, look });
         }
         self
@@ -159,7 +164,9 @@ impl Line {
         let mut parts = [(); 3].map(|()| Self::default());
         let mut col = 0;
         for s in &self.spans {
-            for g in s.text.graphemes(true) {
+            // The part that the text is in, and where that begins.
+            let (mut now, mut begins) = (0, 0);
+            for (at, g) in s.text.grapheme_indices(true) {
                 let w = width_of(g);
                 let part = if col + w.max(1) <= from {
                     0
@@ -168,9 +175,13 @@ impl Line {
                 } else {
                     2
                 };
-                parts[part].add(g, s.look);
+                if part != now {
+                    parts[now].add(&s.text[begins..at], s.look);
+                    (now, begins) = (part, at);
+                }
                 col += w;
             }
+            parts[now].add(&s.text[begins..], s.look);
         }
         parts
     }
@@ -218,12 +229,12 @@ pub(crate) fn fit(s: &str, width: usize) -> String {
 
 /// Where to break a text without line ends so that each part takes at most `width` columns:
 /// between words where there is a place, else between characters.
-pub(crate) fn breaks(text: &str, width: usize) -> Vec<(Range<usize>, Join)> {
+pub(crate) fn breaks(text: &str, width: usize) -> SmallVec<[(Range<usize>, Join); 4]> {
     let width = width.max(1);
     if width_of(text) <= width {
-        return vec![(0..text.len(), Join::Not)];
+        return smallvec![(0..text.len(), Join::Not)];
     }
-    let mut out = Vec::new();
+    let mut out = SmallVec::new();
     let mut join = Join::Not;
     // The begin of the line, the end of its last word that fits and where the next one begins.
     let mut from = 0;
@@ -281,13 +292,27 @@ pub(crate) fn breaks(text: &str, width: usize) -> Vec<(Range<usize>, Join)> {
     out
 }
 
+/// A piece of text and what it is, whoever holds it.
+pub(crate) trait Styled {
+    fn parts(&self) -> (&str, Look);
+}
+
+impl Styled for Span {
+    fn parts(&self) -> (&str, Look) {
+        (&self.text, self.look)
+    }
+}
+
 /// Lays styled text without line ends out in lines of `width` columns.
-pub(crate) fn flow(spans: &[Span], width: usize) -> Vec<Line> {
+pub(crate) fn flow<S: Styled>(spans: &[S], width: usize) -> Vec<Line> {
     let one;
     let text = match spans {
-        [s] => s.text.as_str(),
+        [s] => s.parts().0,
         _ => {
-            one = spans.iter().map(|s| s.text.as_str()).collect::<String>();
+            let all = spans.iter().map(|s| s.parts().0);
+            let mut text = String::with_capacity(all.clone().map(str::len).sum());
+            text.extend(all);
+            one = text;
             &one
         }
     };
@@ -300,11 +325,14 @@ pub(crate) fn flow(spans: &[Span], width: usize) -> Vec<Line> {
                 join,
                 ..Line::default()
             };
-            while let Some(s) = spans.get(first) {
-                let end = begins + s.text.len();
+            // What is alike goes in at once, so that it takes no more room than it has to.
+            let mut like = (r.start, TEXT);
+            while let Some((part, look)) = spans.get(first).map(S::parts) {
+                let end = begins + part.len();
                 let (a, b) = (r.start.max(begins), r.end.min(end));
-                if a < b {
-                    l.add(&s.text[a - begins..b - begins], s.look);
+                if a < b && look != like.1 {
+                    l.add(&text[like.0..a], like.1);
+                    like = (a, look);
                 }
                 if end > r.end {
                     break;
@@ -312,6 +340,7 @@ pub(crate) fn flow(spans: &[Span], width: usize) -> Vec<Line> {
                 first += 1;
                 begins = end;
             }
+            l.add(&text[like.0..r.end], like.1);
             l
         })
         .collect()
@@ -349,7 +378,7 @@ pub(crate) fn wrap_code(text: &str, lang: &str, width: usize, plain: Look) -> Ve
 /// The pieces of a line of code.
 pub(crate) fn code_spans(pieces: Vec<(Token, &str)>, ink: fn(Token) -> Ink) -> Vec<Span> {
     let one = |(token, text): (Token, &str)| Span {
-        text: text.to_owned(),
+        text: text.into(),
         look: Look::of(ink(token)),
     };
     pieces.into_iter().map(one).collect()

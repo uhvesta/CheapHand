@@ -100,7 +100,7 @@ pub(super) fn barred(inner: Page, look: Look) -> Page {
         l.spans.insert(
             0,
             Span {
-                text: "┃ ".to_owned(),
+                text: "┃ ".into(),
                 look,
             },
         );

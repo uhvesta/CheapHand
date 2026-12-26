@@ -9,6 +9,8 @@ use cheaphand_view::{
     guess, in_use, lang_of, plain_command, steps_of, tail_lines,
 };
 
+use compact_str::format_compact;
+
 use crate::line::{
     FAINT, Ground, Ink, Line, Look, PILL, QUIET, RULE, Span, TEXT, code_spans, fit, flow, marked,
     width_of, wrap, wrap_code,
@@ -93,6 +95,10 @@ impl Drawn {
                 self.lines
                     .extend(marked("  ", TEXT, wrap(c, inner(width), FAINT)));
             }
+        }
+        if !e.live {
+            // It stays as long as the conversation does.
+            self.lines.shrink_to_fit();
         }
         self.cost = cost;
         self.aside = matches!(e.body, Body::Pill(_));
@@ -275,7 +281,10 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         Body::Compacted(s) => {
             let (head, new, [begins, command, ends]) = s.lines();
             let w = w.saturating_sub(2);
-            let look = |text: String, look| Span { text, look };
+            let look = |text: String, look| Span {
+                text: text.into(),
+                look,
+            };
             let mut last = Line::of(&begins, QUIET);
             last.spans.push(look(command, ACCENT));
             last.spans.push(look(ends, QUIET));
@@ -331,14 +340,17 @@ fn said(message: &str, w: usize, look: Look, whole: bool) -> Vec<Line> {
                     if i > 0 {
                         out.extend(flow(&std::mem::take(&mut line), w));
                     }
-                    let text = part.to_owned();
+                    let text = part.into();
                     line.push(Span { text, look });
                 }
             }
             Passage::Pasted(p) => {
                 // It isn't broken where there is a line for it.
                 let text = format!("[{}]", p.label()).replace(' ', "\u{a0}");
-                line.push(Span { text, look: PILL });
+                line.push(Span {
+                    text: text.into(),
+                    look: PILL,
+                });
                 if whole {
                     out.extend(flow(&std::mem::take(&mut line), w));
                     let text = p.text.trim_end_matches('\n');
@@ -520,11 +532,11 @@ fn asked(c: &Call, w: usize, whole: bool) -> Vec<Line> {
     let verb = c.brief().verb;
     let head = vec![
         Span {
-            text: format!("{verb} "),
+            text: format_compact!("{verb} "),
             look: TEXT.bold(),
         },
         Span {
-            text: plain_command(&c.args).into_owned(),
+            text: plain_command(&c.args).into(),
             look: QUIET,
         },
     ];

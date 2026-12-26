@@ -1,10 +1,12 @@
 //! Markdown in lines.
 
+use bumpalo::Bump;
 use cheaphand_view::{clean, guess};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use compact_str::{CompactString, format_compact};
+use pulldown_cmark::{Alignment, CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 use crate::line::{
-    FAINT, Ground, Ink, Join, Line, Look, QUIET, Span, TEXT, flow, width_of, wrap, wrap_code,
+    FAINT, Ground, Ink, Join, Line, Look, QUIET, Styled, TEXT, flow, width_of, wrap, wrap_code,
 };
 
 /// Lays Markdown out in lines of `width` columns.
@@ -30,16 +32,18 @@ pub(crate) fn within_line(text: &str, width: usize, look: Look) -> Vec<Line> {
     let mut spans: Vec<_> = one.into_iter().flat_map(|l| l.spans).collect();
     if let Some(s) = spans.first_mut() {
         let rest = s.text.strip_prefix(LEAD.trim_end());
-        s.text = rest.unwrap_or(&s.text).trim_start().to_owned();
+        s.text = rest.unwrap_or(&s.text).trim_start().into();
     }
     flow(&spans, width)
 }
 
 fn lay(text: &str, width: usize, look: Look, breaks: bool) -> Vec<Line> {
     let text = clean(text);
+    let arena = Bump::new();
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut w = Writer {
+        arena: &arena,
         out: Vec::new(),
         width: width.max(4),
         frames: Vec::new(),
@@ -84,8 +88,8 @@ pub(crate) fn finished(text: &str) -> usize {
 /// What stands before the lines of a block inside another.
 struct Frame {
     /// Before the first line, until that is written, and before every other.
-    first: Option<String>,
-    rest: String,
+    first: Option<CompactString>,
+    rest: CompactString,
     look: Look,
 }
 
@@ -96,31 +100,46 @@ struct Item {
     loose: bool,
 }
 
-struct Table {
+struct Table<'a> {
     align: Vec<Alignment>,
-    rows: Vec<Vec<Vec<Span>>>,
+    rows: Vec<Vec<Vec<Piece<'a>>>>,
 }
 
-struct Writer {
+/// Text that isn't laid out yet. It is that of the Markdown itself, or in the arena where that
+/// writes it in another way.
+#[derive(Clone, Copy)]
+struct Piece<'a> {
+    text: &'a str,
+    look: Look,
+}
+
+impl Styled for Piece<'_> {
+    fn parts(&self) -> (&str, Look) {
+        (self.text, self.look)
+    }
+}
+
+struct Writer<'a> {
+    arena: &'a Bump,
     out: Vec<Line>,
     width: usize,
     frames: Vec<Frame>,
     /// The text of the block that is being read.
-    spans: Vec<Span>,
+    spans: Vec<Piece<'a>>,
     looks: Vec<Look>,
     /// Lines end where they do in the text.
     breaks: bool,
     lists: Vec<Item>,
     /// The language and the text of a code block.
     code: Option<(String, String)>,
-    table: Option<Table>,
+    table: Option<Table<'a>>,
     /// Where a link goes, and where its text begins.
-    link: Option<(String, usize)>,
+    link: Option<(CowStr<'a>, usize)>,
     /// Something of the current list item is written.
     begun: bool,
 }
 
-impl Writer {
+impl<'a> Writer<'a> {
     fn look(&self) -> Look {
         self.looks.last().copied().unwrap_or_default()
     }
@@ -131,30 +150,35 @@ impl Writer {
         self.looks.push(l);
     }
 
-    fn text(&mut self, text: &str, look: Look) {
-        self.spans.push(Span {
-            text: text.to_owned(),
-            look,
-        });
+    fn text(&mut self, text: &'a str, look: Look) {
+        self.spans.push(Piece { text, look });
     }
 
-    fn event(&mut self, e: Event<'_>) {
+    /// The text for as long as the writer needs it.
+    fn held(&self, text: CowStr<'a>) -> &'a str {
+        match text {
+            CowStr::Borrowed(t) => t,
+            t => self.arena.alloc_str(&t),
+        }
+    }
+
+    fn event(&mut self, e: Event<'a>) {
         match e {
             Event::Start(t) => self.start(t),
             Event::End(t) => self.end(t),
             Event::Text(t) => match &mut self.code {
                 Some((_, code)) => code.push_str(&t),
-                None => self.text(&t, self.look()),
+                None => self.text(self.held(t), self.look()),
             },
             Event::Code(t) => {
                 let look = Look {
                     ink: Ink::Accent,
                     ..self.look()
                 };
-                self.text(&t, look);
+                self.text(self.held(t), look);
             }
             Event::Html(t) | Event::InlineHtml(t) => {
-                for (i, l) in t.trim_end_matches('\n').split('\n').enumerate() {
+                for (i, l) in self.held(t).trim_end_matches('\n').split('\n').enumerate() {
                     if i > 0 {
                         self.flush();
                     }
@@ -174,12 +198,12 @@ impl Writer {
                 self.text(if done { "[x] " } else { "[ ] " }, look);
             }
             Event::FootnoteReference(t) | Event::InlineMath(t) | Event::DisplayMath(t) => {
-                self.text(&t, self.look());
+                self.text(self.held(t), self.look());
             }
         }
     }
 
-    fn start(&mut self, t: Tag<'_>) {
+    fn start(&mut self, t: Tag<'a>) {
         match t {
             Tag::Paragraph => {
                 // Only a list with empty lines between its items has paragraphs in them.
@@ -196,8 +220,8 @@ impl Writer {
             Tag::BlockQuote(_) => {
                 self.gap();
                 self.frames.push(Frame {
-                    first: Some("│ ".to_owned()),
-                    rest: "│ ".to_owned(),
+                    first: Some("│ ".into()),
+                    rest: "│ ".into(),
                     look: FAINT,
                 });
                 self.styled(|l| l.ink = Ink::Quiet);
@@ -236,16 +260,16 @@ impl Writer {
                         match number {
                             Some(n) => {
                                 *n += 1;
-                                format!("{}. ", *n - 1)
+                                format_compact!("{}. ", *n - 1)
                             }
-                            None => "• ".to_owned(),
+                            None => "• ".into(),
                         }
                     }
-                    None => String::new(),
+                    None => CompactString::default(),
                 };
                 self.begun = false;
                 self.frames.push(Frame {
-                    rest: " ".repeat(width_of(&mark)),
+                    rest: " ".repeat(width_of(&mark)).into(),
                     first: Some(mark),
                     look: QUIET,
                 });
@@ -254,7 +278,7 @@ impl Writer {
             Tag::Strong => self.styled(|l| l.bold = true),
             Tag::Strikethrough => self.styled(|l| l.strike = true),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
-                self.link = Some((dest_url.to_string(), self.spans.len()));
+                self.link = Some((dest_url, self.spans.len()));
                 self.styled(|l| {
                     l.ink = Ink::Accent;
                     l.underline = true;
@@ -310,12 +334,14 @@ impl Writer {
                 if let Some((to, from)) = self.link.take() {
                     let said: String = self.spans[from.min(self.spans.len())..]
                         .iter()
-                        .map(|s| s.text.as_str())
+                        .map(|s| s.text)
                         .collect();
                     if !said.is_empty() && !to.ends_with(&said) && !to.starts_with('#') {
-                        self.text(&format!(" ({to})"), QUIET);
+                        self.text(" (", QUIET);
+                        self.text(self.held(to), QUIET);
+                        self.text(")", QUIET);
                     } else if said.is_empty() {
-                        self.text(&to, QUIET);
+                        self.text(self.held(to), QUIET);
                     }
                 }
             }
@@ -366,6 +392,10 @@ impl Writer {
 
     /// Writes a line inside the blocks around it.
     fn put(&mut self, line: Line) {
+        self.begun = true;
+        if self.frames.is_empty() {
+            return self.out.push(line);
+        }
         let mut out = Line {
             join: line.join,
             ground: line.ground,
@@ -392,7 +422,6 @@ impl Writer {
             out.add(s.text, s.look);
         }
         self.out.push(out);
-        self.begun = true;
     }
 
     /// Writes the text that is gathered.
@@ -445,7 +474,7 @@ impl Writer {
         if n == 0 {
             return;
         }
-        let wide = |c: &Vec<Span>| c.iter().map(|s| width_of(&s.text)).sum::<usize>();
+        let wide = |c: &Vec<Piece>| c.iter().map(|s| width_of(s.text)).sum::<usize>();
         let mut widths: Vec<usize> = (0..n)
             .map(|i| {
                 let cells = t.rows.iter().filter_map(|r| r.get(i));

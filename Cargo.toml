@@ -20,9 +20,11 @@ cheaphand-tui = { path = "crates/tui" }
 cheaphand-view = { path = "crates/view" }
 async-trait = "0.1"
 base64 = "0.22"
+bumpalo = "3.20"
 clap = { version = "4.6", features = ["derive", "wrap_help"] }
 clap_complete = "4.6"
 copilot-sdk = { version = "=2.0.16", default-features = false }
+compact_str = "0.9.1"
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false }
@@ -41,6 +43,7 @@ rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "system",
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "raw_value"] }
 serde_yaml_ng = "0.10"
+smallvec = "1.16"
 tca-rust = { git = "https://github.com/uhvesta/tca-rs", rev = "555fa8622ec806aab4c21433f4c9c5165e3b1dc9" }
 tempfile = "3"
 terminal-colorsaurus = "1.0"

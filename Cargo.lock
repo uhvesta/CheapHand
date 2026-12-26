@@ -1190,10 +1190,12 @@ name = "cheaphand-tui"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "bumpalo",
  "cheaphand-client",
  "cheaphand-protocol",
  "cheaphand-text",
  "cheaphand-view",
+ "compact_str",
  "crossterm",
  "futures-util",
  "pulldown-cmark",
@@ -1201,6 +1203,7 @@ dependencies = [
  "ratatui-crossterm",
  "rustix",
  "serde_json",
+ "smallvec",
  "terminal-colorsaurus",
  "thiserror 2.0.24",
  "tokio",
