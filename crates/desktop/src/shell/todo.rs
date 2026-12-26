@@ -1460,7 +1460,8 @@ impl Shell {
             );
         }
         let under: Vec<_> = tree.children(id).collect();
-        if !under.is_empty() || adds.is_some() || alone {
+        let open = i.progress == Progress::Open;
+        if !under.is_empty() || adds.is_some() || open {
             let (done, all) = tree.count(id);
             let lines = under.iter().take(60).map(|c| {
                 let to = c.id;
