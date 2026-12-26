@@ -1578,6 +1578,27 @@ fn the_first_session_alone_gets_what_the_command_line_asked_for() {
 }
 
 #[test]
+fn a_setting_is_found_by_any_word_of_it() {
+    let mut t = T::new();
+    let settings = json!({"path": "/c.json", "settings": [
+        setting("most_credits", "0"),
+        setting("notify", "away"),
+    ]});
+    t.0.answered(Ask::Settings { show: false }, Ok(settings));
+    t.0.command("settings credit");
+    let menu = t.0.menu.as_ref().expect("the settings");
+    let all: Vec<_> = menu.shown().iter().map(|i| &i.pick).cloned().collect();
+    assert!(
+        all.contains(&Pick::Setting("most_credits".into())),
+        "{all:?}"
+    );
+    assert!(!all.contains(&Pick::Setting("notify".into())));
+    t.0.menu = None;
+    t.0.command("settings zebra");
+    assert!(t.0.menu.is_none());
+}
+
+#[test]
 fn leaving_takes_two_breaks() {
     let mut t = T::new();
     t.0.typed("x", 1);

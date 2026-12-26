@@ -560,9 +560,26 @@ impl Chat {
             // Naming one shows it; only a key or a click on it turns it.
             key.clone_into(&mut self.setting);
             self.ask(Ask::Settings { show: true });
-        } else {
+        } else if known.is_some() || key == CONTEXT || !self.seek_setting(rest) {
             self.pick_setting(key);
         }
+    }
+
+    /// Shows the settings that have these words in them. `false` where there is none.
+    fn seek_setting(&mut self, words: &str) -> bool {
+        self.setting.clear();
+        self.offer_settings();
+        let Some(m) = &mut self.menu else {
+            return false;
+        };
+        for c in words.chars() {
+            m.seek(Some(c));
+        }
+        let some = !m.shown().is_empty();
+        if !some {
+            self.menu = None;
+        }
+        some
     }
 }
 

@@ -122,6 +122,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("version", "status"),
     ("pull", "pr"),
     ("pr-comments", "pr"),
+    ("tree", "intents"),
     ("todo", "intents"),
     ("todos", "intents"),
     ("reasoning", "effort"),
@@ -214,6 +215,11 @@ mod tests {
         for (_, to) in ALIASES {
             assert!(BUILTINS.iter().any(|b| b.name == *to), "{to}");
         }
+    }
+
+    #[test]
+    fn the_tree_goes_by_its_name() {
+        assert_eq!(known("tree"), Some("intents"));
     }
 
     #[test]
