@@ -182,7 +182,7 @@ On the page with the settings the arrows go from one to the next, Left and Right
 
 - **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
 - **`/resume`** has the sessions that you held in Copilot CLI too, marked as such. Picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. They are looked for in `~/.copilot`, or in `COPILOT_HOME`.
-- **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
+- **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, which takes the reviews and the sessions under it along. The one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
 - **`/compact WHAT TO KEEP`** puts the conversation aside to free up context, with a summary in its place. `/compact with TEXT` puts your own words there, `/compact show` lets you look over the summary first, and `/compact part` takes only a part.
