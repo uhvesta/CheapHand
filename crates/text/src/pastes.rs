@@ -4,11 +4,15 @@
 //! lines, so that nothing in the text itself can end it. In the message box a word stands for it,
 //! `[Pasted 60 lines]`, which the box handles as one thing. The blanks in the word are ones that no
 //! line breaks at, so nobody types it by accident.
+//!
+//! A picture of this machine has such a word too, `[Picture shot.png]`, in place of its path, which
+//! is long and says little where it is one from the clipboard.
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::images::{image_word, images_in};
 use crate::words::count;
 
 const HEAD: &str = "<pasted lines=\"";
@@ -17,6 +21,9 @@ const END: &str = "\n</pasted>";
 const BLANK: &str = "\u{a0}";
 /// What each of them begins with.
 const WORD: &str = "[Pasted\u{a0}";
+const PICTURE: &str = "[Picture";
+/// What the names of files begin with that hold a picture from the clipboard.
+pub const FROM_CLIPBOARD: &str = "cheaphand-";
 
 /// A text with more characters goes into a file, and the model gets its beginning and the path.
 pub const LONG_PASTE: usize = 40_000;
@@ -229,6 +236,74 @@ pub struct Paste {
     pub text: Arc<str>,
 }
 
+impl Paste {
+    /// Its text is the path of a picture.
+    pub fn is_picture(&self) -> bool {
+        self.word.starts_with(PICTURE)
+    }
+
+    pub fn label(&self) -> String {
+        if self.is_picture() {
+            picture_label(&self.text)
+        } else {
+            paste_label(&self.text)
+        }
+    }
+
+    /// What it is in the message.
+    fn whole(&self) -> String {
+        if self.is_picture() {
+            image_word(&self.text)
+        } else {
+            paste_block(&self.text)
+        }
+    }
+
+    /// The same as plain text.
+    pub fn plain(&self) -> Cow<'_, str> {
+        if self.is_picture() {
+            Cow::Owned(image_word(&self.text))
+        } else {
+            Cow::Borrowed(&self.text)
+        }
+    }
+}
+
+/// What a pill says of the picture at `path`.
+fn picture_label(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.starts_with(FROM_CLIPBOARD) {
+        "Picture".to_owned()
+    } else {
+        format!("Picture {name}")
+    }
+}
+
+/// The message with a word for each picture that it names with its whole path, to be read.
+pub fn without_paths(message: &str) -> Cow<'_, str> {
+    if !message.contains('@') {
+        return Cow::Borrowed(message);
+    }
+    in_place_of_paths(message, |path| format!("[{}]", picture_label(path)))
+}
+
+fn in_place_of_paths(text: &str, mut each: impl FnMut(&str) -> String) -> Cow<'_, str> {
+    let mut out = Cow::Borrowed(text);
+    let mut all = images_in(text);
+    all.retain(|p| p.starts_with('/'));
+    // One path may begin with another.
+    all.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for path in all {
+        let word = each(&path);
+        for named in [format!("@\"{path}\""), format!("@{path}")] {
+            if out.contains(&named) {
+                out = Cow::Owned(out.replace(&named, &word));
+            }
+        }
+    }
+    out
+}
+
 /// Those of one message box.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pastes(Vec<Paste>);
@@ -236,9 +311,19 @@ pub struct Pastes(Vec<Paste>);
 impl Pastes {
     /// The word for `text`, which is kept.
     pub fn add(&mut self, text: &str) -> &str {
-        let known = self.0.iter().position(|p| *p.text == *text);
+        self.keep(text, &paste_label(text), false)
+    }
+
+    /// The word for the picture at `path`.
+    pub fn add_picture(&mut self, path: &str) -> &str {
+        self.keep(path, &picture_label(path), true)
+    }
+
+    fn keep(&mut self, text: &str, label: &str, picture: bool) -> &str {
+        let same = |p: &Paste| *p.text == *text && p.is_picture() == picture;
+        let known = self.0.iter().position(same);
         let at = known.unwrap_or_else(|| {
-            let label = paste_label(text).replace(' ', BLANK);
+            let label = label.replace([' ', '[', ']', '\n'], BLANK);
             let mut word = format!("[{label}]");
             let mut n = 1;
             while self.0.iter().any(|p| p.word == word) {
@@ -276,7 +361,7 @@ impl Pastes {
 
     /// Where the words are in what the box holds.
     pub fn spans(&self, boxed: &str) -> Vec<(Range<usize>, &Paste)> {
-        if self.0.is_empty() || !boxed.contains(WORD) {
+        if self.0.is_empty() || !(boxed.contains(WORD) || boxed.contains(PICTURE)) {
             return Vec::new();
         }
         let mut out: Vec<_> = self
@@ -304,23 +389,25 @@ impl Pastes {
 
     /// The message that the box stands for.
     pub fn whole(&self, boxed: &str) -> String {
-        self.change(boxed, |p| Cow::Owned(paste_block(&p.text)))
+        self.change(boxed, |p| Cow::Owned(p.whole()))
     }
 
     /// The same as plain text.
     pub fn plain(&self, boxed: &str) -> String {
-        self.change(boxed, |p| Cow::Borrowed(&p.text))
+        self.change(boxed, Paste::plain)
     }
 
     /// What the box holds for a message.
     pub fn boxed(&mut self, message: &str) -> String {
-        if !message.contains(HEAD) {
+        if !message.contains(HEAD) && !message.contains("@/") && !message.contains("@\"/") {
             return message.to_owned();
         }
         passages(message)
             .into_iter()
             .map(|p| match p {
-                Passage::Typed(t) => t.to_owned(),
+                Passage::Typed(t) => {
+                    in_place_of_paths(t, |p| self.add_picture(p).to_owned()).into_owned()
+                }
                 Passage::Pasted(p) => self.add(p.text).to_owned(),
             })
             .collect()

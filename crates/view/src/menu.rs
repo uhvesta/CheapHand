@@ -157,6 +157,7 @@ pub enum MachineWish {
 /// A line of a table of sessions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Row {
+    pub id: String,
     /// When it was used and begun, in milliseconds of Unix time, and in words.
     pub used: u64,
     pub created: u64,
@@ -203,6 +204,11 @@ pub struct SessionTable {
     pub(crate) looked: String,
     pub(crate) said: HashMap<String, String>,
     pub(crate) looks: bool,
+}
+
+/// Whether a word is the beginning of this id. A shorter one can be a word like any other.
+pub fn is_id(word: &str, id: &str) -> bool {
+    word.len() >= 4 && id.starts_with(word)
 }
 
 /// The source with the sessions of the folder that is asked from.
@@ -292,6 +298,8 @@ pub struct Menu {
     pub works: bool,
     /// What the user stopped in it.
     pub(crate) halted: Vec<Pick>,
+    /// What was asked for can only be the chosen line, which is to be taken right away.
+    pub sure: bool,
     /// It is a table of sessions.
     pub table: Option<SessionTable>,
 }
@@ -368,7 +376,7 @@ impl Menu {
         let mut out: Vec<_> = { self.items.iter() }
             .filter_map(|i| {
                 let r = i.row.as_deref().filter(|r| of(r))?;
-                let named = words.iter().all(|w| r.finds.contains(w));
+                let named = { words.iter() }.all(|w| r.finds.contains(w) || is_id(w, &r.id));
                 let said =
                     || matches!(&i.pick, Pick::Session { id, .. } if t.said.contains_key(id));
                 let near = if t.sort == Sort::Relevance { r.near } else { 0 };
@@ -448,6 +456,12 @@ impl Menu {
         {
             self.at = i;
         }
+    }
+
+    /// The id of the session that is chosen in a table.
+    pub fn session_id(&self) -> Option<&str> {
+        self.table.as_ref()?;
+        self.chosen()?.row.as_deref().map(|r| r.id.as_str())
     }
 
     /// Where in the chosen session it was said what is looked for.

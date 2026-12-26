@@ -5,9 +5,11 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use cheaphand_text::FROM_CLIPBOARD;
 
 pub(crate) fn set(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| !v.is_empty())
@@ -64,37 +66,125 @@ pub(crate) fn put(text: &str) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Writes the picture that is on the clipboard to a file, if there is one.
-pub(crate) fn picture(n: u64) -> Option<PathBuf> {
-    let to = std::env::temp_dir().join(format!("cheaphand-{}-{n}.png", std::process::id()));
-    if cfg!(target_os = "macos") {
-        let script = format!(
-            "set f to open for access POSIX file \"{}\" with write permission\ntry\nwrite (the clipboard as «class PNGf») to f\nclose access f\non error\nclose access f\nerror number 1\nend try",
-            to.display()
-        );
-        let done = Command::new("osascript")
-            .args(["-e", &script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if done.is_ok_and(|s| s.success()) {
-            return Some(to);
+/// Asks a Mac for the files that were copied, or writes the picture that was to the path it is
+/// given. Each line that it prints is the path of one.
+const MAC: &str = r#"
+function run(argv) {
+  ObjC.import("AppKit");
+  const board = $.NSPasteboard.generalPasteboard;
+  const kinds = $.NSArray.arrayWithObject($.NSClassFromString("NSURL"));
+  const only = $.NSDictionary.dictionaryWithObjectForKey(true, $.NSPasteboardURLReadingFileURLsOnlyKey);
+  const files = board.readObjectsForClassesOptions(kinds, only);
+  if (!files.isNil() && files.count > 0) {
+    const all = [];
+    for (let i = 0; i < files.count; i++) all.push(ObjC.unwrap(files.objectAtIndex(i).path));
+    return all.join("\n");
+  }
+  let data = board.dataForType("public.png");
+  if (data.isNil()) {
+    const other = board.dataForType("public.tiff");
+    const image = $.NSBitmapImageRep.imageRepWithData(other.isNil() ? $.NSData.data : other);
+    if (image.isNil()) return "";
+    data = image.representationUsingTypeProperties(4, $.NSDictionary.dictionary);
+  }
+  return data.writeToFileAtomically(argv[0], true) ? argv[0] : "";
+}
+"#;
+
+/// The files that a list of addresses names, as file managers copy them.
+fn files_of(list: &str) -> Vec<PathBuf> {
+    let lines = list
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("file://"));
+    lines.map(|p| unescaped(p).into()).collect()
+}
+
+/// The path in an address, where `%20` is a blank.
+fn unescaped(path: &str) -> String {
+    let mut out = Vec::new();
+    let mut rest = path.as_bytes();
+    let byte = |h: &[u8]| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok();
+    while let [first, more @ ..] = rest {
+        if *first == b'%'
+            && let Some(b) = more.get(..2).and_then(byte)
+        {
+            out.push(b);
+            rest = &more[2..];
+        } else {
+            out.push(*first);
+            rest = more;
         }
-        let _ = std::fs::remove_file(&to);
-        return None;
     }
-    let tools: [(&str, &[&str]); 2] = [
-        ("wl-paste", &["-t", "image/png"]),
-        (
-            "xclip",
-            &["-selection", "clipboard", "-t", "image/png", "-o"],
-        ),
-    ];
-    let data = tools.into_iter().find_map(|(program, args)| {
-        let mut c = Command::new(program);
-        let o = c.args(args).stderr(Stdio::null()).output().ok()?;
-        (o.status.success() && o.stdout.starts_with(b"\x89PNG")).then_some(o.stdout)
-    })?;
-    std::fs::write(&to, data).ok()?;
-    Some(to)
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What a program says, if it is there and has something to say.
+fn hear(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let mut c = Command::new(program);
+    let o = c.args(args).stderr(Stdio::null()).output().ok()?;
+    (o.status.success() && !o.stdout.is_empty()).then_some(o.stdout)
+}
+
+/// The files that are on the clipboard, or a new one with the picture that is.
+pub(crate) fn files() -> Vec<PathBuf> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let name = format!(
+        "{FROM_CLIPBOARD}{}.png",
+        now.unwrap_or_default().as_millis()
+    );
+    let to = std::env::temp_dir().join(name);
+    if cfg!(target_os = "macos") {
+        let to = to.display().to_string();
+        let said = hear("osascript", &["-l", "JavaScript", "-e", MAC, &to]);
+        let said = String::from_utf8(said.unwrap_or_default()).unwrap_or_default();
+        return said
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(Into::into)
+            .collect();
+    }
+    let ask = |kind: &str| {
+        hear("wl-paste", &["-n", "-t", kind])
+            .or_else(|| hear("xclip", &["-selection", "clipboard", "-t", kind, "-o"]))
+    };
+    let copied = ask("text/uri-list").and_then(|l| Some(files_of(&String::from_utf8(l).ok()?)));
+    if let Some(all) = copied.filter(|all| !all.is_empty()) {
+        return all;
+    }
+    let picture = ask("image/png").filter(|d| d.starts_with(b"\x89PNG"));
+    let keep = |data: Vec<u8>| {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut new = std::fs::OpenOptions::new();
+        // Others use the folder too.
+        let mut f = new.write(true).create_new(true).mode(0o600).open(&to)?;
+        f.write_all(&data)
+    };
+    match picture.map(keep) {
+        Some(Ok(())) => vec![to],
+        _ => Vec::new(),
+    }
+}
+
+/// Why there are none.
+pub(crate) fn no_files() -> &'static str {
+    if set("SSH_CONNECTION") || set("SSH_TTY") {
+        "Over ssh your clipboard isn't in reach. With cheaphand --host it is."
+    } else {
+        "There is no picture or file on the clipboard."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_files_are_named_as_they_are() {
+        let list =
+            "copy\r\nfile:///tmp/my%20shot.png\r\nfile:///tmp/%C3%A4%.txt\r\nhttps://a.b/c.png\r\n";
+        assert_eq!(
+            files_of(list),
+            [PathBuf::from("/tmp/my shot.png"), "/tmp/ä%.txt".into()]
+        );
+    }
 }

@@ -46,6 +46,7 @@ You can also run `gh auth login` in another shell while CheapHand is open: your 
 cheaphand                             # talk to it
 cheaphand "why does the build fail?"  # with a first message
 cheaphand -c                          # go on with the last session here
+cheaphand --resume                    # pick one from the list of all; with an ID, that one
 cheaphand --plan "move to Postgres"   # look around and write a plan first
 cheaphand --goal "all tests pass"     # work until a check finds this met
 cheaphand -w fix-tax "fix the tax"    # on a branch of its own, in a folder beside the repository
@@ -109,11 +110,11 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Enter while the model works | The message waits over the box for the next step, and another one joins it. Up takes it back to edit. [Commands and another model wait too](docs/commands.md#while-it-works) |
-| Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn |
+| Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn. Alt is Option on a Mac |
 | Ctrl-Q | Send once the turn is over |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
-| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
+| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that [Ctrl-V takes from the clipboard](#pictures). The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
 | Click | Open a command, a change or a thought, and close it with a click anywhere in it; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
@@ -138,6 +139,8 @@ What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 âˆ
 A key or a click answers a question only once it has been there for a moment, so one that was meant for something else approves nothing.
 
 <a id="long-pastes"></a>**Long pastes** are one pill in the message box, in the terminal and in the desktop app. The caret steps over it, Backspace takes all of it, and undo brings it back. The setting `paste_pill` says from how many lines on, 10 unless you change it; a hundred characters count as a line, and `0` never makes one. The model gets the text in place, in a block that nothing in the text can end. One of more than 40,000 characters goes into a file of the session's folder instead, which only you can open, and the model gets its first 40 lines, how long it is and the path, and reads there what it needs without asking. A copy of the message, `/find` and `/export` have all of it.
+
+<a id="pictures"></a>**Pictures and files** that you copied go into the message with Ctrl-V: one from a screenshot or a browser, or files from the Finder, several at once. In the desktop app it is Cmd-V on a Mac. In a terminal on a Mac it is Ctrl-V as well: with a picture copied, Terminal and Ghostty tell cheaphand nothing of a Cmd-V. Files that you copied come with Cmd-V too in Ghostty. A picture shows as a pill, such as `[Picture shot.png]`. Backspace takes it out, and Tab or a click opens it, where the desktop app shows the picture. Of other files the path goes in. With `--host`, and in a session on another machine, a picture is sent there. Over plain ssh cheaphand runs where your clipboard isn't, and says so.
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS).
 
@@ -184,7 +187,7 @@ On the page with the settings the arrows go from one to the next, Left and Right
 ## Going back, branching off and summing up
 
 - **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
-- **`/resume`** has every session in one table, whatever folder it is of: those of the folder you are in come first, then those of the same repository, and in each the last used. Type to find one by its name, its folder or what was said in it. Left and Right go through the sources, such as this folder, cheaphand, Copilot CLI and your other machines, and Tab orders them by when they were used or created.
+- **`/resume`** has every session in one table, whatever folder it is of: those of the folder you are in come first, then those of the same repository, and in each the last used. Type to find one by its name, its folder or what was said in it. Left and Right go through the sources, such as this folder, cheaphand, Copilot CLI and your other machines, and Tab orders them by when they were used or created. Under the table is the ID of the chosen one, which Ctrl-Y copies; `/resume ID` opens that session right away, and so does `cheaphand -r ID`. `/status` tells the ID of the session you are in, and `/copy id` copies it. `cheaphand --resume` opens with the list.
   - The sessions of Copilot CLI, and of other programs that keep theirs in `~/.copilot` or `COPILOT_HOME`, are among them from the start, and in the desktop app's Ctrl-K too. Nothing has to be imported: picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. One that can't be opened says why. The other way round, `copilot` leaves cheaphand's sessions out of its own list; `copilot --resume=ID` opens one all the same.
 - **`/app`** opens what you are in in the GitHub Copilot app: the pull request, or else the session itself. `/app MESSAGE` begins a new session there, in the same repository and branch, once you say yes to it in the app. In the desktop window it is in the menu of each session too. Go on in one of the two at a time.
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, which takes the reviews and the sessions under it along. The one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.

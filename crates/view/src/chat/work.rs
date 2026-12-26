@@ -501,6 +501,12 @@ pub fn of_agent(session: &str, call: &str, wish: Effect) -> Option<Effect> {
             Command::Abort => Command::Halt {
                 agent: call.to_owned(),
             },
+            c @ (Command::TakeBack { .. } | Command::Unqueue { .. } | Command::Force) => {
+                Command::Within {
+                    agent: call.to_owned(),
+                    command: Box::new(c),
+                }
+            }
             // The session knows the question by its id, whoever asks it.
             c @ (Command::Answer { .. } | Command::Reply { .. }) => c,
             _ => return None,

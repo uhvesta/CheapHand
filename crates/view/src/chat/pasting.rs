@@ -1,9 +1,11 @@
 //! Long texts that are pasted into the message box, where a word stands for each.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use cheaphand_text::{
-    Paste, Pastes, change_pastes, dropped_image, image_word, lines_of, recount_pastes,
+    Paste, Pastes, change_pastes, dropped_image, dropped_images, file_word, image_word, is_image,
+    lines_of, recount_pastes,
 };
 
 use super::{Chat, Effect};
@@ -34,8 +36,16 @@ impl Chat {
 
     /// What pasting `text` puts into the message box: the text itself, or the word for a long one.
     pub fn pasted(&mut self, text: &str) -> String {
+        if let Some(all) = dropped_images(text) {
+            return self.files(&all);
+        }
         if let Some(path) = dropped_image(text) {
-            return format!("{} ", image_word(&path));
+            // A path from the home folder says enough by itself, and only a whole one can be kept.
+            return if path.starts_with('/') {
+                format!("{} ", self.pastes.add_picture(&path))
+            } else {
+                format!("{} ", image_word(&path))
+            };
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if self.is_long_paste(&text) {
@@ -43,6 +53,19 @@ impl Chat {
         } else {
             text
         }
+    }
+
+    /// What files are in the message box: pictures so that they are sent along, and of others the path.
+    pub fn files(&mut self, files: &[PathBuf]) -> String {
+        let mut word = |f: &PathBuf| {
+            let f = f.display().to_string();
+            if is_image(&f) {
+                self.pastes.add_picture(&f).to_owned()
+            } else {
+                file_word(&f)
+            }
+        };
+        files.iter().map(|f| word(f) + " ").collect()
     }
 
     /// Those that the message in the box has.
@@ -123,7 +146,7 @@ impl Chat {
             return self
                 .flash("That is too long to edit here. The message has all of it as it is.");
         }
-        let text = p.text.to_string();
+        let text = p.plain().into_owned();
         self.put(text);
     }
 

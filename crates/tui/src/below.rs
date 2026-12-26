@@ -5,6 +5,7 @@ use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, plural};
 use cheaphand_view::{Chat, Menu};
 
+use crate::keys::named;
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of};
 use crate::panel::{mark_more, names, row};
 use crate::screen::Screen;
@@ -39,9 +40,9 @@ impl Screen {
             self.hits.extend(hits);
             lines
         } else if self.shows_keys {
-            keys(width)
+            keys(width, self.mac)
         } else {
-            let (lines, hits) = waits(&self.chat, width);
+            let (lines, hits) = waits(&self.chat, width, self.mac);
             self.hits.extend(hits);
             lines
         };
@@ -137,11 +138,12 @@ impl Screen {
         let free = room.saturating_sub(wide(&left) + wide(&right) + 2);
         let mut keys = Line::default();
         for (key, does) in self.helps() {
-            if keys.width() + width_of(key) + width_of(does) + 4 > free {
+            let key = named(key, self.mac);
+            if keys.width() + width_of(&key) + width_of(does) + 4 > free {
                 break;
             }
             keys.add(" · ", QUIET);
-            keys.add(*key, QUIET.bold());
+            keys.add(key, QUIET.bold());
             keys.add(format!(" {does}"), QUIET);
         }
         if keys.width() > 0 {
@@ -327,7 +329,7 @@ impl Screen {
 }
 
 /// What waits, each with when it is its turn, and the keys for it.
-fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
+fn waits(c: &Chat, width: usize, mac: bool) -> (Vec<Line>, Vec<Hit>) {
     const PAD: usize = 7;
     let (mut out, mut hits) = (Vec::new(), Vec::new());
     let all = c.line();
@@ -364,7 +366,7 @@ fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
         let back = if all.len() > 1 { "the last" } else { "it" };
         let mut keys = vec![why, format!("↑ takes {back} back to edit")];
         if c.ready {
-            keys.push(format!("Alt-M {now}"));
+            keys.push(format!("{} {now}", named("Alt-M", mac)));
         }
         // What the keys do has to be readable whole.
         let mut line = String::new();
@@ -448,7 +450,7 @@ fn apart(left: &[(String, Look)], right: &[(String, Look)], width: usize) -> Lin
 }
 
 /// The keys at a glance, in as many columns as there is room for.
-fn keys(width: usize) -> Vec<Line> {
+fn keys(width: usize, mac: bool) -> Vec<Line> {
     const KEYS: [(&str, &str); 25] = [
         ("/", "commands"),
         ("@", "name a file"),
@@ -485,7 +487,7 @@ fn keys(width: usize) -> Vec<Line> {
             for (i, (key, about)) in KEYS.iter().skip(r).step_by(rows).enumerate() {
                 let pad = (i * WIDE).saturating_sub(l.width());
                 l.add(" ".repeat(pad), TEXT);
-                l.add(format!("  {key:<12} "), ACCENT);
+                l.add(format!("  {:<12} ", named(key, mac)), ACCENT);
                 l.add(*about, QUIET);
             }
             l

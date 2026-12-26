@@ -120,6 +120,11 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     if prompt.trim().is_empty() {
         return Err(Stop::usage("The message is empty"));
     }
+    if t.lists() {
+        return Err(Stop::usage(
+            "-p has no list to pick from: name the session, as cheaphand -r ID; cheaphand sessions --all has them",
+        ));
+    }
     let (resume, cwd) = pick_session(h, t)?;
     let s = Start {
         env: h.env.clone(),

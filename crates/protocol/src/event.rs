@@ -544,8 +544,8 @@ pub enum Event {
     Sent {
         at: u64,
     },
-    /// The message before this is for the sub-agent's turn at work, and the model hasn't read it yet.
-    /// What waits for the session itself is in [`Event::Queue`].
+    /// Only an older server on another machine says it: the message before this is for the
+    /// sub-agent's turn at work, and the model hasn't read it yet. Now that is in [`Event::Queue`].
     Waits,
     /// The model reads the first of those messages now.
     Heard,
@@ -615,6 +615,7 @@ impl Event {
                 | Self::Delta { .. }
                 | Self::Answer { .. }
                 | Self::Thinking { .. }
+                | Self::Queue { .. }
                 | Self::Busy
                 | Self::Idle { .. }
                 | Self::Error { .. }

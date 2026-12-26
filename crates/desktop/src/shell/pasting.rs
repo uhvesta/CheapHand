@@ -2,19 +2,19 @@
 //! card over it, and in the conversation.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cheaphand_text::{LONG_PASTE, image_word, is_image, lines_of, paste_label, plural};
+use cheaphand_text::{LONG_PASTE, file_word, lines_of, plural, without_paths};
 use cheaphand_view::{Chat, Entry, Painted, clean, guess};
 use gpui::base::Textarea;
 use gpui::base::input::{Copy, Cut, InlineToken, InputContent, Paste, TextareaState};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, Focusable,
-    FontWeight, HighlightStyle, SharedString, StyledText, UniformListScrollHandle, Window, div, px,
-    uniform_list,
+    FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText, UniformListScrollHandle,
+    Window, div, img, px, uniform_list,
 };
 
 use super::entries::text;
@@ -63,11 +63,12 @@ fn rows(text: &str, wide: usize) -> Vec<Range<usize>> {
     out
 }
 
-/// How a message names files: the pictures so that they are sent along.
-fn words_for(files: &[PathBuf]) -> String {
+/// What stands for files in the message box: a pill for a picture, and of others the path.
+fn words_for(c: &Chat, files: &[PathBuf]) -> String {
     let word = |f: &PathBuf| {
         let f = f.display().to_string();
-        if is_image(&f) { image_word(&f) } else { f }
+        let word = c.pastes().word_of(&f).map(str::to_owned);
+        word.unwrap_or_else(|| file_word(&f))
     };
     files.iter().map(|f| word(f) + " ").collect()
 }
@@ -76,8 +77,7 @@ fn words_for(files: &[PathBuf]) -> String {
 fn content(c: &Chat, text: &str) -> InputContent {
     let mut out = InputContent::new(text.to_owned());
     for (at, p) in c.pastes().spans(text) {
-        let token =
-            InlineToken::new(p.word.clone(), p.word.clone()).with_label(paste_label(&p.text));
+        let token = InlineToken::new(p.word.clone(), p.word.clone()).with_label(p.label());
         // One that the box refuses is a word like others, which stands for the text all the same.
         out = out.clone().with_token(at, token).unwrap_or(out);
     }
@@ -223,9 +223,9 @@ impl Shell {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if let Some(words) = self.pictures_in(&item, window, cx) {
+        if let Some(files) = self.files_in(&item, window, cx) {
             cx.stop_propagation();
-            return self.put_words(beside, &words, window, cx);
+            return self.put_files(beside, files, window, cx);
         }
         let Some(text) = item.text() else {
             return;
@@ -247,35 +247,32 @@ impl Shell {
         }
     }
 
-    /// The words for the pictures and files on the clipboard, if that is what it has.
-    fn pictures_in(
+    /// The files that were copied, or one with the picture that was, if that is what the clipboard
+    /// has. None of them where that can't be kept, which it says.
+    fn files_in(
         &mut self,
         item: &ClipboardItem,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<Vec<PathBuf>> {
         let mut picture = None;
         for e in item.entries() {
             match e {
-                ClipboardEntry::ExternalPaths(files) => return Some(words_for(files.paths())),
+                ClipboardEntry::ExternalPaths(files) => return Some(files.paths().to_vec()),
                 ClipboardEntry::String(_) => return None,
                 ClipboardEntry::Image(i) => picture = picture.or(Some(i)),
             }
         }
         let i = picture?;
-        let kind = i.format.extension();
-        let file = if is_image(&format!("it.{kind}")) {
-            self.desktop
-                .picture(&i.bytes, kind)
-                .map_err(|e| format!("The picture can't be kept: {e}"))
-        } else {
-            Err(format!("Pictures of the kind {kind} can't be sent."))
-        };
-        Some(match file {
-            Ok(file) => words_for(&[file]),
-            Err(why) => {
-                self.send(Action::Say(why), window, cx);
-                String::new()
+        Some(match self.desktop.picture(&i.bytes, i.format.extension()) {
+            Ok(file) => vec![file],
+            Err(e) => {
+                self.send(
+                    Action::Say(format!("The picture can't be kept: {e}.")),
+                    window,
+                    cx,
+                );
+                Vec::new()
             }
         })
     }
@@ -289,20 +286,23 @@ impl Shell {
     ) {
         let beside = self.writes_in(window, cx) == Some(true);
         if beside || !self.hidden {
-            self.put_words(beside, &words_for(files.paths()), window, cx);
+            self.put_files(beside, files.paths().to_vec(), window, cx);
         }
     }
 
-    fn put_words(
+    fn put_files(
         &mut self,
         beside: bool,
-        words: &str,
+        files: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.act_in(beside, Do::Files(files.clone()), window, cx);
+        let words = |d: &Desk| chat(d, beside).map(|c| words_for(c, &files));
+        let words = self.store.with_state(words).unwrap_or_default();
         let m = self.box_of(beside).clone();
         m.read(cx).focus_handle(cx).focus(window, cx);
-        m.update(cx, |m, cx| m.replace(words.to_owned(), window, cx));
+        m.update(cx, |m, cx| m.replace(words, window, cx));
     }
 
     /// What was copied out of a message box has the texts and not their words.
@@ -397,6 +397,19 @@ impl Shell {
         .text_size(px(12.5))
         .line_height(px(ROW))
         .text_color(l.quiet);
+        let picture = p.is_picture();
+        let body = if picture {
+            let file: Arc<Path> = Path::new(&*p.text).into();
+            // One that isn't there any more shows its path all the same.
+            img(file)
+                .mx_3()
+                .max_h(px(ROW * ROWS as f32))
+                .max_w_full()
+                .object_fit(ObjectFit::ScaleDown)
+                .into_any_element()
+        } else {
+            body.into_any_element()
+        };
         let does = |it: Do| {
             self.sends(
                 move || {
@@ -439,11 +452,7 @@ impl Shell {
                     .items_center()
                     .gap_2()
                     .text_size(px(13.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(paste_label(&p.text)),
-                    )
+                    .child(div().font_weight(FontWeight::MEDIUM).child(p.label()))
                     .child(
                         div()
                             .flex_1()
@@ -451,10 +460,13 @@ impl Shell {
                             .truncate()
                             .text_size(px(12.))
                             .text_color(l.faint)
-                            .child(if p.text.chars().nth(LONG_PASTE).is_some() {
+                            .child(if picture {
+                                p.text.to_string()
+                            } else if p.text.chars().nth(LONG_PASTE).is_some() {
                                 "The model gets its beginning, and reads the rest as it needs it"
+                                    .to_owned()
                             } else {
-                                "The model gets all of it"
+                                "The model gets all of it".to_owned()
                             }),
                     )
                     .child(
@@ -477,7 +489,11 @@ impl Shell {
                     .gap_2()
                     .child(button(
                         "put-paste",
-                        "Put it in the message",
+                        if picture {
+                            "Write its path"
+                        } else {
+                            "Put it in the message"
+                        },
                         Do::PutPaste { whole: true },
                     ))
                     .child(button(
@@ -507,7 +523,7 @@ impl Shell {
             n += 1;
             match name {
                 None => {
-                    let t = clean(t);
+                    let t = clean(&without_paths(t)).into_owned();
                     // The end of its first line goes with the pill before it, and its last line with
                     // the one behind.
                     let (first, rest) =

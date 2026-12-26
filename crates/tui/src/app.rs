@@ -40,7 +40,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use crate::both::{Both, Who};
 use crate::keys::{Act, help};
 use crate::machines::{Machines, short};
-use crate::screen::Screen;
+use crate::screen::{Screen, on_a_mac};
 use crate::status::Status;
 use crate::theme::{Backdrop, Theme};
 use crate::tree::{Planner, To, Want};
@@ -63,6 +63,8 @@ pub struct Start {
     pub opening: OpenSession,
     /// The session to go on with, or empty.
     pub resume: String,
+    /// Show all sessions first, to go on with one of them.
+    pub lists: bool,
     /// The first message, or empty. It may be a slash command.
     pub message: String,
     /// How a time, in milliseconds of Unix time, is written on this machine.
@@ -287,7 +289,6 @@ struct App {
     /// Stops the session that is on its way to another machine.
     stop: Stop,
     notices: u64,
-    pictures: u64,
     titled: String,
     leaving: Option<Leaving>,
     /// The kind of chat whose prompt is to be written in the user's editor.
@@ -323,8 +324,11 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     chat.host = st.place.name();
     chat.clock = Some(st.clock);
     let said = history_of(&st.home, &mut chat);
-    chat.keys_help = help();
+    chat.keys_help = help(on_a_mac());
     chat.open(&st.resume);
+    if st.lists {
+        chat.list_sessions();
+    }
     if !st.message.is_empty() {
         chat.typed(&st.message, st.message.len());
         chat.submit(false);
@@ -367,7 +371,6 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         hauls,
         stop: Stop::default(),
         notices: 0,
-        pictures: 0,
         titled: String::new(),
         leaving: None,
         writes: None,
@@ -659,7 +662,7 @@ impl App {
         chat.now = old.now;
         chat.settings = old.settings.clone();
         chat.clock = Some(self.st.clock);
-        chat.keys_help = help();
+        chat.keys_help = help(on_a_mac());
         self.said = history_of(&self.st.home, &mut chat);
         chat.go_on_telling(old);
         chat.open(session);
@@ -867,6 +870,8 @@ impl App {
             Event::Paste(t) if self.tree.is_open() => self.tree.paste(&t),
             Event::Key(k) => return self.both.key(k),
             Event::Mouse(m) => self.both.mouse(m),
+            // All that some terminals send for Command-V where a picture was copied.
+            Event::Paste(t) if t.is_empty() => return Act::Picture,
             Event::Paste(t) => self.both.front().paste(&t),
             Event::FocusGained => self.both.main.chat.look(true),
             Event::FocusLost => self.both.main.chat.look(false),
@@ -1063,14 +1068,11 @@ impl App {
     }
 
     fn picture(&mut self) {
-        self.pictures += 1;
-        match clipboard::picture(self.pictures) {
-            Some(path) => self.front().paste(&path.display().to_string()),
-            None => self
-                .front()
-                .chat
-                .flash("There is no picture on the clipboard."),
+        let files = clipboard::files();
+        if files.is_empty() {
+            return self.front().chat.flash(clipboard::no_files());
         }
+        self.front().paste_files(&files);
     }
 }
 

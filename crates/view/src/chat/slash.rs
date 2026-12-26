@@ -845,13 +845,17 @@ impl Chat {
                 }
                 text.map(|t| (t, "the last output"))
             }
+            "id" => {
+                let id = Some(self.session.clone()).filter(|s| !s.is_empty());
+                id.map(|id| (id, "the session's ID"))
+            }
             "command" => latest
                 .filter_map(|e| e.call())
                 .find(|c| c.is_shell())
                 .map(|c| (c.args.clone(), "the last command")),
             _ => {
                 return self
-                    .error("/copy takes code, output or command, a number for an earlier answer, or nothing for the last one.");
+                    .error("/copy takes code, output, command or id, a number for an earlier answer, or nothing for the last one.");
             }
         };
         match found {

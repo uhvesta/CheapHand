@@ -231,6 +231,7 @@ async fn what_is_wrong_is_said() {
         (&["-p", " "][..], 2, "The message is empty"),
         (&["-c", "-p", "x"], 2, "no session to continue"),
         (&["-r", "zz", "-p", "x"], 2, "No session starts with zz"),
+        (&["-p", "x", "--resume"], 2, "name the session"),
         (&["-C", "/nowhere", "sessions"], 2, "no folder /nowhere"),
         (&["config", "colour"], 2, "no setting \"colour\""),
         (&["config", "effort", "a", "b"], 0, ""),

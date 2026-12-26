@@ -1,6 +1,7 @@
 //! What the user said that hasn't happened yet: how it shows, and how it is taken back or sent now.
 
 use cheaphand_protocol::{Command, Queued, Waits};
+use cheaphand_text::without_paths;
 
 use super::{Chat, Next};
 use crate::entry::{Call, CallState, Entry};
@@ -75,6 +76,11 @@ const IN_ORDER: &[&str] = &[
     "effort",
 ];
 
+/// A message or command as it is read.
+fn shown(text: &str) -> String {
+    plain_command(&without_paths(text)).into_owned()
+}
+
 impl Chat {
     /// All that waits, in the order in which it happens.
     pub fn line(&self) -> Vec<Waiting> {
@@ -92,7 +98,7 @@ impl Chat {
             which: Which::There(q.id),
             text: match &q.what {
                 Waits::Model { model, effort } => self.switch_named(model, effort),
-                _ => plain_command(&q.text).into_owned(),
+                _ => shown(&q.text),
             },
             when: if q.what == Waits::Step && i < steps {
                 When::Step
@@ -103,7 +109,7 @@ impl Chat {
         });
         let behind = self.behind.iter().enumerate().map(|(i, b)| Waiting {
             which: Which::Behind(i),
-            text: plain_command(&b.0).into_owned(),
+            text: shown(&b.0),
             when: When::After,
             own: true,
         });

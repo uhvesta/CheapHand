@@ -179,7 +179,7 @@ Commands all take `session`:
 | `session.take_back` | `id` (optional) | The same, and `taken_back` brings its text to the client that asked. Without `id` it is what the user said last |
 | `session.later` | `line`, `then` (commands, each with its `method` without `session.`, optional) | Does something once all that was said before it is done: the commands in `then`, or without any, `due` tells the client that asked to do it. `line` is what the list shows |
 | `session.done` | `id` | Says that what was due is done. Nothing after it goes on before that |
-| `session.force` | | Goes on with what waits right now: the turn is stopped with its commands, and so is a summary that is being written. Sub-agents go on in the background |
+| `session.force` | | Goes on with what waits right now: the turn is stopped with its commands, and so is a summary that is being written. Sub-agents go on in the background. This, `take_back` and `unqueue` also work in a session that an agent handed off, while it works for that one |
 | `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for. `intent` in a chat of that kind starts the skill of that name: its answer has the spec, which becomes the `draft` of the session's intent. In a session that has an [intent](#intents) it becomes that |
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
 | `session.reply` | `id`, and `text`, or `filled` where the question has `fields`: by the `key` of each its answers, as a list of texts. `how` is `decline` or `cancel` where there is no answer; the agent hears which | Answers a `question` event |
@@ -306,11 +306,13 @@ All it does comes to the session that handed it off with `agent`, the id of the 
   afterwards it goes on with its conversation, and whoever started it isn't told.
 - `session.report {agent}`: tells whoever started it what the sub-agent said last. With the
   sub-agent's own id as `session`, no `agent` is needed.
+- `session.within {agent, command}`: does something with what waits for it while it works: `command` is `take_back`, `unqueue` or `force`, with its `method` and fields.
 - `session.halt {agent}`: stops it, and those under it. Whoever started it goes on, and hears that
   its user did that.
 
 It can also be opened by its own id, and then the same comes without `agent`. While it works,
-`session.prompt` there is a message at its next step, `session.abort` stops it, and
+`session.prompt` there is a message at its next step, `session.take_back`, `session.unqueue` and
+`session.force` do with it what they always do, `session.abort` stops it, and
 `session.answer` answers what it asks. Anything else is refused until it is done. One that has given
 its result goes on by itself, as any session does, once somebody opens it or writes in it: a client
 that watched it work gets `stopped` and `unheard`, and opens it again.

@@ -106,7 +106,7 @@ pub(crate) struct Spot {
 }
 
 /// Whether the terminal is one of a Mac, also where this runs elsewhere and iTerm says so.
-fn on_a_mac() -> bool {
+pub(crate) fn on_a_mac() -> bool {
     let is = |name, value| std::env::var(name).is_ok_and(|v| v == value);
     cfg!(target_os = "macos")
         || is("LC_TERMINAL", "iTerm2")
@@ -153,6 +153,9 @@ impl Screen {
 
     /// What is left to do for the program around this.
     pub fn effects(&mut self) -> Vec<Effect> {
+        if self.chat.menu.as_ref().is_some_and(|m| m.sure) {
+            self.chat.choose();
+        }
         let mut out = Vec::new();
         for e in self.chat.effects() {
             match e {

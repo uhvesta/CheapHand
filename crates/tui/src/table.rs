@@ -192,6 +192,13 @@ pub(crate) fn table(
         // The table stays where it is from line to line.
         tail.resize(if width < 100 { 2 } else { 1 }, Line::default());
         tail.insert(0, Line::default());
+        if let Some(id) = m.session_id() {
+            let mut l = Line::of(format!("  ID {id}"), QUIET);
+            if l.width() + 20 < width {
+                l.add("  Ctrl-Y copies it", FAINT);
+            }
+            tail.push(l);
+        }
     }
     let n = room
         .saturating_sub(p.lines.len() + tail.len())

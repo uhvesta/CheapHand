@@ -252,6 +252,26 @@ fn a_sub_agent_is_talked_to_in_its_own_conversation() {
         },
     });
     assert!(wants(&mut c).contains(&says));
+    // It waits there until the next step, and can be taken back or sent now.
+    let waits = Queued {
+        id: 2,
+        text: "try the other door".into(),
+        ..Queued::default()
+    };
+    let list = vec![waits];
+    c.agent_did_so(None, Event::Queue { list, held: false });
+    assert_eq!(c.line().len(), 1);
+    c.force();
+    let within = |command| {
+        Effect::Ask(Ask::Command {
+            session: S.into(),
+            command: Command::Within {
+                agent: "a".into(),
+                command: Box::new(command),
+            },
+        })
+    };
+    assert_eq!(wants(&mut c), [within(Command::Force)]);
     // What is for the session does nothing there.
     c.typed("/model m3", 9);
     c.submit(false);

@@ -55,7 +55,7 @@ async fn session_of(
         return Ok((String::new(), far.folder(named)));
     }
     let all = c.sessions("").await?.sessions;
-    if let Some(start) = &t.resume {
+    if let Some(start) = t.named() {
         let id = one_of(all.iter().map(|s| s.id.as_str()), start)?;
         let cwd = all.iter().find(|s| s.id == id).map(|s| s.cwd.clone());
         return Ok((id, cwd.unwrap_or_default()));
@@ -187,6 +187,7 @@ pub(crate) async fn run(env: Env, t: &Task) -> Result<ExitCode, Stop> {
         cwd,
         opening,
         resume,
+        lists: t.lists(),
         message: first_message(t),
         theme: theme.to_owned(),
         clock: cheaphand_core::clock,

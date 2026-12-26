@@ -63,7 +63,7 @@ impl T {
     fn new() -> Self {
         let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
         c.now = 10_000;
-        c.keys_help = crate::keys::help();
+        c.keys_help = crate::keys::help(false);
         c.open("");
         let mut t = Self {
             s: Screen::new(c, Theme::dark(true)),
@@ -71,6 +71,7 @@ impl T {
             copied: Vec::new(),
             asked: Vec::new(),
         };
+        t.s.mac = false;
         t.on(Event::Ready {
             model: "gpt-x".into(),
             effort: "high".into(),
@@ -986,6 +987,8 @@ fn the_table_of_sessions() {
     t.check("only Copilot CLI's, by when they were used, one that can't be opened chosen");
     t.press(KeyCode::Enter);
     assert!(t.s.chat.menu.is_some(), "it can't be opened");
+    t.ctrl('y');
+    assert_eq!(t.copied, ["c2"]);
     t.press(KeyCode::Right);
     t.write("yeast");
     t.check("found by what was said in it");
@@ -1739,9 +1742,20 @@ fn what_waits_is_sent_now_or_taken_back_by_key_and_click() {
         (last(&mut t).as_str(), t.s.editor.text()),
         ("session.force", "")
     );
-    t.press(KeyCode::Char('5'));
+    for before in ["5", "5 "] {
+        t.write(before);
+        t.press(KeyCode::Char('µ'));
+        let typed = format!("{before}µ");
+        assert_eq!((last(&mut t).as_str(), t.s.editor.text()), ("", &*typed));
+        t.key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    }
+    t.write("stop that");
     t.press(KeyCode::Char('µ'));
-    assert_eq!((last(&mut t), t.s.editor.text()), (String::new(), "5µ"));
+    let asked = std::mem::take(&mut t.asked);
+    assert_eq!(asked[0].0, "session.prompt");
+    assert_eq!(asked[1].0, "session.force");
+    let all = t.rows().join("\n");
+    assert!(all.contains("Option-M sends now"), "{all}");
     t.key(KeyCode::Char('u'), KeyModifiers::CONTROL);
     t.s.mac = false;
     t.press(KeyCode::Up);

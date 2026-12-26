@@ -1,13 +1,15 @@
 //! The servers of this computer and of others, and the files beside them.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use cheaphand_client::{Fleet, Hush, News, Place, Said, Stop, Told, ssh_names};
 use cheaphand_protocol::{Haul, Take};
+use cheaphand_text::is_image;
 use cheaphand_view::Notice;
 use serde_json::Value;
 use tca::{BoxFuture, Sender};
@@ -229,7 +231,27 @@ impl Desktop for LiveDesktop {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
         new.open(&to)?.write_all(data)?;
-        Ok(to)
+        if is_image(&to.to_string_lossy()) {
+            return Ok(to);
+        }
+        // Models take a few kinds only, and some programs on a Mac copy another one.
+        let png = to.with_extension("png");
+        let made = Command::new("sips")
+            .args(["-s", "format", "png"])
+            .arg(&to)
+            .arg("--out")
+            .arg(&png)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_file(&to);
+        if made.is_ok_and(|s| s.success()) {
+            Ok(png)
+        } else {
+            Err(io::Error::other(format!(
+                "pictures of the kind {kind} can't be sent"
+            )))
+        }
     }
 
     fn say(&self, cwd: &str, text: &str) {

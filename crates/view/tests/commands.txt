@@ -166,7 +166,7 @@
     while it works, while it is summarized, helper: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
     side, intent: copied "They are still there." | (Copied an earlier answer.)
 /copy that
-    always: ! /copy takes code, output or command, a number for an earlier answer, or nothing for the last one.
+    always: ! /copy takes code, output, command or id, a number for an earlier answer, or nothing for the last one.
 /find zebra
     always: (Nothing here says "zebra".)
 /find numbers

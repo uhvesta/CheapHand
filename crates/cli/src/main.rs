@@ -271,12 +271,12 @@ fn review(
 /// too, and goes on there.
 pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop> {
     let all = list_sessions(&h.config.home);
-    if let Some(start) = &t.resume {
+    if let Some(start) = t.named() {
         let known = all.iter().map(|s| s.id.as_str());
-        if known.clone().all(|id| !id.starts_with(start.as_str())) {
+        if known.clone().all(|id| !id.starts_with(start)) {
             // Copilot CLI may have it, and then this goes on in a copy.
             let theirs = list_foreign(&h.env, &h.config.home, &all);
-            let of = theirs.iter().filter(|f| f.id.starts_with(start.as_str()));
+            let of = theirs.iter().filter(|f| f.id.starts_with(start));
             if of.clone().count() > 0 {
                 let id = one_of(of.map(|f| f.id.as_str()), start)?;
                 let copy = copy_foreign(&h.env, &h.config.home, &id)?;

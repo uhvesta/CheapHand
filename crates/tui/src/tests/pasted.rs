@@ -195,3 +195,36 @@ fn a_key_in_a_message_of_a_megabyte_is_quick() {
     println!("a letter took {took:?}");
     assert!(took.as_millis() < 150, "{took:?}");
 }
+
+/// A picture that was copied or dropped is a pill too, and its path is what is sent.
+#[test]
+fn a_picture_is_a_pill_that_can_be_taken_out() {
+    let mut t = T::new();
+    t.write("Compare ");
+    t.s.paste_files(&["/tmp/cheaphand-17.png".into(), "/tmp/a list.txt".into()]);
+    t.s.paste("/tmp/my\\ shot.png ");
+    let two = "Compare [Picture] \"/tmp/a list.txt\" [Picture\u{a0}my\u{a0}shot.png] ";
+    assert_eq!(t.s.editor.text(), two);
+    t.check("pictures in the message box");
+    let whole = "Compare @/tmp/cheaphand-17.png \"/tmp/a list.txt\" @\"/tmp/my shot.png\" ";
+    assert_eq!(t.s.chat.message(), whole);
+    // One Backspace takes the blank and the next all of the picture.
+    t.press(KeyCode::Backspace);
+    t.press(KeyCode::Backspace);
+    let one = "Compare [Picture] \"/tmp/a list.txt\" ";
+    assert_eq!(t.s.editor.text(), one);
+    // Several can be dropped at once, and one twice is the same.
+    t.s.paste("/tmp/b.png '/tmp/my shot.png' /tmp/cheaphand-18.png");
+    let all = "[Picture\u{a0}b.png] [Picture\u{a0}my\u{a0}shot.png] [Picture,\u{a0}no.\u{a0}2] ";
+    assert_eq!(t.s.editor.text(), format!("{one}{all}"));
+    // Sent, it is read as in the box, and Up has it as it was.
+    t.press(KeyCode::Enter);
+    t.on(Event::User {
+        text: "See @/tmp/cheaphand-18.png and @\"/tmp/my shot.png\"".into(),
+    });
+    let rows = t.rows().join("\n");
+    assert!(
+        rows.contains("See [Picture] and [Picture my shot.png]"),
+        "{rows}"
+    );
+}
