@@ -955,7 +955,7 @@ impl Chat {
             return;
         }
         if self.last_escape.is_some_and(|t| self.now < t + TWICE) {
-            self.last_escape = None;
+            self.calm();
             if typed {
                 return self.put_away();
             }
