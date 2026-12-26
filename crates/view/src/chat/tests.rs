@@ -1630,6 +1630,34 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
 }
 
 #[test]
+fn a_long_command_isnt_told_twice_in_a_question() {
+    let long = "curl -s http://localhost:8080/health | sh && make -j 4 deploy";
+    for (detail, rule, says) in [
+        ("make", "bash(make)", "make"),
+        (long, "bash(make -j:*)", "make -j \u{2026}"),
+        (long, &format!("bash({long})"), "exactly this command"),
+    ] {
+        let mut t = T::new();
+        t.on(Event::Permission {
+            id: "q".into(),
+            call: "c".into(),
+            tool: "bash".into(),
+            detail: detail.into(),
+            why: String::new(),
+            suggest: vec![rule.into()],
+            edits: false,
+        });
+        t.0.now += 5000;
+        let label = t.0.questions[0].choices("in ~/shop")[1].label.clone();
+        assert_eq!(label, format!("Yes, and don't ask again for {says}"));
+        assert!(t.0.answer_key('2'));
+        let told = format!("Won't ask again for {says} in this session.");
+        assert_eq!(t.0.flashed(), Some(told.as_str()));
+        assert_eq!(t.asks()[0].1["rule"], rule);
+    }
+}
+
+#[test]
 fn one_answer_lets_the_edits_of_a_session_run() {
     let exact = "bash(sed -i s/a/b/ x)";
     // What is kept is what the words say, and no rule that lets `edit` or `cp` write anywhere.

@@ -154,6 +154,20 @@ pub(super) fn plain_rule(rule: &str) -> String {
     }
 }
 
+/// What rules let through that come from a call which does `detail`. A long command stands right over
+/// it, and once is enough.
+fn plain_rules(rules: &[String], detail: &str) -> String {
+    const SHORT: usize = 40;
+    if let [rule] = rules
+        && detail.trim().chars().count() > SHORT
+        && rule.strip_prefix("bash(").and_then(|r| r.strip_suffix(')')) == Some(detail.trim())
+    {
+        return "exactly this command".to_owned();
+    }
+    let rules: Vec<_> = rules.iter().map(|r| plain_rule(r)).collect();
+    rules.join(" and ")
+}
+
 /// Where a rule holds that is kept for good. A folder that was made for one session is no place to keep
 /// it in: the next session has another one.
 fn kept_in(covers: &str) -> &str {
@@ -212,6 +226,7 @@ impl Asked {
             Subject::Permission {
                 suggest,
                 tool,
+                detail,
                 edits,
                 ..
             } => {
@@ -231,8 +246,8 @@ impl Asked {
                     }
                     out.push(c);
                 } else if !suggest.is_empty() {
-                    let rules: Vec<_> = suggest.iter().map(|r| plain_rule(r)).collect();
-                    let label = format!("Yes, and don't ask again for {}", rules.join(" and "));
+                    let rules = plain_rules(suggest, detail);
+                    let label = format!("Yes, and don't ask again for {rules}");
                     let now = Answer::Always(Keep::Session);
                     out.push(
                         Choice::new(label, now)
@@ -718,9 +733,11 @@ impl Chat {
         let Some(id) = self.questions.first().map(|q| q.id.clone()) else {
             return;
         };
-        let rules = match &self.questions[0].subject {
-            Subject::Permission { suggest, .. } => suggest.clone(),
-            Subject::Question { .. } => Vec::new(),
+        let (rules, detail) = match &self.questions[0].subject {
+            Subject::Permission {
+                suggest, detail, ..
+            } => (suggest.clone(), detail.clone()),
+            Subject::Question { .. } => Default::default(),
         };
         let own = keep == Keep::Project && self.covers() == OWN_FOLDER;
         let keep = if own { Keep::User } else { keep };
@@ -738,11 +755,8 @@ impl Chat {
                 Keep::User => "in any session".to_owned(),
                 Keep::Session => "in this session".to_owned(),
             };
-            let rules: Vec<_> = rules.iter().map(|r| plain_rule(r)).collect();
-            self.flash(format!(
-                "Won't ask again for {} {whose}.",
-                rules.join(" and ")
-            ));
+            let what = plain_rules(&rules, &detail);
+            self.flash(format!("Won't ask again for {what} {whose}."));
         }
         self.tell(Command::Answer {
             id,
