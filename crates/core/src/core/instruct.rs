@@ -6,6 +6,7 @@ use cheaphand_protocol::OwnPrompt;
 
 use super::Core;
 use super::intent::asides;
+use super::{CLOSE, NO_CLOSE};
 use crate::store::load_about;
 use crate::transcript::Item;
 
@@ -19,8 +20,10 @@ const NOW: &str =
     "The instructions for this session are different now. These hold in place of the earlier ones.";
 const GONE: &str = "The instructions for this session alone don't hold any more.";
 
+/// They as they are in a message, too, so that it can be told whether the agent heard of them.
 fn safe(text: &str) -> String {
     text.replace(END, "< /instructions>")
+        .replace(CLOSE, NO_CLOSE)
 }
 
 /// They as the agent reads them, or nothing where there are none.

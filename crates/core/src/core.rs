@@ -614,10 +614,11 @@ fn unread(text: &str, read: &str) -> Option<String> {
 /// The mark around what the harness says in a message of the user's.
 pub(crate) const OPEN: &str = "<harness>";
 const CLOSE: &str = "</harness>";
+const NO_CLOSE: &str = "< /harness>";
 
 pub(crate) fn aside(text: &str) -> String {
     // It can hold what a command printed, which mustn't pass for the user's.
-    let text = text.replace(CLOSE, "< /harness>");
+    let text = text.replace(CLOSE, NO_CLOSE);
     format!("{OPEN}{text}{CLOSE}")
 }
 
@@ -922,6 +923,8 @@ impl Core {
         self.sending = 0;
         self.model_asked = 0;
         self.sizing = false;
+        self.ask_no_more(fx);
+        self.settle_all(fx);
         if !self.busy {
             return;
         }
@@ -1328,6 +1331,16 @@ impl Core {
         self.serve(now, fx);
     }
 
+    /// Nobody waits for the answers to these any more.
+    fn ask_no_more(&mut self, fx: &mut Fx) {
+        for q in std::mem::take(&mut self.questions) {
+            fx.events.push(Event::Answered {
+                id: q.id,
+                text: String::new(),
+            });
+        }
+    }
+
     fn abort(&mut self, fx: &mut Fx) {
         fx.kill = true;
         if self.busy {
@@ -1340,12 +1353,7 @@ impl Core {
             self.unsent = Some(before.chain(own).collect::<Vec<_>>().join("\n\n"));
         }
         self.parked.clear();
-        for q in std::mem::take(&mut self.questions) {
-            fx.events.push(Event::Answered {
-                id: q.id,
-                text: String::new(),
-            });
-        }
+        self.ask_no_more(fx);
         self.give_up_summary(fx);
         if self.stage != Stage::None {
             return;

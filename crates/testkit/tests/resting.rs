@@ -6,8 +6,8 @@ use std::process::Command as Program;
 use std::time::Duration;
 
 use cheaphand_core::{Runtimes, Start, Word};
-use cheaphand_protocol::{Command, Event};
-use cheaphand_testkit::{Script, Session, World, bash, of_server, says};
+use cheaphand_protocol::{Command, Event, Permissions};
+use cheaphand_testkit::{Script, Session, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 /// How long a session here does nothing before it leaves its runtime.
@@ -376,6 +376,43 @@ async fn a_runtime_that_is_killed_hurts_nobody() {
     runtimes.end().await;
 }
 
+/// What it asked for is asked for again if the model still wants it, so nobody is to answer the old
+/// question, and the session rests as any other.
+#[tokio::test]
+async fn a_question_goes_with_the_runtime_that_asked() {
+    let ask = call("ask", json!({"question": "Which one?"}));
+    let w = world!(
+        Script::default()
+            .when("cut off by an error", [says("Never mind.")])
+            .when("ask me", [ask, says("Never mind.")])
+            .when("run it", [bash("touch ran"), says("Never mind.")])
+    );
+    for text in ["ask me", "run it"] {
+        let mut s = w
+            .open_with(Start {
+                permissions: Some(Permissions::Ask),
+                ..resting(&w)
+            })
+            .await;
+        s.say(text);
+        let asked = s
+            .until(|e| matches!(e, Event::Question { .. } | Event::Permission { .. }))
+            .await;
+        signal(started(&w).last().unwrap(), "-9");
+        s.until(|e| match (&asked.event, e) {
+            (Event::Question { id, .. }, Event::Answered { id: over, .. })
+            | (Event::Permission { id, .. }, Event::Settled { id: over, .. }) => id == over,
+            _ => false,
+        })
+        .await;
+        s.until(|e| matches!(e, Event::Answer { text } if text == "Never mind."))
+            .await;
+        rested(&w).await;
+        s.close().await;
+    }
+    assert!(!w.path("work/ran").exists());
+}
+
 /// The runtime tells of a message a moment before it writes it down.
 #[tokio::test]
 async fn a_message_that_the_runtime_had_no_time_to_write_down_is_sent_again() {
@@ -408,6 +445,41 @@ async fn a_message_that_the_runtime_had_no_time_to_write_down_is_sent_again() {
         assert!(wrong(&s).is_empty(), "{}", s.told());
         s.close().await;
     }
+}
+
+/// The same where the session ends with the last of its runtimes.
+#[tokio::test]
+async fn a_message_that_no_runtime_had_time_to_write_down_is_kept_for_the_next_time() {
+    let slow = || says("Late.").after(Duration::from_secs(20));
+    let w = world!(
+        Script::default()
+            .when("plum", [slow(), slow(), slow(), says("Plum.")])
+            .when("first word", [says("Noted.")])
+    );
+    let mut s = w.open().await;
+    s.turn("first word").await;
+    let before = w.model.asked().len();
+    s.say("plum");
+    for n in 1..=3 {
+        until("the model was asked", || {
+            w.model.asked().len() == before + n
+        })
+        .await;
+        signal(started(&w).last().unwrap(), "-9");
+    }
+    s.until(|e| matches!(e, Event::Stopped)).await;
+    let mut again = w
+        .open_with(Start {
+            resume: s.agent.id.clone(),
+            ..w.begin()
+        })
+        .await;
+    again.tell(Command::Retry);
+    again
+        .until(|e| matches!(e, Event::Answer { text } if text == "Plum."))
+        .await;
+    let said = asked(&w)["messages"].to_string();
+    assert_eq!(said.matches("plum").count(), 1, "{said}");
 }
 
 /// What it says of a conversation that is gone is no word of a new one.

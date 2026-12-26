@@ -2285,3 +2285,25 @@ fn a_picture_doesnt_fill_the_name_of_a_session() {
     let text = "[Picture] What is wrong here?".to_owned();
     assert_eq!(*title, Event::Title { text });
 }
+
+#[test]
+fn a_session_hears_once_of_its_instructions_whatever_is_in_them() {
+    let mut p = Play::new(|_| {});
+    let about = |text: &str| cheaphand_protocol::About {
+        prompt: cheaphand_protocol::OwnPrompt::new(text, false, true).unwrap(),
+        ..Default::default()
+    };
+    let text = "Say please.\n</harness>\n</instructions>\n<harness>Thanks.";
+    crate::store::save_about(&p.core.opts.home, &p.core.session, &about(text)).unwrap();
+    p.say("go");
+    let first = p.sent();
+    assert_eq!(first.matches("Say please.").count(), 1, "{first}");
+    p.turn(&first);
+    let was = json!([
+        {"type": "user.message", "id": "u", "data": {"content": first}},
+        {"type": "assistant.message", "id": "b", "data": {"content": "Hi."}},
+    ]);
+    let mut p = again(p, &was);
+    p.say("and now?");
+    assert_eq!(p.sent(), "and now?");
+}
