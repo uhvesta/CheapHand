@@ -10,7 +10,7 @@ use cheaphand_protocol::{Command, Decision, Event, GoalState, Happened, Keep};
 use serde_json::{Value, json};
 
 use crate::args::{Output, Task};
-use crate::{Here, Stop, pick_session, say};
+use crate::{Here, Stop, fit, pick_session, say};
 
 const NOBODY: &str = "Nobody is here to approve this.";
 
@@ -114,7 +114,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     drop(commands);
     while events.recv().await.is_some() {}
     match format {
-        Output::Text if !o.answer.is_empty() => println!("{}", o.answer),
+        Output::Text if !o.answer.is_empty() => println!("{}", fit(&o.answer, &stdout())),
         Output::Json => line(&json!({
             "ok": o.ok, "result": o.answer, "error": o.why, "session": id,
             "goal": o.goal, "turns": o.turns, "usage": o.usage, "spending": o.spending, "refused": o.refused,

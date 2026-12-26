@@ -12,7 +12,16 @@ fn control(c: char) -> bool {
 
 /// What a reader wouldn't see, or would see in the wrong place.
 fn unseen(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{2028}' | '\u{2029}' | '\u{fff9}'..='\u{fffb}' | '\u{e0100}'..='\u{e01ef}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// What looks like a blank and is a part of the word for a shell.
+fn blank(c: char) -> bool {
+    (c.is_whitespace() && c != ' ' && !control(c) && c != '\n')
+        || matches!(
+            c,
+            '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+        )
 }
 
 /// Leaves out escape sequences and other control characters. Of a line that overwrote itself, as
@@ -73,7 +82,7 @@ fn skip_escape(rest: &mut std::str::Chars<'_>) {
 /// A command with nothing hidden: what a terminal would act on, or a reader wouldn't see, is
 /// written out. This is what the user approves, so it has to be what runs.
 pub fn plain_command(s: &str) -> Cow<'_, str> {
-    if !s.chars().any(|c| control(c) || unseen(c)) {
+    if !s.chars().any(|c| control(c) || unseen(c) || blank(c)) {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());
@@ -85,7 +94,7 @@ pub fn plain_command(s: &str) -> Cow<'_, str> {
             c if control(c) => {
                 let _ = write!(out, "\\x{:02x}", c as u32);
             }
-            c if unseen(c) => {
+            c if unseen(c) || blank(c) => {
                 let _ = write!(out, "\\u{{{:x}}}", c as u32);
             }
             c => out.push(c),
@@ -172,6 +181,10 @@ mod tests {
         assert_eq!(
             plain_command("a\u{202e}b\u{200b}c \\n"),
             "a\\u{202e}b\\u{200b}c \\n"
+        );
+        assert_eq!(
+            plain_command("rm a\u{a0}b\u{3000}\u{3164}\u{ad}\u{61c}c é 日本"),
+            "rm a\\u{a0}b\\u{3000}\\u{3164}\\u{ad}\\u{61c}c é 日本"
         );
     }
 

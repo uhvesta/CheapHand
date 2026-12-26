@@ -12,6 +12,8 @@ mod setup;
 mod show;
 mod window;
 
+use std::borrow::Cow;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -59,7 +61,17 @@ pub(crate) struct Here {
 
 /// Goes to standard error, so that what a command prints stays alone on standard output.
 pub(crate) fn say(text: impl std::fmt::Display) {
-    eprintln!("{text}");
+    eprintln!("{}", fit(&text.to_string(), &std::io::stderr()));
+}
+
+/// The text as `to` may have it: a terminal would act on what a model or a project puts in it, and
+/// a file or a pipe gets it as it is.
+pub(crate) fn fit<'a>(text: &'a str, to: &impl IsTerminal) -> Cow<'a, str> {
+    if to.is_terminal() {
+        cheaphand_tui::clean(text)
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 #[tokio::main]

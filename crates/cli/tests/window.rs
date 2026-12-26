@@ -10,6 +10,18 @@ use cheaphand_testkit::{Say, Script, World, bash, says};
 use pty::{Window, program};
 use serde_json::json;
 
+/// What a model says could set the clipboard or the title.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_does_nothing_to_the_terminal() {
+    let script = Script::new([says("a\u{1b}]52;c;ZXZpbA==\u{7}b\u{1b}]0;title\u{7}c.")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &["-p", "go"]);
+    t.sees("abc.");
+    assert!(!t.raw.contains(&0x1b), "{}", t.raw.escape_ascii());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_in_the_window() {
     let script = Script::new([
