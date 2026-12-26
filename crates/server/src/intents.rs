@@ -10,8 +10,9 @@ use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Word, above_path, drop_empty_space, drop_session, edit_session, list_sessions, load_about,
-    load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of, take_trees,
+    Word, above_path, drop_empty_space, drop_session, edit_session, left_for, list_sessions,
+    load_about, load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of,
+    take_trees,
     text::{first_line, plural},
     write_session,
 };
@@ -1015,7 +1016,10 @@ impl Hub {
 
 /// Fills in what the files of the sessions say: all that waits for the user, the latest first.
 pub(crate) fn whole(home: &Path, mut t: Intents, mut inbox: Vec<Waiting>) -> Intents {
-    for s in list_sessions(home) {
+    let all = list_sessions(home);
+    // Whatever waited in one that a rewind left waits in the one that goes on.
+    let left = left_for(&all);
+    for s in all.iter().filter(|s| !left.contains_key(&*s.id)) {
         let about = load_about(home, &s.id);
         let own = t.of(&s.id);
         if about.standing == Standing::Archived || own.is_some_and(|i| i.is_over()) {

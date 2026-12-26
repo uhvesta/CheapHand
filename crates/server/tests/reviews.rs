@@ -6,7 +6,7 @@ use std::time::Duration;
 use cheaphand_client::{Client, Events, connect};
 use cheaphand_core::Env;
 use cheaphand_protocol::{
-    Attachment, Command, Event, OpenSession, Permissions, Reviewed, SessionList,
+    Attachment, Command, Event, Intents, OpenSession, Permissions, Reviewed, SessionList,
 };
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
@@ -142,6 +142,13 @@ impl Rig {
         let list = self.client.sessions("").await.unwrap().sessions;
         let s = list.into_iter().find(|s| s.id == id).unwrap();
         (s.about.parent, s.left)
+    }
+
+    /// The sessions of all that is in the inbox.
+    async fn waits(&self) -> Vec<String> {
+        let all = self.client.call("intents.get", json!({})).await;
+        let all: Intents = serde_json::from_value(all.unwrap()).unwrap();
+        all.inbox.into_iter().map(|w| w.session).collect()
     }
 
     async fn read(&self, id: u64) -> Result<Reviewed, String> {
@@ -689,6 +696,7 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
     let on = r.session.clone();
     assert_eq!(r.place_of(&kid).await, (on.clone(), false));
     assert!(r.place_of(&main).await.1);
+    assert_eq!(r.waits().await, [&*on]);
     r.until(|e| matches!(e, Event::Ready { .. })).await;
 
     // Once it is taken back they are where they were, and one can be put elsewhere.
@@ -702,4 +710,5 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
     assert_eq!(r.session, main);
     assert_eq!(r.place_of(&kid).await.0, main);
     assert!(r.place_of(&on).await.1 && !r.place_of(&main).await.1);
+    assert_eq!(r.waits().await, [main]);
 }

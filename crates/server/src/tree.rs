@@ -237,7 +237,7 @@ pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
 }
 
 /// Whether no other session sent the review with that number later: comments go to the one that did
-/// last.
+/// last. One that was left at a rewind gets none: it shares its reviews with the one that goes on.
 pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
     let when = |a: About| {
         let all = a.attachments.into_iter().filter_map(|a| a.review);
@@ -245,9 +245,16 @@ pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
         all.map(|r| r.sent).max()
     };
     let own = when(load_about(home, session));
-    let all = Tree::read(home).all.into_iter();
-    all.filter(|(s, _)| s.id != session)
-        .all(|(_, a)| when(a) <= own)
+    let all = list_sessions(home);
+    let left = left_for(&all);
+    let mut others = all.iter().filter(|s| s.id != session);
+    !left.contains_key(session)
+        && others.all(|s| left.contains_key(&*s.id) || when(load_about(home, &s.id)) <= own)
+}
+
+/// Whether another session goes on in the place of this one.
+pub(crate) fn is_left(home: &Path, id: &str) -> bool {
+    left_for(&list_sessions(home)).contains_key(id)
 }
 
 /// The user wrote in a session that an agent made. If it was put away it is back.
@@ -514,9 +521,12 @@ pub(crate) fn say_everywhere(home: &Path, url: &str, about: &str) {
 
 #[cfg(test)]
 mod tests {
-    use cheaphand_core::{session_dir, write_session};
+    use cheaphand_core::{edit_session, session_dir, write_session};
+    use cheaphand_protocol::Intents;
+    use serde_json::json;
 
     use super::*;
+    use crate::intents::whole;
 
     #[test]
     fn what_cannot_be_read_now_is_not_changed() {
@@ -529,5 +539,36 @@ mod tests {
         let e = change(home, &id, false, pin).unwrap_err();
         assert!(e.message.contains("can't be read"), "{}", e.message);
         assert!(!read(home, &id));
+    }
+
+    #[test]
+    fn only_the_one_that_goes_on_since_a_rewind_has_the_reviews() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let new = || write_session(home, "One", Path::new("/w"), "").unwrap();
+        let (was, now) = (new(), new());
+        let about = json!({"attachments": [{"id": 1, "kind": "review", "target": "/w", "name": "Count on",
+            "review": {"branch": "b", "sent": 5, "rb": {"number": 7}}}]});
+        let about: About = serde_json::from_value(about).unwrap();
+        let rewound = |undone| {
+            let s = |s: &mut SessionInfo| {
+                (s.origin.from, s.origin.how) = (was.clone(), "rewind".to_owned());
+                s.origin.undone = undone;
+            };
+            edit_session(home, &now, s).unwrap();
+        };
+        for id in [&was, &now] {
+            save_about(home, id, &about).unwrap();
+        }
+        let waits = || {
+            let all = whole(home, Intents::default(), Vec::new()).inbox;
+            all.into_iter().map(|w| w.session).collect::<Vec<_>>()
+        };
+        for (undone, on, left) in [(false, &now, &was), (true, &was, &now)] {
+            rewound(undone);
+            assert_eq!(waits(), [on.as_str()]);
+            assert!(sent_last(home, on, 7) && !sent_last(home, left, 7));
+            assert!(is_left(home, left) && !is_left(home, on));
+        }
     }
 }

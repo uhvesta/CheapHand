@@ -371,8 +371,8 @@ impl Notes {
     }
 
     /// The comments that the user made there and that the agent is to get by now: each once, and
-    /// again only after the user says more.
-    fn ripe(&mut self, now: u64) -> Vec<u64> {
+    /// again only after the user says more. With each, how much was said.
+    fn ripe(&self, now: u64) -> Vec<(u64, usize)> {
         let mut out = Vec::new();
         for t in self.threads.iter().filter(|t| t.with.is_empty()) {
             let at = waiting(t).filter(|s| s.rb).map(|s| s.at).max();
@@ -385,8 +385,13 @@ impl Notes {
             }
             out.push((t.id, t.said.len()));
         }
-        self.handed.extend(out.iter().copied());
-        out.into_iter().map(|(id, _)| id).collect()
+        out
+    }
+
+    /// The agent gets these now.
+    fn give(&mut self, ripe: Vec<(u64, usize)>) -> Vec<u64> {
+        self.handed.extend(ripe.iter().copied());
+        ripe.into_iter().map(|(id, _)| id).collect()
     }
 }
 
@@ -585,11 +590,17 @@ impl Hub {
         if !self.live.get(session).is_some_and(Live::open) {
             return;
         }
-        let ids = self.reviews.get_mut(session).map(|n| n.ripe(now_ms()));
-        if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
-            // Without a place to keep that they were sent, they were sent all the same.
-            let _ = self.hand_over(0, session, Some(&ids));
+        let Some(n) = self.reviews.get_mut(session) else {
+            return;
+        };
+        let ripe = n.ripe(now_ms());
+        // Since a rewind they wait in the one that goes on, too, and only its agent gets them.
+        if ripe.is_empty() || tree::is_left(&self.s.home, session) {
+            return;
         }
+        let ids = n.give(ripe);
+        // Without a place to keep that they were sent, they were sent all the same.
+        let _ = self.hand_over(0, session, Some(&ids));
     }
 }
 
@@ -632,6 +643,11 @@ mod tests {
             .collect()
     }
 
+    fn given(n: &mut Notes, now: u64) -> Vec<u64> {
+        let ripe = n.ripe(now);
+        n.give(ripe)
+    }
+
     #[test]
     fn what_the_user_says_there_comes_once_and_waits_for_a_pause() {
         let mut n = Notes::default();
@@ -660,10 +676,10 @@ mod tests {
         assert_eq!(n.threads[2].at.side, Side::Old);
 
         let ms = AT * 1000;
-        assert!(n.ripe(ms + 29_000).is_empty());
-        assert_eq!(n.ripe(ms + 30_000), [1, 2, 3]);
+        assert!(given(&mut n, ms + 29_000).is_empty());
+        assert_eq!(given(&mut n, ms + 30_000), [1, 2, 3]);
         assert!(
-            n.ripe(ms + 99_000).is_empty(),
+            given(&mut n, ms + 99_000).is_empty(),
             "a turn that fails isn't tried forever"
         );
 
@@ -687,7 +703,7 @@ mod tests {
             [vec!["why?", "so", "and?"], vec!["Lines 1 to 3: both"]]
         );
         assert_eq!(n.threads[1].stands, Stands::Resolved);
-        assert_eq!(n.ripe(ms + 99_000), [1]);
+        assert_eq!(given(&mut n, ms + 99_000), [1]);
     }
 
     #[test]
@@ -708,12 +724,12 @@ mod tests {
             n.asked(id, "chat");
         }
         let late = AT * 1000 + 99_000;
-        assert!(n.named().is_empty() && n.ripe(late).is_empty());
+        assert!(n.named().is_empty() && given(&mut n, late).is_empty());
         for id in [1, 2] {
             n.told(id, "ask", "So.".into());
         }
         // What was meant for the agent still goes to it, and says what was asked.
-        assert_eq!(n.ripe(late), [1]);
+        assert_eq!(given(&mut n, late), [1]);
         assert_eq!(n.threads[1].stands, Stands::Answered);
 
         // One without the name is for the agent, also after an answer.
@@ -726,7 +742,7 @@ mod tests {
         n.take_in(&there(json!(all)), "s");
         assert!(n.named().is_empty());
         assert_eq!(n.threads[1].with, "");
-        assert_eq!(n.ripe(late), [2]);
+        assert_eq!(given(&mut n, late), [2]);
         let (text, _) = n.send(Some(&[2])).unwrap();
         assert!(text.contains("(@ask answered: So.)\nthen don't"), "{text}");
     }
