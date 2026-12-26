@@ -401,11 +401,13 @@ impl Rules {
                 .is_some_and(|f| shell::runs_anything(&f.text))
         });
         // Quotes in the middle of a word hide it from who looks for it, and not from a shell.
-        let loose = whole.replace(['"', '\'', '\\'], "");
+        let loose = whole.replace("\\\n", "").replace(['"', '\'', '\\'], "");
+        // `$'\x72m'` could spell anything.
+        let coded = whole.contains("$'") && whole.contains('\\');
         let inner = shell::inner(s);
         let hidden = |r: &&RuleText| {
             if s.opaque {
-                return mentions(whole, r) || mentions(&loose, r);
+                return coded || mentions(whole, r) || mentions(&loose, r);
             }
             let holds = |t: &Script| {
                 (t.opaque && mentions(&loose, r))
@@ -652,9 +654,15 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || "-_./".contains(c)))
 }
 
-/// Whether the word `w` is `name`, or a path to it.
+/// Whether the word `w` is `name`, or a path to it. A Mac finds a program by its name in other letters.
 fn is_named(w: &str, name: &str) -> bool {
-    w == name || w.strip_suffix(name).is_some_and(|r| r.ends_with('/'))
+    let end = w
+        .len()
+        .checked_sub(name.len())
+        .and_then(|at| w.split_at_checked(at));
+    end.is_some_and(|(dir, last)| {
+        last.eq_ignore_ascii_case(name) && (dir.is_empty() || dir.ends_with('/'))
+    })
 }
 
 #[cfg(test)]
@@ -890,6 +898,9 @@ mod tests {
             "bash -c \"sh -c 'x=push; git \\$x'\"",
             "eval 'g=git;' '$g push'",
             r#"python3 -c 'import os; os.system("gi""t push")'"#,
+            r"$'\x67it' push",
+            "GIT push",
+            "git -c alias.p=push p",
         ] {
             let j = bash(&r, Permissions::All, s);
             assert!(asks(&j), "{s}: {j:?}");
