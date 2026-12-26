@@ -105,7 +105,7 @@ pub fn named(key: &str) -> String {
         return key.to_owned();
     }
     let mac = key.replace("Ctrl-", "Cmd-");
-    let mac = mac.replace("Cmd-`", "Ctrl-`");
+    let mac = mac.replace("Cmd-`", "Ctrl-`").replace("Alt", "Option");
     mac.replace("Cmd-Tab", "Ctrl-Tab")
         .replace("Cmd-Shift-Tab", "Ctrl-Shift-Tab")
 }

@@ -1543,3 +1543,18 @@ fn looking_into_other_sessions_asks_only_where_a_rule_says_so() {
     assert_eq!(look(chat, Permissions::Never, rule, false).0, Some(false));
     assert_eq!(look(chat, Permissions::All, None, true), (None, asked));
 }
+
+/// The path of a picture is long and says little, and the runtime cuts the name off within it.
+#[test]
+fn a_picture_doesnt_fill_the_name_of_a_session() {
+    let mut p = Play::new(|_| {});
+    p.say("@/var/folders/zz/q1/T/cheaphand-1766725018191.png What is wrong here?");
+    p.sent();
+    p.event(
+        "session.title_changed",
+        json!({"title": "@/var/folders/zz/q1/T/cheaphand-17667…"}),
+    );
+    let title = p.last(|e| matches!(e, Event::Title { .. }));
+    let text = "[Picture] What is wrong here?".to_owned();
+    assert_eq!(*title, Event::Title { text });
+}

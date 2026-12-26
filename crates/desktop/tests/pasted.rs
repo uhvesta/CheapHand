@@ -71,7 +71,7 @@ fn a_long_paste_is_a_pill_from_the_box_to_the_conversation() {
     s.check("pasted-said-open");
 }
 
-/// A picture is named in the message, by which it is sent along.
+/// A pill stands for a picture, which is named in the message and sent along by that.
 #[test]
 fn a_picture_goes_into_a_file() {
     let mut s = Scene::ready();
@@ -89,7 +89,38 @@ fn a_picture_goes_into_a_file() {
     s.write("What is ");
     s.press("ctrl-v");
     s.write("here?");
+    assert_eq!(s.drafts().0, "What is [Picture\u{a0}shot.png] here?");
     assert_eq!(sent(&mut s), "What is @/tmp/shot.png here?");
+}
+
+/// It can be looked at and taken out before it is sent.
+#[test]
+fn a_picture_is_looked_at_and_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("two.png");
+    let two = |x: u32, y: u32| image::Rgba([(x * 2) as u8, (y * 4) as u8, 160, 255]);
+    image::RgbaImage::from_fn(120, 60, two).save(&file).unwrap();
+    let notes = dir.path().join("notes.txt");
+    let mut s = Scene::ready();
+    s.write("Look at ");
+    s.copy_files(&[file.clone(), notes.clone()]);
+    s.press("ctrl-v");
+    let put = format!("Look at [Picture\u{a0}two.png] {} ", notes.display());
+    assert_eq!(s.drafts().0, put);
+    for _ in 0..notes.display().to_string().len() + 2 {
+        s.press("left");
+    }
+    s.press("tab");
+    s.calm();
+    // The path in it is another one each time.
+    let seen = s.image();
+    let blue = seen.pixels().filter(|p| p.0[2] == 160 && p.0[3] == 255);
+    assert!(blue.count() > 5_000, "the picture shows");
+    let y = REMOVE.1;
+    let x = 507.;
+    s.click(x, y);
+    s.settle();
+    assert_eq!(s.drafts().0, format!("Look at  {} ", notes.display()));
 }
 
 #[test]

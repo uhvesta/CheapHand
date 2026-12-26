@@ -101,11 +101,11 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Enter while the model works | The message waits over the box for the next step, and another one joins it. Up takes it back to edit. [Commands and another model wait too](docs/commands.md#while-it-works) |
-| Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn |
+| Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn. Alt is Option on a Mac |
 | Ctrl-Q | Send once the turn is over |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
-| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
+| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that [Ctrl-V takes from the clipboard](#pictures). The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
 | Click | Open a command or a thought, and fold it with a click on its first line; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
@@ -130,6 +130,8 @@ What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 âˆ
 A key or a click answers a question only once it has been there for a moment, so one that was meant for something else approves nothing.
 
 <a id="long-pastes"></a>**Long pastes** are one pill in the message box, in the terminal and in the desktop app. The caret steps over it, Backspace takes all of it, and undo brings it back. The setting `paste_pill` says from how many lines on, 10 unless you change it; a hundred characters count as a line, and `0` never makes one. The model gets the text in place, in a block that nothing in the text can end. One of more than 40,000 characters goes into a file of the session's folder instead, which only you can open, and the model gets its first 40 lines, how long it is and the path, and reads there what it needs without asking. A copy of the message, `/find` and `/export` have all of it.
+
+<a id="pictures"></a>**Pictures and files** that you copied go into the message with Ctrl-V: one from a screenshot or a browser, or files from the Finder, several at once. In the desktop app it is Cmd-V on a Mac. In a terminal on a Mac Cmd-V does it too where the terminal tells cheaphand of it, and where nothing comes, Ctrl-V does. A picture shows as a pill, such as `[Picture shot.png]`. Backspace takes it out, and Tab or a click opens it, where the desktop app shows the picture. Of other files the path goes in. With `--host`, and in a session on another machine, a picture is sent there. Over plain ssh cheaphand runs where your clipboard isn't, and says so.
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS).
 

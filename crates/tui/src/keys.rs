@@ -1,5 +1,8 @@
 //! What the keys do.
 
+use std::borrow::Cow;
+use std::path::PathBuf;
+
 use cheaphand_view::{Item, Keys, Leaving, Pick, key_items};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -34,7 +37,7 @@ const HELP: Keys = &[
             ("Ctrl-G", "writes in your editor"),
             (
                 "Ctrl-V",
-                "takes a picture from the clipboard; one can be dropped here too",
+                "puts in the picture or files that you copied, as does dropping them here, and Command-V where the terminal tells of it",
             ),
             ("Ctrl-U, Ctrl-K, Ctrl-W", "cut, and Ctrl-Y puts it back"),
             (
@@ -103,8 +106,17 @@ const HELP: Keys = &[
     ),
 ];
 
-pub(crate) fn help() -> Vec<Item> {
-    key_items(HELP, str::to_owned)
+/// A key as it is written on the keyboard.
+pub(crate) fn named(key: &str, mac: bool) -> Cow<'_, str> {
+    if mac && key.contains("Alt") {
+        Cow::Owned(key.replace("Alt", "Option"))
+    } else {
+        Cow::Borrowed(key)
+    }
+}
+
+pub(crate) fn help(mac: bool) -> Vec<Item> {
+    key_items(HELP, |key| named(key, mac).into_owned())
 }
 
 /// What a key wants of the program around the screen.
@@ -139,8 +151,18 @@ impl Screen {
         let put = self.chat.pasted(text);
         self.editor.insert(&put);
         self.typed();
-        if self.chat.pastes().of(&put).is_some() {
+        if self.chat.pastes().of(put.trim_end()).is_some() {
             self.chat.flash("Tab opens it, Backspace takes it out.");
+        }
+    }
+
+    /// Files that were copied: pictures so that they are sent along, and of others the path.
+    pub fn paste_files(&mut self, files: &[PathBuf]) {
+        let put = self.chat.files(files);
+        self.editor.insert(&put);
+        self.typed();
+        if self.chat.pastes().of(put.trim_end()).is_some() {
+            self.chat.flash("Backspace takes it out.");
         }
     }
 
@@ -242,16 +264,14 @@ impl Screen {
                 self.force();
                 return Act::Nothing;
             }
-            // Alt-M on a Mac, where the terminal leaves Option to the keyboard. With something
-            // typed it may be meant as the letter that it is.
-            KeyCode::Char('µ') if self.mac => {
-                if self.editor.is_empty() && !self.chat.line().is_empty() {
-                    self.force();
-                    return Act::Nothing;
-                }
-                if self.chat.busy {
-                    self.chat.flash("Ctrl-X Ctrl-S sends it now. So does Option-M once your terminal has Option as Meta.");
-                }
+            // Option-M and Option-P on a Mac, where the terminal leaves Option to the keyboard.
+            KeyCode::Char('µ') if self.mac && self.ends_with_word() => {
+                self.force();
+                return Act::Nothing;
+            }
+            KeyCode::Char('π') if self.mac && self.editor.is_empty() => {
+                self.chat.command("model");
+                return Act::Nothing;
             }
             KeyCode::Up | KeyCode::Down if alt && self.editor.is_empty() => {
                 self.step(k.code == KeyCode::Up);
@@ -277,6 +297,13 @@ impl Screen {
         }
         self.edit(k, ctrl, alt);
         Act::Nothing
+    }
+
+    /// Whether a sign for a unit has no place at the caret, though it could be meant to send now.
+    fn ends_with_word(&self) -> bool {
+        let waits = self.chat.busy || !self.chat.line().is_empty();
+        let before = self.editor.text()[..self.editor.caret()].chars().last();
+        waits && before.is_none_or(|c| c.is_alphabetic() || ".,!?)".contains(c))
     }
 
     /// The key after Ctrl-X, which some know from their shell and other programs of this kind.

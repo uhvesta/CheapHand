@@ -1,7 +1,9 @@
 //! What each entry of the conversation looks like.
 
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
-use cheaphand_text::{Passage, count, first_line, has_pastes, lines_of, passages, plural};
+use cheaphand_text::{
+    Passage, count, first_line, has_pastes, lines_of, passages, plural, without_paths,
+};
 use cheaphand_view::{
     Body, Brief, Call, CallState, DiffPainter, Entry, Painter, Shown, Step, Table, Token, clean,
     guess, lang_of, plain_command, tail_lines,
@@ -295,7 +297,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
 /// A message, with a pill for each long text that was pasted into it, or with `whole` that text.
 fn said(message: &str, w: usize, look: Look, whole: bool) -> Vec<Line> {
     if !has_pastes(message) {
-        return wrap(message, w, look);
+        return wrap(&without_paths(message), w, look);
     }
     let mut out = Vec::new();
     // The line that is being put together.
@@ -303,7 +305,7 @@ fn said(message: &str, w: usize, look: Look, whole: bool) -> Vec<Line> {
     for p in passages(message) {
         match p {
             Passage::Typed(t) => {
-                for (i, part) in clean(t).split('\n').enumerate() {
+                for (i, part) in clean(&without_paths(t)).split('\n').enumerate() {
                     if i > 0 {
                         out.extend(flow(&std::mem::take(&mut line), w));
                     }
