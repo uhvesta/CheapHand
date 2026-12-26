@@ -2369,6 +2369,25 @@ fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
     assert_eq!(waits(&t), 0);
 }
 
+/// Those that are set up while it is open come with the next one.
+#[test]
+fn a_session_without_servers_says_who_gets_them() {
+    let mut t = T::new();
+    t.0.folder.mcp_servers = vec!["docs".into(), "jira".into()];
+    t.say("/mcp");
+    t.on(Event::Mcp {
+        list: Vec::new(),
+        off: false,
+    });
+    let Some(Body::Note(said)) = t.0.entries.last().map(|e| &e.body) else {
+        panic!("nothing is said");
+    };
+    assert!(
+        said.contains("/clear") && said.contains("docs, jira"),
+        "{said}"
+    );
+}
+
 #[test]
 fn servers_are_turned_off_one_by_one_and_all_at_once() {
     let mut t = T::new();

@@ -303,6 +303,11 @@ impl Chat {
                         &path
                     }
                 )
+            } else if self.ready {
+                format!(
+                    "This session began without MCP servers. These were set up since, and come with a new one, which /clear begins: {}.",
+                    self.folder.mcp_servers.join(", ")
+                )
             } else {
                 "The MCP servers show once the session is open.".to_owned()
             };
