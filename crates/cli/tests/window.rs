@@ -4,7 +4,7 @@ mod pty;
 
 use std::process::{Command, Stdio};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cheaphand_testkit::{Say, Script, World, bash, says};
 use pty::{Window, program};
@@ -102,6 +102,34 @@ async fn the_background_is_there_for_as_long_as_the_window() {
     let (ground, raw) = shows(&w);
     assert_eq!(ground, vt100::Color::Default);
     assert!(!raw.contains(given) && !raw.contains(back));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_stays_with_its_draft_when_the_server_keeps_ending() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &[]);
+    t.sees("scripted");
+    t.press("half a thought");
+    t.sees("half a thought");
+    let home = w.path("home");
+    let mut last = None;
+    let from = Instant::now();
+    while !t.text().contains("The server keeps ending") {
+        assert!(from.elapsed() < Duration::from_secs(40), "{}", t.text());
+        t.listen(Duration::from_millis(200));
+        // Each one is given the time to be connected to.
+        let pid = cheaphand_client::server_pid(&home).await;
+        if let Some(pid) = pid.filter(|p| Some(*p) != last) {
+            t.listen(Duration::from_millis(500));
+            let kill = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            assert!(kill.unwrap().success());
+            last = Some(pid);
+        }
+    }
+    t.until("another server", |s| !s.contains("The server keeps ending"));
+    assert!(t.text().contains("half a thought"), "{}", t.text());
 }
 
 #[tokio::test(flavor = "multi_thread")]

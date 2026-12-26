@@ -584,10 +584,9 @@ impl App {
                 self.both.renew();
                 self.todo.renew();
             }
-            // Without its first machine the window has nothing to show.
-            News::Away(why) | News::Stuck(_, why)
-                if self.on.is_empty() || !self.was_there && first =>
-            {
+            // Without its first machine the window has nothing to show. Once it had one, a draft may
+            // be in it, and the machine is tried again.
+            News::Away(why) | News::Stuck(_, why) if !self.was_there && first => {
                 return Err(CantShow::Away(why));
             }
             News::Away(why) | News::Stuck(_, why) => {
