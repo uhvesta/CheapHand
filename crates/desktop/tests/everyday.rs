@@ -587,10 +587,29 @@ fn what_a_command_says_comes_into_view() {
     });
     assert!(at_end(&mut s));
     // One that is longer than the window begins at its top.
+    s.write("/context");
+    s.press("enter");
+    let part = |n| cheaphand_protocol::ContextPart {
+        name: format!("Part {n}"),
+        tokens: 1,
+    };
+    s.on(Event::Context {
+        parts: (0..60).map(part).collect(),
+        loaded: Vec::new(),
+        limit: 100,
+        compact_at: 0,
+        profile: "full".into(),
+    });
+    s.calm();
+    assert!(!at_end(&mut s));
+}
+
+#[test]
+fn the_keys_and_commands_are_a_list() {
+    let mut s = Scene::ready();
     s.write("/help");
     s.press("enter");
     s.calm();
-    assert!(!at_end(&mut s));
     s.check("help");
 }
 

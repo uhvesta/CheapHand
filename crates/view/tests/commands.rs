@@ -63,7 +63,7 @@ impl Front {
         let cwd = w.path("work").display().to_string();
         let mut chat = Chat::new(&cwd, &w.env()["HOME"], opening);
         chat.now = 100_000;
-        chat.keys_help = "(keys)";
+        chat.keys_help = Vec::new();
         chat.open("");
         let mut f = Self {
             w,

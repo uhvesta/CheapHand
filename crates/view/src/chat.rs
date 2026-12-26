@@ -310,7 +310,7 @@ pub struct Chat {
     way: Option<(u64, Way)>,
     pub reveal: Option<usize>,
     /// What the help says of this front end's keys.
-    pub keys_help: &'static str,
+    pub keys_help: Vec<Item>,
     /// It has a page for the settings, so that no list of them has to come up.
     pub has_page: bool,
 
@@ -447,7 +447,7 @@ impl Chat {
             found: None,
             way: None,
             reveal: None,
-            keys_help: "",
+            keys_help: Vec::new(),
             has_page: false,
             effects: Vec::new(),
             keys: 0,
@@ -474,6 +474,7 @@ impl Chat {
             reads: false,
             apart: false,
             parts: Part::all(&body),
+            waits: false,
             cost: None,
             body,
         });
@@ -1104,6 +1105,8 @@ impl Chat {
         self.history.keep(&self.pastes.whole(&text));
         self.emptied();
         self.menu = None;
+        // It may have been about what is gone now.
+        self.unflash();
     }
 
     /// Empties the message box, else stops the turn, and with nothing of that to do leaves the

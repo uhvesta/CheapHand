@@ -203,9 +203,13 @@ impl Both {
         for p in self.panes() {
             let side = p.side;
             let own = p.screen.effects().into_iter();
-            // It ends nothing, and what is said there is no news for the desktop.
-            let own = own
-                .filter(|e| matches!(e, Effect::Ask(_) | Effect::Copy(_) | Effect::KindPrompt(_)));
+            // What is said there is no news for the desktop.
+            let own = own.filter(|e| {
+                matches!(
+                    e,
+                    Effect::Ask(_) | Effect::Copy(_) | Effect::KindPrompt(_) | Effect::Leave(_)
+                )
+            });
             out.extend(own.map(|e| (Some(side), e)));
         }
         out
@@ -735,6 +739,27 @@ mod tests {
             "value": "quick", "default": "", "set": true, "choices": [], "about": ""}]});
         b.answered(Some(Side::Chat), set, Ok(now));
         assert_eq!(b.main.chat.setting("side_model"), "quick");
+    }
+
+    #[test]
+    fn a_chat_beside_the_session_can_be_left_with_the_program() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        write(&mut b, "/side");
+        serve(&mut b);
+        assert!(b.at_side);
+        b.effects();
+        let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let leaves = |b: &mut Both| {
+            let all = b.effects();
+            all.iter().any(|(_, e)| matches!(e, Effect::Leave(_)))
+        };
+        b.key(key);
+        assert!(!leaves(&mut b));
+        b.key(key);
+        assert!(leaves(&mut b));
     }
 
     #[test]

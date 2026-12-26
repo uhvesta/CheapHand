@@ -263,6 +263,13 @@ impl Shell {
                             text(&self.marks, clean(t).into_owned(), l.text).into_any_element()
                         }),
                 )
+                .when(e.waits, |b| {
+                    let line = div()
+                        .text_size(px(11.5))
+                        .text_color(l.faint)
+                        .child("Read at the next step");
+                    b.flex_col().items_end().gap_1().child(line)
+                })
                 .into_any_element(),
             Body::Answer(t) => self.answer(talk, e, t, (0, e.rev), true, cx),
             Body::Thinking(t) => self.thinking(e, t, open, cx),

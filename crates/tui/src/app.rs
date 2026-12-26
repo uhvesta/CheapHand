@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::both::{Both, Who};
-use crate::keys::{Act, HELP};
+use crate::keys::{Act, help};
 use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
@@ -240,7 +240,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
     let said = history_of(&st.home, &mut chat);
-    chat.keys_help = HELP;
+    chat.keys_help = help();
     chat.open(&st.resume);
     if !st.message.is_empty() {
         chat.typed(&st.message, st.message.len());
@@ -535,7 +535,7 @@ impl App {
         chat.host = short(to);
         chat.now = old.now;
         chat.settings = old.settings.clone();
-        chat.keys_help = HELP;
+        chat.keys_help = help();
         self.said = history_of(&self.st.home, &mut chat);
         chat.open(session);
         to.clone_into(&mut self.on);

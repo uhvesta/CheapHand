@@ -1,5 +1,5 @@
 /help
-    always: · (keys)
+    always: [Keys and commands: 62 lines, /help]
 /model
     always: [Model: 1 lines, Name one]
 /model other high

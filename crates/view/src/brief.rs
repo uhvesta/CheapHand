@@ -143,6 +143,7 @@ impl Call {
         };
         match self.state {
             CallState::Asking => "asks".to_owned(),
+            CallState::Running if self.tool == "ask" => "waits for you".to_owned(),
             CallState::Running => "running".to_owned(),
             CallState::Denied => status,
             CallState::Failed => {

@@ -473,6 +473,8 @@ pub(crate) struct Core {
     model_asked: usize,
     /// The user was told that the model is being tried again.
     retried: bool,
+    /// Why the last call of the model failed: the status that came, or how the connection broke.
+    failing: (u64, String),
     turn_from: u64,
     /// What it used, and whether the user's next message begins another turn.
     pub ledger: Ledger,
@@ -906,6 +908,9 @@ impl Core {
         self.guest = false;
         self.heard(&text);
         fx.events.push(Event::User { text: text.clone() });
+        if self.busy {
+            fx.events.push(Event::Waits);
+        }
         if !self.ready
             || self.stage != Stage::None
             || self.login.looking

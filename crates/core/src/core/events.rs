@@ -214,6 +214,19 @@ fn unkept(message: &str) -> Option<(PathBuf, String)> {
     Some((file.parent()?.to_owned(), plain(message, 0)))
 }
 
+/// Why the model is asked once more.
+fn again_since(reason: &str, (status, broke): &(u64, String)) -> String {
+    match (status, broke.as_str()) {
+        (429, _) => "The model is over its rate limit for now".to_owned(),
+        _ if reason == "rate_limit" => "The model is over its rate limit for now".to_owned(),
+        (503 | 529, _) => format!("The model is overloaded ({status})"),
+        (500.., _) => format!("The model's provider has trouble ({status})"),
+        (_, "timeout") => "The model took too long".to_owned(),
+        (_, "dns" | "tls" | "connection_reset") => "The connection to the model broke".to_owned(),
+        _ => "The model didn't answer".to_owned(),
+    }
+}
+
 /// What went wrong with the model, and what the user can do about it.
 pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
     let (kind, code, status) = (
@@ -491,7 +504,14 @@ impl Core {
         match kind {
             "user.message" => {
                 let text = data.text("content");
+                let before = self.steered.len();
                 self.steered.retain(|p| !text.contains(p.as_str()));
+                let read = before - self.steered.len();
+                fx.events.extend((0..read).map(|_| Event::Heard));
+            }
+            "model.call_failure" => {
+                let broke = data.text("transportErrorKind").to_owned();
+                self.failing = (data.num("statusCode"), broke);
             }
             "assistant.turn_start" => {
                 self.begin(now, fx);
@@ -568,12 +588,8 @@ impl Core {
                 if std::mem::replace(&mut self.retried, true) {
                     return;
                 }
-                let why = if data.text("reason") == "rate_limit" {
-                    "The model is over its rate limit for now."
-                } else {
-                    "The model didn't answer."
-                };
-                fx.note(format!("{why} Trying again…"));
+                let why = again_since(data.text("reason"), &std::mem::take(&mut self.failing));
+                fx.note(format!("{why}. Trying again…"));
             }
             "session.warning" if !data.text("message").is_empty() => {
                 fx.note(warning(data.text("message")));

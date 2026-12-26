@@ -68,7 +68,7 @@ impl T {
     fn new() -> Self {
         let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
         c.now = 10_000;
-        c.keys_help = "The keys.";
+        c.keys_help = crate::keys::help();
         c.open("");
         let mut t = Self {
             s: Screen::new(c, Theme::dark(true)),

@@ -47,12 +47,12 @@ pub(crate) async fn install(h: &Here) -> Result<(), Stop> {
         .await;
     let at = installed_runtime(&c.home);
     let done = match done {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => download_runtime(&dir).await,
         Ok(s) if s.success() => Ok(()),
-        _ => Err(
-            "npm didn't install the runtime, for the reason above. Run cheaphand setup to try again"
-                .to_owned(),
-        ),
+        // npm is missing, or said itself why it failed.
+        _ => {
+            let again = |why| format!("{why}. Run cheaphand setup to try again");
+            download_runtime(&dir).await.map_err(again)
+        }
     };
     if let Err(why) = done {
         return Err(Stop { code: 1, why });

@@ -1494,3 +1494,23 @@ fn a_command_of_the_users_own_can_be_stopped() {
     t.0.interrupt();
     assert_eq!(method(&t.asks()), ["session.abort"]);
 }
+
+#[test]
+fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
+    let mut t = T::new();
+    let waits = |t: &T| t.0.entries.iter().filter(|e| e.waits).count();
+    let user = |s: &str| Event::User { text: s.into() };
+    t.on(user("Fix it"));
+    t.on(Event::Busy);
+    assert_eq!(waits(&t), 0);
+    for s in ["be quick", "and careful"] {
+        t.on(user(s));
+        t.on(Event::Waits);
+    }
+    assert_eq!(waits(&t), 2);
+    t.on(Event::Heard);
+    let left = t.0.entries.iter().find(|e| e.waits).unwrap();
+    assert_eq!(left.body, Body::User("and careful".into()));
+    t.on(Event::Idle { aborted: true });
+    assert_eq!(waits(&t), 0);
+}
