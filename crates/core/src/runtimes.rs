@@ -273,8 +273,9 @@ impl Runtimes {
         let mut on = one.on.subscribe();
         loop {
             let nobody = *on.borrow_and_update() == 0;
-            // One that takes nobody has nobody to stay for.
-            let takes = !one.alone && !*one.full.borrow();
+            // One that takes nobody has nobody to stay for, and those that were hurt are on others once
+            // they have rested.
+            let takes = one.hurt == 0 && !*one.full.borrow();
             let stays = if takes { self.stays } else { Duration::ZERO };
             tokio::select! {
                 () = runtime.ended() => break,
@@ -307,11 +308,6 @@ impl Runtimes {
     /// It did what it had to since.
     pub(crate) fn healed(&self, id: &str) {
         self.lock().hurt.remove(id);
-    }
-
-    /// It has done its work since then, and can share one again.
-    pub(crate) fn is_well(&self, id: &str) {
-        self.lock().hurt.retain(|h| h != id);
     }
 
     /// Ends all of them, once they have written what they have to.
