@@ -293,6 +293,26 @@ async fn a_session_on_another_machine() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_gets_another_cheaphand_is_there_again_after_it() {
+    let Some(b) = Box::new(Script::new([says("First."), says("Second.")])).await else {
+        return;
+    };
+    let mut t = b.open(&["--host", "box:work", "one"]);
+    t.sees("First.");
+    let (at, aside) = (b.w.path(".local/bin/cheaphand"), b.w.path("aside"));
+    fs::rename(&at, &aside).unwrap();
+    let stop = run(Command::new(program())
+        .arg("stop")
+        .env_clear()
+        .envs(b.w.env()));
+    assert!(stop.status.success());
+    t.sees("cheaphand isn't on box");
+    t.press("two\r");
+    fs::rename(&aside, &at).unwrap();
+    t.sees("Second.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_slow_wire_and_a_picture() {
     let Some(b) = Box::new(Script::new([says("A red square."), says("Done.")])).await else {
         return;

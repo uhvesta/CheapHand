@@ -406,8 +406,13 @@ async fn keep(
                 if let Some(need) = need {
                     f.with(&name, |m| m.need = Some(need));
                     f.tell(&name, News::Stuck(need, why));
-                    knock.notified().await;
-                    pause = FIRST;
+                    // Where it was well before, such as while cheaphand is put there anew, it may
+                    // be so again without anybody here. Only a door isn't knocked at for nothing.
+                    let waits = again && need != Need::SignIn;
+                    tokio::select! {
+                        () = sleep(pause), if waits => pause = (pause * 2).min(LONGEST),
+                        () = knock.notified() => pause = FIRST,
+                    }
                     continue;
                 }
                 if !met {
