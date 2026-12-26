@@ -81,25 +81,30 @@ pub fn dropped_image(pasted: &str) -> Option<String> {
 
 /// The same where several pictures were dropped at once. `None` unless all are whole paths of some.
 pub fn dropped_images(pasted: &str) -> Option<Vec<PathBuf>> {
-    let mut all = vec![String::new()];
+    let (mut all, mut path) = (Vec::new(), String::new());
     let (mut quote, mut escaped) = (None, false);
     for c in pasted.trim().chars() {
-        let last = all.last_mut()?;
-        if std::mem::take(&mut escaped) {
-            last.push(c);
-            continue;
-        }
+        let plain = std::mem::take(&mut escaped);
         match c {
-            '\\' if quote != Some('\'') => escaped = true,
-            c if quote == Some(c) => quote = None,
-            '\'' | '"' if quote.is_none() => quote = Some(c),
-            c if c.is_whitespace() && quote.is_none() => all.push(String::new()),
-            c => last.push(c),
+            '\\' if !plain && quote != Some('\'') => escaped = true,
+            c if !plain && quote == Some(c) => quote = None,
+            '\'' | '"' if !plain && quote.is_none() => quote = Some(c),
+            c if !plain && c.is_whitespace() && quote.is_none() => {
+                if !path.is_empty() {
+                    all.push(std::mem::take(&mut path));
+                }
+            }
+            // Most of what is pasted is a text, which may be long, and that is known at once.
+            c if path.is_empty() && c != '/' => return None,
+            c => path.push(c),
+        }
+        if all.last().is_some_and(|p| !is_image(p)) {
+            return None;
         }
     }
-    all.retain(|p| !p.is_empty());
-    let whole = all.iter().all(|p| p.starts_with('/') && is_image(p));
-    (whole && all.len() > 1).then(|| all.into_iter().map(Into::into).collect())
+    all.push(path);
+    let whole = all.len() > 1 && all.iter().all(|p| is_image(p));
+    whole.then(|| all.into_iter().map(Into::into).collect())
 }
 
 #[cfg(test)]
