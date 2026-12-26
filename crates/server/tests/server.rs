@@ -1119,6 +1119,33 @@ async fn entry(f: &Front, id: &str) -> cheaphand_protocol::SessionEntry {
     all.into_iter().find(|s| s.id == id).expect("it is listed")
 }
 
+/// Looking at one that was put away changes nothing, and writing in it does.
+#[tokio::test]
+async fn an_archived_session_comes_back_with_what_is_said_in_it() {
+    use cheaphand_protocol::Standing::{Archived, Open};
+    let Some(r) = Rig::new(Script::new((0..3).map(|_| says("ok")))).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let plain = r.new_session();
+    let id = talked(&r, &mut f, &plain, "hello").await;
+    let away = json!({"session": id, "on": true});
+    f.client.call("session.archive", away).await.unwrap();
+    let mut other = r.front().await;
+    let again = OpenSession {
+        resume: id.clone(),
+        ..plain
+    };
+    assert_eq!(other.client.open(&again).await.unwrap().session, id);
+    assert_eq!(entry(&f, &id).await.about.standing, Archived);
+    other.say(&id, "one more thing").await;
+    let back = |e: &Event| matches!(e, Event::Note { text } if text.contains("It is back"));
+    other.until(back).await;
+    other.idle().await;
+    assert_eq!(entry(&f, &id).await.about.standing, Open);
+    r.end(&f).await;
+}
+
 /// The tree is its owner's: it is kept, it says no to what can't be, other windows hear of it, and
 /// the model gets not a word of it.
 #[tokio::test]

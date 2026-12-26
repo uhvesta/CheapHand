@@ -14,8 +14,8 @@ use cheaphand_core::{
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     About, AboutChange, Archived, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened,
-    OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of,
-    read_frame, reply_line, reply_text,
+    OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, Standing, VERSION, event_line, fault_line,
+    pull_of, read_frame, reply_line, reply_text,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -1269,6 +1269,7 @@ impl Hub {
                     c,
                     Command::Prompt { .. } | Command::Run { .. } | Command::Later { .. }
                 ) {
+                    self.bring_back(&session);
                     self.write_said(&session);
                     self.before_message(&session);
                 }
@@ -1282,6 +1283,18 @@ impl Hub {
         }
         self.reply(peer, id, Ok(json!({})));
         Ok(())
+    }
+
+    /// Its user writes in a session, so it is archived no longer.
+    fn bring_back(&mut self, session: &str) {
+        if load_about(&self.s.home, session).standing != Standing::Archived {
+            return;
+        }
+        if tree::archive(&self.s.home, session, false, false, &[]).is_ok() {
+            let text = "This session was archived. It is back, since you write in it.".to_owned();
+            self.say(session, Event::Note { text });
+            let _ = self.notes.send(Note::Moved);
+        }
     }
 
     /// What is said of a session that was opened, or joined where `past` of it follows.
