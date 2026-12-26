@@ -58,7 +58,7 @@ After 1,500 turns in one session, the window takes 16 MB and the server 29 MB. A
 
 ## Many sessions at once
 
-Sessions share what they need. Up to 16 of them are on one process of the Copilot runtime, which takes about 10 MB by itself, and a session in which nothing happens for a minute lets go of it. From then on it is a file on the disk and about 0.2 MB in the server, whatever was said in it, and no timer wakes for it. It is back within 40 ms, mostly while the user still types. One with MCP servers on stays ten minutes, since these end with it, and for good once one of them was used, since that may have something in its memory.
+Sessions share what they need. Up to 16 of them are on one process of the Copilot runtime, which takes about 10 MB by itself, and a session in which nothing happens for a minute lets go of it. From then on it is a file on the disk and about 0.2 MB in the server, or a little more after a very long conversation, and no timer wakes for it. It is back within 40 ms, mostly while the user still types. One with MCP servers on stays ten minutes, since these end with it, and for good once one of them was used, since that may have something in its memory.
 
 | 100 sessions in one folder | At most | Measured |
 |---|---|---|
@@ -71,16 +71,17 @@ Sessions share what they need. Up to 16 of them are on one process of the Copilo
 | Runtimes then | 8 | 7 |
 | Of a processor's time, for a turn of three commands with 2,000 lines each and a long answer | 0.8 s | 0.15 s |
 | Memory while 20 of them have sub-agents three deep | 840 MB | 500 MB |
+| Memory after all runtimes were killed at once, until all turns are over | 840 MB | 450 MB |
 | The server, after 20 turns more in resting sessions | 2 MB more | 0.8 MB more |
 | A window's own memory, and its share of a processor while nothing goes on | 8 MB, 0.5% | 2 MB, 0% |
 
-With 300 sessions the server takes 50 MB while nothing goes on, and 1.5 GB with the runtimes while all are at work.
+A thousand open within 9 s, and take 160 MB and no work while nothing goes on. With all of them at work at the same moment it is 4.8 GB, most of it the runtimes'. MCP servers come on top: each session starts its own, and what one takes is up to it.
 
-The test also kills all runtimes with `kill -9` while every session runs a command, and then the server. After the first all turns go on by themselves, on other runtimes: a command that ran is told as stopped, and the model hears that it was cut off. After the second each session has all that was said in it once, and `/retry` goes on with its turn. The limits are in [the test](../crates/cli/tests/many.rs):
+The test also kills all runtimes with `kill -9` while every session runs a command, and then the server. After the first all turns go on by themselves, on other runtimes: a command that ran is told as stopped, and the model hears that it was cut off. A turn whose runtime ends three times may be why, so then it stops with an error. After the second each session has all that was said in it once, and `/retry` goes on with its turn. The limits are in [the test](../crates/cli/tests/many.rs):
 
 ```sh
 cargo test --release -p cheaphand --test many -- --nocapture
-SESSIONS=300 cargo test --release -p cheaphand --test many -- --nocapture many_sessions
+SESSIONS=1000 cargo test --release -p cheaphand --test many -- --nocapture many_sessions
 ```
 
 ## The desktop app
