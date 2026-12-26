@@ -91,6 +91,8 @@ pub(super) struct Say {
     comes: bool,
     /// It stays by itself.
     alone: bool,
+    /// Its first part waited already when the session was closed.
+    waited: bool,
     given: Option<Given>,
     back: Option<Taker>,
 }
@@ -307,24 +309,36 @@ impl Core {
     pub(super) fn waits_again(&mut self, words: Vec<String>) {
         for text in words {
             let from = read_from_other(&text).map(|(title, t)| (title.to_owned(), t.to_owned()));
-            let say = match from {
+            let mut say = match from {
                 Some((title, t)) => Say::new(text).shown(t).from(String::new(), title),
                 None => Say::new(text),
             };
+            say.waited = true;
             self.stand(usize::MAX, What::Say(say));
             self.line.held = true;
         }
     }
 
-    /// Leaves of each message that waits what `rest` says.
+    /// Leaves of each message that waited when the session was closed what `rest` says.
     pub(super) fn waits_less(&mut self, rest: impl Fn(&str) -> Option<String>) {
-        let words = self.own_words();
-        let left: Vec<_> = words.iter().filter_map(|w| rest(w)).collect();
-        if left != words {
-            self.line.all.retain(|w| w.say().is_none());
-            self.line.held = false;
-            self.waits_again(left);
-        }
+        self.line.all.retain_mut(|w| {
+            let Some(s) = w.say_mut().filter(|s| s.waited) else {
+                return true;
+            };
+            match rest(&s.parts[0].text) {
+                None => {
+                    s.parts.remove(0);
+                    s.waited = false;
+                }
+                Some(left) if left != s.parts[0].text => {
+                    s.parts[0].shown.clone_from(&left);
+                    s.parts[0].text = left;
+                }
+                Some(_) => {}
+            }
+            !s.parts.is_empty()
+        });
+        self.line.held &= !self.line.all.is_empty();
     }
 
     pub(super) fn waits_already(&self, text: &str) -> bool {

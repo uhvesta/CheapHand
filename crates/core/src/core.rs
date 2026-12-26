@@ -515,7 +515,7 @@ pub(crate) struct Core {
     /// the turn is stopped.
     steered: Vec<String>,
     /// The last message that the model had read when it was written down what it hadn't.
-    owed_after: String,
+    owed_after: Option<String>,
     /// The prompt that a turn began with, until it is in the conversation.
     begins: Option<String>,
     /// How many the runtime hasn't said it has. A stop that comes before it has one doesn't stop it.
@@ -1220,7 +1220,7 @@ impl Core {
         let after = match self.points.last() {
             _ if said.is_empty() && waits.is_empty() => String::new(),
             Some(p) => p.id.clone(),
-            None => self.owed_after.clone(),
+            None => self.owed_after.clone().unwrap_or_default(),
         };
         Owed {
             said,
@@ -1234,13 +1234,17 @@ impl Core {
     pub fn owes(&mut self, o: Owed) {
         self.unsent = Some(o.said.join("\n\n")).filter(|s| !s.is_empty());
         self.notices.extend(o.notices);
+        if self.unsent.is_some() || !o.waits.is_empty() {
+            self.owed_after = Some(o.after);
+        }
         self.waits_again(o.waits);
-        self.owed_after = o.after;
     }
 
     /// Forgets of that what the model did read while the session was closed.
     pub(super) fn owes_less(&mut self) {
-        let after = std::mem::take(&mut self.owed_after);
+        let Some(after) = self.owed_after.take() else {
+            return;
+        };
         let from = match self.points.iter().position(|p| p.id == after) {
             Some(at) => at + 1,
             None if after.is_empty() => 0,

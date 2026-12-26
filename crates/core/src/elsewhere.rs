@@ -214,13 +214,10 @@ fn seen(all: &Path, id: &str) -> Option<Foreign> {
     let seen = SEEN.get(&file, marks, || {
         let f = read(all, id);
         let whole = !has_record || dir.and_then(|d| record_of(&d)).is_some();
-        match f {
-            Some(f) if !f.cant.is_empty() => Err(Some(f)),
-            f if !whole => Err(f),
-            f => Ok(f),
-        }
+        let sure = whole && f.as_ref().is_none_or(|f| f.cant.is_empty());
+        if sure { Ok(f) } else { Err(Box::new(f)) }
     });
-    seen.unwrap_or_else(|f| f)
+    seen.unwrap_or_else(|f| *f)
 }
 
 /// The sessions of Copilot CLI and of others with its runtime, the latest first, also those that

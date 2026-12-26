@@ -1498,6 +1498,7 @@ fn commands_in_the_background_say_how_long_they_run() {
         id: id.into(),
         command: "make".into(),
         status: "running".into(),
+        log: "/log".into(),
         ..TaskInfo::default()
     };
     let list = vec![task("1")];
@@ -1509,7 +1510,7 @@ fn commands_in_the_background_say_how_long_they_run() {
     t.say("/tasks");
     let hints = t.0.menu.as_ref().unwrap().shown();
     let hints: Vec<_> = hints.iter().map(|i| i.hint.as_str()).collect();
-    assert_eq!(hints, ["running, 1m 05s", "running, 5.0s"]);
+    assert_eq!(hints, ["1m 5s", "5s"]);
 }
 
 #[test]

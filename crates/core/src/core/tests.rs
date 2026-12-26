@@ -626,6 +626,17 @@ fn what_the_model_read_while_the_session_closed_doesnt_wait_any_more() {
     assert_eq!(p.core.owed().waits, ["and big"]);
     p.say("please");
     assert_eq!(p.sent(), "and big\nplease");
+    // What is said before the conversation is read back is new, though it is the same words.
+    let mut p = Play::new(|_| {});
+    let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+    core.owes(Owed::default());
+    p.core = core;
+    p.act(|c, _, fx| c.start(fx));
+    p.say("go on");
+    opened(&mut p, "byok/m");
+    let was = json!([{"type": "user.message", "id": "u", "data": {"content": "go on"}}]);
+    p.reply(|a| *a == Ask::History, json!({"events": was}));
+    assert_eq!(p.core.owed().waits, ["go on"]);
     // The same words from before are another message.
     assert_eq!(read_after(&["go"], &[]).core.owed().waits, ["go"]);
 }
@@ -664,7 +675,7 @@ fn nothing_that_is_on_its_way_is_lost_with_the_session() {
     assert_eq!(owed.notices, ["The branch is gone."]);
 
     let was = json!([
-        {"type": "user.message", "id": "u", "data": {"content": "go"}},
+        {"type": "user.message", "id": owed.after, "data": {"content": "go"}},
         {"type": "assistant.message", "id": "b", "data": {"content": "Hm."}},
     ]);
     let p = again(p, &was);

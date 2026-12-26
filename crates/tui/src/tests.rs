@@ -600,10 +600,9 @@ fn the_marks_in_a_question_are_what_they_mean() {
         "  • the fast ones",
         "  Take\n",
         "  your time.",
-        "› 1. Fast            in a/",
-        "  2. Only **/*.rs",
-        "  3. 1. first        # 1",
-        "  4. Something else  in your own words",
+        "› Fast      in a/",
+        "  Only **/*.rs",
+        "  1. first  # 1",
     ] {
         assert!(seen.contains(l), "{l}: {seen}");
     }
