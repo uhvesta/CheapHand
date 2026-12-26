@@ -184,6 +184,58 @@ pub enum Ask {
 }
 
 impl Ask {
+    /// What the user said with it, as they typed it.
+    fn said(&self) -> Option<String> {
+        let Self::Command { command, .. } = self else {
+            return None;
+        };
+        match command {
+            Command::Prompt { text, .. } => Some(text.clone()),
+            Command::Shell { command, share } => {
+                Some(format!("{}{command}", if *share { "!" } else { "!!" }))
+            }
+            _ => None,
+        }
+    }
+
+    /// The same, or the words of an answer, whose question goes with the server.
+    pub(super) fn words(&self) -> Option<String> {
+        match self {
+            Self::Command {
+                command: Command::Reply { text, .. },
+                ..
+            } => Some(text.clone()),
+            _ => self.said(),
+        }
+    }
+
+    /// Whether the user changes something with it that the next server doesn't know of.
+    pub(super) fn changes(&self) -> bool {
+        match self {
+            Self::Set { .. } | Self::Archive { .. } | Self::Delete { .. } => true,
+            Self::Command { command, .. } => matches!(
+                command,
+                Command::Prompt { .. }
+                    | Command::Shell { .. }
+                    | Command::Reply { .. }
+                    | Command::Later { .. }
+                    | Command::Run { .. }
+                    | Command::Model { .. }
+                    | Command::Rename { .. }
+                    | Command::Mode { .. }
+                    | Command::Permissions { .. }
+                    | Command::Rule { .. }
+                    | Command::Goal { .. }
+                    | Command::Intent { .. }
+                    | Command::Schedule { .. }
+                    | Command::Unschedule { .. }
+                    | Command::AddDir { .. }
+                    | Command::McpSwitch { .. }
+            ),
+            _ => false,
+        }
+    }
+
     /// The session that it is about, if it is about one, which need not be the one that asks.
     pub fn session(&self) -> Option<&str> {
         match self {
@@ -304,6 +356,8 @@ fn read<T: DeserializeOwned>(v: Value) -> Result<T, String> {
 impl Chat {
     /// The server answered.
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
+        let on_way = self.on_way.iter().position(|a| *a == ask);
+        on_way.map(|n| self.on_way.remove(n));
         let opens = matches!(ask, Ask::Open(_));
         let resumes = match &ask {
             Ask::Open(o) => o.resume.clone(),
@@ -324,6 +378,13 @@ impl Chat {
             && self.came_late(session, command)
         {
             return;
+        }
+        // What wasn't taken can be sent again.
+        if answer.is_err()
+            && on_way.is_some()
+            && let Some(words) = ask.said()
+        {
+            self.write_before(&words);
         }
         // Nor is a list that nobody asked for, or the end of a session that nothing more is wanted of.
         let unasked = matches!(

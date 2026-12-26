@@ -670,6 +670,7 @@ impl Planner {
                 t.screen.chat.lost();
                 t.screen.chat.reconnect();
             } else if !t.screen.chat.session.is_empty() {
+                t.screen.chat.take_back_unsent();
                 // One without a word in it would begin another session.
                 let session = t.screen.chat.session.clone();
                 self.wanted = Some((session, t.review.take()));

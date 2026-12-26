@@ -74,6 +74,7 @@ impl T {
                     ],
                 })
                 .unwrap(),
+                Ask::Command { .. } => json!({}),
                 _ => Value::Null,
             };
             if !v.is_null() {
@@ -1285,6 +1286,95 @@ fn a_server_that_is_killed_takes_nothing_along() {
     let asks = t.asks();
     let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
     assert_eq!(open.1["resume"], S);
+}
+
+/// It took the message, and is gone before it said so.
+#[test]
+fn what_is_on_its_way_to_a_server_that_dies_is_given_back() {
+    let ready = |resumed| Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    };
+    let send = |t: &mut T, text: &str| {
+        t.0.typed(text, text.len());
+        t.0.submit(false);
+        t.0.effects();
+    };
+    let notes = |t: &T| {
+        let all = t.0.entries.iter().filter_map(|e| match &e.body {
+            Body::Note(t) => Some(t.clone()),
+            _ => None,
+        });
+        all.collect::<Vec<_>>().join("\n")
+    };
+    let mut t = T::new();
+    let hi = || Event::User { text: "hi".into() };
+    t.on(hi());
+    send(&mut t, "look at the cart");
+    send(&mut t, "!ls");
+    t.0.typed("not sent", 8);
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    t.on(hi());
+    t.on(ready(true));
+    assert_eq!(t.0.draft(), "look at the cart\n\n!ls\n\nnot sent");
+    assert!(notes(&t).ends_with("is in the message box again."));
+    // Nobody sends it by itself, and what arrived isn't given back.
+    assert!(t.asks().is_empty());
+    t.0.typed("", 0);
+    t.say("there");
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    t.on(hi());
+    t.on(ready(true));
+    assert_eq!(t.0.draft(), "");
+
+    // One that waited for the connection goes to the next server, and is not given back too.
+    t.0.typed("held", 4);
+    t.0.submit(false);
+    let held = t.0.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Command { .. }) => Some(a),
+        _ => None,
+    });
+    t.0.unsent(held.unwrap());
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    t.on(hi());
+    t.on(ready(true));
+    assert_eq!(t.0.draft(), "");
+    assert_eq!(t.asks()[0].1["text"], "held");
+
+    // Of a change without words it is said, since it would show nowhere.
+    send(&mut t, "/deny git push");
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    t.on(hi());
+    t.on(ready(true));
+    assert!(notes(&t).ends_with("may have to be done again."));
+
+    // The first message of a session, which is no session yet, and one that is refused.
+    let mut t = T::new();
+    send(&mut t, "first");
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    t.on(ready(false));
+    assert_eq!(t.0.draft(), "first");
+    t.0.submit(false);
+    let sent = t.0.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Command { .. }) => Some(a),
+        _ => None,
+    });
+    t.0.answered(sent.unwrap(), Err("The server is gone.".into()));
+    assert_eq!(t.0.draft(), "first");
 }
 
 /// What the session kept shows in it, and isn't in the message box as well.

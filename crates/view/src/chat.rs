@@ -183,6 +183,8 @@ struct CutOff {
     said: Vec<String>,
     waited: Vec<String>,
     answer: String,
+    /// Something else that nobody heard whether it was done.
+    undone: bool,
 }
 
 /// What was picked while a turn goes on, and holds only from the next one on.
@@ -345,6 +347,8 @@ pub struct Chat {
     /// The last entry when the turn began.
     turn_from: u64,
     cut_off: CutOff,
+    /// What the user had done, until the server says that it has it.
+    on_way: Vec<Ask>,
     /// What to say once the session is open and its history is in view.
     later: Option<String>,
     /// What came before it was known which session is this one.
@@ -518,6 +522,7 @@ impl Chat {
             stands_in: None,
             turn_from: 0,
             cut_off: CutOff::default(),
+            on_way: Vec::new(),
             later: None,
             early: Vec::new(),
             opens: false,
@@ -552,6 +557,11 @@ impl Chat {
     pub fn effects(&mut self) -> Vec<Effect> {
         self.is_it_done();
         self.look_up();
+        let sent = self.effects.iter().filter_map(|e| match e {
+            Effect::Ask(a) if a.changes() => Some(a.clone()),
+            _ => None,
+        });
+        self.on_way.extend(sent);
         std::mem::take(&mut self.effects)
     }
 
@@ -875,6 +885,7 @@ impl Chat {
 
     /// This never reached the server that is gone. What the user said waits for the next one.
     pub fn unsent(&mut self, a: Ask) {
+        self.on_way.retain(|w| *w != a);
         if let Ask::Command { command, .. } = a
             && matches!(command, Command::Prompt { .. } | Command::Shell { .. })
         {
@@ -912,6 +923,13 @@ impl Chat {
                 _ => {}
             }
         }
+        for a in std::mem::take(&mut self.on_way) {
+            match a.words() {
+                Some(w) if cut.said.contains(&w) || cut.waited.contains(&w) => {}
+                Some(w) => cut.waited.push(w),
+                None => cut.undone = true,
+            }
+        }
         self.cut_off = cut;
     }
 
@@ -922,6 +940,7 @@ impl Chat {
             said,
             waited,
             answer,
+            undone,
         } = std::mem::take(&mut self.cut_off);
         let whole = answer.trim();
         let has = |e: &Entry| matches!(&e.body, Body::Answer(t) if t.contains(whole));
@@ -950,6 +969,18 @@ impl Chat {
                 why.push_str(" What it hadn't come to is in the message box again.");
             }
             self.write_before(&back.join("\n\n"));
+        }
+        if let Some(why) = self.later.as_mut().filter(|_| undone) {
+            why.push_str(" What you changed just before may have to be done again.");
+        }
+    }
+
+    /// Writes what was said and never arrived in the message box again.
+    pub fn take_back_unsent(&mut self) {
+        let sent = std::mem::take(&mut self.on_way);
+        let words: Vec<_> = sent.iter().filter_map(Ask::words).collect();
+        if !words.is_empty() {
+            self.write_before(&words.join("\n\n"));
         }
     }
 
