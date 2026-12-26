@@ -188,6 +188,8 @@ pub struct SettingsPage {
     /// The kind of chat whose page is open, and whether all that is sent shows there.
     pub kind: Option<String>,
     pub sent: bool,
+    /// It was opened for the kinds of chats, and goes to where they are.
+    pub at_kinds: bool,
 }
 
 /// Something done to the session in view.
@@ -1884,8 +1886,10 @@ impl Desking {
             }
             Action::Kind(name) => {
                 let name = name.filter(|n| !n.is_empty());
+                let opened = d.settings.is_none();
                 let s = d.settings.get_or_insert_default();
                 (s.writes, s.sent) = (None, false);
+                s.at_kinds |= opened && name.is_none();
                 s.kind.clone_from(&name);
                 d.archive = None;
                 let c = &mut d.in_view_mut().chat;

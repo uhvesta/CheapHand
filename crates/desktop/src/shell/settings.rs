@@ -4,8 +4,8 @@ use cheaphand_text::tilde;
 use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, FocusHandle, Focusable, FontWeight, Pixels, ScrollHandle,
-    SharedString, Window, div, point, px,
+    AnyElement, App, Bounds, Context, FocusHandle, Focusable, FontWeight, Pixels, ScrollHandle,
+    SharedString, Window, canvas, div, point, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use std::rc::Rc;
 use super::talk::WIDE;
 use super::{Shell, icon, kinds};
 use crate::aside::Purpose;
-use crate::desk::{Action, Do};
+use crate::desk::{Action, Desk, Do, SettingsPage};
 use crate::look::ring;
 use cheaphand_view::settings::{How, Line, MODELS, Part, parts, toggled};
 
@@ -30,6 +30,11 @@ pub(super) struct Stops {
     spots: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// Where the keys were last.
     at: Option<String>,
+    /// The kind of chat whose page is open, and where the settings were left for it.
+    kind: Option<String>,
+    left: Option<(Pixels, Option<String>)>,
+    /// `/kinds` had its part of the page scrolled to.
+    at_kinds: bool,
 }
 
 impl Stops {
@@ -47,6 +52,31 @@ impl Stops {
     pub(super) fn alone(&self, id: &str, cx: &Context<Shell>) -> FocusHandle {
         self.lines.borrow_mut().push(Vec::new());
         self.take(id, cx)
+    }
+
+    /// Goes into what stands alone, and tells where that was drawn.
+    pub(super) fn spot(&self) -> impl IntoElement + use<> {
+        let at = self.lines.borrow().len().saturating_sub(1);
+        let spots = self.spots.clone();
+        let mind = move |b, _: &mut Window, _: &mut App| {
+            spots.borrow_mut().insert(at, b);
+        };
+        canvas(mind, |_, (), _, _| {}).absolute().inset_0()
+    }
+
+    /// The page of a kind begins at its top, and leaves the settings as they were.
+    pub(super) fn page_is(&mut self, kind: Option<&str>) {
+        if self.kind.as_deref() == kind {
+            return;
+        }
+        if self.kind.is_none() {
+            self.left = Some((self.scroll.offset().y, self.at.take()));
+        }
+        self.kind = kind.map(str::to_owned);
+        let left = self.left.take_if(|_| kind.is_none());
+        let (y, at) = left.unwrap_or_default();
+        self.at = at;
+        self.scroll.set_offset(point(px(0.), y));
     }
 
     fn handle(&self, id: &str) -> Option<FocusHandle> {
@@ -191,8 +221,40 @@ impl Shell {
 
     /// The keys go back to where they were on the page, or to nothing on it.
     pub(super) fn to_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let was = self.stops.at.as_ref().and_then(|id| self.stops.handle(id));
+        let s = &self.stops;
+        // What isn't drawn on this page can't have them.
+        let at = s.at.as_ref().filter(|id| s.place_of(id).is_some());
+        let was = at.and_then(|id| s.handle(id));
         was.unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+    }
+
+    /// `/kinds` goes to the first of them, once it is laid out where they are.
+    fn minds_kinds(&self, d: &Desk, cx: &Context<Self>) -> Option<AnyElement> {
+        let on = |s: &SettingsPage| s.at_kinds && s.kind.is_none() && s.sought.is_empty();
+        if self.stops.at_kinds || !d.settings.as_ref().is_some_and(on) {
+            return None;
+        }
+        let me = cx.entity().downgrade();
+        let mind = move |_, window: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                let s = &mut this.stops;
+                let first = |l: &Vec<String>| l.iter().any(|id| id.starts_with("kind-"));
+                let line = s.lines.borrow().iter().position(first);
+                let spot = line.and_then(|l| s.spots.borrow().get(&l).copied());
+                let (Some(line), Some(spot)) = (line, spot) else {
+                    return;
+                };
+                s.at_kinds = true;
+                // The title over them shows too.
+                let by = s.scroll.bounds().top() + px(56.) - spot.top();
+                s.go(s.scroll.offset().y + by);
+                s.at = s.lines.borrow()[line].first().cloned();
+                cx.defer_in(window, |this, window, cx| this.to_settings(window, cx));
+                cx.notify();
+            });
+        };
+        let mind = canvas(mind, |_, (), _, _| {}).absolute().size_0();
+        Some(mind.into_any_element())
     }
 
     /// The page was left, and begins at its top the next time.
@@ -217,6 +279,7 @@ impl Shell {
             let file = c.settings.path.clone();
             let here = c.host.is_empty();
             self.stops.lines.borrow_mut().clear();
+            self.stops.spots.borrow_mut().clear();
             let kind = open.kind.as_ref().and_then(|name| c.kind(name));
             if let Some(k) = kind {
                 body.extend(self.kind_page(c, k, open, cx));
@@ -366,6 +429,7 @@ impl Shell {
                                     .children(kind.is_none().then_some(foot)),
                             ),
                     )
+                    .children(self.minds_kinds(d, cx))
                     .children(list.map(|list| {
                         div()
                             .id("settings-list")

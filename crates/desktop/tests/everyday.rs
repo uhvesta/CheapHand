@@ -665,9 +665,52 @@ fn settings_go_by_the_keys() {
     // Tab goes on from there.
     s.press("tab enter");
     assert_eq!(last(&s, "settings.set")["key"], "notify");
+    // Letters look for a setting, wherever the keys are.
+    s.write("paste");
+    assert_eq!(s.keys_at(), "Options(true)");
+    s.press("escape");
+    assert_eq!(
+        s.keys_at(),
+        "Options(false)",
+        "nothing is looked for any more"
+    );
     s.press("escape");
     s.write("on");
     assert_eq!(s.drafts().0, "on");
+}
+
+/// The page of a kind is opened, read and left with the keys alone.
+#[test]
+fn a_kind_opens_and_closes_with_the_keys() {
+    let mut s = Scene::ready();
+    s.resize(900., 560.);
+    let shows = |s: &mut Scene, id: &str| (50. ..560.).contains(&s.middle_of(id).1);
+    // The command goes to where they are, and has the keys there.
+    s.send(Action::Do(Do::Slash("kinds".into())));
+    s.calm();
+    assert!(shows(&mut s, "kind-ask"), "{:?}", s.middle_of("kind-ask"));
+    s.press("escape");
+    s.press("ctrl-,");
+    s.calm();
+    assert!(!shows(&mut s, "kind-ask"), "the settings begin at the top");
+    // The arrows never go to one that is out of view.
+    s.press("end up up");
+    s.calm();
+    assert!(shows(&mut s, "kind-ask"));
+    let was = s.middle_of("kind-ask");
+    s.press("enter");
+    s.calm();
+    assert!(shows(&mut s, "kinds-back"), "its page begins at the top");
+    // Nothing on that page has the keys yet, and Escape goes back all the same.
+    s.press("escape");
+    s.calm();
+    assert_eq!(s.middle_of("kind-ask"), was);
+    s.press("down up enter");
+    s.calm();
+    assert!(shows(&mut s, "kinds-back"));
+    s.press("escape escape");
+    s.write("on");
+    assert_eq!(s.drafts().0, "on", "the page is closed");
 }
 
 #[test]

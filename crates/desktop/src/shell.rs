@@ -1063,6 +1063,29 @@ impl Shell {
         {
             return cx.stop_propagation();
         }
+        // Letters on the list of settings look for one, as they do in the terminal.
+        let on_list = |d: &Desk| {
+            (d.settings.as_ref()).is_some_and(|s| s.writes.is_none() && s.kind.is_none())
+        };
+        let letter = k.key_char.as_ref().is_some_and(|c| !c.trim().is_empty()) && k.key != "enter";
+        if letter
+            && !(m.control || m.alt || m.platform)
+            && self.store.with_state(on_list)
+            && !self.has_menu()
+            && matches!(self.at(window, cx), reach::At::Thing | reach::At::Nowhere)
+        {
+            cx.stop_propagation();
+            self.stops.go(px(0.));
+            self.seek_settings
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+            let k = k.clone();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(k, cx);
+            });
+            return;
+        }
         // Text that was marked has the keys, to be copied.
         let marked = self.has_marked(window);
         let moves = matches!(k.key.as_str(), "enter" | "up" | "down");

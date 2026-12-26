@@ -122,6 +122,8 @@ impl Shell {
             .id(id.clone())
             .test_support()
             .track_focus(&self.stops.alone(&id, cx))
+            .relative()
+            .child(self.stops.spot())
             .focus_visible(move |s| s.shadow(ring(l.accent)))
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
@@ -241,6 +243,8 @@ impl Shell {
             .id(id.clone())
             .test_support()
             .track_focus(&self.stops.alone(&id, cx))
+            .relative()
+            .child(self.stops.spot())
             .focus_visible(move |s| s.shadow(ring(l.accent)))
             .rounded(px(6.))
             .text_size(px(13.))
@@ -264,6 +268,8 @@ impl Shell {
             .id(id.clone())
             .test_support()
             .track_focus(&self.stops.alone(&id, cx))
+            .relative()
+            .child(self.stops.spot())
             .focus_visible(move |s| s.shadow(ring(l.accent)))
             .h(px(26.))
             .px(px(9.))
@@ -662,6 +668,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stops.page_is(k.map(|k| k.name.as_str()));
         let now = k.map(|k| (k.name.clone(), k.prompt.clone()));
         if self.kind_was == now {
             return;
