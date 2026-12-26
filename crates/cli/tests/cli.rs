@@ -315,3 +315,50 @@ async fn one_task_has_sub_agents_and_no_sessions() {
     assert!(last.contains("only a sub-agent can be started here"));
     assert!(!asked[0]["tools"].to_string().contains("\"session\""));
 }
+
+#[tokio::test]
+async fn the_list_is_worked_through_without_a_window() {
+    let done = call("todo", json!({"done": "The door is green now"}));
+    let Some(w) = World::new(Script::new([done, says("Painted.")])).await else {
+        return;
+    };
+    let todo = async |args: &[&str]| {
+        let args: Vec<_> = ["todo"].iter().chain(args).copied().collect();
+        let o = cheaphand(&w, &args).await;
+        assert!(o.status.success(), "{args:?}: {}", text(&o.stderr));
+        (text(&o.stdout), text(&o.stderr))
+    };
+    assert!(todo(&[]).await.1.contains("Nothing is on the list."));
+    todo(&["add", "The", "house"]).await;
+    todo(&[
+        "add",
+        "Paint the door",
+        "--in",
+        "1",
+        "--done-when",
+        "it is green",
+    ])
+    .await;
+    let (out, _) = todo(&["add", "--draft", "Garden"]).await;
+    assert_eq!(
+        out,
+        "1  The house (what is in it comes first)\n  2  Paint the door (next)\n3  Garden (draft)\n"
+    );
+    assert!(todo(&["run"]).await.1.contains("It is running."));
+    let mut out = String::new();
+    for _ in 0..300 {
+        out = todo(&[]).await.0;
+        if out.contains("needs you") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(out.contains("(needs you: The door is green now)"), "{out}");
+    todo(&["pause"]).await;
+    let v: Value = serde_json::from_str(&todo(&["--json"]).await.0).unwrap();
+    assert_eq!(
+        (&v["running"], &v["items"][1]["id"]),
+        (&json!(false), &json!(2))
+    );
+    cheaphand(&w, &["stop"]).await;
+}
