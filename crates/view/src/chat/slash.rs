@@ -7,7 +7,7 @@ use super::ask::Says;
 use super::beside::OF_A_SESSION;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
-use crate::commands::{INIT, builtins, known, others, review, setting_of};
+use crate::commands::{DOCTOR, INIT, builtins, known, others, review, setting_of};
 use crate::entry::{Body, Call, CallState};
 use crate::intent::{Wanted, side_wanted};
 use crate::intents::Wish;
@@ -599,7 +599,7 @@ impl Chat {
             "usage" => self.tell_usage(),
             "status" => self.tell_status(),
             "doctor" => self.send(Command::Shell {
-                command: "cheaphand doctor".to_owned(),
+                command: DOCTOR.to_owned(),
                 share: false,
             }),
             "copy" => self.copy_named(rest),

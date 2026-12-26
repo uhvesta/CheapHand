@@ -44,6 +44,7 @@ use self::models::Choosing;
 use self::questions::Asked;
 use self::travel::Trip;
 use crate::brief::Brief;
+use crate::commands::DOCTOR;
 use crate::entry::{Body, Call, CallState, Entry, Part, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
@@ -1510,10 +1511,12 @@ impl Chat {
         let thoughts = self
             .thoughts
             .filter(|_| matches!(e.body, Body::Thinking(_)));
+        // What it found wrong may stand anywhere in it.
+        let doctor = matches!(&e.body, Body::Call(c) if c.tool == "!" && c.args == DOCTOR);
         let open = e
             .open
             .or(thoughts)
-            .unwrap_or((usual == Shown::All) != turned);
+            .unwrap_or(doctor || (usual == Shown::All) != turned);
         if open { Shown::All } else { least }
     }
 

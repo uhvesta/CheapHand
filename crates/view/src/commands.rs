@@ -183,6 +183,9 @@ pub(crate) fn known(name: &str) -> Option<&'static str> {
     own.or_else(|| ALIASES.iter().find(|a| a.0 == name).map(|a| a.1))
 }
 
+/// What `/doctor` runs.
+pub(crate) const DOCTOR: &str = "cheaphand doctor";
+
 pub(crate) const INIT: &str = "Write an AGENTS.md at the root of this repository, for coding agents that have never seen it: how to build it, run it, test all of it and one test, and lint it; how it is laid out where that isn't plain from the names; and the conventions and traps that someone would get wrong. Read the code and the scripts, and try each command you write down. Keep it under a page and leave out what holds for any project. If there is one already, correct and tighten it.";
 
 pub(crate) fn review(what: &str) -> String {

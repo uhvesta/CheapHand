@@ -2271,6 +2271,20 @@ fn a_command_of_the_users_own_can_be_stopped() {
 }
 
 #[test]
+fn what_is_missing_shows_in_full() {
+    for (runs, shows) in [("cheaphand doctor", Shown::All), ("make", Shown::Some)] {
+        let mut t = T::new();
+        t.0.entries.clear();
+        t.on(Event::ToolStart {
+            id: "own-1".into(),
+            tool: "!".into(),
+            args: runs.into(),
+        });
+        assert_eq!(t.0.shown(0, false), shows, "{runs}");
+    }
+}
+
+#[test]
 fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
     let mut t = T::new();
     let waits = |t: &T| t.0.entries.iter().filter(|e| e.waits).count();
