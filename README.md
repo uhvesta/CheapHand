@@ -229,7 +229,7 @@ The numbers stay with the session. What was used before a rewind stays in them, 
 
 A provider keeps what it has read of a conversation for some minutes, and takes a tenth or less for reading it again. When a command or a sub-agent works for longer than that, the next request pays for the whole conversation anew. So while something works and the model waits, CheapHand sends a tiny request shortly before the time is up, and the cache stays. It goes out from a copy of the session, so the conversation and what the model sees later are as they were.
 
-None goes out while nothing works or only a question waits for you, where Copilot doesn't tell a cost by tokens, once your credit limit is reached, or for a model that nobody knows a time of. They stop once they have cost as much as the cache is worth, so a command that hangs over night costs no more than losing it once. If one finds no cache, it is the last. `/usage` has them as "Keeping the cache warm".
+None goes out while nothing works or only a question waits for you, where Copilot doesn't tell a cost by tokens, once your credit limit is reached, or for a model that nobody knows a time of. They stop once they have cost as much as the cache is worth, so a command that hangs over night costs no more than losing it once. A command in the background may be a server that never ends, so it counts for its first 15 minutes only, or for as long as the cache stays where that is longer. If one finds no cache, it is the last. `/usage` has them as "Keeping the cache warm".
 
 `keep_warm` in the settings turns it off and on, also while a command runs. The times are in `~/.cheaphand/cache.toml`, which you make if you want others. All of it is optional, and a change holds from the next request to the model on:
 
@@ -237,6 +237,7 @@ None goes out while nothing works or only a question waits for you, where Copilo
 before = "1m"        # how long before the end one goes out; else a fifth of the time, at most 2m
 most = 20            # how many in a row; else until they cost what the cache is worth
 min_tokens = 10000   # none for a smaller conversation; else 4096
+background = "30m"   # for how long a command in the background counts
 
 [models."claude-*"]  # * stands for any text, and the name that says most of the model wins
 lasts = "5m"         # how long the provider keeps it

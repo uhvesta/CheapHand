@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use crate::config::{Env, Stamp, stamp_of};
 use crate::glob::fits;
 use crate::json::Json;
+use crate::leftover::name_of_copy;
 use crate::runtime::{SessionSetup, plain};
 use crate::unlisted::keep_out;
 
@@ -35,6 +36,9 @@ const FEWEST: u64 = 4096;
 const USUAL: u32 = 10;
 /// Most of the time that is left for a request to get there.
 const LONGEST_LEAD: u64 = 120;
+/// How long a command in the background counts as work that ends, in seconds. Most builds are over by
+/// then, and what still runs is more likely a server, which nobody waits for.
+const ENDS_BY: u64 = 15 * 60;
 /// How often a session finds nothing in the cache before it stops trying.
 const MISSES: u8 = 2;
 
@@ -88,6 +92,8 @@ pub(crate) struct Rule {
     before: Option<u64>,
     most: Option<u32>,
     min_tokens: Option<u64>,
+    #[serde(deserialize_with = "seconds")]
+    background: Option<u64>,
 }
 
 impl Rule {
@@ -98,6 +104,7 @@ impl Rule {
             before: self.before.or(other.before),
             most: self.most.or(other.most),
             min_tokens: self.min_tokens.or(other.min_tokens),
+            background: self.background.or(other.background),
         }
     }
 }
@@ -110,6 +117,8 @@ struct File {
     before: Option<u64>,
     most: Option<u32>,
     min_tokens: Option<u64>,
+    #[serde(deserialize_with = "seconds")]
+    background: Option<u64>,
     models: BTreeMap<String, Rule>,
 }
 
@@ -134,6 +143,7 @@ impl Times {
                 before: f.before,
                 most: f.most,
                 min_tokens: f.min_tokens,
+                background: f.background,
             },
             models: f.models,
         })
@@ -346,6 +356,17 @@ impl Warmth {
         Some(h.from + (lasts - before) * 1000)
     }
 
+    /// How long a command in the background is worth it. Where the cache stays longer than most of them
+    /// run, that is long enough for one request.
+    pub fn background(&self) -> Duration {
+        let r = |h: &Held| {
+            let r = self.times.of(&h.model);
+            let usual = || self.lasts(h, &r).unwrap_or_default().max(ENDS_BY);
+            r.background.unwrap_or_else(usual)
+        };
+        Duration::from_secs(self.held.as_ref().map(r).unwrap_or_default())
+    }
+
     fn lasts(&self, h: &Held, r: &Rule) -> Option<u64> {
         r.lasts.or(h.told).or_else(|| known(&h.model))
     }
@@ -424,7 +445,7 @@ pub(crate) async fn read_again(
     let copy = client
         .call(
             "sessions.fork",
-            Some(json!({"sessionId": of, "toEventId": ping.answer})),
+            Some(json!({"sessionId": of, "toEventId": ping.answer, "name": name_of_copy()})),
         )
         .await
         .map_err(|e| plain(&e))?;
@@ -604,6 +625,16 @@ mod tests {
             w.heard(kind, "", &json!({}), false, 2 * M, 2 * M);
             assert_eq!(w.due(), None, "{kind}");
         }
+    }
+
+    #[test]
+    fn a_command_in_the_background_counts_for_a_while() {
+        let of = |model, text| after(model, json!({}), text).background().as_secs() / 60;
+        assert_eq!(of("claude-opus-5.5", ""), 15);
+        assert_eq!(of("gpt-6.2-sol", ""), 30);
+        let own = "background = \"40m\"\n[models.\"gpt-*\"]\nbackground = \"2m\"";
+        assert_eq!(of("claude-opus-5.5", own), 40);
+        assert_eq!(of("gpt-6.2-sol", own), 2);
     }
 
     #[test]

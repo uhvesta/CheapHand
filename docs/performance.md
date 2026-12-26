@@ -109,7 +109,9 @@ What that is worth, by [GitHub's prices](https://docs.github.com/en/copilot/refe
 | GPT-6.2 Sol | 24 | 1 | 24 | 11 hours |
 | GPT-6 Sol | 23 | 2 | 11 | 5 hours |
 
-The answer to such a request comes on top, a few tokens. The copy that it goes out from takes 40 ms to make and is deleted right after, and no timer runs in a session where nothing works. That it finds the cache with a real account isn't tested yet; if it doesn't, the first one is the last, and `/usage` shows what it cost.
+With only a server left in the background there are at most 3 for a Claude model and 1 for a GPT after each turn, and none once it has run for 15 or 30 minutes.
+
+The answer to such a request comes on top, a few tokens. The copy that it goes out from takes 40 ms to make and is deleted right after, or by the next server if this one is killed, and no timer runs in a session where nothing works. That it finds the cache with a real account isn't tested yet; if it doesn't, the first one is the last, and `/usage` shows what it cost.
 
 ## The desktop app
 

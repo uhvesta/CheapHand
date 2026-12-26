@@ -25,11 +25,17 @@ const MOST_TASKS: usize = 16;
 pub(super) struct Running {
     pub who: String,
     pub spec: JobSpec,
-    from: Instant,
+    pub from: Instant,
     log: PathBuf,
     control: mpsc::UnboundedSender<Control>,
     /// Its name among the commands in the background, if it is one.
     task: Option<String>,
+}
+
+impl Running {
+    pub fn is_background(&self) -> bool {
+        self.task.is_some()
+    }
 }
 
 /// Work on a file that waits for its turn.

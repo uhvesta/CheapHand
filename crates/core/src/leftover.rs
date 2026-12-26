@@ -1,5 +1,5 @@
 //! The commands at work, written down while they run: a server that is killed can't end its own,
-//! so the next one does.
+//! so the next one does. The copies of a session that a request went out from are left in the same way.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,10 +7,13 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::config::Env;
+use crate::elsewhere::{kept_in, record_of};
 use crate::store::now_ms;
 
 /// How far off the time may be that a process says it began at.
 const ABOUT: u64 = 2_000;
+const COPY: &str = "cheaphand's copy ";
 
 /// The note that a command runs, which goes with it.
 pub(crate) struct AtWork(PathBuf);
@@ -19,7 +22,7 @@ impl AtWork {
     pub fn new(home: &Path, group: u32) -> Self {
         let at = home.join("running").join(group.to_string());
         let _ = fs::create_dir_all(home.join("running"));
-        let _ = fs::write(&at, format!("{} {}", std::process::id(), now_ms()));
+        let _ = fs::write(&at, me());
         Self(at)
     }
 }
@@ -27,6 +30,40 @@ impl AtWork {
 impl Drop for AtWork {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// This process, as it stands in a note.
+fn me() -> String {
+    format!("{} {}", std::process::id(), now_ms())
+}
+
+/// Whether the process that wrote this note is still there. `cheaphand -p` has no server, and what it
+/// has is its own. Another process may have the number of one that is gone, but none that was there
+/// when the note was written.
+fn is_there(note: &str) -> bool {
+    let (owner, since) = note.split_once(' ').unwrap_or_default();
+    let since = since.parse().unwrap_or(u64::MAX).saturating_add(ABOUT);
+    let owner = owner.parse().ok().and_then(Pid::from_raw).and_then(age);
+    owner.is_some_and(|a| now_ms().saturating_sub(a.as_millis() as u64) < since)
+}
+
+/// What a copy is called that a request goes out from, so that it can be told from what anybody made.
+pub(crate) fn name_of_copy() -> String {
+    format!("{COPY}{}", me())
+}
+
+/// Deletes the copies of sessions whose process ended before it could.
+pub fn delete_copies(env: &Env) {
+    for e in fs::read_dir(kept_in(env)).into_iter().flatten().flatten() {
+        let name = record_of(&e.path())
+            .and_then(|r| r.name)
+            .unwrap_or_default();
+        let note = name.strip_prefix(COPY).unwrap_or_default();
+        let numbers = note.split(' ').filter(|n| n.parse::<u64>().is_ok()).count();
+        if numbers == 2 && !is_there(note) {
+            let _ = fs::remove_dir_all(e.path());
+        }
     }
 }
 
@@ -38,15 +75,10 @@ pub fn end_leftovers(home: &Path) {
     for note in notes.into_iter().flatten().flatten() {
         let group = note.file_name().to_string_lossy().parse().ok();
         let text = fs::read_to_string(note.path()).unwrap_or_default();
-        let (owner, since) = text.split_once(' ').unwrap_or_default();
-        // `cheaphand -p` has no server, and its commands are its own. Another process may have the
-        // number of one that is gone, but none that was there when the command began.
-        let owner = owner.parse().ok().and_then(Pid::from_raw).and_then(age);
-        let began = |age: Duration| now_ms().saturating_sub(age.as_millis() as u64);
-        if owner.is_some_and(|a| began(a) < since.parse().unwrap_or(u64::MAX).saturating_add(ABOUT))
-        {
+        if is_there(&text) {
             continue;
         }
+        let (_, since) = text.split_once(' ').unwrap_or_default();
         if let (Some(group), Ok(since)) = (group.and_then(Pid::from_raw), since.parse::<u64>())
             && let Some(age) = age(group)
             // Another process may have its number by now.
@@ -140,6 +172,32 @@ mod tests {
             c.wait().unwrap();
         }
         assert_eq!(fs::read_dir(t.path().join("running")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_copy_goes_once_its_process_is_gone() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().display().to_string();
+        let env = Env::from([("COPILOT_HOME".to_owned(), home)]);
+        let gone = format!("{COPY}{} 1000", i32::MAX);
+        let all = [
+            ("gone", gone.as_str()),
+            ("mine", &name_of_copy()),
+            ("named", "cheaphand's copy of 2"),
+            ("other", "first 1 (fork)"),
+        ];
+        for (id, name) in all {
+            let dir = kept_in(&env).join(id);
+            fs::create_dir_all(&dir).unwrap();
+            let text = format!("id: {id}\nname: {name}\nuser_named: true\n");
+            fs::write(dir.join("workspace.yaml"), text).unwrap();
+        }
+        fs::create_dir(kept_in(&env).join("empty")).unwrap();
+        delete_copies(&env);
+        let left = fs::read_dir(kept_in(&env)).unwrap().flatten();
+        let mut left: Vec<_> = left.map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["empty", "mine", "named", "other"]);
     }
 
     #[test]

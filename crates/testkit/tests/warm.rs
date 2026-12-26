@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use cheaphand_core::Runtimes;
+use cheaphand_core::{Runtimes, delete_copies};
 use cheaphand_protocol::{Command, Event, Spending};
 use cheaphand_testkit::{Say, Script, Session, World, bash, call, says};
 use serde_json::{Value, json};
@@ -106,10 +106,64 @@ async fn a_long_command_keeps_the_cache_and_changes_nothing() {
     assert!(!talk[3].to_string().contains(ASKS));
     assert_eq!(messages(&talk[3])[..5], messages(&talk[2])[..5]);
     // The copies are gone.
-    let kept = std::fs::read_dir(w.path("copilot/session-state")).unwrap();
-    let kept = kept.map(|e| e.unwrap().file_name().into_string().unwrap());
-    let kept: Vec<_> = kept.filter(|n| !n.starts_with('.')).collect();
-    assert_eq!(kept, [&*s.agent.id]);
+    assert_eq!(kept(&w), [&*s.agent.id]);
+}
+
+/// The sessions that the runtime has files of.
+fn kept(w: &World) -> Vec<String> {
+    let all = std::fs::read_dir(w.path("copilot/session-state")).unwrap();
+    let all = all.map(|e| e.unwrap().file_name().into_string().unwrap());
+    all.filter(|n| !n.starts_with('.')).collect()
+}
+
+#[tokio::test]
+async fn no_copy_is_left_when_the_session_closes_meanwhile() {
+    let slow = known(says("OK")).after(Duration::from_secs(20));
+    let w = world!(TIMES, slow, [bash("sleep 1.5"), says("Done.")]);
+    let env = [("COPILOT_HOME", "copilot"), ("HOME", "")];
+    let env = env.map(|(k, at)| (k.to_owned(), w.path(at).display().to_string()));
+    let mut s = w.open().await;
+    s.turn("go").await;
+    // One that is in use stays, whoever starts meanwhile.
+    delete_copies(&env.into());
+    assert_eq!(kept(&w).len(), 2);
+    let id = s.agent.id.clone();
+    s.close().await;
+    for _ in 0..100 {
+        if kept(&w).len() == 1 {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(kept(&w), [id]);
+}
+
+#[tokio::test]
+async fn a_server_in_the_background_keeps_nothing_warm_for_long() {
+    let server = json!({"command": "sleep 60", "background": true});
+    let w = world!(
+        &format!("background = \"3s\"\n{TIMES}"),
+        known(says("OK")),
+        [
+            call("bash", server),
+            says("It runs."),
+            says("Yes."),
+            bash("sleep 1.6"),
+            says("Done.")
+        ]
+    );
+    let mut s = w.open().await;
+    s.turn("start it").await;
+    sleep(Duration::from_millis(5500)).await;
+    let n = asked(&w).1.len();
+    assert!((1..=3).contains(&n), "{n}");
+    // It costs nothing after a later turn either.
+    s.turn("does it run?").await;
+    sleep(Duration::from_millis(1500)).await;
+    assert_eq!(asked(&w).1.len(), n);
+    // What the turn waits for counts as before.
+    s.turn("and now?").await;
+    assert_eq!(asked(&w).1.len(), n + 1);
 }
 
 #[tokio::test]

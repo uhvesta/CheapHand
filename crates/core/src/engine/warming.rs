@@ -3,6 +3,7 @@
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::jobs::Running;
 use super::{Engine, Inbox};
 use crate::core::{Runner, plain_model};
 use crate::json::Json;
@@ -23,9 +24,12 @@ pub(super) struct Warmed {
 }
 
 impl Engine {
-    /// Whether the session waits for something that is at work, and not only for the user.
-    fn is_worked_for(&self) -> bool {
-        self.jobs.values().any(|j| j.spec.runner == Runner::Model)
+    /// Whether the session waits at that time for something that is at work, and not only for the user.
+    /// A command in the background may be a server that never ends, so it counts only for a while.
+    fn is_worked_for(&self, at: Instant) -> bool {
+        let most = self.warmth.background();
+        let waits = |j: &Running| !j.is_background() || at.duration_since(j.from) < most;
+        { self.jobs.values() }.any(|j| j.spec.runner == Runner::Model && waits(j))
             || self.subs.iter().any(|s| s.works() && !s.core.asks())
             || {
                 // Those of MCP servers run in the runtime.
@@ -36,9 +40,8 @@ impl Engine {
 
     /// When to look whether to keep it warm. No timer runs while nothing works.
     pub(super) fn warms_at(&self) -> Option<Instant> {
-        let due = self.warmth.due()?;
-        self.is_worked_for()
-            .then(|| self.from + std::time::Duration::from_millis(due))
+        let at = self.from + std::time::Duration::from_millis(self.warmth.due()?);
+        self.is_worked_for(at).then_some(at)
     }
 
     pub(super) async fn keep_warm(&mut self) {

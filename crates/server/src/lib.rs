@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cheaphand_core::{
-    Env, end_leftovers, keep_all_out, make_home, own_env, sweep_moves, sweep_output,
+    Env, delete_copies, end_leftovers, keep_all_out, make_home, own_env, sweep_moves, sweep_output,
 };
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
@@ -224,7 +224,11 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     let (home, of) = (s.home.clone(), env.clone());
     // A server can stay for months.
     let sweeps = tokio::spawn(async move {
-        let _ = tokio::task::spawn_blocking(move || keep_all_out(&of)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            delete_copies(&of);
+            keep_all_out(&of);
+        })
+        .await;
         loop {
             let home = home.clone();
             let swept = tokio::task::spawn_blocking(move || {

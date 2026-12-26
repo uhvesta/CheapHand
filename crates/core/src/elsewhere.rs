@@ -53,7 +53,7 @@ pub struct Foreign {
 #[serde(default)]
 pub(crate) struct Record {
     cwd: Option<String>,
-    name: Option<String>,
+    pub name: Option<String>,
     summary: Option<String>,
     pub client_name: Option<String>,
     pub last_client_name: Option<String>,
