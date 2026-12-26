@@ -17,6 +17,8 @@ pub(crate) enum Ink {
     Ok,
     Warn,
     Danger,
+    /// The agent goes on by itself.
+    Pilot,
     Code(Token),
     /// Code on a line that came or went, which has the color of that where nothing shows it behind
     /// the line.

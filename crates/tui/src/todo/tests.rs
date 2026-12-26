@@ -868,10 +868,10 @@ fn it_goes_on_after_the_connection_was_lost() {
 #[test]
 fn the_bottom_line_tells_only_when_something_waits() {
     let mut t = T::new(Todo::default());
-    let line = |s: &mut Screen| s.facts(60).text();
+    let line = |s: &mut Screen| s.over(60).text();
     assert!(!line(&mut t.main).contains("wait"));
     t.main.waiting = 3;
-    assert!(line(&mut t.main).starts_with("3 wait for you, /inbox"));
+    assert!(line(&mut t.main).ends_with("3 wait for you, /inbox"));
     t.main.waiting = 1;
-    assert!(line(&mut t.main).starts_with("1 waits for you, /inbox"));
+    assert!(line(&mut t.main).ends_with("1 waits for you, /inbox"));
 }

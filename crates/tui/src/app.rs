@@ -10,7 +10,7 @@ use std::time::Duration;
 use cheaphand_client::{Client, Events, Fleet, News, NoServer, Own, Place, Said, Told};
 use cheaphand_protocol::OpenSession;
 use cheaphand_view::{Ask, Chat, Effect, HERE, History, Leaving, MachineWish};
-use crossterm::cursor::Show;
+use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
     EnableFocusChange, EnableMouseCapture, Event, EventStream, KeyboardEnhancementFlags,
@@ -26,7 +26,7 @@ use ratatui_core::terminal::Terminal;
 use ratatui_crossterm::CrosstermBackend;
 use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
-use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
+use terminal_colorsaurus::{QueryOptions, color_palette};
 use thiserror::Error;
 use tokio::process::Command;
 use tokio::runtime::Handle;
@@ -39,7 +39,7 @@ use crate::keys::{Act, help};
 use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
-use crate::theme::Theme;
+use crate::theme::{Backdrop, Theme};
 use crate::todo::{Planner, To, Wish};
 use crate::{clipboard, notify};
 
@@ -101,6 +101,7 @@ fn enter() -> io::Result<()> {
         EnableMouseCapture,
         EnableBracketedPaste,
         EnableFocusChange,
+        SetCursorStyle::SteadyBlock,
         // Terminals that can't tell Shift-Enter from Enter pass this over.
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     )
@@ -111,6 +112,7 @@ fn leave() -> io::Result<()> {
     execute!(
         io::stdout(),
         PopKeyboardEnhancementFlags,
+        SetCursorStyle::DefaultUserShape,
         DisableFocusChange,
         DisableBracketedPaste,
         DisableMouseCapture,
@@ -160,15 +162,19 @@ impl Drop for Held {
     }
 }
 
-/// Whether the terminal's background is light. Only before the window has the terminal can it be
-/// asked, since its answer comes as if it were typed.
-fn is_light() -> bool {
+/// The terminal's own colors. Only before the window has the terminal can it be asked, since its
+/// answer comes as if it were typed.
+fn backdrop() -> Option<Backdrop> {
     let mut ask = QueryOptions::default();
     ask.timeout = Duration::from_millis(300);
-    theme_mode(ask).is_ok_and(|m| m == ThemeMode::Light)
+    let all = color_palette(ask).ok()?;
+    Some(Backdrop {
+        ground: all.background.scale_to_8bit(),
+        text: all.foreground.scale_to_8bit(),
+    })
 }
 
-fn theme_of(name: &str, colorblind: bool, background: Option<bool>) -> Theme {
+fn theme_of(name: &str, colorblind: bool, background: Option<Backdrop>) -> Theme {
     if clipboard::set("NO_COLOR") {
         return Theme::plain();
     }
@@ -177,12 +183,17 @@ fn theme_of(name: &str, colorblind: bool, background: Option<bool>) -> Theme {
     let light = match name {
         "light" => true,
         "dark" => false,
-        _ => background.unwrap_or_default(),
+        _ => background.is_some_and(|b| b.is_light()),
     };
     let theme = if light {
         Theme::light(exact)
     } else {
         Theme::dark(exact)
+    };
+    // Colors that were picked by hand may be for another background than the one that was told.
+    let theme = match background.filter(|b| b.is_light() == light) {
+        Some(b) => theme.over(b, exact),
+        None => theme,
     };
     if colorblind {
         theme.without_red_and_green(light, exact)
@@ -219,8 +230,8 @@ struct App {
     /// The kind of chat whose prompt is to be written in the user's editor.
     writes: Option<String>,
     status: Status,
-    /// Whether the terminal's background is light, where it was asked.
-    background: Option<bool>,
+    /// The terminal's own colors, where it was asked and told them.
+    background: Option<Backdrop>,
 }
 
 /// The name that the first machine has among the others.
@@ -242,7 +253,7 @@ pub struct Left {
 pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let plain = clipboard::set("NO_COLOR");
     let known = plain || matches!(st.theme.as_str(), "dark" | "light");
-    let background = (!known).then(is_light);
+    let background = if known { None } else { backdrop() };
     let theme = theme_of(&st.theme, st.colorblind, background);
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
@@ -680,7 +691,7 @@ impl App {
         }
         // Where the terminal wasn't asked, the colors stay as they are.
         if name == "auto" && self.background.is_none() && self.st.theme != "auto" {
-            self.background = Some(self.st.theme == "light");
+            self.background = Some(Backdrop::usual(self.st.theme == "light"));
         }
         name.clone_into(&mut self.st.theme);
         self.st.colorblind = colorblind;

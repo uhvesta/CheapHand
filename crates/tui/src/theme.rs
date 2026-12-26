@@ -14,6 +14,7 @@ pub(crate) struct Theme {
     ok: Color,
     warn: Color,
     danger: Color,
+    pilot: Color,
     word: Color,
     string: Color,
     number: Color,
@@ -37,6 +38,7 @@ impl Theme {
             ok: Color::Indexed(114),
             warn: Color::Indexed(215),
             danger: Color::Indexed(210),
+            pilot: Color::Indexed(141),
             word: Color::Indexed(176),
             string: Color::Indexed(150),
             number: Color::Indexed(180),
@@ -58,6 +60,7 @@ impl Theme {
             ok: Color::Indexed(28),
             warn: Color::Indexed(130),
             danger: Color::Indexed(160),
+            pilot: Color::Indexed(92),
             word: Color::Indexed(90),
             string: Color::Indexed(28),
             number: Color::Indexed(130),
@@ -85,6 +88,14 @@ impl Theme {
             danger: Color::Indexed(danger),
             added: tint(added),
             removed: tint(removed),
+            ..self
+        }
+    }
+
+    /// With what is behind a message a little off the terminal's own background, whichever that is.
+    pub fn over(self, b: Backdrop, exact: bool) -> Self {
+        Self {
+            said: b.shade(12, exact),
             ..self
         }
     }
@@ -126,6 +137,7 @@ impl Theme {
             Ink::Ok => self.ok,
             Ink::Warn => self.warn,
             Ink::Danger => self.danger,
+            Ink::Pilot => self.pilot,
             Ink::Code(t) => match t {
                 Token::Plain => return s,
                 Token::Comment => self.faint,
@@ -142,6 +154,15 @@ impl Theme {
 
     /// What is behind a whole line.
     pub fn ground(&self, g: Ground) -> Option<Style> {
+        self.behind(g).map(|c| Style::new().bg(c))
+    }
+
+    /// The half of a line that is as what is behind a whole one, for the edge of that.
+    pub fn half(&self, g: Ground) -> Option<Style> {
+        self.behind(g).map(|c| Style::new().fg(c))
+    }
+
+    fn behind(&self, g: Ground) -> Option<Color> {
         let color = match g {
             _ if self.plain => return None,
             Ground::None => return None,
@@ -149,7 +170,47 @@ impl Theme {
             Ground::Added => self.added,
             Ground::Removed => self.removed,
         };
-        (color != Color::Reset).then(|| Style::new().bg(color))
+        (color != Color::Reset).then_some(color)
+    }
+}
+
+/// The colors that the terminal has by itself, as red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Backdrop {
+    pub ground: (u8, u8, u8),
+    pub text: (u8, u8, u8),
+}
+
+impl Backdrop {
+    /// What most terminals have, for one that wasn't asked.
+    pub fn usual(light: bool) -> Self {
+        let (dark, pale) = ((0x1c, 0x1c, 0x1c), (0xee, 0xee, 0xee));
+        let (ground, text) = if light { (pale, dark) } else { (dark, pale) };
+        Self { ground, text }
+    }
+
+    pub fn is_light(&self) -> bool {
+        let sum = |c: (u8, u8, u8)| u32::from(c.0) * 3 + u32::from(c.1) * 6 + u32::from(c.2);
+        sum(self.ground) > sum(self.text)
+    }
+
+    /// Its background with so many of 255 parts of the text's color in it, or the grey of the usual
+    /// table that comes nearest and is another one.
+    fn shade(&self, parts: i32, exact: bool) -> Color {
+        let mix = |a: u8, b: u8| {
+            let (a, b) = (i32::from(a), i32::from(b));
+            (a + (b - a) * parts / 255).clamp(0, 255)
+        };
+        let (g, t) = (self.ground, self.text);
+        let (r, g, b) = (mix(g.0, t.0), mix(g.1, t.1), mix(g.2, t.2));
+        if exact {
+            return Color::Rgb(r as u8, g as u8, b as u8);
+        }
+        // From 8 to 238 in steps of 10.
+        let grey = (r * 3 + g * 6 + b) / 10;
+        let up = i32::from(!self.is_light());
+        let step = ((grey - 8 + 9 * up).div_euclid(10)).clamp(0, 23);
+        Color::Indexed(232 + step as u8)
     }
 }
 
@@ -159,5 +220,38 @@ fn tint(exact: bool, r: u8, g: u8, b: u8) -> Color {
         Color::Rgb(r, g, b)
     } else {
         Color::Reset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_message_box_is_a_little_off_the_terminals_own_background() {
+        let night = Backdrop {
+            ground: (13, 17, 23),
+            text: (230, 237, 243),
+        };
+        assert_eq!(night.shade(12, true), Color::Rgb(23, 27, 33));
+        for (ground, text, light) in [
+            (0, 255, false),
+            (30, 220, false),
+            (40, 200, false),
+            (255, 0, true),
+            (246, 90, true),
+        ] {
+            let grey = |n: u8| (n, n, n);
+            let (ground, text) = (grey(ground), grey(text));
+            let b = Backdrop { ground, text };
+            assert_eq!(b.is_light(), light);
+            let Color::Indexed(n) = b.shade(12, false) else {
+                panic!("not of the table")
+            };
+            let is = i32::from(n - 232) * 10 + 8;
+            let off = is - i32::from(ground.0);
+            let off = if light { -off } else { off };
+            assert!((5..=20).contains(&off), "{ground:?} {is}");
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! What stands over the message box, such as the commands that go with what is typed and the
-//! messages that wait. And what the last line says.
+//! messages that wait. And what the lines over and under it say.
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
@@ -18,6 +18,7 @@ const QUEUE_ROWS: usize = 3;
 
 pub(crate) const ACCENT: Look = Look::of(Ink::Accent);
 pub(crate) const WARN: Look = Look::of(Ink::Warn);
+pub(crate) const PILOT: Look = Look::of(Ink::Pilot);
 
 /// `lines` two columns in.
 pub(crate) fn within(lines: Vec<Line>) -> impl Iterator<Item = Line> {
@@ -58,44 +59,140 @@ impl Screen {
         out
     }
 
-    /// What the left of the last line says: how the session works and what runs without asking,
-    /// which are always there, and what goes on.
-    pub fn left(&self) -> Line {
+    /// Whether something stands over the message box to be picked or read.
+    pub fn covers(&self) -> bool {
+        let c = &self.chat;
+        self.shows_keys || c.menu.as_ref().is_some_and(|m| m.typed) || c.opened_paste().is_some()
+    }
+
+    /// The color of how the session works, and first of all of that everything runs.
+    pub fn mode_look(&self) -> Look {
+        match (self.chat.permissions, self.chat.mode) {
+            (Permissions::All, _) => WARN,
+            (_, AgentMode::Autopilot) => PILOT,
+            (_, AgentMode::Plan) => ACCENT,
+            (_, AgentMode::Chat) => QUIET,
+        }
+    }
+
+    /// The line over the message box: the folder and what the session is about, and at the right
+    /// what waits or goes on by itself.
+    pub fn over(&self, width: usize) -> Line {
+        let c = &self.chat;
+        let mut right: Vec<(String, Look)> = Vec::new();
+        if self.up > 0 {
+            right.push(if self.fresh {
+                ("↓ new text below, End shows it".to_owned(), ACCENT)
+            } else {
+                let text = format!("↓ {} below, End goes there", plural(self.up, "line"));
+                (text, QUIET)
+            });
+        }
+        if self.waiting > 0 {
+            right.push((format!("{}, /inbox", wait_line(self.waiting)), WARN));
+        }
+        if let Some(g) = &c.goal {
+            let text = if g.state == GoalState::Paused {
+                "goal paused".to_owned()
+            } else {
+                format!("goal, turn {}", g.turns + 1)
+            };
+            right.push((text, PILOT));
+        }
+        if !c.host.is_empty() {
+            right.push((format!("on {}", c.host), TEXT));
+        }
+        if !c.tasks.is_empty() {
+            let n = plural(c.tasks.len(), "command");
+            right.push((format!("{n} in the background, /tasks"), QUIET));
+        }
+        if !c.schedules.is_empty() {
+            right.push((format!("{} scheduled", c.schedules.len()), QUIET));
+        }
+        let room = width.saturating_sub(MARGIN + 1);
+        while right.len() > 1 && wide(&right) > room {
+            right.pop();
+        }
+        let mut left = Vec::new();
+        // The machine stands at the right.
+        let place = c.place();
+        let folder = place.strip_prefix(&c.host).unwrap_or(&place);
+        let folder = folder.trim_start_matches(':');
+        for text in [folder, self.status.as_deref().unwrap_or(&c.title)] {
+            if !text.is_empty() {
+                left.push((text.to_owned(), QUIET));
+            }
+        }
+        apart(&left, &right, width)
+    }
+
+    /// The line under the message box: how the session works and what runs without asking, which
+    /// are always there, then what goes on or which keys help, and at the right the model.
+    pub fn under(&self, width: usize) -> Line {
         let c = &self.chat;
         let (state, urgent) = self.state();
-        if urgent {
-            return state;
+        let mut left = Vec::new();
+        if !urgent {
+            left.push(turns(mode_part(c.mode), c.next.mode.map(mode_part)));
+            let part = |p| runs_part(p, c.mode);
+            left.push(turns(part(c.permissions), c.next.permissions.map(part)));
         }
-        let mode = match c.mode {
-            AgentMode::Chat => ("Chat", QUIET),
-            AgentMode::Plan => ("Plan", ACCENT.bold()),
-            AgentMode::Autopilot => ("Autopilot", ACCENT.bold()),
-        };
-        let runs = match c.permissions {
-            Permissions::Ask => (c.permissions.label().to_owned(), QUIET),
-            Permissions::All => (c.permissions.label().to_uppercase(), WARN.bold()),
-            Permissions::Auto => (c.permissions.label().to_owned(), WARN),
-            p => (p.label().to_owned(), ACCENT),
-        };
-        let mut l = Line::of(mode.0, mode.1);
-        l.add(" · ", FAINT);
-        l.add(runs.0, runs.1);
-        if state.width() > 0 {
-            l.add(" · ", FAINT);
-            l.spans.extend(state.spans);
+        left.extend(state);
+        // What goes on keeps most of the line.
+        let room = width.saturating_sub(MARGIN + 1);
+        let right = self.facts(room.saturating_sub(wide(&left).min(room * 2 / 3) + 2));
+        let mut l = apart(&left, &right, width);
+        // The keys take what is left between the two.
+        let free = room.saturating_sub(wide(&left) + wide(&right) + 2);
+        let mut keys = Line::default();
+        for (key, does) in self.helps() {
+            if keys.width() + width_of(key) + width_of(does) + 4 > free {
+                break;
+            }
+            keys.add(" · ", QUIET);
+            keys.add(*key, QUIET.bold());
+            keys.add(format!(" {does}"), QUIET);
+        }
+        if keys.width() > 0 {
+            let at = MARGIN + wide(&left);
+            let [mut a, _, c] = l.cut(at, at + keys.width());
+            a.spans.extend(keys.spans);
+            a.spans.extend(c.spans);
+            l = a;
         }
         l
     }
 
+    /// The keys that help right now.
+    fn helps(&self) -> &'static [(&'static str, &'static str)] {
+        let c = &self.chat;
+        let empty = self.editor.is_empty();
+        if c.menu.is_some() {
+            &[("Tab", "completes"), ("Esc", "closes")]
+        } else if self.covers() || self.vim.normal {
+            &[]
+        } else if c.busy && !empty {
+            &[("Enter", "steers it"), ("Ctrl-Q", "queues it")]
+        } else if self.cursor.is_some() {
+            &[("Enter", "opens it"), ("Ctrl-Y", "copies it")]
+        } else if c.busy {
+            &[]
+        } else if empty {
+            &[("/", "commands"), ("?", "keys"), ("Shift-Tab", "mode")]
+        } else {
+            &[("@", "names a file")]
+        }
+    }
+
     /// What goes on, and whether that has the line to itself.
-    fn state(&self) -> (Line, bool) {
+    fn state(&self) -> (Option<(String, Look)>, bool) {
         let c = &self.chat;
         let spin = || {
             const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
             FRAMES[(c.now / 120 % 10) as usize]
         };
         if c.warned() {
-            return (Line::of("Ctrl-C again leaves", WARN), true);
+            return (Some(("Ctrl-C again leaves".into(), WARN)), true);
         }
         if let Some(why) = &c.cut {
             let why = why.trim_end_matches('.');
@@ -104,16 +201,16 @@ impl Screen {
             } else {
                 format!("Connecting to {} again: {why}", c.host)
             };
-            return (Line::of(text, WARN), true);
+            return (Some((text, WARN)), true);
         }
         if c.gone {
-            return (Line::of("The server is gone", WARN), true);
+            return (Some(("The server is gone".into(), WARN)), true);
         }
         if let Some(t) = c.flashed() {
-            return (Line::of(t, ACCENT), true);
+            return (Some((t.into(), ACCENT)), true);
         }
         if !c.questions.is_empty() {
-            return (Line::of("A question waits", WARN), false);
+            return (Some(("A question waits".into(), WARN)), false);
         }
         if c.busy || c.compacting {
             let took = c.now.saturating_sub(c.since) / 1000 * 1000;
@@ -134,70 +231,29 @@ impl Screen {
                 false => "",
             };
             let text = format!("{} {what} {time}{agents}{esc}", spin());
-            return (Line::of(text, ACCENT), false);
+            return (Some((text, ACCENT)), false);
         }
         if c.runs_own() {
             let text = format!("{} Your command runs, Esc stops it", spin());
-            return (Line::of(text, ACCENT), false);
+            return (Some((text, ACCENT)), false);
         }
         if !c.session.is_empty() && !c.ready && !c.ended {
-            return (
-                Line::of(format!("{} Starting the Copilot runtime", spin()), ACCENT),
-                false,
-            );
+            let text = format!("{} Starting the Copilot runtime", spin());
+            return (Some((text, ACCENT)), false);
         }
-        if !c.tasks.is_empty() {
-            let text = format!(
-                "{} in the background, /tasks",
-                plural(c.tasks.len(), "command")
-            );
-            return (Line::of(text, FAINT), false);
-        }
-        if let Some(s) = &self.status {
-            return (Line::of(s.clone(), FAINT), false);
-        }
-        let title = if c.title.is_empty() {
-            c.place()
-        } else {
-            c.title.clone()
-        };
-        (Line::of(title, FAINT), false)
+        (None, false)
     }
 
-    /// What its right says, in at most `room` columns: the goal, the model and the context.
-    pub fn facts(&self, room: usize) -> Line {
+    /// What its right says, in at most `room` columns: what was spent, the context and the model.
+    fn facts(&self, room: usize) -> Vec<(String, Look)> {
         let c = &self.chat;
         let mut parts: Vec<(String, Look)> = Vec::new();
-        if let Some(g) = &c.goal {
-            let text = if g.state == GoalState::Paused {
-                "goal paused".to_owned()
-            } else {
-                format!("goal, turn {}", g.turns + 1)
-            };
-            parts.push((text, ACCENT.bold()));
-        }
         if self.vim.normal && c.setting("editor_mode") == "vim" {
             parts.push(("NORMAL".to_owned(), ACCENT.bold()));
         }
-        if !c.host.is_empty() {
-            parts.push((format!("on {}", c.host), ACCENT));
-        }
-        if self.waiting > 0 {
-            parts.insert(0, (format!("{}, /inbox", wait_line(self.waiting)), WARN));
-        }
         let needed = parts.len();
-        if !c.schedules.is_empty() {
-            parts.push((format!("{} scheduled", c.schedules.len()), FAINT));
-        }
-        parts.extend(c.spend().map(|s| (s, FAINT)));
-        if !c.model.is_empty() {
-            let effort = if c.effort.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", c.effort)
-            };
-            parts.push((format!("{}{effort}", c.short_name(&c.model)), FAINT));
-        }
+        parts.extend(c.spend().map(|s| (s, QUIET)));
+        let spent = parts.len() - needed;
         let u = c.usage;
         if u.limit > 0 {
             let full = if u.compact_at > 0 {
@@ -209,24 +265,110 @@ impl Screen {
             let look = if u.context * 10 >= full * 9 {
                 WARN
             } else {
-                FAINT
+                QUIET
             };
             parts.push((format!("{}/{}", count(u.context), count(full)), look));
         }
-        let wide = |p: &[(String, Look)]| p.iter().map(|p| width_of(&p.0) + 3).sum::<usize>();
-        while parts.len() > needed && wide(&parts) > room + 3 {
-            // The context says more than the model, which seldom changes.
+        let mut waits = false;
+        if !c.model.is_empty() {
+            let name = |model: &str, effort: &str| {
+                let name = c.short_name(model);
+                let gap = if effort.is_empty() { "" } else { " " };
+                (format!("{name}{gap}{effort}"), QUIET)
+            };
+            let next = &c.next;
+            waits = next.model.is_some() || next.effort.is_some();
+            let then = waits.then(|| {
+                // How hard the old one thinks says nothing of another.
+                let kept = if next.model.is_some() { "" } else { &c.effort };
+                name(
+                    next.model.as_deref().unwrap_or(&c.model),
+                    next.effort.as_deref().unwrap_or(kept),
+                )
+            });
+            parts.push(turns(name(&c.model, &c.effort), then));
+        }
+        if spent > 0 && wide(&parts) > room {
             parts.remove(needed);
         }
-        let mut l = Line::default();
-        for (i, (text, look)) in parts.into_iter().enumerate() {
-            if i > 0 {
-                l.add(" · ", FAINT);
-            }
-            l.add(text, look);
+        // The context says more than the model, which seldom changes; but one that was picked and
+        // isn't there yet has to be told.
+        if waits && wide(&parts) > room && parts.len() > needed + 1 {
+            parts.remove(needed);
         }
-        l
+        if wide(&parts) > room && parts.len() > needed + 1 {
+            parts.pop();
+        }
+        if wide(&parts) > room {
+            parts.truncate(needed);
+        }
+        parts
     }
+}
+
+fn mode_part(m: AgentMode) -> (String, Look) {
+    let (name, look) = match m {
+        AgentMode::Chat => ("Chat", TEXT),
+        AgentMode::Plan => ("Plan", ACCENT),
+        AgentMode::Autopilot => ("Autopilot", PILOT),
+    };
+    (name.to_owned(), look)
+}
+
+fn runs_part(p: Permissions, m: AgentMode) -> (String, Look) {
+    match p {
+        Permissions::All => (p.label().to_uppercase(), WARN.bold()),
+        Permissions::Auto => (p.label().to_owned(), WARN),
+        p => (p.label().to_owned(), mode_part(m).1),
+    }
+}
+
+/// What holds now, and what was picked but holds only later.
+fn turns(now: (String, Look), next: Option<(String, Look)>) -> (String, Look) {
+    match next {
+        Some((next, _)) => (format!("{} → {next}, queued", now.0), ACCENT),
+        None => now,
+    }
+}
+
+/// Where the text of the message box begins, and so that of the lines over and under it.
+const MARGIN: usize = 2;
+
+/// The columns that parts take with a dot between each two.
+fn wide(parts: &[(String, Look)]) -> usize {
+    let all = parts.iter().map(|p| width_of(&p.0) + 3);
+    all.sum::<usize>().saturating_sub(3)
+}
+
+/// A line with parts at its left and at its right. What the left has no room for is cut.
+fn apart(left: &[(String, Look)], right: &[(String, Look)], width: usize) -> Line {
+    let end = width.saturating_sub(wide(right) + 1);
+    let mut room = end.saturating_sub(MARGIN + if right.is_empty() { 0 } else { 2 });
+    let mut l = Line::of(" ".repeat(MARGIN), TEXT);
+    for (i, (text, look)) in left.iter().enumerate() {
+        // One that would only be begun says nothing.
+        if i > 0 && room < 7.min(width_of(text) + 3) {
+            break;
+        }
+        if i > 0 {
+            // Parts that go together have one color, and so does the dot between them.
+            let same = left[i - 1].1.ink == look.ink;
+            l.add(" · ", if same { *look } else { QUIET });
+            room -= 3;
+        }
+        let text = fit(text, room);
+        room -= width_of(&text);
+        l.add(text, *look);
+    }
+    if right.is_empty() {
+        return l;
+    }
+    l.add(" ".repeat(end.saturating_sub(l.width())), TEXT);
+    for (i, (text, look)) in right.iter().enumerate() {
+        l.add(if i > 0 { " · " } else { "" }, QUIET);
+        l.add(fit(text, width.saturating_sub(l.width())), *look);
+    }
+    l
 }
 
 /// The keys at a glance, in as many columns as there is room for.

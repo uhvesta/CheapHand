@@ -157,6 +157,15 @@ struct CutOff {
     answer: String,
 }
 
+/// What was picked while a turn goes on, and holds only from the next one on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Next {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<AgentMode>,
+    pub permissions: Option<Permissions>,
+}
+
 pub struct Chat {
     /// Milliseconds of any clock that only goes forward. The front end sets it before it calls.
     pub now: u64,
@@ -202,6 +211,7 @@ pub struct Chat {
     /// The entry that says that it is on its way.
     getting: u64,
     pub queue: Vec<Queued>,
+    pub next: Next,
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
     pub servers: Vec<McpServer>,
@@ -364,6 +374,7 @@ impl Chat {
             before: None,
             getting: 0,
             queue: Vec::new(),
+            next: Next::default(),
             tasks: Vec::new(),
             schedules: Vec::new(),
             servers: Vec::new(),

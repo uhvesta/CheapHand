@@ -25,7 +25,6 @@ Change this file?
 Enter answers · Tab adds words · Esc stops
 
 === a diff
-  !          run a command yourself
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
 
@@ -53,13 +52,13 @@ $ cargo test  4.2s · 30 lines
   -    let sum = sum - coupon;
   -    let total = sum - coupon;
   +    let total = sum - coupon;
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · Fix the cart total           gpt-x high · 12.3k/160k
+  ~/shop · Fix the cart total
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · Enter opens it            12.3k/160k · gpt-x high
 
 === a diff in a narrow window
-  fixed in src/cart.rs:
 
     // Once is enough.
     let total = sum - coupon;
@@ -75,10 +74,11 @@ Chat · Asks first · Fix the cart total           gpt-x high · 12.3k/160k
   -    let sum = sum - coupon;
   -    let total = sum - coupon;
   +    let total = sum - coupon;
-────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────
-Chat · Asks first · Fix the car…  12.3k/160k
+  ~/shop · Fix the cart total
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first              12.3k/160k
 
 === a file that was read, opened
 cheaphand 0.2.0
@@ -100,11 +100,11 @@ $ cat src/none.rs  exit 1 · cat: src/none.rs: No such file or directo…
 ± Edited src/cart.rs
 $ cargo test -q 2>&1 | tail -30  1m 01s · 3 lines
 $ git rev-parse --short HEAD  0139b5f
-$ npm run build  running
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
+  ~/shop                                 ↓ 1 line below, End goes there
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === a long command in a small window
   Ctrl-P     what runs without asking
@@ -140,15 +140,15 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› one
-  two
-  three
-  four five six seven eight nine ten eleven twelve thirteen fourteen
-  fifteen
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ one
+┃ two
+┃ three
+┃ four five six seven eight nine ten eleven twelve thirteen fourteen
+┃ fifteen
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · @ names a file            12.3k/160k · gpt-x high
 
 === a long paste in the message box
 cheaphand 0.2.0
@@ -170,11 +170,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Why is the last one slow? [Pasted 60 lines] Only look.
-────────────────────────────────────────────────────────────────────────
-Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Why is the last one slow? [Pasted 60 lines] Only look.
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a message with a paste
 cheaphand 0.2.0
@@ -196,11 +196,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a model with how hard it thinks and how much it holds
 cheaphand 0.2.0
@@ -249,10 +249,10 @@ Model of this session  deep
   │ 12:00:27 GET /cart/27 200
   │ 12:00:28 GET /cart/28 200
   Enter puts it in the message   Delete takes it out   Esc closes it
-────────────────────────────────────────────────────────────────────────
-› Why is the last one slow? [Pasted 60 lines] Only look.
-────────────────────────────────────────────────────────────────────────
-Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Why is the last one slow? [Pasted 60 lines] Only look.
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a paste that is opened in the conversation
 cheaphand 0.2.0
@@ -274,11 +274,11 @@ cheaphand 0.2.0
   12:00:07 GET /cart/7 200
   12:00:08 GET /cart/8 200
   12:00:09 GET /cart/9 200
-  12:00:10 GET /cart/10 200
-── ↓ 53 lines below, End goes there ────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
+  ~/shop                               ↓ 54 lines below, End goes there
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a permission
 cheaphand 0.2.0
@@ -456,11 +456,11 @@ $ rm -rf build && git push origin ma…  not run: please don't, build it …
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠙ Working 1s, Esc stops      gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠙ Working 1s, Esc stops   12.3k/160k · gpt-x high
 
 === a selection
 cheaphand 0.2.0
@@ -478,11 +478,11 @@ cheaphand 0.2.0
   seven eight nine ten
 
     code  here
-
-──────────────────────────────
-› Ask for something, or / for
-──────────────────────────────
-Chat · Asks first · ~/shop
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first
 
 === a setting that is written
 cheaphand 0.2.0
@@ -530,11 +530,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops          12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
 
 === a sub-agent of a sub-agent asks
 cheaphand 0.2.0
@@ -582,11 +582,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === a task
 cheaphand 0.2.0
@@ -616,11 +616,11 @@ $ cargo test  4.2s · 30 lines
 
 ± 1 file changed +1 −2  src/cart.rs
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · Fix the cart total           gpt-x high · 12.3k/160k
+  ~/shop · Fix the cart total
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === an error
 cheaphand 0.2.0
@@ -642,11 +642,11 @@ cheaphand 0.2.0
   Check the network, then go on with /retry.
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === autopilot with a goal
 cheaphand 0.2.0
@@ -667,12 +667,12 @@ cheaphand 0.2.0
 
 
 
-
+  ~/shop                                                   goal, turn 3
   next: then write the changelog
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Autopilot · EVERYTHING RUNS · ⠴ Working 1m 05s, Esc stops   goal, turn 3
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Autopilot · EVERYTHING RUNS · ⠴ Working 1m 05s, Esc stops  12.3k/160k
 
 === commands
 cheaphand 0.2.0
@@ -695,13 +695,12 @@ cheaphand 0.2.0
   /context      what fills the context
   /copy         copy the last answer, part of it, or an earlier one
   /uncompact    put back what the last /compact put aside
-────────────────────────────────────────────────────────────────────────
-› /co
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ /co
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · Tab completes             12.3k/160k · gpt-x high
 
 === context
-cheaphand 0.2.0
 ~/shop
 
   /          commands, and /help for all of them and the keys
@@ -721,10 +720,11 @@ cheaphand 0.2.0
   folder, system and date           40
   AGENTS.md                        250
   the tool bash                   1.2k
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === files
 cheaphand 0.2.0
@@ -747,10 +747,10 @@ cheaphand 0.2.0
 
 › src/cart.rs
   src/card.rs
-────────────────────────────────────────────────────────────────────────
-› look at @ca
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ look at @ca
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · Tab completes             12.3k/160k · gpt-x high
 
 === files that were read and changed
 cheaphand 0.2.0
@@ -772,11 +772,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === models
 cheaphand 0.2.0
@@ -850,11 +850,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === no room for a question
 $ touch a && …  asks
@@ -885,11 +885,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === settings
   !          run a command yourself
@@ -964,10 +964,10 @@ cheaphand 0.2.0
   Shift-Enter  new line, or Ctrl-J    PgUp, PgDn   scroll
   Ctrl-Q       send after this turn   Ctrl-L       draw anew
   Ctrl-S       set the message aside  Ctrl-Z       put cheaphand aside
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first                             12.3k/160k · gpt-x high
 
 === usage
 cheaphand 0.2.0
@@ -1005,11 +1005,11 @@ cheaphand 0.2.0
   less than it took.
 
 
-
-────────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                           gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys           12.3k/160k · gpt-x high
 
 === usage in a narrow window
 cheaphand 0.2.0
@@ -1047,11 +1047,11 @@ cheaphand 0.2.0
   Copilot told nothing of what 1 of 42
   requests cost, so a sum with a + is
   less than it took.
-
-────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────
-Chat · Asks first · ~/shop    12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first          12.3k/160k
 
 === vim's normal mode, and a status line of the user's own
 cheaphand 0.2.0
@@ -1073,11 +1073,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› one two
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · on main, 2 changed  NORMAL · gpt-x high · 12.3k/160k
+  ~/shop · on main, 2 changed
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ one two
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first                    NORMAL · 12.3k/160k · gpt-x high
 
 === what is new
 cheaphand 0.2.0
@@ -1099,11 +1099,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask for something, or / for commands
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === what was done, folded
 cheaphand 0.2.0
@@ -1125,9 +1125,9 @@ $ npm run build  running
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it, Ctrl-Q to queue, or Esc to stop
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 

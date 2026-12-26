@@ -19,7 +19,7 @@ mod spending;
 pub mod todo;
 
 pub use brief::Brief;
-pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};
+pub use chat::{Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage};
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
 pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step};

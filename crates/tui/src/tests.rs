@@ -6,7 +6,7 @@ use cheaphand_protocol::{
     ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse, SettingKind, SettingView,
     SettingsView, Spending, Tally, Way,
 };
-use cheaphand_view::{Ask, Chat, Effect};
+use cheaphand_view::{Ask, Chat, Effect, Next};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
@@ -1391,6 +1391,100 @@ fn the_message_box_takes_vims_keys_where_they_are_wanted() {
         t.asked.iter().any(|(m, _)| m == "session.answer"),
         "{:?}",
         t.asked
+    );
+}
+
+/// The line at the left of the message box and the name of the mode tell how the session works.
+#[test]
+fn the_message_box_has_the_color_of_the_mode() {
+    use ratatui_core::style::Color;
+    let mut t = T::new();
+    let look = |t: &mut T, mode, permissions| {
+        t.on(Event::Mode { mode, permissions });
+        t.s.chat.now += 10_000;
+        let b = t.draw();
+        let (edge, name) = (&b[(0, 21)], &b[(2, 23)]);
+        assert_eq!(edge.symbol(), "┃");
+        assert_eq!((b[(0, 20)].fg, b[(0, 22)].fg), (edge.fg, edge.fg));
+        (edge.fg, name.fg, name.symbol().to_owned())
+    };
+    let purple = Color::Indexed(141);
+    let got = look(&mut t, AgentMode::Chat, Permissions::Ask);
+    assert_eq!(got, (Color::Indexed(248), Color::Reset, "C".into()));
+    let got = look(&mut t, AgentMode::Plan, Permissions::Edits);
+    assert_eq!(got, (Color::Indexed(111), Color::Indexed(111), "P".into()));
+    let got = look(&mut t, AgentMode::Autopilot, Permissions::Ask);
+    assert_eq!(got, (purple, purple, "A".into()));
+    // That everything runs comes before all else.
+    let got = look(&mut t, AgentMode::Autopilot, Permissions::All);
+    assert_eq!(got, (Color::Indexed(215), purple, "A".into()));
+    // Without colors the words tell it, and nothing is drawn where the box would be shaded.
+    t.s.theme = Theme::plain();
+    let rows = t.rows();
+    assert_eq!(rows[20..23], ["╻", "┃", "╹"]);
+    assert!(
+        rows[23].starts_with("  Autopilot · EVERYTHING RUNS"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn what_waits_and_where_it_runs_stand_over_the_message_box() {
+    let mut t = T::new();
+    t.s.chat.host = "box".into();
+    t.on(Event::Title {
+        text: "Fix the cart".into(),
+    });
+    t.on(Event::Goal {
+        text: "all tests pass".into(),
+        state: GoalState::On,
+        turns: 0,
+        why: String::new(),
+    });
+    let over = |t: &mut T| {
+        let y = t.size.1 as usize - 5;
+        t.rows()[y].clone()
+    };
+    let row = over(&mut t);
+    assert!(row.starts_with("  ~/shop · Fix the cart  "), "{row}");
+    assert!(row.ends_with("goal, turn 1 · on box"), "{row}");
+    // The title goes first in a narrow window, and then the machine.
+    t.size.0 = 34;
+    assert_eq!(over(&mut t), "  ~/shop    goal, turn 1 · on box");
+    t.size.0 = 22;
+    assert_eq!(over(&mut t), "  ~/sh…  goal, turn 1");
+    // A low window has no half lines around the box, and all else.
+    t.size = (60, 12);
+    let rows = t.rows();
+    assert!(rows[9].starts_with("  ~/shop"), "{rows:#?}");
+    assert_eq!(rows[10], "┃");
+    assert!(rows[11].starts_with("  Chat · Asks first"), "{rows:#?}");
+}
+
+#[test]
+fn a_change_that_waits_says_so() {
+    let mut t = T::new();
+    let last = |t: &mut T| t.rows().pop().unwrap();
+    t.s.chat.next.model = Some("deep".into());
+    let row = last(&mut t);
+    assert!(row.ends_with(" · gpt-x high → deep, queued"), "{row}");
+    t.s.chat.next.effort = Some("low".into());
+    let row = last(&mut t);
+    assert!(row.ends_with("gpt-x high → deep low, queued"), "{row}");
+    // It is told also where there is no room for all.
+    t.size.0 = 56;
+    let row = last(&mut t);
+    assert!(row.ends_with("  gpt-x high → deep low, queued"), "{row}");
+    t.size.0 = 90;
+    t.s.chat.next = Next {
+        effort: Some("low".into()),
+        mode: Some(AgentMode::Plan),
+        permissions: Some(Permissions::Edits),
+        ..Next::default()
+    };
+    assert_eq!(
+        last(&mut t),
+        "  Chat → Plan, queued · Asks first → Edits run, queued     gpt-x high → gpt-x low, queued"
     );
 }
 

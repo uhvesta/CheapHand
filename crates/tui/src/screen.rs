@@ -4,11 +4,12 @@
 use cheaphand_view::{Body, Chat, Effect, Shown};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
+use ratatui_core::style::Color;
 
 use crate::below::WARN;
 use crate::blocks::Drawn;
 use crate::editor::Editor;
-use crate::line::{Line, Look, QUIET, fit, width_of};
+use crate::line::{Ground, Line, Look, QUIET, TEXT, fit, width_of};
 use crate::peek::Peek;
 use crate::select::{Hit, Press, Selection, Tap, Target};
 use crate::theme::Theme;
@@ -451,7 +452,6 @@ impl Screen {
                 self.up = 0;
             }
         }
-        // The rule over it and the last line are always there.
         let panel = self.panel(width, height - 2);
         let field = Field {
             width: width - 3,
@@ -461,15 +461,23 @@ impl Screen {
         let shown = rows.len().clamp(1, INPUT_ROWS.min(height / 3).max(1));
         // The row with the caret stays in view.
         let first = (caret_row + 1).saturating_sub(shown);
+        // The message box has the half of a line over and under its text. A low window has no room
+        // for that.
+        let edge = usize::from(height >= 16);
         let (above, box_rows) = match &panel {
             Some(p) => (Vec::new(), p.lines.len()),
-            // A low window has no room for the rule under it.
-            None if height < 10 => (self.above(width, height - shown - 3), shown),
-            None => (self.above(width, height - shown - 4), shown + 1),
+            None => (
+                self.above(width, height - shown - 2 * edge - 3),
+                shown + 2 * edge,
+            ),
         };
+        // What stands over the box to be picked or read takes the place of the line over it, unless
+        // that says that there is more to see.
+        let covers = panel.is_none() && self.covers();
+        let head = usize::from(!covers || self.up > 0);
         self.creep();
         let hold = self.hold();
-        self.page = height - 2 - box_rows.min(height - 3) - above.len();
+        self.page = height - 1 - head - box_rows.min(height - 2 - head) - above.len();
         self.lay_out(width, hold);
         self.go_there();
         self.up = self.up.min(self.total.saturating_sub(self.page));
@@ -484,18 +492,23 @@ impl Screen {
         let mut y = self.page;
         // The rows of what stands there are known only now.
         for h in &mut self.hits {
-            h.row += y;
+            h.row += y + head;
+        }
+        if head > 0 {
+            let l = match &panel {
+                Some(p) => self.rule(width, p.rule),
+                None => self.over(width),
+            };
+            self.put(buf, y, &l);
+            if self.up > 0 {
+                self.hits.push(Hit::new(y, 0..width, Target::Down));
+            }
+            y += 1;
         }
         for l in &above {
             self.put(buf, y, l);
             y += 1;
         }
-        let look = panel.as_ref().map_or(crate::line::FAINT, |p| p.rule);
-        self.put(buf, y, &self.rule(width, look));
-        if self.up > 0 {
-            self.hits.push(Hit::new(y, 0..width, Target::Down));
-        }
-        y += 1;
         let first_answer = panel.as_ref().and_then(|p| {
             let answers = |h: &&Hit| matches!(h.what, Target::Answer(_));
             p.hits.iter().find(answers).map(|h| h.row)
@@ -526,17 +539,18 @@ impl Screen {
             p.caret.map(|(row, col)| (y + row, col))
         } else {
             self.chat.shows_question(false);
+            y += edge;
             self.input = Field {
                 row: y,
                 first,
                 ..field
             };
-            self.draw_box(buf, y, &rows[first..first + shown], first == 0);
-            if box_rows > shown {
-                let l = Line::of("─".repeat(width), crate::line::FAINT);
-                self.put(buf, y + shown, &l);
+            self.draw_box(buf, y, &rows[first..first + shown]);
+            if edge > 0 {
+                self.draw_edge(buf, y - 1, true);
+                self.draw_edge(buf, y + shown, false);
             }
-            self.draw_footer(buf, height - 1, width);
+            self.put(buf, height - 1, &self.under(width));
             Some((y + caret_row - first, 2 + caret_col))
         };
         self.chat.sees(self.up == 0);
@@ -564,9 +578,9 @@ impl Screen {
             if l.width() + width_of(key) + width_of(does) + 4 > width {
                 break;
             }
-            l.add(gap, crate::line::FAINT);
-            l.add(*key, QUIET);
-            l.add(format!(" {does}"), crate::line::FAINT);
+            l.add(gap, QUIET);
+            l.add(*key, QUIET.bold());
+            l.add(format!(" {does}"), QUIET);
         }
         l
     }
@@ -599,32 +613,42 @@ impl Screen {
         }
     }
 
-    fn draw_box(&self, buf: &mut Buffer, y: usize, rows: &[Line], from_start: bool) {
-        let mark = Look::of(crate::line::Ink::Accent).bold();
+    /// The rows of the message box, with a line at their left in the color of how the session works.
+    fn draw_box(&self, buf: &mut Buffer, y: usize, rows: &[Line]) {
+        let side = self.mode_look();
         for (i, r) in rows.iter().enumerate() {
-            let sign = if i == 0 && from_start { "› " } else { "  " };
-            let mut l = Line::of(sign, mark);
-            if self.editor.is_empty() {
-                l.add(self.placeholder(), crate::line::FAINT);
+            let mut l = Line::of("┃", side);
+            l.add(" ", TEXT);
+            l.ground = Ground::Said;
+            // In a chat about something it says what a message there is for.
+            if self.editor.is_empty() && !self.chat.busy && self.chat.questions.is_empty() {
+                l.add(self.hint, QUIET);
             }
             for s in &r.spans {
                 l.add(s.text.as_str(), s.look);
             }
             if i + 1 == rows.len() && self.chat.menu.as_ref().is_none_or(|m| m.typed) {
                 // What a command takes that was just written out.
-                l.add(self.chat.takes(), crate::line::FAINT);
+                l.add(self.chat.takes(), QUIET);
             }
             self.put(buf, y + i, &l);
+            // The line at the left stands outside of what it is the edge of.
+            let area = buf.area;
+            buf[(area.x, area.y + (y + i) as u16)].bg = Color::Reset;
         }
     }
 
-    fn placeholder(&self) -> &'static str {
-        match self.chat.busy {
-            _ if !self.chat.questions.is_empty() => "Ask for something, or / for commands",
-            false if !self.hint.is_empty() => self.hint,
-            true if !self.hint.is_empty() => "Steer it, Ctrl-Q to queue, or Ctrl-C to stop",
-            true => "Steer it, Ctrl-Q to queue, or Esc to stop",
-            false => "Ask for something, or / for commands",
+    /// The half of a line over the box, or under it.
+    fn draw_edge(&self, buf: &mut Buffer, y: usize, over: bool) {
+        let (side, half) = if over { ("╻", "▄") } else { ("╹", "▀") };
+        self.put(buf, y, &Line::of(side, self.mode_look()));
+        if let Some(style) = self.theme.half(Ground::Said) {
+            let area = buf.area;
+            for x in area.left() + 1..area.right() {
+                buf[(x, area.y + y as u16)]
+                    .set_symbol(half)
+                    .set_style(style);
+            }
         }
     }
 
@@ -652,7 +676,7 @@ impl Screen {
         }
     }
 
-    /// The line above the message box. It says so while there is more below what is in view.
+    /// The line over a list or a question. It says so while there is more below what is in view.
     fn rule(&self, width: usize, faint: Look) -> Line {
         let mut l = Line::default();
         if self.up > 0 {
@@ -669,25 +693,5 @@ impl Screen {
         }
         l.add("─".repeat(width.saturating_sub(l.width())), faint);
         l
-    }
-
-    fn draw_footer(&self, buf: &mut Buffer, y: usize, width: usize) {
-        let left = self.left();
-        // What goes on keeps most of the line.
-        let right = self.facts(width.saturating_sub(left.width().min(width * 2 / 3) + 2));
-        let from = width.saturating_sub(right.width());
-        self.put_at(buf, from, y, &right);
-        let mut room = from.saturating_sub(2);
-        let mut l = Line::default();
-        for s in &left.spans {
-            let text = fit(&s.text, room);
-            room -= width_of(&text);
-            let cut = text.len() < s.text.len();
-            l.add(text, s.look);
-            if cut {
-                break;
-            }
-        }
-        self.put(buf, y, &l);
     }
 }

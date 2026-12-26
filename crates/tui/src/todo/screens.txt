@@ -70,11 +70,11 @@
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Ask, or say what you're after
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                                         gpt-x
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Ask, or say what you're after
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
 === a permission in the inbox
  Inbox  2 wait for you
@@ -124,11 +124,11 @@ Chat · Asks first · ~/shop                                         gpt-x
                                                 │
                                                 │
                                                 │
-                                                │
-                                                │───────────────────────────────────────────────────────────────────────
- enter add 3 as ready   d add as drafts         │› Ask, or say what you're after
- space tick   e change   n not now   tab chat   │───────────────────────────────────────────────────────────────────────
- esc back                                       │Chat · Asks first · ~/shop                                        gpt-x
+                                                │  ~/shop
+                                                │╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ enter add 3 as ready   d add as drafts         │┃ Ask, or say what you're after
+ space tick   e change   n not now   tab chat   │╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ esc back                                       │  Chat · Asks first · / commands · ? keys · Shift-Tab mode       gpt-x
 
 === a proposal in a narrow window
  Todo › Open the shop › Customer accounts        3 proposed
@@ -232,11 +232,11 @@ Chat · Asks first · ~/shop                                         gpt-x
                                                 │
                                                 │
                                                 │
-                                                │
-                                                │───────────────────────────────────────────────────────────────────────
-                                                │› Steer it
-                                                │───────────────────────────────────────────────────────────────────────
-                                                │Chat · Asks first · ~/shop                                        gpt-x
+                                                │  ~/shop
+                                                │╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                                │┃ Steer it
+                                                │╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                │  Chat · Asks first · / commands · ? keys · Shift-Tab mode       gpt-x
 
 === an item at work in a narrow window
  Todo › Open the shop › Checkout                   working, step 3 of 4
@@ -264,11 +264,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
-› Steer it
-────────────────────────────────────────────────────────────────────────
-Chat · Asks first · ~/shop                                         gpt-x
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Steer it
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
 === long and wide titles
  Todo  running, 1 at once, 1 needs you

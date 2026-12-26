@@ -132,7 +132,7 @@ async fn an_editor_that_is_broken_off_takes_nothing_along() {
         // What Ctrl-C does: all that the terminal shows gets the signal.
         .env("VISUAL", "kill -INT $PPID; printf ' and more' >>");
     let mut t = Window::of(c);
-    t.sees("Ask for something");
+    t.sees("? keys");
     t.press("half a thought\u{7}");
     t.sees("half a thought and more");
     t.press("\u{15}\u{4}");
@@ -145,7 +145,7 @@ async fn much_that_is_typed_at_once_is_there_at_once() {
         return;
     };
     let mut t = Window::open(&w, &[]);
-    t.sees("Ask for something");
+    t.sees("? keys");
     // No terminal marks it as a paste.
     t.press(&format!("{} the end", "word ".repeat(600)));
     t.sees("word  the end");
