@@ -54,14 +54,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.run }}
           PUBLISH: ${{ inputs.publish }}
+          # The run that began this one, which passed. For a moment the list may not know that yet.
+          BY: ${{ github.event.workflow_run.id }}
+          BY_NUMBER: ${{ github.event.workflow_run.run_number }}
+          BY_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$RUN" ]; then
             [ "$PUBLISH" != true ] || { echo "What is published is the newest that passed on main." >&2; exit 1; }
             sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)
           else
-            read -r RUN sha < <(gh api \
+            read -r RUN sha number < <(gh api \
               "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?branch=main&event=push&status=success&per_page=1" \
-              --jq '.workflow_runs[0] | "\(.id) \(.head_sha)"')
+              --jq '.workflow_runs[0] | "\(.id) \(.head_sha) \(.run_number)"')
+            if [ -n "$BY" ] && [ "$BY_NUMBER" -gt "$number" ]; then
+              RUN=$BY sha=$BY_SHA
+            fi
           fi
           echo "Run $RUN of Check, for $sha"
           printf '%s\n' "run=$RUN" "sha=$sha" >> "$GITHUB_OUTPUT"
