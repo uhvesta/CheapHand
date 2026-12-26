@@ -1,0 +1,36 @@
+name: Try /app on a Mac
+on:
+  push:
+    branches: [app-mac]
+permissions:
+  contents: read
+env:
+  BAZEL: npx --yes @bazel/bazelisk@1.26.0
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/bazel
+        with:
+          name: mac
+      - run: |
+          npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-arm64@2.0.16
+          brew install gnu-sed tmux
+          swiftc -O tools/mac/hands.swift -o hands
+      - run: |
+          $BAZEL build //crates/cli:cheaphand //crates/desktop:cheaphand-desktop //crates/testkit:demo
+          mkdir -p bin; cp -fL bazel-bin/crates/cli/cheaphand bazel-bin/crates/testkit/demo bin/
+          app=/Applications/cheaphand.app
+          mkdir -p $app/Contents/MacOS $app/Contents/Resources
+          cp -fL bazel-bin/crates/cli/cheaphand bazel-bin/crates/desktop/cheaphand-desktop $app/Contents/MacOS/
+          chmod -R u+w $app bin
+          sed "s/VERSION/0.0.1/g" crates/desktop/bundle/Info.plist > $app/Contents/Info.plist
+          cp crates/desktop/bundle/icon.icns $app/Contents/Resources/
+          codesign --force --deep -s - $app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $app
+      - run: tools/mac/app.sh
+        timeout-minutes: 8
+      - run: tools/mac/show.sh
+        if: always()
