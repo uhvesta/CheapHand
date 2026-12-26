@@ -349,6 +349,13 @@ impl Core {
         fx.events.append(&mut self.placed);
         self.in_place();
         self.mind_intent();
+        // These were dropped with the step that was stopped for this.
+        let steered = std::mem::take(&mut self.steered);
+        if self.stopping {
+            self.not_heard(steered, fx);
+        } else {
+            self.parked.splice(0..0, steered);
+        }
         if std::mem::take(&mut self.compacting) {
             if self.stopping {
                 self.turn_over(true, now, fx);
@@ -370,6 +377,9 @@ impl Core {
                 self.of(json!({"messages": messages})),
                 Ask::SwapGo,
             );
+            for p in std::mem::take(&mut self.parked) {
+                self.deliver(p, fx);
+            }
         }
         self.flush_waiting(now, fx);
     }

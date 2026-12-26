@@ -396,6 +396,33 @@ fn a_turn_that_cant_be_written_down_ends_and_retry_goes_on() {
 }
 
 #[test]
+fn a_message_that_a_stop_overtook_goes_along_with_the_next_one() {
+    let mut p = Play::new(|_| {});
+    let stop = |p: &mut Play| {
+        p.tell(Command::Abort);
+        p.event("session.idle", json!({"aborted": true}));
+    };
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.say("in blue");
+    assert_eq!(p.sent(), "in blue");
+    stop(&mut p);
+    let note = p.last(|e| matches!(e, Event::Note { .. }));
+    assert!(matches!(note, Event::Note { text } if text.contains("goes along")));
+    p.say("and now");
+    assert_eq!(p.sent(), "in blue\n\nand now");
+    p.turn("in blue\n\nand now");
+    // One that the model has isn't told again.
+    p.say("faster");
+    p.sent();
+    p.turn("faster");
+    stop(&mut p);
+    p.say("next");
+    assert_eq!(p.sent(), "next");
+}
+
+#[test]
 fn a_session_whose_last_turn_was_cut_off_says_so_and_goes_on() {
     let said = json!({"type": "user.message", "id": "u", "data": {"content": "go"}});
     let bash = json!({"type": "assistant.message", "id": "a", "data": {"content": "", "toolRequests": [{"toolCallId": "c", "name": "bash", "arguments": {}}]}});
@@ -734,6 +761,9 @@ fn the_models_edit_of_its_context_goes_in_once_every_result_is_there() {
     p.call_bash("2", "ls");
     p.run_bash("1", "edit");
     p.run_bash("2", "ls");
+    p.sent();
+    p.say("and that");
+    p.sent();
     std::fs::write(
         p.core.context_path(),
         "{\"role\":\"user\",\"content\":\"just this\"}\n",
@@ -758,6 +788,8 @@ fn the_models_edit_of_its_context_goes_in_once_every_result_is_there() {
             .collect::<Vec<_>>(),
         ["new-0"]
     );
+    // The runtime dropped it with the step.
+    assert_eq!(p.sent(), "and that");
     // A message sent meanwhile isn't lost.
     p.event("assistant.turn_start", json!({}));
     p.run_bash("3", "ls");

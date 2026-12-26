@@ -91,7 +91,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
-| Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
+| Esc, Ctrl-C | Stop the model, or a command that you run with `!`. A message that the model hadn't read yet goes along with your next one. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |

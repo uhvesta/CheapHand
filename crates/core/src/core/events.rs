@@ -489,6 +489,10 @@ impl Core {
             fold(&mut self.items, kind, data);
         }
         match kind {
+            "user.message" => {
+                let text = data.text("content");
+                self.steered.retain(|p| !text.contains(p.as_str()));
+            }
             "assistant.turn_start" => {
                 self.begin(now, fx);
                 self.running = true;
@@ -525,6 +529,10 @@ impl Core {
             }
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
+                let steered = std::mem::take(&mut self.steered);
+                if data.flag("aborted") {
+                    self.not_heard(steered, fx);
+                }
                 let stopped = data.flag("aborted") && (self.stopping || !self.failed);
                 self.turn_over(stopped, now, fx)
             }

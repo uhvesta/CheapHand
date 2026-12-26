@@ -448,6 +448,11 @@ pub(crate) struct Core {
     waiting: Vec<String>,
     /// Prompts, as the model gets them, that wait for the summary.
     parked: Vec<String>,
+    /// Prompts for the running turn that the model hasn't come to. The runtime drops them where the
+    /// turn is stopped.
+    steered: Vec<String>,
+    /// Those that were dropped, which go along with the next one.
+    unheard: Vec<String>,
     queue: VecDeque<Queued>,
     timers: Vec<Timer>,
     tasks: Vec<TaskInfo>,
@@ -1031,7 +1036,11 @@ impl Core {
     }
 
     /// Gives the model a prompt: to the running turn if there is one.
-    fn deliver(&mut self, prompt: String, fx: &mut Fx) {
+    fn deliver(&mut self, mut prompt: String, fx: &mut Fx) {
+        if !self.running && !self.unheard.is_empty() {
+            self.unheard.push(prompt);
+            prompt = std::mem::take(&mut self.unheard).join("\n\n");
+        }
         if self.compacting {
             return self.parked.push(prompt);
         }
@@ -1046,6 +1055,9 @@ impl Core {
             None => prompt,
         };
         self.sent.clone_from(&prompt);
+        if steer {
+            self.steered.push(prompt.clone());
+        }
         let named = images_in(&without_pastes(&said(&prompt)));
         let files: Vec<_> = named
             .iter()
@@ -1081,7 +1093,8 @@ impl Core {
         if self.busy {
             self.stopping = true;
         }
-        self.parked.clear();
+        let parked = std::mem::take(&mut self.parked);
+        self.not_heard(parked, fx);
         for id in std::mem::take(&mut self.questions) {
             fx.events.push(Event::Answered {
                 id,
@@ -1096,6 +1109,17 @@ impl Core {
         } else {
             // A goal is being checked or a summary written, and no turn runs that could end.
             self.turn_over(true, self.turn_from, fx);
+        }
+    }
+
+    /// Keeps what the user said and the model never got.
+    pub(super) fn not_heard(&mut self, mut prompts: Vec<String>, fx: &mut Fx) {
+        prompts.retain(|p| !said(p).is_empty());
+        if !prompts.is_empty() {
+            fx.note(
+                "The model hadn't read your last message yet. It goes along with the next one.",
+            );
+            self.unheard.append(&mut prompts);
         }
     }
 
