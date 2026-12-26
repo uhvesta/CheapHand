@@ -128,6 +128,10 @@ impl Shell {
         if self.terminal.focus.is_focused(window) {
             return self.mark_terminal(cx);
         }
+        if let Some(piece) = self.review_piece() {
+            piece.update(cx, |p, cx| p.select_all(window, cx));
+            return;
+        }
         let (front, beside, read) = self.store.with_state(|d| {
             let t = d.in_view();
             let page = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
@@ -166,7 +170,11 @@ impl Shell {
                 cx.propagate()
             };
         }
-        let text = self.marked(window, cx);
+        let review = self.review_piece().filter(|p| p.read(cx).all_selected());
+        let text = match review {
+            Some(p) => p.update(cx, |p, cx| p.all_text(cx)),
+            None => self.marked(window, cx),
+        };
         if text.is_empty() {
             return cx.propagate();
         }

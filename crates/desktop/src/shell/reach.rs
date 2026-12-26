@@ -207,6 +207,7 @@ impl Shell {
             page,
         };
         match nearest(open) {
+            Leave::Page if self.unmark_review(cx) => {}
             Leave::Ssh => self.answer_ssh(false, window, cx),
             Leave::Palette => self.send(Action::Palette(None), window, cx),
             Leave::Drawer => self.close_drawer(window, cx),

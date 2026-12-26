@@ -322,6 +322,30 @@ fn a_review_is_marked() {
         copied(&mut s),
         "total(items: &[u32], coupon: &Coupon) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon.worth;"
     );
+    // All of it, with what is out of view.
+    let some = s.image();
+    s.press(with("a"));
+    let all = s.image();
+    assert!(changed(&some, &all) > 30_000);
+    let _ = all.save("/tmp/rev-all.png");
+    let t = copied(&mut s);
+    assert!(
+        t.contains("src/cart.rs\n") && t.contains("tests/cart.rs\n"),
+        "{t}"
+    );
+    assert!(t.contains("fn a_coupon_comes_off_once() {"), "{t}");
+    // Escape takes that back, and so does a click anywhere. The page stays.
+    s.press("escape");
+    assert_eq!(copied(&mut s), "");
+    assert!(s.has_page());
+    s.press(with("a"));
+    s.click(100., 600.);
+    assert_eq!(copied(&mut s), "");
+    s.press(with("a"));
+    assert_eq!(copied(&mut s), t);
+    s.press("escape");
+    s.press("escape");
+    assert!(!s.has_page());
 }
 
 #[test]
