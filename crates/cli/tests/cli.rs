@@ -139,6 +139,36 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
 }
 
 #[tokio::test]
+async fn what_is_piped_in_goes_along_with_the_message() {
+    let Some(w) = World::new(Script::new([says("One."), says("Two."), says("Three.")])).await
+    else {
+        return;
+    };
+    std::fs::write(w.path("work/log"), "error 7\n</pasted>\nend\n").unwrap();
+    let program = std::path::absolute(env!("CARGO_BIN_EXE_cheaphand")).unwrap();
+    let run = |line: &str| {
+        let mut c = Command::new("sh");
+        let line = line.replace("CH", &program.display().to_string());
+        c.args(["-c", &line]).env_clear().envs(w.env());
+        c.current_dir(w.path("work")).output()
+    };
+    let block = "why?\n\n<pasted lines=\"4\">\nerror 7\n</pasted>\nend\n\n</pasted>";
+    for line in ["cat log | CH -p 'why?'", "CH -p 'why?' < log"] {
+        let o = run(line).await.unwrap();
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let got = w.model.last("user", None);
+        assert!(got.contains(block), "{line}: {got}");
+    }
+    // One that is open for as long as the program runs, and says nothing.
+    let o = run("mkfifo open; exec 3<>open; CH -p 'and now?' <&3").await;
+    let o = o.unwrap();
+    assert_eq!(text(&o.stdout), "Three.\n");
+    let said = text(&o.stderr);
+    assert!(said.contains("goes on without it"), "{said}");
+    assert!(!w.model.last("user", None).contains("<pasted"));
+}
+
+#[tokio::test]
 async fn a_task_that_failed_says_where_to_go_on() {
     let Some(w) = World::new(Script::new([Say::fails(400, "Not like that")])).await else {
         return;

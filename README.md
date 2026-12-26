@@ -50,7 +50,10 @@ cheaphand --plan "move to Postgres"   # look around and write a plan first
 cheaphand --goal "all tests pass"     # work until a check finds this met
 cheaphand -w fix-tax "fix the tax"    # on a branch of its own, in a folder beside the repository
 cheaphand -p "add a test for parse()" --permissions edits   # one task, with the answer on standard output
+make 2>&1 | cheaphand -p "explain this"   # what is piped in goes along with the message
 ```
+
+With `-p`, a pipe or a file on standard input is read to its end, and one that stays silent for 3 seconds is left alone. In a loop that reads its own list from standard input, give it `< /dev/null`.
 
 `cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest. If something doesn't work, `cheaphand doctor` says what is missing and what to do about it, and prints what a bug report needs, without keys. `cheaphand completions bash` (or `zsh`, `fish`) writes completions for your shell.
 

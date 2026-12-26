@@ -34,7 +34,7 @@ pub(crate) struct Task {
     /// The first message
     pub message: Vec<String>,
 
-    /// Do one task and print the answer (- reads the message from standard input)
+    /// Do one task and print the answer. What is piped in goes along, or is the message with -
     #[arg(short, long, value_name = "MESSAGE", conflicts_with = "message")]
     pub print: Option<String>,
     /// What -p prints
