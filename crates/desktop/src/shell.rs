@@ -847,7 +847,9 @@ impl Shell {
             return;
         };
         let own = [&self.picker, &self.terminal.focus];
-        let takes = own.iter().any(|f| f.contains_focused(window, cx));
+        // The box over the window isn't drawn yet where a quick press opened it.
+        let asks = self.ask.read(cx).focus_handle(cx).is_focused(window);
+        let takes = asks || own.iter().any(|f| f.contains_focused(window, cx));
         if takes || window.is_action_available(&SelectAll, cx) {
             return;
         }

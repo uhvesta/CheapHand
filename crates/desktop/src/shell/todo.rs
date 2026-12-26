@@ -10,7 +10,7 @@ use gpui::base::text::TextViewState;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, SharedString, Subscription, UniformListScrollHandle, Window, div, px,
+    KeyDownEvent, SharedString, Subscription, UniformListScrollHandle, Window, div, px, relative,
     uniform_list,
 };
 
@@ -24,8 +24,6 @@ use crate::todo::{Deed, Key, Sheet, Shift, Wants};
 /// How high a line of the page is, and how far in each one stands under its own.
 const LINE: f32 = 34.;
 const STEP: f32 = 24.;
-/// Most lines of the tree over the sessions.
-const LEFT: usize = 12;
 
 /// The boxes of the pages, and what they were last filled for.
 pub(super) struct Boxes {
@@ -533,9 +531,11 @@ impl Shell {
             div()
                 .px_2()
                 .pb_2()
+                // Room for the sessions stays below it.
+                .max_h(relative(0.6))
+                .min_h_0()
                 .flex()
                 .flex_col()
-                .flex_none()
                 .children(inbox)
                 .children(todo)
                 .children(tree)
@@ -559,7 +559,7 @@ impl Shell {
         .size_full();
         div()
             .relative()
-            .h(px(ROW * n.min(LEFT) as f32))
+            .h(px(ROW * n as f32))
             .child(rows)
             .child(Scrollbar::vertical(&self.plan.left).id("todo-lines-bar"))
     }
@@ -568,7 +568,8 @@ impl Shell {
         let l = self.look;
         let on = self.store.with_state(|d| {
             let page = d.plan.sheet.is_some() || d.archive.is_some() || d.settings.is_some();
-            !page && d.item_in_view() == r.id
+            // A review from the inbox belongs to the line of that.
+            !page && d.plan.reviews.is_none() && d.item_in_view() == r.id
         });
         let (id, open) = (r.id, r.open);
         let color = if on {

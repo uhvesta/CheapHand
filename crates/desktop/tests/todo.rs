@@ -168,6 +168,8 @@ fn with_shop(theme: &str) -> Scene {
     s
 }
 
+/// Where the button for what is new is.
+const PLUS: (f32, f32) = (233., 73.);
 /// Where the inbox, the tree and what unfolds that stand at the left.
 const INBOX: (f32, f32) = (60., 110.);
 const TODO: (f32, f32) = (60., 138.);
@@ -192,8 +194,11 @@ fn nothing_shows_before_the_first_item() {
     s.check("todo-none");
     s.press("ctrl-shift-t");
     assert_eq!(s.keys_at(), "Message");
-    // The box finds how to begin.
+    // The box finds how to begin, and so does the menu of what is new.
     s.press("ctrl-k");
+    s.write("new todo");
+    s.press("escape");
+    s.right_click(PLUS.0, PLUS.1);
     s.write("new todo");
     s.press("enter");
     assert_eq!(last(&s, "todo.add"), json!({"title": ""}));

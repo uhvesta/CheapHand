@@ -1,11 +1,11 @@
 //! What a chat beside a session does by itself: the earlier ones, another one, and the commands
 //! that mean something else there.
 
-use cheaphand_protocol::{Command, SessionEntry};
+use cheaphand_protocol::{Command, SessionEntry, item_named};
 use cheaphand_text::plural;
 
 use super::ask::origin_of;
-use super::{Ask, Chat};
+use super::{Ask, Chat, Effect};
 use crate::commands::Builtin;
 use crate::intent::{Side, side_wanted};
 use crate::menu::{Item, Menu, Pick};
@@ -97,9 +97,16 @@ impl Chat {
             }),
             "intent" if side_wanted(&format!("/intent {rest}")).is_none() => self.name_intent(rest),
             "intent" if own(Side::Intent) && rest.is_empty() => self.ask_beside(true),
+            "todo" if self.plans_item() => self.effects.push(Effect::Todo(rest.to_owned())),
+            "inbox" if self.plans_item() => self.effects.push(Effect::Inbox),
             _ => return false,
         }
         true
+    }
+
+    /// A chat beside an item of the todo tree leads on to the rest of that.
+    fn plans_item(&self) -> bool {
+        item_named(&self.opening.beside).is_some()
     }
 
     /// What a command is called here.
@@ -122,6 +129,7 @@ impl Chat {
             "delete" => Some("delete this chat for good"),
             "model" => Some("pick or name a model for this chat"),
             "intent" if !self.is_side_chat() => Some(b.about),
+            "todo" | "inbox" if self.plans_item() => Some(b.about),
             n if OF_A_SESSION.contains(&n) => None,
             _ => Some(b.about),
         }

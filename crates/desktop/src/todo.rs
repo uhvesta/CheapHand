@@ -258,7 +258,9 @@ impl Plan {
 
     /// The words that are being written win over what the server has.
     fn take(&mut self, todo: Todo, front: u64) {
-        let was = self.chosen().map(|c| (c.0, Key::of(c.1)));
+        // What nobody looked at yet doesn't keep its place in view.
+        let was = self.entry.as_ref().and_then(|_| self.chosen());
+        let was = was.map(|c| (c.0, Key::of(c.1)));
         let (at, rows) = (self.tree.at, self.tree.rows());
         self.tree.take(todo);
         if at != 0 && self.tree.at == 0 {
@@ -285,7 +287,13 @@ impl Plan {
             let there = self.tree.todo.inbox.iter().any(|w| Key::of(w) == key);
             self.picked &= there;
             self.entry = there.then_some(key);
+            self.look();
         }
+    }
+
+    /// The entry in view stays there, whatever else comes in.
+    fn look(&mut self) {
+        self.entry = self.chosen().map(|c| Key::of(c.1));
     }
 
     /// Keeps the proposal of the item in view, and what was done with it for as long as it is the
@@ -795,6 +803,9 @@ impl Desk {
         (self.page, self.archive, self.settings) = (None, None, None);
         self.plan.reviews = None;
         self.plan.sheet = Some(sheet);
+        if sheet == Sheet::Inbox {
+            self.plan.look();
+        }
     }
 }
 
@@ -919,5 +930,31 @@ mod tests {
         p.mine.clear();
         p.take(server, id);
         assert_eq!(p.item(id).unwrap().title, "");
+    }
+
+    #[test]
+    fn the_entry_that_was_looked_at_stays_in_view() {
+        let waits = |all: &[&str]| Todo {
+            inbox: (all.iter())
+                .map(|s| Waiting {
+                    session: (*s).to_owned(),
+                    ..Waiting::default()
+                })
+                .collect(),
+            ..Todo::default()
+        };
+        let mut p = Plan::default();
+        let at = |p: &Plan| p.chosen().unwrap().1.session.clone();
+        p.take(waits(&["a"]), 0);
+        p.take(waits(&["b", "a"]), 0);
+        assert_eq!(at(&p), "b", "nobody saw the first one");
+        p.look();
+        p.take(waits(&["c", "b", "a"]), 0);
+        assert_eq!(at(&p), "b");
+        // The one after it takes its place, and stays in turn.
+        p.take(waits(&["c", "a"]), 0);
+        assert_eq!(at(&p), "a");
+        p.take(waits(&["d", "c", "a"]), 0);
+        assert_eq!(at(&p), "a");
     }
 }
