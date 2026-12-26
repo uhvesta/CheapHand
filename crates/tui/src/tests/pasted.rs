@@ -164,3 +164,15 @@ fn five_megabytes_show_at_once() {
     t.draw();
     assert!(t.s.total < 2100, "{}", t.s.total);
 }
+
+#[test]
+fn a_key_in_a_message_of_a_megabyte_is_quick() {
+    let mut t = T::new();
+    t.s.editor.insert(&"0123456789 abcdefgh\n".repeat(50_000));
+    let took = fastest(|| {
+        t.press(KeyCode::Char('a'));
+        t.draw();
+    });
+    println!("a letter took {took:?}");
+    assert!(took.as_millis() < 150, "{took:?}");
+}

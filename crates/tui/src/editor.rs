@@ -6,8 +6,11 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::line::{Line, PILL, TEXT, width_of};
 
-/// Most states that can be taken back.
+/// Most states that can be taken back, and most bytes that these take.
 const MOST_UNDO: usize = 200;
+const MOST_KEPT: usize = 32 << 20;
+/// The rows around the caret that are laid out: more than any window shows of the box.
+const NEAR: usize = 200;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Editor {
@@ -68,9 +71,13 @@ impl Editor {
         self.typing = false;
         if self.undo.last().is_none_or(|(t, _)| *t != self.text) {
             self.undo.push((self.text.clone(), self.caret));
-            if self.undo.len() > MOST_UNDO {
-                self.undo.remove(0);
-            }
+            let mut kept = 0;
+            let fits = self.undo.iter().rev().take(MOST_UNDO).take_while(|(t, _)| {
+                kept += t.len();
+                kept <= MOST_KEPT
+            });
+            let fits = fits.count().max(1);
+            self.undo.drain(..self.undo.len() - fits);
         }
     }
 
@@ -436,44 +443,46 @@ impl Editor {
     fn rows(&self, width: usize) -> Vec<(usize, usize)> {
         let width = width.max(1);
         let mut out = Vec::new();
-        let (mut from, mut col) = (0, 0);
-        // Where the last word of the row begins.
-        let mut word = 0;
-        for (i, g) in self.text.grapheme_indices(true) {
-            if g == "\n" || g == "\r\n" {
-                out.push((from, i));
-                (from, col, word) = (i + g.len(), 0, i + g.len());
-                continue;
-            }
-            let w = shown_width(g);
-            if col + w > width && i > from {
-                let cut = if word > from && g != " " { word } else { i };
-                out.push((from, cut));
-                from = cut;
-                col = width_of(&self.text[cut..i]);
-            }
-            col += w;
-            if g == " " {
-                word = i + 1;
+        let mut from = 0;
+        let mut col = 0;
+        for line in self.text.split_inclusive('\n') {
+            let ends = line.ends_with('\n');
+            let said = line.strip_suffix('\n').unwrap_or(line);
+            let said = said.strip_suffix('\r').filter(|_| ends).unwrap_or(said);
+            let plain = said.bytes().all(|b| (b' '..=b'~').contains(&b));
+            col = if plain {
+                plain_rows(said, from, width, &mut out)
+            } else {
+                broad_rows(said, from, width, &mut out)
+            };
+            from += line.len();
+            if ends {
+                col = 0;
             }
         }
-        out.push((from, self.text.len()));
+        if self.text.is_empty() || self.text.ends_with('\n') {
+            out.push((from, from));
+        }
         // The caret needs a place after a row that is full.
         if col >= width {
-            out.push((self.text.len(), self.text.len()));
+            out.push((from, from));
         }
         out
     }
 
     /// Its rows at `width` columns, and the row and the column of the caret. `pills` are the words
-    /// that stand for more.
+    /// that stand for more. Rows far from the caret are empty.
     pub fn view(&self, width: usize, pills: &[Range<usize>]) -> (Vec<Line>, usize, usize) {
         let rows = self.rows(width);
         let (row, col) = place(&self.text, &rows, self.caret);
         let lines = rows
             .iter()
-            .map(|(a, b)| {
+            .enumerate()
+            .map(|(i, (a, b))| {
                 let (mut l, mut at) = (Line::default(), *a);
+                if i.abs_diff(row) > NEAR {
+                    return l;
+                }
                 for p in pills.iter().filter(|p| p.start < *b && p.end > *a) {
                     let (from, to) = (p.start.max(*a), p.end.min(*b));
                     l.add(shown(&self.text[at..from]), TEXT);
@@ -486,6 +495,41 @@ impl Editor {
             .collect();
         (lines, row, col)
     }
+}
+
+/// Breaks the line `s`, which begins at the byte `at`, into rows, and says how wide the last is.
+fn broad_rows(s: &str, at: usize, width: usize, out: &mut Vec<(usize, usize)>) -> usize {
+    // Where the last word of the row begins.
+    let (mut from, mut col, mut word) = (0, 0, 0);
+    for (i, g) in s.grapheme_indices(true) {
+        let w = shown_width(g);
+        if col + w > width && i > from {
+            let cut = if word > from && g != " " { word } else { i };
+            out.push((at + from, at + cut));
+            from = cut;
+            col = width_of(&shown(&s[cut..i]));
+        }
+        col += w;
+        if g == " " {
+            word = i + 1;
+        }
+    }
+    out.push((at + from, at + s.len()));
+    col
+}
+
+/// The same where each byte is one column, which is quick.
+fn plain_rows(s: &str, at: usize, width: usize, out: &mut Vec<(usize, usize)>) -> usize {
+    let mut from = 0;
+    while s.len() - from > width {
+        let end = from + width;
+        let word = s[from..end].rfind(' ').map(|i| from + i + 1);
+        let cut = word.filter(|_| s.as_bytes()[end] != b' ').unwrap_or(end);
+        out.push((at + from, at + cut));
+        from = cut;
+    }
+    out.push((at + from, at + s.len()));
+    s.len() - from
 }
 
 /// What can't be seen is shown as a mark, so that nothing is sent by accident.
@@ -613,6 +657,38 @@ mod tests {
                 assert_eq!(whole, text.replace('\n', ""));
             }
         }
+    }
+
+    #[test]
+    fn plain_text_breaks_as_other_text_does() {
+        for s in [
+            "",
+            "a",
+            "aaa bbb  cc",
+            "    ",
+            "aaaaaaaaaa b",
+            " a  bb ccc dddd  e ",
+        ] {
+            for w in 1..12 {
+                let (mut quick, mut slow) = (Vec::new(), Vec::new());
+                let cols = [
+                    plain_rows(s, 3, w, &mut quick),
+                    broad_rows(s, 3, w, &mut slow),
+                ];
+                assert_eq!((quick, cols[0]), (slow, cols[1]), "{s:?} {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_message_keeps_no_more_than_it_may_to_be_taken_back() {
+        let mut e = with(&"word ".repeat(1_000_000));
+        for _ in 0..20 {
+            e.insert("a ");
+        }
+        assert!(e.undo.iter().map(|u| u.0.len()).sum::<usize>() <= MOST_KEPT);
+        e.undo();
+        assert!(e.text().len() < 5_000_040);
     }
 
     #[test]
