@@ -100,10 +100,10 @@
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/pair is for a session, and this is a chat beside one.)
 /intents
-    new, after two turns, while it works, while it asks, forked, rewound: 
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/intents is for a session, and this is a chat beside one.)
 /intents Take coupon codes
-    new, after two turns, while it works, while it asks, forked, rewound: 
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/intents is for a session, and this is a chat beside one.)
 /inbox
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
