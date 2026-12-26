@@ -133,3 +133,29 @@ fn settings_have_room_everywhere() {
     s.resize(760., 700.);
     s.check("narrow-settings-760");
 }
+
+/// What the agent writes takes the place of the conversation where there is no room for both.
+#[test]
+fn the_keys_work_while_the_conversation_is_covered() {
+    let mut s = busy(640., "light");
+    s.write("wait");
+    s.press("ctrl-shift-e");
+    assert_eq!(s.keys_at(), "Nowhere");
+    // Nobody sees where a letter would go.
+    s.press("x");
+    s.press("ctrl-k");
+    assert_eq!(s.keys_at(), "Palette");
+    s.press("escape ctrl-shift-e");
+    assert_eq!(s.keys_at(), "Message");
+    s.press("!");
+    assert_eq!(s.drafts().0, "wait!");
+
+    // It makes room for a question, and is back after it.
+    s.press("ctrl-a backspace ctrl-shift-e");
+    asks(&mut s);
+    s.calm();
+    assert_eq!(s.keys_at(), "Message");
+    s.pass(1000);
+    s.press("1");
+    assert!(s.asked("session.answer").len() == 1);
+}

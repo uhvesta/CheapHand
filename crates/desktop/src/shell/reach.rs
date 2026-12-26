@@ -338,6 +338,24 @@ impl Shell {
         }
     }
 
+    /// Keys that go to a box that isn't drawn would do nothing at all, not even bring it back. The
+    /// window has them until it is there again.
+    pub(super) fn mind_message(
+        &mut self,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hidden = hidden;
+        let message = self.message.read(cx).focus_handle(cx);
+        if hidden && message.is_focused(window) {
+            self.to_message = true;
+            cx.defer_in(window, |this, window, cx| this.to_settings(window, cx));
+        } else if !hidden && std::mem::take(&mut self.to_message) && self.focus.is_focused(window) {
+            cx.defer_in(window, move |_, window, cx| message.focus(window, cx));
+        }
+    }
+
     /// The keys go to the box under the conversation that has the block.
     fn leave_block(&mut self, pane: u64, window: &mut Window, cx: &mut Context<Self>) {
         let beside = |d: &Desk| d.in_view().beside.as_ref().is_some_and(|b| b.id == pane);

@@ -316,6 +316,9 @@ pub struct Shell {
     /// What lies over the conversation for want of room, and what was in view with it.
     drawer: Option<Drawer>,
     drawn_at: (u64, bool, bool),
+    /// The message box isn't drawn, and the keys are to go there once it is.
+    hidden: bool,
+    to_message: bool,
     /// What is written there, the intent, and which ones the boxes were last filled with.
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
@@ -532,6 +535,8 @@ impl Shell {
             by_tab: false,
             drawer: None,
             drawn_at: (0, false, false),
+            hidden: false,
+            to_message: false,
             words,
             intent,
             beside: (0, 0),
@@ -933,7 +938,7 @@ impl Shell {
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        if self.store.with_state(Self::has_message_box) {
+        if !self.hidden {
             cx.stop_propagation();
             self.write_on(window, cx);
             let k = k.clone();
@@ -945,7 +950,7 @@ impl Shell {
 
     /// The same for what is pasted.
     fn on_stray_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.is_focused(window) && self.store.with_state(Self::has_message_box) {
+        if self.focus.is_focused(window) && !self.hidden {
             self.write_on(window, cx);
             window.defer(cx, |window, cx| {
                 window.dispatch_action(Box::new(Paste), cx);
@@ -953,10 +958,6 @@ impl Shell {
         } else {
             cx.propagate();
         }
-    }
-
-    fn has_message_box(d: &Desk) -> bool {
-        d.page.is_none() && d.archive.is_none() && d.settings.is_none()
     }
 
     /// Draws again after a moment, while something moves by itself.
@@ -1004,7 +1005,7 @@ impl Shell {
     fn is_answering(&self) -> bool {
         self.store.with_state(|d| {
             let c = &d.in_view().chat;
-            c.answers_now() && c.draft().is_empty() && d.settings.is_none()
+            c.answers_now() && c.draft().is_empty() && !self.hidden
         })
     }
 
@@ -1032,11 +1033,10 @@ impl Shell {
         let main = matches!(self.at(window, cx), reach::At::Message | reach::At::Nowhere);
         self.store.with_state(|d| {
             let t = d.in_view();
-            let pages = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
             let b = t.beside.as_ref();
             let c = match b {
                 Some(b) if beside => &b.chat,
-                _ if main && !pages => &t.chat,
+                _ if main && !self.hidden => &t.chat,
                 _ => return None,
             };
             let q = c.questions.first()?;
@@ -1383,15 +1383,22 @@ impl Render for Shell {
                     .flex()
                     .when(sidebar, |e| e.child(self.sidebar(window, cx)))
                     .child({
-                        let beside = self.beside(window, cx).or_else(|| self.pair(cx));
-                        let main = if beside.is_some() && self.alone(window) {
+                        let alone = self.alone(window);
+                        // The agent writes nothing more there before it has its answer.
+                        let asks = |d: &Desk| !d.in_view().chat.questions.is_empty();
+                        let asks = alone && self.store.with_state(asks);
+                        let beside = self.beside(window, cx);
+                        let beside = beside.or_else(|| (!asks).then(|| self.pair(cx))?);
+                        let covered = beside.is_some() && alone;
+                        let page = if covered {
                             None
                         } else {
-                            let main = self.settings(cx);
-                            let main = main.or_else(|| self.archive(window, cx));
-                            let main = main.or_else(|| self.review(window, cx));
-                            Some(main.unwrap_or_else(|| self.talk(window, cx)))
+                            let page = self.settings(cx);
+                            let page = page.or_else(|| self.archive(window, cx));
+                            page.or_else(|| self.review(window, cx))
                         };
+                        self.mind_message(covered || page.is_some(), window, cx);
+                        let main = page.or_else(|| (!covered).then(|| self.talk(window, cx)));
                         let both = div().flex_1().min_h_0().flex();
                         div()
                             .flex_1()
