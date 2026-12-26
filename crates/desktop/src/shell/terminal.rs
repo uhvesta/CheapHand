@@ -13,7 +13,7 @@ use crate::desk::Action;
 use crate::look::MONO;
 use crate::shells::{Typing, keys, pasted};
 
-const HIGH: f32 = 268.;
+pub(super) const HIGH: f32 = 268.;
 const LINE: f32 = 18.;
 const LETTERS: f32 = 12.;
 /// Room at the left and at the right.

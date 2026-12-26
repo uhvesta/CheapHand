@@ -433,6 +433,12 @@ fn settings_are_changed_with_a_click() {
     s.write("9");
     s.press("escape");
     assert_eq!(s.asked("settings.set").len(), 1);
+    // It has a box of its own to find something.
+    s.press("ctrl-f");
+    assert_eq!(s.keys_at(), "Options(false)");
+    s.write("paste");
+    assert_eq!(s.keys_at(), "Options(true)");
+    s.press("escape");
     // A click on the session goes back to it.
     let (x, y) = s.row("New session");
     s.click(x, y);
