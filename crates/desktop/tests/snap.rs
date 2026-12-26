@@ -172,6 +172,10 @@ fn a_review_of_another_session_opens_with_that() {
     s.press("enter");
     let read = s.asked("review.read").last().cloned();
     assert_eq!(read, Some(json!({"session": "api", "id": 1})));
+    // Going elsewhere closes the box.
+    s.press(with!("k"));
+    s.press(with!("alt-left"));
+    assert!(!s.has_palette());
 }
 
 #[test]
