@@ -538,6 +538,47 @@ mod tests {
         assert!(found(PROTOCOL + 1, true).await.contains("start it anew"));
     }
 
+    /// The desktop's window ends on a thread that is no part of the runtime.
+    #[test]
+    fn what_was_said_last_gets_there_whoever_waits() {
+        use cheaphand_protocol::reply_line;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let fleet = runtime.block_on(async {
+            let l = UnixListener::bind(socket_path(dir.path())).unwrap();
+            tokio::spawn(async move {
+                let (s, _) = l.accept().await.unwrap();
+                let (from, mut to) = s.into_split();
+                let mut lines = BufReader::new(from).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    let v: Value = serde_json::from_str(&l).unwrap();
+                    let _ = tell.send(v["method"].as_str().unwrap_or_default().to_owned());
+                    let info = json!({"version": "9", "build": "x", "protocol": PROTOCOL});
+                    let _ = to.write_all(reply_line(&v["id"], info).as_bytes()).await;
+                }
+            });
+            let first = connect(dir.path()).await.unwrap();
+            let on = tokio::runtime::Handle::current();
+            let (fleet, _) = Fleet::new(dir.path().into(), "/nowhere".into(), None, None, on);
+            let place = Place::Socket(socket_path(dir.path()));
+            fleet.join("", place, Some(first), false);
+            while fleet.client("").is_none() {
+                tokio::task::yield_now().await;
+            }
+            fleet
+        });
+        drop(fleet.call("", "the.last", json!({})));
+        let mut end = std::pin::pin!(fleet.end());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        while end.as_mut().poll(&mut cx).is_pending() {
+            std::thread::yield_now();
+        }
+        assert!(told.try_iter().any(|m| m == "the.last"));
+    }
+
     /// A server that can't start is told of in its own words, and long before it is given up.
     #[tokio::test]
     async fn a_server_that_ends_says_why() {

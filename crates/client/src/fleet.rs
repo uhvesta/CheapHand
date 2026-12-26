@@ -316,7 +316,7 @@ impl Fleet {
                 t.abort();
             }
             if let Some(c) = m.client {
-                ends.push(tokio::spawn(c.end()));
+                ends.push(self.0.runtime.spawn(c.end()));
             }
         }
         for e in ends {
