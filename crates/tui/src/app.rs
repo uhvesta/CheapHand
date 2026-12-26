@@ -200,7 +200,10 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         let _ = leave();
-        let _ = std::panic::take_hook();
+        // Taking it while a panic ends the program would hide what the panic says.
+        if !std::thread::panicking() {
+            let _ = std::panic::take_hook();
+        }
     }
 }
 
