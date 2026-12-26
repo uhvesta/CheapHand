@@ -51,6 +51,8 @@ pub(crate) struct Live {
     pub late: Vec<(u64, Command)>,
     /// The clients that do something themselves once it is due.
     does: Vec<u64>,
+    /// Who takes something back that waits here, and the session above where they do that.
+    pub from_above: Vec<(u64, String)>,
 }
 
 /// The name of an event that only matters until the next of its kind.
@@ -143,6 +145,7 @@ impl Live {
             said: VecDeque::new(),
             late: Vec::new(),
             does: Vec::new(),
+            from_above: Vec::new(),
         }
     }
 
@@ -173,6 +176,7 @@ impl Live {
                 }
             }
             Command::TakeBack { to, .. } | Command::Gone { to } => *to = who,
+            Command::Within { command, .. } => self.sign(command, who),
             _ => {}
         }
     }
@@ -343,6 +347,17 @@ impl Live {
         }
         if main && let Some(name) = state_of(&h.event) {
             self.state.insert(name, h.clone());
+            return;
+        }
+        // Of what waits for a sub-agent only the latest is told too.
+        if let Event::Queue { list, .. } = &h.event {
+            let same = |l: &Happened| l.agent == h.agent && matches!(l.event, Event::Queue { .. });
+            if let Some(at) = self.log.iter().rposition(same) {
+                self.log.remove(at);
+            }
+            if !list.is_empty() {
+                self.log.push(h.clone());
+            }
             return;
         }
         // What a sub-agent used changes with every step, and only the latest of it is told.

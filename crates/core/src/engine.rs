@@ -988,6 +988,7 @@ impl Engine {
             Command::Say { agent, text } => self.say_to_sub(&agent, text).await,
             Command::Report { agent } => self.report_sub(&agent).await,
             Command::Halt { agent } => self.halt_sub(&agent).await,
+            Command::Within { agent, command } => self.within_sub(&agent, *command).await,
             Command::Points
             | Command::Fork { .. }
             | Command::Plan { .. }
@@ -1079,6 +1080,12 @@ impl Engine {
 
     /// Finds the pictures that a message names.
     fn know_images(&mut self, text: &str) {
+        let known = self.images_of(text);
+        self.core.images.extend(known);
+    }
+
+    fn images_of(&self, text: &str) -> Vec<(String, PathBuf)> {
+        let mut known = Vec::new();
         for name in images_in(text) {
             let path = self
                 .core
@@ -1086,7 +1093,7 @@ impl Engine {
                 .cwd
                 .join(expand_home(&name, &self.c.user_home));
             if path.exists() {
-                self.core.images.insert(name, path);
+                known.push((name, path));
             } else {
                 self.tell(Event::Note {
                     text: format!(
@@ -1096,6 +1103,7 @@ impl Engine {
                 });
             }
         }
+        known
     }
 
     /// Does what the core of session `who` wants done.
@@ -1178,9 +1186,13 @@ impl Engine {
         }
         if fx.kill && mine {
             if fx.leave {
-                self.leave_subs().await;
+                Box::pin(self.leave_subs(who)).await;
             }
             self.stop_all(fx.leave).await;
+        } else if fx.kill && fx.leave {
+            // A sub-agent that goes on with what was said to it.
+            Box::pin(self.leave_subs(who)).await;
+            Box::pin(self.stop_jobs_of(who)).await;
         }
         if let Some(sizes) = fx.sizes {
             save_sizes(&self.c.home, &sizes);

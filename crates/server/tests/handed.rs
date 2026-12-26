@@ -221,6 +221,76 @@ async fn one_at_work_is_opened_like_any_other() {
     assert!(!e.asks && e.about.wrote, "{e:#?}");
 }
 
+/// While one works for another, what is said to it waits, joins, comes back and is sent now as in any
+/// session, and the one above gets what it says last.
+#[tokio::test]
+async fn what_waits_for_one_at_work_is_taken_back_or_sent_now() {
+    let script = Script::new([hand_on("Count."), says("Counted.")]);
+    let w = world!(script.when(CHILD, [bash("sleep 60"), says("nine, by twos")]));
+    serve(&w);
+    let mut f = front(&w).await;
+    let main = f.new_session(&w).await;
+    f.say(&main, "split it").await;
+    let begins =
+        |h: &Happened| matches!(&h.event, Event::ToolStart { args, .. } if args.contains("sleep"));
+    f.until(&main, begins).await;
+    let child = of_task(&w, "Count.").id;
+    let mut g = front(&w).await;
+    g.open(&w, &child).await;
+    let waits = |what: &'static str| {
+        move |h: &Happened| {
+            matches!(&h.event, Event::Queue { list, .. }
+                if list.iter().map(|q| &*q.text).collect::<String>() == what)
+        }
+    };
+    g.say(&child, "by threes").await;
+    g.say(&child, "please").await;
+    g.until(&child, waits("by threes\nplease")).await;
+    let back = Command::TakeBack { id: 0, to: 0 };
+    g.client.command(&child, &back).await.unwrap();
+    let e = g
+        .own(&child, |e| matches!(e, Event::TakenBack { .. }))
+        .await;
+    assert!(matches!(e, Event::TakenBack { text, .. } if text == "by threes\nplease"));
+    g.until(&child, waits("")).await;
+
+    // The same goes where the one above shows it.
+    let agent = f.seen.iter().find_map(|(_, h)| h.agent.clone()).unwrap();
+    let within = |command| Command::Within {
+        agent: agent.clone(),
+        command: Box::new(command),
+    };
+    f.until(&main, waits("by threes\nplease")).await;
+    f.until(&main, waits("")).await;
+    let text = "by fours".to_owned();
+    let say = Command::Say {
+        agent: agent.clone(),
+        text,
+    };
+    f.client.command(&main, &say).await.unwrap();
+    f.until(&main, waits("by fours")).await;
+    let back = within(Command::TakeBack { id: 0, to: 0 });
+    f.client.command(&main, &back).await.unwrap();
+    let theirs =
+        |h: &Happened| matches!(&h.event, Event::TakenBack { text, .. } if text == "by fours");
+    f.until(&main, theirs).await;
+    g.until(&child, waits("by fours")).await;
+    g.until(&child, waits("")).await;
+    assert!(!g.saw(&child, theirs));
+    g.say(&child, "by twos").await;
+    f.until(&main, waits("by twos")).await;
+    let now = within(Command::Force);
+    f.client.command(&main, &now).await.unwrap();
+    g.own(
+        &child,
+        |e| matches!(e, Event::Answer { text } if text == "nine, by twos"),
+    )
+    .await;
+    f.own(&main, is_idle).await;
+    let told = w.model.last("tool", None);
+    assert!(told.contains("nine, by twos"), "{told}");
+}
+
 #[tokio::test]
 async fn one_that_is_done_goes_on_by_itself() {
     let w = world!(

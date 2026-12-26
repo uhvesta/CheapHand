@@ -272,6 +272,12 @@ pub enum Command {
     Halt {
         agent: String,
     },
+    /// What waits for a sub-agent that works is taken back, taken away or sent now: `command` is
+    /// [`Command::TakeBack`], [`Command::Unqueue`] or [`Command::Force`].
+    Within {
+        agent: String,
+        command: Box<Command>,
+    },
     /// Whether anybody wants [`crate::Event::Writing`] and [`crate::Event::Wrote`]. A client says it
     /// for itself with `session.pair`.
     Pair {
@@ -350,7 +356,10 @@ impl Command {
             {
                 "text"
             }
-            Self::Say { agent, .. } | Self::Report { agent } | Self::Halt { agent }
+            Self::Say { agent, .. }
+            | Self::Report { agent }
+            | Self::Halt { agent }
+            | Self::Within { agent, .. }
                 if agent.is_empty() =>
             {
                 "agent"

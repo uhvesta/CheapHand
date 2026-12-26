@@ -272,6 +272,11 @@ impl Core {
             || (!self.line.held && !self.line.all.is_empty())
     }
 
+    /// What waits is done next by itself, so a turn that is over isn't the last one.
+    pub fn goes_on_with_line(&self) -> bool {
+        self.busy || (self.has_line() && !self.line.held)
+    }
+
     /// Something that waits stands before what comes now, whatever that is.
     pub(super) fn has_line(&self) -> bool {
         !self.line.all.is_empty()
@@ -317,9 +322,6 @@ impl Core {
 
     /// Tells the front ends what waits, if that is news.
     pub(super) fn tell_line(&mut self, fx: &mut Fx) {
-        if self.opts.child {
-            return;
-        }
         let list: Vec<_> = self.line.all.iter().map(Waiting::told).collect();
         let now = (list, self.line.held && !self.line.all.is_empty());
         if now != self.line.told {
@@ -337,15 +339,6 @@ impl Core {
     pub(super) fn say(&mut self, s: Say, now: u64, fx: &mut Fx) {
         if s.parts[0].text.trim().is_empty() {
             return;
-        }
-        if self.opts.child {
-            // Nobody takes back what is said to a sub-agent, so it shows where it was said.
-            let text = s.whole(|p| &p.text);
-            self.heard(&text);
-            fx.events.push(Event::User { text });
-            if self.busy {
-                fx.events.push(Event::Waits);
-            }
         }
         let own = s.is_own();
         if self.line.doing.is_some_and(|d| d.1 == 0) {
@@ -377,7 +370,7 @@ impl Core {
 
     /// The message that waits and that this one is added to.
     fn to_join(&self, s: &Say) -> Option<usize> {
-        if self.opts.child || s.alone || !s.is_own() {
+        if s.alone || !s.is_own() {
             return None;
         }
         let from = self.behind_commands();
@@ -647,9 +640,6 @@ impl Core {
 
     /// The model gets this message now, so it shows in the conversation.
     fn is_said(&mut self, s: &Say, fx: &mut Fx) {
-        if self.opts.child {
-            return;
-        }
         self.guest = s.from.is_some();
         let text = s.whole(|p| &p.text);
         self.heard(&text);
@@ -956,9 +946,6 @@ impl Core {
             text: s.whole(|p| &p.text),
             shown: s.whole(|p| &p.shown),
         });
-        if self.opts.child {
-            fx.events.push(Event::Heard);
-        }
         self.is_said(&s, fx);
         self.unanswered = true;
         match pulled {

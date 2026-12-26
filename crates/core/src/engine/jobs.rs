@@ -454,6 +454,12 @@ impl Engine {
         self.stop_jobs(WHY, stops).await;
     }
 
+    /// Ends the commands that the turn of `who` waits for.
+    pub(super) async fn stop_jobs_of(&mut self, who: &str) {
+        self.stop_jobs(BY_USER, |j| j.who == who && j.task.is_none())
+            .await;
+    }
+
     /// Ends whatever the session `who` left running.
     pub(super) fn drop_jobs(&mut self, who: &str) {
         // Letting go of its control ends a command.

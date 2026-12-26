@@ -82,6 +82,13 @@ impl Hub {
             self.is_handed_off(&session, &within, call, child, title);
         }
         let Some(own) = of else { return (session, h) };
+        // It goes back to where they asked for it.
+        if let Event::TakenBack { to, .. } = &h.event
+            && let Some(l) = self.live.get_mut(&own)
+            && let Some(at) = l.from_above.iter().position(|(who, _)| who == to)
+        {
+            return (l.from_above.remove(at).1, h);
+        }
         if h.event.shows_above() {
             for up in self.above(&own) {
                 if let Some(l) = self.live.get_mut(&up) {
@@ -211,6 +218,13 @@ impl Hub {
         {
             tree::wrote(&self.s.home, &child);
         }
+        if let Command::Within { agent, command } = &c
+            && matches!(**command, Command::TakeBack { .. })
+            && let Some(child) = self.handed_by(id, agent)
+            && let Some(l) = self.live.get_mut(&child)
+        {
+            l.from_above.push((peer, id.to_owned()));
+        }
         let Some(l) = self.live.get_mut(id) else {
             return Err(RpcError::failed(format!("The session {id} isn't open.")));
         };
@@ -223,10 +237,17 @@ impl Hub {
         let c = match c {
             Command::Prompt { text, .. } if working => Command::Say { agent, text },
             Command::Abort if working => Command::Halt { agent },
+            Command::TakeBack { .. } | Command::Unqueue { .. } | Command::Force if working => {
+                Command::Within {
+                    agent,
+                    command: Box::new(c),
+                }
+            }
             Command::Abort => return Ok(()),
             Command::Answer { .. }
             | Command::Reply { .. }
             | Command::Say { .. }
+            | Command::Within { .. }
             | Command::Report { .. }
             | Command::Halt { .. } => c,
             _ if working => {
