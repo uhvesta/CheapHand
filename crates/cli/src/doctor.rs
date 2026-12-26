@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cheaphand_client::{WHO, build_of, connect};
+use cheaphand_client::{WHO, build_of, connect, copies, version_at};
 use cheaphand_core::text::{cut, tilde};
 use cheaphand_core::{
     Config, Env, Kit, SignIn, find_runtime, find_sign_in, home_dir, log_path, platform,
@@ -97,6 +97,7 @@ pub(crate) async fn run(env: &Env, cwd: &Path) -> ExitCode {
             &format!("chmod 700 {at}"),
         );
     }
+    programs(&mut r, env, &program());
     tools(&mut r, env);
     if let Some(c) = &config {
         runtime(&mut r, c, env).await;
@@ -143,6 +144,35 @@ pub(crate) async fn run(env: &Env, cwd: &Path) -> ExitCode {
         put!("\n{} to fix, marked FIX.", r.bad);
         ExitCode::FAILURE
     }
+}
+
+/// The other `cheaphand` programs, one of which may run where another is meant.
+fn programs(r: &mut Report, env: &Env, this: &Path) {
+    r.ok(format!("program: {}, {VERSION}", this.display()));
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    let path = env.get("PATH").map_or("", String::as_str);
+    let mut others = copies(path, &r.me);
+    others.retain(|p| real(p) != real(this));
+    for p in &others {
+        let v = match version_at(p) {
+            v if v.is_empty() => "which doesn't say its version".to_owned(),
+            v => v,
+        };
+        r.line("note", &format!("another cheaphand: {}, {v}", p.display()));
+    }
+    if others.is_empty() {
+        return;
+    }
+    let runs = match which("cheaphand", env) {
+        Some(p) => format!("A terminal runs {}, the first on the PATH. ", p.display()),
+        None => String::new(),
+    };
+    r.line(
+        "",
+        &format!(
+            "{runs}Only what installed a copy keeps it up to date, so delete those you don't need."
+        ),
+    );
 }
 
 fn tools(r: &mut Report, env: &Env) {

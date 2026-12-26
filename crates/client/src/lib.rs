@@ -2,6 +2,7 @@
 //! runs. Every front end is such a client.
 
 mod asks;
+mod copies;
 mod far;
 mod fleet;
 mod known;
@@ -19,7 +20,7 @@ use std::time::Duration;
 
 use cheaphand_protocol::{
     Command, FolderFiles, FolderInfo, Happened, OpenSession, Opened, PROTOCOL, RpcError,
-    ServerInfo, SessionList, SettingsView, request_line, socket_path,
+    ServerInfo, SessionList, SettingsView, VERSION, request_line, socket_path,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -29,10 +30,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::asks::Asker;
+use crate::copies::other_version;
 use crate::far::{After, Asks, Lost};
 use crate::wire::{Link, Shared, Wire, run_far, run_here};
 
 pub use asks::{ASKS, Asking, Hush, Kind as Asked, Question, pass_on};
+pub use copies::{compare, copies, fitting, version_at};
 pub use far::{BRIDGE, Far, Host, NoHost, OWN_SETTINGS, Own, Place};
 pub use fleet::{Fleet, Need, News, Told};
 pub use names::ssh_names;
@@ -42,9 +45,14 @@ pub use said::Said;
 #[derive(Debug, Error)]
 pub enum NoServer {
     #[error(
-        "Another version of cheaphand has a session at work here. Wait for it, or end it with `cheaphand stop`."
+        "cheaphand {0} has a session at work here, and this is {VERSION}. Wait for it, or end it with `cheaphand stop`."
     )]
-    Busy,
+    Busy(String),
+    /// The same, of the same version.
+    #[error(
+        "Another build of cheaphand has a session at work here. Wait for it, or end it with `cheaphand stop`."
+    )]
+    BusyBuild,
     /// A window started later runs it, and this one doesn't understand it.
     #[error(
         "Another version of cheaphand runs the sessions here now. Close this window and start it anew."
@@ -112,6 +120,7 @@ pub struct Client {
     last: Arc<AtomicU64>,
     far: Option<Arc<Far>>,
     cut: watch::Receiver<Option<String>>,
+    says: Option<String>,
 }
 
 fn gone() -> RpcError {
@@ -230,21 +239,27 @@ async fn reach_as(
     log: Option<std::fs::File>,
     again: bool,
 ) -> Result<(Client, Events), NoServer> {
-    if let Ok((client, events)) = connect(home).await {
+    let mut says = None;
+    if let Ok((mut client, events)) = connect(home).await {
         let Ok(info) = timeout(WHO, client.info()).await else {
             return Err(NoServer::Deaf);
         };
         let info = info.unwrap_or_default();
         let known = info.protocol == PROTOCOL;
         if known && (again || info.build == build_of(program)) {
+            client.says = other_version(&info.version, true);
             return Ok((client, events));
         }
         if again && !info.version.is_empty() {
             return Err(NoServer::Replaced);
         }
         if !client.stop(false).await.unwrap_or(true) {
-            return Err(NoServer::Busy);
+            return Err(match info.version {
+                v if v.is_empty() || v == VERSION => NoServer::BusyBuild,
+                v => NoServer::Busy(v),
+            });
         }
+        says = other_version(&info.version, false);
     }
     let start = || -> io::Result<(tokio::process::Child, u64)> {
         let mut c = tokio::process::Command::new(program);
@@ -279,10 +294,13 @@ async fn reach_as(
             child = Some(start()?);
             started = Some(Instant::now());
         }
-        if let Ok((client, events)) = connect(home).await {
+        if let Ok((mut client, events)) = connect(home).await {
             // Another window may have been faster with its own.
             match client.info().await {
-                Ok(i) if i.protocol == PROTOCOL => return Ok((client, events)),
+                Ok(i) if i.protocol == PROTOCOL => {
+                    client.says = says;
+                    return Ok((client, events));
+                }
                 Ok(_) => return Err(NoServer::Replaced),
                 Err(_) => {}
             }
@@ -322,7 +340,14 @@ impl Client {
             last: Arc::default(),
             far,
             cut,
+            says: None,
         }
+    }
+
+    /// What the user should know of the server that was found, such as that it was of another
+    /// version.
+    pub fn says(&self) -> Option<&str> {
+        self.says.as_deref()
     }
 
     /// The machine that the server is on, if it isn't this one.
@@ -524,7 +549,7 @@ mod tests {
             }
         });
         match reach_as(dir.path(), Path::new("/nowhere"), None, again).await {
-            Ok(_) => "taken".to_owned(),
+            Ok((c, _)) => format!("taken: {}", c.says().unwrap_or_default()),
             Err(e) => e.to_string(),
         }
     }
@@ -532,9 +557,11 @@ mod tests {
     #[tokio::test]
     async fn a_window_leaves_the_server_of_a_later_one() {
         // A new window wants its own, which has to wait for what is at work.
-        assert!(found(PROTOCOL, false).await.contains("at work here"));
+        let busy = found(PROTOCOL, false).await;
+        assert!(busy.contains("cheaphand 9 has a session at work here"));
         // One that was there before goes on with it, if the two understand each other.
-        assert_eq!(found(PROTOCOL, true).await, "taken");
+        let taken = found(PROTOCOL, true).await;
+        assert!(taken.starts_with("taken: cheaphand 9 runs the sessions here now"));
         assert!(found(PROTOCOL + 1, true).await.contains("start it anew"));
     }
 

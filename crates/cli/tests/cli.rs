@@ -1,5 +1,6 @@
 //! The program itself, with the real Copilot runtime where there is one and a scripted model.
 
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
@@ -323,6 +324,15 @@ async fn doctor_finds_everything() {
     );
     assert!(
         said.contains("server: not running") && !said.contains(&w.path("").display().to_string())
+    );
+    // Another copy may run where this one is meant.
+    w.write(".local/bin/cheaphand", "#!/bin/sh\necho cheaphand 0.0.1\n");
+    let at = w.path(".local/bin/cheaphand");
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let said = text(&cheaphand(&w, &["doctor"]).await.stdout);
+    assert!(
+        said.contains("another cheaphand: ~/.local/bin/cheaphand, 0.0.1"),
+        "{said}"
     );
     w.write("home/config.json", "{");
     let o = cheaphand(&w, &["doctor"]).await;

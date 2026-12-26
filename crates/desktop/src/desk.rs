@@ -1989,6 +1989,7 @@ impl Desking {
                 };
                 return Effect::merge([asked, self.list(d, host), todo]);
             }
+            Link::Says(what) => d.in_view_mut().chat.note(what),
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);

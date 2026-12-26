@@ -576,6 +576,7 @@ impl App {
                     }
                 });
             }
+            News::Says(what) => c.note(what),
             News::Lost => {
                 self.there = false;
                 self.held.clear();

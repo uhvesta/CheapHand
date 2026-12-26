@@ -51,6 +51,8 @@ pub enum News {
     Joining,
     /// It is there, and this is the user's home directory on it.
     Up(String),
+    /// Something to know about its server.
+    Says(String),
     /// In a session of it.
     Happened(String, Happened),
     /// The wire is cut, and why, or is there again. Nothing is lost by that. With `true` the user
@@ -443,6 +445,9 @@ async fn run(f: &Fleet, name: &str, client: Client, mut events: Events) {
         let _ = f.call("", "settings.get", json!({})).await;
     }
     f.tell(name, News::Up(far.unwrap_or_default()));
+    if let Some(what) = client.says() {
+        f.tell(name, News::Says(what.to_owned()));
+    }
     loop {
         tokio::select! {
             biased;
