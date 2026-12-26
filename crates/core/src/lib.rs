@@ -78,7 +78,7 @@ pub use review_base::{
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;
-pub use sending::{SENDS, read_sends, send_review, sends_of, took_send};
+pub use sending::{SENDS, name_program, read_sends, send_review, sends_of, took_send};
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};

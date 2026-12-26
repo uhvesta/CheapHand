@@ -453,6 +453,42 @@ async fn through_a_port_of_ones_own() {
     t.sees(&format!("on localhost:{port}"));
 }
 
+/// The desktop app has the program beside it, where no PATH leads, and says to run it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_finds_the_program_that_serves_it() {
+    let Some(w) = World::new(Script::new([])).await else {
+        return;
+    };
+    let mut env = w.env();
+    env.insert("PATH".into(), "/usr/bin:/bin".into());
+    env.insert("SHELL".into(), "/bin/sh".into());
+    let mut server = Command::new(program());
+    server.arg("serve").env_clear().envs(&env);
+    let _server = Sshd(server.stderr(Stdio::null()).spawn().unwrap());
+    let from = Instant::now();
+    let (client, mut events) = loop {
+        if let Ok(c) = cheaphand_client::connect(&w.path("home")).await {
+            break c;
+        }
+        assert!(from.elapsed() < Duration::from_secs(10), "no server");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let open = json!({"session": "s", "cwd": w.path("work"), "cols": 200, "rows": 20});
+    let shell = client.call("shell.open", open).await.unwrap();
+    // cheaphand --version > said; echo over >> said
+    let line = "Y2hlYXBoYW5kIC0tdmVyc2lvbiA+IHNhaWQ7IGVjaG8gb3ZlciA+PiBzYWlkCg==";
+    let line = json!({"shell": shell["id"], "data": line});
+    client.call("shell.write", line).await.unwrap();
+    while !w.read("work/said").contains("over") {
+        assert!(from.elapsed() < Duration::from_secs(20), "it says nothing");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let said = w.read("work/said");
+    assert!(said.starts_with("cheaphand "), "{said}");
+    drop(client);
+    while events.recv().await.is_some() {}
+}
+
 /// One window on this machine and two others: one that lets the user in at once, and one that is
 /// slow, that `ssh` doesn't know yet, and whose key has a passphrase.
 #[tokio::test(flavor = "multi_thread")]
