@@ -1717,10 +1717,12 @@ fn git_reads(args: &[Arg]) -> bool {
         return false;
     };
     // They have a signature checked, by a program that the settings name.
-    if rest
-        .iter()
-        .any(|a| a.text.contains("%G") || a.text.contains("%(signature"))
-    {
+    let signed = |t: &str| {
+        // `%+G?` is `%G?` with a new line in front.
+        let forms = ["%G", "%+G", "%-G", "% G", "%(signature"];
+        forms.iter().any(|f| t.contains(f))
+    };
+    if rest.iter().any(|a| signed(&a.text)) {
         return false;
     }
     let show = |alone, valued, most| {
@@ -1839,7 +1841,15 @@ fn gh_reads(args: &[&str]) -> bool {
         let (name, value) = value.unwrap_or((before, a));
         !(of(name, ["--jq", "-q"]) && looks_around(value)
             || of(name, ["--repo", "-R"]) && elsewhere(value)
-            || i == 2 && elsewhere(a))
+            || i == 2 && elsewhere(a)
+            // Options may stand before it.
+            || i > 2
+                && elsewhere(a)
+                && match word(0) {
+                    "search" => false,
+                    "repo" => !a.starts_with('-'),
+                    _ => a.contains("://"),
+                })
     });
     known
         && fine
@@ -1905,7 +1915,13 @@ fn tame(root: &Path) -> bool {
     if !link.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return false;
     }
-    let quiet = !link.join("modules").exists()
+    // Of a split index the other half may note one.
+    let split = fs::read_dir(&link).map_or(true, |all| {
+        let mut names = all.flatten().map(|e| e.file_name());
+        names.any(|n| n.as_encoded_bytes().starts_with(b"sharedindex."))
+    });
+    let quiet = !split
+        && !link.join("modules").exists()
         && link.join("commondir").symlink_metadata().is_err()
         && link
             .join("hooks/post-index-change")

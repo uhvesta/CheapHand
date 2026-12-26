@@ -103,6 +103,8 @@ const ASKED: &[&str] = &[
     // They check a signature, with the program that the settings name.
     "git log --format=%G?",
     "git log --pretty='%h %GK'",
+    "git log --format=%+G?",
+    "git log --format='%-GS'",
     "git for-each-ref --format='%(signature:key)'",
     // A script or another version that the project names runs, or is fetched.
     "yarn --version",
@@ -116,6 +118,9 @@ const ASKED: &[&str] = &[
     "gh pr list --repo=example.com/a/b",
     "gh pr view https://example.com/a/b/pull/1",
     "gh repo view example.com/a/b",
+    "gh repo view -b dev example.com/a/b",
+    "gh pr view -c https://example.com/a/b/pull/1",
+    "gh pr diff --color never https://example.com/a/b/pull/1",
     // A link to a key, by every way to read one.
     "cat note",
     "cat vars",
@@ -459,6 +464,7 @@ const EVERYDAY: &[&str] = &[
     "gh pr list -R a/b --limit 5",
     "gh pr list -R github.com/a/b",
     "gh pr view https://github.com/a/b/pull/1",
+    "gh pr view --comments https://github.com/a/b/pull/1",
     "echo a | xargs echo",
     "jq -r '.scripts | keys[]' package.json",
     "!cargo --version && node --version",
