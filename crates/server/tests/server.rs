@@ -124,6 +124,33 @@ impl Front {
 }
 
 #[tokio::test]
+async fn a_new_server_ends_what_a_killed_one_left_running() {
+    use std::os::unix::process::CommandExt;
+    let mut left = std::process::Command::new("sleep");
+    let mut left = left.arg("60").process_group(0).spawn().unwrap();
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().to_owned();
+    std::fs::create_dir(home.join("running")).unwrap();
+    let note = home.join("running").join(left.id().to_string());
+    let now = cheaphand_core::now_ms();
+    std::fs::write(&note, format!("{} {now}", i32::MAX)).unwrap();
+    let s = Serving {
+        home: home.clone(),
+        leave: false,
+        port: None,
+        build: String::new(),
+    };
+    let server = tokio::spawn(serve(s));
+    let end = tokio::task::spawn_blocking(move || left.wait().unwrap());
+    let end = timeout(Duration::from_secs(20), end).await;
+    assert!(!end.expect("it is ended").unwrap().success());
+    while connect(&home).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn two_sessions_keep_apart() {
     let Some(r) = Rig::new(Script::new([says("1"), says("2"), says("3")])).await else {
         return;

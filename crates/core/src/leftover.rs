@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::store::now_ms;
 
@@ -19,7 +19,7 @@ impl AtWork {
     pub fn new(home: &Path, group: u32) -> Self {
         let at = home.join("running").join(group.to_string());
         let _ = fs::create_dir_all(home.join("running"));
-        let _ = fs::write(&at, now_ms().to_string());
+        let _ = fs::write(&at, format!("{} {}", std::process::id(), now_ms()));
         Self(at)
     }
 }
@@ -30,15 +30,23 @@ impl Drop for AtWork {
     }
 }
 
-/// Ends the commands of a server that isn't there any more. Only one that has the lock of this
-/// folder may do so.
+/// Ends the commands of a server that isn't there any more.
 pub fn end_leftovers(home: &Path) {
     let notes = fs::read_dir(home.join("running"));
     for note in notes.into_iter().flatten().flatten() {
         let group = note.file_name().to_string_lossy().parse().ok();
-        let since = fs::read_to_string(note.path()).ok();
-        let since = since.and_then(|t| t.parse::<u64>().ok());
-        if let (Some(group), Some(since)) = (group.and_then(Pid::from_raw), since)
+        let text = fs::read_to_string(note.path()).unwrap_or_default();
+        let (owner, since) = text.split_once(' ').unwrap_or_default();
+        // `cheaphand -p` has no server, and its commands are its own.
+        if owner
+            .parse()
+            .ok()
+            .and_then(Pid::from_raw)
+            .is_some_and(|p| test_kill_process(p).is_ok())
+        {
+            continue;
+        }
+        if let (Some(group), Ok(since)) = (group.and_then(Pid::from_raw), since.parse::<u64>())
             && let Some(age) = age(group)
             // Another process may have its number by now.
             && now_ms().saturating_sub(age.as_millis() as u64).abs_diff(since) < ABOUT
@@ -95,10 +103,15 @@ mod tests {
         };
         let (mut left, mut other, mut done) = (start(), start(), start());
         std::mem::forget(AtWork::new(t.path(), left.id()));
+        end_leftovers(t.path());
+        assert!(left.try_wait().unwrap().is_none(), "its owner is there");
+        let note = t.path().join("running").join(left.id().to_string());
+        // No process has this number.
+        fs::write(&note, format!("{} {}", i32::MAX, now_ms())).unwrap();
         drop(AtWork::new(t.path(), done.id()));
         // One with the number of a command from long ago.
         let old = t.path().join("running").join(other.id().to_string());
-        fs::write(&old, "1000").unwrap();
+        fs::write(&old, format!("{} 1000", i32::MAX)).unwrap();
         fs::write(t.path().join("running/x"), "").unwrap();
         end_leftovers(t.path());
         assert!(!left.wait().unwrap().success());
