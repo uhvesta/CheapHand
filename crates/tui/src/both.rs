@@ -413,6 +413,8 @@ impl Both {
     }
 
     fn draw_side(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
+        // Where one covers the other, only this line can say that the session needs its user.
+        let waits = self.split == 0 && !self.main.chat.questions.is_empty();
         let p = self.pane.as_mut()?;
         let name = p.side.title();
         let about = match p.side {
@@ -425,7 +427,12 @@ impl Both {
             n => format!("  {n} earlier, /resume"),
         };
         let room = (area.width as usize).saturating_sub(name.len() + 24 + earlier.len());
-        l.add(format!("  {}", fit(about, room)), QUIET);
+        if waits {
+            let text = fit("The session waits for you", room);
+            l.add(format!("  {text}"), Look::of(Ink::Warn));
+        } else {
+            l.add(format!("  {}", fit(about, room)), QUIET);
+        }
         l.add(earlier, QUIET);
         l.add("  Ctrl-X O, Esc", FAINT);
         put(buf, area, &l, &p.screen.theme);
@@ -633,6 +640,39 @@ mod tests {
         b.happened("main", intent.into());
         let both = window(&mut b, 120);
         assert!(both.contains("It isn't pinned any more."), "{both}");
+    }
+
+    #[test]
+    fn a_question_of_the_session_is_told_where_the_chat_covers_it() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        write(&mut b, "/side");
+        serve(&mut b);
+        assert!(window(&mut b, 70).contains("The session doesn't see it"));
+        let asks = Event::Permission {
+            id: "q".into(),
+            call: "c".into(),
+            tool: "bash".into(),
+            detail: "make".into(),
+            why: String::new(),
+            suggest: Vec::new(),
+            edits: false,
+        };
+        b.happened("main", asks.into());
+        let narrow = window(&mut b, 70);
+        assert!(
+            narrow.contains("The session waits for you") && !narrow.contains("make"),
+            "{narrow}"
+        );
+        // It takes no key before it was in view for a moment.
+        b.set_now(5000);
+        press(&mut b, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut b, KeyCode::Char('o'), KeyModifiers::NONE);
+        press(&mut b, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(b.main.chat.questions.len(), 1);
+        assert!(!window(&mut b, 120).contains("waits for you"));
     }
 
     #[test]
