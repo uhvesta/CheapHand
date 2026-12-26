@@ -9,22 +9,22 @@ wait 5
 key 1
 wait 5
 shot pictures/21-answer.png
-click 700 137
-wait 1
+click 400 118
+wait 1.5
 shot pictures/22-opened.png
 click 700 260
-wait 1
+wait 1.5
 shot pictures/23-clicked.png
-click 700 137
-wait 1
+click 400 118
+wait 1.5
 clear
-click 380 260 2
-wait 1
+click 400 260 2
+wait 1.5
 shot pictures/24-two-clicks.png
 key cmd+c
 copied two clicks in what is open
 click 700 260
-wait 1
+wait 1.5
 shot pictures/25-mark-gone.png
 drag 380 240 600 300
 shot pictures/26-drag.png
