@@ -301,7 +301,10 @@ fn a_sub_agent_is_talked_to_in_its_own_conversation() {
 
 #[test]
 fn a_session_that_is_opened_again_knows_which_go_on() {
-    let told = |n: u8| format!("at work as agent-{n}; you are told when it is done");
+    let told = |n: u8| {
+        let told = format!("at work as agent-{n}; you are told when it is done");
+        format!("[{told}, 0.0s; context 993 of 128k tokens; model call 1, 0.0s]")
+    };
     let mut t = T::new();
     t.on(start("a", "agent", "Look"));
     t.on(end("a", true, &told(1)));
@@ -313,4 +316,21 @@ fn a_session_that_is_opened_again_knows_which_go_on() {
     let notes: Vec<_> = notes.iter().map(|c| c.brief().note).collect();
     assert_eq!(notes, ["no longer at work", "starts"]);
     assert_eq!(t.0.agents_at_work(), 1);
+}
+
+/// Nothing else says so once the session is opened again.
+#[test]
+fn a_session_that_was_made_is_known_by_what_the_call_gave() {
+    let mut t = T::new();
+    t.on(start("a", "agent", "Look"));
+    let told = "Started the session \"Look (at \"it\")\" (s-7). It works by itself, and its answers don't come back here.";
+    t.on(end("a", true, told));
+    t.on(start("b", "agent", "Tell it"));
+    let told = "Told the session \"Look\" (s-7). Its answer doesn't come back here.";
+    t.on(end("b", true, told));
+    let made: Vec<_> = t.0.entries.iter().filter_map(Entry::call).collect();
+    let made: Vec<_> = made.iter().map(|c| c.session.clone().unwrap()).collect();
+    assert_eq!((made[0].id.as_str(), made[0].new), ("s-7", true));
+    assert_eq!(made[0].title, "Look (at \"it\")");
+    assert_eq!((made[1].title.as_str(), made[1].new), ("Look", false));
 }

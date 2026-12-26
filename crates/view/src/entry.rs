@@ -144,6 +144,22 @@ pub struct Made {
     pub new: bool,
 }
 
+impl Made {
+    /// The one that the result of a call names. In a session that is opened again nothing else says
+    /// so.
+    pub fn read(output: &str) -> Option<Self> {
+        let new = output.strip_prefix("Started the session \"");
+        let rest = new.or_else(|| output.strip_prefix("Told the session \""))?;
+        let (head, _) = rest.split_once("). It")?;
+        let (title, id) = head.rsplit_once("\" (")?;
+        Some(Self {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            new: new.is_some(),
+        })
+    }
+}
+
 impl Call {
     /// What came of a question to the user. The model was told so in other words.
     fn told(&self) -> &str {

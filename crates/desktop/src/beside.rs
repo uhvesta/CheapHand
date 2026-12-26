@@ -2,7 +2,7 @@
 //! a side chat, one that works out an intent, or a sub-agent's own.
 
 use cheaphand_protocol::{Command, Event, Happened, IntentState, IntentTo};
-use cheaphand_view::{Chat, Effect as Wish, Side, of_agent};
+use cheaphand_view::{Chat, Effect as Wish, Made, Side, of_agent};
 
 use crate::desk::{Put, Talk};
 
@@ -446,6 +446,9 @@ impl Talk {
                     c.is_agent(e);
                 }
             }
+            Event::ToolEnd {
+                id: call, output, ..
+            } if Made::read(output).is_some() => self.kids.retain(|k| k.call != *call),
             Event::ToolEnd {
                 id: call,
                 ok: false,

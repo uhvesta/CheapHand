@@ -589,7 +589,8 @@ impl Chat {
             e @ Event::Agent { .. } => self.agent_is(e),
             // It goes on in the background, or did until the session ended.
             Event::ToolEnd { id, output, .. }
-                if output.starts_with(APART)
+                // What is kept of it has what the model was told of the turn in the same line.
+                if output.trim_start_matches('[').starts_with(APART)
                     && self
                         .call_at(&id)
                         .is_some_and(|at| self.entries[at].call().is_some_and(Call::is_agent)) =>
@@ -605,6 +606,9 @@ impl Chat {
             Event::ToolEnd { id, ok, output, ms } => {
                 self.change_call(&id, |c| {
                     c.sub.works = false;
+                    if c.is_agent() {
+                        c.session = Made::read(&output);
+                    }
                     if c.state != CallState::Denied {
                         c.state = if ok {
                             CallState::Done
