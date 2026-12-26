@@ -408,6 +408,8 @@ pub struct Chat {
     /// What came before it was known which session is this one.
     early: Vec<(String, Happened)>,
     opens: bool,
+    /// The sessions that are being opened, and whether the user went on to another one meanwhile.
+    openings: Vec<(OpenSession, bool)>,
     /// This front end asked to go on in another session.
     moving: bool,
     trip: Option<Trip>,
@@ -580,6 +582,7 @@ impl Chat {
             turn_from: 0,
             cut_off: CutOff::default(),
             on_way: Vec::new(),
+            openings: Vec::new(),
             later: None,
             early: Vec::new(),
             opens: false,
@@ -834,6 +837,10 @@ impl Chat {
         if resume.is_empty() && !self.is_beside() {
             self.add(Body::Hello);
         }
+        if !resume.is_empty() && !self.openings.is_empty() {
+            // What was meant for the one that is still being opened isn't for this one.
+            self.first = None;
+        }
         // What the command line names is for the first session.
         let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
         if resume.is_empty() {
@@ -851,6 +858,10 @@ impl Chat {
             }
         }
         self.look_around();
+        for (_, left) in &mut self.openings {
+            *left = true;
+        }
+        self.openings.push((o.clone(), false));
         self.ask(Ask::Open(Box::new(o)));
     }
 
@@ -944,6 +955,7 @@ impl Chat {
             }
         }
         self.gone = false;
+        self.openings.clear();
         self.session.clear();
         let cut_off = std::mem::take(&mut self.cut_off);
         let shown = std::mem::take(&mut self.entries);

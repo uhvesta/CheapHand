@@ -363,6 +363,11 @@ impl Chat {
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
         let on_way = self.on_way.iter().position(|a| *a == ask);
         on_way.map(|n| self.on_way.remove(n));
+        if let Ask::Open(o) = &ask
+            && self.was_left(o)
+        {
+            return self.leave_opened(answer);
+        }
         let opens = matches!(ask, Ask::Open(_));
         let installs = matches!(ask, Ask::Runtime { .. });
         let resumes = match &ask {
@@ -445,6 +450,24 @@ impl Chat {
             if lacks_runtime {
                 self.offer_runtime(&resumes);
             }
+        }
+    }
+
+    /// Whether the user went on to another session before this one was open.
+    fn was_left(&mut self, o: &OpenSession) -> bool {
+        let at = self.openings.iter().position(|(a, _)| a == o);
+        at.is_some_and(|n| self.openings.remove(n).1)
+    }
+
+    /// One is open that nobody waits for any more.
+    fn leave_opened(&mut self, answer: Result<Value, String>) {
+        let Ok(o) = answer.and_then(read::<Opened>) else {
+            return;
+        };
+        self.early.retain(|(s, _)| *s != o.session);
+        let again = { self.openings.iter() }.any(|(a, _)| a.resume == o.session);
+        if !again && self.session != o.session {
+            self.ask(Ask::Leave(o.session));
         }
     }
 

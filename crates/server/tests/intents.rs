@@ -407,6 +407,7 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     let s = f.client.open(&in_work(&w)).await.unwrap().session;
     let heard = || w.model.asked().last().unwrap()["messages"].to_string();
     f.turn(&s, "Lay out the shop").await;
+    f.turn(&s, "Anything else?").await;
     let told = heard();
     assert!(
         told.contains("The goal of this session isn't written down yet"),

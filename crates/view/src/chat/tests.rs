@@ -210,6 +210,42 @@ fn what_cant_be_sent_comes_back_into_the_box() {
     assert!(again.iter().any(|e| matches!(e, Effect::Ask(Ask::Open(_)))));
 }
 
+/// Who goes on to another session before the first one is open is in that one, with all that it tells,
+/// and what they say goes there.
+#[test]
+fn a_session_that_was_left_before_it_opened_changes_nothing() {
+    let mut c = Chat::new("/w", "/h", OpenSession::default());
+    let open = |c: &mut Chat, resume: &str| {
+        c.open(resume);
+        let asks = c.effects().into_iter();
+        let mut asks = asks.filter_map(|e| match e {
+            Effect::Ask(a @ Ask::Open(_)) => Some(a),
+            _ => None,
+        });
+        asks.next().unwrap()
+    };
+    let left = open(&mut c, "");
+    let here = open(&mut c, "s2");
+    c.typed("for the second", 14);
+    c.submit(false);
+    c.answered(left, Ok(json!({"session": "s1"})));
+    assert!(c.session.is_empty());
+    let leaves = |e: &Effect| matches!(e, Effect::Ask(Ask::Leave(s)) if s == "s1");
+    assert!(c.effects().iter().any(leaves));
+    // Its past may come before the answer.
+    let user = |text: &str| Happened::from(Event::User { text: text.into() });
+    c.happened("s1", user("elsewhere"));
+    c.happened("s2", user("what was said"));
+    c.answered(here, Ok(json!({"session": "s2"})));
+    let said: Vec<_> = { c.entries.iter() }
+        .filter_map(|e| match &e.body {
+            Body::User(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((c.session.as_str(), said), ("s2", vec!["what was said"]));
+}
+
 #[test]
 fn a_command_waits_for_a_yes() {
     let mut t = T::new();
