@@ -558,7 +558,7 @@ async fn a_sub_agent_in_the_background_tells_when_it_is_done() {
 /// A command that the turn waits for is ended by its call, and the turn goes on.
 #[tokio::test]
 async fn one_command_is_stopped() {
-    let w = world!(Script::new([bash("sleep 9; touch late"), says("Fine.")]));
+    let w = world!(Script::new([bash("sleep 60; touch late"), says("Fine.")]));
     let mut s = w.open().await;
     s.say("wait");
     let is = |e: &Event| matches!(e, Event::ToolStart { .. });

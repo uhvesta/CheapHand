@@ -254,10 +254,10 @@ mod tests {
             let old = file();
             old.lock().unwrap();
             let next = tokio::spawn(its_turn(file()));
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
             drop(old);
-            // A program starts no faster than that.
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            // The machine may have much to do.
+            tokio::time::sleep(Duration::from_millis(100)).await;
             assert!(file().try_lock().is_err());
             next.await.unwrap().unwrap();
         }

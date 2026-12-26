@@ -553,7 +553,7 @@ async fn what_the_user_said_to_it_waits_there_when_the_one_above_ends() {
     f.say(&child, "count in blue").await;
     f.own(
         &child,
-        |e| matches!(e, Event::User { text } if text == "count in blue"),
+        |e| matches!(e, Event::Queue { list, .. } if list.iter().any(|q| q.text == "count in blue")),
     )
     .await;
     // The record says so already, should the server be killed.
