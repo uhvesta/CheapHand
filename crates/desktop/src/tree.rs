@@ -315,7 +315,8 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
     for t in d.talks.iter().rev() {
         let c = &t.chat;
         let known = d.sessions.iter().any(|s| s.id == c.session);
-        if known || !(c.has_talk() || t.id == d.front) {
+        // What is written in one has nowhere else to be found again.
+        if known || !(c.has_talk() || t.id == d.front || !c.draft().is_empty()) {
             continue;
         }
         nodes.push((node(d, None, Some(t)), usize::MAX));

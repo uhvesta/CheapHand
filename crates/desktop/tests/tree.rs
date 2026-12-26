@@ -78,6 +78,34 @@ fn a_double_click_in_the_box_picks_nothing_of_the_next_list() {
     assert_eq!(s.asked("about.change").len(), 1);
 }
 
+/// A new session is in no list yet, and what is written there is to be found all the same.
+#[test]
+fn a_new_session_keeps_its_line_while_something_is_written_in_it() {
+    let mut s = wide();
+    s.write("A long thought");
+    let (x, y) = s.row("Release notes");
+    s.click(x, y);
+    assert_eq!(s.drafts().0, "");
+    let (x, y) = s.row("New session");
+    s.click(x, y);
+    assert_eq!(s.drafts().0, "A long thought");
+    // The window may close with more than one of them.
+    s.send(Action::New(Some("/home/me/api".into())));
+    s.write("Another one");
+    let kept = "A long thought\n\nAnother one";
+    assert_eq!(s.left().message(""), kept);
+    for _ in 0..2 {
+        s.press("ctrl-a backspace");
+        let (x, y) = s.row("Release notes");
+        s.click(x, y);
+        if s.has_row("New session") {
+            let (x, y) = s.row("New session");
+            s.click(x, y);
+        }
+    }
+    assert!(!s.has_row("New session"));
+}
+
 #[test]
 fn lines_stay_where_they_are_while_others_work() {
     let mut s = wide();

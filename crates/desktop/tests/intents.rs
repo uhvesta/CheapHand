@@ -392,6 +392,18 @@ fn the_words_of_an_intent_are_changed_where_they_stand() {
     assert_eq!(s.keys_at(), "Message");
 }
 
+/// They go to the server a moment after the last letter, and the window may be closed before.
+#[test]
+fn the_last_words_of_an_intent_are_kept_at_the_end() {
+    let mut s = with_shop("light");
+    open(&mut s, "Refunds");
+    s.click(1254., 70.);
+    s.write("Done when: Money goes back");
+    s.quit();
+    let to = json!({"do": "text", "text": "Done when: Money goes back"});
+    assert_eq!(change(&s, "refunds"), to);
+}
+
 #[test]
 fn what_holds_for_one_session_alone_is_changed_beside_its_intent() {
     let mut s = with_shop("light");

@@ -536,6 +536,8 @@ impl Shell {
             cx.on_focus_lost(window, Self::on_lost),
             cx.on_app_quit(|this, _| {
                 this.keep_drafts();
+                // An intent is with the server, which hears of what was asked for before the end.
+                this.store.send(Action::Intents(crate::intents::Deed::Save));
                 async {}
             }),
         ];

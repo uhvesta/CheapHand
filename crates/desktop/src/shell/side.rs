@@ -94,6 +94,7 @@ impl Shell {
         for t in &d.talks {
             (t.id, &t.chat.session, &t.chat.title, &t.parent).hash(&mut h);
             (t.chat.has_talk(), t.chat.busy, t.chat.questions.len()).hash(&mut h);
+            t.chat.draft().is_empty().hash(&mut h);
         }
         // What stands under it is there for as long as it is in view.
         let c = &d.in_view().chat;

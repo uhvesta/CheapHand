@@ -2898,7 +2898,8 @@ impl Desk {
 
     fn mind_drafts(&mut self) -> Effect<Action> {
         let mut new = std::mem::take(&mut self.jotted);
-        // Those that nothing was said in are gone with the window, so one place does for all.
+        // Those that nothing was said in are gone with the window, so one place does for all. What
+        // is written in more than one stands there one after the other.
         let mut fresh = (String::new(), Vec::new());
         for t in &mut self.talks {
             let known = t.chat.has_talk();
@@ -2927,6 +2928,8 @@ impl Desk {
                     .set_message(&key, t.chat.draft(), t.chat.pastes_in_draft());
             } else if fresh.0.is_empty() {
                 fresh = (t.chat.draft().to_owned(), t.chat.pastes_in_draft());
+            } else if !t.chat.draft().is_empty() {
+                fresh.0 = format!("{}\n\n{}", fresh.0, t.chat.message());
             }
             for b in t.sides().filter(|b| !b.chat.session.is_empty()) {
                 let key = b.chat.session.clone();
