@@ -163,6 +163,7 @@ fn plain(message: &str, status: u64) -> String {
         "reading a body",
         "error sending request",
         "connection closed",
+        "missing finish_reason",
     ];
     if status == 0 && broke.iter().any(|b| last.contains(b)) {
         return "The connection to the model broke off.".to_owned();
@@ -172,6 +173,10 @@ fn plain(message: &str, status: u64) -> String {
     }
     if last.contains("No space left") {
         return "The disk is full, so the conversation can't be kept. Make room on it.".to_owned();
+    }
+    if last.starts_with("Failed to persist") {
+        let why = last.rsplit(": ").next().unwrap_or_default();
+        return format!("The conversation can't be kept: {why}");
     }
     let lines: Vec<_> = last
         .lines()
@@ -499,7 +504,11 @@ impl Core {
                 self.limit = data.num("tokenLimit");
                 self.push_usage(fx);
             }
-            "session.idle" => self.turn_over(data.flag("aborted"), now, fx),
+            // One that ended for a failure wasn't stopped by the user.
+            "session.idle" => {
+                let stopped = data.flag("aborted") && (self.stopping || !self.failed);
+                self.turn_over(stopped, now, fx)
+            }
             "session.title_changed"
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
@@ -513,6 +522,11 @@ impl Core {
                 self.writing = false;
                 let (text, way) = explain(data, &self.opts);
                 fx.failed(text, way);
+                // The runtime would leave the turn hanging, and all that is said to it after that.
+                if data.text("errorType") == "persistence" && self.running && !self.stopping {
+                    fx.kill = true;
+                    fx.call("session.abort", self.of(json!({})), Ask::Other);
+                }
             }
             "assistant.turn_retry" => {
                 // What it wrote so far comes again, from the beginning.
@@ -692,6 +706,16 @@ mod tests {
             (
                 json!({"message": "Failed to append to JSONL file: No space left on device (os error 28)"}),
                 "The disk is full",
+                Way::Retry,
+            ),
+            (
+                json!({"message": "Failed to finalize chat-completions stream: missing finish_reason for choice 0"}),
+                "The connection to the model broke off.\nCheck the network",
+                Way::Retry,
+            ),
+            (
+                json!({"message": "Failed to persist session events: GenericFailure, Failed to append to JSONL file /c/events.jsonl: Permission denied (os error 13)", "errorType": "persistence"}),
+                "The conversation can't be kept: Permission denied (os error 13)\nGo on",
                 Way::Retry,
             ),
             (

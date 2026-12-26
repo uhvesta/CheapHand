@@ -358,6 +358,24 @@ fn autopilot_stops_at_a_blocker_its_limit_a_failure_and_the_user() {
 }
 
 #[test]
+fn a_turn_that_cant_be_written_down_ends_and_retry_goes_on() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.call_bash("c1", "ls");
+    p.event(
+        "session.error",
+        json!({"errorType": "persistence", "message": "Failed to append to JSONL file: No space left on device (os error 28)"}),
+    );
+    assert!(p.calls.iter().any(|c| c.method == "session.abort"));
+    p.tell(Command::Retry);
+    p.event("session.idle", json!({"aborted": true}));
+    assert!(p.events.contains(&Event::Idle { aborted: false }));
+    assert!(p.sent().contains("look before you do anything again"));
+}
+
+#[test]
 fn a_goal_is_checked_after_each_turn_until_it_is_met() {
     let mut p = Play::new(|_| {});
     p.tell(Command::Goal {
