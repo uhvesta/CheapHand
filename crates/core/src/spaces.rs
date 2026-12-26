@@ -230,6 +230,7 @@ fn ignored(at: &Path) -> Vec<String> {
         "core.quotePath=false",
         "status",
         "--porcelain",
+        "--ignore-submodules=dirty",
         "--ignored",
     ];
     let all = git(at, &args).unwrap_or_default();
@@ -243,6 +244,20 @@ fn ignored(at: &Path) -> Vec<String> {
     };
     let all = all.lines().filter_map(|l| l.strip_prefix("!! "));
     all.filter(|p| !made(p)).map(str::to_owned).collect()
+}
+
+/// How many files are changed in a checkout, those of the repositories within included. Each of them
+/// is asked by itself, since Git would go by its settings.
+fn uncommitted(at: &Path, deep: usize) -> Option<usize> {
+    let own = git(at, &["status", "--porcelain", "--ignore-submodules=dirty"])?;
+    let all = git(at, &["ls-files", "--stage", "-z"]).unwrap_or_default();
+    let within = all
+        .split('\0')
+        .filter(|l| l.starts_with("160000 "))
+        .filter_map(|l| Some(at.join(l.split_once('\t')?.1)))
+        .filter(|d| deep > 0 && d.join(".git").exists());
+    let more = within.filter_map(|d| uncommitted(&d, deep - 1));
+    Some(own.lines().count() + more.sum::<usize>())
 }
 
 /// What would be lost with a space: work in its checkouts that is nowhere else, and files that
@@ -262,7 +277,7 @@ pub fn losses(space: &Path) -> Vec<String> {
     for (at, whole) in &found.checkouts {
         let lines = |args: &[&str]| git(at, args).map(|t| t.lines().count());
         let mut said = Vec::new();
-        match lines(&["status", "--porcelain"]) {
+        match uncommitted(at, DEEP) {
             Some(0) => {}
             Some(n) => said.push(plural(n, "uncommitted file")),
             // A bare one has no files.

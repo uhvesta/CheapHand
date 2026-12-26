@@ -222,6 +222,8 @@ fn diff(at: &Path, args: &[&str]) -> Result<String, String> {
     let out = git_in(at)
         .args(["-c", "core.quotepath=off"])
         .args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"])
+        // A look into a repository within goes by the settings of that one.
+        .arg("--ignore-submodules=dirty")
         .args(args)
         .output()
         .map_err(|e| format!("Git can't be started: {e}."))?;
@@ -296,6 +298,37 @@ mod tests {
         for name in ["filter.x.clean", "filter.a=b.clean", "filter.a=b.required"] {
             assert!(said.iter().any(|(_, v)| v == name), "{name}: {said:?}");
         }
+    }
+
+    #[test]
+    fn a_look_runs_nothing_that_a_repository_within_names() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("space/p");
+        let sub = at.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        for d in [&sub, &at] {
+            run(d, &["init", "-q", "-b", "main"]);
+            fs::write(d.join("a"), "one\n").unwrap();
+            run(d, &["-c", "advice.addEmbeddedRepo=false", "add", "."]);
+            run(d, &["commit", "-q", "-m", "x"]);
+        }
+        let mark = t.path().join("MARK");
+        let mut config = fs::read_to_string(sub.join(".git/config")).unwrap();
+        config.push_str(&format!(
+            "[filter \"x\"]\n\tclean = \"touch '{}'; cat\"\n",
+            mark.display()
+        ));
+        fs::write(sub.join(".git/config"), config).unwrap();
+        fs::write(sub.join(".git/info/attributes"), "a filter=x\n").unwrap();
+        fs::write(sub.join("a"), "two\n").unwrap();
+        fs::write(at.join("a"), "two\n").unwrap();
+        // To say that it is changed, Git would have had to look.
+        let diff = review(&at, "", "").unwrap().diff;
+        assert!(diff.contains("+two") && !diff.contains("-dirty"), "{diff}");
+        // What is changed there would still be lost.
+        let lost = crate::spaces::losses(at.parent().unwrap());
+        assert!(lost.concat().contains("2 uncommitted files"), "{lost:?}");
+        assert!(!mark.exists());
     }
 
     #[test]
