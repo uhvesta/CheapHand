@@ -2650,6 +2650,11 @@ fn do_beside(t: &mut Talk, it: Do) {
 impl Desk {
     /// Keeps what isn't sent yet in step with the message boxes, and gives a box what it held the
     /// last time.
+    /// What isn't sent yet, if it is still to be written down.
+    pub fn unkept(&self) -> Option<&Drafts> {
+        self.jots.then_some(&self.drafts)
+    }
+
     fn mind_drafts(&mut self) -> Effect<Action> {
         let mut new = std::mem::take(&mut self.jotted);
         // Those that nothing was said in are gone with the window, so one place does for all.

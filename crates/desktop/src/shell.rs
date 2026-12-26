@@ -479,6 +479,10 @@ impl Shell {
             }),
             cx.observe_window_appearance(window, Self::keep_step),
             cx.on_focus_lost(window, Self::on_lost),
+            cx.on_app_quit(|this, _| {
+                this.keep_drafts();
+                async {}
+            }),
         ];
         let setting_box = cx.new(|cx| InputState::new(window, cx));
         let kind_box = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 24));
@@ -555,12 +559,12 @@ impl Shell {
             shelf: Vec::new(),
             seen: HashMap::new(),
             server,
+            desktop,
             tickets: 0,
             defined: 0,
             browses: None,
             over: None,
             runtime: runtime.clone(),
-            desktop,
             ticking: false,
             _tasks: tasks,
             _subscriptions: subscriptions,
@@ -568,6 +572,15 @@ impl Shell {
         this.message.read(cx).focus_handle(cx).focus(window, cx);
         this.send(Action::Start, window, cx);
         this
+    }
+
+    /// The program ends, and what was typed a moment ago isn't written down yet.
+    fn keep_drafts(&self) {
+        self.store.with_state(|d| {
+            if let Some(drafts) = d.unkept() {
+                self.desktop.keep(drafts);
+            }
+        });
     }
 
     /// Has the store do something, and the window show it.
@@ -716,6 +729,12 @@ impl Shell {
         self.store.with_state(Desk::moves)
     }
 
+    /// Changes whenever it is to be drawn again, for a test.
+    #[doc(hidden)]
+    pub fn drawings(&self) -> u64 {
+        self.store.with_state(|d| d.rev)
+    }
+
     /// The intent in the box beside the conversation, for a test.
     #[doc(hidden)]
     pub fn intent(&self) -> String {
@@ -733,12 +752,6 @@ impl Shell {
             Row::Sub(s) => s.title == title,
             Row::Machine { name, .. } => name == title,
             Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
-    /// Changes whenever it is to be drawn again, for a test.
-    #[doc(hidden)]
-    pub fn drawings(&self) -> u64 {
-        self.store.with_state(|d| d.rev)
-    }
-
             _ => false,
         })
     }
@@ -1420,6 +1433,7 @@ impl Render for Shell {
                             .h_full()
                             .flex()
                             .flex_col()
+                            .on_drop(cx.listener(Self::on_files))
                             .child(both.children(main).children(beside))
                             .children(self.terminal(window, cx))
                     })
@@ -1430,4 +1444,3 @@ impl Render for Shell {
             .children(self.ssh(cx))
     }
 }
-                            .on_drop(cx.listener(Self::on_files))

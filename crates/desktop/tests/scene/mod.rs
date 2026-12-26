@@ -949,18 +949,6 @@ impl Scene {
         self.cx.update(|cx| cx.write_to_clipboard(item));
     }
 
-    pub fn asked(&self, method: &str) -> Vec<Value> {
-        let all = whole(&self.outside.asked);
-        let of = all.iter().filter(|(m, _)| m == method);
-        of.map(|(_, p)| p.clone()).collect()
-    }
-
-    /// Lays the window out and paints it, up to what the graphics card does.
-    pub fn draw(&mut self) {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.draw(cx).clear(cx);
-            })
     pub fn copy_picture(&mut self, kind: gpui::ImageFormat, data: &[u8]) {
         let i = gpui::Image::from_bytes(kind, data.to_vec());
         let item = gpui::ClipboardItem::new_image(&i);
@@ -979,6 +967,23 @@ impl Scene {
         self.cx.update(|cx| shell.read(cx).moves())
     }
 
+    /// Ends the program, after which nothing can be done with it.
+    pub fn quit(&mut self) {
+        self.cx.update(App::shutdown);
+    }
+
+    pub fn asked(&self, method: &str) -> Vec<Value> {
+        let all = whole(&self.outside.asked);
+        let of = all.iter().filter(|(m, _)| m == method);
+        of.map(|(_, p)| p.clone()).collect()
+    }
+
+    /// Lays the window out and paints it, up to what the graphics card does.
+    pub fn draw(&mut self) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
             .unwrap();
     }
 

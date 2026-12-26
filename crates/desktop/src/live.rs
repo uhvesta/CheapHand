@@ -133,6 +133,8 @@ pub struct LiveDesktop {
     home: PathBuf,
     from: Instant,
     chores: UnboundedSender<Chore>,
+    /// The drafts as this window wrote or found them last.
+    kept: Mutex<Drafts>,
 }
 
 impl LiveDesktop {
@@ -141,6 +143,7 @@ impl LiveDesktop {
             home: home.to_owned(),
             from: Instant::now(),
             chores,
+            kept: Mutex::default(),
         }
     }
 }
@@ -164,20 +167,23 @@ impl Desktop for LiveDesktop {
     }
 
     fn drafts(&self) -> Drafts {
-        Drafts::load(&self.home)
+        let d = Drafts::load(&self.home);
+        if let Ok(mut kept) = self.kept.lock() {
+            d.clone_into(&mut kept);
+        }
+        d
     }
 
     fn keep(&self, drafts: &Drafts) {
-        if let Err(e) = drafts.save(&self.home) {
-            eprintln!("cheaphand-desktop: What isn't sent yet can't be kept: {e}");
+        let Ok(mut kept) = self.kept.lock() else {
+            return;
+        };
+        match drafts.save_after(&kept, &self.home) {
+            Ok(()) => drafts.clone_into(&mut kept),
+            Err(e) => eprintln!("cheaphand-desktop: What isn't sent yet can't be kept: {e}"),
         }
     }
 
-    fn say(&self, cwd: &str, text: &str) {
-        // A history that can't be written is no reason to stop.
-        let _ = Said::open(&self.home, cwd).0.add(text);
-    }
-}
     fn picture(&self, data: &[u8], kind: &str) -> io::Result<PathBuf> {
         let ms = SystemTime::now().duration_since(UNIX_EPOCH);
         let name = ms.unwrap_or_default().as_millis();
@@ -190,3 +196,8 @@ impl Desktop for LiveDesktop {
         Ok(to)
     }
 
+    fn say(&self, cwd: &str, text: &str) {
+        // A history that can't be written is no reason to stop.
+        let _ = Said::open(&self.home, cwd).0.add(text);
+    }
+}

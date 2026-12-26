@@ -170,6 +170,16 @@ fn a_session_says_which_folder_it_works_in() {
     assert_eq!(s.drafts().0, "Fix the cart");
 }
 
+/// Not even a moment lies between the last letter and the end.
+#[test]
+fn the_last_letter_is_kept_at_the_end() {
+    let mut s = Scene::ready();
+    s.write("half a thought");
+    s.quit();
+    let kept = s.outside.drafts.lock().unwrap().message("");
+    assert_eq!(kept, "half a thought");
+}
+
 #[test]
 fn what_isnt_sent_yet_is_kept() {
     let mut s = Scene::sized(1280., 800., "light").readied();
