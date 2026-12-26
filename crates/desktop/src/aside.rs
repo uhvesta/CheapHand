@@ -9,7 +9,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_text::{first_line, one_line};
 use cheaphand_view::intents::IntentAsk;
-use cheaphand_view::{Body, Chat, Entry};
+use cheaphand_view::{Body, Chat, Entry, is_id};
 use serde_json::Value;
 
 use crate::beside::Stands;
@@ -504,9 +504,10 @@ impl Desk {
         let fits = move |s: &&SessionEntry| {
             !s.kept_by.is_empty()
                 && s.cant.is_empty()
-                && [&s.title, &s.cwd, &s.kept_by]
-                    .iter()
-                    .any(|t| t.to_lowercase().contains(want))
+                && (is_id(want, &s.id)
+                    || [&s.title, &s.cwd, &s.kept_by]
+                        .iter()
+                        .any(|t| t.to_lowercase().contains(want)))
         };
         self.everywhere.iter().filter(fits).map(|s| {
             let mut hint = format!("{}, {}", s.kept_by, cheaphand_view::since(s.ago));
@@ -542,7 +543,8 @@ impl Desk {
                     && s.about.standing != Standing::Archived
                     // What is kept about a session can only name others on its own machine.
                     && (p.purpose == Purpose::Go || s.host == *on)
-                    && (self.title_of(&s.id).to_lowercase().contains(&want)
+                    && (is_id(&want, &s.id)
+                        || self.title_of(&s.id).to_lowercase().contains(&want)
                         || name_of(&s.cwd).to_lowercase().contains(&want)
                         || s.host.to_lowercase().contains(&want))
             };
@@ -750,6 +752,11 @@ impl Desk {
                         },
                     ),
                     ("Rename", "", Action::Palette(Some(Purpose::Rename))),
+                    (
+                        "Copy the ID",
+                        "for /resume, or cheaphand -r in a terminal",
+                        Action::Do(Do::Copy(id.clone(), "the session's ID".to_owned())),
+                    ),
                     (
                         "Move",
                         "under another session, or to the top",

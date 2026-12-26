@@ -897,6 +897,8 @@ fn the_table_of_sessions() {
     t.check("only Copilot CLI's, by when they were used, one that can't be opened chosen");
     t.press(KeyCode::Enter);
     assert!(t.s.chat.menu.is_some(), "it can't be opened");
+    t.ctrl('y');
+    assert_eq!(t.copied, ["c2"]);
     t.press(KeyCode::Right);
     t.write("yeast");
     t.check("found by what was said in it");

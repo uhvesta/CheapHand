@@ -1093,6 +1093,10 @@ impl Desking {
                     }
                     d.sessions.retain(|s| gone.is_empty() || s.id != gone);
                     d.jotted |= !gone.is_empty() && d.drafts.forget(&gone);
+                    let sure = |d: &Desk| d.in_view().chat.menu.as_ref().is_some_and(|m| m.sure);
+                    if d.front == talk && sure(d) {
+                        self.choose(d);
+                    }
                     if opens {
                         return self.list(d, &host);
                     }

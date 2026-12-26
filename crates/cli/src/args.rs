@@ -52,8 +52,8 @@ pub(crate) struct Task {
     /// Go on with the last session here
     #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
     pub go_on: bool,
-    /// Go on with a session; the start of its id is enough
-    #[arg(short, long, value_name = "ID")]
+    /// Go on with a session, which the start of its ID names; without one, pick from the list of all
+    #[arg(short, long, value_name = "ID", num_args = 0..=1, default_missing_value = "")]
     pub resume: Option<String>,
 
     /// The model to use
@@ -147,6 +147,16 @@ pub(crate) struct Task {
 }
 
 impl Task {
+    /// The session that is named to go on with.
+    pub fn named(&self) -> Option<&str> {
+        self.resume.as_deref().filter(|id| !id.is_empty())
+    }
+
+    /// Whether one is to be picked from the list.
+    pub fn lists(&self) -> bool {
+        self.resume.as_deref() == Some("")
+    }
+
     pub fn agent_mode(&self) -> Option<AgentMode> {
         match (self.plan, self.autopilot) {
             (true, _) => Some(AgentMode::Plan),

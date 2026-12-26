@@ -63,6 +63,8 @@ pub struct Start {
     pub opening: OpenSession,
     /// The session to go on with, or empty.
     pub resume: String,
+    /// Show all sessions first, to go on with one of them.
+    pub lists: bool,
     /// The first message, or empty. It may be a slash command.
     pub message: String,
     /// How a time, in milliseconds of Unix time, is written on this machine.
@@ -322,6 +324,9 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let said = history_of(&st.home, &mut chat);
     chat.keys_help = help();
     chat.open(&st.resume);
+    if st.lists {
+        chat.list_sessions();
+    }
     if !st.message.is_empty() {
         chat.typed(&st.message, st.message.len());
         chat.submit(false);

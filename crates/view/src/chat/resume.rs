@@ -7,7 +7,10 @@ use cheaphand_text::{one_line, tilde};
 use super::ask::{Ask, host_name, origin_of};
 use super::{Chat, Effect};
 use crate::intents::is_through;
-use crate::menu::{Menu, OURS, Row, THIS_FOLDER};
+use crate::menu::{Item, Menu, OURS, Row, THIS_FOLDER, is_id};
+
+/// How much of an id is told where there is no room for all of it.
+const TOLD: usize = 8;
 
 /// How long ago something was, in one unit.
 pub fn since(ms: u64) -> String {
@@ -23,6 +26,22 @@ pub fn since(ms: u64) -> String {
 }
 
 impl Chat {
+    /// Shows all sessions, as `/resume` does.
+    pub fn list_sessions(&mut self) {
+        self.ask_sessions();
+    }
+
+    /// Puts the id of the session that is chosen in the table on the clipboard. `false` where there
+    /// is no such table.
+    pub fn copy_id(&mut self) -> bool {
+        let id = self.menu.as_ref().and_then(Menu::session_id);
+        let Some(id) = id.map(str::to_owned) else {
+            return false;
+        };
+        self.copy(id, "the session's ID");
+        true
+    }
+
     pub(super) fn ask_sessions(&mut self) {
         let near = self.cwd.clone();
         self.ask(Ask::Sessions { near });
@@ -45,6 +64,10 @@ impl Chat {
         if items.is_empty() {
             return self.note("There are no other sessions.");
         }
+        // As much of an id as cheaphand tells says which one, so there is nothing to pick.
+        let id = self.seeks.trim().to_lowercase();
+        let is = |i: &&Item| i.row.as_deref().is_some_and(|r| is_id(&id, &r.id));
+        let sure = id.len() >= TOLD && items.iter().filter(is).count() == 1;
         let has = |f: &dyn Fn(&Row) -> bool| items.iter().any(|i| i.row.as_deref().is_some_and(f));
         let mut sources = vec!["All".to_owned()];
         if has(&|r| r.near == 2) {
@@ -72,6 +95,7 @@ impl Chat {
         for c in std::mem::take(&mut self.seeks).chars() {
             menu.seek(Some(c));
         }
+        menu.sure = sure;
         self.menu = Some(menu);
     }
 
@@ -82,6 +106,7 @@ impl Chat {
         };
         let now = s.used.saturating_add(s.ago);
         Row {
+            id: s.id.clone(),
             used: s.used,
             created: s.created,
             used_said: if s.working {

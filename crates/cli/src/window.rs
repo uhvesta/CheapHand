@@ -82,6 +82,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         cwd: cwd.display().to_string(),
         opening,
         resume,
+        lists: t.lists(),
         message: first_message(t),
         theme: theme.to_owned(),
         clock: cheaphand_core::clock,

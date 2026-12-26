@@ -136,4 +136,26 @@ impl Shell {
                     .child(cheaphand_text::plural(shown, "session")),
             )
     }
+
+    /// The id of the chosen session, which a click copies.
+    pub(super) fn id_line(&self, id: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let l = self.look;
+        let whole = id.to_owned();
+        div()
+            .id("session-id")
+            .px_3()
+            .pb_1()
+            .flex()
+            .gap_2()
+            .text_size(px(12.))
+            .text_color(l.faint)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(l.text))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let copy = Do::Copy(whole.clone(), "the session's ID".to_owned());
+                this.on_list(copy, window, cx);
+            }))
+            .child(format!("ID {id}"))
+            .child(div().text_color(l.accent).child("Copy"))
+    }
 }

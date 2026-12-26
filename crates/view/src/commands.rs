@@ -56,7 +56,7 @@ const BUILTINS: &[Builtin] = &[
     c("usage", "", "the AI credits and tokens used: by this turn, the session and each model"),
     c("status", "", "the version, the session and how it is set up"),
     c("doctor", "", "check that everything it needs is there"),
-    c("copy", "[code|output|command|NUMBER]", "copy the last answer, part of it, or an earlier one"),
+    c("copy", "[code|output|command|id|NUMBER]", "copy an answer, part of it, or this session's ID"),
     c("find", "WORDS", "look for words in the conversation, the last first"),
     c("links", "", "what you keep about this session: status, tags, links, pull requests"),
     c("unread", "", "mark this session as unread, until you come back to it"),

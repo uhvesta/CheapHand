@@ -153,6 +153,9 @@ impl Screen {
 
     /// What is left to do for the program around this.
     pub fn effects(&mut self) -> Vec<Effect> {
+        if self.chat.menu.as_ref().is_some_and(|m| m.sure) {
+            self.chat.choose();
+        }
         let mut out = Vec::new();
         for e in self.chat.effects() {
             match e {

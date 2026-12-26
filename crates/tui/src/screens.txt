@@ -661,7 +661,6 @@ $ cargo test  4.2s · 30 lines
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Sessions  type to search names, folders and what was said
@@ -675,6 +674,7 @@ $ cargo test  4.2s · 30 lines
 ┃
 ┃
 ┃
+┃   ID s2  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Enter opens it · ← → source · Tab sort: relevance
 
@@ -749,7 +749,7 @@ $ cargo test  4.2s · 30 lines
 
 › /compact      put the conversation aside, with a summary or your ow…
   /context      what fills the context
-  /copy         copy the last answer, part of it, or an earlier one
+  /copy         copy an answer, part of it, or this session's ID
   /uncompact    put back what the last /compact put aside
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ /co
@@ -846,7 +846,6 @@ $ cargo test  4.2s · 30 lines
 
 
 
-
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Sessions  yeast                                             1 session
@@ -857,8 +856,9 @@ $ cargo test  4.2s · 30 lines
 ┃
 ┃   Said in it: …put the yeast in warm water first…
 ┃
+┃   ID s3  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Its record is damaged.
+  Copied the session's ID.
 
 === messages wait for a sub-agent
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -1062,7 +1062,6 @@ $ touch a && …  asks
 
 
 
-
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Sessions  type to search names, folders and what was said
@@ -1074,6 +1073,7 @@ $ touch a && …  asks
 ┃
 ┃   Its record is damaged.
 ┃
+┃   ID c2  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Enter opens it · ← → source · Tab sort: last updated
 

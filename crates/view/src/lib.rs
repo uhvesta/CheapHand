@@ -30,7 +30,7 @@ pub use find::Found;
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
 pub use menu::{
-    HERE, Item, Keys, MachineWish, Menu, OURS, Pick, Row, SessionTable, Sort, key_items,
+    HERE, Item, Keys, MachineWish, Menu, OURS, Pick, Row, SessionTable, Sort, is_id, key_items,
 };
 pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lines};
 pub use spending::{Spent, Table, turn_line};

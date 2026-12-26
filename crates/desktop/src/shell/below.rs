@@ -465,6 +465,7 @@ impl Shell {
                         .children(words),
                 )
             })
+            .children(m.session_id().map(|id| self.id_line(id, cx)))
             .when(!m.typed, |e| e.child(self.key_line(m.keys())))
             .into_any_element()
     }

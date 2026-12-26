@@ -104,6 +104,37 @@ async fn the_background_is_there_for_as_long_as_the_window() {
     assert!(!raw.contains(given) && !raw.contains(back));
 }
 
+/// The list comes first, and as much of an id as cheaphand tells opens a session right away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_picked_as_the_window_opens() {
+    let script = Script::new([says("The first answer."), says("Another answer.")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    for (task, answer) in [("one", "The first answer."), ("two", "Another answer.")] {
+        let mut t = Window::open(&w, &[task]);
+        t.sees(answer);
+        t.press("\u{4}");
+        assert!(t.child.wait().unwrap().success());
+    }
+    let mut t = Window::open(&w, &["--resume"]);
+    t.sees("2 sessions");
+    t.sees("  ID ");
+    t.press("one");
+    t.sees("1 session");
+    let text = t.text();
+    let id = text.split("  ID ").nth(1).unwrap();
+    let id = id.split_whitespace().next().unwrap().to_owned();
+    assert_eq!(id.len(), 36, "{id}");
+    t.press("\r");
+    t.sees("The first answer.");
+    t.press("/new\r");
+    t.until("a fresh one", |s| !s.contains("The first answer."));
+    t.sees("scripted");
+    t.press(&format!("/resume {}\r", &id[..8]));
+    t.sees("The first answer.");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_needs_a_terminal() {
     let Some(w) = World::new(Script::default()).await else {

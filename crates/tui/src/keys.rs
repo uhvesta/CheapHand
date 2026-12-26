@@ -164,6 +164,9 @@ impl Screen {
             return Act::Nothing;
         }
         if ctrl && k.code == KeyCode::Char('y') {
+            if self.selection.is_none() && self.chat.copy_id() {
+                return Act::Nothing;
+            }
             // As in a shell it puts back what was cut, where a message is being written.
             let writes = !self.editor.is_empty() || self.just_cut;
             if writes && self.editor.has_cut() && self.selection.is_none() {
