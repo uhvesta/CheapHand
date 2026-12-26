@@ -229,9 +229,14 @@ impl Ground {
 
     /// Whether `path`, counted from the folder of the session, is inside the project.
     fn has(&self, path: &str) -> bool {
+        self.has_from(&self.cwd, path)
+    }
+
+    /// The same, counted from the folder `at`.
+    fn has_from(&self, at: &Path, path: &str) -> bool {
         let to = |p: &Path| shell::resolve(p);
         !path.starts_with(['~', '$'])
-            && to(&self.cwd.join(path)).is_some_and(|at| {
+            && to(&at.join(path)).is_some_and(|at| {
                 self.roots
                     .iter()
                     .chain(&self.about)
@@ -244,6 +249,8 @@ impl Ground {
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
     list: Vec<(Rule, RuleText)>,
+    /// Those of the session that this is a chat beside, which are no others' to lift.
+    above: Vec<(Rule, RuleText)>,
 }
 
 /// A tool call to judge. For `bash`, `detail` is the command.
@@ -290,13 +297,51 @@ impl Rules {
         Some(self.list.remove(at).0)
     }
 
+    /// All that hold, those from above too.
     pub fn list(&self) -> Vec<Rule> {
-        self.list.iter().map(|(r, _)| r.clone()).collect()
+        let own = |a: &&(Rule, RuleText)| !self.has(a);
+        let above = self.above.iter().filter(own);
+        self.list
+            .iter()
+            .chain(above)
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+
+    /// Those that hold by themselves.
+    pub fn own(&self) -> impl Iterator<Item = &Rule> {
+        self.list.iter().map(|(r, _)| r)
+    }
+
+    fn has(&self, a: &(Rule, RuleText)) -> bool {
+        let same = |(r, t): &(Rule, RuleText)| *t == a.1 && r.verdict == a.0.verdict;
+        self.list.iter().any(same)
+    }
+
+    /// Whether this one comes from above alone.
+    pub fn is_above(&self, verdict: Verdict, rule: &str) -> bool {
+        let text = rule.parse::<RuleText>();
+        let is = |a: &&(Rule, RuleText)| text.as_ref() == Ok(&a.1) && a.0.verdict == verdict;
+        self.above.iter().find(is).is_some_and(|a| !self.has(a))
+    }
+
+    /// Goes by what is forbidden or asked about in the session above from now on. What was lifted
+    /// there and is kept for others too is lifted here as well.
+    pub fn hold(&mut self, above: &[Rule]) {
+        let above = above.iter().filter(|r| r.verdict != Verdict::Allow);
+        let above = above.filter_map(|r| Some((r.clone(), r.rule.parse().ok()?)));
+        let was = std::mem::replace(&mut self.above, above.collect());
+        for old in was.iter().filter(|(r, _)| r.keep != Keep::Session) {
+            if !self.above.contains(old) {
+                self.list.retain(|r| r != old);
+            }
+        }
     }
 
     fn of(&self, v: Verdict) -> impl Iterator<Item = &RuleText> {
         self.list
             .iter()
+            .chain(&self.above)
             .filter(move |(r, _)| r.verdict == v)
             .map(|(_, t)| t)
     }
@@ -638,13 +683,36 @@ const LEAD_AWAY: [&str; 16] = [
     "--work-tree",
 ];
 
-/// Whether the script goes to a folder outside of the project: `cd /elsewhere && npm test`.
+/// Whether the script goes to a folder outside of the project, or to one that nobody can tell:
+/// `cd /elsewhere && npm test`.
 fn goes(s: &Script, ground: &Ground) -> bool {
-    s.commands.iter().any(|c| {
-        let to = c.words.get(1).map(|w| w.text.as_str());
-        c.words.first().is_some_and(|w| w.text == "cd") && to.is_none_or(|w| !ground.has(w))
-    })
+    let mut moves = s.commands.iter().filter_map(shell::moves).peekable();
+    let named = |c: &Simple| {
+        c.assigns.iter().any(|(n, _)| n == "CDPATH")
+            || c.words.iter().any(|w| w.text.starts_with("CDPATH="))
+    };
+    if moves.peek().is_some() && s.commands.iter().any(named) {
+        return true;
+    }
+    // Wherever it may be: one that fails goes nowhere.
+    let mut at = vec![ground.cwd.clone()];
+    for to in moves {
+        let Some(to) = to.filter(|_| at.len() <= MOST_PLACES) else {
+            return true;
+        };
+        if at.iter().any(|a| !ground.has_from(a, &to)) {
+            return true;
+        }
+        let next: Vec<_> = at.iter().map(|a| a.join(&to)).collect();
+        at.extend(next);
+        at.sort();
+        at.dedup();
+    }
+    false
 }
+
+/// Most folders that a script may be in before nobody follows any more.
+const MOST_PLACES: usize = 16;
 
 /// Whether `c`, a command of the script `s`, works outside of the project, as far as its words say:
 /// after a `cd`, or `npm test --prefix /elsewhere`.
@@ -867,10 +935,36 @@ mod tests {
             (Verdict::Allow, "bash(make -C ../lib)"),
             (Verdict::Allow, "bash(./run.sh:*)"),
             (Verdict::Allow, "bash(npm:*)"),
+            (Verdict::Allow, "bash(cd:*)"),
+            (Verdict::Allow, "bash(command:*)"),
+            (Verdict::Allow, "bash(pushd:*)"),
+            (Verdict::Allow, "bash(popd:*)"),
+            (Verdict::Allow, "bash(export:*)"),
         ]);
         for s in [
             "cd /elsewhere && rm -rf build",
+            // Nothing is read there as if it were here.
+            "cd -P ~/.config && cat gh/hosts.yml",
+            "pushd ~/.config && cat gh/hosts.yml",
             "cd && rm -rf build",
+            "cd -P /elsewhere && rm -rf build",
+            "cd -L -e /elsewhere && rm -rf build",
+            "cd -- /elsewhere && rm -rf build",
+            "cd -P -- ../other && rm -rf build",
+            "command cd /elsewhere && rm -rf build",
+            "command -p cd -P /elsewhere && rm -rf build",
+            "builtin cd /elsewhere && rm -rf build",
+            "\\cd /elsewhere && rm -rf build",
+            "pushd /elsewhere && rm -rf build",
+            "pushd -n /elsewhere; pushd +1 && rm -rf build",
+            "popd; rm -rf build",
+            "cd - && rm -rf build",
+            "cd \"$X\" && rm -rf build",
+            "cd sub/$X && rm -rf build",
+            "cd s* && rm -rf build",
+            "cd $(cat where) && rm -rf build",
+            "CDPATH=/elsewhere; cd sub && rm -rf build",
+            "export CDPATH=/elsewhere; cd sub && rm -rf build",
             "cd ../other; ./run.sh x",
         ] {
             assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
@@ -878,6 +972,10 @@ mod tests {
         for s in [
             "rm -rf build && ls",
             "cd sub && rm -rf build",
+            "cd -P sub && rm -rf build",
+            "builtin cd -- sub && rm -rf build",
+            "pushd sub && rm -rf build",
+            "cd sub && cd deep && rm -rf build",
             "make -C ../lib | tail -5",
             "./run.sh x",
             "cd /elsewhere && npm test",
@@ -1408,6 +1506,14 @@ mod tests {
         assert_eq!(of("uv run pytest -q"), ["bash(uv run pytest:*)"]);
         assert_eq!(of("npm create vite x"), ["bash(npm create vite:*)"]);
         assert_eq!(of("nix build x"), ["bash(nix build:*)"]);
+        // What else was allowed would be so anywhere.
+        for s in ["cd -P sub", "pushd sub", "popd", "pushd /elsewhere"] {
+            assert_eq!(of(s), [format!("bash({s})")]);
+        }
+        assert_eq!(
+            of("cd -P sub && cargo test"),
+            ["bash(cd -P sub && cargo test)"]
+        );
         // A rule on what these begin with would let anything through.
         for s in [
             "python3.12 x.py",

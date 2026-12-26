@@ -14,7 +14,7 @@ use super::keys::{Keys, Look, Shown, What};
 use super::places::{Places, finds_secrets, is_file, patterned, sensitive, spelled};
 use super::search::{Given, Search, Tool};
 use super::specs::Ask;
-use super::{Script, Simple, Word};
+use super::{Script, Simple, Word, moves};
 
 /// Programs that can only read and print, whatever words they are given.
 const ANYHOW: [&str; 36] = [
@@ -617,14 +617,15 @@ impl<'a> Reader<'a> {
                 r.bind(name, w, true);
             }
         }
+        let mut odd = false;
         for c in &script.commands {
             for (name, value) in c.assigns.iter().filter(|(n, _)| own_name(n)) {
                 r.bind(name, value, false);
             }
-            if let [first, to, ..] = &c.words[..]
-                && first.text == "cd"
-            {
-                r.folders.push(to);
+            match &c.words[..] {
+                [first, to] if first.text == "cd" => r.folders.push(to),
+                // Nobody looks where these go.
+                _ => odd |= moves(c).is_some(),
             }
         }
         let plain = |f: &&Word| match &f.vars[..] {
@@ -632,7 +633,7 @@ impl<'a> Reader<'a> {
             [v] => matches!(v.name.as_str(), "HOME" | "PWD") && v.at.start == 0,
             _ => false,
         };
-        r.lost = r.folders.len() > MOST_MOVES || !r.folders.iter().all(plain);
+        r.lost = odd || r.folders.len() > MOST_MOVES || !r.folders.iter().all(plain);
         if !r.folders.is_empty() && !r.lost {
             let names: Vec<&str> = r.folders.iter().map(|f| f.text.as_str()).collect();
             r.places = Places::of(here, &names, script.goes_first && names.len() == 1);

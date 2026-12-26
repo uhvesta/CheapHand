@@ -396,6 +396,12 @@ impl Hub {
             Note::Wants { session, want } => match want {
                 Want::Errand(e) => self.reach(&session, *e),
                 Want::Gone { session } => self.is_let_go(&session),
+                Want::Bounds(b) => {
+                    if let Some(l) = self.live.get_mut(&session) {
+                        l.bounds = b;
+                    }
+                    self.hold_beside(&session);
+                }
             },
             Note::Shell { id } => self.shell_wrote(&id),
             Note::Ended { session } => {
@@ -1280,6 +1286,7 @@ impl Hub {
         let how = load_session(&self.s.home, &s.resume).map(|s| s.origin.how);
         let made = beside.is_none() && !s.maker.is_empty()
             || how.is_some_and(|h| h == HANDED || h == "agent");
+        s.bounds = beside.as_ref().and_then(|b| self.bounds_of(&b.0).cloned());
         let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
         let Agent {
             id: session,
@@ -1287,11 +1294,14 @@ impl Hub {
             mut events,
             mut wants,
             words,
+            bounds,
         } = agent;
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
         l.made = made;
+        l.bounds = bounds;
         self.live.insert(session.clone(), l);
+        self.hold_beside(&session);
         self.know_reviews(&session);
         self.look_for_reviews(&session, false, Vec::new());
         let (notes, id) = (self.notes.clone(), session.clone());
@@ -1434,6 +1444,7 @@ impl Hub {
             unattended: o.unattended,
             copilot: false,
             intent: false,
+            bounds: None,
         })
     }
 }

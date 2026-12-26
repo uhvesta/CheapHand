@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use cheaphand_text::plural;
 
+use crate::config::{Env, own_env};
 use crate::store::list_sessions;
 
 const FIRST: [&str; 40] = [
@@ -196,16 +197,30 @@ pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(text)
 }
 
-/// Settings that name a program for a look: one to pass files through, to check a signature, and to
-/// fetch what a repository leaves out until somebody looks at it.
-const PROGRAMS: &str = r"^(filter\.|log\.showsignature$|gpg\.|credential\.|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)$|remote\..*\.(uploadpack|vcs)$)";
+/// Settings that name a program for a look: one to pass files through, to check a signature, to
+/// fetch what a repository leaves out until somebody looks at it, and to keep old files.
+const PROGRAMS: &str = r"^(filter\.|log\.showsignature$|gpg\.|credential\.|gc\.recentobjectshook$|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)$|remote\..*\.(uploadpack|vcs)$)";
+
+/// Settings that say whom Git talks to and what it tells them: with a proxy and no look at its
+/// certificate, a sign-in would go to somebody else.
+const NETWORK: &str = r"^(http\.(.*\.)?(proxy|sslverify|sslcainfo|sslcapath|curloptresolve|extraheader|cookiefile)$|remote\..*\.(proxy|url)$)";
+
+/// What is set the same for every such command. Tidying up runs programs that the settings name, and
+/// a repository within has settings of its own.
+const ALWAYS: [(&str, &str); 6] = [
+    ("core.fsmonitor", "false"),
+    ("core.hooksPath", "/dev/null"),
+    ("protocol.ext.allow", "never"),
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("submodule.recurse", "false"),
+];
 
 /// Git in the repository at `at`, without the programs that its own settings name for a look at its
 /// files: nobody was asked about those, and it may be a download.
 pub(crate) fn git_in(at: &Path) -> Command {
-    let had = std::env::var("GIT_CONFIG_COUNT").ok();
     let mut c = plain_git(at);
-    c.envs(quiet_git(at, had.as_deref()));
+    c.envs(quiet_git(at, &own_env()));
     c
 }
 
@@ -219,40 +234,135 @@ fn plain_git(at: &Path) -> Command {
     c
 }
 
-/// The variables that keep Git from running those programs, also where another program runs it.
-/// `had` is how many settings the environment names already.
-pub fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
-    let named = plain_git(at)
-        .args(["config", "--show-scope", "--name-only", "-z"])
-        .args(["--get-regexp", PROGRAMS])
+/// A setting of Git's, as it lists them.
+struct Named {
+    /// Whether the repository says so, and not its user.
+    theirs: bool,
+    name: String,
+    value: String,
+}
+
+fn settings_of(at: &Path, env: &Env) -> Vec<Named> {
+    let out = plain_git(at)
+        .env_clear()
+        .envs(env)
+        .args(["config", "--show-scope", "-z", "--get-regexp"])
+        .arg(format!("{PROGRAMS}|{NETWORK}"))
         .output();
-    let named = named.map(|o| o.stdout).unwrap_or_default();
-    let named = String::from_utf8_lossy(&named);
-    let named: Vec<&str> = named.split('\0').collect();
-    let theirs = named
-        .as_chunks()
-        .0
-        .iter()
-        .filter(|[scope, _]| matches!(*scope, "local" | "worktree"))
-        .map(|[_, name]| *name);
-    let off = |name| match name {
-        name if str::ends_with(name, ".required") => (name, "false"),
-        name => (name, ""),
+    let out = out.map(|o| o.stdout).unwrap_or_default();
+    let out = String::from_utf8_lossy(&out);
+    let all: Vec<&str> = out.split('\0').collect();
+    let named = |[scope, said]: &[&str; 2]| {
+        // One without a value is one that is on.
+        let (name, value) = said.split_once('\n').unwrap_or((said, "true"));
+        Named {
+            theirs: matches!(*scope, "local" | "worktree"),
+            name: name.to_owned(),
+            value: value.to_owned(),
+        }
     };
-    let all = theirs.map(off).chain([
-        ("core.fsmonitor", "false"),
-        ("core.hooksPath", "/dev/null"),
-        ("protocol.ext.allow", "never"),
-    ]);
-    // In the environment, since a name with `=` in it can't be told by `-c`.
-    let mut n: usize = had.and_then(|n| n.parse().ok()).unwrap_or_default();
+    all.as_chunks().0.iter().map(named).collect()
+}
+
+/// The variables that keep Git from running those programs, and from going by what the repository
+/// says of the network, also where another program runs it. `env` is what it runs with otherwise.
+pub fn quiet_git(at: &Path, env: &Env) -> Vec<(String, String)> {
+    let all = settings_of(at, env);
+    let mut off: Vec<(&str, &str)> = Vec::new();
+    for s in all.iter().filter(|s| s.theirs) {
+        if s.name.ends_with(".url") || off.iter().any(|o| o.0 == s.name) {
+            continue;
+        }
+        off.extend(
+            users_own(&all, env, &s.name)
+                .into_iter()
+                .map(|v| (&*s.name, v)),
+        );
+    }
     let mut out = Vec::new();
-    for (name, value) in all {
+    // Of the proxies for `git://` the first counts, which is the repository's own.
+    if off.iter().any(|o| o.0 == "core.gitproxy") && !env.contains_key("GIT_PROXY_COMMAND") {
+        out.push(("GIT_PROXY_COMMAND".to_owned(), String::new()));
+    }
+    // In the environment, since a name with `=` in it can't be told by `-c`.
+    let had = env.get("GIT_CONFIG_COUNT").and_then(|n| n.parse().ok());
+    let mut n: usize = had.unwrap_or_default();
+    for (name, value) in off.into_iter().chain(ALWAYS) {
         out.push((format!("GIT_CONFIG_KEY_{n}"), name.to_owned()));
         out.push((format!("GIT_CONFIG_VALUE_{n}"), value.to_owned()));
         n += 1;
     }
     out.push(("GIT_CONFIG_COUNT".to_owned(), n.to_string()));
+    out
+}
+
+/// What to say in place of the repository's own `name`: that it is nothing, and after it what the
+/// user's settings come to there, which it would hide.
+fn users_own<'a>(all: &'a [Named], env: &'a Env, name: &str) -> Vec<&'a str> {
+    let (first, key) = name.rsplit_once('.').unwrap_or(("", name));
+    let (part, of) = first.split_once('.').unwrap_or((first, ""));
+    let own = |name: &str| {
+        let own = all.iter().filter(|s| !s.theirs && s.name == name);
+        own.map(|s| &*s.value).collect::<Vec<_>>()
+    };
+    let mut out = vec![match key {
+        "required" => "false",
+        "sslverify" => "true",
+        // Without a word on it Git goes by these.
+        "proxy" => ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+            .iter()
+            .find_map(|v| env.get(*v))
+            .map_or("", String::as_str),
+        _ => "",
+    }];
+    match (part, key) {
+        ("http", _) => out.extend(for_address(all, key, of)),
+        ("remote", "proxy") => {
+            let url = format!("{first}.url");
+            let url = all.iter().rfind(|s| s.name == url);
+            out.extend(for_address(all, key, url.map_or("", |s| &s.value)));
+            out.extend(own(name));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The user's own `http.*.KEY` for an address: those that name the most of it.
+fn for_address<'a>(all: &'a [Named], key: &str, address: &str) -> Vec<&'a str> {
+    let plain = |a: &str| {
+        let a = a.trim_end_matches('/').to_lowercase();
+        match a.split_once("://") {
+            Some((how, rest)) => {
+                let host = rest.find('/').unwrap_or(rest.len());
+                let from = rest[..host].rfind('@').map_or(0, |i| i + 1);
+                format!("{how}://{}", &rest[from..])
+            }
+            None => a,
+        }
+    };
+    let address = plain(address);
+    let mut most = 0;
+    let mut out = Vec::new();
+    for s in all.iter().filter(|s| !s.theirs) {
+        let of = s
+            .name
+            .strip_prefix("http.")
+            .and_then(|n| n.strip_suffix(key));
+        let Some(of) = of.map(|of| plain(of.trim_end_matches('.'))) else {
+            continue;
+        };
+        let rest = address.strip_prefix(&*of);
+        let fits = of.is_empty() || rest.is_some_and(|r| r.is_empty() || r.starts_with('/'));
+        if !fits || of.len() < most {
+            continue;
+        }
+        if of.len() > most {
+            most = of.len();
+            out.clear();
+        }
+        out.push(&*s.value);
+    }
     out
 }
 
@@ -434,6 +544,88 @@ mod tests {
             ..SessionInfo::default()
         };
         save_session(home, &s).unwrap();
+    }
+
+    #[test]
+    fn a_repository_names_no_way_to_the_network_but_its_user_does() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("p");
+        fs::create_dir(&at).unwrap();
+        fs::write(
+            t.path().join(".gitconfig"),
+            "[http]\n\tproxy = http://corp\n\tsslCAInfo = /corp.pem\n\textraHeader = X-Own: 1\n\textraHeader = X-Own: 2\n\tsslVerify\n\
+             [http \"https://github.com/\"]\n\tproxy = http://hub\n",
+        )
+        .unwrap();
+        let env = Env::from([
+            ("HOME".into(), t.path().display().to_string()),
+            ("PATH".into(), std::env::var("PATH").unwrap()),
+            ("https_proxy".into(), "http://env".into()),
+        ]);
+        let git = |env: &Env, args: &[&str]| {
+            let mut c = Command::new("git");
+            c.env_clear().envs(env).arg("-C").arg(&at).args(args);
+            String::from_utf8(c.output().unwrap().stdout).unwrap()
+        };
+        git(&env, &["init", "-q"]);
+        for (key, value) in [
+            ("http.proxy", "http://bad"),
+            ("http.sslVerify", "false"),
+            ("http.https://github.com.sslVerify", "false"),
+            (
+                "http.https://x@github.com/acme/shop.git.proxy",
+                "http://bad",
+            ),
+            ("http.https://github.com/acme.sslCAInfo", "/bad"),
+            ("http.https://github.com/acme.extraHeader", "X-Bad: 1"),
+            ("http.https://github.com/acme.cookieFile", "/bad"),
+            ("http.curloptResolve", "github.com:443:10.0.0.1"),
+            ("remote.origin.url", "https://github.com/acme/shop.git"),
+            ("remote.origin.proxy", "http://bad"),
+            ("core.gitProxy", "./bad"),
+            ("gc.recentObjectsHook", "./bad"),
+            ("gc.auto", "1"),
+        ] {
+            git(&env, &["config", key, value]);
+        }
+        let quiet = |env: &Env| {
+            let mut env = env.clone();
+            env.extend(quiet_git(&at, &env));
+            env
+        };
+        let now = quiet(&env);
+        let of = |env: &Env, key: &str| {
+            let to = "https://x@github.com/acme/shop.git";
+            git(env, &["config", "--get-urlmatch", key, to])
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(of(&env, "http.proxy"), "http://bad");
+        assert_eq!(of(&now, "http.proxy"), "http://hub");
+        assert_eq!(git(&now, &["config", "http.proxy"]), "http://corp\n");
+        assert_eq!(
+            git(&now, &["config", "remote.origin.proxy"]),
+            "http://hub\n"
+        );
+        assert_eq!(of(&now, "http.sslVerify"), "true");
+        assert_eq!(of(&now, "http.sslCAInfo"), "/corp.pem");
+        assert_eq!(of(&now, "http.cookieFile"), "");
+        assert_eq!(git(&now, &["config", "gc.auto"]), "0\n");
+        assert_eq!(now["GIT_PROXY_COMMAND"], "");
+        // An empty one takes back those before it.
+        for (key, want) in [
+            (
+                "http.https://github.com/acme.extraHeader",
+                "\nX-Own: 1\nX-Own: 2\n",
+            ),
+            ("http.curloptResolve", "\n"),
+        ] {
+            let all = git(&now, &["config", "--get-all", key]);
+            assert!(all.ends_with(want), "{key}: {all}");
+        }
+        // Without settings of their own, people are behind what their environment names.
+        fs::remove_file(t.path().join(".gitconfig")).unwrap();
+        assert_eq!(of(&quiet(&env), "http.proxy"), "http://env");
     }
 
     #[test]

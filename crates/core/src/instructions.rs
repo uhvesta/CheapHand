@@ -61,24 +61,24 @@ pub(crate) fn unread(c: &Config, p: &Place) -> Option<String> {
 /// Everything that applies in a place, the user's own first.
 pub fn find_instructions(c: &Config, p: &Place) -> Instructions {
     let mut out = Instructions::default();
-    let mut add = |file: PathBuf, within: &Path| {
-        if let Some(text) = read(&file, within) {
+    let mut add = |file: PathBuf, within: &Path, fine: &dyn Fn(&Path) -> bool| {
+        if let Some(text) = read(&file, within, fine) {
             out.always.push((file, text));
         }
     };
-    add(c.home.join("AGENTS.md"), &c.home);
+    add(c.home.join("AGENTS.md"), &c.home, &|_| true);
     if !p.trusted {
         return out;
     }
-    let fine = |f: &PathBuf| !p.leaks(c, f);
-    for f in p.instruction_files().into_iter().filter(fine) {
-        add(f, p.root());
+    let fine = |f: &Path| !p.leaks(c, f);
+    for f in p.instruction_files().into_iter().filter(|f| fine(f)) {
+        add(f, p.root(), &fine);
     }
     for (dir, end, key) in FOLDERS {
         let mut files = Vec::new();
         collect(&p.root().join(dir), end, 0, &mut files);
         files.sort();
-        for f in files.into_iter().filter(fine) {
+        for f in files.into_iter().filter(|f| fine(f)) {
             let Ok(text) = fs::read_to_string(&f) else {
                 continue;
             };
@@ -158,17 +158,23 @@ fn cut(text: &str, first: Option<usize>) -> String {
 }
 
 /// A file's text with that of the files it names, or nothing for an empty one.
-fn read(file: &Path, within: &Path) -> Option<String> {
+fn read(file: &Path, within: &Path, fine: &dyn Fn(&Path) -> bool) -> Option<String> {
     let mut open = Vec::new();
-    let text = with_named(file, within, &mut open)?;
+    let text = with_named(file, within, fine, &mut open)?;
     let whole = fs::read_to_string(file).is_ok_and(|t| t == text);
     let blank = text.len() - text.trim_start().len();
     let first = whole.then(|| 1 + text[..blank].matches('\n').count());
     Some(cut(text.trim(), first)).filter(|t| !t.is_empty())
 }
 
-/// A line that is only `@PATH` stands for the text of that file, which has to be inside `within`.
-fn with_named(file: &Path, within: &Path, open: &mut Vec<PathBuf>) -> Option<String> {
+/// A line that is only `@PATH` stands for the text of that file, which has to be inside `within` and
+/// `fine` to be told.
+fn with_named(
+    file: &Path,
+    within: &Path,
+    fine: &dyn Fn(&Path) -> bool,
+    open: &mut Vec<PathBuf>,
+) -> Option<String> {
     let real = fs::canonicalize(file).ok()?;
     if open.len() > DEEPEST || open.contains(&real) {
         return None;
@@ -191,8 +197,8 @@ fn with_named(file: &Path, within: &Path, open: &mut Vec<PathBuf>) -> Option<Str
                 .filter(|n| !fenced && !n.is_empty());
             named
                 .map(|n| dir.join(n))
-                .filter(|f| fs::canonicalize(f).is_ok_and(|f| f.starts_with(&within)))
-                .and_then(|f| with_named(&f, &within, open))
+                .filter(|f| fs::canonicalize(f).is_ok_and(|f| f.starts_with(&within) && fine(&f)))
+                .and_then(|f| with_named(&f, &within, fine, open))
                 .map_or_else(|| l.to_owned(), |t| t.trim_end().to_owned())
         })
         .collect();
@@ -235,7 +241,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let file = t.path().join("AGENTS.md");
         fs::write(&file, &text).unwrap();
-        let told = read(&file, t.path()).unwrap();
+        let told = read(&file, t.path(), &|_| true).unwrap();
         let (head, word) = told.rsplit_once("\n\n").unwrap();
         assert!(head.starts_with("# All\n\n## Tests"), "{head}");
         assert!(head.ends_with("- One of the rules."), "{head}");
@@ -251,7 +257,7 @@ mod tests {
         // With another file's text in it the numbers of its lines are others.
         fs::write(t.path().join("more.md"), "More.").unwrap();
         fs::write(&file, format!("@more.md\n{text}")).unwrap();
-        let told = read(&file, t.path()).unwrap();
+        let told = read(&file, t.path(), &|_| true).unwrap();
         assert!(told.contains("Read them in the file when"), "{told}");
         // Lines without an end, with letters of more than a byte, and text without headings.
         assert!(cut(&"é".repeat(MOST), Some(1)).ends_with("bear on your task.]"));
@@ -318,6 +324,61 @@ mod tests {
             k.notes
                 .join(" ")
                 .contains("AGENTS.md (it leads to where keys are kept)")
+        );
+    }
+
+    #[test]
+    fn no_file_within_a_project_brings_its_keys() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("p");
+        for (f, text) in [
+            (".git/config", "KEY"),
+            (".env", "KEY"),
+            ("certs/Server.KEY", "KEY"),
+            (
+                "AGENTS.md",
+                "First\n@.env\n@docs/env.md\n@./docs/../.git/config\n@certs/Server.KEY\n@docs/style.md",
+            ),
+            ("docs/style.md", "Tabs."),
+            (".cheaphand/rules/own.md", "Own."),
+            ("sub/a", ""),
+        ] {
+            let at = root.join(f);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        for (at, to) in [
+            ("docs/env.md", "../.env"),
+            (".claude/rules/git.md", "../../.git/config"),
+            (".claude/skills/a/SKILL.md", "../../../.env"),
+            (".claude/commands/a.md", "../../.git/config"),
+            (".claude/rules/style.md", "../../docs/style.md"),
+            ("sub/CLAUDE.md", "../AGENTS.md"),
+        ] {
+            let at = root.join(at);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(to, at).unwrap();
+        }
+        let env = Env::from([
+            (
+                "CHEAPHAND_HOME".into(),
+                t.path().join("home").display().to_string(),
+            ),
+            ("HOME".into(), t.path().join("nobody").display().to_string()),
+        ]);
+        let mut c = Config::load(&env).unwrap();
+        c.trust(&root).unwrap();
+        let k = crate::kit::Kit::gather(&c, &env, &root.join("sub"));
+        let always = find_instructions(&c, &k.place).always;
+        let always: Vec<_> = always.iter().map(|a| a.1.as_str()).collect();
+        let first = "First\n@.env\n@docs/env.md\n@./docs/../.git/config\n@certs/Server.KEY\nTabs.";
+        assert_eq!(always, [first, first, "Tabs.", "Own."]);
+        assert!(!k.skills.iter().any(|s| s.path.starts_with(&root)));
+        assert!(k.prompts.is_empty(), "{:?}", k.prompts);
+        let told = k.notes.join(" ");
+        assert!(
+            told.contains("git.md (it leads to where keys are kept)"),
+            "{told}"
         );
     }
 

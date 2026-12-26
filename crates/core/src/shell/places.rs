@@ -235,13 +235,16 @@ pub(crate) fn is_kept(own: &str, path: &Path) -> bool {
 /// however it goes about it: `a/./b`, `a//b` and `a/x/../b` are the same.
 pub(crate) fn sensitive(text: &str) -> bool {
     let text = &without_examples(text);
-    let any = |t: &str| keeps(t) || WORDS.iter().any(|w| t.contains(w));
+    let any = |t: &str| {
+        let low = t.to_lowercase();
+        keeps(t) || WORDS.iter().any(|w| low.contains(w))
+    };
     any(text) || (["//", "/."].iter().any(|s| text.contains(s)) && any(&tidy(text)))
 }
 
 /// The text without the names of files that are there to be copied, where they stand alone.
 fn without_examples(text: &str) -> String {
-    let mut out = text.to_owned();
+    let mut out = text.to_lowercase();
     for e in EXAMPLES {
         let mut from = 0;
         while let Some(at) = out[from..].find(e).map(|i| from + i) {
@@ -738,6 +741,30 @@ pub(crate) fn opens_secret(path: &str, here: Here<'_>) -> bool {
     sensitive(path) || Places::of(here, &[], false).closed(Path::new(path))
 }
 
+/// Whether words for the model that are at `path`, links followed, would bring it what a tool has to
+/// ask about, or how Git reaches others.
+pub(crate) fn brings_keys(path: &Path, here: Here<'_>) -> bool {
+    let places = Places::of(here, &[], false);
+    let to = real(path);
+    let own = to.strip_prefix(&places.project).ok();
+    let parts = |p: &Path| -> Vec<String> {
+        let all = p.components();
+        all.map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let named = parts(own.unwrap_or(&to));
+    if named.iter().any(|n| n == ".git") {
+        return true;
+    }
+    // A project has words for the model in there too.
+    let words = own.is_some() && to.extension().is_some_and(|e| e == "md");
+    if words && named.iter().any(|n| n == ".cheaphand") {
+        let rest: Vec<_> = named.into_iter().filter(|n| n != ".cheaphand").collect();
+        return is_kept(&rest.join("/"), &to);
+    }
+    places.closed(&to)
+}
+
 /// A path without links, or as it is where there is nothing.
 pub(super) fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| {
@@ -770,6 +797,10 @@ mod tests {
         for s in ["~/.config//gh/x", "a/.config/./gh", "/.config/x/../gh"] {
             assert!(sensitive(s), "{s}");
         }
+        for s in ["certs/KEY.PEM", "Secrets/a", "a/.ENV", "My-Credentials.txt"] {
+            assert!(sensitive(s), "{s}");
+        }
+        assert!(!sensitive("cp .env.example a") && !sensitive("cp .ENV.Example a"));
         assert!(!sensitive("a/../b") && !sensitive("https://example.com/a"));
         assert_eq!(tidy("/a/./b//../c"), "/a/c");
         assert_eq!(tidy("../../a"), "../../a");

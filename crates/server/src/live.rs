@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
-use cheaphand_core::{Env, Word, now_ms};
+use cheaphand_core::{Bounds, Env, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
 use tokio::sync::mpsc::{self, error::SendError};
 
@@ -19,6 +19,8 @@ pub(crate) struct Live {
     pub cwd: String,
     /// The session that it is a chat beside, and what for.
     pub beside: Option<(String, String)>,
+    /// What it lets happen, which chats beside it are held to.
+    pub bounds: Bounds,
     /// It is on the engine of another session.
     pub handed: Option<Handed>,
     /// An agent made it.
@@ -127,6 +129,7 @@ impl Live {
         Self {
             cwd,
             beside: None,
+            bounds: Bounds::default(),
             handed: None,
             made: false,
             began: None,

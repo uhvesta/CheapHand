@@ -378,10 +378,7 @@ impl<'a> ReviewBase<'a> {
         c.args(args)
             .env_clear()
             .envs(self.env)
-            .envs(quiet_git(
-                at,
-                self.env.get("GIT_CONFIG_COUNT").map(String::as_str),
-            ))
+            .envs(quiet_git(at, self.env))
             .env("GIT_TERMINAL_PROMPT", "0")
             .env(REMOTE, "off")
             .env_remove(SESSION);

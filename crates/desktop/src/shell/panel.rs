@@ -11,7 +11,7 @@ use gpui::{
 
 use super::reach::Reach as _;
 use super::side::{color_of, dot};
-use super::{Click, Shell, icon, open_page};
+use super::{Click, Shell, icon, open_page, show_file};
 use crate::aside::{Purpose, files_changed, last_change, pulls_said};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
@@ -484,7 +484,7 @@ impl Shell {
                 let text = format!("It is on {on}, where no program here can open it.");
                 this.send(Action::Say(text), window, cx);
             }
-            AttachmentKind::File => cx.open_with_system(std::path::Path::new(&it.target)),
+            AttachmentKind::File => show_file(&it.target, cx),
         });
         div()
             .id(("attachment", i))

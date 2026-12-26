@@ -32,7 +32,7 @@ use self::handed::record_of;
 use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
-use crate::between::{Want, Word};
+use crate::between::{Bounds, Want, Word};
 use crate::config::{Config, Env, Stamp, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Work, intent_skill, load_own,
@@ -128,6 +128,9 @@ pub struct Start {
     pub about: PathBuf,
     /// It has an intent in the tree of them.
     pub intent: bool,
+    /// What the session that it is a chat beside lets happen, where that is open. Its record says
+    /// what it was otherwise.
+    pub bounds: Option<Bounds>,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -144,6 +147,8 @@ pub struct Agent {
     /// What it wants of other sessions, and what it hears from them.
     pub wants: mpsc::UnboundedReceiver<Want>,
     pub words: mpsc::UnboundedSender<Word>,
+    /// What chats beside it are held to, until it says something else.
+    pub bounds: Bounds,
 }
 
 impl Agent {
@@ -579,14 +584,18 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
                 .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
         }
     }
-    // What is forbidden in a session, or asked about, is so in the chats beside it too.
-    let main = main.iter().flat_map(|m| &m.rules);
-    for r in main.filter(|r| r.verdict != Verdict::Allow) {
-        let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
-    }
     // What was allowed for this session holds as long as there is this session.
     for r in &old.rules {
         let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
+    }
+    // What is forbidden in a session, or asked about, is so in the chats beside it too.
+    let saved = |m: SessionInfo| Bounds {
+        permissions: m.permissions.unwrap_or(c.permissions),
+        plan: m.mode == AgentMode::Plan,
+        rules: m.rules,
+    };
+    if let Some(most) = main.map(|m| s.bounds.unwrap_or_else(|| saved(m))) {
+        core.bound(most, &mut Fx::default());
     }
     core.begin_in(s.mode.unwrap_or(if fresh { c.mode } else { old.mode }));
     core.own = load_own(&c.home, &s.resume);
@@ -651,6 +660,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let _ = out.send(Event::Note { text }.into());
     }
     let signs_in = provider.is_none();
+    let bounds = core.bounds();
     tokio::spawn(async move {
         let log = open_log(&c.home, "runtime").ok();
         let runtime = match Runtime::start(&program, &s.env, log, signs_in).await {
@@ -712,6 +722,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         events,
         wants: from_agent,
         words,
+        bounds,
     })
 }
 
@@ -1009,6 +1020,11 @@ impl Engine {
     async fn settle(&mut self, c: Command) {
         self.with_core(|core, now, fx| core.command(c, now, fx))
             .await;
+        self.hold_subs().await;
+    }
+
+    /// Has the sub-agents go by what holds here now.
+    pub(super) async fn hold_subs(&mut self) {
         for i in 0..self.subs.len() {
             let mut fx = Fx::default();
             let Some(s) = self.subs.get_mut(i) else {
@@ -1144,6 +1160,8 @@ impl Engine {
         }
         if !mine {
             self.mind_record(who, &fx.events);
+        } else if has(|e| matches!(e, Event::Mode { .. } | Event::Rules { .. })) {
+            let _ = self.wants.send(Want::Bounds(self.core.bounds()));
         }
         for e in fx.events {
             if self.writes.on()

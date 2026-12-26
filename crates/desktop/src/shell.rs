@@ -1334,6 +1334,11 @@ fn open_page(url: &str, cx: &gpui::App) {
     }
 }
 
+/// Shows a file in its folder. The model may have named it, and opening it could run it.
+fn show_file(path: &str, cx: &gpui::App) {
+    cx.reveal_path(Path::new(path));
+}
+
 fn is_page(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
@@ -1566,6 +1571,23 @@ impl Render for Shell {
 #[cfg(test)]
 mod tests {
     use super::is_page;
+
+    /// These show what the model and other machines write.
+    #[test]
+    fn what_others_name_is_opened_in_no_other_way() {
+        for (name, text) in [
+            ("beside", include_str!("shell/beside.rs")),
+            ("entries", include_str!("shell/entries.rs")),
+            ("intents", include_str!("shell/intents.rs")),
+            ("panel", include_str!("shell/panel.rs")),
+            ("review", include_str!("shell/review.rs")),
+            ("side", include_str!("shell/side.rs")),
+        ] {
+            for way in ["open_url(", "open_with_system("] {
+                assert!(!text.contains(way), "{name}: {way}");
+            }
+        }
+    }
 
     #[test]
     fn only_pages_open_in_the_browser() {

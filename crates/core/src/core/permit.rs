@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::login::PLAINTEXT;
 use super::pills::pill_in;
 use super::{Core, Fx, JudgeSpec, said};
-use crate::between::{find_session, looser, read_from_other};
+use crate::between::{Bounds, find_session, looser, read_from_other};
 use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::rules::{Call, EDITS, Judgement};
@@ -180,7 +180,11 @@ impl Core {
             file: p.file.as_ref().map(|(f, writes)| (f.as_str(), *writes)),
             must_ask: p.must_ask,
         };
-        let j = match self.rules.judge(call, self.mode, permissions, &self.ground) {
+        let mode = match &self.most {
+            Some(m) if m.plan => AgentMode::Plan,
+            _ => self.mode,
+        };
+        let j = match self.rules.judge(call, mode, permissions, &self.ground) {
             // The rules have been asked, and no mode is against reading.
             j if p.look => {
                 match self
@@ -389,6 +393,15 @@ impl Core {
     }
 
     pub(super) fn set_permissions(&mut self, mode: Permissions, fx: &mut Fx) {
+        if self
+            .most
+            .as_ref()
+            .is_some_and(|m| mode.looser_than(m.permissions))
+        {
+            return fx.note(
+                "This chat may do no more than the session it is beside, so change it there first.",
+            );
+        }
         if self.locked && matches!(mode, Permissions::All | Permissions::Auto) {
             return fx.note(
                 "Your organization requires approval of tool calls, so this can't be turned on.",
@@ -421,6 +434,11 @@ impl Core {
             match self.rules.remove(verdict, rule) {
                 Some(r) if r.keep == Keep::Session => {}
                 Some(r) => fx.keep.push((r, true)),
+                None if self.rules.is_above(verdict, rule) => {
+                    return fx.note(format!(
+                        "{rule} is a rule of the session that this chat is beside. Lift it there."
+                    ));
+                }
                 None => return fx.note(format!("There is no such rule: {rule}")),
             }
         } else if let Err(e) = self.rules.add(verdict, rule, keep) {
@@ -443,9 +461,30 @@ impl Core {
 
     /// The rules that hold for this session alone.
     pub fn own_rules(&self) -> Vec<Rule> {
-        let mut all = self.rules.list();
-        all.retain(|r| r.keep == Keep::Session);
-        all
+        let own = self.rules.own().filter(|r| r.keep == Keep::Session);
+        own.cloned().collect()
+    }
+
+    /// What the chats beside this session are held to.
+    pub fn bounds(&self) -> Bounds {
+        let mut rules = self.rules.list();
+        rules.retain(|r| r.verdict != Verdict::Allow);
+        Bounds {
+            permissions: self.permissions,
+            plan: self.mode == AgentMode::Plan,
+            rules,
+        }
+    }
+
+    /// Lets happen no more than the session that this is a chat beside does by now.
+    pub fn bound(&mut self, most: Bounds, fx: &mut Fx) {
+        self.rules.hold(&most.rules);
+        if self.permissions.looser_than(most.permissions) {
+            self.permissions = most.permissions;
+            self.push_mode(fx);
+        }
+        self.most = Some(most);
+        self.judge_again(fx);
     }
 
     /// The tool that the question `id` is about, if this core asked it.
@@ -465,6 +504,7 @@ impl Core {
             AgentMode::Chat
         };
         self.rules = main.rules.clone();
+        self.most.clone_from(&main.most);
         self.ground = main.ground.clone();
         self.locked |= main.locked;
         self.judge_again(fx);

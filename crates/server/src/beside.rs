@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Start, conversation_path, keep_draft, load_session, put_beside, said_path, sessions_beside,
-    told_in,
+    Bounds, Start, Word, conversation_path, keep_draft, load_session, put_beside, said_path,
+    sessions_beside, told_in,
 };
 use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
 
@@ -25,6 +25,32 @@ impl Hub {
     pub(crate) fn is_beside(&self, id: &str, main: &str) -> bool {
         let of = self.live.get(id).and_then(|l| l.beside.as_ref());
         of.is_some_and(|b| b.0 == main)
+    }
+
+    /// What an open session lets happen, or the one with the engine that it is on.
+    pub(crate) fn bounds_of(&self, id: &str) -> Option<&Bounds> {
+        let l = self.live.get(id)?;
+        match &l.handed {
+            Some(h) => self.live.get(&h.main).map(|l| &l.bounds),
+            None => Some(&l.bounds),
+        }
+    }
+
+    /// Tells the chats beside this session, and beside those on its engine, what it lets happen by
+    /// now.
+    pub(crate) fn hold_beside(&self, main: &str) {
+        let of = |id: &str| {
+            let handed = self.live.get(id).and_then(|l| l.handed.as_ref());
+            id == main || handed.is_some_and(|h| h.main == main)
+        };
+        let Some(b) = self.bounds_of(main) else {
+            return;
+        };
+        let all = self.live.values();
+        for l in all.filter(|l| l.beside.as_ref().is_some_and(|b| of(&b.0))) {
+            // One that has ended does nothing.
+            let _ = l.words.send(Word::Bounds(b.clone()));
+        }
     }
 
     /// A rewind goes on as another session, and the chats beside the one it left behind go along.
@@ -48,6 +74,7 @@ impl Hub {
                 let _ = put_beside(home, id, main);
             }
         }
+        self.hold_beside(main);
         for s in sessions_beside(home) {
             if left.contains(&s.origin.from) {
                 // Without it the chat only stays where it was.
