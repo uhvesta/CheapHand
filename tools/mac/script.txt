@@ -1,0 +1,11 @@
+front
+type fix the coupon
+key enter
+wait 6
+type y
+wait 5
+type y
+wait 5
+type y
+wait 5
+shot pictures/21-answer.png

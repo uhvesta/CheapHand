@@ -1,0 +1,56 @@
+name: Mac try
+on:
+  push:
+    branches: [select-mac]
+permissions:
+  contents: read
+env:
+  BAZEL: bazelisk
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/bazel
+        with:
+          name: macos_arm64
+      - run: |
+          $BAZEL build --config=release --config=macos_arm64 //crates/cli:cheaphand //crates/desktop:cheaphand-desktop
+          mkdir out && cp -fL bazel-bin/crates/cli/cheaphand bazel-bin/crates/desktop/cheaphand-desktop out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-try
+          path: out
+  new:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: kit-none
+          restore-keys: kit-
+      - run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+          cargo build --locked -p cheaphand-testkit --bin demo
+      - uses: actions/download-artifact@v5
+        with:
+          name: mac-try
+          path: dl
+      - run: |
+          chmod +x dl/*; codesign -s - -f dl/cheaphand dl/cheaphand-desktop
+          npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-arm64@2.0.16
+          brew install gnu-sed tmux
+          swiftc -O tools/mac/hands.swift -o hands
+      - run: tools/mac/try.sh "$PWD/dl/cheaphand-desktop" "$PWD/dl/cheaphand"
+        timeout-minutes: 10
+      - run: tools/mac/show.sh
+        if: always()
