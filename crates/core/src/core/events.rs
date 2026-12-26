@@ -444,7 +444,7 @@ impl Core {
                     "assistant.message" => {
                         self.unfinished = !data.list("toolRequests").is_empty();
                     }
-                    "abort" => self.unfinished = false,
+                    "abort" => self.unfinished = self.was_at_work,
                     _ => {}
                 }
                 show(kind, data, fx)

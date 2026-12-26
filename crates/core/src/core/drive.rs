@@ -277,6 +277,7 @@ impl Core {
             self.push_goal(fx);
         }
         self.busy = false;
+        self.rests = aborted && !forced;
         self.tell_cost(fx);
         fx.events.push(Event::Idle { aborted });
         if self.failed && std::mem::take(&mut self.again) && !aborted {

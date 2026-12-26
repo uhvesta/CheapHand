@@ -31,7 +31,7 @@ use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use self::files::Files;
-use self::handed::{makers, record_of};
+use self::handed::{LAST_STEP, makers, record_of};
 use self::jobs::Running;
 use self::resting::Rests;
 use self::subs::Sub;
@@ -634,6 +634,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     core.begin_in(s.mode.unwrap_or(if fresh { c.mode } else { old.mode }));
     core.own = load_own(&c.home, &s.resume);
     core.was_over = old.unfinished == Some(false);
+    core.was_at_work = old.unfinished == Some(true);
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
     }
@@ -779,6 +780,19 @@ impl Engine {
         let _ = self.out.send(e.into());
     }
 
+    /// Nobody hears any more what the model would say to the last results, and it would cost all the
+    /// same.
+    async fn end_turns(&self) {
+        let ends = async {
+            for (who, open) in &self.sessions {
+                if self.core_of(who).is_some_and(|c| c.busy) {
+                    let _ = open.abort().await;
+                }
+            }
+        };
+        let _ = timeout(LAST_STEP, ends).await;
+    }
+
     async fn run(
         mut self,
         mut commands: mpsc::UnboundedReceiver<Command>,
@@ -840,6 +854,7 @@ impl Engine {
             }
             self.rests.moved(rested);
         }
+        self.end_turns().await;
         self.stop_jobs("ended with the session", |_| true).await;
         self.finish_files(&mut inbox).await;
         for s in &self.subs {

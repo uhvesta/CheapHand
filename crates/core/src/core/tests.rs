@@ -1138,6 +1138,46 @@ fn a_command_in_the_background_ends_the_wait_and_wakes_the_model() {
     assert!(p.core.busy && !p.core.has_tasks());
 }
 
+/// Nothing is asked of the model, and nothing spent, for what ends after its user stopped it.
+#[test]
+fn what_ends_after_a_stop_waits_for_the_next_message() {
+    let mut p = Play::new(|_| {});
+    let start = |p: &mut Play, id: &str| {
+        let t = Started {
+            call: id.into(),
+            id: id.into(),
+            command: "make serve".into(),
+            log: "/log".into(),
+        };
+        p.act(|c, now, fx| c.task_started(&t, "", now, fx));
+    };
+    let end = |p: &mut Play, id: &str, status: &str| {
+        let d = JobDone {
+            status: status.into(),
+            ..JobDone::default()
+        };
+        p.act(|c, now, fx| c.task_ended(id, &d, now, fx));
+    };
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    start(&mut p, "bg1");
+    start(&mut p, "bg2");
+    p.tell(Command::Abort);
+    p.event("session.idle", json!({"aborted": true}));
+    end(&mut p, "bg1", "exit 1");
+    assert!(!p.core.busy);
+    p.say("on");
+    assert!(p.sent().contains("bg1, `make serve`, ended: exit 1"));
+    p.turn("on");
+    p.answer("Yes.");
+    // One that they stop themselves says nothing at once either.
+    end(&mut p, "bg2", BY_USER);
+    assert!(!p.core.busy);
+    p.say("and?");
+    assert!(p.sent().contains("Don't start it again"));
+}
+
 #[test]
 fn scheduled_messages_wait_for_the_turn_and_do_not_pile_up() {
     let mut p = Play::new(|_| {});

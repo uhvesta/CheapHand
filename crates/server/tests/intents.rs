@@ -894,10 +894,12 @@ async fn what_runs_in_the_background_has_no_stopped_agent_go_on() {
     f.over(&watched).await;
     let home = w.path("home");
     let cwd = |id: &str| cheaphand_core::load_session(&home, id).unwrap().cwd;
+    let asked = w.model.asked().len();
     std::fs::write(cwd(&watched).join("end"), "").unwrap();
     f.event(|e| matches!(e, Event::Tasks { list } if list.is_empty()))
         .await;
-    f.over(&watched).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.model.asked().len(), asked, "nobody asked for more");
     let t = f.intents().await;
     let stopped = (WhyKind::Stopped, "You stopped it.");
     assert_eq!(why(t.get(&watched).unwrap()), stopped);

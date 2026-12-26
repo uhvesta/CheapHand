@@ -20,7 +20,7 @@ use crate::store::{
 const NOT_BEGUN: &str = "This was handed off by another session, which ended before anything was done here. The user goes on with it.";
 
 /// How long a turn that is stopped may take to end before its session is closed all the same.
-const LAST_STEP: Duration = Duration::from_secs(2);
+pub(super) const LAST_STEP: Duration = Duration::from_secs(2);
 
 /// What is written down of a session that goes by `core`.
 pub(super) fn record_of(core: &Core) -> SessionInfo {

@@ -536,6 +536,8 @@ pub(crate) struct Core {
     /// The runtime works on a turn, or was given one. The session is also busy between two of them.
     running: bool,
     stopping: bool,
+    /// The user stopped it, and nothing was said to it since.
+    rests: bool,
     failed: bool,
     /// The organization requires that a person approves.
     locked: bool,
@@ -576,6 +578,8 @@ pub(crate) struct Core {
     unfinished: bool,
     /// It can't be, by the session's record, which knows of a stop.
     pub was_over: bool,
+    /// It was closed at work, which ends a turn like a stop by the user.
+    pub was_at_work: bool,
     /// The user was told so, and nothing was said since.
     cut_off: bool,
     last_answer: String,
@@ -1146,6 +1150,7 @@ impl Core {
         }
         self.busy = true;
         self.new_turn = true;
+        self.rests = false;
         self.stops_no_more();
         self.calls_made = 0;
         self.tools_run = 0;
@@ -1742,6 +1747,10 @@ impl Core {
             duration(d.ms),
             not_again(&d.status)
         );
+        if d.status.contains(BY_USER) && !self.busy {
+            // They know, and asked for nothing.
+            return self.notices.push(text);
+        }
         self.hear(text, now, fx);
     }
 
@@ -1751,6 +1760,7 @@ impl Core {
         if self.ready
             && self.stage == Stage::None
             && !self.stopping
+            && !self.rests
             && !self.compacting
             && !self.landing.checking
         {
