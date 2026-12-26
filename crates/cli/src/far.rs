@@ -184,6 +184,7 @@ pub(crate) async fn run(env: Env, t: &Task) -> Result<ExitCode, Stop> {
         resume,
         message: first_message(t),
         theme: theme.to_owned(),
+        own_ground: config.raw["background"] != "terminal",
         colorblind: config.raw["colorblind"] == true,
     })
     .await?;

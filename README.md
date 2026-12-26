@@ -329,6 +329,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
+- `theme` is `auto`, `dark` or `light`. In the terminal CheapHand has a background of its own, a dark blue grey or white; `background` `terminal` leaves the one that your terminal has, and `NO_COLOR` leaves out all colors.
 - `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.

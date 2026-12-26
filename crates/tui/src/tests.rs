@@ -1411,7 +1411,7 @@ fn the_message_box_has_the_color_of_the_mode() {
     };
     let purple = Color::Indexed(141);
     let got = look(&mut t, AgentMode::Chat, Permissions::Ask);
-    assert_eq!(got, (Color::Indexed(248), Color::Reset, "C".into()));
+    assert_eq!(got, (Color::Indexed(251), Color::Reset, "C".into()));
     let got = look(&mut t, AgentMode::Plan, Permissions::Edits);
     assert_eq!(got, (Color::Indexed(111), Color::Indexed(111), "P".into()));
     let got = look(&mut t, AgentMode::Autopilot, Permissions::Ask);

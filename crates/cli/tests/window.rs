@@ -75,6 +75,35 @@ async fn a_task_in_the_window() {
     }
 }
 
+/// The window has a background of its own, and the terminal has its colors back after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_background_is_there_for_as_long_as_the_window() {
+    let Some(mut w) = World::new(Script::default()).await else {
+        return;
+    };
+    w.set("theme", json!("dark"));
+    let shows = |w: &World| {
+        let mut c = Command::new(program());
+        let env = c.current_dir(w.path("work")).env_clear().envs(w.env());
+        env.env("NO_COLOR", "").env("COLORTERM", "truecolor");
+        let mut t = Window::of(c);
+        t.sees("? keys");
+        let ground = t.screen.screen().cell(12, 40).unwrap().bgcolor();
+        t.press("\u{4}");
+        assert!(t.child.wait().unwrap().success());
+        while t.listen(Duration::from_millis(200)) {}
+        (ground, String::from_utf8_lossy(&t.raw).into_owned())
+    };
+    let (given, back) = ("\u{1b}]11;#0d1117\u{1b}\\", "\u{1b}]111\u{1b}\\");
+    let (ground, raw) = shows(&w);
+    assert_eq!(ground, vt100::Color::Rgb(0x0d, 0x11, 0x17));
+    assert!(raw.find(given).unwrap() < raw.rfind(back).unwrap());
+    w.set("background", json!("terminal"));
+    let (ground, raw) = shows(&w);
+    assert_eq!(ground, vt100::Color::Default);
+    assert!(!raw.contains(given) && !raw.contains(back));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_needs_a_terminal() {
     let Some(w) = World::new(Script::default()).await else {
