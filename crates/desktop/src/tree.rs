@@ -339,7 +339,10 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
         let said = group == Group::Asks && {
             let asks = |n: &&(Node, usize)| n.0.group == group;
             let waits = |id: &str| d.plan.all.inbox.iter().any(|w| w.session == id);
-            nodes.iter().filter(asks).all(|n| waits(&n.0.session))
+            nodes
+                .iter()
+                .filter(asks)
+                .all(|n| n.0.front || waits(&n.0.session))
         };
         if (group.calls() && count > 0 && !said) || on {
             let one = first.filter(|_| count == 1);

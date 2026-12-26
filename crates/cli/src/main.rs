@@ -28,11 +28,11 @@ use std::process::ExitCode;
 use cheaphand_core::text::plural;
 use cheaphand_core::{
     Config, Env, SENDS, ask_away, copy_foreign, delete_sessions, is_agents_own, list_foreign,
-    list_sessions, now_ms, open_worktree, own_env, send_review, with_handed,
+    list_sessions, now_ms, open_worktree, own_env, send_review, send_tree, with_handed,
 };
 use clap::{CommandFactory, Parser};
 
-use crate::args::{Cli, McpChange, SessionsChange, Task, Verb, words};
+use crate::args::{Cli, McpChange, OfIntents, SessionsChange, Task, Verb, words};
 
 /// Why the program ends without having done its job. The text is for the user.
 pub(crate) struct Stop {

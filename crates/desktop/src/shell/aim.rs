@@ -73,7 +73,7 @@ impl Shell {
         let says = |name: &'static str, text: &str| {
             part()
                 .child(self.part_name(name))
-                .child(div().w_full().child(text.trim().to_owned()))
+                .child(div().w_full().child(text.trim().replace('`', "")))
         };
         let mut parts = Vec::new();
         if edits {

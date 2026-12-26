@@ -105,6 +105,14 @@ impl Call {
                 ..Brief::default()
             };
         }
+        if self.tool == "progress" && self.state == CallState::Done {
+            // How far it is stands beside the conversation.
+            return Brief {
+                verb: "Progress",
+                what: first_line(&self.args, LONG),
+                ..Brief::default()
+            };
+        }
         if let Some(all) = self.laid() {
             return Brief {
                 verb: "Laid out",

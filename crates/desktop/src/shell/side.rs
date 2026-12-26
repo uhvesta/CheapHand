@@ -932,7 +932,11 @@ impl Shell {
                 } else {
                     (l.quiet, l.line)
                 };
-                e.child(chip("Needs intent", color, line))
+                // About what is left for the title beside the whole of it.
+                let fits = 13usize.saturating_sub(2 * n.depth.saturating_sub(1));
+                let whole = n.title.chars().count() <= fits;
+                let word = if whole { "Needs intent" } else { "Intent?" };
+                e.child(chip(word, color, line))
             })
             .when(n.made && n.mark.is_none(), |e| {
                 let color = if front { l.on_accent } else { l.faint };

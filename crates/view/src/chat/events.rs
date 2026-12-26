@@ -460,14 +460,14 @@ impl Chat {
             Event::Heard => self.heard(false),
             // Most of it goes into the threads, so it shows once it is known what doesn't.
             Event::Delta { .. } if !self.noted.is_empty() => {}
-            Event::Delta { text } if self.drafts_apart => self.piece_apart(&text),
+            Event::Delta { text } if self.drafts_apart || self.in_tree => self.piece_apart(&text),
             Event::Delta { text } => self.piece(Body::Answer(text)),
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
                 let Some(mut text) = self.but_answers(text) else {
                     return self.written();
                 };
-                if self.drafts_apart {
+                if self.drafts_apart || self.in_tree {
                     text = but_draft(&text, false);
                 }
                 let at = self.at_work();
@@ -615,6 +615,8 @@ impl Chat {
                 turns,
                 why,
             }),
+            // What it is in the tree of intents is told by that.
+            Event::Intent { .. } if self.in_tree => {}
             Event::Intent { text, state, draft } => self.intent = Intent { text, state, draft },
             Event::Landed { how, why } => self.landed(&how, &why),
             Event::Aside { question, answer } => self.got_aside(question, answer),
@@ -744,6 +746,8 @@ impl Chat {
                 format!("Open {url} and enter the code {code} to sign in.")
             }),
             Event::SignedIn { login } => self.note(format!("Signed in as {login}.")),
+            // The call that did it lists them already.
+            Event::Note { text } if text.starts_with("Laid out ") && self.lists_laid() => {}
             Event::Note { text } => self.note(text),
             Event::Again => {
                 let half = |at: &usize| matches!(self.entries[*at].body, Body::Answer(_));
@@ -822,6 +826,12 @@ impl Chat {
     pub fn notes_are(&mut self, threads: Vec<Thread>) {
         self.notes = threads;
         self.notes_rev += 1;
+    }
+
+    /// Whether the last call laid out sessions with intents.
+    fn lists_laid(&self) -> bool {
+        let mut calls = self.entries.iter().rev().filter_map(Entry::call);
+        calls.next().is_some_and(|c| c.laid().is_some())
     }
 
     /// What the agent wrote without its answers to comments, which are kept with the line that

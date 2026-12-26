@@ -816,6 +816,7 @@ impl Shell {
             _ if c.session.is_some() => "session",
             _ if sent.is_some() => "pull",
             "Laid out" => "session",
+            "Progress" => "check",
             "" => picture_of(&c.tool),
             "Read" | "Reading" => "file",
             _ => "pen",
