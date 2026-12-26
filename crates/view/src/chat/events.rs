@@ -601,7 +601,13 @@ impl Chat {
             Event::Busy => {
                 if !self.busy {
                     self.since = self.now;
-                    self.turn_from = self.entries.last().map_or(0, |e| e.key);
+                    // Something may have been noted between the message and this.
+                    let near = self.entries.iter().rev().take_while(|e| {
+                        matches!(e.body, Body::User(_) | Body::Note(_) | Body::Error(_))
+                    });
+                    let first = near.filter(|e| matches!(e.body, Body::User(_))).last();
+                    let from = first.or(self.entries.last());
+                    self.turn_from = from.map_or(0, |e| e.key);
                 }
                 self.way_changes();
                 self.way = None;

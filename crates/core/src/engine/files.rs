@@ -14,8 +14,7 @@ use crate::core::{Branched, Fx, START, save_own};
 use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
 use crate::spending::Ledger;
 use crate::store::{
-    SessionInfo, is_full, list_sessions, load_about, now_ms, save_about, save_session,
-    session_dir,
+    SessionInfo, is_full, list_sessions, load_about, now_ms, save_about, save_session, session_dir,
 };
 use crate::text::first_line;
 use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
@@ -619,6 +618,8 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.copied(&core.session, b.rewind, at),
+            owed: Default::default(),
+            unfinished: Some(b.at.is_empty() && core.is_unfinished()),
             damaged: None,
         };
         let _ = save_session(&core.opts.home, &info);

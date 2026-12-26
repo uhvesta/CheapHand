@@ -2085,3 +2085,42 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
     assert!(gone.message.contains("There is no session no-such"));
     r.end(&f).await;
 }
+
+#[tokio::test]
+async fn what_an_agent_didnt_hear_before_its_session_was_closed_it_hears_after() {
+    let background = call(
+        "bash",
+        json!({"command": "echo one; sleep 60", "background": true}),
+    );
+    let script = Script::new([background, bash("sleep 60"), says("All in blue.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let o = OpenSession {
+        permissions: Some(Permissions::All),
+        ..r.new_session()
+    };
+    let id = f.client.open(&o).await.unwrap().session;
+    f.ready().await;
+    f.say(&id, "go").await;
+    f.until(|e| matches!(e, Event::ToolStart { args, .. } if args == "sleep 60"))
+        .await;
+    f.say(&id, "in blue").await;
+    let waits = |e: &Event, is: bool| matches!(e, Event::Queue { list, held } if *held == is && list.iter().any(|q| q.text == "in blue"));
+    f.until(|e| waits(e, false)).await;
+    f.client.close(&id).await.unwrap();
+    f.until(|e| matches!(e, Event::Stopped)).await;
+
+    f.seen.clear();
+    f.client.open(&r.again(&id)).await.unwrap();
+    f.until(|e| matches!(e, Event::Error { text, .. } if text.contains("wasn't finished")))
+        .await;
+    assert!(f.seen.iter().any(|(_, h)| waits(&h.event, true)));
+    f.say(&id, "please").await;
+    f.idle().await;
+    let sent = r.w.model.last("user", None);
+    assert!(sent.contains("in blue\nplease\n"), "{sent}");
+    assert!(sent.contains("`echo one; sleep 60`, ended when the session was closed"));
+    r.end(&f).await;
+}

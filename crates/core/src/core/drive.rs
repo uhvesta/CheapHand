@@ -61,6 +61,11 @@ const FAILED: &str = "The model failed.";
 const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
 const NOBODY: &str = "Nobody is there to answer. Decide it yourself, and say what you assumed.";
 
+/// Whether this only says which mode the session is in.
+pub(super) fn is_mode(notice: &str) -> bool {
+    notice.contains(PLAN) || notice.contains(AUTOPILOT)
+}
+
 /// What the model says to the harness when it is asked whether it is done.
 #[derive(Debug, PartialEq, Eq)]
 enum Word {
@@ -520,7 +525,16 @@ impl Core {
         if self.unsent.is_none() && self.goal.as_ref().is_some_and(paused) {
             return self.resume_goal(now, fx);
         }
-        let prompt = self.unsent.take().unwrap_or_else(|| aside(AGAIN));
+        let mut says = std::mem::take(&mut self.notices);
+        let unsent = self.unsent.take().map(|t| t + "\n\n");
+        if unsent.is_none() {
+            says.insert(0, AGAIN.to_owned());
+        }
+        let mut prompt = unsent.unwrap_or_default();
+        if !says.is_empty() {
+            prompt.push_str(&aside(&says.join("\n\n")));
+        }
+        let prompt = prompt.trim_end().to_owned();
         self.land_anew();
         self.go_on();
         self.begin(now, fx);

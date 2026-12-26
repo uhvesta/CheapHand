@@ -766,6 +766,8 @@ impl Chat {
         self.sought = None;
         self.early.clear();
         self.getting = 0;
+        self.stands_in = None;
+        self.cut_off = CutOff::default();
     }
 
     /// Asks for the folder and the settings again.
@@ -799,9 +801,11 @@ impl Chat {
         }
         self.gone = false;
         self.session.clear();
+        let cut_off = std::mem::take(&mut self.cut_off);
         let shown = std::mem::take(&mut self.entries);
         let title = std::mem::take(&mut self.title);
         self.open(&id);
+        self.cut_off = cut_off;
         if !id.is_empty() {
             (self.entries, self.title, self.stands_in) = (shown, title, Some(self.keys));
         }
@@ -875,9 +879,11 @@ impl Chat {
             Body::User(t) => Some(t.as_str()),
             _ => None,
         });
-        let mut known: Vec<_> = users.collect();
-        let mut back: Vec<_> = said
+        let waits = self.queue.iter().map(|q| q.text.as_str());
+        let mut known: Vec<_> = users.chain(waits).collect();
+        let back: Vec<_> = said
             .into_iter()
+            .chain(waited)
             .filter(|t| match known.iter().rposition(|k| k == t) {
                 Some(at) => {
                     known.remove(at);
@@ -886,7 +892,6 @@ impl Chat {
                 None => true,
             })
             .collect();
-        back.extend(waited);
         if !back.is_empty() {
             if let Some(why) = &mut self.later {
                 why.push_str(" What it hadn't come to is in the message box again.");

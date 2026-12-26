@@ -1122,6 +1122,60 @@ fn a_server_that_is_killed_takes_nothing_along() {
     assert_eq!(open.1["resume"], S);
 }
 
+/// What the session kept shows in it, and isn't in the message box as well.
+#[test]
+fn what_the_server_kept_of_a_turn_is_not_given_back() {
+    let user = |t: &str| Event::User { text: t.into() };
+    let note = |t: &str| Event::Note { text: t.into() };
+    let mut t = T::new();
+    t.on(user("first"));
+    t.on(note("There is no picture."));
+    t.on(Event::Busy);
+    t.on(user("kept"));
+    let list = vec![Queued {
+        id: 1,
+        text: "queued".into(),
+        ..Queued::default()
+    }];
+    let queue = |held| Event::Queue {
+        list: list.clone(),
+        held,
+    };
+    t.on(queue(false));
+    t.0.lost();
+    t.0.reconnect();
+    t.serve();
+    for e in [user("kept"), queue(true)] {
+        t.on(e);
+    }
+    t.on(Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: true,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    assert_eq!(t.0.draft(), "first");
+
+    // It is of no other session.
+    t.0.typed("", 0);
+    t.on(user("again"));
+    t.on(Event::Busy);
+    t.0.lost();
+    t.0.open("");
+    t.serve();
+    t.on(Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: false,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    });
+    assert_eq!(t.0.draft(), "");
+}
+
 /// A session that couldn't start gives back what waited for it, to be sent once that is mended.
 #[test]
 fn a_session_that_never_starts_keeps_no_message() {

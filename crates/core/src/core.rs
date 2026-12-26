@@ -50,7 +50,7 @@ use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::spending::{Charge, For, Ledger};
-use crate::store::{no_way_in, room_in, session_dir};
+use crate::store::{Owed, no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, next_paste};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
@@ -101,6 +101,8 @@ pub(crate) enum Ask {
         waited: bool,
     },
     Compact,
+    /// Whether a turn still runs, after it was stopped or this was asked so many times before.
+    Stopped(u8),
     /// How full the context is, to know it before the next message or to show it. The runtime can
     /// only tell once the session's tools are in place.
     Tools {
@@ -492,6 +494,10 @@ pub(crate) struct Core {
     /// What it said to the running turn and the model hasn't come to. The runtime drops that where
     /// the turn is stopped.
     steered: Vec<String>,
+    /// The prompt that a turn began with, until it is in the conversation.
+    begins: Option<String>,
+    /// How many the runtime hasn't said it has. A stop that comes before it has one doesn't stop it.
+    sending: usize,
     timers: Vec<Timer>,
     tasks: Vec<TaskInfo>,
     ids: u64,
@@ -541,8 +547,17 @@ pub(crate) struct Core {
     unkept: Option<(PathBuf, String)>,
     /// It was read back, and its last turn never came to an answer.
     unfinished: bool,
+    /// It can't be, by the session's record, which knows of a stop.
+    pub was_over: bool,
+    /// The user was told so, and nothing was said since.
+    cut_off: bool,
     last_answer: String,
 }
+
+/// How often it is asked whether a turn is over, so that word of its end has time to come.
+const MOST_ASKED: u8 = 3;
+const UNHEARD: &str =
+    "The model hadn't read your last message yet. It goes along with the next one.";
 
 /// The mark around what the harness says in a message of the user's.
 const OPEN: &str = "<harness>";
@@ -804,6 +819,7 @@ impl Core {
             Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
             Command::Abort => {
                 self.force_no_more();
+                self.stops();
                 self.abort(fx);
             }
             Command::Model { id, effort } => {
@@ -992,6 +1008,7 @@ impl Core {
         self.retried = false;
         self.failed = false;
         self.unanswered = false;
+        self.cut_off = false;
         self.turn_from = now;
         self.ended.clear();
         fx.events.push(Event::Busy);
@@ -1015,6 +1032,8 @@ impl Core {
         self.sent.clone_from(&prompt);
         if steer {
             self.steered.push(prompt.clone());
+        } else {
+            self.begins = Some(prompt.clone());
         }
         let files = self.pictures(&prompt);
         let mut params =
@@ -1022,16 +1041,22 @@ impl Core {
         if !files.is_empty() {
             params["attachments"] = files.into();
         }
+        self.sending += 1;
         fx.call("session.send", self.of(params), Ask::Send);
     }
 
     /// The session can go on.
     fn flush_waiting(&mut self, now: u64, fx: &mut Fx) {
         // A message is a way on too.
-        if std::mem::take(&mut self.again) && !self.has_line() {
+        if std::mem::take(&mut self.again) && !self.has_next() {
             return self.retry(now, fx);
         }
-        if std::mem::take(&mut self.unfinished) && !self.has_line() && !self.opts.child {
+        if std::mem::take(&mut self.unfinished)
+            && !self.was_over
+            && !self.has_next()
+            && !self.opts.child
+        {
+            self.cut_off = true;
             fx.failed(
                 "The last turn wasn't finished.\nGo on with /retry.",
                 Way::Retry,
@@ -1044,6 +1069,12 @@ impl Core {
         fx.kill = true;
         if self.busy {
             self.stopping = true;
+        }
+        let own = |p: &&String| !said(p).is_empty();
+        let own: Vec<_> = self.parked.iter().filter(own).cloned().collect();
+        if !own.is_empty() {
+            let before = self.unsent.take().into_iter();
+            self.unsent = Some(before.chain(own).collect::<Vec<_>>().join("\n\n"));
         }
         self.parked.clear();
         for id in std::mem::take(&mut self.questions) {
@@ -1065,11 +1096,87 @@ impl Core {
             return;
         }
         if self.running {
-            fx.call("session.abort", self.of(json!({})), Ask::Other);
+            self.stop_turn(fx);
         } else {
             // A goal is being checked or a summary written, and no turn runs that could end.
             self.turn_over(true, self.turn_from, fx);
         }
+    }
+
+    /// Stops the turn once the runtime has what it was given.
+    fn stop_turn(&self, fx: &mut Fx) {
+        if self.sending == 0 {
+            fx.call("session.abort", self.of(json!({})), Ask::Stopped(0));
+        }
+    }
+
+    /// The runtime has a prompt.
+    pub(super) fn was_sent(&mut self, fx: &mut Fx) {
+        self.sending = self.sending.saturating_sub(1);
+        if self.stopping && self.running && self.stage == Stage::None {
+            self.stop_turn(fx);
+        }
+    }
+
+    /// The runtime says when a turn that was stopped is over, but not where it had yet to begin.
+    pub(super) fn is_stopped(&mut self, r: &Value, times: u8, now: u64, fx: &mut Fx) {
+        if !self.stopping || !self.running || self.stage != Stage::None {
+        } else if times < MOST_ASKED {
+            let ask = Ask::Stopped(times + 1);
+            fx.call("session.metadata.isProcessing", self.of(json!({})), ask);
+        } else if r.get("processing") == Some(&json!(false)) {
+            self.never_began(fx);
+            self.turn_over(true, now, fx);
+        }
+    }
+
+    /// Keeps what the turn began with, if it never got into the conversation.
+    pub(super) fn never_began(&mut self, fx: &mut Fx) {
+        if let Some(p) = self.begins.take().filter(|p| !said(p).is_empty()) {
+            if !self.failed {
+                fx.note(UNHEARD);
+            }
+            self.unsent = Some(p);
+        }
+    }
+
+    /// What the agent didn't hear yet, for whoever opens the session next.
+    pub fn owed(&self) -> Owed {
+        let own = |p: &&String| !said(p).is_empty();
+        let said = { self.unsent.iter() }
+            .chain(&self.begins)
+            .chain(&self.parked)
+            .filter(own);
+        // Its mode is told anew.
+        let lasts = |n: &&String| !drive::is_mode(n);
+        let mut notices: Vec<_> = self.notices.iter().filter(lasts).cloned().collect();
+        notices.extend(self.tasks.iter().map(|t| {
+            let log = match t.log.as_str() {
+                "" => String::new(),
+                log => format!(" Its output until then is in {log}."),
+            };
+            format!(
+                "The background command {}, `{}`, ended when the session was closed.{log}",
+                t.id, t.command
+            )
+        }));
+        Owed {
+            said: said.cloned().collect(),
+            waits: self.own_words(),
+            notices,
+        }
+    }
+
+    /// Takes up what an earlier run of the session still owed its agent.
+    pub fn owes(&mut self, o: Owed) {
+        self.unsent = Some(o.said.join("\n\n")).filter(|s| !s.is_empty());
+        self.notices.extend(o.notices);
+        self.waits_again(o.waits);
+    }
+
+    /// Whether the last turn is at work or failed.
+    pub fn is_unfinished(&self) -> bool {
+        self.busy || self.failed || self.cut_off || (self.unfinished && !self.was_over)
     }
 
     pub(super) fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {

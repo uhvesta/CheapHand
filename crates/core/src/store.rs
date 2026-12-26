@@ -73,6 +73,24 @@ impl Origin {
     }
 }
 
+/// What a session's agent is still to hear with the next message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Owed {
+    /// Messages of the user's that show as said, as the model was to get them.
+    pub said: Vec<String>,
+    /// Those that still waited.
+    pub waits: Vec<String>,
+    /// What the harness has to say.
+    pub notices: Vec<String>,
+}
+
+impl Owed {
+    fn is_none(&self) -> bool {
+        self.said.is_empty() && self.waits.is_empty() && self.notices.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionInfo {
@@ -105,6 +123,12 @@ pub struct SessionInfo {
     /// What its agent is to hear with the first message, while none was sent.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hears: String,
+    /// What was said and noted that its agent didn't hear before it was closed.
+    #[serde(skip_serializing_if = "Owed::is_none")]
+    pub owed: Owed,
+    /// Its last turn was at work or failed, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<bool>,
     #[serde(flatten)]
     pub origin: Origin,
     /// Its record, if that can't be read, and then little of the rest is known.

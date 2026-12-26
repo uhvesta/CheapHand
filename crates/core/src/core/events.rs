@@ -457,6 +457,7 @@ impl Core {
             "user.message" => {
                 let text = data.text("content");
                 self.steered.retain(|p| !text.contains(p.as_str()));
+                self.begins.take_if(|p| text.contains(p.as_str()));
                 self.reads(data, now, fx);
             }
             "model.call_failure" => {
@@ -503,6 +504,7 @@ impl Core {
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
                 self.steered.clear();
+                self.begins = None;
                 let stopped = data.flag("aborted") && (self.stopping || !self.failed);
                 self.turn_over(stopped, now, fx)
             }
@@ -517,6 +519,10 @@ impl Core {
             "session.error" => {
                 self.failed = true;
                 self.writing = false;
+                // Without a sign-in it takes the message, and says no before it writes that down.
+                if data.text("errorType") == "authentication" {
+                    self.never_began(fx);
+                }
                 let (text, way) = explain(data, &self.opts);
                 fx.failed(text, way);
                 // The runtime would leave the turn hanging, and all that is said to it after that.

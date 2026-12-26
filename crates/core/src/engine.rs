@@ -58,7 +58,7 @@ use crate::skills::{INTENT, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
-    Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
+    Origin, Owed, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
     now_ms, open_log, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
@@ -246,6 +246,8 @@ struct Engine {
     /// When something was last done in it. To open it and look isn't.
     used: u64,
     in_turn: bool,
+    /// What its record says that the agent didn't hear yet.
+    owed: Owed,
     agent: String,
     from: Instant,
 
@@ -581,6 +583,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             .unwrap_or(if known.is_some() { old.mode } else { c.mode }),
     );
     core.own = load_own(&c.home, &s.resume);
+    core.was_over = old.unfinished == Some(false);
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
     }
@@ -598,7 +601,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         .collect();
     let files = Files::new(&c, &root, turns);
     let ledger = Ledger::load(&c.home, &s.resume);
-    if ledger.is_none() && old.origin.how == FROM_CLI {
+    core.owes(old.owed.clone());
+    if ledger.is_none() && old.origin.how == FROM_CLI && old.owed.notices.is_empty() {
         core.learn(TOLD.to_owned());
     }
     core.recall_usage(match (ledger, &known) {
@@ -667,6 +671,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             created,
             used,
             in_turn: false,
+            owed: old.owed,
             agent,
             from: Instant::now(),
             inbox,
@@ -1228,6 +1233,12 @@ impl Engine {
             Box::pin(self.start_again(&fx.start_without)).await;
         }
         // A session with nothing in it isn't worth listing.
+        let owed = mine.then(|| self.core.owed());
+        let owes = owed.filter(|o| *o != self.owed);
+        let save = save || owes.is_some();
+        if let Some(o) = owes {
+            self.owed = o;
+        }
         if mine && save && !self.core.title.is_empty() {
             self.save();
         }
@@ -1260,6 +1271,8 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
+            owed: self.owed.clone(),
+            unfinished: Some(core.is_unfinished()),
             damaged: None,
         };
         match save_session(&core.opts.home, &info) {
