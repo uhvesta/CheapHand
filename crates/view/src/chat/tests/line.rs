@@ -1,6 +1,6 @@
 //! What waits, and what becomes of it here.
 
-use cheaphand_protocol::{Queued, Waits};
+use cheaphand_protocol::{Queued, TaskInfo, Waits};
 
 use super::*;
 
@@ -308,4 +308,40 @@ fn it_says_what_is_waited_for_and_what_sending_now_stops() {
         says(&t),
         "Waits for the summary, sends now, without the summary"
     );
+}
+
+#[test]
+fn nobody_waits_for_an_agent_in_the_background() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.line_is(vec![waits(1, "one", Waits::Step)]);
+    for id in ["a", "b"] {
+        t.on(Event::ToolStart {
+            id: id.into(),
+            tool: "agent".into(),
+            args: "play".into(),
+        });
+    }
+    t.on(Event::Tasks {
+        list: vec![TaskInfo {
+            id: "agent-1".into(),
+            call: "a".into(),
+            ..TaskInfo::default()
+        }],
+    });
+    let mut end = |id: &str, output: &str| {
+        t.on(Event::ToolEnd {
+            id: id.into(),
+            ok: true,
+            output: output.into(),
+            ms: 1,
+        });
+        t.0.waits_for()
+    };
+    let (why, now) = end("a", "at work as agent-1; you are told when it is done");
+    assert_eq!(why, "Waits for the agent to finish");
+    assert_eq!(now, "sends now, the 2 agents go on");
+    let (why, now) = end("b", "agent done, 0 commands");
+    assert_eq!(why, "Waits for the model's next step");
+    assert_eq!(now, "sends now, the agent goes on");
 }

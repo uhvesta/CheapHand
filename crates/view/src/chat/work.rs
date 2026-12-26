@@ -6,7 +6,7 @@ use cheaphand_text::{first_line, plural};
 
 use super::lists::when;
 use super::{Ask, Chat, Effect};
-use crate::brief::{doing, so_long};
+use crate::brief::{doing, so_long, steps_of};
 use crate::entry::{Call, CallState, Entry, Step, SubAgent};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_command;
@@ -166,7 +166,9 @@ impl Chat {
     fn agents_of(&self, a: &Of<'_>, depth: usize, out: &mut Vec<Item>) {
         if a.sub.works {
             let now = doing(a.steps, a.state);
-            let mut label = format!("{}{}", "  ".repeat(depth), a.sub.title_or(a.task));
+            // Blanks at the begin of a line of a menu are cut off.
+            let mark = if depth > 0 { "↳ " } else { "" };
+            let mut label = format!("{}{}", mark.repeat(depth), a.sub.title_or(a.task));
             if !a.sub.name.is_empty() {
                 label.push_str(&format!(" ({})", a.sub.name));
             }
@@ -244,7 +246,7 @@ impl Chat {
                 CallState::Done
             };
             let how = if aborted { "stopped" } else { "done" };
-            let steps = plural(c.steps.len(), "command");
+            let steps = steps_of(&c.steps);
             c.output = format!("{}\nagent {how}, {steps}", c.output.trim_end());
             if c.since > 0 {
                 c.ms = now.saturating_sub(c.since);

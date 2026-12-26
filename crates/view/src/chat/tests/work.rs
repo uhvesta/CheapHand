@@ -229,6 +229,26 @@ fn one_in_the_background_is_at_work_after_its_call() {
 }
 
 #[test]
+fn one_under_another_shows_where_it_stands_and_is_no_command() {
+    let mut t = T::new();
+    t.on(start("a", "agent", "Look"));
+    t.by("a", start("b", "agent", "Read"));
+    t.on(tasks(&[("agent-1", "a", "")]));
+    t.on(end(
+        "a",
+        true,
+        "at work as agent-1; you are told when it is done",
+    ));
+    t.0.command("tasks");
+    let all = listed(&t);
+    assert!(all[0].starts_with("Agents | Look |") && all[1].starts_with("Agents | ↳ Read |"));
+    t.by("a", end("b", true, "agent done, 0 commands"));
+    t.by("a", Event::Idle { aborted: false });
+    let c = t.0.entries.iter().find_map(Entry::call).unwrap();
+    assert!(c.brief().note.starts_with("agent done, 1 step"));
+}
+
+#[test]
 fn a_sub_agent_is_talked_to_in_its_own_conversation() {
     let t = busy();
     let mut c = t.0.conversation_of(S, "a");

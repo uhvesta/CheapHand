@@ -6,7 +6,7 @@ use cheaphand_text::{
 };
 use cheaphand_view::{
     Body, Brief, Call, CallState, DiffPainter, Entry, Painter, Shown, Step, Table, Token, clean,
-    guess, lang_of, plain_command, tail_lines,
+    guess, lang_of, plain_command, steps_of, tail_lines,
 };
 
 use crate::line::{
@@ -689,7 +689,7 @@ fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
         steps.len().saturating_sub(FEW_STEPS)
     };
     if from > 0 {
-        let text = format!("… {} before", plural(from, "command"));
+        let text = format!("… {} before", steps_of(steps[..from].iter().map(|s| s.1)));
         ls.push(Line::of(text, FAINT));
     }
     for (depth, s) in &steps[from..] {

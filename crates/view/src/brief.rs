@@ -386,6 +386,16 @@ pub(crate) fn doing(steps: &[Step], state: CallState) -> String {
     }
 }
 
+/// How many steps these are of a sub-agent, called commands where they are nothing else.
+pub fn steps_of<'a>(steps: impl IntoIterator<Item = &'a Step>) -> String {
+    let (mut n, mut others) = (0, false);
+    for s in steps {
+        n += 1;
+        others |= s.tool != "bash";
+    }
+    plural(n, if others { "step" } else { "command" })
+}
+
 /// What is told first of what a tool was given, where the tool is none that is known here.
 const TELLING: [&str; 16] = [
     "title",

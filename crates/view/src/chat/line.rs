@@ -143,6 +143,8 @@ impl Chat {
             n => format!("the {n} {one}s"),
         };
         let (a, c) = (agents.len(), commands.len());
+        // The turn goes on without those in the background.
+        let waited = agents.iter().filter(|a| !a.sub.apart).count();
         let goes = if a == 1 { "goes" } else { "go" };
         let now = match (a, c) {
             (0, 0) => "sends now".to_owned(),
@@ -154,14 +156,14 @@ impl Chat {
                 some(a, "agent"),
             ),
         };
-        let why = match (a, c) {
+        let why = match (waited, c) {
             _ if !next => "Waits for the turn to end".to_owned(),
             (0, 0) => "Waits for the model's next step".to_owned(),
             (0, _) => format!("Waits for {} to finish", some(c, "command")),
-            (_, 0) => format!("Waits for {} to finish", some(a, "agent")),
+            (_, 0) => format!("Waits for {} to finish", some(waited, "agent")),
             _ => format!(
                 "Waits for {} and {} to finish",
-                some(a, "agent"),
+                some(waited, "agent"),
                 some(c, "command")
             ),
         };

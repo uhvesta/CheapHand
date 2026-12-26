@@ -18,7 +18,7 @@ pub mod settings;
 mod show;
 mod spending;
 
-pub use brief::{Brief, Piece};
+pub use brief::{Brief, Piece, steps_of};
 pub use chat::{
     Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which, app_link,
     since,
