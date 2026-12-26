@@ -8,6 +8,9 @@ use std::ops::Range;
 pub(super) const LONG: usize = 2000;
 /// A part goes on for at least this long.
 const LEAST: usize = 1000;
+/// A paragraph longer than this is cut between two words: to paint one takes as long as its length
+/// times its lines, which for a megabyte is a minute.
+const PARAGRAPH: usize = 6000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Part {
@@ -43,7 +46,7 @@ pub(super) fn parts_of(t: &str) -> Vec<Part> {
     let mut cuts = vec![0];
     let mut fence: Option<(char, usize)> = None;
     let (mut empty, mut opens) = (false, true);
-    let mut at = 0;
+    let (mut at, mut before) = (0, "");
     for full in t.split_inclusive('\n') {
         let line = full.trim_end();
         let inner = line.trim_start();
@@ -58,14 +61,25 @@ pub(super) fn parts_of(t: &str) -> Vec<Part> {
             if line.starts_with('<') || line.starts_with('[') && line.contains("]:") {
                 return vec![part(t, 0..t.len())];
             }
-            if empty && !opens && at - cuts[cuts.len() - 1] >= LEAST && begins(line) {
+            let so_far = at - cuts[cuts.len() - 1];
+            let table = line.starts_with('|') || before.starts_with('|');
+            let goes_on = !empty && !table && so_far >= PARAGRAPH;
+            if (empty && !opens && so_far >= LEAST || goes_on) && begins(line) {
                 cuts.push(at);
+            }
+            let mut rest = full;
+            while !table && rest.len() > PARAGRAPH {
+                let most = rest.floor_char_boundary(PARAGRAPH);
+                let to = rest[..most].rfind(' ').map_or(most, |i| i + 1);
+                rest = &rest[to..];
+                cuts.push(at + full.len() - rest.len());
             }
             if let Some(m) = mark.filter(|_| long >= 3) {
                 fence = Some((m, long));
             }
         }
         empty = line.is_empty();
+        before = line;
         if !empty {
             // A heading stays with what is under it.
             opens = fence.is_none() && heading(line) > 0;
@@ -117,6 +131,32 @@ mod tests {
             let n = some.len() - 1;
             assert_eq!(some[..n], whole[..n], "{:?}", &t[..to]);
         }
+    }
+
+    #[test]
+    fn a_paragraph_without_an_end_is_cut_too() {
+        let short = |t: &str| {
+            let all = parts_of(t);
+            assert_eq!(all.last().unwrap().range.end, t.len());
+            assert!(
+                all.iter()
+                    .all(|p| (1..=PARAGRAPH + 100).contains(&p.range.len()))
+            );
+            // The parts stay while it goes on.
+            for to in (0..t.len()).step_by(997).filter(|i| t.is_char_boundary(*i)) {
+                let some = parts_of(&t[..to]);
+                let n = some.len() - 1;
+                assert_eq!(some[..n], all[..n]);
+            }
+        };
+        short(&"é".repeat(20_000));
+        short(&"some words ".repeat(5000));
+        short(&"a line, and no empty one\n".repeat(3000));
+        let words = "some words ".repeat(5000);
+        let at = parts_of(&words)[0].range.end;
+        assert_eq!(&words[at - 1..at], " ");
+        let table = format!("| a |\n|--|\n{}", "| 1 |\n".repeat(5000));
+        assert_eq!(parts_of(&table).len(), 1);
     }
 
     #[test]
