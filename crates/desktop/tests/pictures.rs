@@ -291,6 +291,10 @@ fn what_a_turn_took_shows_when_you_point_at_its_end() {
     });
     s.check("turn-cost-always");
     let shown = s.image();
+    // A click on the sum asks for all of it.
+    s.click(1015., 718.);
+    assert_eq!(s.asked("session.usage").len(), 1);
+    s.point(20., 700.);
     // Without it, it shows to who points there.
     s.set("show_credits", "false");
     s.happened("", Event::Settings.into());
