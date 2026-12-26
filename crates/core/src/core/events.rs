@@ -109,22 +109,38 @@ fn agent_of(data: &Value) -> Option<Event> {
     })
 }
 
-fn tool_start(data: &Value) -> Event {
-    let tool = data.text("toolName");
-    let args = data.at("arguments");
-    let shown = match tool {
+/// What a call of cheaphand's own tools shows.
+fn of_call(tool: &str, args: &Value) -> String {
+    match tool {
         "bash" if !args.text("command").is_empty() => args.text("command").to_owned(),
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
         "ask" => args.text("question").to_owned(),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
         "progress" if args.is_object() => of_progress(args),
+        "sessions" if args.is_object() => {
+            let said = [args.text("find"), args.text("session")];
+            let said = said.into_iter().filter(|s| !s.is_empty());
+            said.collect::<Vec<_>>().join(" in ")
+        }
         _ if args.is_null() => String::new(),
         _ => args.to_string(),
-    };
+    }
+}
+
+/// A call as it is shown, whichever program made it: the tool, and what it was asked.
+pub(crate) fn tool_line(tool: &str, args: &Value) -> (String, String) {
+    match of_the_cli(tool, args) {
+        Some((tool, shown)) => (tool.to_owned(), shown),
+        None => (tool.to_owned(), of_call(tool, args)),
+    }
+}
+
+fn tool_start(data: &Value) -> Event {
+    let tool = data.text("toolName");
     Event::ToolStart {
         id: data.text("toolCallId").to_owned(),
         tool: tool.to_owned(),
-        args: shown,
+        args: of_call(tool, data.at("arguments")),
     }
 }
 

@@ -12,6 +12,7 @@ use super::{Engine, Inbox};
 use crate::core::{BY_USER, JobDone, JobSpec, Runner, Started, Work};
 use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
+use crate::past::look;
 use crate::review_base::SESSION;
 use crate::sandbox::Sandbox;
 use crate::sending::{SENDS, sends_of};
@@ -164,6 +165,10 @@ impl Engine {
             let f = f.clone();
             return self.start_file_job(who, spec, f);
         }
+        if let Work::Look { find, session } = &spec.work {
+            let ask = (find.clone(), session.clone());
+            return self.start_look(who, spec, ask);
+        }
         let (cwd, roots) = (core.ground.cwd.clone(), core.ground.roots.clone());
         let busy = self.jobs.values().filter(|j| j.task.is_some()).count() >= MOST_TASKS;
         if spec.background && busy {
@@ -253,6 +258,39 @@ impl Engine {
         if background {
             self.go_on(job, "").await;
         }
+    }
+
+    /// Looks into other sessions, beside everything else.
+    fn start_look(&mut self, who: &str, spec: JobSpec, (find, session): (String, String)) {
+        self.count += 1;
+        let job = self.count;
+        let (env, home) = (self.env.clone(), self.c.home.clone());
+        let (own, inbox) = (who.to_owned(), self.inbox.clone());
+        let from = Instant::now();
+        tokio::task::spawn_blocking(move || {
+            let did = look(&env, &home, &own, &find, &session);
+            let ok = did.is_ok();
+            let d = JobDone {
+                text: did.unwrap_or_else(|why| why),
+                ok,
+                ms: from.elapsed().as_millis() as u64,
+                ..JobDone::default()
+            };
+            let news = News::Done(d);
+            let _ = inbox.send(Inbox::News { job, news });
+        });
+        self.jobs.insert(
+            job,
+            Running {
+                who: who.to_owned(),
+                spec,
+                from,
+                log: PathBuf::new(),
+                // There is nothing to end: what comes after a stop is not heard.
+                control: mpsc::unbounded_channel().0,
+                task: None,
+            },
+        );
     }
 
     /// Puts work on a file behind what there is.

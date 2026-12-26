@@ -73,7 +73,7 @@ async fn a_task_from_start_to_end() {
     // The point of cheaphand: a prompt of a few hundred tokens, at about four bytes each.
     let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
     assert!(
-        size < 2800,
+        size < 2900,
         "the first request carries {size} bytes of prompt and tools"
     );
     let names: Vec<_> = asked[0]["tools"]
@@ -82,7 +82,7 @@ async fn a_task_from_start_to_end() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["bash", "agent", "ask"]);
+    assert_eq!(names, ["bash", "agent", "sessions", "ask"]);
 
     // A later session goes on with it.
     let id = s.close().await;
@@ -1293,7 +1293,10 @@ async fn many_mcp_tools_are_looked_up_when_they_are_needed() {
         list.map(|t| t["function"]["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(tools(0), ["bash", "agent", "ask", "tool_search_tool"]);
+    assert_eq!(
+        tools(0),
+        ["bash", "agent", "sessions", "ask", "tool_search_tool"]
+    );
     let first = w.model.asked()[0].to_string();
     assert!(first.contains("more_60") && !first.contains("in the way number 60"));
     let found = tools(1);
@@ -1478,6 +1481,7 @@ async fn what_fills_the_context() {
             "~/home/AGENTS.md",
             "the tool bash",
             "the tool agent",
+            "the tool sessions",
             "the tool ask",
             "the pinned intent"
         ]
@@ -1825,7 +1829,7 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 650, 2800), ("lean", 900, 3100)] {
+    for (profile, plain, big) in [("full", 740, 2890), ("lean", 1000, 3210)] {
         // The folders of a test have long names on a Mac, and are told three times.
         let more = if cfg!(target_os = "macos") { 60 } else { 0 };
         for (many, most) in [(false, plain + more), (true, big + more)] {

@@ -1499,3 +1499,47 @@ fn a_server_that_fails_is_told_of_once() {
     p.event("session.mcp_server_status_changed", is("failed"));
     assert_eq!(told(&p), 2);
 }
+
+/// It goes as reading a file does, whatever the mode, but for rules and for what isn't the user's
+/// word.
+#[test]
+fn looking_into_other_sessions_asks_only_where_a_rule_says_so() {
+    let look = |mode, permissions, rule: Option<(Verdict, &str)>, told: bool| {
+        let mut p = Play::new(|_| {});
+        (p.core.mode, p.core.permissions) = (mode, permissions);
+        if let Some((v, rule)) = rule {
+            p.core.rules.add(v, rule, Keep::Session).unwrap();
+        }
+        p.say("go");
+        p.turn("go");
+        p.core.guest = told;
+        p.fx = Fx::default();
+        call_tool(&mut p, "1", "sessions", json!({"find": "the tap"}));
+        let asked = p.events.iter().find_map(|e| match e {
+            Event::Permission { tool, detail, .. } => Some(format!("{tool}: {detail}")),
+            _ => None,
+        });
+        (p.fx.permits.first().map(|x| x.1), asked)
+    };
+    let (ask, chat) = (Permissions::Ask, AgentMode::Chat);
+    for (mode, permissions) in [
+        (chat, ask),
+        (AgentMode::Plan, ask),
+        (chat, Permissions::Auto),
+        (chat, Permissions::Never),
+    ] {
+        assert_eq!(look(mode, permissions, None, false), (Some(true), None));
+    }
+    for name in ["session", "sessions"] {
+        let deny = Some((Verdict::Deny, name));
+        assert_eq!(look(chat, Permissions::All, deny, false).0, Some(false));
+    }
+    let asked = Some("session: Looks for this in your other sessions: the tap".to_owned());
+    let rule = Some((Verdict::Ask, "session"));
+    assert_eq!(
+        look(chat, Permissions::All, rule, false),
+        (None, asked.clone())
+    );
+    assert_eq!(look(chat, Permissions::Never, rule, false).0, Some(false));
+    assert_eq!(look(chat, Permissions::All, None, true), (None, asked));
+}

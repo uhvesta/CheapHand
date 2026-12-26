@@ -110,6 +110,8 @@ impl Engine {
             "" => first_line(&spec.task, 60),
             title => first_line(title, 60),
         };
+        // The runtime's own would be made of what was said last.
+        core.named = true;
         core.model = Some(spec.model.clone())
             .into_iter()
             .chain(kind.map(|k| k.model))

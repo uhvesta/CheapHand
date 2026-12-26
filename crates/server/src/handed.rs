@@ -9,7 +9,6 @@ use cheaphand_core::{
 use cheaphand_protocol::{Command, Event, Happened, RpcError, Verdict};
 use tokio::sync::mpsc;
 
-use crate::between::end_of;
 use crate::hub::{Hub, Note};
 use crate::live::{Live, is_theirs, says};
 use crate::tree;
@@ -23,6 +22,19 @@ pub(crate) struct Handed {
     pub by: String,
     /// That engine is letting go of it.
     pub leaves: bool,
+}
+
+/// How much of the end of a conversation an agent gets that asks what was said last.
+const END: usize = 3000;
+
+/// The end of a conversation, from the beginning of what somebody said.
+fn end_of(text: &str) -> &str {
+    if text.len() <= END {
+        return text;
+    }
+    let from = text.ceil_char_boundary(text.len() - END);
+    let end = &text[from..];
+    end.find("\n\n").map_or(end, |at| &end[at + 2..])
 }
 
 impl Hub {

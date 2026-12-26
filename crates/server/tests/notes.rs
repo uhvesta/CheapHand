@@ -463,7 +463,7 @@ async fn a_question_is_answered_by_another_chat_at_once() {
         "{saw}"
     );
     let tools: Vec<_> = its["tools"].as_array().unwrap().iter().collect();
-    assert_eq!(tools.len(), 5, "{tools:?}");
+    assert_eq!(tools.len(), 6, "{tools:?}");
     // The session's agent hears nothing of it, and nothing waits to be sent.
     let heard = |a: &Value| a["model"] != "quick" && a.to_string().contains("why two?");
     assert!(!r.w.model.asked().iter().any(heard));

@@ -202,7 +202,7 @@
 /kinds ask
     always: [@ask: 6 lines, Model]
 /kinds side tools
-    always: [Tools: Side chats: 9 lines, ✓ read]
+    always: [Tools: Side chats: 10 lines, ✓ read]
 /kinds side effort low
     always: [Side chats: 7 lines, Model]
 /kinds side effort
