@@ -105,11 +105,16 @@ fn name_of(title: &str) -> String {
 }
 
 /// Makes a folder for an item of the todo tree, named by its title, in the folder of the item above
-/// it if there is one.
+/// it if there is one. Those that are `taken` belong to other items, though they may be gone.
 ///
 /// # Errors
 /// If there can't be one.
-pub fn make_item_space(home: &Path, above: Option<&Path>, title: &str) -> io::Result<PathBuf> {
+pub fn make_item_space(
+    home: &Path,
+    above: Option<&Path>,
+    title: &str,
+    taken: impl Fn(&Path) -> bool,
+) -> io::Result<PathBuf> {
     let name = match (name_of(title), above) {
         (n, None) if n.is_empty() => return make_space(home),
         (n, _) if n.is_empty() => "item".to_owned(),
@@ -123,6 +128,9 @@ pub fn make_item_space(home: &Path, above: Option<&Path>, title: &str) -> io::Re
         } else {
             format!("{name}-{n}")
         });
+        if taken(&at) {
+            continue;
+        }
         match fs::create_dir(&at) {
             Ok(()) => return Ok(at),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
