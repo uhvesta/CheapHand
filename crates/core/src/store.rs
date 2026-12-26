@@ -434,6 +434,9 @@ pub fn log_path(home: &Path, name: &str) -> PathBuf {
 const MOST_LOG: u64 = 1_048_576;
 /// How long the whole output of a command stays after it was too long for the model.
 const OUTPUT_STAYS: Duration = Duration::from_secs(14 * 86_400);
+/// Most of all that output together, but for that of the last day, which may still be written.
+const MOST_OUTPUT: u64 = 1_073_741_824;
+const DAY: Duration = Duration::from_secs(86_400);
 
 /// Opens a log to add to. One that has grown long is put aside first.
 pub fn open_log(home: &Path, name: &str) -> io::Result<File> {
@@ -451,23 +454,28 @@ pub fn open_log(home: &Path, name: &str) -> io::Result<File> {
         .open(path)
 }
 
-/// Removes the output that commands left behind weeks ago.
+/// Removes the output that commands left behind weeks ago, and the oldest where it is too much.
 pub fn sweep_output(home: &Path) {
     let dirs = fs::read_dir(home.join("sessions"))
         .into_iter()
         .flatten()
         .flatten();
-    for f in dirs
-        .filter_map(|d| fs::read_dir(d.path()).ok())
+    let files = dirs.filter_map(|d| fs::read_dir(d.path()).ok()).flatten();
+    let mut all: Vec<_> = files
         .flatten()
-        .flatten()
-    {
-        let old = f
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > OUTPUT_STAYS));
-        if old && f.file_name().to_string_lossy().starts_with("output-") {
-            let _ = fs::remove_file(f.path());
+        .filter(|f| f.file_name().to_string_lossy().starts_with("output-"))
+        .filter_map(|f| {
+            let m = f.metadata().ok()?;
+            let age = m.modified().ok()?.elapsed().unwrap_or_default();
+            Some((age, m.len(), f.path()))
+        })
+        .collect();
+    all.sort_unstable();
+    let mut sum = 0;
+    for (age, size, path) in all {
+        sum += size;
+        if age > OUTPUT_STAYS || age > DAY && sum > MOST_OUTPUT {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -514,6 +522,38 @@ mod tests {
         assert_eq!((read(mark(2), 5), read(None, 6)), (4, 6));
         known.keep(0, |_| false);
         assert_eq!(read(mark(2), 7), 7);
+    }
+
+    #[test]
+    fn old_output_goes_and_too_much_of_it_too() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("sessions/s");
+        fs::create_dir_all(&dir).unwrap();
+        // None of it is on the disk.
+        let put = |name: &str, days: u32, size: u64| {
+            let f = File::create(dir.join(name)).unwrap();
+            f.set_len(size).unwrap();
+            f.set_modified(SystemTime::now() - DAY * days).unwrap();
+        };
+        put("output-1-1.txt", 0, MOST_OUTPUT);
+        put("output-1-2.txt", 0, MOST_OUTPUT);
+        put("output-2-1.txt", 3, 5);
+        put("said.md", 90, MOST_OUTPUT);
+        sweep_output(t.path());
+        let left = || {
+            let all = fs::read_dir(&dir).unwrap();
+            let mut all: Vec<_> = all.map(|f| f.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(left(), ["output-1-1.txt", "output-1-2.txt", "said.md"]);
+        fs::remove_file(dir.join("output-1-1.txt")).unwrap();
+        put("output-1-2.txt", 2, MOST_OUTPUT / 2);
+        put("output-3-1.txt", 4, MOST_OUTPUT / 4);
+        put("output-4-1.txt", 5, MOST_OUTPUT / 2);
+        put("output-5-1.txt", 15, 5);
+        sweep_output(t.path());
+        assert_eq!(left(), ["output-1-2.txt", "output-3-1.txt", "said.md"]);
     }
 
     #[test]
