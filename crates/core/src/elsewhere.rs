@@ -253,7 +253,11 @@ fn copy_events(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<(Strin
         }
         let kind = |k: &str| line.starts_with(format!("{{\"type\":\"{k}\"").as_bytes());
         if first || kind("session.model_change") || kind("session.resume") {
-            let mut v: Value = serde_json::from_slice(&line)?;
+            let mut v = match serde_json::from_slice(&line) {
+                Err(e) if first => return Err(e.into()),
+                // The runtime passes over a damaged line too.
+                v => v.unwrap_or(Value::Null),
+            };
             let d = v.at("data");
             let new_model = [d.text("newModel"), d.text("selectedModel")].concat();
             if !new_model.is_empty() {
@@ -297,6 +301,8 @@ mod tests {
 
     const START: &str = r#"{"type":"session.start","data":{"sessionId":"ID","version":1,"selectedModel":"m-1","reasoningEffort":"low","context":{"cwd":"/w"}},"id":"e1"}"#;
 
+    const DAMAGED: &str = r#"{"type":"session.model_change","data":{"newM"#;
+
     fn make(all: &Path, id: &str, record: &str, events: &str) {
         let d = all.join(id);
         fs::create_dir_all(d.join("files")).unwrap();
@@ -334,7 +340,7 @@ mod tests {
             &all,
             "a",
             record,
-            &format!("{START}\n{change}\n{{\"type\":\"user.mes"),
+            &format!("{START}\n{change}\n{DAMAGED}\n{{\"type\":\"user.mes"),
         );
         fs::write(all.join("a/inuse.12.lock"), "12").unwrap();
         fs::write(all.join("a/files/plan.md"), "# Plan").unwrap();
@@ -383,7 +389,7 @@ mod tests {
             events.contains(&new) && !events.contains("\"a\""),
             "{events}"
         );
-        assert_eq!(events.lines().count(), 2);
+        assert_eq!(events.lines().count(), 3);
         let record = fs::read_to_string(to.join("workspace.yaml")).unwrap();
         assert!(record.starts_with(&format!("id: {new}\n")), "{record}");
         assert!(record.contains("  id: x\n") && !record.contains("github"));
