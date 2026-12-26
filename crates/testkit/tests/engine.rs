@@ -2003,3 +2003,41 @@ async fn what_only_looks_does_not_wait_for_the_copy_of_the_files() {
     assert_eq!((files.len(), &*files[0].path), (1, "work.txt"));
     assert_eq!(w.read("work/work.txt"), "new\n");
 }
+
+/// Whoever counts on `/undo` hears once that it can't do that here, and it is tried again later.
+#[tokio::test]
+async fn that_a_project_is_too_big_for_copies_is_said_once() {
+    let write = || [bash("date >> new.txt"), says("Done.")];
+    let w = world!(Script::new([write(), write(), write()].concat()));
+    // Of 2.3 GB, none of which is on the disk.
+    let big = |i| w.path(&format!("work/big-{i}"));
+    for i in 0..220 {
+        let f = std::fs::File::create(big(i)).unwrap();
+        f.set_len(10_485_760).unwrap();
+    }
+    let said = |s: &cheaphand_testkit::Session| {
+        let notes = s.seen.iter().filter(
+            |h| matches!(&h.event, Event::Note { text } if text.starts_with("/undo and /rewind can't")),
+        );
+        notes.count()
+    };
+    for times in [1, 0] {
+        let mut s = w.open().await;
+        s.turn("go").await;
+        assert_eq!(said(&s), times, "{}", s.told());
+        s.close().await;
+    }
+    (0..220).for_each(|i| std::fs::remove_file(big(i)).unwrap());
+    let all = std::fs::read_dir(w.path("home/snapshots")).unwrap();
+    let mark = all
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "off"));
+    let mark = mark.unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+    let f = std::fs::File::options().write(true).open(&mark).unwrap();
+    f.set_modified(old).unwrap();
+    let mut s = w.open().await;
+    s.say("go");
+    s.until(|e| matches!(e, Event::Changed { .. })).await;
+    assert!(!mark.exists());
+}

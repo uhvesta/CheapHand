@@ -392,6 +392,9 @@ impl Engine {
             self.files.seen.clone_from(&now.tree);
         }
         match (w, o) {
+            (What::Warm, _) => {
+                let _ = std::fs::remove_file(off_mark(&self.c.home, &self.files.root));
+            }
             (What::Seen { who }, Outcome::Took { files, .. }) if !files.is_empty() => {
                 let root = self.files.root.display().to_string();
                 self.show(&who, Event::Wrote { root, files });
@@ -508,7 +511,14 @@ impl Engine {
             why.clone_into(&mut self.files.off);
             if lasts {
                 let mark = off_mark(&self.c.home, &self.files.root);
+                let known = mark.exists();
                 let _ = std::fs::write(mark, format!("{why}\n"));
+                if !known {
+                    let text = format!(
+                        "/undo and /rewind can't put files back in this project: {why}. Files that Git ignores don't count."
+                    );
+                    self.tell(Event::Note { text });
+                }
             }
         }
     }

@@ -202,7 +202,7 @@ Without these the Copilot runtime decides, as it does in Copilot CLI.
 
 Your own changes are safe in a rewind: a file that changed outside the model's turns is marked, and stays as it is unless you pick the choice that includes it. If a file changes between the list and your choice, nothing is touched. Changes you make while the model works count as the turn's, because nothing tells them apart.
 
-A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off.
+A rewind doesn't cover files Git ignores, repositories inside the project, files over 10 MB, other folders, or what a command did elsewhere, such as a push or a database. The copies are in a Git repository of CheapHand's own under `~/.cheaphand/snapshots`, so yours isn't touched. They last one to two months. `"snapshots": false` turns them off. A project with more than 100,000 files or 2 GB that Git doesn't ignore has none: CheapHand says so once, and tries again after a day.
 
 ## What it used
 
