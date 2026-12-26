@@ -32,7 +32,7 @@ pub struct Errand {
 /// What a session's engine has for whoever runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Want {
-    Errand(Errand),
+    Errand(Box<Errand>),
     /// It let go of a session that worked for it, and another engine can go on with that.
     Gone {
         session: String,

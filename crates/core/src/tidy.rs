@@ -13,11 +13,16 @@ use crate::spaces::losses;
 use crate::store::{HANDED, SessionInfo, list_sessions, load_about, load_session, now_ms};
 use crate::text::cut;
 
+/// Whether an agent handed this off and nobody else ever did anything with it.
+pub fn is_agents_own(home: &Path, s: &SessionInfo) -> bool {
+    s.origin.how == HANDED && load_about(home, &s.id).is_untouched()
+}
+
 /// Those of `ids` and all sessions that were handed off from them or from one another in turn, as
 /// long as nobody else ever did anything with them.
 pub fn with_handed(home: &Path, ids: Vec<String>) -> Vec<String> {
     let mut all = list_sessions(home);
-    all.retain(|s| s.origin.how == HANDED && load_about(home, &s.id).is_untouched());
+    all.retain(|s| is_agents_own(home, s));
     let mut out = ids;
     let mut at = 0;
     while let Some(id) = out.get(at).cloned() {
@@ -68,8 +73,11 @@ fn kept(home: &Path, by: &SessionInfo, s: &SessionInfo) -> Option<String> {
         return Some(why.to_owned());
     }
     // What it did in the folder of the one that made it is there to be seen.
-    let own = s.cwd != by.cwd && !by.cwd.starts_with(&s.cwd);
-    let lost = own.then(|| losses(&s.cwd)).unwrap_or_default();
+    let lost = if by.cwd.starts_with(&s.cwd) {
+        Vec::new()
+    } else {
+        losses(&s.cwd)
+    };
     (!lost.is_empty()).then(|| format!("this isn't handed over yet: {}", lost.join("; ")))
 }
 

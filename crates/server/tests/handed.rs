@@ -403,8 +403,8 @@ async fn an_agent_puts_away_what_it_no_longer_needs() {
 async fn what_is_handed_on_further_down_shows_on_every_level() {
     let mut w = world!(
         Script::new([hand_on("upper"), says("Done.")])
-            .when("lower", [bash("make lower"), says("from below")])
             .when("upper", [hand_on("lower"), says("from above")])
+            .when("lower", [bash("make lower"), says("from below")])
     );
     w.set("agent_depth", json!(2));
     w.set("permissions", json!("ask"));

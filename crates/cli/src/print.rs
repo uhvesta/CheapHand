@@ -116,6 +116,9 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
             }
         };
         let Some(e) = e else { break };
+        if e.agent.is_some() && !e.event.shows_above() {
+            continue;
+        }
         if format == Output::Stream {
             // Without a reader the task goes on all the same.
             let _ = writeln!(stdout(), "{}", Value::Object(e.to_params()));

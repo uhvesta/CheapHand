@@ -31,7 +31,7 @@ impl Engine {
             todo: None,
         };
         self.errands.push(spec);
-        let _ = self.wants.send(Want::Errand(e));
+        let _ = self.wants.send(Want::Errand(Box::new(e)));
     }
 
     /// Passes on what the agent says of its item of the todo tree.
@@ -40,11 +40,11 @@ impl Engine {
             call: call.clone(),
             ..AgentSpec::default()
         });
-        let _ = self.wants.send(Want::Errand(Errand {
+        let _ = self.wants.send(Want::Errand(Box::new(Errand {
             call,
             todo: Some(said),
             ..Errand::default()
-        }));
+        })));
     }
 
     pub(super) async fn word(&mut self, w: Word) {

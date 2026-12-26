@@ -25,30 +25,6 @@ pub(crate) struct Handed {
     pub leaves: bool,
 }
 
-/// Whether a session shows this of what it handed off, or it is only for those who look at that.
-const fn shows_above(e: &Event) -> bool {
-    matches!(
-        e,
-        Event::Child { .. }
-            | Event::User { .. }
-            | Event::Delta { .. }
-            | Event::Answer { .. }
-            | Event::Thinking { .. }
-            | Event::Busy
-            | Event::Idle { .. }
-            | Event::Error { .. }
-            | Event::ToolStart { .. }
-            | Event::ToolOutput { .. }
-            | Event::ToolEnd { .. }
-            | Event::Writing { .. }
-            | Event::Wrote { .. }
-            | Event::Permission { .. }
-            | Event::Settled { .. }
-            | Event::Note { .. }
-            | Event::ContextEdited { .. }
-    )
-}
-
 impl Hub {
     fn handed(&self, id: &str) -> Option<&Handed> {
         self.live.get(id)?.handed.as_ref()
@@ -94,7 +70,7 @@ impl Hub {
             self.is_handed_off(&session, &within, call, child, title);
         }
         let Some(own) = of else { return (session, h) };
-        if shows_above(&h.event) {
+        if h.event.shows_above() {
             for up in self.above(&own) {
                 if let Some(l) = self.live.get_mut(&up) {
                     l.remember(&h);
@@ -118,7 +94,7 @@ impl Hub {
             mpsc::unbounded_channel().0,
             l.env.clone(),
         );
-        l.commands = None;
+        (l.commands, l.made) = (None, true);
         l.handed = Some(Handed {
             main: main.to_owned(),
             call: call.to_owned(),
@@ -397,7 +373,7 @@ impl Hub {
                 Err(why) => {
                     let title = self.title_of(&id);
                     let text = format!("\"{title}\" wasn't put away: {why}.");
-                    let _ = self.tell_agent(session, text);
+                    self.tell_agent(session, text);
                 }
             }
         }

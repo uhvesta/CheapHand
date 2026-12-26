@@ -18,7 +18,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
 | Handing a change over for review | Yes | A pull request on your machine, in [review-base](https://github.com/uhvesta/knowledge-base) where it is installed, always with the same sections. Your comments there go to the agent, and it answers in the thread |
 | Task list tool, thinking keywords, prompt suggestions, recaps | No | Each costs tokens in every request or a model call that nobody asked for. A plan or a file does it when it is needed |
-| Fleet, dynamic workflows, agent teams, side agents | No | The model starts up to six sub-agents at once by itself, and those start their own; sessions stay independent |
+| Fleet, dynamic workflows, agent teams, side agents | No | The model starts up to six sub-agents at once by itself, and those start their own; each is a session in the tree that you can go on with, and other sessions stay independent |
 
 ## What runs without asking
 

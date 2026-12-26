@@ -88,5 +88,5 @@ pub use store::{
     HANDED, Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms,
     open_log, put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
 };
-pub use tidy::{ask_away, take_away, why_kept, with_handed};
+pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

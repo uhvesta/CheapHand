@@ -408,5 +408,19 @@ mod tests {
         crate::store::save_about(t.path(), "main", &about).unwrap();
         // "main" was rewound into "on", which is counted in its place.
         assert_eq!(all.told(t.path(), "top", false).under, 4);
+        // What was handed off is in the sum of "on", until it goes on by itself.
+        let info = SessionInfo {
+            id: "errand".into(),
+            origin: Origin {
+                from: "on".into(),
+                how: HANDED.into(),
+                ..Origin::default()
+            },
+            ..SessionInfo::default()
+        };
+        save_session(t.path(), &info).unwrap();
+        assert_eq!(all.told(t.path(), "top", false).under, 4);
+        Ledger::default().save(t.path(), "errand");
+        assert_eq!(all.told(t.path(), "top", false).under, 5);
     }
 }

@@ -352,7 +352,7 @@ impl Hub {
                 }
             }
             Note::Wants { session, want } => match want {
-                Want::Errand(e) => self.reach(&session, e),
+                Want::Errand(e) => self.reach(&session, *e),
                 Want::Gone { session } => self.is_let_go(&session),
             },
             Note::Shell { id } => self.shell_wrote(&id),

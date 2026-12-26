@@ -494,6 +494,30 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether a session shows this of what it handed off, or it is only for those who look at that.
+    pub const fn shows_above(&self) -> bool {
+        matches!(
+            self,
+            Self::Child { .. }
+                | Self::User { .. }
+                | Self::Delta { .. }
+                | Self::Answer { .. }
+                | Self::Thinking { .. }
+                | Self::Busy
+                | Self::Idle { .. }
+                | Self::Error { .. }
+                | Self::ToolStart { .. }
+                | Self::ToolOutput { .. }
+                | Self::ToolEnd { .. }
+                | Self::Writing { .. }
+                | Self::Wrote { .. }
+                | Self::Permission { .. }
+                | Self::Settled { .. }
+                | Self::Note { .. }
+                | Self::ContextEdited { .. }
+        )
+    }
+
     /// One that nothing helps against but to do something else.
     pub fn error(text: impl Into<String>) -> Self {
         Self::Error {

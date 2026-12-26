@@ -3,6 +3,7 @@
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
+use cheaphand_core::{SENDS, list_sessions, sends_of, take_away};
 use cheaphand_testkit::{Say, Script, World, bash, call, says};
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -429,4 +430,48 @@ async fn one_task_has_sub_agents_and_no_sessions() {
     assert!(last.contains("seen\\n[agent done"), "{last}");
     assert!(last.contains("only a sub-agent can be started here"));
     assert!(!asked[0]["tools"].to_string().contains("\"session\""));
+}
+
+/// What the agent of a session does with the command, whose environment says which session it is.
+#[tokio::test]
+async fn an_agent_puts_away_what_it_handed_off() {
+    let script = Script::new([
+        call("agent", json!({"task": "Look around."})),
+        says("Done."),
+    ])
+    .when("You are a sub-agent", [says("seen")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    cheaphand(&w, &["-p", "make it"]).await;
+    let all = list_sessions(&w.path("home"));
+    let main = all.iter().find(|s| s.title == "make it").unwrap();
+    let child = all.iter().find(|s| s.title == "Look around.").unwrap();
+    let sends = sends_of(&w.path("home"), &main.id);
+    let archive = async |what: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cheaphand"));
+        c.args(["sessions", "archive", what])
+            .env_clear()
+            .envs(w.env())
+            .env(SENDS, &sends);
+        c.output().await.unwrap()
+    };
+    let o = archive("look around.").await;
+    let said = "\"Look around.\" goes to the archive, unless it is at work.\n";
+    assert_eq!(text(&o.stdout), said, "{}", text(&o.stderr));
+    assert_eq!(take_away(&sends), [child.id.as_str()]);
+    let o = archive("elsewhere").await;
+    assert!(text(&o.stderr).contains("No session is called that"));
+    let o = cheaphand(&w, &["sessions", "archive", &child.id]).await;
+    assert!(text(&o.stderr).contains("for the agent of a session"));
+
+    // The list has what the user began, and `-c` goes on with that.
+    let o = cheaphand(&w, &["sessions"]).await;
+    let list = text(&o.stdout);
+    assert!(
+        list.contains("make it") && !list.contains("Look around."),
+        "{list}"
+    );
+    let o = cheaphand(&w, &["sessions", "--all"]).await;
+    assert!(text(&o.stdout).contains("Look around."));
 }
