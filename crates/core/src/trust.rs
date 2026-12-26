@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::config::{Config, ConfigError, hold, make_home, read_object, write_whole};
 use crate::json::Json;
 use crate::place::Place;
-use crate::shell::tracked;
+use crate::shell::{resolve, tracked};
 
 /// The files that make commands run without a question, or run something themselves.
 const POWERS: [&str; 9] = [
@@ -136,6 +136,33 @@ fn hex(bytes: &[u8]) -> String {
 /// Adds the files of the project that the JSON files at `at` name, such as the script that a hook
 /// runs. Only names that stand there as they are.
 fn named_in(root: &Path, at: &Path, out: &mut Vec<String>) {
+    let mut add = |p: PathBuf| {
+        let real = p.canonicalize().ok().filter(|p| p.is_file());
+        let own = real.and_then(|p| {
+            let own = p.strip_prefix(root.canonicalize().ok()?).ok()?;
+            Some(own.to_string_lossy().into_owned())
+        });
+        if let Some(own) = own.filter(|o| !out.contains(o)) {
+            out.push(own);
+        }
+    };
+    each_named(root, at, &mut add);
+}
+
+/// Whether a hook or a server of the project at `root`, or a hook of the user's in `home`, names a file
+/// that `fits`. It needn't be there yet.
+pub(crate) fn is_run(home: &Path, root: &Path, fits: impl Fn(&Path) -> bool) -> bool {
+    let mut found = false;
+    let mut look = |p: PathBuf| found = found || resolve(&p).is_some_and(|p| fits(&p));
+    let own = RUNNERS.map(|r| root.join(r));
+    for at in own.iter().chain([&home.join("hooks")]) {
+        each_named(root, at, &mut look);
+    }
+    found
+}
+
+/// Tells `out` of every path that a word in the JSON files at `at` may stand for.
+fn each_named(root: &Path, at: &Path, out: &mut dyn FnMut(PathBuf)) {
     let files = if at.is_dir() {
         let names = fs::read_dir(at).into_iter().flatten().flatten();
         names.map(|e| e.path()).collect()
@@ -152,7 +179,7 @@ fn named_in(root: &Path, at: &Path, out: &mut Vec<String>) {
     }
 }
 
-fn scripts(root: &Path, v: &Value, cwd: &str, out: &mut Vec<String>) {
+fn scripts(root: &Path, v: &Value, cwd: &str, out: &mut dyn FnMut(PathBuf)) {
     match v {
         Value::Array(l) => l.iter().for_each(|v| scripts(root, v, cwd, out)),
         Value::Object(o) => {
@@ -167,15 +194,9 @@ fn scripts(root: &Path, v: &Value, cwd: &str, out: &mut Vec<String>) {
             }
             let words = s.split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c));
             for w in words.filter(|w| !w.is_empty()) {
-                for from in [root.join(cwd), root.to_owned()] {
-                    let real = from.join(w).canonicalize().ok().filter(|p| p.is_file());
-                    let own = real.and_then(|p| {
-                        let own = p.strip_prefix(root.canonicalize().ok()?).ok()?;
-                        Some(own.to_string_lossy().into_owned())
-                    });
-                    if let Some(own) = own.filter(|o| !out.contains(o)) {
-                        out.push(own);
-                    }
+                out(root.join(cwd).join(w));
+                if !cwd.is_empty() {
+                    out(root.join(w));
                 }
             }
         }

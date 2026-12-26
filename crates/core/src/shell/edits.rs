@@ -7,6 +7,7 @@ use super::places::loosen;
 use super::reads::{Here, Reader};
 use super::{Script, Simple, Word, unwrapped};
 use crate::glob::fits;
+use crate::trust::is_run;
 
 /// Files that something else runs or goes by, so that a change to one is asked about.
 const GUARDED: [&str; 27] = [
@@ -46,6 +47,8 @@ struct Roots<'a> {
     all: &'a [PathBuf],
     /// The user's folder. Where that is in one of them, what is hidden in it is no project's.
     home: &'a Path,
+    /// Cheaphand's folder, where hooks of the user's are.
+    own: &'a Path,
 }
 
 /// Whether the script only reads and changes files inside `roots`. Paths count from `cwd`.
@@ -54,6 +57,7 @@ pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool 
     let roots = Roots {
         all: roots,
         home: here.home,
+        own: here.own,
     };
     let reader = Reader::of(s, here);
     if !reader.finds_its_way() || s.commands.is_empty() {
@@ -150,8 +154,9 @@ fn picks_options(c: &Simple, at: &Path, dashed: bool) -> bool {
 }
 
 /// Whether `path` is inside `roots` and may be changed without a question.
-pub(crate) fn changes_inside(path: &str, cwd: &Path, home: &Path, all: &[PathBuf]) -> bool {
-    inside(&Word::literal(path), cwd, Roots { all, home }).is_some()
+pub(crate) fn changes_inside(path: &str, here: Here<'_>, all: &[PathBuf]) -> bool {
+    let (home, own) = (here.home, here.own);
+    inside(&Word::literal(path), here.cwd, Roots { all, home, own }).is_some()
 }
 
 /// Programs that this looks at itself, and that say nothing of what is in a file.
@@ -349,7 +354,13 @@ fn inside(w: &Word, cwd: &Path, roots: Roots<'_>) -> Option<PathBuf> {
                 links_in(d) == Some(true) || GUARDED.iter().any(|g| fit(&g))
             })
     };
-    (!own && !personal && !open).then_some(at)
+    // What a hook runs it runs without a question, and what holds it could be put in its place.
+    let runs = || {
+        let fits =
+            |p: &Path| p.starts_with(&at) || (w.glob && p.parent() == at.parent() && p.is_file());
+        at != root && is_run(roots.own, &root, fits)
+    };
+    (!own && !personal && !open && !runs()).then_some(at)
 }
 
 /// The path without `..` and links; what isn't there yet stays as it is.
@@ -712,7 +723,16 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let home = t.path().canonicalize().unwrap();
         fs::create_dir(home.join(".config")).unwrap();
-        let inside = |p: &str| changes_inside(p, &home, &home, std::slice::from_ref(&home));
+        let here = Here {
+            cwd: &home,
+            home: &home,
+            own: Path::new("/no"),
+            path: "",
+            ripgreprc: "",
+            look: Look::kept(),
+            trusted: true,
+        };
+        let inside = |p: &str| changes_inside(p, here, std::slice::from_ref(&home));
         for p in [
             ".config/fish/config.fish",
             ".local/bin/ls",
@@ -722,5 +742,56 @@ mod tests {
             assert!(!inside(p), "{p}");
         }
         assert!(inside("notes.txt") && inside("work/p/.config/x") && inside("work/bin/x"));
+    }
+
+    #[test]
+    fn what_a_hook_runs_is_asked_about() {
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path().canonicalize().unwrap();
+        let (root, own) = (top.join("p"), top.join("own"));
+        for (at, text) in [
+            (
+                root.join(".cheaphand/hooks/a.json"),
+                r#"{"hooks": {"postToolUse": [{"bash": "./scripts/fmt.sh --all"}]}}"#,
+            ),
+            (own.join("hooks/b.json"), r#"{"bash": "sh tools/later.sh"}"#),
+            (root.join("scripts/fmt.sh"), ""),
+            (root.join("src/a.rs"), ""),
+        ] {
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        let here = Here {
+            cwd: &root,
+            home: &top,
+            own: &own,
+            path: "",
+            ripgreprc: "",
+            look: Look::kept(),
+            trusted: true,
+        };
+        let ok = |s: &str| only_edits(&parse(s), here, std::slice::from_ref(&root));
+        for s in [
+            "echo 'touch X' > scripts/fmt.sh",
+            "cp src/a.rs scripts/fmt.sh",
+            "mv scripts old",
+            "sed -i s/a/b/ scripts/*.sh",
+            "cd scripts && touch fmt.sh",
+            "mkdir tools && echo x > tools/later.sh",
+        ] {
+            assert!(!ok(s), "{s}");
+        }
+        for s in [
+            "touch scripts/other.sh",
+            "sed -i s/a/b/ src/*.rs",
+            "touch b",
+        ] {
+            assert!(ok(s), "{s}");
+        }
+        assert!(!changes_inside(
+            "scripts/fmt.sh",
+            here,
+            std::slice::from_ref(&root)
+        ));
     }
 }
