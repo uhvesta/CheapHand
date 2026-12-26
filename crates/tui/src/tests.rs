@@ -1505,4 +1505,3 @@ fn a_long_session_stays_quick() {
     });
     assert!(slow.is_empty(), "{slow:?}");
 }
-

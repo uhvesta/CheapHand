@@ -738,6 +738,8 @@ impl Chat {
                 }
             }
             Event::Error { text, way } => {
+                // What was said to be done wasn't.
+                self.unflash();
                 self.choosing = super::Choosing::default();
                 self.shows = None;
                 self.compacting = false;

@@ -100,8 +100,7 @@ impl Choice {
     pub fn with_words(&self) -> String {
         match self.answer() {
             Answer::Own => String::new(),
-            Answer::Deny => format!("{}, ", self.label),
-            _ => format!("{}, and ", self.label),
+            _ => format!("{}, ", self.label),
         }
     }
 
@@ -110,7 +109,7 @@ impl Choice {
         match self.answer() {
             Answer::Own => "Write your answer",
             Answer::Deny => "say what to do instead",
-            _ => "say what else to do",
+            _ => "and say what else to do",
         }
     }
 }

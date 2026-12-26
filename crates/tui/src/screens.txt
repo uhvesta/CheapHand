@@ -378,8 +378,8 @@ Run this command?
   rm -rf build && git push origin main
 
   1. Yes
-› 2. Yes, and don't ask again for rm … and git push …, and
-     say what else to do
+› 2. Yes, and don't ask again for rm … and git push …,
+     and say what else to do
   3. No  or say what to do instead
 
 Enter answers · Esc takes the words back

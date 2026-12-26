@@ -6,7 +6,7 @@
     new, after two turns, forked, rewound: (The model is other with high effort now.)
     while it works, while it asks: · The model changes to other once this turn is over.
 /model scripted default
-    new, after two turns, forked, rewound: (The model is scripted with default effort now.)
+    new, after two turns, forked, rewound: (The model is scripted now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /model a b c
     always: ! /model takes a name, an effort, and long for more context. Without any it lists the models. What new sessions begin with is in /settings.
@@ -40,16 +40,20 @@
     while it asks: (The model is scripted now.)
 /permissions x
     always: ! /permissions takes ask, edits, auto, all or never. Without any it lists them.
-/yolo
+/allow all
     always: · Everything runs without asking now, as you. /allow off goes back to asking.
 /yolo
     always: (Everything runs already.)
-/allow bash(npm test:*)
+/yolo off
+    always: (Asks first: before anything that may change something.)
+/allow
+    always: [What runs without asking in this session: 6 lines, Asks first]
+/allow npm test
     always: (Always run npm test …, in this session.)
 /deny
     always: ! Write the command behind it, such as /deny npm test, or a tool, such as /deny edit.
 /ask bash(
-    always: (Always ask about bash( …, in this session.)
+    always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
     always: [Settings: 49 lines, Model]
 /settings compact_at 60%
