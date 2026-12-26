@@ -1051,6 +1051,24 @@ fn a_server_that_is_killed_takes_nothing_along() {
     assert_eq!(open.1["resume"], S);
 }
 
+/// A session that couldn't start gives back what waited for it, to be sent once that is mended.
+#[test]
+fn a_session_that_never_starts_keeps_no_message() {
+    let mut c = Chat::new("/w", "/h", OpenSession::default());
+    c.open("");
+    c.typed("first", 5);
+    c.submit(false);
+    let mut t = T(c);
+    t.serve();
+    t.on(Event::error("There is no runtime."));
+    t.0.typed("more", 4);
+    t.on(Event::Stopped);
+    assert_eq!(t.0.waiting().count(), 0);
+    assert_eq!(t.0.draft(), "first\n\nmore");
+    t.0.submit(false);
+    assert!(method(&t.asks()).contains(&"session.open"));
+}
+
 /// What was on its way to a server that is gone goes to the next one.
 #[test]
 fn what_was_on_its_way_is_sent_again() {

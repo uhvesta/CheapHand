@@ -1094,7 +1094,7 @@ async fn a_session_that_is_resumed_past_its_limit_is_summarized_first() {
 /// The list of sessions goes by when something was done in them, and looking is nothing.
 #[tokio::test]
 async fn a_session_that_is_only_looked_at_isnt_used() {
-    let mut w = world!(Script::new([says("One."), says("Two.")]));
+    let w = world!(Script::new([says("One."), says("Two.")]));
     let mut s = w.open().await;
     s.turn("count").await;
     let id = s.close().await;

@@ -762,10 +762,12 @@ impl Chat {
                 self.written();
                 self.ended = true;
                 self.busy = false;
-                self.ready = false;
+                let began = std::mem::take(&mut self.ready);
                 self.compacting = false;
                 self.nothing_asked();
-                if std::mem::take(&mut self.catches_up) {
+                self.catches_up = false;
+                if !began {
+                    // Nothing would send what waits for it.
                     self.give_back();
                 }
                 self.stands_in = None;
