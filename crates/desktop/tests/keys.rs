@@ -52,6 +52,58 @@ fn a_menu_by_the_right_button_takes_the_keys() {
     assert_eq!(s.keys_at(), "Message");
 }
 
+/// As in the terminal, with the keys in the message box.
+#[test]
+fn a_conversation_scrolls_with_the_keys() {
+    let mut s = worked(1280.);
+    let first = |s: &mut Scene| (0..20).find(|k| s.top_of(*k).is_some_and(|y| y > 0.));
+    let end = first(&mut s);
+    assert!(s.follows());
+    s.press("pageup");
+    s.calm();
+    assert!(!s.follows(), "it stays where it was scrolled to");
+    s.press("pagedown pagedown");
+    s.calm();
+    assert!(s.follows());
+    s.press("ctrl-home");
+    s.calm();
+    assert!(first(&mut s) < end, "its begin shows");
+    // With a message in the box Home and End are for that.
+    s.write("on");
+    s.press("ctrl-end");
+    s.calm();
+    assert!(!s.follows());
+    s.press("ctrl-a backspace ctrl-end");
+    s.calm();
+    assert!(s.follows());
+    assert_eq!(s.keys_at(), "Message");
+}
+
+/// How high what was never in view is, nobody knows.
+#[test]
+fn a_page_is_a_page_in_a_long_conversation() {
+    let mut s = Scene::sized(1280., 760., "light").readied();
+    let turn = |i| [user(&format!("Go {i}")), answer("A line.\n\nAnother.")];
+    s.pour("s1", (0..80).flat_map(turn).collect());
+    s.calm();
+    let shown = |s: &mut Scene| {
+        let all = (0..400).filter(|k| s.top_of(*k).is_some_and(|y| (60. ..700.).contains(&y)));
+        all.collect::<Vec<_>>()
+    };
+    let end = shown(&mut s);
+    s.press("pageup");
+    s.frames();
+    let before = shown(&mut s);
+    assert!(before[0] < end[0], "{before:?} {end:?}");
+    assert!(
+        before.last().unwrap() + 2 >= end[0],
+        "nothing is left out: {before:?} {end:?}"
+    );
+    s.press("pagedown");
+    s.frames();
+    assert_eq!(shown(&mut s).last(), end.last());
+}
+
 /// A box that was opened from another one goes back to it, at the line that led on.
 #[test]
 fn escape_in_a_box_goes_back_to_the_one_before() {

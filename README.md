@@ -160,6 +160,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |
 | Ctrl-Shift-M | The model |
 | Ctrl-F | Finds words in the conversation |
+| PageUp, PageDown | Scroll; Ctrl-Home and Ctrl-End go to the first line and the last |
 | Ctrl-Shift-B | Puts the command that runs into the background |
 | 1, 2, 3 | Answer a question, and so do Up, Down and Enter. Tab adds words, Left and Right say for how long it holds |
 | Tab, Space, Ctrl-D | Where the agent asks you something: the next question, with Shift-Tab back; ticks an answer; declines. Escape cancels |

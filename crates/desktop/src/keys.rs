@@ -30,6 +30,10 @@ pub const KEYS: Keys = &[
             ("Ctrl-Shift-M", "the model"),
             ("Ctrl-F", "finds words in the conversation"),
             (
+                "PageUp, PageDown",
+                "scroll; Ctrl-Home and Ctrl-End go to the first line and the last",
+            ),
+            (
                 "Ctrl-Shift-B",
                 "puts the command that runs into the background",
             ),

@@ -16,7 +16,7 @@ use gpui::{
 
 use super::copying::talk_area;
 use super::cut::{LONG, Part, parts_of};
-use super::reach::Reach as _;
+use super::reach::{At, Reach as _};
 use super::side::trouble;
 use super::{Shell, icon};
 use crate::aside::Purpose;
@@ -484,6 +484,15 @@ impl Pane {
 /// How far beyond what shows a conversation is laid out.
 const AHEAD: f32 = 400.;
 
+/// Where a key scrolls to.
+#[derive(Clone, Copy)]
+pub(super) enum Far {
+    Up,
+    Down,
+    Begin,
+    End,
+}
+
 /// The file that keeps the server from starting, where that is what is wrong.
 fn broken_file(why: &str) -> Option<String> {
     let at = why.find("config.json:")?;
@@ -759,6 +768,63 @@ impl Shell {
             Some(pane.list.bounds_for_item(at)?.bottom() - pane.list.viewport_bounds().top())
         });
         end.unwrap_or_default().max(px(0.))
+    }
+
+    /// PageUp and PageDown scroll the conversation that the keys are in, as in the terminal, and with
+    /// Ctrl Home goes to its first line and End to its last.
+    pub(super) fn on_page(&self, to: Far, window: &mut Window, cx: &mut Context<Self>) {
+        let (at, block) = (self.at(window, cx), self.block(window));
+        let pane = self.store.with_state(|d| {
+            let t = d.in_view();
+            let beside = t.beside.as_ref().filter(|_| at == At::Beside);
+            let c = beside.map_or(&t.chat, |b| &b.chat);
+            // Where something is written these go through that.
+            let writes = matches!(to, Far::Begin | Far::End) && !c.draft().is_empty();
+            let table = c.menu.as_ref().is_some_and(|m| m.table.is_some());
+            let covered = d.settings.is_some() || d.archive.is_some() || d.plan.inbox;
+            if writes || table || covered || self.asked.is_some() {
+                return None;
+            }
+            let here = matches!(at, At::Message | At::Nowhere) && !self.hidden;
+            let own = block.map(|b| b.0).or(beside.map(|b| b.id));
+            own.or(here.then_some(d.front))
+        });
+        let Some(list) = pane.and_then(|id| Some(self.panes.get(&id)?.list.clone())) else {
+            return cx.propagate();
+        };
+        match to {
+            Far::Begin => list.scroll_to(ListOffset::default()),
+            Far::End => list.set_follow_mode(FollowMode::Tail),
+            Far::Up | Far::Down => {
+                let far = list.viewport_bounds().size.height * 0.85;
+                Self::go_on(list, far, matches!(to, Far::Up), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Scrolls so far, in a few drawings: how high the rows are is only known a little beyond what
+    /// shows.
+    fn go_on(list: ListState, far: Pixels, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let step = far.min(px(AHEAD - 50.));
+        // One that follows its end counts from there, and not from the top of what shows.
+        let ends = list.logical_scroll_top().item_ix >= list.item_count();
+        if up {
+            let from = if ends {
+                list.viewport_bounds().size.height
+            } else {
+                px(0.)
+            };
+            list.scroll_by(-from - step);
+        } else if !ends {
+            list.scroll_by(step);
+        }
+        cx.notify();
+        if far > step {
+            cx.on_next_frame(window, move |_, window, cx| {
+                Self::go_on(list, far - step, up, window, cx);
+            });
+        }
     }
 
     /// Goes to the end of the conversation, and stays there.

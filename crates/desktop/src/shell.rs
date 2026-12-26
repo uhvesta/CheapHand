@@ -81,6 +81,10 @@ actions!(
         StopOne,
         Up,
         Down,
+        PageUp,
+        PageDown,
+        ToBegin,
+        ToEnd,
         Escape,
         Next,
         Before,
@@ -158,6 +162,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", Less, TALK),
         KeyBinding::new("right", More, TALK),
         KeyBinding::new("escape", Escape, TALK),
+        KeyBinding::new("pageup", PageUp, TALK),
+        KeyBinding::new("pagedown", PageDown, TALK),
+        KeyBinding::new(with!("home"), ToBegin, TALK),
+        KeyBinding::new(with!("end"), ToEnd, TALK),
+        KeyBinding::new("pageup", PageUp, Some("Beside > Input")),
+        KeyBinding::new("pagedown", PageDown, Some("Beside > Input")),
+        KeyBinding::new(with!("home"), ToBegin, Some("Beside > Input")),
+        KeyBinding::new(with!("end"), ToEnd, Some("Beside > Input")),
+        KeyBinding::new("pageup", PageUp, SHELL),
+        KeyBinding::new("pagedown", PageDown, SHELL),
+        KeyBinding::new(with!("home"), ToBegin, SHELL),
+        KeyBinding::new(with!("end"), ToEnd, SHELL),
         KeyBinding::new("enter", Send, Some("Tree > Input")),
         KeyBinding::new("down", Down, Some("Tree > Input")),
         KeyBinding::new("enter", Send, PICK),
@@ -1606,6 +1622,18 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &MarkUnread, window, cx| this.on_unread(window, cx)))
             .on_action(cx.listener(|this, _: &Up, window, cx| this.on_step(true, window, cx)))
             .on_action(cx.listener(|this, _: &Down, window, cx| this.on_step(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                this.on_page(talk::Far::Up, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                this.on_page(talk::Far::Down, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToBegin, window, cx| {
+                this.on_page(talk::Far::Begin, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToEnd, window, cx| {
+                this.on_page(talk::Far::End, window, cx);
+            }))
             .on_action(move |_: &Settings, window, cx| settings(&(), window, cx))
             .on_action(move |_: &Models, window, cx| models(&(), window, cx))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.on_find(window, cx)))
