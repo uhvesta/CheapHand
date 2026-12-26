@@ -38,6 +38,7 @@ use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
 use crate::theme::Theme;
+use crate::todo::{Planner, To, Wish};
 use crate::{clipboard, notify};
 
 /// What the window begins with.
@@ -78,6 +79,8 @@ pub enum CantShow {
 
 /// Whose question it was, the machine that was asked, the question and the answer.
 type Answered = (Who, String, Ask, Result<Value, String>);
+/// The same of what the todo tree asks.
+type Planned = (String, To, Result<Value, String>);
 type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 
 /// The eye needs no more pictures than this.
@@ -175,6 +178,8 @@ fn theme_of(name: &str, colorblind: bool, background: Option<bool>) -> Theme {
 struct App {
     st: Start,
     both: Both,
+    /// The todo tree and the inbox, which come before the conversation while they are open.
+    todo: Planner,
     window: Window,
     said: Said,
     from: Instant,
@@ -187,7 +192,9 @@ struct App {
     was_there: bool,
     /// Requests that wait for the connection.
     held: Vec<(Who, Ask)>,
+    asked: Vec<To>,
     answers: mpsc::UnboundedSender<Answered>,
+    plans: mpsc::UnboundedSender<Planned>,
     notices: u64,
     pictures: u64,
     titled: String,
@@ -244,7 +251,9 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let held = Held::new()?;
     let window = window()?;
     let (answers, answered) = mpsc::unbounded_channel();
+    let (plans, planned) = mpsc::unbounded_channel();
     let mut app = App {
+        todo: Planner::new(st.opening.env.clone()),
         st,
         both: Both::new(Screen::new(chat, theme)),
         window,
@@ -256,7 +265,9 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         there: false,
         was_there: false,
         held: Vec::new(),
+        asked: Vec::new(),
         answers,
+        plans,
         notices: 0,
         pictures: 0,
         titled: String::new(),
@@ -264,7 +275,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         status: Status::default(),
         background,
     };
-    let done = app.turn(told, answered).await;
+    let done = app.turn(told, answered, planned).await;
     drop(held);
     done?;
     let c = &app.both.main.chat;
@@ -290,6 +301,7 @@ impl App {
         &mut self,
         mut told: mpsc::UnboundedReceiver<Told>,
         mut answered: mpsc::UnboundedReceiver<Answered>,
+        mut planned: mpsc::UnboundedReceiver<Planned>,
     ) -> Result<(), CantShow> {
         let mut input = Some(EventStream::new());
         let mut hup = signal(SignalKind::hangup())?;
@@ -298,7 +310,7 @@ impl App {
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
         loop {
-            self.both.set_now(self.from.elapsed().as_millis() as u64);
+            self.set_now();
             self.carry_out()?;
             self.status.look(&self.both.main.chat, &says);
             self.recolor();
@@ -331,7 +343,7 @@ impl App {
             tokio::select! {
                 biased;
                 e = keys => {
-                    self.both.set_now(self.from.elapsed().as_millis() as u64);
+                    self.set_now();
                     let Some(e) = e else { break };
                     let act = self.input(e?);
                     // An answer to a key shows at once.
@@ -367,6 +379,11 @@ impl App {
                         self.both.answered(who, ask, answer);
                     }
                 }
+                Some((of, to, answer)) = planned.recv() => {
+                    if self.there && of == self.on {
+                        self.todo.answered(to, answer);
+                    }
+                }
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
@@ -385,6 +402,20 @@ impl App {
         }
         self.fleet.end().await;
         Ok(())
+    }
+
+    fn set_now(&mut self) {
+        let now = self.from.elapsed().as_millis() as u64;
+        self.both.set_now(now);
+        self.todo.set_now(now);
+    }
+
+    /// Where the keys go.
+    fn front(&mut self) -> &mut Screen {
+        match self.todo.front() {
+            Some(s) => s,
+            None => self.both.front(),
+        }
     }
 
     /// Takes in what a machine, or the way to it, has to tell.
@@ -418,8 +449,15 @@ impl App {
                 for (who, a) in std::mem::take(&mut self.held) {
                     self.send(who, a);
                 }
+                for to in std::mem::take(&mut self.asked) {
+                    self.plan(to);
+                }
             }
-            News::Happened(session, h) => self.both.happened(&session, h),
+            News::Happened(session, h) => {
+                if !self.todo.happened(&session, &h) {
+                    self.both.happened(&session, h);
+                }
+            }
             News::Cut(why, door) => {
                 c.cut = why.map(|w| {
                     if door {
@@ -432,7 +470,9 @@ impl App {
             News::Lost => {
                 self.there = false;
                 self.held.clear();
+                self.asked.clear();
                 self.both.renew();
+                self.todo.renew();
             }
             // Without its first machine the window has nothing to show.
             News::Away(why) | News::Stuck(_, why)
@@ -480,6 +520,8 @@ impl App {
         if to.is_empty() {
             opening.env.clone_from(&self.st.opening.env);
         }
+        self.todo = Planner::new(opening.env.clone());
+        self.asked.clear();
         let mut chat = Chat::new(cwd, &home, opening);
         chat.host = short(to);
         chat.now = old.now;
@@ -593,6 +635,7 @@ impl App {
         self.st.colorblind = colorblind;
         let theme = theme_of(&self.st.theme, colorblind, self.background);
         self.both.recolor(&theme);
+        self.todo.recolor(&theme);
     }
 
     /// How soon the window changes by itself, if it does.
@@ -602,7 +645,8 @@ impl App {
             return Some(Duration::from_millis(60));
         }
         let starts = !c.ready && !c.ended && !c.session.is_empty();
-        let moves = self.both.is_moving() || c.busy || starts || c.compacting;
+        let moves =
+            self.both.is_moving() || self.todo.is_moving() || c.busy || starts || c.compacting;
         (moves || c.flashed().is_some() || c.warned()).then_some(TICK)
     }
 
@@ -616,6 +660,9 @@ impl App {
             return Act::Nothing;
         }
         match e {
+            Event::Key(k) if self.todo.is_open() => return self.todo.key(k),
+            Event::Mouse(m) if self.todo.is_open() => self.todo.mouse(m),
+            Event::Paste(t) if self.todo.is_open() => self.todo.paste(&t),
             Event::Key(k) => return self.both.key(k),
             Event::Mouse(m) => self.both.mouse(m),
             Event::Paste(t) => self.both.front().paste(&t),
@@ -640,9 +687,14 @@ impl App {
             queue!(self.window.backend_mut(), SetTitle(shown))?;
             self.titled = title;
         }
-        let (screen, machines) = (&mut self.both, &self.machines);
+        let (screen, machines, todo) = (&mut self.both, &self.machines, &mut self.todo);
+        screen.main.waiting = todo.waiting();
         self.window.draw(|f| {
-            let mut at = screen.draw(f.buffer_mut());
+            let mut at = if todo.is_open() {
+                todo.draw(f.buffer_mut(), &screen.main.theme)
+            } else {
+                screen.draw(f.buffer_mut())
+            };
             if machines.asks() {
                 at = machines.draw(f.buffer_mut(), &screen.main.theme);
             }
@@ -682,12 +734,43 @@ impl App {
                 | Effect::Pull(_)
                 | Effect::PullChanges
                 | Effect::Review(_)
-                | Effect::Pair
-                | Effect::Todo(_)
-                | Effect::Inbox => {}
+                | Effect::Pair => {}
+                Effect::Todo(title) => self.todo.open(&title),
+                Effect::Inbox => self.todo.open_inbox(),
+            }
+        }
+        for w in self.todo.wishes(&mut self.both.main) {
+            match w {
+                Wish::Ask(to) => self.plan(to),
+                Wish::Copy(text) => {
+                    if !clipboard::put(&text)? {
+                        let text = "Sent to the terminal, which may not allow copying.";
+                        self.todo.say(text);
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// Asks what the todo tree wants to know or have done.
+    fn plan(&mut self, to: To) {
+        if !self.there {
+            return self.asked.push(to);
+        }
+        let (method, params) = match &to {
+            To::Todo(a) => {
+                let (method, params) = a.request();
+                (method.to_owned(), params)
+            }
+            To::Talk(_, a) => a.request(),
+        };
+        let answer = self.fleet.call(&self.on, &method, params);
+        let (back, on) = (self.plans.clone(), self.on.clone());
+        tokio::spawn(async move {
+            let answer = answer.await.map_err(|e| e.message);
+            let _ = back.send((on, to, answer));
+        });
     }
 
     fn send(&mut self, who: Who, a: Ask) {
@@ -719,15 +802,14 @@ impl App {
             // The signal may take a moment to arrive.
             sleep(Duration::from_millis(50)).await;
         } else {
-            let text = self.both.front().chat.message().into_owned();
+            let text = self.front().chat.message().into_owned();
             match edited(&self.st.home, &text).await {
                 Ok(new) => {
-                    let front = self.both.front();
+                    let front = self.front();
                     front.chat.fill_edited(new.trim_end_matches('\n'));
                     front.take_draft();
                 }
                 Err(e) => self
-                    .both
                     .front()
                     .chat
                     .error(format!("Your editor can't be opened: {e}.")),
@@ -748,9 +830,8 @@ impl App {
     fn picture(&mut self) {
         self.pictures += 1;
         match clipboard::picture(self.pictures) {
-            Some(path) => self.both.front().paste(&path.display().to_string()),
+            Some(path) => self.front().paste(&path.display().to_string()),
             None => self
-                .both
                 .front()
                 .chat
                 .flash("There is no picture on the clipboard."),

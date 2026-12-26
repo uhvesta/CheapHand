@@ -9,6 +9,7 @@ use crate::blocks::draw_diff;
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of, wrap};
 use crate::screen::Screen;
 use crate::select::{Hit, Target};
+use crate::todo::wait_line;
 
 /// Most lines of a list, of what a question is about, and of the messages that wait.
 const LIST_ROWS: usize = 10;
@@ -115,7 +116,11 @@ impl Screen {
             };
             let time = duration(took).replace(".0s", "s");
             // One that was asked for goes on by itself.
-            let esc = if c.busy { ", Esc stops" } else { "" };
+            let esc = match c.busy {
+                true if !self.hint.is_empty() => ", Ctrl-C stops",
+                true => ", Esc stops",
+                false => "",
+            };
             let text = format!("{} {what} {time}{agents}{esc}", spin());
             return Line::of(text, ACCENT);
         }
@@ -168,6 +173,9 @@ impl Screen {
         }
         if !c.host.is_empty() {
             parts.push((format!("on {}", c.host), ACCENT));
+        }
+        if self.waiting > 0 {
+            parts.insert(0, (format!("{}, /inbox", wait_line(self.waiting)), WARN));
         }
         let needed = parts.len();
         if !c.schedules.is_empty() {

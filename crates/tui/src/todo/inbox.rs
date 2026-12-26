@@ -1,0 +1,194 @@
+//! What waits for the user, from the tree and from any session.
+
+use cheaphand_protocol::{Waiting, WhyKind};
+use cheaphand_view::clean;
+use cheaphand_view::todo::{path_of, why_line};
+use ratatui_core::buffer::Buffer;
+use ratatui_core::layout::{Position, Rect};
+
+use super::Planner;
+use super::foot::{choices, is_asked};
+use super::item::named;
+use super::page::{ACCENT, OK, Page, WARN, What, begin, chosen, ends};
+use crate::both::put;
+use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, wrap};
+use crate::markdown::markdown;
+use crate::theme::Theme;
+
+const BAD: Look = Look::of(Ink::Danger);
+
+/// The sign of what waits, and what it is.
+fn kind(w: &Waiting) -> (&'static str, &'static str, Look) {
+    match w.why.kind {
+        _ if w.review.is_some() => ("±", "review", ACCENT),
+        WhyKind::Review => ("±", "review", ACCENT),
+        WhyKind::Question => ("?", "question", WARN),
+        WhyKind::Permission => ("?", "permission", WARN),
+        WhyKind::SaysDone => ("✓", "says it's done", OK),
+        WhyKind::AllDone => ("✓", "all in it is done", OK),
+        WhyKind::Stopped => ("!", "stopped", WARN),
+        WhyKind::Failed => ("!", "failed", BAD),
+    }
+}
+
+fn title(w: &Waiting) -> String {
+    match w.why.kind {
+        _ if !is_asked(w.why.kind) && !w.title.is_empty() => clean(&w.title).into_owned(),
+        _ if !is_asked(w.why.kind) && !w.chat.is_empty() => clean(&w.chat).into_owned(),
+        _ => why_line(&w.why),
+    }
+}
+
+fn row(w: &Waiting, width: usize) -> Line {
+    let (sign, word, look) = kind(w);
+    let mut l = Line::of(format!(" {sign} "), look);
+    let word = fit(word, width / 2);
+    let end = Line::of(word + " ", look);
+    let room = width.saturating_sub(l.width() + end.width() + 1);
+    l.add(fit(&title(w), room), TEXT);
+    ends(l, end, width)
+}
+
+/// A line such as `What: a coupon comes off once`, as its name and its text.
+fn labelled(l: &str) -> Option<(&str, &str)> {
+    let l = l.trim_start_matches(['-', '*', '#', ' ']);
+    let (name, text) = l.split_once(':')?;
+    let text = text.trim_start_matches('*').trim();
+    let first = name.starts_with(|c: char| c.is_uppercase());
+    let short = name.len() < 11 && name.chars().all(|c| c.is_alphabetic() || c == ' ');
+    (first && short && !text.is_empty()).then_some((name, text))
+}
+
+/// The description of a review, with the names of its parts beside them.
+fn body(text: &str, width: usize) -> Page {
+    let mut out = Page::default();
+    let mut rest = String::new();
+    let mut code = false;
+    let flush = |rest: &mut String, out: &mut Page| {
+        if !rest.trim().is_empty() {
+            out.lines.extend(markdown(rest, width));
+        }
+        rest.clear();
+    };
+    for l in text.lines() {
+        code ^= l.trim_start().starts_with("```");
+        match labelled(l).filter(|_| !code) {
+            Some((name, text)) => {
+                flush(&mut rest, &mut out);
+                named(&mut out, name, width, |w| Page {
+                    lines: markdown(text, w),
+                    ..Page::default()
+                });
+            }
+            None => {
+                rest.push_str(l);
+                rest.push('\n');
+            }
+        }
+    }
+    flush(&mut rest, &mut out);
+    out
+}
+
+impl Planner {
+    /// What there is to know of the chosen one before it is opened.
+    fn about_waiting(&self, w: &Waiting, width: usize) -> Page {
+        let mut p = Page::default();
+        let review = w.review.as_ref().and_then(|a| a.review.as_deref());
+        let mut lines = wrap(&if_long(w), width, TEXT.bold());
+        if let (Some(r), Some(l)) = (review, lines.last_mut()) {
+            l.add(format!("  +{}", r.add), OK);
+            l.add(format!(" -{}", r.del), BAD);
+        }
+        p.lines.extend(lines);
+        let mut path = path_of(&self.tree.todo, w);
+        if w.item != 0 {
+            path.insert(0, "Todo".to_owned());
+        }
+        path.retain(|p| !p.is_empty());
+        let path = clean(&path.join(" › ")).into_owned();
+        p.lines.push(Line::of(fit(&path, width), QUIET));
+        let text = match review {
+            Some(r) if !r.body.is_empty() => r.body.as_str(),
+            _ if is_asked(w.why.kind) => "",
+            _ => w.why.text.as_str(),
+        };
+        if !text.trim().is_empty() {
+            p.lines.push(Line::default());
+            p.take(body(text, width), 0);
+        }
+        if is_asked(w.why.kind) {
+            p.lines.push(Line::default());
+            p.take(choices(&w.why, width), 0);
+        }
+        p
+    }
+
+    pub(super) fn draw_inbox(
+        &mut self,
+        buf: &mut Buffer,
+        area: Rect,
+        theme: &Theme,
+    ) -> Option<Position> {
+        let area = Rect::new(area.x + 1, area.y, area.width - 2, area.height);
+        let width = area.width as usize;
+        let mut head = Line::of("Inbox", TEXT.bold());
+        let count = self.waiting();
+        if count > 0 {
+            head.add(format!("  {}", wait_line(count)), QUIET);
+        }
+        let (mid, caret) = self.frame(buf, area, theme, &head);
+        let Some(w) = self.waits().cloned() else {
+            let text = if self.tree.known {
+                "Nothing waits for you."
+            } else {
+                "Asking for it…"
+            };
+            put(buf, mid, &Line::of(text, QUIET), theme);
+            return caret;
+        };
+        let mut list = Page::default();
+        for (n, w) in self.tree.todo.inbox.iter().enumerate() {
+            let mut l = row(w, width);
+            if n == self.at {
+                l = chosen(&l, width);
+            }
+            list.add(l, What::Waits(n));
+        }
+        // What is chosen is told of below, in at least half of what there is.
+        let most = if mid.height < 6 {
+            mid.height
+        } else {
+            mid.height / 2
+        };
+        let shown = (count as u16).min(most);
+        self.from = begin(self.from, Some(self.at), count, shown as usize);
+        let top = Rect::new(mid.x, mid.y, mid.width, shown);
+        self.hits.extend(list.draw(buf, top, self.from, theme));
+        if mid.height < shown + 4 {
+            return caret;
+        }
+        let y = mid.y + shown + 1;
+        let rule = Line::of("─".repeat(width), FAINT);
+        put(buf, Rect::new(mid.x, y, mid.width, 1), &rule, theme);
+        let rest = Rect::new(mid.x, y + 2, mid.width, mid.bottom().saturating_sub(y + 2));
+        let page = self.about_waiting(&w, width);
+        self.down = begin(self.down, None, page.len(), rest.height as usize);
+        self.hits.extend(page.draw(buf, rest, self.down, theme));
+        caret
+    }
+}
+
+/// The title, and of a question all of it.
+fn if_long(w: &Waiting) -> String {
+    match w.why.kind {
+        WhyKind::Question if !w.why.text.trim().is_empty() => w.why.text.trim().to_owned(),
+        _ => title(w),
+    }
+}
+
+/// `3 wait for you`.
+pub(crate) fn wait_line(n: usize) -> String {
+    let word = if n == 1 { "waits" } else { "wait" };
+    format!("{n} {word} for you")
+}
