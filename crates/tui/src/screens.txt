@@ -899,11 +899,11 @@ Settings  type to search
   Long conversations
   Summarize long conversations              On
   Summarize once the context is this full   60%
+  Kinds of chats
+  Prompt, tools and model of each           /kinds
   Safety
   Keep commands in a sandbox                Off
-  Agent
-  Model for side chats                      The session's own
-  Turns for a goal at most                  50                        ↓
+  Agent                                                               ↓
 
   For models that let you choose. In the file: effort.
 Enter changes it · Esc closes

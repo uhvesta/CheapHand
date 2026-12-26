@@ -16,6 +16,7 @@ mod job;
 mod json;
 mod judge;
 mod kept;
+mod kinds;
 mod kit;
 mod limits;
 mod mcp;
@@ -61,6 +62,7 @@ pub use install::{
     switch_plugin, switch_skill, updatable_plugins, update_plugin,
 };
 pub use instructions::{Instructions, find_instructions};
+pub use kinds::{add_kind, describe_kinds, remove_kind, set_kind};
 pub use kit::Kit;
 pub use place::Place;
 pub use plugins::Plugin;

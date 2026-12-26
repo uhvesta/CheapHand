@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
-use crate::Ask;
+use crate::{Ask, KindPick};
 
 /// What picking a line does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +85,8 @@ pub enum Pick {
     Skill(String),
     /// Opens the session again with the plugins and skills as they are.
     Reload,
+    /// Something about the kinds of chats.
+    Kind(KindPick),
     /// Asks the server for this.
     Act(Box<Ask>),
     /// Leaves things as they are.

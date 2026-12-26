@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::Chat;
+use super::kinds::KindWish;
 use crate::menu::{HERE, Item, Menu, Pick};
 
 /// What to tell of the folder once it is known.
@@ -124,6 +125,13 @@ pub enum Ask {
         key: String,
         value: String,
         show: bool,
+    },
+    /// The kinds of chats, after something was done to them. `show` is the one to show then, or with
+    /// an empty name all.
+    Kinds {
+        cwd: String,
+        wish: KindWish,
+        show: Option<String>,
     },
     Export {
         session: String,
@@ -246,6 +254,18 @@ impl Ask {
                 },
                 json!({"name": name, "on": on}),
             ),
+            Self::Kinds { cwd, wish, .. } => match wish {
+                KindWish::See => ("kinds.get", json!({"cwd": cwd})),
+                KindWish::Set { name, key, value } => (
+                    "kinds.set",
+                    json!({"cwd": cwd, "name": name, "key": key, "value": value}),
+                ),
+                KindWish::Add { name, of, models } => (
+                    "kinds.add",
+                    json!({"cwd": cwd, "name": name, "of": of, "models": models}),
+                ),
+                KindWish::Remove(name) => ("kinds.remove", json!({"cwd": cwd, "name": name})),
+            },
             Self::Export { session, path } => {
                 ("session.export", json!({"session": session, "path": path}))
             }
@@ -283,7 +303,8 @@ impl Chat {
             return;
         }
         // A page that shows the settings hides the conversation.
-        let quiet = matches!(&ask, Ask::Set { show: false, .. }) && self.setting.is_empty();
+        let quiet = matches!(&ask, Ask::Set { show: false, .. }) && self.setting.is_empty()
+            || matches!(&ask, Ask::Kinds { show: None, .. });
         if let Err(why) = answer.and_then(|v| self.take_answer(ask, v)) {
             if quiet {
                 return self.flash(why);
@@ -414,6 +435,7 @@ impl Chat {
                     self.offer_settings();
                 }
             }
+            Ask::Kinds { show, .. } => self.kinds_are(read(v)?, show.as_deref()),
             Ask::Export { .. } => {
                 let path = v["path"].as_str().unwrap_or_default();
                 // With the session elsewhere, the file is here all the same.

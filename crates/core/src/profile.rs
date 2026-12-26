@@ -448,8 +448,13 @@ impl Ways {
         }
     }
 
+    fn names(&self) -> impl Iterator<Item = &str> {
+        let good = self.drafts.iter().map(|d| d.name.as_str());
+        good.chain(self.broken.iter().map(|b| b.name.as_str()))
+    }
+
     fn knows(&self, name: &str) -> bool {
-        self.drafts.iter().any(|x| x.name == name) || self.broken.iter().any(|b| b.name == name)
+        self.names().any(|n| n == name)
     }
 
     fn knows_tool(&self, name: &str) -> bool {
@@ -522,6 +527,8 @@ pub struct Profiles {
     pub list: Vec<Profile>,
     pub tools: Vec<Arc<CustomTool>>,
     pub broken: Vec<Broken>,
+    /// The names that others than the user have files for, so that there is something under theirs.
+    pub given: Vec<String>,
     /// The one for every model that no rule names; empty goes by the model.
     fixed: String,
     rules: Vec<(String, String)>,
@@ -588,6 +595,9 @@ impl Profiles {
             list: Vec::new(),
             tools: Vec::new(),
             broken: Vec::new(),
+            given: { places.iter().skip(1) }
+                .flat_map(|w| w.names().map(str::to_owned))
+                .collect(),
             fixed: Some(fixed)
                 .filter(|f| *f != "auto")
                 .unwrap_or_default()
@@ -598,9 +608,8 @@ impl Profiles {
         let mut known: Vec<&str> = Vec::new();
         for w in &places {
             tools.add_tools_of(w);
-            let names = w.drafts.iter().map(|d| &d.name);
-            for name in names.chain(w.broken.iter().map(|b| &b.name)) {
-                if known.contains(&name.as_str()) {
+            for name in w.names() {
+                if known.contains(&name) {
                     continue;
                 }
                 known.push(name);

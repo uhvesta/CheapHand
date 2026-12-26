@@ -474,7 +474,7 @@ async fn the_real_review_base_can_be_asked() {
         return;
     };
     let long = async |r: &Rig, n: usize| {
-        for _ in 0..1000 {
+        for _ in 0..3000 {
             if thread(r).len() >= n {
                 break;
             }

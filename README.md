@@ -6,7 +6,7 @@ A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copil
 - **A short prompt.** About 140 words. A first request takes about 620 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
 - **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 865 tokens in all.
-- **Yours to change.** The prompt, the tools and the models they are for are a [profile](docs/profiles.md), a file you can copy and change. A tool of your own is a file with a command in it.
+- **Yours to change.** The prompt, the tools and the models they are for are a [profile](docs/profiles.md), which you change in the settings or in a file. A tool of your own is a file with a command in it.
 - **The rest is there.** Goals, autopilot, plan mode, permission modes and rules, sessions you can resume, rewind and fork, sub-agents, skills, plugins, hooks, MCP, pictures, and a limit of your own for when a conversation is summed up.
 
 The agent runs in a small local server. The terminal window talks to it over RPC, and any other front end can do the same: see [docs/rpc.md](docs/rpc.md). [Beside Copilot CLI and Claude Code](docs/parity.md) goes through what those have, and says what is here and what is left out and why.

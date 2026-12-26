@@ -192,6 +192,8 @@ struct App {
     pictures: u64,
     titled: String,
     leaving: Option<Leaving>,
+    /// The kind of chat whose prompt is to be written in the user's editor.
+    writes: Option<String>,
     status: Status,
     /// Whether the terminal's background is light, where it was asked.
     background: Option<bool>,
@@ -261,6 +263,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         pictures: 0,
         titled: String::new(),
         leaving: None,
+        writes: None,
         status: Status::default(),
         background,
     };
@@ -304,6 +307,12 @@ impl App {
             self.recolor();
             if self.leaving.is_some() {
                 break;
+            }
+            if let Some(name) = self.writes.take() {
+                // Nothing else may read the keys meanwhile.
+                drop(input.take());
+                self.write_prompt(&name).await?;
+                input = Some(EventStream::new());
             }
             if dirty && drawn.elapsed() >= FRAME {
                 self.draw()?;
@@ -676,6 +685,7 @@ impl App {
                 Effect::Leave(how) => self.leaving = Some(how),
                 Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),
                 Effect::Machine(w) => self.with_machines(w),
+                Effect::KindPrompt(name) => self.writes = Some(name),
                 Effect::Draft(_)
                 | Effect::Put { .. }
                 | Effect::Beside(_)
@@ -730,6 +740,26 @@ impl App {
                     .chat
                     .error(format!("Your editor can't be opened: {e}.")),
             }
+        }
+        enter()?;
+        self.repaint()
+    }
+
+    /// Lets the user write the prompt of a kind of chat in their editor.
+    async fn write_prompt(&mut self, name: &str) -> io::Result<()> {
+        let was = self.both.front().chat.kind(name);
+        let was = was.map(|k| k.prompt.trim().to_owned()).unwrap_or_default();
+        leave()?;
+        let now = edited(&self.st.home, &was).await;
+        let chat = &mut self.both.front().chat;
+        match now.map(|t| t.trim().to_owned()) {
+            Ok(new) if new == was => chat.flash("It is as it was."),
+            // Without any it is as it comes.
+            Ok(new) => {
+                let new = Some(new.as_str()).filter(|t| !t.is_empty());
+                chat.set_kind(name, "prompt", new, Some(name));
+            }
+            Err(e) => chat.error(format!("Your editor can't be opened: {e}.")),
         }
         enter()?;
         self.repaint()

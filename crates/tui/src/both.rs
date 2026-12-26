@@ -204,7 +204,8 @@ impl Both {
             let side = p.side;
             let own = p.screen.effects().into_iter();
             // It ends nothing, and what is said there is no news for the desktop.
-            let own = own.filter(|e| matches!(e, Effect::Ask(_) | Effect::Copy(_)));
+            let own = own
+                .filter(|e| matches!(e, Effect::Ask(_) | Effect::Copy(_) | Effect::KindPrompt(_)));
             out.extend(own.map(|e| (Some(side), e)));
         }
         out

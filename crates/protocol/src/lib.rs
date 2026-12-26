@@ -5,6 +5,7 @@ mod about;
 mod api;
 mod command;
 mod event;
+mod kinds;
 pub mod link;
 mod modes;
 mod notes;
@@ -27,6 +28,7 @@ pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
     Rule, Schedule, TaskInfo, Way,
 };
+pub use kinds::{KindView, KindsView, ToolView};
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use notes::{
     Addressed, NoteChange, RbThread, Said, Side, Spot, Stands, Thread, addressed, note_ids,

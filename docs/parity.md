@@ -13,7 +13,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Questions with choices | Yes | The `ask` tool; `questions: false` takes it away |
 | Side question | Yes | `/btw`, and `/side` for a chat that is kept beside the session. It gets the end of the conversation and the path of the whole of it. Another model for one or, with `side_model`, for all; `/clear` and `/compact` by itself; the earlier ones are kept and found again |
 | Intent | Yes | `/intent`: worked out in a chat beside the session, then pinned: said once, put back word for word after a summary, given to sub-agents |
-| Questions on a change | Yes | `@ask WHY` in a comment on a line, in the review of the desktop app or in review-base: another chat with its own model answers in the thread. Prompt, tools and model of each kind of chat, for each model, and [kinds of your own](profiles.md#other-kinds-of-chats) |
+| Questions on a change | Yes | `@ask WHY` in a comment on a line, in the review of the desktop app or in review-base: another chat with its own model answers in the thread. Prompt, tools and model of each kind of chat, for each model, in the settings, and [kinds of your own](profiles.md#other-kinds-of-chats) |
 | Loops and later messages | Yes | `/every`, `/after`, `/schedules`. A model that paces its own loop is `/goal` |
 | Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
 | Handing a change over for review | Yes | A pull request on your machine, in [review-base](https://github.com/uhvesta/knowledge-base) where it is installed, always with the same sections. Your comments there go to the agent, and it answers in the thread |
@@ -81,7 +81,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | MCP servers | Yes | Local and over HTTP, sign-in, on and off; `cheaphand mcp import` copies yours from the other two |
 | Plugins and marketplaces | Yes | `/plugins` and `cheaphand plugin`: add, `NAME@MARKETPLACE`, update, on, off, remove. [What of them isn't used](#plugins-of-the-other-two) |
 | Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
-| Your own system prompt and tools | Yes | [Profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |
+| Your own system prompt and tools | Yes | In the settings, `/kinds`, or [profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |
 | Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md` or a profile |
 
 ## In the window

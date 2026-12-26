@@ -55,7 +55,7 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 49 lines, Model]
+    always: [Settings: 50 lines, Model]
 /settings compact_at 60%
     always: (compact_at is 60% from now on.)
 /settings compact_at much
@@ -65,7 +65,7 @@
 /settings theme
     always: [Colors: 3 lines, As the system]
 /settings sandbox
-    always: [Settings: 49 lines, Keep commands in a sandbox]
+    always: [Settings: 50 lines, Keep commands in a sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]
@@ -169,6 +169,22 @@
     always: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
 /profile none
     always: ! There is no profile none here. /profile lists them.
+/kinds
+    always: [Kinds of chats: 6 lines, Sessions]
+/kinds ask
+    always: [@ask: 6 lines, Model]
+/kinds side tools
+    always: [Tools: Side chats: 9 lines, ✓ read]
+/kinds side effort low
+    always: [Side chats: 7 lines, Model]
+/kinds side effort
+    always: (Say what effort is to be, or default.)
+/kinds side effort default
+    always: [Side chats: 6 lines, Model]
+/kinds nobody
+    always: ! There is no kind of chat called nobody. /kinds lists them.
+/kinds add ask of side
+    always: ! There is one called ask already.
 /skills tidy
     always: [/tidy: 3 lines, Run it]
 /skills off nothing

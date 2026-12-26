@@ -3,6 +3,7 @@
 use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind, SettingsView};
 use cheaphand_text::count;
 
+use super::kinds::{KindPick, KindWish, kind_called};
 use super::{Ask, Chat};
 use crate::menu::{Item, Menu, Pick};
 use crate::settings::{CONTEXT, How, Line, MODELS, parts, real, toggled};
@@ -10,7 +11,7 @@ use crate::settings::{CONTEXT, How, Line, MODELS, parts, real, toggled};
 /// A model that is being picked.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Choosing {
-    /// The setting that it is for, or nothing for this session.
+    /// The setting that it is for, a kind of chat with an @ in front, or nothing for this session.
     key: String,
     model: String,
     effort: String,
@@ -112,7 +113,17 @@ impl Chat {
         let sizes: Vec<_> = list.iter().map(size_of).collect();
         let wide = sizes.iter().map(String::len).max().unwrap_or(0);
         let mut items = Vec::new();
-        if !key.is_empty() {
+        let kind = key.strip_prefix('@').and_then(|k| self.kind(k)).cloned();
+        if let Some(k) = &kind {
+            let own = Pick::Kind(KindPick::Do(KindWish::Set {
+                name: k.name.clone(),
+                key: "model".to_owned(),
+                value: None,
+            }));
+            let mut item = Item::new("The session's own", "", own);
+            "Or the one that it comes with.".clone_into(&mut item.about);
+            items.push(item);
+        } else if !key.is_empty() {
             let (label, about) = if key == "model" {
                 ("Copilot's choice", "Whichever Copilot takes by itself.")
             } else {
@@ -141,6 +152,7 @@ impl Chat {
         }
         self.models = list;
         let gone = !base.is_empty() && !self.models.iter().any(|m| m.id == base);
+        let of_kind = kind.map(|k| format!("Model: {}", kind_called(&k)));
         let title = match key.as_str() {
             "" if self.is_beside() => "Model of this chat",
             "" => "Model of this session",
@@ -149,6 +161,7 @@ impl Chat {
             "judge_model" => "Model that checks commands",
             _ => "Model of new sessions",
         };
+        let title = of_kind.unwrap_or_else(|| title.to_owned());
         let mut menu = Menu::new(title, items);
         if gone {
             let text = format!("{now} isn't among them any more. Pick another to go on.");
@@ -165,6 +178,15 @@ impl Chat {
         self.menu = Some(menu.searched().starting(|p| *p == now));
     }
 
+    /// Shows the models to pick that of a kind of chat from.
+    pub(super) fn models_for(&mut self, kind: &str) {
+        self.choosing = Choosing {
+            key: format!("@{kind}"),
+            ..Choosing::default()
+        };
+        self.ask_models();
+    }
+
     /// The models that are known by now.
     pub fn known_models(&self) -> &[ModelInfo] {
         &self.models
@@ -174,6 +196,11 @@ impl Chat {
     fn model_for(&self, key: &str) -> (String, String) {
         match key {
             "" => (self.model.clone(), self.effort.clone()),
+            key if key.starts_with('@') => {
+                let k = self.kind(&key[1..]);
+                k.map(|k| (k.model.clone(), k.effort.clone()))
+                    .unwrap_or_default()
+            }
             "model" => {
                 let of = |key| self.setting(key).to_owned();
                 (of("model"), of("effort"))
@@ -270,6 +297,7 @@ impl Chat {
                 self.change("effort", &effort, false);
                 self.change_setting("model", &model);
             }
+            key if key.starts_with('@') => self.kind_gets(&key[1..], &model, &effort),
             key => {
                 let both = format!("{model} {effort}");
                 self.change_setting(key, both.trim());
@@ -390,8 +418,21 @@ impl Chat {
             i.also = l.key;
             i
         });
+        let mut items: Vec<_> = items.collect();
+        let mut kinds = Item::new(
+            "Prompt, tools and model of each",
+            "/kinds",
+            Pick::Command("kinds".into()),
+        );
+        kinds.group = "Kinds of chats";
+        "Sessions, side and intent chats, @ask in a review, and your own."
+            .clone_into(&mut kinds.about);
+        // They stand where they do on the page: after what people change first.
+        let few = parts(self, &self.settings.settings);
+        let few = few.iter().filter(|p| !p.more).map(|p| p.lines.len()).sum();
+        items.insert(items.len().min(few), kinds);
         let at = Pick::Setting(self.setting.clone());
-        let menu = Menu::new("Settings", items.collect()).searched();
+        let menu = Menu::new("Settings", items).searched();
         self.menu = Some(menu.starting(|p| *p == at));
     }
 

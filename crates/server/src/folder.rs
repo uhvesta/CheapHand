@@ -10,9 +10,9 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, SessionInfo, checkouts, describe_settings, list_foreign, list_sessions,
-    load_about, markdown_of, now_ms, open_worktree, project_files, review, sessions_beside,
-    set_setting,
+    Config, Env, Kit, SessionInfo, add_kind, checkouts, describe_kinds, describe_settings,
+    list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree, project_files,
+    remove_kind, review, sessions_beside, set_kind, set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -27,7 +27,29 @@ use crate::{files, plugins, pulls, reviews, tree};
 pub(crate) const RECEIVED: &str = "received";
 
 /// Work that reads files, with what it needs of the open sessions.
+pub(crate) enum KindChange {
+    None,
+    Set {
+        name: String,
+        key: String,
+        value: Option<String>,
+    },
+    Add {
+        name: String,
+        of: String,
+        models: String,
+    },
+    Remove {
+        name: String,
+    },
+}
+
 pub(crate) enum Task {
+    /// The kinds of chats, after a change to one.
+    Kinds {
+        cwd: String,
+        change: KindChange,
+    },
     /// The saved sessions, with those that are open here and whether each is at work.
     List {
         cwd: String,
@@ -215,6 +237,22 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             })?;
             set_setting(&c, &key, &value).map_err(|e| RpcError::bad(format!("{e}.")))?;
             json_of(describe_settings(&load(env)?))
+        }
+        Task::Kinds { cwd, change } => {
+            let (c, cwd) = (load(env)?, folder_of(&cwd)?);
+            let done = match change {
+                KindChange::None => Ok(()),
+                KindChange::Set { name, key, value } => {
+                    set_kind(&c, env, &cwd, &name, &key, value.as_deref())
+                }
+                KindChange::Add { name, of, models } => {
+                    add_kind(&c, env, &cwd, &name, &of, &models)
+                }
+                KindChange::Remove { name } => remove_kind(&c, env, &cwd, &name),
+            };
+            done.map_err(RpcError::bad)?;
+            let c = load(env)?;
+            json_of(describe_kinds(&c, &Kit::gather(&c, env, &cwd)))
         }
         Task::Files { cwd } => json_of(FolderFiles {
             files: project_files(&folder_of(&cwd)?),

@@ -5,6 +5,7 @@ pub(crate) mod ask;
 mod beside;
 mod events;
 mod extras;
+pub(crate) mod kinds;
 mod lists;
 mod models;
 mod pasting;
@@ -19,8 +20,8 @@ mod unread;
 use std::collections::BTreeMap;
 
 use cheaphand_protocol::{
-    AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, McpServer, ModelInfo,
-    OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
+    AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, KindsView, McpServer,
+    ModelInfo, OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
     SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
@@ -71,6 +72,9 @@ pub enum Effect {
     PullChanges,
     /// Show the review of this number that the agent sent.
     Review(u64),
+    /// Let the user write the prompt of this kind of chat, for [`Chat::set_kind`], or where there is
+    /// a page for them show that; with an empty name the one with all.
+    KindPrompt(String),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
 }
@@ -214,6 +218,11 @@ pub struct Chat {
     pub menu: Option<Menu>,
     pub folder: FolderInfo,
     pub settings: SettingsView,
+    /// The kinds of chats, once somebody asked for them, and which was shown last.
+    pub kinds: KindsView,
+    kind_at: String,
+    /// The line in the list of its tools that was just turned.
+    kind_tool: Option<usize>,
     /// The chats beside the session that this one is beside, with this one.
     others: Vec<SessionEntry>,
     /// The plugins and skills, as they were last listed.
@@ -361,6 +370,9 @@ impl Chat {
                 path: String::new(),
                 settings: Vec::new(),
             },
+            kinds: KindsView::default(),
+            kind_at: String::new(),
+            kind_tool: None,
             plugins: Vec::new(),
             skills: Vec::new(),
             stale: false,

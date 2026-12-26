@@ -36,6 +36,10 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, 20,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
 | `settings.set` | `key`, `value` as text | the same, after the change. An empty value or `default` takes the setting out of the file. Open sessions keep what they began with |
+| `kinds.get` | `cwd` | `dir` (where your own files are), `tools` to pick from (`name`, `about`) and `kinds`: the [kinds of chats](profiles.md#other-kinds-of-chats) and what they go by with some models. Each has `name`, `kind` (its own name, or that of the kind it is for), `description`, `models`, `offered`, `model`, `effort`, `tools`, `prompt` (the text with its placeholders), `without`, `sent` (all that the model is told), `sizes` (about how many tokens each part of that is), `given` (there is something under your own file), `path`, `own` (what your own file says) and `wrong` (why it can't be used) |
+| `kinds.set` | `cwd`, `name`, `key` (one of the front matter, or `prompt`), `value` as text, a list with commas | the same, after the change. Without a value it is taken back. It is an error, and nothing changes, if the kind couldn't be used then. Chats that are open keep what they began with |
+| `kinds.add` | `cwd`, `name`, `of` (the kind to start from), `models` (optional: what that goes by with these) | the same, with the new one |
+| `kinds.remove` | `cwd`, `name` | the same. Your own file goes, so one that is `given` is as it was |
 | `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
 
