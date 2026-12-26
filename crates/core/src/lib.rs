@@ -97,9 +97,9 @@ pub use spaces::{
     spaces_left,
 };
 pub use store::{
-    HANDED, Origin, SessionInfo, drop_session, edit_session, list_sessions, load_about,
-    load_session, log_path, notes_path, now_ms, open_log, put_beside, save_about, session_dir,
-    sessions_beside, sweep_output, time_of, write_session,
+    HANDED, Origin, SessionInfo, drop_session, edit_session, goes_on_in, left_for, list_sessions,
+    load_about, load_session, log_path, notes_path, now_ms, open_log, put_beside, read_about,
+    save_about, session_dir, sessions_beside, sweep_output, time_of, write_session,
 };
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

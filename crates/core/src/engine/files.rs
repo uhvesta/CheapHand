@@ -14,7 +14,8 @@ use crate::core::{Branched, Fx, START, save_own};
 use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
 use crate::spending::Ledger;
 use crate::store::{
-    SessionInfo, is_full, list_sessions, load_about, now_ms, save_about, save_session, session_dir,
+    SessionInfo, is_full, list_sessions, load_about, load_session, now_ms, save_about,
+    save_session, session_dir,
 };
 use crate::text::first_line;
 use crate::turns::{BACK, Back, Outcome, Task, Turn, Turns, work};
@@ -526,17 +527,19 @@ impl Engine {
     /// at the last rewind. `files` is what was done to the files on the way.
     async fn go_back(&mut self, at: &str, files: Option<TurnFiles>) {
         if at == BACK {
-            if let Some(b) = self
-                .files
-                .turns
-                .back
-                .as_ref()
-                .filter(|b| !b.session.is_empty())
-            {
+            let back = self.files.turns.back.as_ref();
+            if let Some(to) = back.map(|b| b.session.clone()).filter(|to| !to.is_empty()) {
                 // Both were one until then, and what this one used since then stays used.
-                self.core.ledger.save(&self.core.opts.home, &b.session);
+                self.core.ledger.save(&self.core.opts.home, &to);
+                self.origin.undone = true;
+                self.save();
+                // Unless somebody went on there all the same.
+                let was = load_session(&self.core.opts.home, &to);
+                if was.is_some_and(|s| s.used <= self.created) {
+                    self.hand_over(&to);
+                }
                 self.tell(Event::Moved {
-                    to: b.session.clone(),
+                    to,
                     how: BACK.to_owned(),
                     text: String::new(),
                 });
@@ -570,7 +573,7 @@ impl Engine {
     }
 
     /// What its owner keeps about the session, its reviews and the comments on them are those of the
-    /// one that a rewind goes on as.
+    /// one that goes on in its place.
     fn hand_over(&self, to: &str) {
         let home = &self.core.opts.home;
         let about = About {

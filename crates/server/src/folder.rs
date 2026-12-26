@@ -1,6 +1,7 @@
 //! What the server tells of folders, settings and saved sessions. All of it reads files, so it is
 //! done away from the sessions at work.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -11,8 +12,8 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
     Config, Env, Kit, SessionInfo, add_kind, checkouts, describe_kinds, describe_settings,
-    list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree, project_files,
-    remove_kind, review, sessions_beside, set_kind, set_setting,
+    left_for, list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree,
+    project_files, remove_kind, review, sessions_beside, set_kind, set_setting,
 };
 use cheaphand_protocol::{
     About, AboutChange, FolderFiles, FolderInfo, Happened, Intents, Kept, RpcError, SessionEntry,
@@ -347,9 +348,8 @@ fn list(
     open: &[Here],
 ) -> SessionList {
     let now = now_ms();
-    let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
-    let left: Vec<_> = all.iter().filter_map(of).collect();
-    let next = tree::rewound(&all);
+    let next = left_for(&all);
+    let left: HashSet<String> = next.keys().map(|id| (*id).to_owned()).collect();
     let under = |s: &SessionInfo| {
         let mut about = load_about(home, &s.id);
         if let Some(now) = tree::moved(&next, s, &about) {

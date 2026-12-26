@@ -160,13 +160,17 @@ async fn what_is_piped_in_goes_along_with_the_message() {
         let got = w.model.last("user", None);
         assert!(got.contains(block), "{line}: {got}");
     }
-    // One that is open for as long as the program runs, and says nothing.
-    let o = run("mkfifo open; exec 3<>open; CH -p 'and now?' <&3").await;
-    let o = o.unwrap();
+    // What is slow to begin is waited for, with a word about it.
+    let o = run("(sleep 4; cat log) | CH -p 'why?'").await.unwrap();
     assert_eq!(text(&o.stdout), "Three.\n");
-    let said = text(&o.stderr);
-    assert!(said.contains("goes on without it"), "{said}");
-    assert!(!w.model.last("user", None).contains("<pasted"));
+    assert!(w.model.last("user", None).contains(block));
+    let waits = "Add < /dev/null to skip it.\n";
+    assert_eq!(text(&o.stderr).matches(waits).count(), 1);
+    // So is one that is only left open, as nobody can tell.
+    let left = "mkfifo open; exec 3<>open; CH -p 'and now?' <&3 & sleep 4; kill $!";
+    let o = run(left).await.unwrap();
+    assert!(text(&o.stderr).contains(waits), "{}", text(&o.stderr));
+    assert_eq!(w.model.asked().len(), 3);
 }
 
 #[tokio::test]

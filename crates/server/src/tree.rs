@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    HANDED, SessionInfo, list_sessions, load_about, load_session, losses, notes_path, now_ms,
-    save_about, sessions_beside, spaces_left,
+    HANDED, SessionInfo, goes_on_in, left_for, list_sessions, load_about, load_session, losses,
+    notes_path, now_ms, read_about, save_about, sessions_beside, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -20,38 +20,26 @@ fn hold() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The sessions that rewinds left, each with the one that it goes on as: the last one, where there
-/// are several. `all` has the latest first.
-pub(crate) fn rewound<'a>(
-    all: impl IntoIterator<Item = &'a SessionInfo>,
-) -> HashMap<&'a str, &'a str> {
-    let mut next = HashMap::new();
-    for s in all {
-        if let Some(from) = s.origin.rewound() {
-            next.entry(from).or_insert(s.id.as_str());
-        }
-    }
-    next
-}
-
 /// The session that this one stands under now, if a rewind left the one that it stood under.
 pub(crate) fn moved<'a>(
     next: &HashMap<&'a str, &'a str>,
     s: &SessionInfo,
     a: &About,
 ) -> Option<&'a str> {
-    let mut at = match a.parent.as_str() {
+    let at = match a.parent.as_str() {
         "" if s.origin.how == "rewind" => return None,
         "" => s.origin.from.as_str(),
         p => p,
     };
-    let mut now = None;
-    // No more often than there are any, should they go round.
-    for _ in 0..next.len() {
-        let Some(n) = next.get(at) else { break };
-        (at, now) = (n, Some(*n));
-    }
-    now.filter(|n| *n != s.id)
+    goes_on_in(next, at).filter(|n| *n != s.id)
+}
+
+/// Those in whose place this one goes on since a rewind, or since one was taken back.
+pub(crate) fn left_to(home: &Path, id: &str) -> Vec<String> {
+    let all = list_sessions(home);
+    let next = left_for(&all);
+    let to = |s: &&&str| goes_on_in(&next, s) == Some(id);
+    next.keys().filter(to).map(|s| (*s).to_owned()).collect()
 }
 
 /// The saved sessions and what is kept about each.
@@ -81,7 +69,7 @@ impl Tree {
 
     /// Which session each stands under.
     fn up(&self) -> HashMap<&str, &str> {
-        let next = rewound(self.all.iter().map(|s| &s.0));
+        let next = left_for(self.all.iter().map(|s| &s.0));
         let up = self.all.iter().filter_map(|(s, a)| {
             let parent = match a.parent.as_str() {
                 "-" => return None,
@@ -125,6 +113,12 @@ fn save(home: &Path, id: &str, a: &About) -> Result<(), RpcError> {
     save_about(home, id, a).map_err(wrong)
 }
 
+/// What is kept about it, for a change.
+fn kept(home: &Path, id: &str) -> Result<About, RpcError> {
+    let wrong = |e| RpcError::failed(format!("What is kept about it can't be read: {e}."));
+    read_about(home, id).map_err(wrong)
+}
+
 /// Makes one change. `live` says that the session is open, and so may not be saved yet.
 pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Result<About, RpcError> {
     let _held = hold();
@@ -154,7 +148,7 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
         }
         _ => {}
     }
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     a.apply(c, now_ms(), |s| t.title(s))
         .map_err(RpcError::bad)?;
     save(home, id, &a)?;
@@ -165,7 +159,9 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
 /// read.
 pub(crate) fn unread(home: &Path, id: &str) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     if a.unread == 0 {
         (a.unread, a.turns) = (now_ms(), 0);
     }
@@ -176,7 +172,7 @@ pub(crate) fn unread(home: &Path, id: &str) {
 /// Takes in a change that the session's agent sent for review, and says which attachment it is.
 pub(crate) fn sent(home: &Path, id: &str, s: Sent, now: u64) -> Result<u64, RpcError> {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     let which = a.sent(s, now);
     save(home, id, &a)?;
     Ok(which)
@@ -205,7 +201,9 @@ pub(crate) fn in_review_base(home: &Path, session: &str) -> Vec<(String, u64)> {
 pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)>) -> bool {
     let all: Vec<_> = all.collect();
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     let is = |r: &Review| {
         let rb = r.rb.as_ref().map(|rb| rb.number);
         !r.done && { all.iter() }.any(|(n, at)| rb == Some(*n) && *at >= r.sent)
@@ -226,7 +224,9 @@ pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)
 /// that is news.
 pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     let mut all = a.attachments.iter_mut().filter(|a| a.id == which);
     let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| (!r.new || r.told) && !r.done))
     else {
@@ -237,7 +237,7 @@ pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
 }
 
 /// Whether no other session sent the review with that number later: comments go to the one that did
-/// last.
+/// last. One that was left at a rewind gets none: it shares its reviews with the one that goes on.
 pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
     let when = |a: About| {
         let all = a.attachments.into_iter().filter_map(|a| a.review);
@@ -245,15 +245,24 @@ pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
         all.map(|r| r.sent).max()
     };
     let own = when(load_about(home, session));
-    let all = Tree::read(home).all.into_iter();
-    all.filter(|(s, _)| s.id != session)
-        .all(|(_, a)| when(a) <= own)
+    let all = list_sessions(home);
+    let left = left_for(&all);
+    let mut others = all.iter().filter(|s| s.id != session);
+    !left.contains_key(session)
+        && others.all(|s| left.contains_key(&*s.id) || when(load_about(home, &s.id)) <= own)
+}
+
+/// Whether another session goes on in the place of this one.
+pub(crate) fn is_left(home: &Path, id: &str) -> bool {
+    left_for(&list_sessions(home)).contains_key(id)
 }
 
 /// The user wrote in a session that an agent made. If it was put away it is back.
 pub(crate) fn wrote(home: &Path, id: &str) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     if a.wrote {
         return;
     }
@@ -290,7 +299,7 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
             continue;
         }
         for f in family {
-            let mut a = load_about(home, f);
+            let Ok(mut a) = kept(home, f) else { continue };
             let away = AboutChange::Stand {
                 standing: Standing::Archived,
             };
@@ -306,7 +315,9 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
 /// Its user has seen it. `true` if there was something unread.
 pub(crate) fn read(home: &Path, id: &str) -> bool {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     if a.unread == 0 && a.says.is_none() {
         return false;
     }
@@ -317,7 +328,9 @@ pub(crate) fn read(home: &Path, id: &str) -> bool {
 /// An agent that worked by itself came to an end there, and nobody saw it.
 pub(crate) fn says(home: &Path, id: &str, why: Why) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     a.says = Some(Box::new(why));
     // Without it the session only shows as unread.
     let _ = save_about(home, id, &a);
@@ -344,7 +357,9 @@ pub(crate) fn through(home: &Path, id: &str) {
 
 fn mark(home: &Path, id: &str, how: impl Fn(&str, &mut Review)) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     let mut new = false;
     let reviews = a.attachments.iter_mut();
     for (at, r) in reviews.filter_map(|a| Some((a.target.as_str(), a.review.as_mut()?))) {
@@ -397,7 +412,7 @@ pub(crate) fn archive(
         if is == on || !on && (when(a) != mine || a.went.is_some()) {
             continue;
         }
-        let mut a = a.clone();
+        let mut a = kept(home, s)?;
         let standing = if on { Standing::Archived } else { a.was };
         a.apply(AboutChange::Stand { standing }, now, |s| t.title(s))
             .map_err(RpcError::bad)?;
@@ -426,7 +441,7 @@ pub(crate) fn leave(home: &Path, parcel: &str, ids: &[String], to: &str) -> Resu
     let now = now_ms();
     // The one that was asked for is last: once it is gone, all are.
     for id in ids.iter().rev() {
-        let mut a = load_about(home, id);
+        let mut a = kept(home, id)?;
         let standing = Standing::Archived;
         a.apply(AboutChange::Stand { standing }, now, |_| String::new())
             .map_err(RpcError::bad)?;
@@ -444,13 +459,13 @@ pub(crate) fn leave(home: &Path, parcel: &str, ids: &[String], to: &str) -> Resu
 /// these are, and their parcel.
 pub(crate) fn come_back(home: &Path, id: &str) -> Result<(Vec<String>, String), RpcError> {
     let _held = hold();
-    let Some(w) = load_about(home, id).went else {
+    let Some(w) = kept(home, id)?.went else {
         return Err(RpcError::failed("The session didn't go anywhere."));
     };
     let mut out = Vec::new();
     let all = list_sessions(home).into_iter().chain(sessions_beside(home));
     for s in all {
-        let mut a = load_about(home, &s.id);
+        let mut a = kept(home, &s.id)?;
         if a.went.as_ref().is_none_or(|x| x.parcel != w.parcel) {
             continue;
         }
@@ -476,7 +491,7 @@ pub(crate) fn lost_with(home: &Path, ids: &[String], open: &[PathBuf]) -> Losses
 /// Writes down what a session's pull request is like.
 pub(crate) fn set_pull(home: &Path, id: &str, pull: &PullOf) -> Result<(), RpcError> {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     a.pull = Some(pull.clone());
     let about = format!("{} · {}", pull.state, pull.title);
     let url = pull.url();
@@ -500,6 +515,60 @@ pub(crate) fn say_everywhere(home: &Path, url: &str, about: &str) {
         }
         if new {
             let _ = save_about(home, &s.id, &a);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cheaphand_core::{edit_session, session_dir, write_session};
+    use cheaphand_protocol::Intents;
+    use serde_json::json;
+
+    use super::*;
+    use crate::intents::whole;
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let id = write_session(home, "One", Path::new("/w"), "").unwrap();
+        // A folder under its name is there and can't be read, for root too.
+        std::fs::create_dir(session_dir(home, &id).join("about.json")).unwrap();
+        let pin = AboutChange::Pin { on: true };
+        let e = change(home, &id, false, pin).unwrap_err();
+        assert!(e.message.contains("can't be read"), "{}", e.message);
+        assert!(!read(home, &id));
+    }
+
+    #[test]
+    fn only_the_one_that_goes_on_since_a_rewind_has_the_reviews() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let new = || write_session(home, "One", Path::new("/w"), "").unwrap();
+        let (was, now) = (new(), new());
+        let about = json!({"attachments": [{"id": 1, "kind": "review", "target": "/w", "name": "Count on",
+            "review": {"branch": "b", "sent": 5, "rb": {"number": 7}}}]});
+        let about: About = serde_json::from_value(about).unwrap();
+        let rewound = |undone| {
+            let s = |s: &mut SessionInfo| {
+                (s.origin.from, s.origin.how) = (was.clone(), "rewind".to_owned());
+                s.origin.undone = undone;
+            };
+            edit_session(home, &now, s).unwrap();
+        };
+        for id in [&was, &now] {
+            save_about(home, id, &about).unwrap();
+        }
+        let waits = || {
+            let all = whole(home, Intents::default(), Vec::new()).inbox;
+            all.into_iter().map(|w| w.session).collect::<Vec<_>>()
+        };
+        for (undone, on, left) in [(false, &now, &was), (true, &was, &now)] {
+            rewound(undone);
+            assert_eq!(waits(), [on.as_str()]);
+            assert!(sent_last(home, on, 7) && !sent_last(home, left, 7));
+            assert!(is_left(home, left) && !is_left(home, on));
         }
     }
 }

@@ -974,7 +974,10 @@ impl Reducer for Desking {
             // What only now comes into view takes no key or click that was for what was there.
             let there = t.id == d.front;
             let bare = d.page.is_none() && d.settings.is_none() && d.archive.is_none();
-            t.chat.shows_question(there && bare);
+            // A list stands in its place, unless it is that of the pane beside, or a pasted text does.
+            let picks = t.chat.menu.is_some() && !t.beside.as_ref().is_some_and(Beside::picks);
+            let covered = picks || t.chat.opened_paste().is_some();
+            t.chat.shows_question(there && bare && !covered);
             if let Some(b) = &mut t.beside {
                 b.chat.shows_question(there);
             }
@@ -1655,10 +1658,12 @@ impl Desking {
                 do_beside(d.in_view_mut(), it);
             }
             Action::Do(it) => {
-                if matches!(it, Do::Typed { .. })
-                    && let Some(b) = &mut d.in_view_mut().beside
-                {
-                    b.chat.menu.take_if(|m| m.typed);
+                if let Do::Typed { text, .. } = &it {
+                    let t = d.in_view_mut();
+                    let new = t.chat.draft() != text;
+                    if let Some(b) = &mut t.beside {
+                        b.chat.menu.take_if(|m| m.typed || new);
+                    }
                 }
                 self.do_it(d, it);
             }
@@ -2526,10 +2531,6 @@ impl Desking {
         let c = &mut d.in_view_mut().chat;
         match it {
             Do::Typed { text, caret } => {
-                // Enter is for what is written now, and no more for a list that was open before.
-                if c.draft() != text {
-                    c.menu.take_if(|m| !m.typed);
-                }
                 if typed(c, &text, caret) {
                     d.in_view_mut().refill += 1;
                 }
@@ -2701,6 +2702,10 @@ fn at_question(c: &mut Chat, it: &Do) {
 
 /// What is in a message box changed. Whether the box has to hold something else now.
 fn typed(c: &mut Chat, text: &str, caret: usize) -> bool {
+    // Enter is for what is written now, and no more for a list that was open before.
+    if c.draft() != text {
+        c.menu.take_if(|m| !m.typed);
+    }
     c.typed(text, caret).is_some_and(|(t, _)| t != text)
 }
 

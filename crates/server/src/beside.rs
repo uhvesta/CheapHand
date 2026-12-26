@@ -11,6 +11,8 @@ use cheaphand_core::{
 use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
 
 use crate::hub::Hub;
+use crate::live::Live;
+use crate::tree;
 
 /// The session that this one is a chat beside, and what for.
 pub(crate) fn beside_of(home: &Path, s: &Start) -> Option<(String, String)> {
@@ -56,15 +58,7 @@ impl Hub {
     /// A rewind goes on as another session, and the chats beside the one it left behind go along.
     pub(crate) fn take_along(&mut self, main: &str) {
         let home = &self.s.home;
-        let mut left = Vec::new();
-        let mut at = main.to_owned();
-        while let Some(o) = load_session(home, &at).map(|s| s.origin)
-            && o.how == "rewind"
-            && !left.contains(&o.from)
-        {
-            at.clone_from(&o.from);
-            left.push(o.from);
-        }
+        let left = tree::left_to(home, main);
         if left.is_empty() {
             return;
         }
@@ -81,6 +75,22 @@ impl Hub {
                 let _ = put_beside(home, &s.id, main);
             }
         }
+    }
+
+    /// A rewind was taken back, so this session has again what went along with it. It may still be
+    /// open and know how that was before.
+    pub(crate) fn went_back(&mut self, session: &str) {
+        self.take_along(session);
+        self.has_intent(session);
+        let live = self.live.get(session);
+        let (open, works) = (live.is_some(), live.is_some_and(Live::working));
+        if !works {
+            self.reviews.remove(session);
+        }
+        if open && !works {
+            self.know_reviews(session);
+        }
+        self.announce();
     }
 
     /// Whoever asks for the chat beside a session gets the one there is, or a new one that goes
@@ -127,7 +137,7 @@ impl Hub {
         }
         // As much runs without asking as in the session, unless something else is wanted. One in which
         // nothing was said yet isn't written down.
-        let live = main.and_then(crate::live::Live::permissions);
+        let live = main.and_then(Live::permissions);
         let known = saved.as_ref().and_then(|s| s.permissions);
         o.permissions = o.permissions.or(live).or(known);
         if let Some(s) = saved.filter(|_| o.like_model.is_empty()) {

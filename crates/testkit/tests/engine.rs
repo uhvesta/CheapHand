@@ -1414,6 +1414,13 @@ async fn a_picture_goes_along() {
             .to_string()
             .contains("data:image/png;base64,iVBOR")
     );
+
+    // By the next message it is damaged.
+    std::fs::write(w.path("work/dot.png"), &DOT[..50]).unwrap();
+    s.turn("and in @dot.png now?").await;
+    assert!(s.told().contains("dot.png is damaged"), "{}", s.told());
+    let all = w.model.asked()[1].to_string();
+    assert_eq!(all.matches("data:image/png").count(), 1);
 }
 
 #[tokio::test]

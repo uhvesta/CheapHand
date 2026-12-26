@@ -6,7 +6,7 @@ use std::time::Duration;
 use cheaphand_client::{Client, Events, connect};
 use cheaphand_core::Env;
 use cheaphand_protocol::{
-    Attachment, Command, Event, OpenSession, Permissions, Reviewed, SessionList,
+    Attachment, Command, Event, Intents, OpenSession, Permissions, Reviewed, SessionList,
 };
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
@@ -123,6 +123,32 @@ impl Rig {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("it never was attached");
+    }
+
+    /// Leaves `from` with a rewind, or takes one back.
+    async fn go(&mut self, from: &str, how: Command) {
+        self.client.command(from, &how).await.unwrap();
+        self.session = loop {
+            let got = timeout(Duration::from_secs(30), self.events.recv()).await;
+            let (_, h) = got.expect("it never came").expect("a server");
+            if let Event::Moved { to, .. } = h.event {
+                break to;
+            }
+        };
+    }
+
+    /// What a session stands under in the list, and whether a rewind left it.
+    async fn place_of(&self, id: &str) -> (String, bool) {
+        let list = self.client.sessions("").await.unwrap().sessions;
+        let s = list.into_iter().find(|s| s.id == id).unwrap();
+        (s.about.parent, s.left)
+    }
+
+    /// The sessions of all that is in the inbox.
+    async fn waits(&self) -> Vec<String> {
+        let all = self.client.call("intents.get", json!({})).await;
+        let all: Intents = serde_json::from_value(all.unwrap()).unwrap();
+        all.inbox.into_iter().map(|w| w.session).collect()
     }
 
     async fn read(&self, id: u64) -> Result<Reviewed, String> {
@@ -647,13 +673,7 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
         files: false,
         mine: false,
     };
-    r.client.command(&main, &back).await.unwrap();
-    r.session = loop {
-        let (_, h) = r.events.recv().await.expect("a server");
-        if let Event::Moved { to, .. } = h.event {
-            break to;
-        }
-    };
+    r.go(&main, back).await;
     assert_ne!(r.session, main);
     let all = r.attached(|a| !a.is_empty()).await;
     assert_eq!((all[0].id, &*all[0].name), (id, "Count on"));
@@ -673,7 +693,22 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
             break;
         }
     }
-    let list = r.client.sessions("").await.unwrap().sessions;
-    let kid = list.iter().find(|s| s.id == kid).unwrap();
-    assert_eq!(kid.about.parent, r.session);
+    let on = r.session.clone();
+    assert_eq!(r.place_of(&kid).await, (on.clone(), false));
+    assert!(r.place_of(&main).await.1);
+    assert_eq!(r.waits().await, [&*on]);
+    r.until(|e| matches!(e, Event::Ready { .. })).await;
+
+    // Once it is taken back they are where they were, and one can be put elsewhere.
+    let back = Command::Rewind {
+        at: "back".to_owned(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    r.go(&on, back).await;
+    assert_eq!(r.session, main);
+    assert_eq!(r.place_of(&kid).await.0, main);
+    assert!(r.place_of(&on).await.1 && !r.place_of(&main).await.1);
+    assert_eq!(r.waits().await, [main]);
 }

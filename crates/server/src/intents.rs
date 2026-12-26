@@ -10,8 +10,9 @@ use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Word, above_path, drop_empty_space, drop_session, edit_session, list_sessions, load_about,
-    load_session, make_named_space, now_ms, save_about, sends_of, space_of, take_trees,
+    Word, above_path, drop_empty_space, drop_session, edit_session, left_for, list_sessions,
+    load_about, load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of,
+    take_trees,
     text::{first_line, plural},
     write_session,
 };
@@ -99,7 +100,7 @@ fn put_under(home: &Path, id: &str, parent: &str) -> std::io::Result<()> {
     let parent = if parent.is_empty() { "-" } else { parent };
     let about = About {
         parent: parent.to_owned(),
-        ..load_about(home, id)
+        ..read_about(home, id)?
     };
     save_about(home, id, &about)
 }
@@ -993,9 +994,12 @@ impl Hub {
         if t.intents.is_empty() || session.is_empty() {
             return false;
         }
-        let left = load_session(&self.s.home, session).map(|s| s.origin);
-        let left = left.filter(|o| o.how == "rewind").map(|o| o.from);
-        if let Some(was) = left.filter(|l| t.get(l).is_some() && t.get(session).is_none()) {
+        let left = || tree::left_to(&self.s.home, session).into_iter();
+        let was = match t.get(session) {
+            None => left().find(|l| t.get(l).is_some()),
+            Some(_) => None,
+        };
+        if let Some(was) = was {
             let home = &self.s.home;
             let parent = t.get(&was).map(|i| i.parent.clone()).unwrap_or_default();
             // Where one can't be written it stands where it stood.
@@ -1012,7 +1016,10 @@ impl Hub {
 
 /// Fills in what the files of the sessions say: all that waits for the user, the latest first.
 pub(crate) fn whole(home: &Path, mut t: Intents, mut inbox: Vec<Waiting>) -> Intents {
-    for s in list_sessions(home) {
+    let all = list_sessions(home);
+    // Whatever waited in one that a rewind left waits in the one that goes on.
+    let left = left_for(&all);
+    for s in all.iter().filter(|s| !left.contains_key(&*s.id)) {
         let about = load_about(home, &s.id);
         let own = t.of(&s.id);
         if about.standing == Standing::Archived || own.is_some_and(|i| i.is_over()) {

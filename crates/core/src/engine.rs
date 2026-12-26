@@ -1087,6 +1087,8 @@ impl Engine {
     /// Finds the pictures that a message names.
     fn know_images(&mut self, text: &str) {
         for name in images_in(text) {
+            // It may have been a good one when an earlier message named it.
+            self.core.images.remove(&name);
             let path = self
                 .core
                 .ground
@@ -1129,6 +1131,7 @@ impl Engine {
             self.in_turn |= has(|e| matches!(e, Event::Busy));
             if self.in_turn {
                 self.used = now_ms();
+                self.origin.undone = false;
             }
             self.in_turn &= !idle;
         }

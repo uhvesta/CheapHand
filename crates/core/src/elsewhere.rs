@@ -80,20 +80,31 @@ fn is_name(id: &str) -> bool {
 }
 
 /// The first event, if it is one that a session begins with.
-fn first_event(dir: &Path) -> Option<Value> {
-    let mut line = String::new();
-    let f = File::open(dir.join("events.jsonl")).ok()?;
-    BufReader::new(f.take(FIRST)).read_line(&mut line).ok()?;
-    let v: Value = serde_json::from_str(&line).ok()?;
-    (v.text("type") == "session.start").then_some(v)
+fn first_event(dir: &Path) -> Result<Value, CantCopy> {
+    let mut line = Vec::new();
+    let f = File::open(dir.join("events.jsonl")).map_err(unread)?;
+    let mut f = BufReader::new(f.take(FIRST));
+    f.read_until(b'\n', &mut line).map_err(unread)?;
+    let v: Value = serde_json::from_slice(&line).map_err(|_| CantCopy::Broken)?;
+    let first = v.text("type") == "session.start";
+    first.then_some(v).ok_or(CantCopy::Broken)
+}
+
+/// A file that is missing or no text stays so. Anything else may pass.
+fn unread(e: io::Error) -> CantCopy {
+    match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidData => CantCopy::Broken,
+        _ => CantCopy::Io(e),
+    }
 }
 
 /// What is known of the one in `dir`. `None` for one that isn't the CLI's or holds nothing yet.
 fn read(dir: &Path) -> Option<Result<Foreign, CantCopy>> {
     let id = dir.file_name()?.to_string_lossy().into_owned();
     let events = fs::metadata(dir.join("events.jsonl")).ok()?;
-    let Ok(text) = fs::read_to_string(dir.join("workspace.yaml")) else {
-        return Some(Err(CantCopy::Broken));
+    let text = match fs::read_to_string(dir.join("workspace.yaml")) {
+        Ok(text) => text,
+        Err(e) => return Some(Err(unread(e))),
     };
     let Ok(r) = serde_yaml_ng::from_str::<Record>(&text) else {
         return Some(Err(CantCopy::Broken));
@@ -101,8 +112,9 @@ fn read(dir: &Path) -> Option<Result<Foreign, CantCopy>> {
     if r.client_name.as_deref().is_some_and(|c| c != CLI) {
         return None;
     }
-    let Some(first) = first_event(dir) else {
-        return Some(Err(CantCopy::Broken));
+    let first = match first_event(dir) {
+        Ok(first) => first,
+        Err(e) => return Some(Err(e)),
     };
     if first.at("data").num("version") > FORMAT {
         return Some(Err(CantCopy::Newer(id)));
@@ -140,7 +152,11 @@ type Seen = Option<Option<Foreign>>;
 fn seen(dir: &Path) -> Seen {
     let mark = |f: &str| Mark::of(&dir.join(f));
     let marks = mark("workspace.yaml").zip(mark("events.jsonl"));
-    SEEN.get(dir, marks, || read(dir).map(Result::ok))
+    let seen = SEEN.get(dir, marks, || match read(dir) {
+        Some(Err(CantCopy::Io(e))) => Err(e),
+        read => Ok(read.map(Result::ok)),
+    });
+    seen.unwrap_or(Some(None))
 }
 
 /// The sessions of Copilot CLI, the latest first, and how many there are that can't be read. Those

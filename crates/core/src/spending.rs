@@ -12,7 +12,9 @@ use serde_json::Value;
 
 use crate::config::write_whole;
 use crate::json::Json;
-use crate::store::{HANDED, SessionInfo, list_sessions, load_about, session_dir, sessions_beside};
+use crate::store::{
+    HANDED, SessionInfo, left_for, list_sessions, load_about, session_dir, sessions_beside,
+};
 use crate::text::first_line;
 
 /// How many turns and sub-agents are kept one by one. The sums have the others too.
@@ -235,8 +237,7 @@ fn was_too(all: &[SessionInfo], id: &str) -> Vec<String> {
 
 /// Those that were left with a rewind.
 fn left_by(all: &[SessionInfo]) -> HashSet<String> {
-    let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
-    all.iter().filter_map(of).collect()
+    left_for(all).into_keys().map(str::to_owned).collect()
 }
 
 /// How many sessions stand under the one with these ids in the tree, and what they and the chats
