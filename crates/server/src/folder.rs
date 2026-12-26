@@ -52,6 +52,8 @@ pub(crate) enum KindChange {
 const FOUND: usize = 50;
 
 pub(crate) enum Task {
+    /// Fetches the Copilot runtime, where there is none.
+    Runtime,
     /// The kinds of chats, after a change to one.
     Kinds {
         cwd: String,
@@ -300,6 +302,14 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<String, RpcError> 
         Task::Add { cwd, source } => {
             let user = env.get("HOME").map(String::as_str).unwrap_or_default();
             json_of(plugins::add(home, &plugins::placed(&source, user, &cwd))?)
+        }
+        Task::Runtime => {
+            // This is on a thread for work that takes long.
+            let done = tokio::runtime::Handle::current()
+                .block_on(cheaphand_core::install_runtime(&load(env)?, env));
+            let why = |e| RpcError::failed(format!("The Copilot runtime isn't here yet: {e}."));
+            done.map_err(why)?;
+            json_of(json!({}))
         }
         Task::Update { name } => json_of(plugins::update(home, &name)?),
         Task::Remove { name } => {

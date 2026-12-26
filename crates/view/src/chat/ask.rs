@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use cheaphand_protocol::{
-    Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SaidIn,
-    SessionEntry, SessionList, SkillList,
+    Attachment, Command, FolderFiles, NO_RUNTIME, OpenSession, Opened, PluginList, PullNote,
+    SaidIn, SessionEntry, SessionList, SkillList,
 };
 use cheaphand_text::{ago, cut, tilde};
 use serde::de::DeserializeOwned;
@@ -167,6 +167,10 @@ pub enum Ask {
         cwd: String,
         source: String,
     },
+    /// Fetches the Copilot runtime, and then opens this session, or a new one.
+    Runtime {
+        resume: String,
+    },
     /// One plugin, or with an empty name all.
     UpdatePlugins {
         name: String,
@@ -317,6 +321,7 @@ impl Ask {
             Self::AddPlugin { cwd, source } => {
                 ("plugin.add", json!({"cwd": cwd, "source": source}))
             }
+            Self::Runtime { .. } => ("runtime.install", json!({})),
             Self::UpdatePlugins { name } => ("plugin.update", json!({"name": name})),
             Self::RemovePlugin { name } => ("plugin.remove", json!({"name": name})),
             Self::Switch {
@@ -359,8 +364,10 @@ impl Chat {
         let on_way = self.on_way.iter().position(|a| *a == ask);
         on_way.map(|n| self.on_way.remove(n));
         let opens = matches!(ask, Ask::Open(_));
+        let installs = matches!(ask, Ask::Runtime { .. });
         let resumes = match &ask {
             Ask::Open(o) => o.resume.clone(),
+            Ask::Runtime { resume } => resume.clone(),
             _ => String::new(),
         };
         if let (Err(why), Ask::OpenPull(_)) = (&answer, &ask) {
@@ -368,7 +375,11 @@ impl Chat {
         }
         let fetched = matches!(
             ask,
-            Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. } | Ask::Pulls | Ask::PullUpdate { .. }
+            Ask::AddPlugin { .. }
+                | Ask::UpdatePlugins { .. }
+                | Ask::Runtime { .. }
+                | Ask::Pulls
+                | Ask::PullUpdate { .. }
         );
         if fetched {
             // It says that this is being fetched.
@@ -414,16 +425,25 @@ impl Chat {
                 return self.flash(why);
             }
             self.moving = false;
+            let lacks_runtime = installs || opens && why.starts_with(NO_RUNTIME);
             if opens && self.stands_in.take().is_some() {
                 // The next message tries again.
                 self.session.clone_from(&resumes);
                 self.ended = true;
             }
-            self.error(why);
+            if lacks_runtime && !installs {
+                // Nothing went wrong, and what helps is offered.
+                self.note(why);
+            } else {
+                self.error(why);
+            }
             if opens {
                 self.opens = false;
                 self.catches_up = false;
                 self.give_back();
+            }
+            if lacks_runtime {
+                self.offer_runtime(&resumes);
             }
         }
     }
@@ -585,6 +605,10 @@ impl Chat {
                 }
             }
             Ask::AddPlugin { source, .. } => self.plugin_added(read(v)?, &source),
+            Ask::Runtime { resume } => {
+                self.open(&resume);
+                self.later = Some("The Copilot runtime is installed.".to_owned());
+            }
             Ask::UpdatePlugins { .. } => self.plugins_updated(&read(v)?),
             Ask::RemovePlugin { name } => self.plugin_removed(&name),
             Ask::Switch {

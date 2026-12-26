@@ -69,7 +69,7 @@ pub use config::{
 pub use elsewhere::{CantCopy, FROM_CLI, Foreign, copy_foreign, is_foreign, list_foreign};
 pub use engine::{Agent, CantStart, Start, delete_sessions, rules_above, start};
 pub use export::{markdown_of, told_in};
-pub use fetch::download_runtime;
+pub use fetch::{download_runtime, install_runtime};
 pub use files::project_files;
 pub use filetools::{change_near, stamp, stamp_of};
 pub use install::{

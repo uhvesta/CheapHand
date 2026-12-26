@@ -43,6 +43,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `kinds.remove` | `cwd`, `name` | the same. Your own file goes, so one that is `given` is as it was |
 | `folder.worktree` | `cwd`, `name` | `cwd`: the folder of a Git worktree on the branch `name`, beside the repository, and `known`: whether it was there already |
 | `folder.trust` | `cwd` | the same, after trusting the folder. Sessions opened from then on load its instructions, skills and MCP servers |
+| `runtime.install` | | Fetches the Copilot runtime, about 250 MB, from npm's registry into cheaphand's own folder, and checks that it is the one cheaphand is made for. With one there already nothing is done. The error of `session.open` begins with "The Copilot runtime isn't installed." where this helps |
 
 ## Beside a session
 

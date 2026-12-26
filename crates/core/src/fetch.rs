@@ -8,8 +8,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha512};
 use tokio::process::Command;
+use tokio::sync::Mutex;
 
-use crate::runtime::{RUNTIME_VERSION, platform};
+use crate::config::{Config, Env, make_home};
+use crate::runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 
 /// The version that `SUMS` are for. A test holds it against `RUNTIME_VERSION`; change it only
 /// together with the sums.
@@ -50,6 +52,27 @@ fn is_ours(file: &Path, sum: &str) -> io::Result<bool> {
     let mut h = Sha512::new();
     io::copy(&mut File::open(file)?, &mut h)?;
     Ok(STANDARD.encode(h.finalize()) == sum)
+}
+
+/// Installs the runtime in cheaphand's own folder, if there is none yet.
+///
+/// # Errors
+/// If it can't be fetched, or what came isn't what it should be.
+pub async fn install_runtime(c: &Config, env: &Env) -> Result<(), String> {
+    // Whoever asks meanwhile waits for the same one.
+    static ONE: Mutex<()> = Mutex::const_new(());
+    let _one = ONE.lock().await;
+    if find_runtime(c, env).is_some() {
+        return Ok(());
+    }
+    make_home(&c.home);
+    download_runtime(&c.home.join("runtime")).await?;
+    let at = installed_runtime(&c.home);
+    if at.exists() {
+        Ok(())
+    } else {
+        Err(format!("The package holds no {}", at.display()))
+    }
 }
 
 /// Puts the package under `dir`, where npm would have put it. Nothing of it is there before all

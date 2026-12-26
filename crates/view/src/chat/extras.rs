@@ -83,16 +83,34 @@ impl Chat {
 
     /// Asks for something that comes over the network.
     fn fetch(&mut self, ask: Ask) {
-        self.flash("Fetching it. You can go on meanwhile.");
+        self.flash(if matches!(ask, Ask::Runtime { .. }) {
+            "Fetching the Copilot runtime. The session opens once it is here."
+        } else {
+            "Fetching it. You can go on meanwhile."
+        });
         if let Some((_, until)) = &mut self.flash {
             *until = self.now + FETCH;
         }
         self.ask(ask);
     }
 
+    /// There is no Copilot runtime, so no session opens. Nothing is fetched before the user says so.
+    pub(super) fn offer_runtime(&mut self, resume: &str) {
+        let resume = resume.to_owned();
+        let hint = "about 250 MB from npm's registry, into ~/.cheaphand";
+        let install = Pick::Act(Box::new(Ask::Runtime { resume }));
+        self.menu = Some(Menu::new(
+            "cheaphand runs on GitHub's Copilot runtime, which isn't here yet",
+            vec![Item::new("Install it", hint, install)],
+        ));
+    }
+
     /// Does what a line of these lists asks for.
     pub(super) fn act_on(&mut self, ask: Ask) {
-        if matches!(ask, Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. }) {
+        if matches!(
+            ask,
+            Ask::AddPlugin { .. } | Ask::UpdatePlugins { .. } | Ask::Runtime { .. }
+        ) {
             self.fetch(ask);
         } else {
             self.ask(ask);

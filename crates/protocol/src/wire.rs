@@ -10,6 +10,9 @@ use crate::Happened;
 /// The generation of the methods and events. It changes when an older client would misread them.
 pub const PROTOCOL: u64 = 3;
 
+/// What the error of `session.open` begins with where `runtime.install` helps.
+pub const NO_RUNTIME: &str = "The Copilot runtime isn't installed.";
+
 /// Where the server of this cheaphand folder listens.
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join("server.sock")

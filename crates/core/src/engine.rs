@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    About, AgentMode, Command, Decision, Event, Happened, Keep, OwnPrompt, Permissions, Tally,
-    Verdict, Way,
+    About, AgentMode, Command, Decision, Event, Happened, Keep, NO_RUNTIME, OwnPrompt, Permissions,
+    Tally, Verdict, Way,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -371,7 +371,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let config = config.display();
     let program = find_runtime(&c, &s.env).ok_or_else(|| {
         let setup = setup_line(&s.env, std::env::current_exe().ok().as_deref());
-        CantStart(format!("The Copilot runtime isn't installed. Run `{setup}` in a terminal to fetch it, or set \"runtime\" in {config} to its path."))
+        CantStart(format!("{NO_RUNTIME} Run `{setup}` in a terminal to fetch it, or set \"runtime\" in {config} to its path."))
     })?;
     let key = c
         .provider_key(&s.env)

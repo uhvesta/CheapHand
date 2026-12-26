@@ -919,6 +919,7 @@ impl Hub {
                 cwd: text("cwd"),
                 trust: true,
             },
+            "runtime.install" => Task::Runtime,
             "plugin.list" => Task::Plugins { cwd: text("cwd") },
             "plugin.add" => Task::Add {
                 cwd: text("cwd"),

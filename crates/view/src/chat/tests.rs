@@ -2369,6 +2369,45 @@ fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
     assert_eq!(waits(&t), 0);
 }
 
+/// Without the runtime no session opens. It is fetched once the user says so, and then one does.
+#[test]
+fn the_runtime_is_offered_and_not_just_fetched() {
+    let mut c = Chat::new("/w", "/home/me", OpenSession::default());
+    let asks = |c: &mut Chat| -> Vec<Ask> {
+        let all = c.effects().into_iter();
+        all.filter_map(|e| match e {
+            Effect::Ask(a) => Some(a),
+            _ => None,
+        })
+        .collect()
+    };
+    let opens = |all: Vec<Ask>| all.into_iter().find(|a| matches!(a, Ask::Open(_)));
+    c.open("s7");
+    let open = opens(asks(&mut c)).unwrap();
+    let why = format!(
+        "{} Run `cheaphand setup` in a terminal.",
+        cheaphand_protocol::NO_RUNTIME
+    );
+    c.answered(open, Err(why));
+    let said = |c: &Chat| c.menu.as_ref().map(|m| m.title.clone()).unwrap_or_default();
+    assert!(said(&c).contains("isn't here yet"));
+    assert!(asks(&mut c).is_empty(), "nothing is fetched yet");
+    c.choose();
+    let fetch = asks(&mut c).pop().unwrap();
+    assert_eq!(fetch.request().0, "runtime.install");
+    // It can be tried again.
+    c.answered(fetch, Err("No way there.".to_owned()));
+    assert!(said(&c).contains("isn't here yet"));
+    c.choose();
+    let fetch = asks(&mut c).pop().unwrap();
+    c.answered(fetch, Ok(json!({})));
+    let Some(Ask::Open(o)) = opens(asks(&mut c)) else {
+        panic!("no session is opened");
+    };
+    assert_eq!(o.resume, "s7");
+    assert!(c.menu.is_none());
+}
+
 /// Those that are set up while it is open come with the next one.
 #[test]
 fn a_session_without_servers_says_who_gets_them() {
