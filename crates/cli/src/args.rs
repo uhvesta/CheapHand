@@ -291,6 +291,28 @@ pub(crate) enum Verb {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SessionsChange {
+    /// Find what was said in the sessions of every folder, those of Copilot CLI too
+    Find {
+        /// Words, "a phrase", in:FOLDER, title:WORD, after:DAY, before:DAY, from:copilot or
+        /// from:cheaphand. Without words it is the latest sessions
+        what: Vec<String>,
+        /// How many sessions to tell of
+        #[arg(short = 'n', value_name = "COUNT")]
+        most: Option<usize>,
+    },
+    /// Read what was said in a session, one of Copilot CLI too
+    Read {
+        /// The start of its id, or its title. ID#N is a place in it, as find names them
+        session: String,
+        /// Only the places with these words
+        words: Vec<String>,
+        /// All that was said there, and not only its end
+        #[arg(long, conflicts_with = "words")]
+        all: bool,
+        /// How many places to tell of
+        #[arg(short = 'n', value_name = "COUNT")]
+        most: Option<usize>,
+    },
     /// Delete sessions and all that was said in them
     Remove {
         /// The start of an id is enough
@@ -390,7 +412,7 @@ pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
     const OF_SKILLS: [&str; 6] = ["list", "add", "update", "remove", "on", "off"];
     let own = |a: &str, b: &str| {
         b.starts_with('-')
-            || (a == "sessions" && matches!(b, "remove" | "archive"))
+            || (a == "sessions" && matches!(b, "find" | "read" | "remove" | "archive"))
             || (a == "skills" && OF_SKILLS.contains(&b))
     };
     if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !own(a, b)) {

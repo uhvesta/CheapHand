@@ -1,7 +1,7 @@
 ---
 description: Tools for files beside the shell and a few plain rules, for small and cheap models
 models: small
-tools: [read, bash, edit, write, agent, sessions, custom, mcp]
+tools: [read, bash, edit, write, agent, custom, mcp]
 context: kept
 ---
 

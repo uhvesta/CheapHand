@@ -543,6 +543,60 @@ async fn one_task_has_sub_agents_and_no_sessions() {
     assert!(!agent.unwrap().to_string().contains("\"session\""));
 }
 
+/// An agent finds and reads what was said elsewhere with plain commands, as often as it likes and
+/// through a sub-agent as well. Nobody is asked, though nobody is there to allow anything.
+#[tokio::test]
+async fn an_agent_looks_into_other_sessions_with_commands() {
+    let find = "cheaphand sessions find walrus | head -20";
+    let script = Script::new([
+        says("The walrus is in the bath."),
+        bash(find),
+        bash("cheaphand sessions read \"$(cheaphand sessions find walrus | grep -oE '[0-9a-f]{8}#' | head -1 | tr -d '#')\""),
+        call("agent", json!({"task": "Look for it."})),
+        says("Done."),
+    ])
+    .when("You are a sub-agent", [bash(find), says("seen")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let o = cheaphand(&w, &["-p", "where is the animal?"]).await;
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = cheaphand(&w, &["-p", "who said something of a walrus?"]).await;
+    assert_eq!(text(&o.stdout), "Done.\n", "{}", text(&o.stderr));
+    let asked = w.model.asked();
+    let results: Vec<String> = { asked.iter() }
+        .filter_map(|a| a["messages"].as_array()?.last().cloned())
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].to_string())
+        .collect();
+    for r in &results[..1] {
+        assert!(
+            r.contains("[from other sessions] 1 of 1 session with"),
+            "{r}"
+        );
+        assert!(r.contains("agent: The walrus is in the bath."), "{r}");
+    }
+    assert!(
+        results[1].contains("user: where is the animal?"),
+        "{results:?}"
+    );
+    let subs = { asked.iter() }.filter(|a| a.to_string().contains("You are a sub-agent"));
+    for a in asked.iter().take(1).chain(subs) {
+        assert!(a.to_string().contains("- search-sessions: "), "{a}");
+    }
+    // The sub-agent isn't told of the session that sent it.
+    assert!(results[2].contains("1 of 1 session with"), "{results:?}");
+
+    // The user has the same, without the mark, and sees both.
+    let o = cheaphand(&w, &["sessions", "find", "walrus"]).await;
+    assert!(text(&o.stdout).starts_with("2 of 2 sessions with \"walrus\":\n"));
+    let o = cheaphand(&w, &["sessions", "find", "walrus", "--trust"]).await;
+    assert!(text(&o.stderr).contains("--trust doesn't go with this"));
+    let o = cheaphand(&w, &["sessions", "read", "nowhere"]).await;
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o.stderr).contains("No session is called that"));
+}
+
 /// What the agent of a session does with the command, whose environment says which session it is.
 #[tokio::test]
 async fn an_agent_puts_away_what_it_handed_off() {

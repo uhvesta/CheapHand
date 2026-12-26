@@ -409,7 +409,7 @@ async fn a_folder_has_to_be_trusted() {
         .unwrap();
         assert_eq!(
             (info.trusted, info.has_files, info.skills.len()),
-            (trusted, true, 3 + usize::from(trusted))
+            (trusted, true, 4 + usize::from(trusted))
         );
         let id = f.client.open(&r.new_session()).await.unwrap().session;
         f.ready().await;
@@ -920,15 +920,13 @@ async fn a_session_that_an_agent_starts_goes_its_own_way() {
 
 /// Asked by its user, an agent finds any session by its title, tells it something and reads it.
 #[tokio::test]
-async fn a_session_is_told_and_read_by_its_title() {
+async fn a_session_is_told_by_its_title() {
     let script = Script::new([
         says("Noted."),
         errand("the docs", "Use v2."),
         says("Told."),
-        call("sessions", json!({"session": "the docs"})),
-        says("Read."),
-        call("sessions", json!({"find": "\"v2 it\""})),
-        says("Found."),
+        errand("the docs", ""),
+        says("Hm."),
         errand("nowhere", "x"),
         says("Hm."),
     ])
@@ -969,25 +967,10 @@ async fn a_session_is_told_and_read_by_its_title() {
     both.sort();
     assert_eq!(idle, both);
 
-    f.say(&main, "and what does it say?").await;
-    // Looking goes as reading a file does, and asks nothing.
+    f.say(&main, "tell it nothing").await;
     f.idle().await;
-    let read = r.w.model.last("tool", None);
-    for part in [
-        "It isn't at work. \"Write the docs\" (cheaphand, ",
-        "just now)\n#4 user: Write the docs\n",
-        "another session: Use v2.\n",
-        "agent: v2 it is\nThat is all of it.",
-    ] {
-        assert!(read.contains(part), "{part}: {read}");
-    }
-    f.say(&main, "who said v2?").await;
-    f.idle().await;
-    let found = r.w.model.last("tool", None);
-    assert!(
-        found.contains("1 of 1 session with") && found.contains(" agent: v2 it is\n"),
-        "{found}"
-    );
+    let told = r.w.model.last("tool", None);
+    assert!(told.contains("task is empty"), "{told}");
 
     f.say(&main, "tell nowhere").await;
     f.idle().await;

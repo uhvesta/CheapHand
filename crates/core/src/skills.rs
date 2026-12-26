@@ -60,12 +60,16 @@ pub(crate) const OWN: &str = "own";
 pub(crate) const INTENT: &str = "intent";
 pub(crate) const INTENT_TEXT: &str = include_str!("../skills/intent/SKILL.md");
 /// The skills that come with the program.
-const COME: [(&str, &str); 3] = [
+const COME: [(&str, &str); 4] = [
     (
         "send-review",
         include_str!("../skills/send-review/SKILL.md"),
     ),
     ("lay-out", include_str!("../skills/lay-out/SKILL.md")),
+    (
+        "search-sessions",
+        include_str!("../skills/search-sessions/SKILL.md"),
+    ),
     (INTENT, INTENT_TEXT),
 ];
 /// Beside such a skill, what it said when it was written there.
@@ -315,7 +319,7 @@ mod tests {
         // One of an earlier version, from before it was known how it came.
         write(&at("send-review"), "old");
         let all = own_skills(home);
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         assert_eq!(fs::read_to_string(at("send-review")).unwrap(), COME[0].1);
         let intent = all.iter().find(|s| s.name == INTENT).unwrap();
         assert!(intent.named && !intent.told, "only the user starts it");

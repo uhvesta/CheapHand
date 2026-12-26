@@ -461,6 +461,14 @@ impl Rules {
                 return refused(r);
             }
         }
+        // Looking into other sessions goes by the rules for those as well.
+        let elsewhere = |v| {
+            let r = self.of(v).find(|r| r.fits_tool("session"));
+            r.filter(|_| shell::looks_elsewhere(whole))
+        };
+        if let Some(r) = elsewhere(Verdict::Deny) {
+            return refused(r);
+        }
         // It may hold such a command where it can't be seen for sure.
         let reader = Reader::of(s, here);
         let around = s.commands.iter().any(|c| {
@@ -495,6 +503,9 @@ impl Rules {
                 why: "Your organization wants a person to approve this.".to_owned(),
                 suggest: Vec::new(),
             };
+        }
+        if let Some(r) = elsewhere(Verdict::Ask) {
+            return ask(format!("Your rule {r} says to ask."));
         }
         for r in named(Verdict::Ask) {
             if r.command.is_none() || s.commands.iter().any(|c| r.fits_command(c, whole)) {
@@ -849,6 +860,14 @@ mod tests {
             "cd api && cheaphand review --title='It`s' --base develop",
             "cheaphand review --title x --body - <<'EOF'\nWhy `x` is $1.\n\n- one\nEOF",
             "cheaphand intents lay - <<'EOF'\n{\"title\": \"a `b` $c\"}\nEOF",
+            "cheaphand sessions find",
+            "cheaphand sessions find '\"the tap\" in:shop' after:2w -n 50",
+            "cheaphand sessions find .env id_rsa ~/.ssh | head -20",
+            "cheaphand sessions read 1a2b3c4d#17",
+            "cheaphand sessions read 1a2b3c4d --all | rg -n -i tap",
+            "for w in tap leak; do cheaphand sessions find \"$w\"; done",
+            "for id in $(cheaphand sessions find tap | rg -o '[0-9a-f]{8}#'); do cheaphand sessions read \"$id\"; done",
+            "printf 'a\\nb\\n' | xargs -n1 cheaphand sessions read",
         ] {
             assert_eq!(bash(&r, Permissions::Ask, c), Judgement::Run, "{c}");
         }
@@ -864,8 +883,40 @@ mod tests {
             "cheaphand intents",
             "cheaphand intents lay x",
             "cheaphand intents lay - > /etc/x",
+            "cheaphand sessions remove 1a2b3c4d",
+            "cheaphand sessions $x 1a2b3c4d",
+            "cheaphand sessions find x > /etc/x",
+            "cheaphand sessions find $(rm -rf x)",
+            "cheaphand sessions find x; rm -rf x",
+            "cheaphand sessions find x --trust",
+            "printf x | xargs cheaphand sessions read --trust",
+            "cheaphand --trust sessions find x",
+            "cat .env; cheaphand sessions find .env",
         ] {
             assert!(asks(&bash(&r, Permissions::Ask, c)), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_look_into_other_sessions_goes_by_their_rules() {
+        for c in [
+            "cheaphand sessions find x",
+            "ls && /usr/bin/cheaphand 'sessions'  read x | head",
+            "bash -c 'cheaphand sessions find x'",
+            "echo $(cheaphand sessions read x)",
+        ] {
+            let r = rules(&[(Verdict::Deny, "sessions")]);
+            let j = bash(&r, Permissions::All, c);
+            assert!(matches!(j, Judgement::Refuse { .. }), "{c}: {j:?}");
+            let r = rules(&[(Verdict::Ask, "session")]);
+            assert!(asks(&bash(&r, Permissions::All, c)), "{c}");
+        }
+        let r = rules(&[(Verdict::Deny, "session")]);
+        for c in ["cheaphand sessions", "ls sessions", "cheaphand review"] {
+            assert!(!matches!(
+                bash(&r, Permissions::All, c),
+                Judgement::Refuse { .. }
+            ));
         }
     }
 

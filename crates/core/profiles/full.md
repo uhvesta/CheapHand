@@ -1,7 +1,7 @@
 ---
 description: A shell and a context that the model edits itself, for models that know what to do with both
 models: "*"
-tools: [bash, agent, sessions, ask, custom, mcp]
+tools: [bash, agent, ask, custom, mcp]
 context: edited
 ---
 

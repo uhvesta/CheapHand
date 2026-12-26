@@ -27,8 +27,9 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
 use cheaphand_core::{
-    Config, Env, SENDS, ask_away, copy_foreign, delete_sessions, is_agents_own, list_foreign,
-    list_sessions, load_about, now_ms, open_worktree, own_env, send_review, send_tree, with_handed,
+    Config, Env, FROM_PAST, LOOKS_FOR, Look, SENDS, ask_away, copy_foreign, delete_sessions,
+    is_agents_own, list_foreign, list_sessions, load_about, now_ms, open_worktree, own_env,
+    send_review, send_tree, with_handed, working_for,
 };
 use clap::{CommandFactory, Parser};
 
@@ -160,6 +161,13 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
             put!("{}", review(&env, &cwd, &title, body, &base)?);
             return Ok(ExitCode::SUCCESS);
         }
+        // These run for an agent without a question, so they can't be more than a look.
+        Some(Verb::Sessions {
+            change: Some(SessionsChange::Find { .. } | SessionsChange::Read { .. }),
+            ..
+        }) if cli.task.trust => {
+            return Err(Stop::usage("--trust doesn't go with this"));
+        }
         Some(Verb::Completions { shell }) => {
             let mut out = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "cheaphand", &mut out);
@@ -201,6 +209,20 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
             change: Some(SessionsChange::Archive { session }),
             ..
         }) => archive_sessions(&h, &session)?,
+        Some(Verb::Sessions {
+            change: Some(SessionsChange::Find { what, most }),
+            ..
+        }) => look(&h, most, |l| l.find(&what.join(" ")))?,
+        Some(Verb::Sessions {
+            change:
+                Some(SessionsChange::Read {
+                    session,
+                    words,
+                    all,
+                    most,
+                }),
+            ..
+        }) => look(&h, most, |l| l.read(&session, &words.join(" "), all))?,
         Some(Verb::Mcp {
             change: Some(McpChange::Import),
         }) => plugin::import_servers(&h)?,
@@ -320,6 +342,29 @@ fn one_of<'a>(ids: impl Iterator<Item = &'a str>, start: &str) -> Result<String,
         ))),
         (Some(_), Some(_)) => Err(Stop::usage(format!("Several sessions start with {start}"))),
     }
+}
+
+/// Prints what a look into other sessions finds. An agent isn't shown its own, and is told whose
+/// words these are.
+fn look(
+    h: &Here,
+    most: Option<usize>,
+    how: impl FnOnce(Look<'_>) -> Result<String, String>,
+) -> Result<(), Stop> {
+    let home = &h.config.home;
+    let by = h.env.get(LOOKS_FOR);
+    let found = how(Look {
+        env: &h.env,
+        home,
+        own: &by.map(|id| working_for(home, id)).unwrap_or_default(),
+        most,
+    });
+    let found = found.map_err(Stop::usage)?;
+    match by {
+        Some(_) => put!("{FROM_PAST} {found}"),
+        None => put!("{found}"),
+    }
+    Ok(())
 }
 
 /// Has sessions put away for the agent whose command this is.

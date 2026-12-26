@@ -6,10 +6,10 @@ You need neither to start. Two profiles are built in for sessions:
 
 | Profile | For | Tools | Context |
 |---|---|---|---|
-| `full` | every other model | `bash`, `agent`, `sessions`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
-| `lean` | small models | `read`, `bash`, `edit`, `write`, `agent`, `sessions` | Kept for it, with a few plain rules, in the manner of [Pi](https://github.com/badlogic/pi-mono) |
+| `full` | every other model | `bash`, `agent`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
+| `lean` | small models | `read`, `bash`, `edit`, `write`, `agent` | Kept for it, with a few plain rules, in the manner of [Pi](https://github.com/badlogic/pi-mono) |
 
-Both also get your own tools and those of your MCP servers. A first request takes about 630 tokens with `full` and about 890 with `lean`.
+Both also get your own tools and those of your MCP servers. A first request takes about 590 tokens with `full` and about 850 with `lean`.
 
 ## Which one a session gets
 
@@ -101,7 +101,7 @@ Tools:
 | Key | |
 |---|---|
 | `of` | The profile that this one only changes: what it leaves out, be it a key or the text, is as it is there. A file that leaves out its tools or its text changes the one with its own name. `main` stands for `full`. |
-| `tools` | `bash`, `read`, `edit`, `write`, `agent`, `sessions` and `ask` are CheapHand's. `custom` stands for all tools of your own and `mcp` for all of your MCP servers; to pick from them, name a tool, `SERVER/*` or `SERVER/TOOL`. Any other name is a tool of the Copilot runtime, such as `grep` or `web_fetch`. |
+| `tools` | `bash`, `read`, `edit`, `write`, `agent` and `ask` are CheapHand's. `custom` stands for all tools of your own and `mcp` for all of your MCP servers; to pick from them, name a tool, `SERVER/*` or `SERVER/TOOL`. Any other name is a tool of the Copilot runtime, such as `grep` or `web_fetch`. |
 | `models` | The models it is picked for by itself: names, patterns with `*`, or `small`. Your own profiles come before a project's, and those before the built-in ones; the first that fits wins. With `of`, it is one for that kind of chat, and otherwise for sessions. Without it, a profile is a kind of its own, used where you name it. |
 | `model`, `effort` | What a new chat of this kind begins with. |
 | `offered` | Where a kind of your own is there to be picked: `chat`, `review` or `both` (the default). |

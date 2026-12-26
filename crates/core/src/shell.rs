@@ -23,7 +23,9 @@ pub(crate) use keys::Look;
 pub(crate) use pages::{is_of_skill, is_page, without_pages};
 pub(crate) use parse::{Script, Simple, Word, parse};
 pub(crate) use places::{brings_keys, is_kept, opens_secret};
-pub(crate) use reads::{Here, Reader, keys_shown, names_secrets, only_looks, only_reads};
+pub(crate) use reads::{
+    Here, Reader, keys_shown, looks_elsewhere, names_secrets, only_looks, only_reads,
+};
 
 /// Programs whose first word says little, because the second names what they do.
 const WITH_SUBCOMMANDS: [&str; 55] = [

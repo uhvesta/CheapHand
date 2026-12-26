@@ -55,7 +55,7 @@ use crate::runtime::{
     permission_result, plain, provider_of, tool_result,
 };
 use crate::sandbox;
-use crate::sending::name_program;
+use crate::sending::{NAME, TREE, name_program};
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::skills::{INTENT, SkillFrom};
 use crate::snapshot::SnapError;
@@ -356,7 +356,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     s.sessions &= !beside;
     if beside {
         kit.skills
-            .retain(|s| s.from != SkillFrom::Own || s.name == INTENT);
+            .retain(|s| s.from != SkillFrom::Own || !matches!(&*s.name, NAME | TREE));
     }
     if beside && known.is_none() {
         s.mode = s.mode.or(Some(AgentMode::Chat));
@@ -1559,7 +1559,6 @@ impl Engine {
                 !spec.background && ground.is_some_and(|g| g.only_looks(&spec.command))
             }
             Work::File(f) => !f.writes(),
-            Work::Look { .. } => true,
             Work::Custom { .. } => false,
         };
         looks && !self.held.iter().any(|h| h.0 == who)

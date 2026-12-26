@@ -76,7 +76,7 @@ pub use kinds::{add_kind, describe_kinds, remove_kind, set_kind};
 pub use kit::Kit;
 pub use leftover::end_leftovers;
 pub use mcp::{ServersOff, switch_server};
-pub use past::{Past, all_past, end_of_session, find_said};
+pub use past::{FROM_PAST, LOOKS_FOR, Look, find_said, working_for};
 pub use place::Place;
 pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};

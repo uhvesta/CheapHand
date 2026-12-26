@@ -118,11 +118,6 @@ fn of_call(tool: &str, args: &Value) -> String {
         "ask" => super::form::asked_in(args),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
         "progress" if args.is_object() => of_progress(args),
-        "sessions" if args.is_object() => {
-            let said = [args.text("find"), args.text("session")];
-            let said = said.into_iter().filter(|s| !s.is_empty());
-            said.collect::<Vec<_>>().join(" in ")
-        }
         _ if args.is_null() => String::new(),
         _ => args.to_string(),
     }

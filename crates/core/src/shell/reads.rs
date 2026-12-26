@@ -4,6 +4,7 @@
 //! asked about, so a program, an option or a way to write something that nobody thought of is a
 //! question too many and never a change that nobody saw.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::ops::Range;
@@ -460,11 +461,20 @@ fn secret(w: &Word) -> bool {
     sensitive(&w.text) || sensitive(&without) || (w.glob && each(&w.text)) || (w.braces && braces())
 }
 
+/// Whether the command looks into other sessions. What it looks for there is no place.
+fn is_look(c: &Simple) -> bool {
+    let is = |n: usize, t: &str| c.words.get(n).is_some_and(|w| w.plain() && w.text == t);
+    is(0, "cheaphand") && is(1, "sessions") && (is(2, "find") || is(2, "read"))
+}
+
 /// Whether the script names such a place, also where quotes hide it from who only looks at its text.
 pub(crate) fn names_secrets(s: &Script, text: &str) -> bool {
     let mut text = text.to_owned();
-    let words = s.commands.iter().flat_map(|c| &c.words);
-    let mut left: Vec<&Word> = words.filter(|w| w.spares).collect();
+    let words = s.commands.iter().flat_map(|c| {
+        let all = is_look(c);
+        c.words.iter().skip(1).filter(move |w| w.spares || all)
+    });
+    let mut left: Vec<&Word> = words.collect();
     // `*` would take a part of the others away.
     left.sort_by_key(|w| std::cmp::Reverse(w.text.len()));
     for w in left {
@@ -476,7 +486,7 @@ pub(crate) fn names_secrets(s: &Script, text: &str) -> bool {
     }
     sensitive(&text)
         || s.commands.iter().any(|c| {
-            c.words.iter().any(secret)
+            (!is_look(c) && c.words.iter().any(secret))
                 || c.redirects.iter().any(|r| secret(&r.target))
                 || c.assigns.iter().any(|(_, v)| secret(v))
         })
@@ -538,6 +548,30 @@ fn sends(words: &[&str]) -> bool {
         };
     }
     true
+}
+
+/// Whether a program of this name with these arguments looks into other sessions, which is all that
+/// it does then.
+fn looks(name: &str, args: &[Arg]) -> bool {
+    let is = |a: &Arg, words: &[&str]| !a.any && !a.many && words.contains(&a.text.as_str());
+    let at = |i: usize, words: &[&str]| args.get(i).is_some_and(|a| is(a, words));
+    // The program itself takes none that change something here, whatever a variable holds.
+    let option =
+        |t: &str| t.starts_with('-') && !t.starts_with("-n") && !matches!(t, "--" | "--all");
+    name == "cheaphand"
+        && at(0, &["sessions"])
+        && at(1, &["find", "read"])
+        && !args.iter().any(|a| option(&a.text))
+}
+
+/// Whether the command seems to look into other sessions, also where a shell in it does.
+pub(crate) fn looks_elsewhere(command: &str) -> bool {
+    let bare = command.replace("\\\n", " ").replace(['"', '\'', '\\'], "");
+    let words: Vec<&str> = bare.split_whitespace().collect();
+    let is = |w: &str| w.rsplit(['/', '(', '`', ';', '|', '&']).next() == Some("cheaphand");
+    words
+        .windows(3)
+        .any(|w| is(w[0]) && w[1] == "sessions" && matches!(w[2], "find" | "read"))
 }
 
 /// The files with keys that the script would show or search though it names none.
@@ -724,7 +758,11 @@ impl<'a> Reader<'a> {
         if !first.plain() {
             return false;
         }
-        self.ways(&c.words)
+        let mut words = Cow::Borrowed(&c.words[..]);
+        if is_look(c) {
+            words.to_mut().retain(|w| !w.plain() || !secret(w));
+        }
+        self.ways(&words)
             .is_some_and(|ways| ways.iter().all(|args| self.reads(args, c)))
     }
 
@@ -1174,6 +1212,10 @@ impl<'a> Reader<'a> {
         if name == "cd" && first.text != "cd" {
             return false;
         }
+        // Its words name no file.
+        if looks(name, args) {
+            return self.usual(name);
+        }
         if !args.iter().all(Arg::reads_file) || !self.usual(name) {
             return false;
         }
@@ -1238,6 +1280,9 @@ impl<'a> Reader<'a> {
             return false;
         };
         let name = first.text.as_str();
+        if !first.many && looks(name, rest) {
+            return self.usual(name);
+        }
         if first.many || !ANYHOW.contains(&name) || !self.usual(name) || !names_no_list(name, rest)
         {
             return false;

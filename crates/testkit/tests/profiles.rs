@@ -29,8 +29,8 @@ fn tools(w: &World, n: usize) -> Vec<String> {
         .collect()
 }
 
-const FULL: [&str; 4] = ["bash", "agent", "sessions", "ask"];
-const LEAN: [&str; 6] = ["read", "bash", "edit", "write", "agent", "sessions"];
+const FULL: [&str; 3] = ["bash", "agent", "ask"];
+const LEAN: [&str; 5] = ["read", "bash", "edit", "write", "agent"];
 
 fn with_model(w: &World, model: &str) -> Start {
     Start {

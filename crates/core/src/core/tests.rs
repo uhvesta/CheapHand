@@ -1991,7 +1991,8 @@ fn looking_into_other_sessions_asks_only_where_a_rule_says_so() {
         p.turn("go");
         p.core.guest = told;
         p.fx = Fx::default();
-        call_tool(&mut p, "1", "sessions", json!({"find": "the tap"}));
+        let command = "cheaphand sessions find the tap | head -5";
+        call_tool(&mut p, "1", "bash", json!({"command": command}));
         let asked = p.events.iter().find_map(|e| match e {
             Event::Permission { tool, detail, .. } => Some(format!("{tool}: {detail}")),
             _ => None,
@@ -2011,7 +2012,7 @@ fn looking_into_other_sessions_asks_only_where_a_rule_says_so() {
         let deny = Some((Verdict::Deny, name));
         assert_eq!(look(chat, Permissions::All, deny, false).0, Some(false));
     }
-    let asked = Some("session: Looks for this in your other sessions: the tap".to_owned());
+    let asked = Some("bash: cheaphand sessions find the tap | head -5".to_owned());
     let rule = Some((Verdict::Ask, "session"));
     assert_eq!(
         look(chat, Permissions::All, rule, false),

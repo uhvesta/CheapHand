@@ -5,8 +5,7 @@ use std::fs;
 use std::io::Write as _;
 
 use cheaphand_core::{
-    Errand, Start, Word, conversation_path, end_of_session, load_session, save_about, told_in,
-    write_whole,
+    Errand, Start, Word, conversation_path, load_session, save_about, told_in, write_whole,
 };
 use cheaphand_protocol::{About, AgentMode, Event, Happened, RpcError, Verdict};
 
@@ -74,10 +73,9 @@ impl Hub {
             // It still writes its files.
             return self.held.push((by.to_owned(), e));
         }
-        let done = match (e.progress.take(), e.to.is_empty(), e.text.trim().is_empty()) {
-            (Some(said), ..) => self.progress(by, said).map(|t| (t, None)),
-            (_, true, _) => self.begin(by, e),
-            (_, _, true) => self.read(by, &e.to).map(|t| (t, None)),
+        let done = match (e.progress.take(), e.to.is_empty()) {
+            (Some(said), _) => self.progress(by, said).map(|t| (t, None)),
+            (_, true) => self.begin(by, e),
             _ => self.pass_on(by, e).map(|t| (t, None)),
         };
         let ok = done.is_ok();
@@ -178,17 +176,5 @@ impl Hub {
             text,
         };
         self.tell(to, told);
-    }
-
-    /// How a session is, and the end of what was said there.
-    fn read(&mut self, by: &str, id: &str) -> Result<String, RpcError> {
-        let state = match self.live.get(id).map(|l| self.here(id, l)) {
-            Some(h) if h.asks => "waits for the user",
-            Some(h) if h.working => "is at work",
-            _ => "isn't at work",
-        };
-        self.write_down(id);
-        let env = self.live.get(by).map(|l| l.env.clone()).unwrap_or_default();
-        end_of_session(&env, &self.s.home, id, state).map_err(RpcError::failed)
     }
 }

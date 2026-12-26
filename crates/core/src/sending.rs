@@ -19,8 +19,8 @@ use crate::store::{ABOUT, now_ms, session_dir};
 /// The variable that names the folder, for the commands of a session's agent.
 pub const SENDS: &str = "CHEAPHAND_SENDS";
 
-const NAME: &str = "send-review";
-const TREE: &str = "lay-out";
+pub(crate) const NAME: &str = "send-review";
+pub(crate) const TREE: &str = "lay-out";
 /// How the files end with what is laid out under a session.
 const TREES: &str = "tree";
 #[cfg(test)]

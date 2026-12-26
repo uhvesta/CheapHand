@@ -195,7 +195,7 @@
 /add-dir /nowhere
     always: ! There is no folder /nowhere.
 /skills
-    always: [4 skills. The model uses them by itself, or run one with /NAME: 5 lines, /intent]
+    always: [5 skills. The model uses them by itself, or run one with /NAME: 6 lines, /intent]
 /agents
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · There are no named agents here. The model can still hand tasks to plain sub-agents.
     side, intent, helper: (/agents is for a session, and this is a chat beside one.)
@@ -210,7 +210,7 @@
 /kinds ask
     always: [@ask: 6 lines, Model]
 /kinds side tools
-    always: [Tools: Side chats: 10 lines, ✓ read]
+    always: [Tools: Side chats: 9 lines, ✓ read]
 /kinds side effort low
     always: [Side chats: 7 lines, Model]
 /kinds side effort

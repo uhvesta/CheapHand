@@ -20,9 +20,11 @@ use crate::export::AGENT_MARK;
 use crate::json::Json;
 use crate::store::{list_sessions, load_session, now_ms};
 
-/// The longest that a search takes. What is older than it came to is told.
+/// The longest that a search takes that somebody waits for in a list, and one by a command. What is
+/// older than it came to is told.
 const PATIENCE: Duration = Duration::from_secs(4);
-/// Sessions that are told of, and places in each.
+const MORE_PATIENCE: Duration = Duration::from_secs(30);
+/// Sessions that are told of where nobody says how many, and places in each.
 const SESSIONS: usize = 8;
 const PLACES: usize = 2;
 /// Places that are told of when one session is searched.
@@ -34,8 +36,13 @@ const SNIPPET: usize = 160;
 const WHOLE: usize = 2400;
 const NEXT_TO_IT: usize = 500;
 const IN_ALL: usize = 4500;
-/// How a result begins, so that a search doesn't find what earlier searches found.
-const FROM_PAST: &str = "[from other sessions]";
+/// How what an agent gets begins. It says that nobody told the agent this, and a search doesn't find
+/// what earlier searches found.
+pub const FROM_PAST: &str = "[from other sessions]";
+/// The variable that names the session whose agent runs a command.
+pub const LOOKS_FOR: &str = "CHEAPHAND_SESSION";
+/// The commands that look into other sessions.
+const COMMANDS: [&str; 2] = ["cheaphand sessions find", "cheaphand sessions read"];
 
 /// A session that can be looked into.
 #[derive(Debug, Clone, Default)]
@@ -371,7 +378,10 @@ impl Told {
                     Self::Text(all) => (q.mask(&all[i].text), all[i].who.said()),
                     Self::Records(_, all) => (all[i].mask, all[i].said),
                 };
-                (mask != 0).then(|| (mask.count_ones(), said, i))
+                let found = matches!(self, Self::Text(all) if i > 0
+                    && all[i].who == Who::Output
+                    && is_a_look(&all[i - 1]));
+                (mask != 0 && !found).then(|| (mask.count_ones(), said, i))
             })
             .collect();
         order.sort_unstable_by(|a, b| b.cmp(a));
@@ -380,7 +390,7 @@ impl Told {
         for (_, _, i) in order.into_iter().take(CLOSELY) {
             for p in self.parts(i) {
                 let mask = q.mask(&p.text);
-                if mask == 0 || p.text.starts_with(FROM_PAST) {
+                if mask == 0 || is_a_look(&p) {
                     continue;
                 }
                 // Another place for the same is only of use while there is room.
@@ -503,13 +513,26 @@ fn parts_of(text: &str) -> Vec<Part> {
 
 // ---------------------------------------------------------------- looking
 
-/// Every session but `own`, the latest first, and how many can't be read. What an agent handed off
+/// The session `id` and those that it works for, each handed off by the next.
+pub fn working_for(home: &Path, id: &str) -> Vec<String> {
+    let mut all = vec![id.to_owned()];
+    while let Some(s) = all.last().and_then(|id| load_session(home, id)) {
+        let from = s.origin.from;
+        if s.origin.how != "handed" || all.contains(&from) {
+            break;
+        }
+        all.push(from);
+    }
+    all
+}
+
+/// Every session but those in `own`, the latest first, and how many can't be read. What an agent handed off
 /// for itself isn't among them.
-pub fn all_past(env: &Env, home: &Path, own: &str) -> (Vec<Past>, usize) {
+pub fn all_past(env: &Env, home: &Path, own: &[String]) -> (Vec<Past>, usize) {
     let known = list_sessions(home);
     let others = list_foreign(env, home, &known);
     let mut all: Vec<_> = { known.into_iter() }
-        .filter(|s| s.id != own && s.origin.how != "handed")
+        .filter(|s| !own.contains(&s.id) && s.origin.how != "handed")
         .map(|s| Past {
             title: s.called(),
             id: s.id,
@@ -546,7 +569,14 @@ struct Found {
 }
 
 /// Looks through `all`. Gives what it found, the best first, and how many it came to look at.
-fn search(env: &Env, home: &Path, all: &[Past], q: &Query, most: usize) -> (Vec<Found>, usize) {
+fn search(
+    env: &Env,
+    home: &Path,
+    all: &[Past],
+    q: &Query,
+    most: usize,
+    patience: Duration,
+) -> (Vec<Found>, usize) {
     let (next, whole) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let found = Mutex::new(Vec::new());
     let (begun, want) = (Instant::now(), q.all().count_ones());
@@ -574,7 +604,7 @@ fn search(env: &Env, home: &Path, all: &[Past], q: &Query, most: usize) -> (Vec<
             s.spawn(|| {
                 // The latest ones are looked at first, so once enough have all the words together,
                 // no older one can come before them.
-                while whole.load(Ordering::Relaxed) < most && begun.elapsed() < PATIENCE {
+                while whole.load(Ordering::Relaxed) < most && begun.elapsed() < patience {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     if n >= all.len() {
                         return;
@@ -604,8 +634,8 @@ pub fn find_said(env: &Env, home: &Path, text: &str, most: usize) -> Vec<(String
     if q.words.is_empty() {
         return Vec::new();
     }
-    let (all, _) = all_past(env, home, "");
-    let (found, _) = search(env, home, &all, &q, most);
+    let (all, _) = all_past(env, home, &[]);
+    let (found, _) = search(env, home, &all, &q, most, PATIENCE);
     let want = q.all().count_ones();
     let whole = found.into_iter().filter(|f| f.words == want).take(most);
     whole
@@ -648,6 +678,12 @@ fn when(used: u64) -> String {
     }
 }
 
+/// Whether it is a look into other sessions, or what that found.
+fn is_a_look(p: &Part) -> bool {
+    p.text.starts_with(FROM_PAST)
+        || (p.who == Who::Ran && COMMANDS.iter().any(|c| p.text.contains(c)))
+}
+
 fn head_of(p: &Past, user: &str) -> String {
     let title = match one_line(&p.title) {
         t if t.is_empty() => "(no title)".to_owned(),
@@ -668,94 +704,222 @@ fn short<'a>(id: &'a str, all: &[Past]) -> &'a str {
     if same > 1 { id } else { head }
 }
 
-/// Looks for `find` in the sessions but `own`, or reads `session`, all as a model asks for it.
-pub(crate) fn look(
-    env: &Env,
-    home: &Path,
-    own: &str,
-    find: &str,
-    session: &str,
-) -> Result<String, String> {
-    let q = Query::parse(find)?;
-    let user = env.get("HOME").map(String::as_str).unwrap_or_default();
-    let (all, lost) = all_past(env, home, own);
-    let said = if session.is_empty() {
-        look_for(env, home, user, &all, &q, find.trim())
-    } else {
+/// A look into other sessions, for the commands `cheaphand sessions find` and `read`.
+#[derive(Debug, Clone, Copy)]
+pub struct Look<'a> {
+    pub env: &'a Env,
+    pub home: &'a Path,
+    /// The session that asks, if one does, and what it works for. They are no others.
+    pub own: &'a [String],
+    /// How many sessions or places are told of, if somebody says so.
+    pub most: Option<usize>,
+}
+
+impl Look<'_> {
+    fn user(&self) -> &str {
+        self.env.get("HOME").map(String::as_str).unwrap_or_default()
+    }
+
+    /// The sessions that have what `text` looks for, or the latest where that has no words.
+    ///
+    /// # Errors
+    /// Says what can't be looked for.
+    pub fn find(&self, text: &str) -> Result<String, String> {
+        let q = Query::parse(text)?;
+        let (all, lost) = all_past(self.env, self.home, self.own);
+        let mut out = self.look_for(&all, &q, text.trim());
+        if lost > 0 {
+            out.push_str(&format!(
+                "\n{} of Copilot CLI can't be read, damaged or of a newer version, and {} left out.",
+                plural(lost, "session"),
+                if lost == 1 { "is" } else { "are" }
+            ));
+        }
+        Ok(out)
+    }
+
+    /// What was said in `session`: around the place that stands behind a `#`, or where the words of
+    /// `text` are, or else at its end. With `whole` it is all of it.
+    ///
+    /// # Errors
+    /// Says why there is nothing to read.
+    pub fn read(&self, session: &str, text: &str, whole: bool) -> Result<String, String> {
+        let q = Query::parse(text)?;
+        let (all, _) = all_past(self.env, self.home, self.own);
         let (name, at) = match session.rsplit_once('#') {
             Some((name, at)) if at.parse::<usize>().is_ok() => (name, at.parse().ok()),
             _ => (session, None),
         };
-        let p = pick(home, &all, name.trim())?;
+        let p = pick(self.home, &all, name.trim())?;
         let id = short(&p.id, &all);
         match at {
-            None if !q.words.is_empty() => places_in(env, home, user, &p, id, &q),
-            _ => read_at(env, home, user, &p, id, at, &q),
-        }?
-    };
-    let mut out = format!("{FROM_PAST} {said}");
-    if lost > 0 && session.is_empty() {
-        out.push_str(&format!(
-            "\n{} of Copilot CLI can't be read, damaged or of a newer version, and {} left out.",
-            plural(lost, "session"),
-            if lost == 1 { "is" } else { "are" }
-        ));
+            _ if whole => self.all_of(&p),
+            None if !q.words.is_empty() => self.places_in(&p, id, &q),
+            _ => self.read_at(&p, id, at, &q),
+        }
     }
-    Ok(out)
-}
 
-fn look_for(env: &Env, home: &Path, user: &str, all: &[Past], q: &Query, text: &str) -> String {
-    let fit: Vec<_> = all.iter().filter(|p| q.fits(p, user)).cloned().collect();
-    let count = plural(fit.len(), "session");
-    if fit.is_empty() {
-        return format!(
-            "No session fits. There are {} in all. find takes words, a \"phrase\", in:FOLDER, title:WORD, from:copilot or from:cheaphand, after:DATE and before:DATE.",
-            plural(all.len(), "other session")
-        );
-    }
-    if q.words.is_empty() {
-        let line = |p: &Past| format!("\n{} {}", short(&p.id, all), head_of(p, user));
-        let list: String = fit.iter().take(2 * SESSIONS).map(line).collect();
-        let what = if fit.len() > 2 * SESSIONS {
-            "the latest"
+    fn look_for(&self, all: &[Past], q: &Query, text: &str) -> String {
+        let (user, most) = (self.user(), self.most.unwrap_or(SESSIONS).max(1));
+        let fit: Vec<_> = all.iter().filter(|p| q.fits(p, user)).cloned().collect();
+        let count = plural(fit.len(), "session");
+        if fit.is_empty() {
+            return format!(
+                "No session fits. There are {} in all.",
+                plural(all.len(), "other session")
+            );
+        }
+        if q.words.is_empty() {
+            let line = |p: &Past| format!("\n{} {}", short(&p.id, all), head_of(p, user));
+            let most = self.most.map_or(2 * SESSIONS, |_| most);
+            let list: String = fit.iter().take(most).map(line).collect();
+            let what = if fit.len() > most {
+                "the latest"
+            } else {
+                "the latest first"
+            };
+            return format!("{count}, {what}:{list}");
+        }
+        let (found, seen) = search(self.env, self.home, &fit, q, most, MORE_PATIENCE);
+        let want = q.all().count_ones();
+        let whole = found.iter().filter(|f| f.words == want).count();
+        let late = if seen < fit.len() && whole < most {
+            let to = fit.get(seen).map(|p| when(p.used)).unwrap_or_default();
+            format!(
+                "\nThat took long, so only the latest {seen} of {count} were looked through, down to {to}. Narrow it with in: or before: to see older ones."
+            )
         } else {
-            "the latest first"
+            String::new()
         };
-        return format!("{count}, {what}:{list}");
-    }
-    let (found, seen) = search(env, home, &fit, q, SESSIONS);
-    let want = q.all().count_ones();
-    let whole = found.iter().filter(|f| f.words == want).count();
-    let late = if seen < fit.len() && whole < SESSIONS {
-        let to = fit.get(seen).map(|p| when(p.used)).unwrap_or_default();
-        format!(
-            "\nThat took long, so only the latest {seen} of {count} were looked through, down to {to}. Narrow it with in: or before: to see older ones."
-        )
-    } else {
-        String::new()
-    };
-    if found.is_empty() {
-        return format!("Nothing about {text:?} in {count}.{late}");
-    }
-    let head = match whole {
-        0 => format!("None of {count} has all of {text:?}. The nearest:"),
-        n if n >= SESSIONS => format!("The latest sessions with {text:?}:"),
-        n => format!("{n} of {count} with {text:?}:"),
-    };
-    let few = if whole == 0 { 3 } else { whole.min(SESSIONS) };
-    let mut out = head;
-    for f in found.iter().take(few) {
-        let p = &fit[f.n];
-        out.push_str(&format!("\n- {}", head_of(p, user)));
-        let id = short(&p.id, all);
-        for part in &f.parts {
-            out.push_str(&place(id, part, q));
+        if found.is_empty() {
+            return format!("Nothing about {text:?} in {count}.{late}");
         }
-        if f.parts.is_empty() {
-            out.push_str(&format!("\n  {id} (only its title)"));
+        let head = match whole {
+            0 => format!("None of {count} has all of {text:?}. The nearest:"),
+            n if n >= most => format!("The latest sessions with {text:?}:"),
+            n => format!("{n} of {count} with {text:?}:"),
+        };
+        let few = if whole == 0 { 3 } else { whole.min(most) };
+        let mut out = head;
+        for f in found.iter().take(few) {
+            let p = &fit[f.n];
+            out.push_str(&format!("\n- {}", head_of(p, user)));
+            let id = short(&p.id, all);
+            for part in &f.parts {
+                out.push_str(&place(id, part, q));
+            }
+            if f.parts.is_empty() {
+                out.push_str(&format!("\n  {id} (only its title)"));
+            }
         }
+        out + "\ncheaphand sessions read ID#N shows what was said around there." + &late
     }
-    out + "\nGive one of these ID#N as session to read there." + &late
+
+    fn places_in(&self, p: &Past, id: &str, q: &Query) -> Result<String, String> {
+        let head = head_of(p, self.user());
+        let mut t =
+            Told::read(self.env, self.home, p, q).ok_or_else(|| format!("{head}: {NOTHING}"))?;
+        let (mut parts, _, count) = t.best(q, self.most.unwrap_or(PLACES_IN_ONE));
+        if parts.is_empty() {
+            return Ok(format!("{head} has none of these words."));
+        }
+        parts.sort_by_key(|p| p.at);
+        let more = if count > parts.len() {
+            format!(", the best {} of {count} places", parts.len())
+        } else {
+            String::new()
+        };
+        let lines: String = parts.iter().map(|p| place(id, p, q)).collect();
+        Ok(format!("{head}{more}:{lines}"))
+    }
+
+    /// The part of a session around line `at` of its file, or its end.
+    fn read_at(&self, p: &Past, id: &str, at: Option<usize>, q: &Query) -> Result<String, String> {
+        let head = head_of(p, self.user());
+        let mut t = Told::read(self.env, self.home, p, &Query::default())
+            .ok_or_else(|| format!("{head}: {NOTHING}"))?;
+        if t.len() == 0 {
+            return Ok(format!("{head}. Nothing was said in it yet."));
+        }
+        let here = match at {
+            Some(at) => (0..t.len()).rev().find(|i| t.at(*i) <= at).unwrap_or(0),
+            None => t.len() - 1,
+        };
+        let show = |p: &Part, room: usize| {
+            let long = p.text.chars().count() > room;
+            let text = if long && !q.words.is_empty() && q.mask(&p.text) != 0 {
+                around(&p.text, q, room)
+            } else if long && at.is_none() && p.who.said() {
+                // What matters of the last answer may well be its end.
+                let skip = p.text.chars().count() - room;
+                format!("…{}", p.text.chars().skip(skip).collect::<String>())
+            } else {
+                cut(&p.text, room)
+            };
+            format!("#{} {}: {text}", p.at, p.who.name())
+        };
+        let whole = |t: &mut Told, i: usize, room: usize| {
+            let shown: Vec<_> = t.parts(i).iter().map(|p| show(p, room)).collect();
+            shown.join("\n")
+        };
+        let mut out = vec![whole(&mut t, here, WHOLE)];
+        let mut room = IN_ALL.saturating_sub(out[0].len());
+        let (mut first, mut last) = (here, here);
+        // One before and one after by turns, for as long as there is room.
+        loop {
+            let (before, after) = (first.checked_sub(1), last + 1);
+            let mut moved = false;
+            if let Some(i) = before {
+                let text = whole(&mut t, i, NEXT_TO_IT);
+                if text.len() <= room {
+                    room -= text.len();
+                    (first, moved) = (i, true);
+                    if !text.is_empty() {
+                        out.insert(0, text);
+                    }
+                }
+            }
+            if after < t.len() {
+                let text = whole(&mut t, after, NEXT_TO_IT);
+                if text.len() <= room {
+                    room -= text.len();
+                    (last, moved) = (after, true);
+                    if !text.is_empty() {
+                        out.push(text);
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        let mut on = Vec::new();
+        if first > 0 {
+            on.push(format!("before: {id}#{}", t.at(first - 1)));
+        }
+        if last + 1 < t.len() {
+            on.push(format!("after: {id}#{}", t.at(last + 1)));
+        }
+        let on = if on.is_empty() {
+            "That is all of it.".to_owned()
+        } else {
+            format!("To go on, {}.", on.join(", "))
+        };
+        Ok(format!("{head}\n{}\n{on}", out.join("\n")))
+    }
+
+    /// Everything that was said there, one part after another.
+    fn all_of(&self, p: &Past) -> Result<String, String> {
+        let mut out = head_of(p, self.user());
+        let t = Told::read(self.env, self.home, p, &Query::default());
+        let mut t = t.ok_or_else(|| format!("{out}: {NOTHING}"))?;
+        for i in 0..t.len() {
+            for p in t.parts(i) {
+                out.push_str(&format!("\n#{} {}: {}", p.at, p.who.name(), p.text));
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn place(id: &str, p: &Part, q: &Query) -> String {
@@ -823,131 +987,6 @@ fn list(some: &[&Past], all: &[Past]) -> String {
 
 const NOTHING: &str = "What was said there can't be read here.";
 
-fn places_in(
-    env: &Env,
-    home: &Path,
-    user: &str,
-    p: &Past,
-    id: &str,
-    q: &Query,
-) -> Result<String, String> {
-    let head = head_of(p, user);
-    let mut t = Told::read(env, home, p, q).ok_or_else(|| format!("{head}: {NOTHING}"))?;
-    let (mut parts, _, count) = t.best(q, PLACES_IN_ONE);
-    if parts.is_empty() {
-        return Ok(format!("{head} has none of these words."));
-    }
-    parts.sort_by_key(|p| p.at);
-    let more = if count > parts.len() {
-        format!(", the best {} of {count} places", parts.len())
-    } else {
-        String::new()
-    };
-    let lines: String = parts.iter().map(|p| place(id, p, q)).collect();
-    Ok(format!("{head}{more}:{lines}"))
-}
-
-/// The part of a session around line `at` of its file, or its end.
-fn read_at(
-    env: &Env,
-    home: &Path,
-    user: &str,
-    p: &Past,
-    id: &str,
-    at: Option<usize>,
-    q: &Query,
-) -> Result<String, String> {
-    let head = head_of(p, user);
-    let mut t =
-        Told::read(env, home, p, &Query::default()).ok_or_else(|| format!("{head}: {NOTHING}"))?;
-    if t.len() == 0 {
-        return Ok(format!("{head}. Nothing was said in it yet."));
-    }
-    let here = match at {
-        Some(at) => (0..t.len()).rev().find(|i| t.at(*i) <= at).unwrap_or(0),
-        None => t.len() - 1,
-    };
-    let show = |p: &Part, room: usize| {
-        let long = p.text.chars().count() > room;
-        let text = if long && !q.words.is_empty() && q.mask(&p.text) != 0 {
-            around(&p.text, q, room)
-        } else if long && at.is_none() && p.who.said() {
-            // What matters of the last answer may well be its end.
-            let skip = p.text.chars().count() - room;
-            format!("…{}", p.text.chars().skip(skip).collect::<String>())
-        } else {
-            cut(&p.text, room)
-        };
-        format!("#{} {}: {text}", p.at, p.who.name())
-    };
-    let whole = |t: &mut Told, i: usize, room: usize| {
-        let shown: Vec<_> = t.parts(i).iter().map(|p| show(p, room)).collect();
-        shown.join("\n")
-    };
-    let mut out = vec![whole(&mut t, here, WHOLE)];
-    let mut room = IN_ALL.saturating_sub(out[0].len());
-    let (mut first, mut last) = (here, here);
-    // One before and one after by turns, for as long as there is room.
-    loop {
-        let (before, after) = (first.checked_sub(1), last + 1);
-        let mut moved = false;
-        if let Some(i) = before {
-            let text = whole(&mut t, i, NEXT_TO_IT);
-            if text.len() <= room {
-                room -= text.len();
-                (first, moved) = (i, true);
-                if !text.is_empty() {
-                    out.insert(0, text);
-                }
-            }
-        }
-        if after < t.len() {
-            let text = whole(&mut t, after, NEXT_TO_IT);
-            if text.len() <= room {
-                room -= text.len();
-                (last, moved) = (after, true);
-                if !text.is_empty() {
-                    out.push(text);
-                }
-            }
-        }
-        if !moved {
-            break;
-        }
-    }
-    let mut on = Vec::new();
-    if first > 0 {
-        on.push(format!("before: {id}#{}", t.at(first - 1)));
-    }
-    if last + 1 < t.len() {
-        on.push(format!("after: {id}#{}", t.at(last + 1)));
-    }
-    let on = if on.is_empty() {
-        "That is all of it.".to_owned()
-    } else {
-        format!("To go on, {}.", on.join(", "))
-    };
-    Ok(format!("{head}\n{}\n{on}", out.join("\n")))
-}
-
-/// The end of what was said in one of cheaphand's sessions, for an agent that asks for it. `state`
-/// says how that session is.
-pub fn end_of_session(env: &Env, home: &Path, id: &str, state: &str) -> Result<String, String> {
-    let (all, _) = all_past(env, home, "");
-    let p = pick(home, &all, id)?;
-    let user = env.get("HOME").map(String::as_str).unwrap_or_default();
-    let said = read_at(
-        env,
-        home,
-        user,
-        &p,
-        short(&p.id, &all),
-        None,
-        &Query::default(),
-    )?;
-    Ok(format!("{FROM_PAST} It {state}. {said}"))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1010,7 +1049,16 @@ mod tests {
         }
 
         fn look(&self, find: &str, session: &str) -> String {
-            let done = look(&self.env, &self.home(), "me", find, session);
+            let l = Look {
+                env: &self.env,
+                home: &self.home(),
+                own: &["me".to_owned()],
+                most: None,
+            };
+            let done = match session {
+                "" => l.find(find),
+                s => l.read(s, find, false),
+            };
             done.unwrap_or_else(|e| format!("ERR {e}"))
         }
     }
@@ -1081,7 +1129,7 @@ mod tests {
 
         let got = w.look("deploy key", "");
         assert!(
-            got.starts_with("[from other sessions] 2 of 2 sessions with \"deploy key\":\n"),
+            got.starts_with("2 of 2 sessions with \"deploy key\":\n"),
             "{got}"
         );
         for part in [
@@ -1125,7 +1173,7 @@ mod tests {
         let read = w.look("", "bbbbbbbb#3");
         assert_eq!(
             read,
-            "[from other sessions] \"Release work\" (Copilot CLI, /elsewhere, just now)\n#2 user: Where is the \"deploy key\"?\nTell me.\n#3 agent: Let me look.\n#3 agent ran: $ gh secret list\n#4 output: HOMEBREW 2026\n#5 agent: The DEPLOY KEY is set.\n\nGroße Änderung: ÜBERALL.\nThat is all of it."
+            "\"Release work\" (Copilot CLI, /elsewhere, just now)\n#2 user: Where is the \"deploy key\"?\nTell me.\n#3 agent: Let me look.\n#3 agent ran: $ gh secret list\n#4 output: HOMEBREW 2026\n#5 agent: The DEPLOY KEY is set.\n\nGroße Änderung: ÜBERALL.\nThat is all of it."
         );
         let read = w.look("", "fix the tap");
         for part in [
@@ -1142,6 +1190,63 @@ mod tests {
                 .starts_with("ERR No session is called that.")
         );
         assert!(w.look("", "me").starts_with("ERR"), "it isn't another one");
+
+        // As much as somebody wants.
+        let (home, own) = (w.home(), Vec::new());
+        let l = |most| Look {
+            env: &w.env,
+            home: &home,
+            own: &own,
+            most,
+        };
+        let one = l(Some(1)).find("deploy key").unwrap();
+        assert!(
+            !one.contains("Fix the tap") && one.contains("bbbbbbbb#5"),
+            "{one}"
+        );
+        let list = l(Some(1)).find("").unwrap();
+        assert_eq!(list.lines().count(), 2, "{list}");
+        let all = l(None).read("bbbbbbbb", "", true).unwrap();
+        assert!(
+            all.starts_with("\"Release work\"")
+                && all.ends_with("#5 agent: The DEPLOY KEY is set.\n\nGroße Änderung: ÜBERALL."),
+            "{all}"
+        );
+    }
+
+    #[test]
+    fn a_search_finds_no_searches() {
+        let w = World::new();
+        let looked = "$ cheaphand sessions find walrus | head";
+        w.ours("aaaaaaaa-1", "One", 5, "");
+        w.said("aaaaaaaa-1", &format!("\n## You\n\nWho?\n\n```\n{looked}\n```\n\n```text\n  bbbbbbbb#2 user: a walrus\n```\n"));
+        w.cli("bbbbbbbb-2", "Two", &[user("a walrus")]);
+        w.cli(
+            "cccccccc-3",
+            "Three",
+            &[
+                agent("", &looked[2..]),
+                output("[from other sessions] a walrus"),
+            ],
+        );
+        let got = w.look("walrus", "");
+        assert!(got.contains("bbbbbbbb#2"), "{got}");
+        assert!(
+            !got.contains("aaaaaaaa") && !got.contains("cccccccc"),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn what_a_session_works_for_is_no_other() {
+        let w = World::new();
+        w.ours("a", "Main", 5, "");
+        let mut s = load_session(&w.home(), "a").unwrap();
+        (s.id, s.origin.how, s.origin.from) = ("b".into(), "handed".into(), "a".into());
+        save_session(&w.home(), &s).unwrap();
+        assert_eq!(working_for(&w.home(), "b"), ["b", "a"]);
+        assert_eq!(working_for(&w.home(), "a"), ["a"]);
+        assert_eq!(working_for(&w.home(), "gone"), ["gone"]);
     }
 
     #[test]
