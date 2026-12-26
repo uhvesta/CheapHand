@@ -159,6 +159,8 @@ enum Inbox {
         who: String,
         ask: Ask,
         result: Result<Value, String>,
+        /// It is all that was ever said.
+        whole: bool,
     },
     Judged {
         who: String,
@@ -701,7 +703,14 @@ impl Engine {
                 },
                 Some(m) = inbox.recv() => self.take(m).await,
                 c = commands.recv() => match c {
-                    Some(c) => self.command(c).await,
+                    Some(c) => {
+                        // For these, all that was put aside is read again.
+                        let whole = matches!(c, Command::Points | Command::ReadPill { .. });
+                        self.command(c).await;
+                        if whole {
+                            tokio::task::spawn_blocking(give_back);
+                        }
+                    }
                     None => break,
                 },
                 Some(w) = words.recv() => self.word(w).await,
@@ -789,9 +798,17 @@ impl Engine {
                     self.name_turn();
                 }
             }
-            Inbox::Reply { who, ask, result } => {
+            Inbox::Reply {
+                who,
+                ask,
+                result,
+                whole,
+            } => {
                 self.with(&who, |c, now, fx| c.reply(ask, result, now, fx))
-                    .await
+                    .await;
+                if whole {
+                    tokio::task::spawn_blocking(give_back);
+                }
             }
             Inbox::Judged {
                 who,
@@ -1175,6 +1192,7 @@ impl Engine {
             who.to_owned(),
         );
         let mut work = Box::pin(async move {
+            let whole = c.method == "session.getMessages";
             let asked = ask(&client, c.method, c.params);
             // A session waits for this one, and can do without.
             let result = if c.ask == Ask::Sizes {
@@ -1188,6 +1206,7 @@ impl Engine {
                 who,
                 ask: c.ask,
                 result,
+                whole,
             });
         });
         let done =
@@ -1345,6 +1364,19 @@ async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, Stri
         .call(method, Some(params))
         .await
         .map_err(|e| plain(&e))
+}
+
+/// A conversation as the runtime tells it takes many times its size for a moment, in small pieces,
+/// and the C library of Linux keeps that for good unless it is asked.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: it only gives pages back that hold nothing, and any thread may call it.
+        unsafe { malloc_trim(0) };
+    }
 }
 
 /// Asks for something whose answer nobody waits for.

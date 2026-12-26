@@ -15,6 +15,8 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Memory of the window and of the server | 50 MB each | 12 and 17 MB |
 | The same after 200 turns | 50 MB each | 12 and 19 MB |
 | Another window on that session, until its end shows | 0.5 s | 0.02 s |
+| Opening a session of 3,000 turns again, until its end shows | 4 s | 0.5 s |
+| Memory of the server then | 35 MB | 21 MB |
 | A key after an `@`, in a project of 100,000 files | 16 ms | 3 to 12 ms |
 | Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,573 bytes, about 620 tokens |
 
@@ -43,7 +45,7 @@ cargo test --release -p cheaphand --test speed -- --nocapture
 
 The program is 13 MB. Typing works from the first picture on: what is sent before the session is ready waits for it. With GitHub Copilot, the runtime looks for the sign-in, for which it may run `gh`, and checks it over the network while a session opens, which adds what these take. With a provider of your own it doesn't. The Copilot runtime is a separate program with its own needs, about 250 MB on disk.
 
-After 1,500 turns in one session, the window takes 14 MB and the server 62 MB. A second window shows the end of it after 0.1 s.
+After 1,500 turns in one session, the window takes 16 MB and the server 29 MB. A second window shows the end of it after 0.1 s.
 
 ## The desktop app
 
