@@ -21,6 +21,7 @@ mod screen;
 mod select;
 mod sheet;
 mod status;
+mod table;
 #[cfg(test)]
 mod tests;
 mod theme;

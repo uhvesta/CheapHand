@@ -9,6 +9,7 @@ use crate::line::{FAINT, Ground, Line, Look, QUIET, TEXT, fit, width_of, wrap};
 use crate::screen::{Field, Screen};
 use crate::select::{Hit, Target};
 use crate::sheet::EDGE;
+use crate::table::table;
 
 /// Most rows of a list, and of one with headings, which is long.
 const ROWS: usize = 10;
@@ -38,7 +39,11 @@ impl Screen {
         let width = width - EDGE;
         let room = room.saturating_sub(LEAST).max(4);
         if let Some(m) = self.chat.menu.as_ref().filter(|m| !m.typed) {
-            return Some(list(m, self.chat.about_chosen(), width, room));
+            let about = self.chat.about_chosen();
+            return Some(match &m.table {
+                Some(t) => table(m, t, about, width, room),
+                None => list(m, about, width, room),
+            });
         }
         (self.chat.opened_paste().is_none() && self.chat.answers_now())
             .then(|| self.question(width, room))

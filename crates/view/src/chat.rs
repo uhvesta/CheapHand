@@ -14,12 +14,14 @@ mod pasting;
 mod places;
 mod pulls;
 pub(crate) mod questions;
+mod resume;
 mod slash;
 mod travel;
 mod tree;
 mod unread;
 pub(crate) mod work;
 
+pub use resume::since;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -526,6 +528,7 @@ impl Chat {
     /// What there is to do since the last time, in order.
     pub fn effects(&mut self) -> Vec<Effect> {
         self.is_it_done();
+        self.look_up();
         std::mem::take(&mut self.effects)
     }
 

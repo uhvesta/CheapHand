@@ -125,6 +125,8 @@ pub(crate) enum Target {
     /// What can be set on the chosen line of a list.
     Level(usize),
     Size(usize),
+    /// Where the sessions of a table are from.
+    Source(usize),
     Answer(usize),
     Down,
     /// The first line of an opened entry, which stays at the top while the rest is scrolled.
@@ -466,6 +468,11 @@ impl Screen {
             Some(Target::Level(n)) => {
                 if let Some(m) = &mut self.chat.menu {
                     m.set_level(m.at, n);
+                }
+            }
+            Some(Target::Source(n)) => {
+                if let Some(m) = &mut self.chat.menu {
+                    m.set_source(n);
                 }
             }
             Some(Target::Size(n)) => {

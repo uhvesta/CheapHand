@@ -981,7 +981,7 @@ impl App {
         let answer = self.fleet.call(&self.on, &method, params);
         let answer = async move { answer.await.map_err(|e| e.message) };
         let (back, on) = (self.answers.clone(), self.on.clone());
-        if matches!(&a, Ask::Sessions { cwd } if cwd.is_empty()) {
+        if matches!(&a, Ask::Sessions { .. }) {
             let all = self.machines.sessions(&self.fleet, &on, answer);
             tokio::spawn(async move {
                 let _ = back.send((who, on, a, all.await));

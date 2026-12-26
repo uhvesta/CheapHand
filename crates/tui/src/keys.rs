@@ -129,6 +129,9 @@ pub(crate) enum Act {
     Follow,
 }
 
+/// How far PageUp and PageDown go in a table.
+const PAGE: usize = 10;
+
 impl Screen {
     pub fn paste(&mut self, text: &str) {
         if let Some(m) = &mut self.chat.menu
@@ -209,7 +212,9 @@ impl Screen {
             {
                 return Act::Nothing;
             }
-            KeyCode::PageUp | KeyCode::PageDown => {
+            KeyCode::PageUp | KeyCode::PageDown
+                if self.chat.menu.as_ref().is_none_or(|m| m.table.is_none()) =>
+            {
                 let page = self.page.saturating_sub(2).max(1);
                 self.scroll(page, k.code == KeyCode::PageUp);
                 return Act::Nothing;
@@ -369,11 +374,15 @@ impl Screen {
         match k.code {
             KeyCode::Up => m.step(true),
             KeyCode::Down => m.step(false),
+            KeyCode::PageUp if m.table.is_some() => m.leap(PAGE, true),
+            KeyCode::PageDown if m.table.is_some() => m.leap(PAGE, false),
+            KeyCode::Home if m.table.is_some() => m.leap(usize::MAX, true),
+            KeyCode::End if m.table.is_some() => m.leap(usize::MAX, false),
             KeyCode::Esc => self.chat.escape(),
             KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
             KeyCode::Char('x' | 'X') if m.works => drop(self.chat.stop_chosen()),
             KeyCode::Tab if m.typed => self.chat.complete(),
-            KeyCode::Tab if m.turn_size() => {}
+            KeyCode::Tab if m.turn_size() || m.turn_sort() => {}
             KeyCode::Tab if m.any_levels() => {
                 if let Some(i) = m.chosen() {
                     let text = format!("{} has one size of context.", i.label);
@@ -388,8 +397,8 @@ impl Screen {
             {
                 self.chat.choose();
             }
-            KeyCode::Left if m.turn(true) => {}
-            KeyCode::Right if m.turn(false) => {}
+            KeyCode::Left if m.turn(true) || m.turn_source(true) => {}
+            KeyCode::Right if m.turn(false) || m.turn_source(false) => {}
             KeyCode::Char(c) if m.seek(Some(c)) => {}
             KeyCode::Backspace if m.sought.is_some() => {
                 if !m.seek(None) {

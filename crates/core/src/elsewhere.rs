@@ -1,5 +1,5 @@
-//! The sessions that Copilot CLI keeps. They are only read: whoever goes on with one goes on in a
-//! copy, since the CLI may have it open and writes to the same files.
+//! The sessions that Copilot CLI and others keep who use its runtime. They are only read: whoever
+//! goes on with one goes on in a copy, since the CLI may have it open and writes to the same files.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -17,24 +17,35 @@ use crate::store::{Origin, SessionInfo, load_session, now_ms, save_session, time
 
 /// How a session came to be that goes on with one of Copilot CLI's.
 pub const FROM_CLI: &str = "copilot";
-/// What the CLI calls itself in its records.
+/// What the CLI calls itself in its records, and what cheaphand does.
 const CLI: &str = "github/cli";
+const OURS: &str = "cheaphand";
 /// The one format of its events that is known.
 const FORMAT: u64 = 1;
-/// The longest first line that is looked at.
-const FIRST: u64 = 1_048_576;
+/// What the first record of a session has that is in none of the CLI's lists.
+pub(crate) const HIDDEN: &str = "detachedFromSpawningParentSessionId";
+/// How much of the beginning is looked at, where the first message has to be found.
+const FIRST: u64 = 4 * 1_048_576;
 
 /// What a copy's agent is told, since the calls it sees there are of other tools.
 pub(crate) const TOLD: &str = "This conversation was held in Copilot CLI until here, which has other tools and other instructions. Only those you have now count.";
 
-/// A session of Copilot CLI.
+/// A session of Copilot CLI, or of another program that has its runtime.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Foreign {
     pub id: String,
+    /// The program that made it, by its name.
+    pub by: String,
     pub cwd: PathBuf,
+    /// The repository on GitHub that it was held in, as `OWNER/REPO`, if that is known.
+    pub repo: String,
     pub title: String,
     pub used: u64,
     pub created: u64,
+    /// Why it can't be gone on with, or empty.
+    pub cant: String,
+    /// What was said in it.
+    pub file: PathBuf,
 }
 
 /// The part of `workspace.yaml` that says something here.
@@ -45,6 +56,7 @@ struct Record {
     name: Option<String>,
     summary: Option<String>,
     client_name: Option<String>,
+    repository: Option<String>,
     created_at: Option<String>,
     updated_at: Option<String>,
 }
@@ -78,88 +90,146 @@ fn is_name(id: &str) -> bool {
     !id.is_empty() && !id.contains(['/', '\0']) && !id.starts_with('.')
 }
 
-/// The first event, if it is one that a session begins with.
-fn first_event(dir: &Path) -> Option<Value> {
-    let mut line = String::new();
-    let f = File::open(dir.join("events.jsonl")).ok()?;
-    BufReader::new(f.take(FIRST)).read_line(&mut line).ok()?;
-    let v: Value = serde_json::from_str(&line).ok()?;
-    (v.text("type") == "session.start").then_some(v)
+/// A program by the name that people know it by.
+fn program(client: Option<&str>) -> String {
+    match client {
+        None | Some("" | CLI) => "Copilot CLI".to_owned(),
+        Some(c) => match c.to_lowercase() {
+            c if c.contains("vscode") || c.contains("vs-code") => "VS Code".to_owned(),
+            c if c.starts_with("github") && c.contains("app") => "Copilot app".to_owned(),
+            _ => c.strip_prefix("github/").unwrap_or(c).to_owned(),
+        },
+    }
 }
 
-/// What is known of the one in `dir`. `None` for one that isn't the CLI's or holds nothing yet.
-fn read(dir: &Path) -> Option<Result<Foreign, CantCopy>> {
-    let id = dir.file_name()?.to_string_lossy().into_owned();
-    let events = fs::metadata(dir.join("events.jsonl")).ok()?;
-    let Ok(text) = fs::read_to_string(dir.join("workspace.yaml")) else {
-        return Some(Err(CantCopy::Broken));
-    };
-    let Ok(r) = serde_yaml_ng::from_str::<Record>(&text) else {
-        return Some(Err(CantCopy::Broken));
-    };
-    if r.client_name.as_deref().is_some_and(|c| c != CLI) {
+/// The first event, if it is one that a session begins with, and the first thing the user said if
+/// that is asked for.
+fn beginning(file: &Path, said: bool) -> Option<(Value, String)> {
+    let mut read = BufReader::new(File::open(file).ok()?.take(FIRST));
+    let mut line = String::new();
+    read.read_line(&mut line).ok()?;
+    let v: Value = serde_json::from_str(&line).ok()?;
+    if v.text("type") != "session.start" {
         return None;
     }
-    let Some(first) = first_event(dir) else {
-        return Some(Err(CantCopy::Broken));
-    };
-    if first.at("data").num("version") > FORMAT {
-        return Some(Err(CantCopy::Newer(id)));
+    let mut first = String::new();
+    while said && first.is_empty() {
+        line.clear();
+        if read.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        if line.starts_with("{\"type\":\"user.message\"")
+            && let Ok(v) = serde_json::from_str::<Value>(&line)
+        {
+            v.at("data").text("content").trim().clone_into(&mut first);
+        }
     }
-    let time = |t: &Option<String>| t.as_deref().map_or(0, time_of);
-    let written = events.modified().ok();
-    let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-    let title = [r.name, r.summary].into_iter().flatten();
-    let title =
-        title.map(|t| cheaphand_text::first_line(t.trim().lines().next().unwrap_or_default(), 80));
-    let cwd = r.cwd.unwrap_or_default();
-    let cwd = if cwd.is_empty() {
-        first.at("data").at("context").text("cwd").to_owned()
-    } else {
-        cwd
-    };
-    Some(Ok(Foreign {
-        id,
-        cwd: cwd.into(),
-        title: title
-            .into_iter()
-            .find(|t| !t.is_empty())
-            .unwrap_or_default(),
-        used: written.map_or_else(|| time(&r.updated_at), |t| t.as_millis() as u64),
-        created: time(&r.created_at),
-    }))
+    Some((v, first))
 }
 
-/// The sessions of Copilot CLI, the latest first, and how many there are that can't be read. Those
-/// that a session here went on with are left out until the CLI writes to them again.
-pub fn list_foreign(env: &Env, home: &Path, known: &[SessionInfo]) -> (Vec<Foreign>, usize) {
-    let (mut out, mut lost) = (Vec::new(), 0);
-    for e in fs::read_dir(kept_in(env)).into_iter().flatten().flatten() {
-        let id = e.file_name().to_string_lossy().into_owned();
-        if !is_name(&id) || crate::store::session_dir(home, &id).exists() {
+/// Its files: the folder that it has, or the one file that it is in, as in the CLI's first months,
+/// and what was said in it.
+fn files_of(all: &Path, id: &str) -> Option<(Option<PathBuf>, PathBuf)> {
+    let dir = all.join(id);
+    let events = dir.join("events.jsonl");
+    if events.is_file() {
+        return Some((Some(dir), events));
+    }
+    let alone = all.join(format!("{id}.jsonl"));
+    alone.is_file().then_some((None, alone))
+}
+
+/// What is known of the one that is called `id`. `None` for one of cheaphand's, or that holds
+/// nothing yet.
+fn read(all: &Path, id: &str) -> Option<Foreign> {
+    let (dir, file) = files_of(all, id)?;
+    let meta = fs::metadata(&file).ok()?;
+    if meta.len() == 0 {
+        return None;
+    }
+    let written = meta.modified().ok();
+    let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let text = dir.and_then(|d| fs::read_to_string(d.join("workspace.yaml")).ok());
+    // Without its record, or with a damaged one, there is still the conversation.
+    let r = text.and_then(|t| serde_yaml_ng::from_str::<Record>(&t).ok());
+    let r = r.unwrap_or_default();
+    if r.client_name.as_deref() == Some(OURS) {
+        return None;
+    }
+    let time = |t: &Option<String>| t.as_deref().map_or(0, time_of);
+    let title = [r.name, r.summary].into_iter().flatten();
+    let title = title.map(|t| t.trim().to_owned()).find(|t| !t.is_empty());
+    let mut f = Foreign {
+        id: id.to_owned(),
+        by: program(r.client_name.as_deref()),
+        cwd: r.cwd.unwrap_or_default().into(),
+        repo: r.repository.unwrap_or_default(),
+        used: written.map_or_else(|| time(&r.updated_at), |t| t.as_millis() as u64),
+        created: time(&r.created_at),
+        file,
+        ..Foreign::default()
+    };
+    let short = |t: &str| cheaphand_text::first_line(t.lines().next().unwrap_or_default(), 80);
+    let Some((first, said)) = beginning(&f.file, title.is_none()) else {
+        f.title = title.as_deref().map(short).unwrap_or_default();
+        f.cant = CantCopy::Broken.to_string();
+        return Some(f);
+    };
+    f.title = short(&title.unwrap_or(said));
+    let d = first.at("data");
+    // One that a program made for itself, which the CLI leaves out as well.
+    if !d.text(HIDDEN).is_empty() {
+        return None;
+    }
+    if f.cwd.as_os_str().is_empty() {
+        f.cwd = d.at("context").text("cwd").into();
+    }
+    if f.created == 0 {
+        f.created = time_of(d.text("startTime"));
+    }
+    // The CLI writes one as soon as it starts. It is worth nothing until something is said.
+    if f.title.is_empty() && meta.len() < FIRST {
+        return None;
+    }
+    if d.num("version") > FORMAT {
+        f.cant = CantCopy::Newer(id.to_owned()).to_string();
+    }
+    Some(f)
+}
+
+/// The sessions of Copilot CLI and of others with its runtime, the latest first, also those that
+/// can't be gone on with, each with the reason. Those that a session here went on with are left out
+/// until they are written to again.
+pub fn list_foreign(env: &Env, home: &Path, known: &[SessionInfo]) -> Vec<Foreign> {
+    let mut out = Vec::new();
+    let all = kept_in(env);
+    for e in fs::read_dir(&all).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let id = name.strip_suffix(".jsonl").unwrap_or(&name);
+        if !is_name(id) || crate::store::session_dir(home, id).exists() {
             continue;
         }
-        match read(&e.path()) {
-            Some(Ok(f)) => out.push(f),
-            Some(Err(_)) => lost += 1,
-            None => {}
+        // What has both is one.
+        if id != name && all.join(id).join("events.jsonl").exists() {
+            continue;
         }
+        out.extend(read(&all, id));
     }
     out.retain(|f| {
         let mut copies = known.iter().filter(|k| is_copy_of(k, &f.id));
         !copies.any(|k| k.created >= f.used)
     });
     out.sort_by_key(|f| std::cmp::Reverse(f.used));
-    (out, lost)
+    out
 }
 
 fn is_copy_of(s: &SessionInfo, id: &str) -> bool {
     s.origin.how == FROM_CLI && s.origin.from == id
 }
 
-/// Whether `id` is a session of Copilot CLI and none of cheaphand's.
+/// Whether `id` is a session of another program and none of cheaphand's.
 pub fn is_foreign(env: &Env, home: &Path, id: &str) -> bool {
-    is_name(id) && load_session(home, id).is_none() && read(&kept_in(env).join(id)).is_some()
+    is_name(id) && load_session(home, id).is_none() && read(&kept_in(env), id).is_some()
 }
 
 /// Copies a session of Copilot CLI, and gives the id under which cheaphand has it from then on.
@@ -169,14 +239,24 @@ pub fn copy_foreign(env: &Env, home: &Path, id: &str) -> Result<String, CantCopy
         return Err(none());
     }
     let all = kept_in(env);
-    let from = all.join(id);
-    let of = read(&from).ok_or_else(none)??;
+    let of = read(&all, id).ok_or_else(none)?;
+    let (from, _) = files_of(&all, id).ok_or_else(none)?;
+    let Some((first, _)) = beginning(&of.file, false) else {
+        return Err(CantCopy::Broken);
+    };
+    if first.at("data").num("version") > FORMAT {
+        return Err(CantCopy::Newer(id.to_owned()));
+    }
     let new = uuid::Uuid::new_v4().to_string();
     let to = all.join(&new);
-    let copied = copy_dir(&from, &to)
-        .and_then(|()| copy_events(&from, &to, id, &new))
+    let made = match &from {
+        Some(from) => copy_dir(from, &to),
+        None => make_dir(&to),
+    };
+    let copied = made
+        .and_then(|()| copy_events(&of.file, &to, id, &new))
         .and_then(|(model, effort)| {
-            put_record(&from, &to, id, &new)?;
+            put_record(from.as_deref(), &to, &of, &new)?;
             save_session(
                 home,
                 &SessionInfo {
@@ -204,10 +284,14 @@ pub fn copy_foreign(env: &Env, home: &Path, id: &str) -> Result<String, CantCopy
     Ok(new)
 }
 
+fn make_dir(at: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(at)
+}
+
 /// Copies what goes with the conversation. The locks belong to whoever has the first one open, what
 /// is still to be counted for GitHub counts once, and links could lead anywhere.
 fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().mode(0o700).create(to)?;
+    make_dir(to)?;
     for e in fs::read_dir(from)? {
         let e = e?;
         let (kind, name) = (e.file_type()?, e.file_name());
@@ -236,7 +320,7 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 /// Copies the conversation up to its last whole line, under its new id. Gives the model and the
 /// effort that it was held with at the end.
 fn copy_events(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<(String, String)> {
-    let mut read = BufReader::new(File::open(from.join("events.jsonl"))?);
+    let mut read = BufReader::new(File::open(from)?);
     let mut out = BufWriter::new(
         File::options()
             .write(true)
@@ -280,14 +364,20 @@ fn copy_events(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<(Strin
     Ok((model, effort))
 }
 
-fn put_record(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<()> {
-    let text = fs::read_to_string(from.join("workspace.yaml"))?;
+fn put_record(from: Option<&Path>, to: &Path, of: &Foreign, new: &str) -> io::Result<()> {
+    let text = from.and_then(|f| fs::read_to_string(f.join("workspace.yaml")).ok());
+    let known = |t: &String| serde_yaml_ng::from_str::<Record>(t).is_ok();
+    // One that has none, or a damaged one, gets what is known.
+    let text = text.filter(known).unwrap_or_else(|| {
+        let cwd = serde_json::Value::from(of.cwd.display().to_string());
+        format!("id: {}\ncwd: {cwd}\n", of.id)
+    });
     let lines = text.lines().map(|l| match l.split_once(": ") {
-        Some(("id", v)) if v.trim() == id => format!("id: {new}\n"),
+        Some(("id", v)) if v.trim() == of.id => format!("id: {new}\n"),
         Some(("client_name" | "last_client_name", _)) => String::new(),
         _ => format!("{l}\n"),
     });
-    let text = lines.collect::<String>() + "client_name: cheaphand\n";
+    let text = lines.collect::<String>() + &format!("client_name: {OURS}\n");
     write_whole(&to.join("workspace.yaml"), &text)
 }
 
@@ -327,7 +417,7 @@ mod tests {
             "COPILOT_HOME".to_owned(),
             t.path().join("copilot").display().to_string(),
         )]);
-        assert_eq!(list_foreign(&env, &home, &[]), (Vec::new(), 0));
+        assert_eq!(list_foreign(&env, &home, &[]), Vec::new());
         let record = "id: ID\ncwd: /w\nclient_name: github/cli\nlast_client_name: github/cli\nname: |-\n  Fix it\n\n  id: x\ncreated_at: 2026-12-25T09:42:15.048Z\n";
         let change = r#"{"type":"session.model_change","data":{"previousModel":"m-1","newModel":"m-2","reasoningEffort":"high"},"id":"e2"}"#;
         make(
@@ -352,7 +442,20 @@ mod tests {
             "id: ID\nclient_name: cheaphand\n",
             &format!("{START}\n"),
         );
-        make(&all, "bad", "id: [", &format!("{START}\n"));
+        // Without a record that can be read there is still what was said, and an early one is a file.
+        let said = r#"{"type":"user.message","data":{"content":"Why is it slow?\nReally."}}"#;
+        make(&all, "bare", "id: [", &format!("{START}\n{said}\n"));
+        fs::write(
+            all.join("early.jsonl"),
+            format!("{}\n{said}\n", START.replace("ID", "early")),
+        )
+        .unwrap();
+        make(
+            &all,
+            "app",
+            "id: ID\ncwd: /gone\nrepository: o/r\nclient_name: github/copilot-app\nname: From the app\n",
+            &format!("{START}\n"),
+        );
         make(
             &all,
             "newer",
@@ -364,10 +467,27 @@ mod tests {
         fs::create_dir_all(all.join(".locks")).unwrap();
         let before = all_of(&all);
 
-        let (list, lost) = list_foreign(&env, &home, &[]);
-        let mut names: Vec<_> = list.iter().map(|f| (&*f.id, &*f.title)).collect();
+        let list = list_foreign(&env, &home, &[]);
+        let mut names: Vec<_> = list
+            .iter()
+            .map(|f| (&*f.id, &*f.title, &*f.by, f.cant.get(..20).unwrap_or("")))
+            .collect();
         names.sort_unstable();
-        assert_eq!((names, lost), (vec![("a", "Fix it"), ("b", "Old")], 3));
+        let cli = "Copilot CLI";
+        assert_eq!(
+            names,
+            [
+                ("a", "Fix it", cli, ""),
+                ("app", "From the app", "Copilot app", ""),
+                ("b", "Old", cli, ""),
+                ("bare", "Why is it slow?", cli, ""),
+                ("early", "Why is it slow?", cli, ""),
+                ("newer", "Fix it", cli, "This session was mad"),
+                ("no-json", "Fix it", cli, "The record of this s"),
+            ]
+        );
+        let app = list.iter().find(|f| f.id == "app").unwrap();
+        assert_eq!((&*app.repo, app.cwd.to_str()), ("o/r", Some("/gone")));
         assert!(is_foreign(&env, &home, "a") && !is_foreign(&env, &home, "ours"));
 
         let new = copy_foreign(&env, &home, "a").unwrap();
@@ -392,10 +512,23 @@ mod tests {
 
         // It is the copy's now, until the CLI goes on with its own.
         let known = crate::store::list_sessions(&home);
-        assert_eq!(list_foreign(&env, &home, &known).0.len(), 1);
+        assert_eq!(list_foreign(&env, &home, &known).len(), 6);
+        for id in ["bare", "early"] {
+            let new = copy_foreign(&env, &home, id).unwrap();
+            let to = all.join(&new);
+            let record = fs::read_to_string(to.join("workspace.yaml")).unwrap();
+            assert_eq!(
+                record,
+                format!("id: {new}\ncwd: \"/w\"\nclient_name: cheaphand\n")
+            );
+            let events = fs::read_to_string(to.join("events.jsonl")).unwrap();
+            assert!(events.contains(&new) && events.contains("slow"), "{events}");
+            assert_eq!(load_session(&home, &new).unwrap().cwd, Path::new("/w"));
+            fs::remove_dir_all(&to).unwrap();
+        }
         for (id, why) in [
             ("newer", "newer"),
-            ("bad", "can't be read"),
+            ("no-json", "can't be read"),
             ("../a", "no session"),
         ] {
             let e = copy_foreign(&env, &home, id).unwrap_err().to_string();

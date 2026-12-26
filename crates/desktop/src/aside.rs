@@ -1,6 +1,8 @@
 //! What stands beside the conversation: what its owner keeps about a session, the box that asks for
 //! more of it, and the page with a diff.
 
+use std::cmp::Reverse;
+
 use cheaphand_protocol::{
     About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, NewIntent, Review,
     Reviewed, SessionEntry, Standing, pull_of,
@@ -486,6 +488,46 @@ impl Desk {
         fits.take(20).map(offer).collect()
     }
 
+    /// 2 for a session of the folder that is worked in, 1 for one of its repository.
+    fn nearness(&self, s: &SessionEntry) -> u8 {
+        let c = &self.in_view().chat;
+        let known = || self.everywhere.iter().find(|o| o.id == s.id);
+        if s.host == c.host && s.cwd == c.cwd {
+            2
+        } else {
+            known().map_or(0, |o| o.near)
+        }
+    }
+
+    /// Those that Copilot CLI and other programs keep, which are in no list but this.
+    fn of_others(&self, want: &str) -> impl Iterator<Item = (&SessionEntry, Offer)> {
+        let fits = move |s: &&SessionEntry| {
+            !s.kept_by.is_empty()
+                && s.cant.is_empty()
+                && [&s.title, &s.cwd, &s.kept_by]
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(want))
+        };
+        self.everywhere.iter().filter(fits).map(|s| {
+            let mut hint = format!("{}, {}", s.kept_by, cheaphand_view::since(s.ago));
+            if !s.cwd.is_empty() {
+                let folder = cheaphand_text::tilde(&s.cwd, self.home_on(&s.host).as_str());
+                hint = format!("{hint}  {folder}");
+            }
+            let offer = Offer {
+                label: one_line(&s.title),
+                hint,
+                icon: "session",
+                group: None,
+                go: vec![Action::Go {
+                    session: s.id.clone(),
+                    cwd: s.cwd.clone(),
+                }],
+            };
+            (s, offer)
+        })
+    }
+
     /// What the box offers for what is typed.
     pub fn offers(&self) -> Vec<Offer> {
         let Some(p) = &self.palette else {
@@ -504,8 +546,8 @@ impl Desk {
                         || name_of(&s.cwd).to_lowercase().contains(&want)
                         || s.host.to_lowercase().contains(&want))
             };
-            let all = self.sessions.iter().filter(fits).take(50);
-            all.map(|s| Offer {
+            let all = self.sessions.iter().filter(fits);
+            let offer = |s: &SessionEntry| Offer {
                 label: self.title_of(&s.id),
                 hint: {
                     let mut path = self.path_of(&s.id);
@@ -519,8 +561,18 @@ impl Desk {
                 icon: "",
                 group: Some(self.group_of(&s.id)),
                 go: go(s),
-            })
-            .collect()
+            };
+            if p.purpose != Purpose::Go {
+                return all.take(50).map(offer).collect();
+            }
+            // As in /resume: those of this folder first, then those of its repository.
+            let others = self.of_others(&want);
+            let mut all: Vec<_> = all
+                .map(|s| (self.nearness(s), s.ago, offer(s)))
+                .chain(others.map(|(s, o)| (s.near, s.ago, o)))
+                .collect();
+            all.sort_by_key(|(near, ago, _)| (Reverse(*near), *ago));
+            all.into_iter().take(50).map(|x| x.2).collect()
         };
         match p.purpose {
             Purpose::Checkout => {

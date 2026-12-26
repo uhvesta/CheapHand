@@ -98,4 +98,4 @@ pub use store::{
     sessions_beside, sweep_output, time_of, write_session,
 };
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
-pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};
+pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree, repository_of};

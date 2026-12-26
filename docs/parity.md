@@ -38,7 +38,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 
 | | Here | How, or why not |
 |---|---|---|
-| Resume, continue, name, search | Yes | `/resume`, `-c`, `-r`, `/rename`; those of every folder too. Sessions of Copilot CLI are in the list and go on in a copy. The agent finds what was said in all of them |
+| Resume, continue, name, search | Yes | `/resume`, `-c`, `-r`, `/rename`; every folder in one table, this one first, by source, sorted, searched by name and by what was said. Sessions of Copilot CLI are in it and go on in a copy. The agent finds what was said in all of them |
 | A fresh start | Yes | `/clear` or `/new`: the same folder, model and mode; the session before stays |
 | Fork, rewind, undo, diff | Yes | The conversation, the files or both, and a rewind can be taken back |
 | Delete, clean up | Yes | `cheaphand sessions remove ID`, `--older DAYS` |

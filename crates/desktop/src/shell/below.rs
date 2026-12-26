@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::reach::Reach as _;
+use super::sessions::{head_of, line_of};
 use super::side::ROW;
 use super::talk::WIDE;
 use super::{Shell, icon};
@@ -20,6 +21,8 @@ use crate::marks::{Row, Scroll};
 
 /// Most lines of a list in view.
 const LIST: usize = 9;
+/// Lines of the table of sessions, which has more to say.
+const TABLE: usize = 12;
 /// Most height of what a question is about.
 const ASKED: f32 = 220.;
 
@@ -369,6 +372,10 @@ impl Shell {
     pub(super) fn menu(&self, m: &Menu, about: Option<&str>, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let n = m.shown().len();
+        let is_table = m.table.is_some();
+        let most = if is_table { TABLE } else { LIST };
+        let sources = m.table.as_ref().map(|t| self.sources(t, n, cx));
+        let columns = m.table.as_ref().map(|t| head_of(&l, t.sort));
         let rows = uniform_list(
             "choices",
             n,
@@ -381,13 +388,20 @@ impl Shell {
                     let shown = m.shown();
                     let items = range.filter_map(|i| Some((i, shown.get(i)?)));
                     items
-                        .map(|(i, item)| this.choice(i, (i == m.at, m.works), item, cx))
+                        .map(|(i, item)| match &item.row {
+                            Some(r) => line_of(&this.look, i, i == m.at, item, r)
+                                .on_click(this.does(Do::PickAt(i), cx))
+                                .into_any_element(),
+                            None => this
+                                .choice(i, (i == m.at, m.works), item, cx)
+                                .into_any_element(),
+                        })
                         .collect()
                 })
             }),
         )
         .track_scroll(&self.list)
-        .h(px(ROW * n.min(LIST) as f32))
+        .h(px(ROW * n.min(most) as f32))
         .mx_1();
         let head = (!m.title.is_empty()).then(|| {
             div()
@@ -402,7 +416,10 @@ impl Shell {
                     e.child(div().flex_1().child(Input::new(&self.seek)))
                 })
         });
-        let words: Vec<_> = about
+        let said = m.said().map(|s| format!("Said in it: {s}"));
+        let words: Vec<_> = said
+            .as_deref()
+            .or(about)
             .into_iter()
             .chain(m.about.iter().map(String::as_str))
             .map(|a| plain_command(a).replace('\n', "↵"))
@@ -416,6 +433,8 @@ impl Shell {
             })
             .py_1()
             .children(head)
+            .children(sources)
+            .children(columns)
             .child(rows)
             .when(n == 0 && m.writes.is_empty() && !m.typed, |e| {
                 e.child(
@@ -427,12 +446,14 @@ impl Shell {
                         .child("Nothing fits."),
                 )
             })
-            .when(!words.is_empty(), |e| {
+            // A table stays as high as it is from line to line.
+            .when(!words.is_empty() || is_table, |e| {
                 e.child(
                     div()
                         .mt_1()
                         .px_3()
                         .py_2()
+                        .min_h(px(35.))
                         .border_t_1()
                         .border_color(l.line)
                         .text_size(px(12.))
@@ -782,7 +803,12 @@ fn to(beside: bool, it: Do) -> Action {
 }
 
 /// One of a few that stand in a line, which is the chosen one or not.
-fn pill_of(l: &Look, id: (&'static str, usize), is: bool, name: &str) -> gpui::Stateful<gpui::Div> {
+pub(super) fn pill_of(
+    l: &Look,
+    id: (&'static str, usize),
+    is: bool,
+    name: &str,
+) -> gpui::Stateful<gpui::Div> {
     let l = *l;
     div()
         .id(id)

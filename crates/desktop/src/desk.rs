@@ -121,6 +121,9 @@ pub struct Desk {
     /// Changes with those.
     pub folds: u64,
     pub palette: Option<Palette>,
+    /// Every session of the machine in view, those of other programs too, as they were when the box
+    /// was opened. Only the box shows them.
+    pub everywhere: Vec<SessionEntry>,
     /// What is looked for among the archived sessions, while those are in view.
     pub archive: Option<String>,
     /// A session on its way to another machine, and the one that it is to stand under there.
@@ -229,6 +232,8 @@ pub enum Do {
     TurnSize,
     /// Stops what this line of the list of what is at work is about, or the chosen one.
     StopOne(Option<usize>),
+    /// Shows the sessions of one source.
+    Source(usize),
     Step {
         back: bool,
     },
@@ -293,6 +298,7 @@ impl Do {
                 | Self::SetSize { .. }
                 | Self::Turn { .. }
                 | Self::TurnSize
+                | Self::Source(_)
                 | Self::Step { .. }
                 | Self::Seek(_)
                 | Self::Escape
@@ -334,6 +340,11 @@ pub enum Action {
     Unread {
         session: String,
         on: bool,
+    },
+    /// All sessions of a machine, for the box over the window.
+    Everywhere {
+        machine: String,
+        answer: Result<Value, String>,
     },
     Listed {
         machine: String,
@@ -598,6 +609,7 @@ impl Desk {
             folded: HashSet::new(),
             folds: 0,
             palette: None,
+            everywhere: Vec::new(),
             archive: None,
             lands_under: None,
             own: Vec::new(),
@@ -1269,12 +1281,24 @@ impl Desking {
             }
             Action::Palette(purpose) => {
                 let of = d.palette.take().map(|p| p.of).unwrap_or_default();
+                let goes = purpose == Some(Purpose::Go);
                 d.palette = purpose.map(|purpose| Palette {
                     purpose,
                     of,
                     text: String::new(),
                     at: 0,
                 });
+                if goes {
+                    return self.list_everywhere(d);
+                }
+            }
+            Action::Everywhere { machine, answer } => {
+                if let Some(mut all) = answer.ok().and_then(read_list) {
+                    for s in &mut all {
+                        machine.clone_into(&mut s.host);
+                    }
+                    d.everywhere = all;
+                }
             }
             Action::Words(text) => {
                 if let Some(p) = &mut d.palette
@@ -2225,6 +2249,24 @@ impl Desking {
         Effect::future(listed).cancellable(id, true)
     }
 
+    /// Asks for the sessions of other programs too, and how near all of them are to the folder of
+    /// the session in view.
+    fn list_everywhere(&self, d: &Desk) -> Effect<Action> {
+        let c = &d.in_view().chat;
+        let machine = c.host.clone();
+        if !d.is_up(&machine) {
+            return Effect::none();
+        }
+        let of = json!({"cwd": "", "elsewhere": true, "near": c.cwd});
+        let answer = self.call(&machine, "session.list", of);
+        Effect::future(async move {
+            Action::Everywhere {
+                machine,
+                answer: answer.await,
+            }
+        })
+    }
+
     pub(crate) fn list_all(&self, d: &Desk) -> Effect<Action> {
         let others = d.machines.iter().map(|m| self.list(d, &m.name));
         let all = others.chain([self.list(d, "")]);
@@ -2550,9 +2592,11 @@ impl Desking {
                 c.submit(queue);
             }
             Do::Complete => c.complete(),
-            Do::Turn { .. } | Do::TurnSize | Do::SetLevel { .. } | Do::SetSize { .. } => {
-                at_menu(c, it);
-            }
+            Do::Turn { .. }
+            | Do::TurnSize
+            | Do::Source(_)
+            | Do::SetLevel { .. }
+            | Do::SetSize { .. } => at_menu(c, it),
             Do::Choose => self.choose(d),
             Do::PickAt(at) => {
                 if let Some(m) = &mut c.menu {
@@ -2658,8 +2702,9 @@ fn at_menu(c: &mut Chat, it: Do) {
     let Some(m) = &mut c.menu else { return };
     match it {
         Do::Step { back } => m.step(back),
-        Do::Turn { back } => drop(m.turn(back)),
-        Do::TurnSize => drop(m.turn_size()),
+        Do::Turn { back } => drop(m.turn(back) || m.turn_source(back)),
+        Do::TurnSize => drop(m.turn_size() || m.turn_sort()),
+        Do::Source(at) => m.set_source(at),
         Do::SetLevel { at, level } => m.set_level(at, level),
         Do::SetSize { at, size } => m.set_size(at, size),
         Do::PickAt(at) => m.at = at,

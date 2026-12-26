@@ -626,6 +626,32 @@ $ cargo test  4.2s · 30 lines
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
+=== all sessions, those of this folder first
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  type to search names, folders and what was said
+┃   Source: [All] This folder  cheaphand  Copilot CLI
+┃
+┃   Session                     Last updated From         Location
+┃ › Write docs                  1m ago       cheaphand    ~/shop
+┃   Look into the slow start    8d ago       Copilot CLI  ~/shop
+┃   Bread that rises            1m ago       cheaphand    ~/bakery
+┃   Half a session              9d ago       Copilot CLI  ~/old
+┃
+┃
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter opens it · ← → source · Tab sort: relevance
+
 === an error
 ╭──────────────────────────────────────────────────────────────────────╮
 │                   │  /          commands, and /help for all of it    │
@@ -781,6 +807,32 @@ $ cargo test  4.2s · 30 lines
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
+
+=== found by what was said in it
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  yeast                                             1 session
+┃   Source: [All] This folder  cheaphand  Copilot CLI
+┃
+┃   Session                     Last updated Created   Location
+┃ › Bread that rises            1m ago       18m ago   ~/bakery
+┃
+┃   Said in it: …put the yeast in warm water first…
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Its record is damaged.
 
 === messages wait for a sub-agent
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -972,6 +1024,32 @@ $ touch a && …  asks
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
+
+=== only Copilot CLI's, by when they were used, one that can't be opened chosen
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  type to search names, folders and what was said
+┃   Source:  All  This folder  cheaphand [Copilot CLI]
+┃
+┃   Session                     Last updated From         Location
+┃   Look into the slow start    8d ago       Copilot CLI  ~/shop
+┃ › Half a session              9d ago       Copilot CLI  ~/old
+┃
+┃   Its record is damaged.
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter opens it · ← → source · Tab sort: last updated
 
 === settings
 │                   │  Shift-Tab  chat, plan or autopilot              │

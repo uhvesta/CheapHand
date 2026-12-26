@@ -22,8 +22,8 @@ pub use about::{
 pub use api::{
     Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,
     PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
-    PullNote, Pulled, Reviewed, ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry,
-    SkillList,
+    PullNote, Pulled, Reviewed, SaidIn, ServerInfo, SessionEntry, SessionList, ShellInfo,
+    SkillEntry, SkillList,
 };
 pub use carry::{
     Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,

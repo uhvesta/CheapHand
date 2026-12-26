@@ -45,8 +45,9 @@ pub struct Past {
     pub cwd: PathBuf,
     pub used: u64,
     pub created: u64,
-    /// It is one of Copilot CLI's.
-    pub cli: bool,
+    /// The program that keeps it, or empty for cheaphand, and the file with what was said.
+    pub by: String,
+    file: PathBuf,
 }
 
 /// Who a part of a conversation is from.
@@ -197,7 +198,7 @@ impl Query {
     fn fits(&self, p: &Past, home: &str) -> bool {
         let title = p.title.to_lowercase();
         let folder = p.cwd.display().to_string().to_lowercase();
-        self.cli.is_none_or(|c| c == p.cli)
+        self.cli.is_none_or(|c| c != p.by.is_empty())
             && p.used >= self.after
             && (self.before == 0 || p.created.min(p.used) < self.before)
             && self.title.iter().all(|w| title.contains(w))
@@ -281,12 +282,17 @@ fn is_told(line: &[u8]) -> Option<bool> {
 impl Told {
     /// Those parts that have one of the words, or all if there are none.
     fn read(env: &Env, home: &Path, p: &Past, q: &Query) -> Option<Self> {
-        if !p.cli
+        if p.by.is_empty()
             && let Ok(text) = fs::read(conversation_path(home, &p.id))
         {
             return Some(Self::Text(parts_of(&String::from_utf8_lossy(&text))));
         }
-        let f = File::open(kept_in(env).join(&p.id).join("events.jsonl")).ok()?;
+        let own = || kept_in(env).join(&p.id).join("events.jsonl");
+        let own = Some(&p.file)
+            .filter(|f| !f.as_os_str().is_empty())
+            .cloned()
+            .unwrap_or_else(own);
+        let f = File::open(own).ok()?;
         let words = q.raw();
         let mut lines = Vec::new();
         let mut r = BufReader::with_capacity(1 << 20, f);
@@ -501,7 +507,7 @@ fn parts_of(text: &str) -> Vec<Part> {
 /// for itself isn't among them.
 pub fn all_past(env: &Env, home: &Path, own: &str) -> (Vec<Past>, usize) {
     let known = list_sessions(home);
-    let (others, lost) = list_foreign(env, home, &known);
+    let others = list_foreign(env, home, &known);
     let mut all: Vec<_> = { known.into_iter() }
         .filter(|s| s.id != own && s.origin.how != "handed")
         .map(|s| Past {
@@ -510,16 +516,19 @@ pub fn all_past(env: &Env, home: &Path, own: &str) -> (Vec<Past>, usize) {
             cwd: s.cwd,
             used: s.used,
             created: s.created,
-            cli: false,
+            ..Past::default()
         })
         .collect();
-    all.extend(others.into_iter().map(|f| Past {
+    let lost = others.iter().filter(|f| !f.cant.is_empty()).count();
+    let whole = others.into_iter().filter(|f| f.cant.is_empty());
+    all.extend(whole.map(|f| Past {
         id: f.id,
         title: f.title,
         cwd: f.cwd,
         used: f.used,
         created: f.created,
-        cli: true,
+        by: f.by,
+        file: f.file,
     }));
     all.sort_by_key(|p| std::cmp::Reverse(p.used));
     (all, lost)
@@ -646,7 +655,7 @@ fn head_of(p: &Past, user: &str) -> String {
     };
     format!(
         "\"{title}\" ({}, {}, {})",
-        if p.cli { "Copilot CLI" } else { "cheaphand" },
+        if p.by.is_empty() { "cheaphand" } else { &p.by },
         tilde(&p.cwd.display().to_string(), user),
         when(p.used)
     )
@@ -772,7 +781,7 @@ fn pick(home: &Path, all: &[Past], name: &str) -> Result<Past, String> {
             cwd: s.cwd,
             used: s.used,
             created: s.created,
-            cli: false,
+            ..Past::default()
         });
     }
     let is_id = want.len() >= 6 && want.chars().all(|c| c.is_ascii_hexdigit() || c == '-');

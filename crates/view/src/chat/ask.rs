@@ -1,17 +1,18 @@
 //! What is asked of the server, and what its answers do.
 
+use std::collections::HashMap;
+
 use cheaphand_protocol::{
-    Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry,
-    SessionList, SkillList, Standing,
+    Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SaidIn,
+    SessionEntry, SessionList, SkillList,
 };
-use cheaphand_text::{cut, duration, plural, tilde};
+use cheaphand_text::{cut, duration, tilde};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::Chat;
 use super::kinds::KindWish;
-use crate::intents::is_through;
-use crate::menu::{HERE, Item, Menu, Pick};
+use crate::menu::{HERE, Item, Pick};
 
 /// What to tell of the folder once it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +44,13 @@ pub enum Ask {
     Files {
         cwd: String,
     },
-    /// The saved sessions of a folder, or with an empty `cwd` of all.
+    /// All saved sessions, as seen from a folder.
     Sessions {
-        cwd: String,
+        near: String,
+    },
+    /// In which of them this was said.
+    Said {
+        text: String,
     },
     /// The chats beside a session, to show them as a list or only to know them.
     Beside {
@@ -201,7 +206,11 @@ impl Ask {
             Self::Folder { cwd, .. } => ("folder.info", json!({"cwd": cwd})),
             Self::Trust { cwd } => ("folder.trust", json!({"cwd": cwd})),
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
-            Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd, "elsewhere": true})),
+            Self::Sessions { near } => (
+                "session.list",
+                json!({"cwd": "", "near": near, "elsewhere": true}),
+            ),
+            Self::Said { text } => ("session.find", json!({"text": text})),
             Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
             Self::Archived | Self::Links | Self::Places | Self::Reviews => {
                 ("session.list", json!({"cwd": ""}))
@@ -313,6 +322,13 @@ impl Chat {
         if answer.is_err() && matches!(ask, Ask::Beside { show: false, .. }) {
             return;
         }
+        // An older server can't look into the conversations, and the names are there all the same.
+        if let (Err(_), Ask::Said { text }) = (&answer, &ask) {
+            if let Some(m) = &mut self.menu {
+                m.said_in(text, HashMap::new());
+            }
+            return;
+        }
         // A page that shows the settings hides the conversation.
         let quiet = matches!(&ask, Ask::Set { show: false, .. }) && self.setting.is_empty()
             || matches!(&ask, Ask::Kinds { show: None, .. });
@@ -392,9 +408,16 @@ impl Chat {
                     self.offer(false);
                 }
             }
-            Ask::Sessions { cwd } => {
+            Ask::Sessions { .. } => {
                 let list: SessionList = read(v)?;
-                self.offer_sessions(&list, &cwd);
+                self.offer_sessions(&list.sessions);
+            }
+            Ask::Said { text } => {
+                let all: Vec<SaidIn> = read(v["sessions"].clone()).unwrap_or_default();
+                if let Some(m) = &mut self.menu {
+                    let all = all.into_iter().map(|s| (s.id, s.text)).collect();
+                    m.said_in(&text, all);
+                }
             }
             Ask::Beside { show, .. } => {
                 let list: SessionList = read(v)?;
@@ -544,69 +567,36 @@ impl Chat {
         self.note(text);
     }
 
-    /// A line that goes to a session; `here` says that all of the list are of one folder.
-    pub(super) fn session_item(&self, s: &SessionEntry, here: bool) -> Item {
-        let title = if s.title.is_empty() {
+    /// A line that goes to a session.
+    pub(super) fn session_item(&self, s: &SessionEntry) -> Item {
+        let title = if s.title.is_empty() && !s.cant.is_empty() {
+            &s.id
+        } else if s.title.is_empty() {
             "(no title)"
         } else {
             &s.title
         };
         let at_work = if s.working { "at work, " } else { "" };
-        let folder = if here {
-            String::new()
-        } else {
-            format!("  {}", tilde(&s.cwd, &self.home))
-        };
+        let folder = format!("  {}", tilde(&s.cwd, &self.home));
         let on = match s.host.as_str() {
             "" => "",
             HERE => ", on this computer",
             host => &format!(", on {}", host.rsplit_once('@').map_or(host, |x| x.1)),
         };
         let hint = format!("{at_work}{}{on}{folder}", origin_of(s));
-        let pick = Pick::Session {
-            id: s.id.clone(),
-            cwd: s.cwd.clone(),
-            host: s.host.clone(),
+        let pick = if s.cant.is_empty() {
+            Pick::Session {
+                id: s.id.clone(),
+                cwd: s.cwd.clone(),
+                host: s.host.clone(),
+            }
+        } else {
+            Pick::Cant(s.cant.clone())
         };
         Item {
             unread: s.about.unread > 0,
             ..Item::new(title, hint, pick)
         }
-    }
-
-    fn offer_sessions(&mut self, list: &SessionList, cwd: &str) {
-        let all = &list.sessions;
-        let here = !cwd.is_empty();
-        let mut items: Vec<_> = all
-            .iter()
-            .filter(|s| s.id != self.session && s.about.standing != Standing::Archived)
-            // What is through with what it was handed shows under the one that did.
-            .filter(|s| !is_through(s))
-            .map(|s| self.session_item(s, here))
-            .collect();
-        let count = items.len();
-        if here {
-            items.push(Item::new("Sessions of every folder", "", Pick::AllSessions));
-        } else if items.is_empty() {
-            return self.note("There are no other sessions.");
-        }
-        let mut title = match (here, count) {
-            (true, 0) => "This folder has no other sessions".to_owned(),
-            (true, n) => format!("{} in this folder", plural(n, "other session")),
-            (false, n) => plural(n, "other session"),
-        };
-        // They may be of any folder.
-        if !here && list.unreadable > 0 {
-            title.push_str(&format!(
-                "; {} of Copilot CLI's can't be read",
-                list.unreadable
-            ));
-        }
-        let mut menu = Menu::new(title, items).searched();
-        for c in std::mem::take(&mut self.seeks).chars() {
-            menu.seek(Some(c));
-        }
-        self.menu = Some(menu);
     }
 }
 

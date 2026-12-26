@@ -20,7 +20,7 @@ mod spending;
 
 pub use brief::{Brief, Piece};
 pub use chat::{
-    Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which,
+    Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which, since,
 };
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
@@ -28,7 +28,9 @@ pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step, SubAgent}
 pub use find::Found;
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
-pub use menu::{HERE, Item, Keys, MachineWish, Menu, Pick, key_items};
+pub use menu::{
+    HERE, Item, Keys, MachineWish, Menu, OURS, Pick, Row, SessionTable, Sort, key_items,
+};
 pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lines};
 pub use spending::{Spent, Table, turn_line};
 

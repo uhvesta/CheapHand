@@ -127,7 +127,13 @@ impl T {
                         }
                         Ask::Sessions { .. } => json!({"sessions": [
                             {"id": "s1", "cwd": "/home/me/shop", "title": "Fix the cart", "ago": 60_000},
-                            {"id": "s2", "cwd": "/home/me/shop", "title": "Write docs", "ago": 90_000},
+                            {"id": "s2", "cwd": "/home/me/shop", "title": "Write docs", "ago": 90_000, "used": 900_000_000, "created": 100_000_000, "near": 2},
+                            {"id": "s3", "cwd": "/home/me/bakery", "title": "Bread that rises", "ago": 60_000, "used": 900_030_000, "created": 899_000_000},
+                            {"id": "c1", "cwd": "/home/me/shop", "title": "Look into the slow start", "ago": 700_000_000, "used": 200_000_000, "created": 1, "near": 2, "kept_by": "Copilot CLI"},
+                            {"id": "c2", "cwd": "/home/me/old", "title": "Half a session", "ago": 800_000_000, "used": 100_000_000, "kept_by": "Copilot CLI", "cant": "Its record is damaged."},
+                        ]}),
+                        Ask::Said { text } if text == "yeast" => json!({"sessions": [
+                            {"id": "s3", "text": "\u{2026}put the yeast in warm water first\u{2026}"},
                         ]}),
                         _ => json!({}),
                     };
@@ -790,6 +796,45 @@ fn the_list_of_sessions_takes_the_keys_of_a_line() {
     t.ctrl('u');
     assert_eq!(menu(&t).0, "");
     assert!(menu(&t).1.len() >= 2 && t.asked.is_empty());
+}
+
+#[test]
+fn the_table_of_sessions() {
+    let mut t = T::new();
+    t.write("/resume");
+    t.press(KeyCode::Enter);
+    t.check("all sessions, those of this folder first");
+    let first = |t: &T| t.s.chat.menu.as_ref().unwrap().shown()[0].label.clone();
+    assert_eq!(first(&t), "Write docs");
+    t.press(KeyCode::PageDown);
+    assert_eq!(t.s.chat.menu.as_ref().unwrap().at, 3);
+    t.press(KeyCode::Home);
+    t.press(KeyCode::Tab);
+    assert_eq!(first(&t), "Bread that rises");
+    for _ in 0..3 {
+        t.press(KeyCode::Right);
+    }
+    t.press(KeyCode::Down);
+    t.check("only Copilot CLI's, by when they were used, one that can't be opened chosen");
+    t.press(KeyCode::Enter);
+    assert!(t.s.chat.menu.is_some(), "it can't be opened");
+    t.press(KeyCode::Right);
+    t.write("yeast");
+    t.check("found by what was said in it");
+    let row = t.row_with("This folder");
+    let col = t.rows()[row as usize].find("This folder").unwrap();
+    t.click(col as u16 + 1, row);
+    assert_eq!(
+        t.s.chat
+            .menu
+            .as_ref()
+            .unwrap()
+            .table
+            .as_ref()
+            .unwrap()
+            .source,
+        1
+    );
 }
 
 #[test]

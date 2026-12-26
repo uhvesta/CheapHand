@@ -44,6 +44,34 @@ pub fn main_repository(root: &Path) -> PathBuf {
     main().unwrap_or_else(|| root.to_owned())
 }
 
+/// The repository that a folder is in, by a name that all its clones and worktrees share if it is on
+/// a server: `github.com/OWNER/REPO`. Otherwise it is its folder, and outside of any it is empty.
+pub fn repository_of(cwd: &Path) -> String {
+    let Some(root) = cwd.ancestors().find(|a| a.join(".git").exists()) else {
+        return String::new();
+    };
+    let main = main_repository(root);
+    let config = fs::read_to_string(main.join(".git/config")).unwrap_or_default();
+    let mut lines = config.lines().map(str::trim);
+    let url = lines
+        .find(|l| *l == "[remote \"origin\"]")
+        .and_then(|_| {
+            lines
+                .take_while(|l| !l.starts_with('['))
+                .find_map(|l| l.strip_prefix("url"))
+        })
+        .and_then(|l| l.trim_start().strip_prefix('='));
+    let Some(url) = url.map(str::trim).filter(|u| !u.is_empty()) else {
+        return main.display().to_string();
+    };
+    // `git@HOST:OWNER/REPO.git`, `ssh://git@HOST/OWNER/REPO` and `https://HOST/OWNER/REPO` are one.
+    let bare = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let bare = bare.rsplit_once('@').map_or(bare, |(_, rest)| rest);
+    let bare = bare.trim_end_matches('/');
+    let bare = bare.strip_suffix(".git").unwrap_or(bare);
+    bare.replacen(':', "/", 1).to_lowercase()
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -132,6 +160,41 @@ fn copy_included(main: &Path, at: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clones_and_worktrees_are_of_one_repository() {
+        let t = tempfile::tempdir().unwrap();
+        let make = |name: &str, url: &str| {
+            let at = t.path().join(name);
+            fs::create_dir_all(at.join(".git")).unwrap();
+            fs::create_dir_all(at.join("src")).unwrap();
+            let remote = format!(
+                "[core]\n\tbare = false\n[remote \"origin\"]\n\tfetch = x\n\turl = {url}\n[branch \"main\"]\n"
+            );
+            let text = if url.is_empty() { "[core]\n" } else { &remote };
+            fs::write(at.join(".git/config"), text).unwrap();
+            at
+        };
+        let one = make("a", "git@github.com:Me/Shop.git");
+        for url in [
+            "https://github.com/me/shop",
+            "https://token@github.com/Me/Shop.git/",
+            "ssh://git@github.com/me/shop.git",
+        ] {
+            assert_eq!(
+                repository_of(&make("b", url)),
+                "github.com/me/shop",
+                "{url}"
+            );
+        }
+        assert_eq!(repository_of(&one.join("src")), "github.com/me/shop");
+        let local = make("c", "");
+        assert_eq!(
+            repository_of(&local.join("src")),
+            local.display().to_string()
+        );
+        assert_eq!(repository_of(&t.path().join("nowhere")), "");
+    }
 
     #[test]
     fn a_branch_gets_a_folder_beside_the_repository() {

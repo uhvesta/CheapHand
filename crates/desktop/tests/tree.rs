@@ -136,16 +136,42 @@ fn a_fresh_start_works_as_the_session_did() {
 #[test]
 fn a_session_of_another_program_is_picked() {
     let mut s = wide();
-    let mut one = scene::session("theirs", "/home/me/shop", "The coupon", scene::HOUR);
+    let mut one = scene::session("theirs", "shop", "The coupon", 30 * scene::HOUR);
     one.kept_by = "Copilot CLI".into();
-    let mut own = scene::session("mine", "/home/me/shop", "The cart", 2 * scene::HOUR);
-    own.about = Default::default();
-    s.set_sessions(vec![one, own]);
+    one.created = one.used - 900_000;
+    let own = scene::session("mine", "work", "The cart", 40 * scene::HOUR);
+    let far = scene::session("far", "bakery", "Bread that rises", scene::HOUR);
+    let mut bad = scene::session("bad", "old", "Half a session", 90 * scene::HOUR);
+    bad.kept_by = "Copilot CLI".into();
+    bad.cant = "Its record is damaged.".into();
+    s.set_sessions(vec![one, own, far, bad]);
     s.write("/resume");
     s.press("enter");
     s.check("resume-elsewhere");
     let list = s.asked("session.list").last().cloned().unwrap();
     assert_eq!(list["elsewhere"], true, "{list}");
+    assert_ne!(list["near"], "", "{list}");
+    s.press("right right right tab down");
+    s.check("resume-of-copilot");
+    s.press("enter");
+    assert!(s.asked("session.open").iter().all(|o| o["resume"] != "bad"));
+    s.press("up enter");
+    let open = s.asked("session.open").last().cloned().unwrap();
+    assert_eq!(open["resume"], "theirs", "{open}");
+}
+
+/// The box over the window has them too, in the order of `/resume`.
+#[test]
+fn a_session_of_another_program_is_found_in_the_box() {
+    let mut s = wide();
+    let mut one = scene::session("theirs", "shop", "The coupon", 30 * scene::HOUR);
+    one.kept_by = "Copilot CLI".into();
+    one.near = 2;
+    let far = scene::session("far", "bakery", "Bread that rises", scene::HOUR);
+    s.set_sessions(vec![far, one]);
+    s.press("ctrl-k");
+    s.check("go-elsewhere");
+    s.write("copilot");
     s.press("enter");
     let open = s.asked("session.open").last().cloned().unwrap();
     assert_eq!(open["resume"], "theirs", "{open}");

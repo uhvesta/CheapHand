@@ -1,6 +1,7 @@
 //! What the server tells of folders, settings and saved sessions. All of it reads files, so it is
 //! done away from the sessions at work.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -11,11 +12,11 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
     Config, Env, Kit, SessionInfo, add_kind, checkouts, describe_kinds, describe_settings,
-    list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree, project_files,
-    remove_kind, review, sessions_beside, set_kind, set_setting,
+    find_said, list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree,
+    project_files, remove_kind, repository_of, review, sessions_beside, set_kind, set_setting,
 };
 use cheaphand_protocol::{
-    AboutChange, FolderFiles, FolderInfo, Happened, Intents, Kept, RpcError, SessionEntry,
+    AboutChange, FolderFiles, FolderInfo, Happened, Intents, Kept, RpcError, SaidIn, SessionEntry,
     SessionList, Waiting,
 };
 use serde::Serialize;
@@ -46,6 +47,9 @@ pub(crate) enum KindChange {
     },
 }
 
+/// Most sessions that a search in what was said gives.
+const FOUND: usize = 50;
+
 pub(crate) enum Task {
     /// The kinds of chats, after a change to one.
     Kinds {
@@ -57,7 +61,13 @@ pub(crate) enum Task {
         cwd: String,
         /// Those that other programs keep too.
         elsewhere: bool,
+        /// The folder that somebody asks from, or empty.
+        near: String,
         open: Vec<Here>,
+    },
+    /// The sessions in which something was said.
+    Find {
+        text: String,
     },
     /// The intents, and what waits in open sessions.
     Intents {
@@ -189,32 +199,49 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         Task::List {
             cwd,
             elsewhere,
+            near,
             open,
         } => {
             let within = |at: &Path| cwd.is_empty() || at == Path::new(&cwd);
             let fits = |s: &SessionInfo| within(&s.cwd) || s.damaged.is_some();
             let known = list_sessions(home);
-            let (others, unreadable) = if elsewhere {
+            let others = if elsewhere {
                 list_foreign(env, home, &known)
             } else {
-                Default::default()
+                Vec::new()
             };
             let mut l = list(home, known, fits, &open);
             let now = now_ms();
             let others = others.into_iter().filter(|f| within(&f.cwd));
-            l.sessions.extend(others.map(|f| SessionEntry {
-                id: f.id,
-                cwd: f.cwd.display().to_string(),
-                title: f.title,
-                used: f.used,
-                ago: now.saturating_sub(f.used),
-                created: f.created,
-                kept_by: "Copilot CLI".to_owned(),
-                ..SessionEntry::default()
+            // What a record says of a folder that may be gone by now.
+            let mut repos = HashMap::new();
+            l.sessions.extend(others.map(|f| {
+                let cwd = f.cwd.display().to_string();
+                if !f.repo.is_empty() {
+                    repos.insert(cwd.clone(), f.repo.to_lowercase());
+                }
+                SessionEntry {
+                    id: f.id,
+                    cwd,
+                    title: f.title,
+                    used: f.used,
+                    ago: now.saturating_sub(f.used),
+                    created: f.created,
+                    kept_by: f.by,
+                    cant: f.cant,
+                    ..SessionEntry::default()
+                }
             }));
             l.sessions.sort_by_key(|s| std::cmp::Reverse(s.used));
-            l.unreadable = unreadable;
+            if !near.is_empty() {
+                nearness(&mut l.sessions, &near, repos);
+            }
             json_of(l)
+        }
+        Task::Find { text } => {
+            let found = find_said(env, home, &text, FOUND).into_iter();
+            let found: Vec<_> = found.map(|(id, text)| SaidIn { id, text }).collect();
+            json!({"sessions": found})
         }
         Task::Intents { all, inbox } => json_of(whole(home, all, inbox)),
         Task::Beside { main, open } => {
@@ -331,6 +358,27 @@ pub(crate) struct Here {
     pub working: bool,
     pub asks: bool,
     pub failed: bool,
+}
+
+/// Says of each session how near its folder is to `near`. `repos` has what is known of some folders,
+/// as `OWNER/REPO`.
+fn nearness(all: &mut [SessionEntry], near: &str, repos: HashMap<String, String>) {
+    let own = repository_of(Path::new(near));
+    let mut same: HashMap<String, bool> = HashMap::new();
+    let on_github = own.strip_prefix("github.com/");
+    for s in all.iter_mut().filter(|s| !s.cwd.is_empty()) {
+        s.near = if s.cwd == near {
+            2
+        } else if own.is_empty() {
+            0
+        } else {
+            let known = || {
+                let told = repos.get(&s.cwd).map(String::as_str);
+                (told.is_some() && told == on_github) || repository_of(Path::new(&s.cwd)) == own
+            };
+            u8::from(*same.entry(s.cwd.clone()).or_insert_with(known))
+        };
+    }
 }
 
 /// Those of these sessions that fit.

@@ -1966,8 +1966,22 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
     // Nobody hears of them who doesn't ask.
     assert_eq!(list(&f, json!({})).await.sessions, []);
     let l = list(&f, json!({"elsewhere": true})).await;
-    assert_eq!((l.sessions.len(), l.unreadable), (1, 1));
-    let s = &l.sessions[0];
+    // One that can't be read says why.
+    let bad = l.sessions.iter().find(|s| s.id == "broken").unwrap();
+    assert!(!bad.cant.is_empty() && l.sessions.len() == 2, "{l:?}");
+    let s = l.sessions.iter().find(|s| s.id == id).unwrap();
+    assert_eq!((s.near, &*s.cant), (0, ""));
+    let near = list(&f, json!({"cwd": "", "elsewhere": true, "near": work})).await;
+    assert!(near.sessions.iter().any(|s| s.id == id && s.near == 2));
+    let find = json!({"text": "comes off twice"});
+    let found = f.client.call("session.find", find).await.unwrap();
+    assert_eq!(found["sessions"][0]["id"], id, "{found}");
+    assert!(
+        found["sessions"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("comes off twice")
+    );
     assert_eq!(
         (&*s.id, &*s.kept_by, &*s.title),
         (id, "Copilot CLI", "What is wrong in the cart?")

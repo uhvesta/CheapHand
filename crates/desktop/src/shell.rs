@@ -24,6 +24,7 @@ mod pasting;
 mod reach;
 mod review;
 mod room;
+mod sessions;
 mod settings;
 mod side;
 mod talk;
@@ -1169,7 +1170,10 @@ impl Shell {
 
     fn on_complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_menu() {
-            let sizes = |d: &Desk| d.picking().menu.as_ref().is_some_and(Menu::any_levels);
+            let sizes = |d: &Desk| {
+                let m = d.picking().menu.as_ref();
+                m.is_some_and(|m| m.any_levels() || m.table.is_some())
+            };
             let it = if self.store.with_state(sizes) {
                 Do::TurnSize
             } else {
@@ -1188,7 +1192,7 @@ impl Shell {
     fn on_turn(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let turns = |d: &Desk| {
             let m = d.picking().menu.as_ref();
-            m.is_some_and(|m| m.chosen().is_some_and(|i| i.levels.len() > 1))
+            m.is_some_and(|m| m.table.is_some() || m.chosen().is_some_and(|i| i.levels.len() > 1))
         };
         if self.store.with_state(turns) {
             self.act(Do::Turn { back }, window, cx);

@@ -121,7 +121,11 @@ impl Outside {
             "session.list" if params["beside"].is_string() => {
                 json!({"sessions": *whole(&self.chats)})
             }
-            "session.list" => json!({"sessions": *whole(&self.sessions)}),
+            "session.list" => {
+                let mut all = whole(&self.sessions).clone();
+                all.retain(|s| s.kept_by.is_empty() || params["elsewhere"] == true);
+                json!({"sessions": all})
+            }
             "shell.open" => json!({"id": "shell-1"}),
             "shell.list" => json!({"shells": [{"id": "shell-1", "runs": "cargo"}]}),
             "file.read" => {
