@@ -55,7 +55,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | What fills the context | Yes | `/context`, piece by piece, and the last line of the window |
 | The model edits its own context | Yes | Neither of the two has it |
 | Long output kept out | Yes | `output_limit`; the whole output stays in a file |
-| Tool search | Yes | With more than 20 tools in all, MCP tools come by their names and the model looks up the ones it needs; its own three to five are always there |
+| Tool search | Yes | The model has one tool for all MCP servers, with a line for each, and looks up there what it needs; its own three to five are always there. `mcp_listed` gives it all of them whole |
 | Automatic memory, server-side memory | No | Ask it to write into `AGENTS.md`, which you can read and change |
 
 ## Models
@@ -79,7 +79,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Sub-agents that start their own | Yes | Three levels, or up to 5 with `agent_depth`; they share the six places |
 | Named agents | Yes | As sub-agents, or for the whole session with `--agent` or `/agents NAME` |
 | Hooks | Yes | Run by the Copilot runtime, in its format and in Claude Code's |
-| MCP servers | Yes | Local and over HTTP, sign-in, on and off, which holds in every session; `cheaphand mcp import` copies yours from the other two |
+| MCP servers | Yes | Local and over HTTP, sign-in, on and off, which holds in every session. They start on first use, or are shared between sessions, or start with each (`mcp_runs`); `cheaphand mcp import` copies yours from the other two |
 | Plugins and marketplaces | Yes | `/plugins` and `cheaphand plugin`: add, `NAME@MARKETPLACE`, update, on, off, remove. [What of them isn't used](#plugins-of-the-other-two) |
 | Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
 | Your own system prompt and tools | Yes | In the settings, `/kinds`, or [profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |

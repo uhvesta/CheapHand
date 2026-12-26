@@ -98,8 +98,8 @@ async fn it_stays_small() {
                 println!("{model}, {what}, more {more}: {tokens} tokens");
                 let most = match more {
                     false => limits[i] + mac,
-                    // The first session has to say that it knows nothing of the server yet.
-                    true => plain[i] + 100 + mac + if i == 0 { 20 } else { 0 },
+                    // The first ones may have to say that they know nothing of the server yet.
+                    true => plain[i] + 130 + mac,
                 };
                 if !more {
                     plain.push(tokens);

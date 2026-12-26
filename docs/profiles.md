@@ -9,7 +9,7 @@ You need neither to start. Two profiles are built in for sessions:
 | `full` | every other model | `bash`, `agent`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
 | `lean` | small models | `read`, `bash`, `edit`, `write`, `agent` | Kept for it, with a few plain rules, in the manner of [Pi](https://github.com/badlogic/pi-mono) |
 
-Both also get your own tools and those of your MCP servers. A first request takes about 600 tokens with `full` and about 740 with `lean`.
+Both also get your own tools, and `mcp`, with which they use those of your MCP servers. A first request takes about 600 tokens with `full` and about 740 with `lean`.
 
 ## Which one a session gets
 
@@ -108,6 +108,7 @@ Tools:
 | `without` | What the prompt leaves out after the text: `skills`, `instructions` or both. |
 | `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command, and what the model makes of it is what it sees next. The prompt has to name the file as `{context}`. |
 | `meter` | Whether each command's result ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
+| `mcp_listed` | `true` tells the model every tool of your MCP servers whole, as `SERVER-TOOL`, for one that doesn't manage to look them up with `mcp`. |
 | `description` | One line for `/profile`. |
 
 In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile.

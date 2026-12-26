@@ -25,6 +25,8 @@ const WORN: usize = 1000;
 const ALONE: u8 = 2;
 /// How long all of them may take to end.
 const GOODBYE: Duration = Duration::from_secs(8);
+/// How long it may take until it is known that one ended.
+const HEARD: Duration = Duration::from_secs(3);
 
 /// What a terminal, or what runs in it, says of itself to the programs in it. Sessions from two
 /// terminals can share a runtime though these differ, since it has no use for them. What it starts
@@ -328,7 +330,20 @@ impl Runtimes {
     }
 }
 
+/// The end of a runtime, which takes a moment to be known after what it was asked is lost.
+pub(crate) struct End(watch::Receiver<bool>);
+
+impl End {
+    pub async fn comes(mut self) -> bool {
+        timeout(HEARD, self.0.wait_for(|o| *o)).await.is_ok()
+    }
+}
+
 impl Lease {
+    pub fn end(&self) -> End {
+        End(self.hold.0.over.subscribe())
+    }
+
     /// Waits for the runtime to end by itself.
     pub async fn ended(&self) {
         let _ = self.hold.0.over.subscribe().wait_for(|o| *o).await;

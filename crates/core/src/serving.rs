@@ -45,13 +45,13 @@ pub(crate) enum News {
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
 
 /// How far a server is.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 enum On {
     /// The runtime hasn't heard of it.
     #[default]
     Never,
-    /// It runs, for the how manyth time.
-    Yes(u64),
+    /// It runs, for the how manyth time, and has these tools.
+    Yes(u64, Arc<Vec<Value>>),
     No(u64),
     /// It ended by itself.
     Fell(u64),
@@ -60,6 +60,8 @@ enum On {
 /// A session of the user's that waits for a call.
 #[derive(Clone)]
 struct Caller {
+    /// The call as the runtime knows it here. Two sessions can have calls of the same name.
+    id: String,
     call: String,
     who: String,
     tell: Tell,
@@ -130,23 +132,28 @@ impl Place {
     async fn ask(&self, what: &str, mut params: Value) -> Result<Value, String> {
         params["sessionId"] = json!(self.session);
         let what = format!("session.{what}");
-        self.client.call(&what, Some(params)).await.map_err(|e| {
-            let why = plain(&e);
-            let own = why.split_once(" failed with message: ").map(|w| w.1);
-            own.unwrap_or(&why).to_owned()
-        })
+        let e = match self.client.call(&what, Some(params)).await {
+            Ok(r) => return Ok(r),
+            Err(e) => e,
+        };
+        if let Some((_, lease)) = self.open.as_ref().filter(|_| e.is_transport_failure()) {
+            let _ = lease.end().comes().await;
+        }
+        let why = plain(&e);
+        let own = why.split_once(" failed with message: ").map(|w| w.1);
+        Err(own.unwrap_or(&why).to_owned())
     }
 
-    /// Has it run. Gives which time that is, and its tools where it wasn't running.
-    async fn start(&self, s: &Served) -> Result<(u64, Option<Vec<Value>>), String> {
+    /// Has it run. Gives which time that is, and its tools.
+    async fn start(&self, s: &Served) -> Result<(u64, Arc<Vec<Value>>), String> {
         // Whoever comes meanwhile waits for the same start.
         let on = self.on(&s.name);
         let mut on = on.lock().await;
         let mut name = json!({"serverName": s.name});
-        let (started, last) = match *on {
-            On::Yes(n) => return Ok((n, None)),
-            On::Fell(n) => (self.ask("mcp.restartServer", name).await, n),
-            On::No(n) => (self.ask("mcp.startServer", name).await, n),
+        let (started, last) = match &*on {
+            On::Yes(n, tools) => return Ok((*n, tools.clone())),
+            &On::Fell(n) => (self.ask("mcp.restartServer", name).await, n),
+            &On::No(n) => (self.ask("mcp.startServer", name).await, n),
             // The runtime brings this one itself.
             On::Never if s.setup.is_null() => (Ok(Value::Null), 0),
             On::Never => {
@@ -182,14 +189,15 @@ impl Place {
                 return Err(SIGN_IN.to_owned());
             }
         }
-        *on = On::Yes(last + 1);
-        Ok((last + 1, Some(tools)))
+        let tools = Arc::new(tools);
+        *on = On::Yes(last + 1, tools.clone());
+        Ok((last + 1, tools))
     }
 
     async fn stop(&self, server: &str) {
         let on = self.on(server);
         let mut on = on.lock().await;
-        if let On::Yes(n) | On::Fell(n) = *on {
+        if let &(On::Yes(n, _) | On::Fell(n)) = &*on {
             let name = json!({"serverName": server});
             let _ = self.ask("mcp.stopServer", name).await;
             *on = On::No(n);
@@ -197,11 +205,11 @@ impl Place {
     }
 
     async fn call(&self, tool: &str, args: &Value, c: Caller) -> Result<Given, String> {
-        let call = c.call.clone();
+        let id = c.id.clone();
         held(&self.callers).push(c);
-        let params = json!({"name": tool, "arguments": args, "toolCallId": call});
+        let params = json!({"name": tool, "arguments": args, "toolCallId": id});
         let r = self.ask("tools.execute", params).await;
-        held(&self.callers).retain(|c| c.call != call);
+        held(&self.callers).retain(|c| c.id != id);
         // The list of Copilot CLI has nothing to do with it.
         let (env, id) = (self.env.clone(), self.session.clone());
         tokio::task::spawn_blocking(move || keep_out(&env, &id));
@@ -216,7 +224,7 @@ impl Place {
     async fn fell(&self, server: &str, n: u64) {
         let on = self.on(server);
         let mut on = on.lock().await;
-        if matches!(*on, On::Yes(now) if now == n) {
+        if matches!(&*on, On::Yes(now, _) if *now == n) {
             *on = On::Fell(n);
         }
     }
@@ -236,18 +244,21 @@ async fn pass_on(
     loop {
         tokio::select! {
             e = events.recv() => {
-                let Ok(e) = e else { return };
+                let Ok(mut e) = e else { return };
                 let id = e.data.text("requestId").to_owned();
                 match e.event_type.as_str() {
                     "permission.requested" | "elicitation.requested" => {
                         let call = e.data.at("permissionRequest").text("toolCallId");
                         let all = held(&callers).clone();
-                        let its = all.iter().find(|c| c.call == call).or(all.last());
+                        let its = all.iter().find(|c| c.id == call).or(all.last());
                         let Some(c) = its else {
                             // It is about none that is still waited for.
                             early.remove(&id);
                             continue;
                         };
+                        if let Some(id) = e.data.pointer_mut("/permissionRequest/toolCallId") {
+                            *id = json!(c.call);
+                        }
                         (c.tell)(News::Event(Box::new(e)));
                         if let Some(w) = early.remove(&id) {
                             send(c, w);
@@ -428,6 +439,20 @@ impl Serving {
 
     /// Has the server run, and gives where. What it offers is known from then on.
     async fn start(&self, one: &One) -> Result<(Arc<Place>, u64), String> {
+        let place = self.place(one).await?;
+        match self.knows(one, &place, true).await {
+            Ok(n) => return Ok((place, n)),
+            // Its runtime ended just now.
+            Err(_) if place.is_over() => {}
+            Err(why) => return Err(why),
+        }
+        let place = self.place(one).await?;
+        let n = self.knows(one, &place, true).await?;
+        Ok((place, n))
+    }
+
+    /// Where a server runs, or is to run.
+    async fn place(&self, one: &One) -> Result<Arc<Place>, String> {
         let s = one.server();
         let mut at = if s.is_shared() {
             one.place.lock().await
@@ -441,15 +466,16 @@ impl Serving {
             None => Arc::new(self.home.open().await?),
         };
         *at = Some(place.clone());
-        drop(at);
-        let n = self.knows(one, &place, true).await?;
-        Ok((place, n))
+        Ok(place)
     }
 
     /// Has it run in `place`, and knows what it has from then on. Gives which time it runs.
     async fn knows(&self, one: &One, place: &Place, stays: bool) -> Result<u64, String> {
         let s = one.server();
         let started = place.start(&s).await;
+        if let (Err(why), true) = (&started, place.is_over()) {
+            return Err(why.clone());
+        }
         let (status, error) = match &started {
             Ok(_) if stays => ("connected", ""),
             Ok(_) => ("stopped", ""),
@@ -459,8 +485,9 @@ impl Serving {
         let is = json!({"serverName": s.name, "status": status, "error": error});
         (self.tell)(News::Is(is));
         let (n, tools) = started?;
-        if let Some(tools) = tools {
-            let now = Arc::new(s.with(tools));
+        // Another session may have started it.
+        if !s.has(&tools) {
+            let now = Arc::new(s.with(&tools));
             (self.tell)(News::Has(now.name.clone(), now.names()));
             *held(&one.server) = now;
         }
@@ -621,28 +648,35 @@ impl Serving {
                 return Err(no_tool(&s, tool));
             };
             let caller = Caller {
+                id: Uuid::new_v4().to_string(),
                 call: call.to_owned(),
                 who: self.who.clone(),
                 tell: self.tell.clone(),
                 wanted: self.wanted.clone(),
             };
-            let given = place.call(t.text("call"), args, caller).await?;
+            let given = match place.call(t.text("call"), args, caller).await {
+                Err(why) if place.is_over() => return Err(broke_off(&why)),
+                r => r?,
+            };
             let text = given.text.to_lowercase();
             if given.how != "failure" || !text.contains("transport closed") {
                 return Ok(given);
             }
             place.fell(&s.name, n).await;
-            // It had ended before, and heard nothing of the call. Nobody knows how far one came in the
-            // middle of which it ended, so whether to make that again is up to the model.
+            // It had ended before, and heard nothing of the call.
             let unheard = !text.contains("before the tool");
             if !std::mem::replace(&mut again, false) || !unheard {
-                return Err(format!(
-                    "The server ended in the middle of the call, and nobody knows how far that came. It starts again with the next one. ({})",
-                    given.text
-                ));
+                return Err(broke_off(&given.text));
             }
         }
     }
+}
+
+/// Whether to make the call again is up to the model.
+fn broke_off(why: &str) -> String {
+    format!(
+        "The server ended in the middle of the call, and nobody knows how far that came. It starts again with the next one. ({why})"
+    )
 }
 
 fn no_tool(s: &Served, tool: &str) -> String {
@@ -660,7 +694,7 @@ pub(crate) async fn keep_tools(client: Client, who: String, s: &Served) {
         open: None,
         _note: None,
     };
-    if let Ok((_, Some(tools))) = place.start(s).await {
-        s.with(tools);
+    if let Ok((_, tools)) = place.start(s).await {
+        s.with(&tools);
     }
 }

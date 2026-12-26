@@ -2115,7 +2115,7 @@ fn with_servers(p: &mut Play, servers: &[(&str, &str)]) {
     let add =
         json!({"name": "add", "description": about, "inputSchema": {"properties": {"a": {}}}});
     let all: Vec<_> = { all.iter() }
-        .map(|s| Arc::new(s.with(vec![add.clone()])))
+        .map(|s| Arc::new(s.with(&Arc::new(vec![add.clone()]))))
         .collect();
     p.core.servers.begin(&all);
     let on = |s: &Arc<Served>| !p.core.servers.off.has(&s.name);

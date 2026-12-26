@@ -45,7 +45,7 @@ impl Core {
                     Ask::ModelNow,
                 );
             }
-            Err(CantOpen::Runtime(why)) => why,
+            Err(CantOpen::Runtime(why) | CantOpen::Lost(why)) => why,
             Err(CantOpen::Setup(why)) => {
                 fx.error(why);
                 return fx.events.push(Event::Stopped);

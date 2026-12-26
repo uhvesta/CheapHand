@@ -1564,17 +1564,29 @@ impl Engine {
             });
             return;
         }
+        let end = self.runtime.as_ref().map(Lease::end);
         let mut work = Box::pin(async move {
             let whole = c.method == "session.getMessages";
-            let asked = ask(&client, c.method, c.params);
+            let asked = async {
+                let r = client.call(c.method, Some(c.params)).await;
+                if let (Some(end), Err(e)) = (end, &r)
+                    && e.is_transport_failure()
+                    && end.comes().await
+                {
+                    return None;
+                }
+                Some(r.map_err(|e| plain(&e)))
+            };
             // A session waits for this one, and can do without.
             let result = if c.ask == Ask::Sizes {
                 tokio::time::timeout(PATIENCE, asked)
                     .await
-                    .unwrap_or_else(|_| Err("no answer".to_owned()))
+                    .unwrap_or_else(|_| Some(Err("no answer".to_owned())))
             } else {
                 asked.await
             };
+            // It is lost with the runtime, and what it was for goes on elsewhere.
+            let Some(result) = result else { return };
             // What the runtime told before it answered comes by another way, and has to be known
             // first, or a message that just went in would go in again.
             if matches!(c.ask, Ask::Pending(_) | Ask::GiveUp) {
@@ -1690,12 +1702,18 @@ impl Engine {
         }
         self.has_servers(who, &servers, &setup);
         let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());
+        let end = self.runtime.as_ref().map(Lease::end);
         tokio::spawn(async move {
             if old.is_some() {
                 let _ = client.delete_session(&who.as_str().into()).await;
             }
             drop(old);
             let opened = setup.open(&client, resume, wanted).await;
+            if let (Some(end), Err(CantOpen::Lost(_))) = (end.filter(|_| wakes), &opened)
+                && end.comes().await
+            {
+                return;
+            }
             match opened {
                 Ok((session, mut events)) => {
                     let _ = inbox.send(Inbox::Opened {

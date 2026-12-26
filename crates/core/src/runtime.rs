@@ -538,9 +538,23 @@ pub(crate) enum CantOpen {
     /// The runtime says no, and may say yes to another model or effort.
     #[error("{0}")]
     Runtime(String),
+    /// The runtime ended meanwhile.
+    #[error("{0}")]
+    Lost(String),
     /// The setup itself is wrong, and only the user can right it.
     #[error("{0}")]
     Setup(String),
+}
+
+impl CantOpen {
+    #[expect(clippy::needless_pass_by_value, reason = "it is what an error becomes")]
+    fn of(e: SdkError) -> Self {
+        let why = plain(&e);
+        if e.is_transport_failure() {
+            return Self::Lost(why);
+        }
+        Self::Runtime(why)
+    }
 }
 
 impl SessionSetup {
@@ -551,7 +565,7 @@ impl SessionSetup {
             return Ok(());
         }
         let r = client.call("tools.list", Some(json!({}))).await;
-        let r = r.map_err(|e| CantOpen::Runtime(plain(&e)))?;
+        let r = r.map_err(CantOpen::of)?;
         let has = |n: &&String| r.list("tools").iter().any(|t| t.text("name") == n.as_str());
         match self.tools.named().iter().find(|n| !has(n)) {
             Some(n) => Err(CantOpen::Setup(format!(
@@ -657,12 +671,9 @@ impl SessionSetup {
             o.instructions = CreateSessionInstructionOptions::new();
             client.prepare_session(o)
         };
-        let prepared = prepared.map_err(|e| CantOpen::Runtime(plain(&e)))?;
+        let prepared = prepared.map_err(CantOpen::of)?;
         let events = prepared.subscribe();
-        let session = prepared
-            .start()
-            .await
-            .map_err(|e| CantOpen::Runtime(plain(&e)))?;
+        let session = prepared.start().await.map_err(CantOpen::of)?;
         Ok((session, events))
     }
 }

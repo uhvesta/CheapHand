@@ -119,6 +119,12 @@ fn gist(description: &str, most: usize) -> String {
     };
     let whole = rest[end..].starts_with(' ');
     let words = rest[..end].rfind(' ').filter(|_| !whole).unwrap_or(end);
+    // Where there is this little room, the first words of the next sentence say nothing.
+    if most <= 60
+        && let Some(dot) = rest[..words].rfind(". ").filter(|d| *d >= most / 4)
+    {
+        return rest[..=dot].to_owned();
+    }
     let kept = rest[..words].trim_end_matches([',', ';', ':', '.', '-', ' ']);
     format!("{kept}…")
 }
@@ -366,15 +372,15 @@ mod tests {
         let long = "Use this skill whenever the user wants to make a database migration. It covers finding the right files, the conventions of the team and the checks.";
         assert_eq!(gist(long, 400), long);
         assert_eq!(
-            gist(long, 61),
-            "Make a database migration. It covers finding the right files…"
+            gist(long, 90),
+            "Make a database migration. It covers finding the right files, the conventions of the team…"
         );
-        assert_eq!(gist(long, 27), "Make a database migration…");
+        assert_eq!(gist(long, 60), "Make a database migration.");
+        assert_eq!(gist(long, 20), "Make a database…");
         assert_eq!(gist("Useful for all, whatever it is", 12), "Useful for…");
-        assert_eq!(gist("Use when", 3), "Use…");
         assert_eq!(gist("äöüäöüäöü", 4), "Äöüä…");
-        let widths = [3, 8, 20, 90].map(|n| width(std::iter::repeat_n(long, n)));
-        assert_eq!(widths, [240, 160, 60, 40]);
+        let widths = [3, 12, 20, 90].map(|n| width(std::iter::repeat_n(long, n)));
+        assert_eq!(widths, [240, 100, 60, 40]);
     }
 
     #[test]

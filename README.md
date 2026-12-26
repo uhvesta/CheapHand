@@ -2,7 +2,7 @@
 
 A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copilot SDK, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
-- **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus the tools of the MCP servers you add.
+- **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus one for all the MCP servers you add.
 - **A short prompt.** About 120 words, and nothing in it of what cheaphand could do besides. A first request takes about 600 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
 - **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 740 tokens in all.
@@ -342,11 +342,27 @@ Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `m
 
 ## Skills, commands, hooks, MCP and instructions
 
-- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. Those of the plugins that are on for you in Claude Code and Copilot CLI are here too. Side chats and intent chats have the same ones, and reading one never asks. Four come with cheaphand. The model is told of [`search-sessions`](#other-sessions), and may use it as much as it likes. Of [`send-review`](#reviews), `lay-out`, which lays out a goal as [a tree of sessions](docs/intents.md), and `intent`, which makes the spec of an intent chat, it isn't told, and they stand in no file: they cost nothing and distract from nothing until you run one. For one that says something else, put a skill with its name into `~/.cheaphand/skills`, with `disable-model-invocation: true` if the model isn't to know of it either. `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
+- **Skills** are folders with a `SKILL.md` that has a `name` and a `description`. The model is told one line for each, a shorter one when there are many, and reads the file when a task calls for it; `/NAME` runs one. They are found in `~/.cheaphand/skills`, `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills`, and in a project's `.agents/skills`, `.github/skills`, `.claude/skills` and `.cheaphand/skills`, from the folder you are in up to the repository's root. Those of the plugins that are on for you in Claude Code and Copilot CLI are here too. Side chats and intent chats have the same ones, and reading one never asks. Four come with cheaphand. The model is told of [`search-sessions`](#other-sessions), and may use it as much as it likes. Of [`send-review`](#reviews), `lay-out`, which lays out a goal as [a tree of sessions](docs/intents.md), and `intent`, which makes the spec of an intent chat, it isn't told, and they stand in no file: they cost nothing and distract from nothing until you run one. For one that says something else, put a skill with its name into `~/.cheaphand/skills`, with `disable-model-invocation: true` if the model isn't to know of it either. `/skills` lists them, adds some, and switches those off that you don't want to pay a line for. One with `disable-model-invocation: true` costs nothing until you run it.
 - **Commands** are Markdown files whose text is sent when you type `/NAME`. `$ARGUMENTS` and `$1` to `$9` in it stand for what follows. They are found in `~/.cheaphand/commands` and `~/.claude/commands`, and in a project's `.cheaphand/commands`, `.github/prompts` and `.claude/commands`. The model isn't told of them.
 - **Hooks** run a program at certain moments, such as before each command, which they can refuse, or let run without a question. What you forbid with `/deny` stays forbidden then, all but the tools of MCP servers. They are JSON files in [Copilot CLI's format](https://docs.github.com/en/copilot/reference/hooks-configuration), in `~/.cheaphand/hooks` and in a project's `.cheaphand/hooks` and `.github/hooks`.
-- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off, one by one or all together. What you turn off stays off, in every session and wherever a server of that name comes from, until you turn it on again there or with `cheaphand mcp on NAME`. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code. With more than 20 tools in all, the model gets those of MCP servers by their names, and looks up how to call one when it needs it.
+- **MCP servers** come from `cheaphand mcp add NAME COMMAND...` (or an address), and from a project's `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`. `${NAME}` in them is read from the environment. `/mcp` shows how they are, signs in to one that wants it, and turns them on and off, one by one or all together. What you turn off stays off, in every session and wherever a server of that name comes from, until you turn it on again there or with `cheaphand mcp on NAME`. `cheaphand mcp import` copies what you set up for yourself in Copilot CLI and Claude Code. [How they run and what the model hears of them](#mcp-servers-that-cost-nothing-until-they-are-used) is below.
 - **Instructions** are `AGENTS.md` (or `CLAUDE.md`) from the repository's root down to the folder you are in, `.github/copilot-instructions.md`, and `~/.cheaphand/AGENTS.md`. A line that is only `@FILE` in one of them stands for that file. Those in `.github/instructions` and `.claude/rules` that are for some files only cost the model a line each, and it reads them when it works on such a file. Of a file longer than 16 KB the model gets about the first 8 KB, up to the end of a section, with the headings of the rest and the line it goes on from, so put what always holds first. `/init` has the model write one.
+
+### MCP servers that cost nothing until they are used
+
+A server starts when the model first calls one of its tools, or when you sign in to it, and runs until the session is closed. The model has one tool for all servers, `mcp`, which says in a line what each server has. It looks up there what a tool takes, and calls it there too, so what it was told at the beginning stays the same, and with it the prompt cache. If a server has only a tool or two, they are told as they are, since that is shorter.
+
+CheapHand knows the tools of a server that isn't running from the last time that it ran. One that never ran is started once in the background to see what it has, and ended again.
+
+`mcp_runs` says how they run, and `"runs"` in a server's entry says it for that one:
+
+| | |
+|---|---|
+| `on_use` | When a session first uses it, one for each session. The default |
+| `shared` | When a session first uses it, one for all sessions that have it with the same settings, folder and environment. They share what is in it, such as an open browser: what one session does there, the others see. It ends with the last of them. Servers over HTTP aren't shared |
+| `session` | With each session, before it is used |
+
+`/deny`, `/allow`, the permission modes and hooks hold in all three for `SERVER/TOOL`, and each call goes by the session that makes it. A `"description"` in a server's entry is told to the model with its line, which helps it to know when to use it. A model that doesn't manage to look tools up gets all of them whole with `"mcp_listed": true`, in the settings or in [a profile](docs/profiles.md) for that model.
 
 What a project brings is loaded only once you trust it, with `/trust` or `--trust`, because it can start programs and tell the model what to do. When its settings, hooks, MCP servers, tools or plugins are other ones later, or a script in the project that one of them names, after a `git pull` for example, CheapHand names the files and leaves all of those out until you say `/trust` again. What such a script runs in turn isn't looked at, nor one that Git doesn't have, which was made on your machine.
 
@@ -392,7 +408,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
   "notify": "away",
   "mcp_servers": {
     "docs": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"}},
-    "db": {"command": "db-mcp", "args": ["--read-only"]}
+    "db": {"command": "db-mcp", "args": ["--read-only"], "runs": "shared", "description": "The test database"}
   },
   "provider": {"type": "openai", "base_url": "https://example.com/v1", "wire_api": "completions", "api_key_env": "EXAMPLE_KEY"}
 }

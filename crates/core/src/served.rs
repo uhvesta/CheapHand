@@ -36,7 +36,7 @@ pub(crate) struct Served {
     /// Those of its tools that this session gets, `*` for all.
     gets: Vec<String>,
     /// Its tools as it told them last. Without them it never ran.
-    tools: Option<Vec<Value>>,
+    tools: Option<Arc<Vec<Value>>>,
 }
 
 /// By what a server is known, whatever its variables stand for in some folder.
@@ -78,7 +78,7 @@ pub(crate) fn served(home: &Path, all: Map<String, Value>, env: &Env) -> Vec<Arc
             setup: json!(setup),
             file,
             gets,
-            tools,
+            tools: tools.map(Arc::new),
         }))
     };
     all.into_iter().filter_map(one).collect()
@@ -94,7 +94,7 @@ pub(crate) fn runtimes_own(home: &Path) -> Served {
         about: String::new(),
         file,
         gets: vec!["*".to_owned()],
-        tools,
+        tools: tools.map(Arc::new),
     }
 }
 
@@ -108,17 +108,21 @@ impl Served {
     }
 
     /// The same with these tools, which are written down if they are other ones.
-    pub fn with(&self, tools: Vec<Value>) -> Self {
-        if self.tools.as_ref() != Some(&tools) {
+    pub fn with(&self, tools: &Arc<Vec<Value>>) -> Self {
+        if !self.has(tools) {
             let dir = self.file.parent().map(fs::create_dir_all);
             if dir.is_some_and(|d| d.is_ok()) {
-                let _ = write_whole(&self.file, &json!(tools).to_string());
+                let _ = write_whole(&self.file, &json!(**tools).to_string());
             }
         }
         Self {
-            tools: Some(tools),
+            tools: Some(tools.clone()),
             ..self.clone()
         }
+    }
+
+    pub fn has(&self, tools: &Arc<Vec<Value>>) -> bool {
+        self.tools.as_ref() == Some(tools)
     }
 
     /// One of it does for several sessions. One that is somewhere else is no program here, and knows
@@ -132,7 +136,7 @@ impl Served {
     }
 
     pub fn tools(&self) -> impl Iterator<Item = &Value> {
-        let all = self.tools.iter().flatten();
+        let all = self.tools.iter().flat_map(|t| t.iter());
         all.filter(|t| self.may(t.text("name")))
     }
 
@@ -344,7 +348,7 @@ mod tests {
             about: String::new(),
             file: PathBuf::new(),
             gets: gets.iter().map(|g| (*g).to_owned()).collect(),
-            tools,
+            tools: tools.map(Arc::new),
         }
     }
 

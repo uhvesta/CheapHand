@@ -14,6 +14,8 @@ use tokio::task::JoinHandle;
 pub struct Say {
     text: String,
     calls: Vec<(String, Value)>,
+    /// How its calls are named, if not each by another name.
+    named: Option<String>,
     /// An HTTP status to fail with; the text is the message.
     status: u16,
     /// Tokens it claims to have read.
@@ -68,6 +70,14 @@ impl Say {
 
     pub fn tokens(self, tokens: u64) -> Self {
         Self { tokens, ..self }
+    }
+
+    /// Some models name their calls in every conversation alike.
+    pub fn named(self, name: &str) -> Self {
+        Self {
+            named: Some(name.to_owned()),
+            ..self
+        }
     }
 
     pub fn cached(self, cached: u64) -> Self {
@@ -146,10 +156,11 @@ impl Say {
             } else {
                 self.letters
             };
+            let name = self.named.clone().unwrap_or_else(|| format!("call_{n}"));
             for (at, piece) in args.chunks(letters.max(1)).enumerate() {
                 let piece: String = piece.iter().collect();
                 let call = if at == 0 {
-                    json!({"index": i, "id": format!("call_{n}_{i}"), "type": "function", "function": {"name": tool, "arguments": piece}})
+                    json!({"index": i, "id": format!("{name}_{i}"), "type": "function", "function": {"name": tool, "arguments": piece}})
                 } else {
                     json!({"index": i, "function": {"arguments": piece}})
                 };

@@ -295,6 +295,9 @@ impl Engine {
             self.leave_served(&who);
             self.with(&who, |c, _, fx| c.goes_on_elsewhere(fx)).await;
         }
+        if !self.rests.calls.is_empty() {
+            self.wake(&self.core.session.clone());
+        }
         true
     }
 }

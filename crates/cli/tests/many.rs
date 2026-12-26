@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use cheaphand_client::{Client, Events, connect};
 use cheaphand_protocol::{Command as Tell, Event, OpenSession};
-use cheaphand_testkit::{Say, Script, World, bash, call, says};
+use cheaphand_testkit::{Say, Script, World, bash, call, of_server, says};
 use gauge::{Report, SLOWER, below, busy, kill, own};
 use pty::{Window, program};
 use serde_json::{Value, json};
@@ -25,6 +25,11 @@ static ONE_BY_ONE: Mutex<()> = Mutex::const_new(());
 const RUNTIME: &str = "copilot-runtime";
 const fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
+}
+
+fn how_many() -> usize {
+    let usual = if SLOWER > 1 { 30 } else { 100 };
+    std::env::var("SESSIONS").map_or(usual, |n| n.parse().unwrap())
 }
 
 /// What a session was told last, and how many results of tools came since.
@@ -59,6 +64,11 @@ fn model(r: &Value) -> Say {
     for (this, next) in [("deep", "level two"), ("level two", "level three")] {
         if said.contains(this) && results == 0 {
             return call("agent", json!({"task": next}));
+        }
+    }
+    for server in ["own", "one"] {
+        if said.contains(&format!("use {server}")) && results == 0 {
+            return of_server(server, "add", json!({})).named("call");
         }
     }
     if said.contains("level three") && results == 0 {
@@ -265,8 +275,7 @@ async fn while_at<T>(server: u32, work: impl Future<Output = T>) -> (T, Took) {
 #[tokio::test(flavor = "multi_thread")]
 async fn many_sessions_take_next_to_nothing() {
     let _one = ONE_BY_ONE.lock().await;
-    let n: usize =
-        std::env::var("SESSIONS").map_or(if SLOWER > 1 { 30 } else { 100 }, |n| n.parse().unwrap());
+    let n = how_many();
     let Some(w) = World::new(Script::by(model)).await else {
         return;
     };
@@ -393,6 +402,96 @@ async fn many_sessions_take_next_to_nothing() {
         heard[word.unwrap()] += 1;
     }
     assert_eq!(heard, vec![1; n]);
+    m.client.stop(true).await.unwrap();
+    assert_eq!(r.broken, 0, "\n{}", r.text);
+}
+
+/// An MCP server with one tool, which writes down that it was started.
+const SERVER: &str = r#"echo $$ >> "$1"
+while read -r l; do
+    case $l in
+        *'"initialize"'*) r='{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"x","version":"1"}}' ;;
+        *'"tools/list"'*) r='{"tools":[{"name":"add","description":"Adds what it has.","inputSchema":{"type":"object","properties":{}}}]}' ;;
+        *'"tools/call"'*) r='{"content":[{"type":"text","text":"five"}]}' ;;
+        *'"id"'*) r='{}' ;;
+        *) continue ;;
+    esac
+    id=${l#*\"id\":}
+    echo "{\"jsonrpc\":\"2.0\",\"id\":${id%%[,\}]*},\"result\":$r}"
+done"#;
+
+/// How often a server was started, and how many of it run.
+fn ran(w: &World, name: &str) -> (usize, usize) {
+    let started = w.read(name);
+    let runs = |pid: &&str| {
+        let ps = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+        // Nobody may have asked how one ended whose parent was killed.
+        !matches!(ps.unwrap().stdout.first(), None | Some(b'Z'))
+    };
+    let n = started.lines().filter(runs).count();
+    (started.lines().count(), n)
+}
+
+/// None runs before it is used, however many sessions have it, and one that they share is there
+/// once. Nothing is left of them when what they run in is killed.
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_cost_nothing_until_they_are_used() {
+    let _one = ONE_BY_ONE.lock().await;
+    let n = how_many();
+    let Some(mut w) = World::new(Script::by(model)).await else {
+        return;
+    };
+    w.write("server", SERVER);
+    let server = |name: &str| json!({"command": "sh", "args": [w.path("server"), w.path(name)]});
+    let mut one = server("one");
+    one["runs"] = json!("shared");
+    let both = json!({"own": server("own"), "one": one});
+    w.set("mcp_servers", both);
+    let mut r = Report::default();
+    let mut m = Many::start(&w, "1").await;
+    let took = m.open(&w, vec![String::new(); n]).await;
+    r.time("opening all of them at once", took / n as u32, ms(60));
+    m.turn(|_| "hello".to_owned()).await;
+    m.rested().await;
+    // Each ran once to show what it has.
+    assert_eq!((ran(&w, "own"), ran(&w, "one")), ((1, 0), (1, 0)));
+    r.size(
+        "the server's memory then",
+        own(m.server.id()),
+        15 + n as u64 * 3 / 10,
+    );
+
+    let took = m.turn(|_| "use one".to_owned()).await;
+    r.time("a call to one that they share", took / n as u32, ms(100));
+    let gave = |w: &World| w.model.last("tool", None);
+    assert!(gave(&w).contains("five"), "{}", gave(&w));
+    assert_eq!(ran(&w, "one"), (2, 1));
+    let rest = m.ids.split_off(5);
+    m.turn(|_| "use own".to_owned()).await;
+    assert!(gave(&w).contains("five"), "{}", gave(&w));
+    m.turn(|_| "use own".to_owned()).await;
+    assert_eq!(ran(&w, "own"), (6, 5));
+    m.ids.extend(rest);
+
+    kill(&m.runtimes());
+    m.turn(|_| "use one".to_owned()).await;
+    assert_eq!(ran(&w, "one"), (3, 1));
+
+    kill(&[m.server.id()]);
+    let _ = m.server.wait();
+    let from = Instant::now();
+    while ran(&w, "one").1 + ran(&w, "own").1 > 0 {
+        assert!(from.elapsed() < ms(10_000), "some are left");
+        tokio::time::sleep(ms(50)).await;
+    }
+    // The next one takes away what was theirs.
+    let m = Many::start(&w, "1").await;
+    let notes = || std::fs::read_dir(w.path("home/running")).map_or(0, Iterator::count);
+    while notes() > 0 {
+        assert!(from.elapsed() < ms(20_000), "{} notes are left", notes());
+        tokio::time::sleep(ms(50)).await;
+    }
+    println!("{n} sessions with two MCP servers\n{}", r.text);
     m.client.stop(true).await.unwrap();
     assert_eq!(r.broken, 0, "\n{}", r.text);
 }
