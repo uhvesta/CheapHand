@@ -28,7 +28,7 @@ mod talk;
 mod terminal;
 mod todo;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -317,6 +317,8 @@ pub struct Shell {
     /// The keys are on the tree, and at which session.
     tree: gpui::FocusHandle,
     tree_at: Option<At>,
+    /// A session is dragged, and there are machines that it can go to.
+    drags: Rc<Cell<bool>>,
     /// The sub-agent that is open beside the conversation.
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
@@ -553,6 +555,7 @@ impl Shell {
             side_list: UniformListScrollHandle::new(),
             tree: cx.focus_handle().tab_stop(true),
             tree_at: None,
+            drags: Rc::default(),
             agent: None,
             at_beside: false,
             at_side: false,

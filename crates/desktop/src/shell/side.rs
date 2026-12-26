@@ -13,6 +13,7 @@ use super::reach::Reach as _;
 use super::room::Drawer;
 use super::{Shell, icon};
 use crate::aside::Purpose;
+use crate::carry::Carrying;
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
@@ -201,8 +202,57 @@ impl Shell {
                     .child(rows)
                     .child(bar),
             )
+            .children(self.landings(cx))
             .child(self.foot(&linked, cx))
             .into_any_element()
+    }
+
+    /// The machines, while a session is dragged that can go to one.
+    fn landings(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !cx.has_active_drag() {
+            self.drags.set(false);
+        }
+        if !self.drags.get() {
+            return None;
+        }
+        let l = self.look;
+        let all = self.store.with_state(Desk::landings);
+        let row = |(at, name): (usize, String)| {
+            let shown = if name.is_empty() {
+                "This computer".to_owned()
+            } else {
+                short(&name)
+            };
+            self.side_line("landing", at)
+                .text_color(l.quiet)
+                .drag_over::<Dragged>(move |s, _, _, _| s.bg(l.accent.opacity(0.18)))
+                .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                    let it = Carrying::To {
+                        session: d.session.clone(),
+                        machine: name.clone(),
+                        under: String::new(),
+                    };
+                    this.send(Action::Carry(it), window, cx);
+                }))
+                .child(icon("machine", 14.).text_color(l.faint))
+                .child(div().min_w_0().truncate().child(shown))
+        };
+        let rows: Vec<_> = all.into_iter().enumerate().map(row).collect();
+        let head = div()
+            .px_2()
+            .pb_1()
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(l.faint)
+            .child("Move to");
+        let out = div()
+            .flex_none()
+            .p(px(6.))
+            .border_t_1()
+            .border_color(l.line)
+            .child(head)
+            .children(rows);
+        Some(out.into_any_element())
     }
 
     fn foot(&self, linked: &Linked, cx: &Context<Self>) -> impl IntoElement {
@@ -430,11 +480,12 @@ impl Shell {
             (host(&d.session), host(to))
         });
         if to != "-" && from != there {
-            return self.send(
-                Action::Say("A session stays on the machine that it runs on.".into()),
-                window,
-                cx,
-            );
+            let it = Carrying::To {
+                session: d.session.clone(),
+                machine: there,
+                under: to.to_owned(),
+            };
+            return self.send(Action::Carry(it), window, cx);
         }
         let change = cheaphand_protocol::AboutChange::Move { parent: to.into() };
         let session = d.session.clone();
@@ -767,7 +818,9 @@ impl Shell {
                 }),
             )
             .when(!n.session.is_empty(), |e| {
+                let (drags, more) = (self.drags.clone(), self.has_machines());
                 e.on_drag(taken, move |d, _, _, cx| {
+                    drags.set(more);
                     cx.new(|_| Carried(d.title.clone(), l))
                 })
             })
@@ -863,6 +916,10 @@ impl Shell {
                 )
             })
             .into_any_element()
+    }
+
+    fn has_machines(&self) -> bool {
+        self.store.with_state(|d| !d.machines.is_empty())
     }
 
     /// How strong something shows that is at work, which comes and goes.

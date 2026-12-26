@@ -8,6 +8,7 @@ use gpui::{AnyElement, ClickEvent, Context, Window, div, px};
 use super::reach::Reach as _;
 use super::talk::WIDE;
 use super::{Shell, icon};
+use crate::carry::Carrying;
 use crate::desk::Action;
 use crate::tree::ago;
 
@@ -26,14 +27,27 @@ impl Shell {
                 if !s.host.is_empty() {
                     about.push(format!("on {}", crate::machines::short(&s.host)));
                 }
+                let went = s.about.went.as_ref();
+                if let Some(w) = went {
+                    let to = if w.to.is_empty() {
+                        "another machine".to_owned()
+                    } else {
+                        crate::machines::short(&w.to)
+                    };
+                    about.push(format!("moved to {to}"));
+                }
                 if along > 0 {
                     about.push(format!("with {} under it", plural(along, "session")));
                 }
-                let go = Action::Go {
-                    session: s.id.clone(),
-                    cwd: s.cwd.clone(),
+                let go = match went {
+                    Some(_) => Action::Carry(Carrying::Gone(s.id.clone())),
+                    None => Action::Go {
+                        session: s.id.clone(),
+                        cwd: s.cwd.clone(),
+                    },
                 };
                 (
+                    went.is_some(),
                     go,
                     s.id.clone(),
                     d.title_of(&s.id),
@@ -50,7 +64,7 @@ impl Shell {
         let (rows, all) = rows;
         let empty = rows.is_empty();
         let rows = rows.into_iter().enumerate();
-        let rows = rows.map(|(i, (go, id, title, about, when))| {
+        let rows = rows.map(|(i, (went, go, id, title, about, when))| {
             div()
                 .id(("away", i))
                 .group("away")
@@ -82,7 +96,8 @@ impl Shell {
                             )
                         }),
                 )
-                .child(
+                // One that went is gone to, or taken up again on purpose.
+                .children((!went).then(|| {
                     div()
                         .id(("back", i))
                         .h(px(26.))
@@ -103,8 +118,8 @@ impl Shell {
                             this.send(Action::Away { session, on: false }, window, cx);
                         }))
                         .reach(&l)
-                        .child("Unarchive"),
-                )
+                        .child("Unarchive")
+                }))
                 .child(
                     div()
                         .w(px(28.))

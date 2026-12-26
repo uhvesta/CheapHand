@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 
 pub mod aside;
 pub mod beside;
+pub mod carry;
 pub mod changes;
 pub mod desk;
 pub mod drafts;
