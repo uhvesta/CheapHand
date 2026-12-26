@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, Metadata, Permissions};
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -135,7 +135,12 @@ impl Shadow {
             .as_secs()
             / PERIOD.as_secs();
         let dir = place.join(period.to_string());
-        fs::create_dir_all(&place).map_err(io(&place, "made"))?;
+        // It has copies of files that nobody else may be able to read where they are.
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&place)
+            .map_err(io(&place, "made"))?;
         let at = place.join("cheaphand.lock");
         let lock = File::create(&at).map_err(io(&at, "written"))?;
         lock.lock().map_err(io(&at, "locked"))?;
@@ -743,6 +748,10 @@ mod tests {
         let s = y.shadow();
         let before = s.take().unwrap();
         assert!(before.skipped.is_empty());
+        let mode = fs::metadata(y.home.join("snapshots"))
+            .unwrap()
+            .permissions();
+        assert_eq!(mode.mode() & 0o777, 0o700);
         y.sh("printf 'one\\ntwo\\n' >a; rm -r d; mkdir new; echo n >new/f; echo more >>x.log; printf 'y\\n' >'odd name\n\"é'");
         let after = s.take().unwrap();
         let changes = s.changes(&before.tree, &after.tree).unwrap();

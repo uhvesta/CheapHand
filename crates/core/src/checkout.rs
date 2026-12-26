@@ -286,6 +286,8 @@ mod tests {
                 mark.display()
             ));
         }
+        config.push_str("[log]\n\tshowSignature = true\n[gpg \"ssh\"]\n\tprogram = ./x\n");
+        config.push_str("[core]\n\tsshCommand = ./x\n[remote \"a\"]\n\tuploadpack = ./x\n");
         fs::write(at.join(".git/config"), config).unwrap();
         fs::write(at.join(".gitattributes"), "a filter=x\nb filter=a=b\n").unwrap();
         fs::write(at.join("a"), "two\n").unwrap();
@@ -295,7 +297,15 @@ mod tests {
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
             .collect();
-        for name in ["filter.x.clean", "filter.a=b.clean", "filter.a=b.required"] {
+        for name in [
+            "filter.x.clean",
+            "filter.a=b.clean",
+            "filter.a=b.required",
+            "log.showsignature",
+            "gpg.ssh.program",
+            "core.sshcommand",
+            "remote.a.uploadpack",
+        ] {
             assert!(said.iter().any(|(_, v)| v == name), "{name}: {said:?}");
         }
     }

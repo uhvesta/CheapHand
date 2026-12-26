@@ -141,6 +141,10 @@ pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(text)
 }
 
+/// Settings that name a program for a look: one to pass files through, to check a signature, and to
+/// fetch what a repository leaves out until somebody looks at it.
+const PROGRAMS: &str = r"^(filter\.|log\.showsignature$|gpg\.|credential\.|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)$|remote\..*\.(uploadpack|vcs)$)";
+
 /// Git in the repository at `at`, without the programs that its own settings name for a look at its
 /// files: nobody was asked about those, and it may be a download.
 pub(crate) fn git_in(at: &Path) -> Command {
@@ -165,7 +169,7 @@ fn plain_git(at: &Path) -> Command {
 pub(crate) fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
     let named = plain_git(at)
         .args(["config", "--show-scope", "--name-only", "-z"])
-        .args(["--get-regexp", r"^filter\."])
+        .args(["--get-regexp", PROGRAMS])
         .output();
     let named = named.map(|o| o.stdout).unwrap_or_default();
     let named = String::from_utf8_lossy(&named);
