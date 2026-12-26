@@ -100,7 +100,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Ctrl-Q | Send once the turn is over. Up takes it back |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Earlier messages of this folder, one by one or to search |
-| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
+| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
 | Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |

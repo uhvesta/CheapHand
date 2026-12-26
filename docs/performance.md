@@ -65,7 +65,7 @@ What it takes to lay the window out and paint it, up to the graphics card, measu
 | A step of the wheel in it | 32 ms | 6 ms |
 | What 200 turns more take of memory | 12 MB | 1 MB |
 
-A long answer is cut into parts where a paragraph ends, and only the parts in view are laid out, so that a piece costs the same however much came before. While a question waits for the user, nothing is drawn, and a window that isn't in front is drawn once a second at most.
+A long answer is cut into parts where a paragraph ends, and only the parts in view are laid out, so that a piece costs the same however much came before. While a question waits for the user, nothing is drawn, nor for what is written in a session out of view, and a window that isn't in front is drawn once a second at most.
 
 Measured by hand with the program itself, on a graphics driver that is a program: the first picture stands after 0.3 to 0.5 s, and after 1.6 s the very first time. A click on a session of 2,500 turns shows its end after 0.2 s. While nothing goes on, the window takes 0.5% of one processor, for the caret that blinks, and the server 0.1%.
 

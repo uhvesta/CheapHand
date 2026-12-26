@@ -1,9 +1,10 @@
 //! The servers of this computer and of others, and the files beside them.
 
 use std::fs::File;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use cheaphand_client::{Fleet, Hush, News, Place, Said, Told, ssh_names};
 use cheaphand_view::Notice;
@@ -177,3 +178,15 @@ impl Desktop for LiveDesktop {
         let _ = Said::open(&self.home, cwd).0.add(text);
     }
 }
+    fn picture(&self, data: &[u8], kind: &str) -> io::Result<PathBuf> {
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH);
+        let name = ms.unwrap_or_default().as_millis();
+        let to = std::env::temp_dir().join(format!("cheaphand-{name}.{kind}"));
+        let mut new = File::options();
+        new.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+        new.open(&to)?.write_all(data)?;
+        Ok(to)
+    }
+

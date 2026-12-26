@@ -371,6 +371,13 @@ impl Desktop for Seen {
         whole(&self.said).push(text.to_owned());
     }
 
+    fn picture(&self, data: &[u8], kind: &str) -> std::io::Result<PathBuf> {
+        if data.is_empty() {
+            return Err(std::io::Error::other("it is empty"));
+        }
+        Ok(format!("/tmp/shot.{kind}").into())
+    }
+
     fn drafts(&self) -> Drafts {
         whole(&self.drafts).clone()
     }

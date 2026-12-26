@@ -1,5 +1,7 @@
 //! What the app reaches outside itself, each behind a trait, so that a test can stand in for it.
 
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_client::Hush;
@@ -56,6 +58,8 @@ pub trait Desktop: Send + Sync {
     /// What was written and not sent the last time, and its keeping.
     fn drafts(&self) -> Drafts;
     fn keep(&self, drafts: &Drafts);
+    /// Puts a picture from the clipboard into a file of this computer, whose name ends with `kind`.
+    fn picture(&self, data: &[u8], kind: &str) -> io::Result<PathBuf>;
 }
 
 #[derive(Clone)]

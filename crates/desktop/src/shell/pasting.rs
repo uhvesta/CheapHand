@@ -2,17 +2,19 @@
 //! card over it, and in the conversation.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cheaphand_text::{LONG_PASTE, lines_of, paste_label, plural};
+use cheaphand_text::{LONG_PASTE, image_word, is_image, lines_of, paste_label, plural};
 use cheaphand_view::{Chat, Entry, Painted, clean, guess};
 use gpui::base::Textarea;
 use gpui::base::input::{Copy, Cut, InlineToken, InputContent, Paste, TextareaState};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, HighlightStyle,
-    SharedString, StyledText, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, Focusable,
+    FontWeight, HighlightStyle, SharedString, StyledText, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 
 use super::entries::text;
@@ -59,6 +61,15 @@ fn rows(text: &str, wide: usize) -> Vec<Range<usize>> {
         out.pop();
     }
     out
+}
+
+/// How a message names files: the pictures so that they are sent along.
+fn words_for(files: &[PathBuf]) -> String {
+    let word = |f: &PathBuf| {
+        let f = f.display().to_string();
+        if is_image(&f) { image_word(&f) } else { f }
+    };
+    files.iter().map(|f| word(f) + " ").collect()
 }
 
 /// What a message box holds for the draft of a chat.
@@ -209,7 +220,14 @@ impl Shell {
         let Some(beside) = self.writes_in(window, cx) else {
             return;
         };
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        if let Some(words) = self.pictures_in(&item, window, cx) {
+            cx.stop_propagation();
+            return self.put_words(beside, &words, window, cx);
+        }
+        let Some(text) = item.text() else {
             return;
         };
         let text: Arc<str> = text.replace("\r\n", "\n").replace('\r', "\n").into();
@@ -227,6 +245,64 @@ impl Shell {
             let m = self.box_of(beside).clone();
             m.update(cx, |m, cx| m.replace(word, window, cx));
         }
+    }
+
+    /// The words for the pictures and files on the clipboard, if that is what it has.
+    fn pictures_in(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let mut picture = None;
+        for e in item.entries() {
+            match e {
+                ClipboardEntry::ExternalPaths(files) => return Some(words_for(files.paths())),
+                ClipboardEntry::String(_) => return None,
+                ClipboardEntry::Image(i) => picture = picture.or(Some(i)),
+            }
+        }
+        let i = picture?;
+        let kind = i.format.extension();
+        let file = if is_image(&format!("it.{kind}")) {
+            self.desktop
+                .picture(&i.bytes, kind)
+                .map_err(|e| format!("The picture can't be kept: {e}"))
+        } else {
+            Err(format!("Pictures of the kind {kind} can't be sent."))
+        };
+        Some(match file {
+            Ok(file) => words_for(&[file]),
+            Err(why) => {
+                self.send(Action::Say(why), window, cx);
+                String::new()
+            }
+        })
+    }
+
+    /// Files were let go over the conversation.
+    pub(super) fn on_files(
+        &mut self,
+        files: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let beside = self.writes_in(window, cx) == Some(true);
+        if beside || !self.hidden {
+            self.put_words(beside, &words_for(files.paths()), window, cx);
+        }
+    }
+
+    fn put_words(
+        &mut self,
+        beside: bool,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = self.box_of(beside).clone();
+        m.read(cx).focus_handle(cx).focus(window, cx);
+        m.update(cx, |m, cx| m.replace(words.to_owned(), window, cx));
     }
 
     /// What was copied out of a message box has the texts and not their words.

@@ -340,6 +340,7 @@ pub struct Shell {
     /// The files that were looked at on the pages that were open, by page and session.
     seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
     server: Arc<dyn crate::world::Server>,
+    desktop: Arc<dyn crate::world::Desktop>,
     tickets: u64,
     /// The last name whose definition the page was asked for.
     defined: u64,
@@ -376,7 +377,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let server = world.server.clone();
+        let (server, desktop) = (world.server.clone(), world.desktop.clone());
         let store = LocalStore::on(runtime, desk, Desking { world });
         let changed = Arc::new(Notify::new());
         let tell = changed.clone();
@@ -559,6 +560,7 @@ impl Shell {
             browses: None,
             over: None,
             runtime: runtime.clone(),
+            desktop,
             ticking: false,
             _tasks: tasks,
             _subscriptions: subscriptions,
@@ -1428,3 +1430,4 @@ impl Render for Shell {
             .children(self.ssh(cx))
     }
 }
+                            .on_drop(cx.listener(Self::on_files))
