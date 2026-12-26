@@ -162,11 +162,13 @@ impl Say {
     }
 }
 
+type Answers = Box<dyn Fn(&Value) -> Say + Send>;
 type Fits = Box<dyn Fn(&str) -> bool + Send>;
 
 /// What the model says: replies in turn, and others for requests of a kind.
 #[derive(Default)]
 pub struct Script {
+    by: Option<Answers>,
     kinds: Vec<(Fits, VecDeque<Say>)>,
     rest: VecDeque<Say>,
 }
@@ -174,8 +176,16 @@ pub struct Script {
 impl Script {
     pub fn new(rest: impl IntoIterator<Item = Say>) -> Self {
         Self {
-            kinds: Vec::new(),
             rest: rest.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// What is said to a request follows from that alone, so many sessions can ask at once.
+    pub fn by(says: impl Fn(&Value) -> Say + Send + 'static) -> Self {
+        Self {
+            by: Some(Box::new(says)),
+            ..Self::default()
         }
     }
 
@@ -190,6 +200,9 @@ impl Script {
     }
 
     fn next(&mut self, request: &str) -> Say {
+        if let Some(by) = &self.by {
+            return by(&serde_json::from_str(request).unwrap_or_default());
+        }
         if let Some((_, list)) = self.kinds.iter_mut().find(|(fits, _)| fits(request)) {
             let last = list.len() < 2;
             let say = if last {

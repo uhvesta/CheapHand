@@ -43,7 +43,7 @@ jobs:
       # above is no reason not to know them.
       - name: Check the speed
         if: ${{ !cancelled() }}
-        run: $BAZEL test --compilation_mode=opt --test_output=all --test_arg=--nocapture --nocache_test_results //crates/tui:unit //crates/cli:speed
+        run: $BAZEL test --compilation_mode=opt --test_output=all --test_arg=--nocapture --nocache_test_results //crates/tui:unit //crates/cli:speed //crates/cli:many
       - uses: ./.github/actions/bazel-keep
         with:
           key: ${{ steps.bazel.outputs.key }}

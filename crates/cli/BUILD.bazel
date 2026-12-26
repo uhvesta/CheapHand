@@ -56,10 +56,31 @@ rust_test(
 rust_test(
     name = "speed",
     srcs = [
+        "tests/gauge/mod.rs",
         "tests/pty/mod.rs",
         "tests/speed.rs",
     ],
     crate_root = "tests/speed.rs",
+    data = [":cheaphand"],
+    rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
+    # What else runs on the machine would count as well.
+    tags = ["exclusive"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        "//crates/client",
+        "//crates/testkit",
+    ],
+)
+
+rust_test(
+    name = "many",
+    srcs = [
+        "tests/gauge/mod.rs",
+        "tests/pty/mod.rs",
+        "tests/many.rs",
+    ],
+    crate_root = "tests/many.rs",
     data = [":cheaphand"],
     rustc_env = {"CARGO_BIN_EXE_cheaphand": "$(rootpath :cheaphand)"},
     # What else runs on the machine would count as well.

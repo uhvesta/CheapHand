@@ -64,8 +64,8 @@ jobs:
         if: ${{ !cancelled() }}
         # One after the other and with nothing being built meanwhile, which would count too.
         run: |
-          $BAZEL build --compilation_mode=opt //crates/tui:unit //crates/cli:speed
-          $BAZEL test --compilation_mode=opt --flaky_test_attempts=2 --local_test_jobs=1 --test_output=all --test_arg=--nocapture --nocache_test_results //crates/tui:unit //crates/cli:speed
+          $BAZEL build --compilation_mode=opt //crates/tui:unit //crates/cli:speed //crates/cli:many
+          $BAZEL test --compilation_mode=opt --flaky_test_attempts=2 --local_test_jobs=1 --test_output=all --test_arg=--nocapture --nocache_test_results //crates/tui:unit //crates/cli:speed //crates/cli:many
       - uses: ./.github/actions/bazel-keep
         with:
           key: ${{ steps.bazel.outputs.key }}

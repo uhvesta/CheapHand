@@ -56,6 +56,33 @@ Measured by hand, on the same machine while it had other work:
 
 After 1,500 turns in one session, the window takes 16 MB and the server 29 MB. A second window shows the end of it after 0.1 s.
 
+## Many sessions at once
+
+Sessions share what they need. Up to 16 of them are on one process of the Copilot runtime, which takes about 10 MB by itself, and a session in which nothing happens for a minute lets go of it. From then on it is a file on the disk and about 0.2 MB in the server, whatever was said in it, and no timer wakes for it. It is back within 40 ms, mostly while the user still types. One with MCP servers on stays ten minutes, since these end with it, and for good once one of them was used, since that may have something in its memory.
+
+| 100 sessions in one folder | At most | Measured |
+|---|---|---|
+| Opening all of them at once | 6 s | 0.6 s |
+| A first turn in all of them at once | 6 s | 0.4 s |
+| Memory of the server and all runtimes, while nothing goes on | 45 MB | 20 MB |
+| Of one processor then | 1% | 0% |
+| An answer from one that rested | 0.5 s | 0.04 s |
+| Memory of the server and all runtimes, while all are at work | 840 MB | 450 MB |
+| Runtimes then | 8 | 7 |
+| Of a processor's time, for a turn of three commands with 2,000 lines each and a long answer | 0.8 s | 0.15 s |
+| Memory while 20 of them have sub-agents three deep | 840 MB | 500 MB |
+| The server, after 20 turns more in resting sessions | 2 MB more | 0.8 MB more |
+| A window's own memory, and its share of a processor while nothing goes on | 8 MB, 0.5% | 2 MB, 0% |
+
+With 300 sessions the server takes 50 MB while nothing goes on, and 1.5 GB with the runtimes while all are at work.
+
+The test also kills all runtimes with `kill -9` while every session runs a command, and then the server. After the first all turns go on by themselves, on other runtimes: a command that ran is told as stopped, and the model hears that it was cut off. After the second each session has all that was said in it once, and `/retry` goes on with its turn. The limits are in [the test](../crates/cli/tests/many.rs):
+
+```sh
+cargo test --release -p cheaphand --test many -- --nocapture
+SESSIONS=300 cargo test --release -p cheaphand --test many -- --nocapture many_sessions
+```
+
 ## The desktop app
 
 What it takes to lay the window out and paint it, up to the graphics card, measured on the same machine while it had other work. The limits are in [its tests](../crates/desktop/tests/speed.rs), and hold for a release build on Linux.
