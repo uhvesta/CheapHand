@@ -239,7 +239,8 @@ pub struct ReviewBase<'a> {
 /// For whom it writes: the agent of a session, or the user.
 #[derive(Debug, Clone, Copy)]
 pub enum RbFor<'a> {
-    Agent(&'a str),
+    /// With the kind of chat that says it, if that is beside the session.
+    Agent(&'a str, &'a str),
     User,
 }
 
@@ -282,7 +283,7 @@ impl<'a> ReviewBase<'a> {
             args.extend(["--body", "-"]);
         }
         let body = s.body.as_deref().unwrap_or_default();
-        let v = self.json(at, RbFor::Agent(session), &args, body)?;
+        let v = self.json(at, RbFor::Agent(session, ""), &args, body)?;
         Ok(RbReview {
             number: v["number"].as_u64().ok_or("it gave no number")?,
             link: v["link"].as_str().unwrap_or_default().to_owned(),
@@ -317,8 +318,13 @@ impl<'a> ReviewBase<'a> {
     ) -> Result<(), String> {
         let (review, id) = (review.to_string(), id.to_string());
         let mut args = vec!["reply", &id, "-", "--in", &review, "--json"];
-        if matches!(by, RbFor::Agent(_)) {
-            args.extend(["--as", US]);
+        let who = match by {
+            RbFor::Agent(_, "") => US.to_owned(),
+            RbFor::Agent(_, kind) => format!("{US} @{kind}"),
+            RbFor::User => String::new(),
+        };
+        if !who.is_empty() {
+            args.extend(["--as", &who]);
         }
         self.json(root, by, &args, text).map(drop)
     }
@@ -352,7 +358,7 @@ impl<'a> ReviewBase<'a> {
             .env(REMOTE, "off")
             .env_remove(SESSION);
         match by {
-            RbFor::Agent(session) => c
+            RbFor::Agent(session, _) => c
                 .env(SESSION, session)
                 .env(META, format!("tool={US},resume=cheaphand -r {session}")),
             RbFor::User => c.env(META, format!("{}={}", VIA.0, VIA.1)),

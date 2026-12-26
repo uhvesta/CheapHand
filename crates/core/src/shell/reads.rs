@@ -485,6 +485,9 @@ pub(crate) fn names_secrets(s: &Script, text: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Here<'a> {
     pub cwd: &'a Path,
+    /// The project, or a folder in it. It is another one than that where a chat is about a project
+    /// that it doesn't work in.
+    pub about: &'a Path,
     /// The user's folder, and cheaphand's.
     pub home: &'a Path,
     pub own: &'a Path,
@@ -493,7 +496,7 @@ pub(crate) struct Here<'a> {
     /// The file with options for every `rg`, or nothing.
     pub ripgreprc: &'a str,
     pub look: &'a Look,
-    /// The user has said that what is in this folder may run.
+    /// The user has said that what is in the project may run.
     pub trusted: bool,
 }
 
@@ -1260,7 +1263,10 @@ impl<'a> Reader<'a> {
     /// Git runs programs that a repository's settings name, so it has to be the one that the
     /// session is about, and that one trusted or without such settings.
     fn may_ask_git(&self) -> bool {
-        let own = repository(self.here.cwd);
+        let own = repository(self.here.about);
+        if self.folders.is_empty() && repository(self.here.cwd) != own {
+            return false;
+        }
         let stays = self.folders.iter().all(|f| {
             !f.dynamic
                 && !f.text.starts_with('~')

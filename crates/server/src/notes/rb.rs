@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 use cheaphand_core::{
     Env, RbBy, RbComment, RbFor, ReviewBase, now_ms, rb_comments, rb_file, rb_user,
 };
-use cheaphand_protocol::{Event, RbThread, Said, Side, Spot, Stands, Thread};
+use cheaphand_protocol::{Event, RbThread, Said, Side, Spot, Stands, Thread, addressed};
 
-use super::{Notes, around, place};
+use super::{Notes, around, place, turn_to, waiting};
 use crate::hub::{Hub, Note};
 use crate::live::Live;
 use crate::tree;
@@ -71,9 +71,21 @@ pub(crate) struct Write {
 
 #[derive(Debug, PartialEq, Eq)]
 enum What {
-    Comment { at: Spot, text: String },
-    Reply { id: u64, text: String, agent: bool },
-    Resolve { id: u64, on: bool },
+    Comment {
+        at: Spot,
+        text: String,
+    },
+    /// `by` is the kind of chat that says it, if that isn't the session's own agent.
+    Reply {
+        id: u64,
+        text: String,
+        agent: bool,
+        by: String,
+    },
+    Resolve {
+        id: u64,
+        on: bool,
+    },
 }
 
 impl Write {
@@ -81,9 +93,14 @@ impl Write {
         let root = Path::new(&self.root);
         match &self.what {
             What::Comment { at, text } => rb.comment(root, self.number, at, text),
-            What::Reply { id, text, agent } => {
+            What::Reply {
+                id,
+                text,
+                agent,
+                by,
+            } => {
                 let by = if *agent {
-                    RbFor::Agent(session)
+                    RbFor::Agent(session, by)
                 } else {
                     RbFor::User
                 };
@@ -91,14 +108,6 @@ impl Write {
             }
             What::Resolve { id, on } => rb.resolve(root, self.number, *id, *on),
         }
-    }
-}
-
-/// From where on nothing of a thread was sent.
-fn sent_to(t: &Thread) -> usize {
-    match t.stands {
-        Stands::Unsent => t.said.iter().rposition(|s| s.agent).map_or(0, |i| i + 1),
-        _ => t.said.len(),
     }
 }
 
@@ -194,6 +203,13 @@ impl Notes {
             };
             let text = match &s.by {
                 RbBy::Other(who) => format!("{who}: {lines}{}", s.text),
+                RbBy::User if !lines.is_empty() && addressed(&s.text).is_some_and(|a| !a.sure) => {
+                    let (who, rest) = s
+                        .text
+                        .split_once(char::is_whitespace)
+                        .unwrap_or((&s.text, ""));
+                    format!("{who} {lines}{rest}")
+                }
                 _ => format!("{lines}{}", s.text),
             };
             t.said.push(Said {
@@ -204,7 +220,10 @@ impl Notes {
                 ..Said::default()
             });
             match s.by {
-                RbBy::User => t.stands = Stands::Unsent,
+                RbBy::User => {
+                    turn_to(t, "");
+                    t.stands = Stands::Unsent;
+                }
                 RbBy::Agent if t.stands != Stands::Unsent => t.stands = Stands::Answered,
                 _ => {}
             }
@@ -288,10 +307,10 @@ impl Notes {
                 });
             };
             let resolved = t.stands == Stands::Resolved;
-            let sent = &t.said[..sent_to(t)];
+            let sent = |s: &&Said| !waiting(t).any(|w| std::ptr::eq(w, *s));
             let Some(rb) = &t.rb else {
                 // It has no place there without a line. What follows comes once it is there.
-                if let Some(first) = sent.first().filter(|s| !s.agent && !s.rb)
+                if let Some(first) = { t.said.first() }.filter(|s| !s.agent && !s.rb && sent(s))
                     && !(resolved || t.gone || t.at.file.is_empty())
                 {
                     write(What::Comment {
@@ -311,24 +330,50 @@ impl Notes {
                 });
             }
             // A word more would open it again.
-            for s in sent.iter().filter(|s| !s.rb && !resolved) {
+            for s in { t.said.iter() }.filter(|s| !s.rb && !resolved && sent(s)) {
                 write(What::Reply {
                     id: rb.id,
                     text: s.text.clone(),
                     agent: s.agent,
+                    by: s.by.clone(),
                 });
             }
         }
         out
     }
 
+    /// What the user said there since the agent's last answer that may name who it is for: each with
+    /// its comment and its place in that.
+    fn named(&self) -> Vec<(u64, usize, String)> {
+        let mut out = Vec::new();
+        for t in &self.threads {
+            for s in waiting(t).filter(|s| s.rb && s.text.starts_with('@')) {
+                let i = t.said.iter().position(|o| std::ptr::eq(o, s));
+                out.push((t.id, i.unwrap_or_default(), s.text.clone()));
+            }
+        }
+        out
+    }
+
+    /// Notes that this was said to another kind of chat.
+    fn address(&mut self, id: u64, i: usize, to: &str) {
+        let Ok(t) = self.find(id) else { return };
+        if let Some(s) = t.said.get_mut(i) {
+            to.clone_into(&mut s.by);
+        }
+        to.clone_into(&mut t.with);
+        t.stands = Stands::Unsent;
+        t.waits = true;
+        let waits = waiting(t).next().is_some();
+        t.waits = waits;
+    }
+
     /// The comments that the user made there and that the agent is to get by now: each once, and
     /// again only after the user says more.
     fn ripe(&mut self, now: u64) -> Vec<u64> {
         let mut out = Vec::new();
-        for t in self.threads.iter().filter(|t| t.stands == Stands::Unsent) {
-            let new = &t.said[sent_to(t)..];
-            let at = new.iter().filter(|s| s.rb).map(|s| s.at).max();
+        for t in self.threads.iter().filter(|t| t.with.is_empty()) {
+            let at = waiting(t).filter(|s| s.rb).map(|s| s.at).max();
             if at.is_none() || self.handed.get(&t.id) == Some(&t.said.len()) {
                 continue;
             }
@@ -415,6 +460,10 @@ impl Hub {
                     return;
                 };
                 let differs = there.iter().filter(|t| n.take_in(t, &session)).count();
+                let named = n.named();
+                for (id, i, text) in named {
+                    self.ask_or_leave(&session, id, i, &text);
+                }
                 if differs > 0 {
                     // Without a place to keep them they are read again next time.
                     let _ = self.save_notes(&session);
@@ -449,6 +498,27 @@ impl Hub {
                     self.say(&session, Event::Note { text });
                 }
                 self.look_at_rb();
+            }
+        }
+    }
+
+    /// Hands what the user said there to the chat that they name, if they do.
+    fn ask_or_leave(&mut self, session: &str, id: u64, i: usize, text: &str) {
+        let to = self.addressee(session, text);
+        let Ok(n) = self.notes_of(session) else {
+            return;
+        };
+        match to {
+            Ok(to) if to.is_empty() => {}
+            Ok(to) => {
+                n.address(id, i, &to);
+                self.put_question(session, id);
+            }
+            // Its writer is told there, and the agent can't take it for something to do.
+            Err(e) => {
+                let to = addressed(text).map(|a| a.to).unwrap_or_default();
+                n.address(id, i, &to);
+                n.told(id, &to, format!("_{}_", e.message));
             }
         }
     }
@@ -611,6 +681,47 @@ mod tests {
     }
 
     #[test]
+    fn a_question_there_never_comes_to_the_agent() {
+        let mut n = Notes::default();
+        let jeff = |t: &str| by("Jeff", t, None);
+        let lines = json!({"from": 1});
+        let mut all = vec![
+            comment(1, &[jeff("fix it"), jeff("@ask why?")], &json!({})),
+            comment(2, &[jeff("@ask is it?")], &lines),
+        ];
+        n.take_in(&there(json!(all)), "s");
+        let named = n.named();
+        let want = [(1, 1, "@ask why?"), (2, 0, "@ask Lines 1 to 3: is it?")];
+        assert_eq!(named, want.map(|w| (w.0, w.1, w.2.to_owned())));
+        for (id, i, _) in named {
+            n.address(id, i, "ask");
+            n.asked(id, "chat");
+        }
+        let late = AT * 1000 + 99_000;
+        assert!(n.named().is_empty() && n.ripe(late).is_empty());
+        for id in [1, 2] {
+            n.told(id, "ask", "So.".into());
+        }
+        // What was meant for the agent still goes to it, and says what was asked.
+        assert_eq!(n.ripe(late), [1]);
+        assert_eq!(n.threads[1].stands, Stands::Answered);
+
+        // One without the name is for the agent, also after an answer.
+        let answer = by("CheapHand @ask", "So.", Some("s"));
+        all[1] = comment(
+            2,
+            &[jeff("@ask is it?"), answer, jeff("then don't")],
+            &lines,
+        );
+        n.take_in(&there(json!(all)), "s");
+        assert!(n.named().is_empty());
+        assert_eq!(n.threads[1].with, "");
+        assert_eq!(n.ripe(late), [2]);
+        let (text, _) = n.send(Some(&[2])).unwrap();
+        assert!(text.contains("(@ask answered: So.)\nthen don't"), "{text}");
+    }
+
+    #[test]
     fn what_stands_here_is_written_there_once() {
         let mut n = Notes {
             root: "/w".into(),
@@ -668,6 +779,7 @@ mod tests {
             id: 4,
             text: "so".into(),
             agent: true,
+            by: String::new(),
         };
         assert_eq!(what(&n), [reply]);
         n.wrote(&n.to_write(&reviews));

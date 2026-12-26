@@ -798,6 +798,18 @@ impl Chat {
         {
             return;
         }
+        if t.starts_with('@')
+            && let Some(w) = self.wants_side(&t)
+        {
+            if self.is_beside() {
+                self.flash(format!(
+                    "@{} is beside a session, and this is a chat beside one.",
+                    w.side.name()
+                ));
+                return self.fill(&t);
+            }
+            return self.effects.push(Effect::Beside(w));
+        }
         let c = if let Some(command) = t.strip_prefix("!!") {
             Command::Shell {
                 command: command.trim().to_owned(),

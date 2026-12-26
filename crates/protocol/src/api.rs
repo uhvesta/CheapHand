@@ -105,7 +105,8 @@ pub struct OpenSession {
     /// there is opens again.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub beside: String,
-    /// What for: `side` for questions, `intent` to work out what the user wants of that session.
+    /// What for: `side` for questions, `intent` to work out what the user wants of that session, or
+    /// another kind of chat by the name of its profile.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub side: String,
     /// Not the chat there is, but another in its place.
@@ -115,6 +116,11 @@ pub struct OpenSession {
     pub model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub effort: String,
+    /// The model of the session that it is beside, and its effort, for when its kind has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub like_model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub like_effort: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<AgentMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,6 +287,8 @@ pub struct FolderInfo {
     pub agents: Vec<Kept>,
     /// The path is empty for one that is built in.
     pub profiles: Vec<Kept>,
+    /// Those of them that are kinds of chats to start beside a session.
+    pub kinds: Vec<Kept>,
     pub commands: Vec<Kept>,
     pub plugins: Vec<PluginEntry>,
     /// The names of the MCP servers.

@@ -9,7 +9,7 @@ use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, review, setting_of};
 use crate::entry::Body;
-use crate::intent::side_wanted;
+use crate::intent::{Wanted, side_wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::show::code_blocks;
 
@@ -50,6 +50,11 @@ impl Chat {
         (!word.contains('"')).then_some((from, word))
     }
 
+    /// The chat beside this one that a line asks for.
+    pub(super) fn wants_side(&self, line: &str) -> Option<Wanted> {
+        side_wanted(line, |name| self.is_kind(name))
+    }
+
     fn files_for(&mut self, word: &str) -> Vec<Item> {
         if self.files_since.is_none_or(|t| self.now > t + FILES) {
             self.files_since = Some(self.now);
@@ -61,10 +66,18 @@ impl Chat {
         if found.contains(&word) {
             return Vec::new();
         }
-        found
+        let files = found
             .into_iter()
-            .map(|f| Item::new(f, "", Pick::File(f.to_owned())))
-            .collect()
+            .map(|f| Item::new(f, "", Pick::File(f.to_owned())));
+        // At the very beginning it may be somebody to talk to.
+        let kinds = if word.is_empty() || self.is_beside() || !self.draft.starts_with('@') {
+            Vec::new()
+        } else {
+            self.kinds_like(word)
+        };
+        let kinds = kinds.into_iter();
+        let kinds = kinds.map(|(n, about)| Item::new(n.clone(), &about, Pick::File(n)));
+        kinds.chain(files).collect()
     }
 
     fn commands_for(&self) -> Vec<Item> {
@@ -291,10 +304,10 @@ impl Chat {
                 self.flash("Nothing went wrong. Say how to go on.");
             }
             "retry" => self.send(Command::Retry),
-            "intent" if side_wanted(&format!("/{line}")).is_none() => self.name_intent(rest),
+            "intent" if self.wants_side(&format!("/{line}")).is_none() => self.name_intent(rest),
             "side" | "btw" | "intent" => {
-                self.effects
-                    .extend(side_wanted(&format!("/{line}")).map(Effect::Beside));
+                let w = self.wants_side(&format!("/{line}"));
+                self.effects.extend(w.map(Effect::Beside));
             }
             "permissions" if rest.is_empty() => self.show_when_told(Shows::Rules, Command::Rules),
             "permissions" => match rest.parse::<Permissions>() {

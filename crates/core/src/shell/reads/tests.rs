@@ -11,6 +11,7 @@ use super::*;
 fn at(cwd: &Path) -> Here<'_> {
     Here {
         cwd,
+        about: cwd,
         // A Mac asks around for a while about whatever is in its /home.
         home: Path::new("/homes/me"),
         own: Path::new(""),

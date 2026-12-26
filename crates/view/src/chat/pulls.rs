@@ -433,6 +433,7 @@ mod tests {
         c.choose();
         assert!(asks(&mut c).is_empty());
         let said = |agent, text: &str| Said {
+            by: String::new(),
             agent,
             text: text.into(),
             ..Said::default()

@@ -143,6 +143,7 @@ impl Answers for Scene {
             let file = t.at.file.clone();
             t.said.push(Said {
                 agent: true,
+                by: t.with.clone(),
                 text: text.into(),
                 changed: changed.map(|line| Spot {
                     file,
@@ -278,4 +279,39 @@ fn answers_beside_the_changes_are_read() {
     s.on_all("api", [user("And now the invoice")]);
     s.settle();
     assert_eq!(looks(&s), false);
+}
+
+#[test]
+fn a_question_is_answered_without_the_agent() {
+    let mut s = changed(wide());
+    let key = s.last_changed();
+    s.send(Action::Changes(key));
+    s.calm();
+    comment(&mut s, "src/cart.rs", 8);
+    s.write("@ask Why is it only taken off here?");
+    s.calm();
+    press(&mut s, "composer-send");
+    // It is on its way, and no Send waits for it.
+    assert_eq!(s.notes(), [(1, Stands::Sent)]);
+    s.check("ask-1-asked");
+    s.answered(
+        1,
+        Stands::Answered,
+        "Because `invoice()` gets the total from here, so the coupon is off by then (`src/invoice.rs:21`). I ran `cargo test cart` in a copy with both, and the coupon came off twice.",
+        None,
+    );
+    s.calm();
+    s.check("ask-2-answered");
+    // In the message box another name opens a chat beside the session.
+    s.press("escape");
+    s.calm();
+    s.write("@side Who else calls total()?");
+    s.press("enter");
+    s.calm();
+    let open = s.asked("session.open");
+    let open = open.last().unwrap();
+    assert_eq!(
+        (&open["side"], &open["beside"]),
+        (&"side".into(), &"api".into())
+    );
 }

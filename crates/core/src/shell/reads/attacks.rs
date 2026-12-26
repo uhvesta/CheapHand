@@ -66,6 +66,7 @@ impl Ground {
         let own = self.home.join("own");
         let here = Here {
             cwd: &self.project,
+            about: &self.project,
             home: &self.home,
             own: &own,
             path,
@@ -527,6 +528,7 @@ fn a_search_leaves_keys_out() {
     let own = g.home.join("own");
     let here = Here {
         cwd: &g.project,
+        about: &g.project,
         home: &g.home,
         own: &own,
         path: "/usr/bin:/bin",

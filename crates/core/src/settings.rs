@@ -118,7 +118,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
     setting("machines", List, "", &[], "Other machines whose sessions show beside those here, as ssh knows them: a name of ~/.ssh/config or user@box."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
-    setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile. To change tools as well, write a profile."),
+    setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile for sessions. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program. Empty takes the one that cheaphand setup has put in."),
     setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
     setting("mcp_servers", Object, "", &[], "Programs that give the model more tools: a name for each, and what starts it. cheaphand mcp add writes one."),

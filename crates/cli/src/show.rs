@@ -138,17 +138,17 @@ pub(crate) fn profiles(h: &Here, name: Option<&str>) -> Result<(), Stop> {
         print!("{}", p.source);
         return Ok(());
     }
-    for p in &k.profiles.ways.profiles {
+    for p in &k.profiles.list {
         let from = p.path.as_deref().map(|f| h.short(f));
         println!("{}: {}", p.name, p.description);
         println!("    for {}", p.models.join(", "));
         println!("    {}", from.as_deref().unwrap_or("built in"));
     }
-    for t in &k.profiles.ways.tools {
+    for t in &k.profiles.tools {
         println!("tool {}: {}", t.name, first_line(&t.description, 160));
         println!("    {}", h.short(&t.path));
     }
-    for b in k.profiles.all_broken() {
+    for b in &k.profiles.broken {
         say(format!("{b}."));
     }
     untrusted(h, &k, "profiles and tools");

@@ -8,14 +8,14 @@ use cheaphand_view::{
     Body, Brief, Call, CallState, Entry, Pill, Shown, Table, clean, plain_command, tail_lines,
     turn_line,
 };
+use gpui::base::SelectableText;
 use gpui::base::text::TextView;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString,
-    TextStyleRefinement, Window, div, px, relative,
+    AnyElement, ClickEvent, Context, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla,
+    SharedString, TextStyleRefinement, Window, div, px, relative,
 };
 
-use super::copying::{plain, talk_area};
 use super::panel::plus_minus;
 use super::reach::Reach as _;
 use super::talk::WIDE;
@@ -23,7 +23,6 @@ use super::{Click, Shell, icon};
 use crate::beside::{Stands, What};
 use crate::desk::{Action, Do};
 use crate::look::{Look, MONO, ring};
-use crate::marks::{Marks, Row, Words, page_text};
 
 /// Lines of output that show while a command runs or after it failed, and of one that is opened.
 const FEW: usize = 5;
@@ -31,18 +30,25 @@ const MOST: usize = 400;
 /// Lines of a diff worth laying out.
 const MOST_DIFF: usize = 1500;
 
-/// Text that can be marked along with the rest of the conversation. The next one that is made is the
-/// next one to read.
-pub(super) fn text(marks: &Marks, t: impl Into<SharedString>, color: Hsla) -> Words {
-    marks.words(t).style(TextStyleRefinement {
+/// Text that can be selected along with the rest of the conversation.
+pub(super) fn text(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    color: Hsla,
+) -> SelectableText {
+    SelectableText::new(id, t).text_style(TextStyleRefinement {
         color: Some(color),
         ..TextStyleRefinement::default()
     })
 }
 
 /// The same in the font for code.
-pub(super) fn mono(marks: &Marks, t: impl Into<SharedString>, color: Hsla) -> Words {
-    marks.words(t).style(TextStyleRefinement {
+pub(super) fn mono(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    color: Hsla,
+) -> SelectableText {
+    SelectableText::new(id, t).text_style(TextStyleRefinement {
         color: Some(color),
         font_family: Some(MONO.into()),
         font_size: Some(px(12.5).into()),
@@ -128,17 +134,10 @@ impl Shell {
                 _ => (t.id, &t.chat),
             };
             let pane = self.panes.entry(front).or_default();
-            let here = at;
             let (at, part) = pane.item(at).unwrap_or((usize::MAX, 0));
             let Some(e) = c.entries.get(at) else {
                 return div().into_any_element();
             };
-            let row = Row {
-                at: here,
-                key: e.key,
-                part,
-            };
-            self.marks.row(talk_area(front), row);
             let piece = pane.part(e.key, part);
             let ends = piece.as_ref().is_none_or(|(_, of)| part + 1 == *of);
             if c.is_shared(at, false) {
@@ -225,15 +224,15 @@ impl Shell {
                         .child(if e.folds() {
                             self.said(e, open, cx)
                         } else {
-                            text(&self.marks, clean(t).into_owned(), l.text).into_any_element()
+                            text(("said", key), clean(t).into_owned(), l.text).into_any_element()
                         }),
                 )
                 .into_any_element(),
             Body::Answer(t) => self.answer(talk, e, t, (0, e.rev), true, cx),
             Body::Thinking(t) => self.thinking(e, t, open, cx),
             Body::Call(c) => self.call(e, c, shown, cx),
-            Body::Note(t) => self.remark("note", l.faint, l.quiet, t),
-            Body::Error(t) => self.remark("warning", l.bad, l.text, t),
+            Body::Note(t) => self.remark(key, "note", l.faint, l.quiet, t),
+            Body::Error(t) => self.remark(key, "warning", l.bad, l.text, t),
             Body::Changed { files, .. } => self.changed(key, files, cx),
             Body::Summary { head, text } => {
                 let row = self.line(key, "note", l.faint, open, cx).child(
@@ -242,7 +241,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(l.quiet)
-                        .child(self.marks.words(head.clone()).leads()),
+                        .child(head.clone()),
                 );
                 let whole =
                     open.then(|| div().pl(px(28.)).child(self.formatted(talk, e, text, cx)));
@@ -250,10 +249,8 @@ impl Shell {
             }
             Body::Pill(p) => self.pill_entry(talk, e, p, open, true, cx),
             Body::Aside { question, answer } => {
-                let asked = without_pastes(question).into_owned();
-                let asked = text(&self.marks, asked, l.accent);
                 let reply = if answer.is_empty() {
-                    text(&self.marks, "…", l.faint).into_any_element()
+                    text(("aside", key), "…", l.faint).into_any_element()
                 } else {
                     self.formatted(talk, e, answer, cx).into_any_element()
                 };
@@ -265,7 +262,11 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(asked)
+                    .child(text(
+                        ("asked", key),
+                        without_pastes(question).into_owned(),
+                        l.accent,
+                    ))
                     .child(reply)
                     .into_any_element()
             }
@@ -484,7 +485,13 @@ impl Shell {
     }
 
     /// Markdown.
-    fn formatted(&mut self, talk: u64, e: &Entry, t: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn formatted(
+        &mut self,
+        talk: u64,
+        e: &Entry,
+        t: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         self.markdown(talk, (e.key, 0), e.rev, t, cx)
     }
 
@@ -496,22 +503,11 @@ impl Shell {
         rev: u64,
         t: &str,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement + use<> {
         let l = self.look;
         let pane = self.panes.entry(talk).or_default();
-        if self.marks.is_asking() {
-            // One that is out of view isn't kept for this.
-            let says = match pane.texts.get(&key).filter(|k| k.rev == rev) {
-                Some(k) => page_text(&k.state, cx),
-                None => plain(t, cx),
-            };
-            self.marks.says(says);
-            return div().into_any_element();
-        }
         let state = pane.text(key, rev, t, cx);
-        let view = TextView::new(&state)
-            // It would mark its text by itself as well.
-            .selectable(false)
+        TextView::new(&state)
             .code_block_actions(move |block, _, _| {
                 let code = block.code();
                 div()
@@ -534,16 +530,7 @@ impl Shell {
                 if url.starts_with("https://") || url.starts_with("http://") {
                     cx.open_url(url);
                 }
-            });
-        let (page, marked) = self.marks.page(&state, view, cx);
-        if let Some(k) = self
-            .panes
-            .get_mut(&talk)
-            .and_then(|p| p.texts.get_mut(&key))
-        {
-            k.mark(marked, l.marked(), cx);
-        }
-        page.into_any_element()
+            })
     }
 
     /// The row of something that folds, up to where its words begin.
@@ -618,19 +605,25 @@ impl Shell {
             .when(open, |e| e.bg(l.raised))
     }
 
-    fn remark(&self, picture: &'static str, color: Hsla, words: Hsla, t: &str) -> AnyElement {
+    fn remark(
+        &self,
+        key: u64,
+        picture: &'static str,
+        color: Hsla,
+        words: Hsla,
+        t: &str,
+    ) -> AnyElement {
         div()
             .flex()
             .gap(px(8.))
             .text_size(px(13.))
             .line_height(px(20.))
             .child(icon(picture, 16.).text_color(color).ml(px(4.)).mt(px(2.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(text(&self.marks, clean(t).into_owned(), words)),
-            )
+            .child(div().flex_1().min_w_0().child(text(
+                ("remark", key),
+                clean(t).into_owned(),
+                words,
+            )))
             .into_any_element()
     }
 
@@ -650,14 +643,12 @@ impl Shell {
                 .truncate()
                 .text_color(l.faint)
                 .italic()
-                .map(|d| {
-                    if open {
-                        d.child("Thinking")
-                    } else if shown.is_empty() {
-                        d.child("Thinking…")
-                    } else {
-                        d.child(self.marks.words(shown).leads())
-                    }
+                .child(if open {
+                    "Thinking".to_owned()
+                } else if shown.is_empty() {
+                    "Thinking…".to_owned()
+                } else {
+                    shown
                 }),
         );
         let whole = open.then(|| {
@@ -671,7 +662,7 @@ impl Shell {
                 .py_1()
                 .text_size(px(13.))
                 .line_height(px(20.))
-                .child(self.marks.words(t).style(look))
+                .child(SelectableText::new(("thought", e.key), t).text_style(look))
         });
         div().child(row).children(whole).into_any_element()
     }
@@ -691,12 +682,12 @@ impl Shell {
         let command = plain_command(&c.args).into_owned();
         let known = matches!(c.tool.as_str(), "read" | "edit" | "write");
         if open && !known && (c.is_shell() || command.chars().count() > 80) {
-            under.push(mono(&self.marks, command, l.text).into_any_element());
+            under.push(mono(("command", key), command, l.text).into_any_element());
         }
         if c.is_diff() {
             return div()
                 .child(row)
-                .child(draw_diff(&self.marks, body, &l))
+                .child(draw_diff(key, body, &l))
                 .into_any_element();
         }
         let most = if open { MOST } else { FEW };
@@ -707,7 +698,7 @@ impl Shell {
                 let more = format!("… {} above", cheaphand_view::lines_of(hidden, &rows));
                 under.push(faint(more, &l));
             }
-            under.push(mono(&self.marks, tail.to_owned(), l.quiet).into_any_element());
+            under.push(mono(("output", key), tail.to_owned(), l.quiet).into_any_element());
         }
         div()
             .child(row)
@@ -777,8 +768,7 @@ impl Shell {
             self.line(key, picture, color, open, cx)
         };
         line.when(!b.verb.is_empty(), |e| {
-            let verb = self.marks.words(b.verb).leads();
-            e.child(div().flex_none().text_color(l.faint).child(verb))
+            e.child(div().flex_none().text_color(l.faint).child(b.verb))
         })
         .child(
             div()
@@ -789,7 +779,7 @@ impl Shell {
                 .when(opens, |e| {
                     e.border_b_1().border_color(l.faint.opacity(0.55))
                 })
-                .child(self.marks.words(b.what.clone()).leads().beside()),
+                .child(b.what.clone()),
         )
         .when(opens, |e| {
             e.child(icon("chevron-right", 11.).text_color(l.faint).ml(px(-4.)))
@@ -810,14 +800,12 @@ impl Shell {
                     () if asks || c.state == CallState::Asking => l.warn,
                     () => l.faint,
                 })
-                .map(|d| {
-                    if asks {
-                        d.child("waits for you")
-                    } else if let (CallState::Running, Some(s)) = (c.state, c.steps.last()) {
-                        d.child(first_line(&plain_command(&s.line()), 200))
-                    } else {
-                        d.child(self.marks.words(b.note.clone()).leads().beside())
-                    }
+                .child(if asks {
+                    "waits for you".to_owned()
+                } else if let (CallState::Running, Some(s)) = (c.state, c.steps.last()) {
+                    first_line(&plain_command(&s.line()), 200)
+                } else {
+                    b.note.clone()
                 }),
         )
     }
@@ -855,10 +843,11 @@ impl Shell {
             .hover(move |s| s.bg(l.raised))
             .on_click(self.sends(move || Action::Changes(key), cx))
             .child(icon("diff", 15.).text_color(l.accent))
-            .child(div().flex_none().child({
-                let t = format!("{} changed", plural(files.len(), "file"));
-                self.marks.words(t).leads()
-            }))
+            .child(
+                div()
+                    .flex_none()
+                    .child(format!("{} changed", plural(files.len(), "file"))),
+            )
             .child(plus_minus(add, del, &l))
             .child(
                 div()
@@ -867,7 +856,7 @@ impl Shell {
                     .truncate()
                     .text_size(px(12.))
                     .text_color(l.faint)
-                    .child(self.marks.words(names.join(", ")).leads().beside()),
+                    .child(names.join(", ")),
             )
             .child(div().flex_none().text_color(l.accent).child("View diff"))
             .into_any_element()
@@ -904,12 +893,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_1()
-            .child(
-                div()
-                    .pb_1()
-                    .text_color(l.quiet)
-                    .child(self.marks.words(head)),
-            )
+            .child(div().pb_1().text_color(l.quiet).child(head))
             .children(parts.iter().map(|p| {
                 div()
                     .flex()
@@ -920,7 +904,7 @@ impl Shell {
                             .w(px(150.))
                             .flex_none()
                             .truncate()
-                            .child(self.marks.words(p.name.clone())),
+                            .child(p.name.clone()),
                     )
                     .child(
                         div()
@@ -928,7 +912,7 @@ impl Shell {
                             .flex_none()
                             .text_right()
                             .text_color(l.quiet)
-                            .child(self.marks.words(count(p.tokens)).beside()),
+                            .child(count(p.tokens)),
                     )
                     .child(
                         div().flex_1().rounded(px(4.)).bg(l.raised).child(
@@ -943,34 +927,23 @@ impl Shell {
             }))
             .when(!profile.is_empty(), |e| {
                 let text = format!("Its prompt and tools are those of the profile \"{profile}\".");
-                e.child(
-                    div()
-                        .pt_1()
-                        .text_color(l.faint)
-                        .child(self.marks.words(text)),
-                )
+                e.child(div().pt_1().text_color(l.faint).child(text))
             })
             .when(!loaded.is_empty(), |e| {
                 let row = |p: &ContextPart| {
                     div()
                         .flex()
                         .gap_3()
-                        .child(
-                            div()
-                                .w(px(260.))
-                                .truncate()
-                                .child(self.marks.words(p.name.clone())),
-                        )
+                        .child(div().w(px(260.)).truncate().child(p.name.clone()))
                         .child(
                             div()
                                 .w(px(56.))
                                 .text_right()
                                 .text_color(l.quiet)
-                                .child(self.marks.words(count(p.tokens)).beside()),
+                                .child(count(p.tokens)),
                         )
                 };
                 let head = "In every request, about:";
-                let head = self.marks.words(head);
                 e.child(div().pt_2().pb_1().text_color(l.quiet).child(head))
                     .children(loaded.iter().map(row))
             })
@@ -987,7 +960,7 @@ impl Shell {
                 .flex_none()
                 .text_right()
                 .text_color(color)
-                .child(self.marks.words(text).beside())
+                .child(text)
         };
         let free = t.free;
         let mut body = div()
@@ -1010,7 +983,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(l.quiet)
-                        .child(self.marks.words(title.clone())),
+                        .child(title.clone()),
                 )
                 // The figures say what they are once.
                 .when(i == 0, |e| {
@@ -1035,19 +1008,18 @@ impl Shell {
                             .truncate()
                             .pl(px(14. * r.depth as f32))
                             .when(r.depth > 0, |e| e.text_color(l.quiet))
-                            .child(self.marks.words(r.name.clone())),
+                            .child(r.name.clone()),
                     )
                     .when(!free, |e| e.child(figure(r.cost.clone(), l.text)))
                     .child(figure(r.input.clone(), l.quiet))
                     .child(figure(r.output.clone(), l.quiet))
             }));
         }
-        body.children(t.remarks.iter().map(|r| {
-            div()
-                .pt_1()
-                .text_color(l.faint)
-                .child(self.marks.words(r.clone()))
-        }))
+        body.children(
+            t.remarks
+                .iter()
+                .map(|r| div().pt_1().text_color(l.faint).child(r.clone())),
+        )
     }
 }
 
@@ -1060,7 +1032,7 @@ fn faint(t: String, l: &Look) -> AnyElement {
 }
 
 /// A diff, with lines of a kind that follow each other in one piece.
-fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
+fn draw_diff(key: u64, diff: &str, l: &Look) -> impl IntoElement + use<> {
     const HEADERS: [&str; 7] = [
         "new file",
         "deleted file",
@@ -1113,7 +1085,8 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
     }
     let more = lines.count();
     let l = *l;
-    let shown = pieces.into_iter().enumerate().map(|(i, (kind, t))| {
+    let shown = pieces.into_iter().enumerate().map(move |(i, (kind, t))| {
+        let id = SharedString::from(format!("diff-{key}-{i}"));
         let (color, ground) = match kind {
             Kind::Name => (l.text, None),
             Kind::Hunk => (l.accent, None),
@@ -1136,12 +1109,11 @@ fn draw_diff(marks: &Marks, diff: &str, l: &Look) -> impl IntoElement + use<> {
                     font_weight: Some(FontWeight::BOLD),
                     ..HighlightStyle::default()
                 };
-                mono(marks, t, color).looks([(bold, look)])
+                mono(id, t, color).highlights([(bold, look)])
             } else {
-                mono(marks, t, color)
+                mono(id, t, color)
             })
     });
-    let shown: Vec<_> = shown.collect();
     div()
         .ml(px(28.))
         .mt_1()

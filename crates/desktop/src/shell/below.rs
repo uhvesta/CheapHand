@@ -3,7 +3,7 @@
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
 use cheaphand_view::{Asked, Chat, Item, Menu, Pick, Subject, plain_command};
-use gpui::base::Input;
+use gpui::base::{Input, SelectableText};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
@@ -16,7 +16,6 @@ use super::{Shell, icon};
 use crate::desk::{Action, Do};
 use crate::look::{Look, MONO};
 use crate::machines::short;
-use crate::marks::{Row, Scroll};
 
 /// Most lines of a list in view.
 const LIST: usize = 9;
@@ -632,9 +631,7 @@ impl Shell {
                 (format!("A question for you{on}"), text.clone(), "", false)
             }
         };
-        let area = ("asked", u64::from(self.at_beside));
-        self.marks.row(area, Row::default());
-        let body = self.markable(area, Scroll::Nothing, self.marks.words(body), cx);
+        let body = SelectableText::new("asked", body);
         let body = div()
             .id("asked-body")
             .max_h(px(ASKED))

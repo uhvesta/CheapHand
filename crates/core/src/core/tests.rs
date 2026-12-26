@@ -1110,8 +1110,8 @@ fn a_model_for_planning_only_has_no_say_in_the_profile() {
 fn a_profile_that_cant_be_used_stops_the_session() {
     let p = with_copilot("wee", &[("wee", true)], |c| {
         let mut all = Profiles::default();
-        all.ways.profiles.retain(|x| x.name != "full");
-        all.ways.profiles[0].models = vec!["other".into()];
+        all.list.retain(|x| x.name != "full");
+        all.list[0].models = vec!["other".into()];
         c.opts.profiles = all.into();
     });
     assert!(!p.fx.open);

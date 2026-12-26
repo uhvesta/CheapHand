@@ -19,8 +19,8 @@ use crate::config::write_whole;
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or `side` or
-    /// `intent` for a chat beside it.
+    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or the kind of a
+    /// chat beside it, such as `side` or `intent`.
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
@@ -29,7 +29,7 @@ pub struct Origin {
 impl Origin {
     /// Whether it is a chat beside a session, which is in no list of them.
     pub fn is_beside(&self) -> bool {
-        matches!(self.how.as_str(), "side" | "intent")
+        !matches!(self.how.as_str(), "" | "fork" | "rewind" | "agent")
     }
 }
 
@@ -39,6 +39,9 @@ pub struct SessionInfo {
     #[serde(skip)]
     pub id: String,
     pub cwd: PathBuf,
+    /// The folder with what it is about, where it doesn't work in that itself.
+    #[serde(skip_serializing_if = "none")]
+    pub about: PathBuf,
     pub title: String,
     pub model: String,
     pub effort: String,
@@ -64,6 +67,10 @@ pub struct SessionInfo {
     /// Its record, if that can't be read, and then little of the rest is known.
     #[serde(skip)]
     pub damaged: Option<PathBuf>,
+}
+
+fn none(at: &Path) -> bool {
+    at.as_os_str().is_empty()
 }
 
 impl SessionInfo {

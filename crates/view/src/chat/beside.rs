@@ -7,7 +7,7 @@ use cheaphand_text::plural;
 use super::ask::origin_of;
 use super::{Ask, Chat};
 use crate::commands::Builtin;
-use crate::intent::{Side, side_wanted};
+use crate::intent::Side;
 use crate::menu::{Item, Menu, Pick};
 
 /// Commands that a chat beside a session has no use for.
@@ -81,7 +81,7 @@ impl Chat {
             }
             "side" if own(Side::Chat) && rest.is_empty() => self.ask_beside(true),
             "side" if own(Side::Chat) => {
-                let w = side_wanted(&format!("/side {rest}"));
+                let w = self.wants_side(&format!("/side {rest}"));
                 match w {
                     Some(w) if w.anew => self.begin_anew(&w.text),
                     _ => self.send(Command::Prompt {
@@ -94,7 +94,9 @@ impl Chat {
                 text: rest.to_owned(),
                 queue: false,
             }),
-            "intent" if side_wanted(&format!("/intent {rest}")).is_none() => self.name_intent(rest),
+            "intent" if self.wants_side(&format!("/intent {rest}")).is_none() => {
+                self.name_intent(rest)
+            }
             "intent" if own(Side::Intent) && rest.is_empty() => self.ask_beside(true),
             _ => return false,
         }

@@ -109,8 +109,14 @@ pub struct Start {
     /// with that. Such a session is worth keeping though nothing was said in it.
     pub title: String,
     pub hears: String,
-    /// `side` or `intent` for a chat beside the session `maker`. One that is resumed knows.
+    /// The kind of a chat beside the session `maker`, such as `side` or `intent`. One that is resumed
+    /// knows.
     pub side: String,
+    /// It is asked about one thing, which its first message says, so it hears less of that session.
+    pub brief: bool,
+    /// The folder with what it is about, where it doesn't work in that itself. One that is resumed
+    /// knows.
+    pub about: PathBuf,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -264,14 +270,24 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     }
     make_home(&user.home);
     name_program(&user.home, &mut s.env);
-    let mut kit = Kit::gather(&user, &s.env, &s.cwd);
-    let root = kit.place.root().to_owned();
-    let c = kit.settings.take().unwrap_or(user);
     let known = if s.resume.is_empty() {
         None
     } else {
-        load_session(&c.home, &s.resume)
+        load_session(&user.home, &s.resume)
     };
+    if let Some(k) = known.as_ref().filter(|_| s.about.as_os_str().is_empty()) {
+        s.about.clone_from(&k.about);
+    }
+    let about = Some(&s.about)
+        .filter(|a| !a.as_os_str().is_empty())
+        .cloned();
+    let mut kit = Kit::gather(&user, &s.env, about.as_ref().unwrap_or(&s.cwd));
+    kit.away = about.is_some().then(|| s.cwd.clone());
+    let root = match &about {
+        Some(_) => s.cwd.clone(),
+        None => kit.place.root().to_owned(),
+    };
+    let c = kit.settings.take().unwrap_or(user);
     let config = c.path();
     let config = config.display();
     let program = find_runtime(&c, &s.env).ok_or_else(|| {
@@ -320,11 +336,38 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         }));
     }
     let of_agent = kind.as_ref().map(|k| k.model.clone()).unwrap_or_default();
-    let model = [&s.model, &old.model, &of_agent, &c.model, &s.like.0]
-        .into_iter()
-        .find(|m| !m.is_empty())
-        .cloned()
-        .unwrap_or_default();
+    // What a new chat of its kind begins with, whoever opens it.
+    let led = match (&known, &s.profile, &s.side) {
+        (Some(_), ..) => None,
+        (_, p, side) if p.is_empty() && side.is_empty() => None,
+        (_, p, side) => {
+            let name = if p.is_empty() { side } else { p };
+            let p = kit.profiles.get(name).map_err(CantStart)?;
+            if beside && s.about.as_os_str().is_empty() && !p.offered.in_chats() {
+                return Err(CantStart(format!(
+                    "@{name} answers comments on a change. Begin one there with it."
+                )));
+            }
+            Some(p.clone())
+        }
+    };
+    let of_kind_of_chat = led.as_ref().map(|p| p.model.clone()).unwrap_or_default();
+    let (first, second) = match beside {
+        true => (&s.like.0, &c.model),
+        false => (&c.model, &s.like.0),
+    };
+    let model = [
+        &s.model,
+        &old.model,
+        &of_agent,
+        &of_kind_of_chat,
+        first,
+        second,
+    ]
+    .into_iter()
+    .find(|m| !m.is_empty())
+    .cloned()
+    .unwrap_or_default();
     if provider.is_some() && model.is_empty() {
         return Err(CantStart(format!(
             "With a \"provider\" of your own, name the \"model\" too, in {config} or with --model."
@@ -335,7 +378,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         s.effort.clone()
     } else if known.is_some() && model == old.model {
         old.effort.clone()
-    } else if [&s.model, &of_agent, &c.model].iter().all(|m| m.is_empty()) && !s.like.0.is_empty() {
+    } else if let Some(p) = led
+        .as_ref()
+        .filter(|p| !p.model.is_empty() && p.model == model)
+    {
+        p.effort.clone()
+    } else if s.model.is_empty() && of_agent.is_empty() && !s.like.0.is_empty() && s.like.0 == model
+    {
         s.like.1.clone()
     } else if s.model.is_empty() || s.model == c.model {
         c.effort.clone()
@@ -374,12 +423,17 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         &s.profile
     };
+    // One that others only change for some models is a kind of chat, and those hold for it.
+    let kind_of_chat = match &led {
+        Some(p) if p.leads() && p.name != FIRST => p.name.clone(),
+        _ => String::new(),
+    };
     if !s.profile.is_empty() {
         profiles.fix(&s.profile);
     }
     let wrong = |why: String| CantStart(why);
     profiles.check().map_err(wrong)?;
-    let own_profile = if kept.is_empty() {
+    let own_profile = if kept.is_empty() || !kind_of_chat.is_empty() {
         None
     } else {
         let p = profiles.get(kept).map_err(|why| {
@@ -396,6 +450,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let opts = CoreOptions {
         home: c.home.clone(),
         profiles: Arc::new(profiles),
+        kind: kind_of_chat,
+        free_effort: known.is_none() && s.effort.is_empty(),
         prompts: Arc::new(Prompts::gather(&c, &kit, &Facts::now())),
         role: of_kind(kind.as_ref()),
         bash_timeout: c.bash_timeout,
@@ -436,6 +492,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     core.named = old.named || !core.hears.is_empty();
     core.ground = Ground {
         cwd: s.cwd.clone(),
+        about,
         user_home: c.user_home.clone(),
         roots: [vec![root.clone()], s.dirs.clone()].concat(),
         trusted: kit.place.trusted,
@@ -455,6 +512,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             main: s.maker.clone(),
             title: main.title,
             intent: s.side == "intent",
+            brief: s.brief,
         });
     } else if known.is_some() {
         core.recall_intent();
@@ -536,7 +594,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     for text in kit.notes.iter().filter(|_| !beside) {
         let _ = out.send(Event::Note { text: text.clone() }.into());
     }
-    for b in kit.profiles.all_broken() {
+    for b in &kit.profiles.broken {
         // One that was picked would have stopped the start.
         let text = format!("{b}, so it isn't used.");
         let _ = out.send(Event::Note { text }.into());
@@ -1054,6 +1112,7 @@ impl Engine {
         let info = SessionInfo {
             id: core.session.clone(),
             cwd: core.ground.cwd.clone(),
+            about: core.ground.about.clone().unwrap_or_default(),
             title: core.title.clone(),
             model: using.model,
             effort: using.effort,

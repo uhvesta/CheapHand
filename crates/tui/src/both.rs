@@ -249,7 +249,7 @@ impl Both {
         let c = &mut self.main.chat;
         if c.session.is_empty() || c.ended {
             c.flash("The session isn't open yet. Try again in a moment.");
-            let line = format!("/{} {}", w.side.name(), w.text);
+            let line = w.line();
             return self.main.fill(line.trim());
         }
         self.close();
@@ -408,9 +408,10 @@ impl Both {
 
     fn draw_side(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
         let p = self.pane.as_mut()?;
-        let (name, about) = match p.side {
-            Side::Chat => ("Side chat", "The session doesn't see it"),
-            Side::Intent => ("Intent", "/intent pin holds the session to it"),
+        let name = p.side.title();
+        let about = match p.side {
+            Side::Intent => "/intent pin holds the session to it",
+            _ => "The session doesn't see it",
         };
         let mut l = Line::of(format!(" {name}"), Look::of(Ink::Accent).bold());
         let earlier = match p.screen.chat.earlier().count() {

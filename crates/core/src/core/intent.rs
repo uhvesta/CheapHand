@@ -54,6 +54,8 @@ pub(crate) struct Beside {
     pub title: String,
     /// It works out the intent of that session.
     pub intent: bool,
+    /// Its first message says all that it is about.
+    pub brief: bool,
 }
 
 /// The file with what was said in the session that the chat `id` is beside.
@@ -272,13 +274,22 @@ impl Core {
             );
             if said.trim().is_empty() {
                 text.push_str(" Nothing was said there yet.");
+            } else if b.brief {
+                text.push_str(&format!(
+                    " What was said there is in {}, {lines} lines. Search it where the reason for something may have been told.",
+                    at.display()
+                ));
             } else {
                 let tail = end_of(&said).replace(BEGIN, "< intent>");
                 text.push_str(&format!(" What was said there is in {}, {lines} lines, kept up to date; search it, or read the part you need. This is its end, without what the tools gave:\n\n{tail}", at.display()));
             }
-            text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
+            // The prompts of these say it.
+            let told = self.profile.as_ref();
+            if !told.is_some_and(|p| matches!(p.kind.as_str(), "ask" | "side" | "intent")) {
+                text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
+            }
             if b.intent {
-                text.push_str(" The user wants to work out with you what they really want of that session, their intent. Ask about what isn't clear, one or two questions at a time, and say so where something doesn't fit. As soon as you can, and each time it changes, end your answer with the whole of it in such a block, which they can pin to that session:\n\n```intent\nWhat: …\nWhy: …\nDone when: …\nLeave alone: …\n```\n\nKeep it short and plain, and leave out a line that would say nothing.");
+                text.push_str(" The user wants to work out with you what they really want of that session, their intent. As soon as you can, and each time it changes, end your answer with the whole of it in such a block, which they can pin to that session:\n\n```intent\nWhat: …\nWhy: …\nDone when: …\nLeave alone: …\n```\n\nKeep it short and plain, and leave out a line that would say nothing.");
             }
             out.push(text);
         } else if lines != self.said_lines {

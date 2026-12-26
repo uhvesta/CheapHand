@@ -83,6 +83,8 @@ impl Engine {
             questions: false,
             sessions: false,
             child: true,
+            kind: String::new(),
+            free_effort: false,
             shared_tokens: Vec::new(),
             ..self.core.opts.clone()
         };

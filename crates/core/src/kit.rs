@@ -22,6 +22,8 @@ use crate::skills::{Skill, SkillFrom, find_skills, names_in};
 #[derive(Debug, Clone)]
 pub struct Kit {
     pub place: Place,
+    /// Where the chat works, if that isn't in the project that it is about.
+    pub(crate) away: Option<PathBuf>,
     pub plugins: Vec<Plugin>,
     pub skills: Vec<Skill>,
     /// Plugins that are there and switched off, and skills.
@@ -126,6 +128,7 @@ impl Kit {
             changed,
             notes,
             place,
+            away: None,
         }
     }
 
@@ -312,10 +315,10 @@ mod tests {
         };
         let prompt_of = |c: &Config, k: &Kit| {
             let p = k.profiles.get("lean").unwrap().clone();
-            let tools = crate::toolset::Toolset::of(&p, &k.profiles.ways.tools, true, true, &[]);
+            let tools = crate::toolset::Toolset::of(&p, &k.profiles.tools, true, true, &[]);
             crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools)
         };
-        assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.ways.tools.is_empty());
+        assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.tools.is_empty());
 
         c.trust(&root).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));

@@ -7,12 +7,10 @@ use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
 
-use super::copying::talk_area;
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::beside::{Beside, Stands, What};
 use crate::desk::{Action, Do, Talk};
-use crate::marks::Scroll;
 
 impl Shell {
     #[allow(
@@ -105,6 +103,7 @@ impl Shell {
         let hint = match b.what {
             What::Side => "Ask about this session",
             What::Intent => "Say what you want",
+            What::Kind(_) => "Ask here",
             What::Agent(_) => "Message this sub-agent",
         };
         self.words
@@ -132,6 +131,7 @@ impl Shell {
             let (title, about) = match &b.what {
                 What::Side => ("Side chat".to_owned(), "This session doesn't see it"),
                 What::Intent => ("Intent".to_owned(), "This session sees it once you pin it"),
+                What::Kind(s) => (s.title(), "This session doesn't see it"),
                 What::Agent(call) => {
                     let k = t.kid(call)?;
                     let above = k.above.as_deref();
@@ -185,12 +185,7 @@ impl Shell {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(self.markable(
-                    talk_area(b.id),
-                    Scroll::List(state.clone()),
-                    list(state, entries).size_full(),
-                    cx,
-                ))
+                .child(list(state, entries).size_full())
                 .child(bar);
             // What it has to say for a moment, or while it can't be asked anything.
             let says = b.chat.flashed().is_some() || b.chat.compacting;

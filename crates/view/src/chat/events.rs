@@ -25,6 +25,12 @@ fn grow(output: &mut String, text: &str) {
     }
 }
 
+/// Whether what happened did so in a chat of another kind, which answers a comment, and in no
+/// sub-agent.
+fn is_chat(id: &str) -> bool {
+    id.starts_with('@')
+}
+
 impl Chat {
     pub fn happened(&mut self, session: &str, h: Happened) {
         if session != self.session {
@@ -174,8 +180,11 @@ impl Chat {
         }
     }
 
-    /// The task of the sub-agent that the call `id` started.
-    pub fn task_of(&self, id: &str) -> Option<&str> {
+    /// The task of the sub-agent that the call `id` started, or the kind of chat that `@id` is.
+    pub fn task_of<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if is_chat(id) {
+            return Some(id);
+        }
         let c = self.entries[self.agent_at(id)?].call()?;
         if c.id == id {
             Some(&c.args)
@@ -250,10 +259,34 @@ impl Chat {
                             edits,
                         },
                     },
-                    &format!("The sub-agent {who} asks: run {tool}? {detail}"),
+                    &if is_chat(id) {
+                        format!("{who} asks: run {tool}? {detail}")
+                    } else {
+                        format!("The sub-agent {who} asks: run {tool}? {detail}")
+                    },
                 );
             }
             Event::Settled { id, allowed } => self.settled(&id, allowed),
+            Event::Question {
+                id: q,
+                text,
+                choices,
+            } => {
+                let subject = Subject::Question {
+                    text: text.clone(),
+                    choices,
+                };
+                let agent = Some(id.to_owned());
+                self.asked(
+                    Asked {
+                        id: q,
+                        agent,
+                        subject,
+                    },
+                    &text,
+                );
+            }
+            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
             // What it says later is no longer the answer that was given.
             Event::Answer { text } => self.change_call(id, |c| {
                 if c.state == CallState::Running {
@@ -778,7 +811,9 @@ impl Chat {
         }
         self.busy = false;
         self.compacting = false;
-        self.questions.clear();
+        // A chat that answers a comment goes on by itself.
+        self.questions
+            .retain(|q| q.agent.as_deref().is_some_and(is_chat));
         if !aborted {
             self.over();
         }

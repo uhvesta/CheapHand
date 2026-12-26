@@ -1320,14 +1320,8 @@ async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
         first.contains("Counted to 6000.") && !first.contains("2999") && first.len() < 4_500,
         "{first}"
     );
-    let main_tools = r.w.model.asked()[0]["tools"].clone();
-    let side_tools = r.w.model.asked().last().unwrap()["tools"].clone();
     println!("whole {whole}, side {}", first.len());
     assert!(first.len() < whole, "{} of {whole}", first.len());
-    assert_eq!(
-        main_tools.as_array().map(Vec::len),
-        side_tools.as_array().map(Vec::len)
-    );
 
     // It can look up the rest without a question.
     f.say(&o.session, "was 2999 there?").await;

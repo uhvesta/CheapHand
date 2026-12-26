@@ -572,6 +572,7 @@ impl Engine {
         let info = SessionInfo {
             id: b.id.clone(),
             cwd: core.ground.cwd.clone(),
+            about: core.ground.about.clone().unwrap_or_default(),
             title: b.title,
             model: using.model,
             effort: using.effort,

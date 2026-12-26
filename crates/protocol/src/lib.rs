@@ -29,8 +29,8 @@ pub use event::{
 };
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use notes::{
-    NoteChange, RbThread, Said, Side, Spot, Stands, Thread, note_ids, note_message, read_answers,
-    read_notes,
+    Addressed, NoteChange, RbThread, Said, Side, Spot, Stands, Thread, addressed, note_ids,
+    note_message, question_message, read_answers, read_notes,
 };
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use spending::{AgentUse, ModelUse, Parts, SessionUse, Spending, Tally};

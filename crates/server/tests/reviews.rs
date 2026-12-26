@@ -351,6 +351,43 @@ async fn a_review_without_review_base_and_a_damaged_one_are_spoken_of() {
         .await;
 }
 
+/// Opens a review with the real program.
+fn begun() -> String {
+    format!(
+        "git init -qb main && git config user.name Jeff && git config user.email a@b.c && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt; {}",
+        send(
+            "Count on",
+            "**What:** more\\n**Why:** a\\n**Approach:** b\\n**Tested:** c",
+            1
+        )
+    )
+}
+
+/// Has the user comment there. It isn't new any more: it is made beside the file and then put in its
+/// place at once.
+fn says_there(text: &str, how: &str) -> String {
+    format!(
+        "cd $HOME; for i in 1 2 3 4 5 6 7 8 9; do [ -e .rb/state.json ] && break; sleep 0.3; done; \
+         rm -rf aside && cp -r .rb aside && cd work && env -u RB_AGENT_SESSION RB_HOME=$HOME/aside rb {how} '{text}' --in 1 && \
+         sed -E 's/\"at\": 1[0-9]+/\"at\": 5/' $HOME/aside/state.json > $HOME/.rb/new && mv $HOME/.rb/new $HOME/.rb/state.json"
+    )
+}
+
+/// All that is said to the only comment there.
+fn thread(r: &Rig) -> Vec<String> {
+    let state: Value = serde_json::from_str(&r.w.read(".rb/state.json")).unwrap_or_default();
+    let c = &state["reviews"][0]["comments"][0];
+    let all = std::iter::once(c).chain(c["replies"].as_array().into_iter().flatten());
+    all.filter_map(|s| {
+        Some(format!(
+            "{}: {}",
+            s["author"].as_str()?,
+            s["body"].as_str()?
+        ))
+    })
+    .collect()
+}
+
 /// The same with the real program, where `CHEAPHAND_TEST_RB` names one.
 #[tokio::test]
 async fn the_real_review_base_has_the_whole_thread() {
@@ -358,29 +395,13 @@ async fn the_real_review_base_has_the_whole_thread() {
         eprintln!("Not tested: $CHEAPHAND_TEST_RB isn't set.");
         return;
     };
-    let begin = format!(
-        "git init -qb main && git config user.name Jeff && git config user.email a@b.c && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt; {}",
-        send(
-            "Count on",
-            "**What:** more\\n**Why:** a\\n**Approach:** b\\n**Tested:** c",
-            1
-        )
-    );
-    // A comment that isn't new any more, made beside the file and then put in its place at once.
-    let says = |text: &str, how: &str| {
-        format!(
-            "cd $HOME; for i in 1 2 3 4 5 6 7 8 9; do [ -e .rb/state.json ] && break; sleep 0.3; done; \
-             rm -rf aside && cp -r .rb aside && cd work && env -u RB_AGENT_SESSION RB_HOME=$HOME/aside rb {how} '{text}' --in 1 && \
-             sed -E 's/\"at\": 1[0-9]+/\"at\": 5/' $HOME/aside/state.json > $HOME/.rb/new && mv $HOME/.rb/new $HOME/.rb/state.json"
-        )
-    };
     let script = Script::new([
-        bash(&begin),
-        bash(&says("why two?", "comment a.txt:2")),
+        bash(&begun()),
+        bash(&says_there("why two?", "comment a.txt:2")),
         cheaphand_testkit::says("There."),
         cheaphand_testkit::says("[#1] Because it follows one."),
         cheaphand_testkit::says("Fine."),
-        bash(&says("and three?", "reply 1")),
+        bash(&says_there("and three?", "reply 1")),
         cheaphand_testkit::says("Hm."),
         cheaphand_testkit::says("[#1] Later."),
     ]);
@@ -392,19 +413,6 @@ async fn the_real_review_base_has_the_whole_thread() {
     };
     let Some(mut r) = Rig::with(script, theirs).await else {
         return;
-    };
-    let thread = |r: &Rig| -> Vec<String> {
-        let state: Value = serde_json::from_str(&r.w.read(".rb/state.json")).unwrap_or_default();
-        let c = &state["reviews"][0]["comments"][0];
-        let all = std::iter::once(c).chain(c["replies"].as_array().into_iter().flatten());
-        all.filter_map(|s| {
-            Some(format!(
-                "{}: {}",
-                s["author"].as_str()?,
-                s["body"].as_str()?
-            ))
-        })
-        .collect()
     };
     r.say("go").await;
     r.until(|e| matches!(e, Event::Idle { .. })).await;
@@ -427,4 +435,69 @@ async fn the_real_review_base_has_the_whole_thread() {
     }
     let more = ["Jeff: and three?", "CheapHand: Later."];
     assert_eq!(thread(&r), [want, more].concat());
+}
+
+/// A question that is written there is answered there, and only what is for the agent comes to it.
+#[tokio::test]
+async fn the_real_review_base_can_be_asked() {
+    let Ok(rb) = std::env::var("CHEAPHAND_TEST_RB") else {
+        eprintln!("Not tested: $CHEAPHAND_TEST_RB isn't set.");
+        return;
+    };
+    let script = Script::new([
+        bash(&begun()),
+        bash(&says_there("@ask why two?", "comment a.txt:2")),
+        cheaphand_testkit::says("There."),
+        bash(&says_there("then say three", "reply 1")),
+        cheaphand_testkit::says("Hm."),
+        cheaphand_testkit::says("[#1] Done."),
+    ])
+    .when(
+        "am reviewing",
+        [cheaphand_testkit::says("Because it follows one.")],
+    );
+    let bin = std::path::PathBuf::from(rb);
+    let theirs = move |_: &World, mut env: Env| {
+        let path = format!("{}:{}", bin.parent().unwrap().display(), env["PATH"]);
+        env.insert("PATH".into(), path);
+        env
+    };
+    let Some(mut r) = Rig::with(script, theirs).await else {
+        return;
+    };
+    let long = async |r: &Rig, n: usize| {
+        for _ in 0..1000 {
+            if thread(r).len() >= n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    r.say("go").await;
+    long(&r, 2).await;
+    let asked = [
+        "Jeff: @ask why two?",
+        "CheapHand @ask: Because it follows one.",
+    ];
+    assert_eq!(thread(&r), asked);
+    let question = r.w.model.asked();
+    let question = question.iter().map(Value::to_string);
+    let question = question.filter(|q| q.contains("why two?") && q.contains("am reviewing"));
+    let question = question.collect::<Vec<_>>().join("\n");
+    for part in [
+        "Its title: Count on",
+        "In review-base: review 1",
+        "/.rb/state.json",
+    ] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+    r.say("on").await;
+    long(&r, 4).await;
+    let then = ["Jeff: then say three", "CheapHand: Done."];
+    assert_eq!(thread(&r), [asked, then].concat());
+    let got = r.w.model.last("user", None);
+    assert!(
+        got.contains("(@ask answered: Because it follows one.)\nthen say three"),
+        "{got}"
+    );
 }

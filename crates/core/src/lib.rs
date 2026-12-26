@@ -44,7 +44,7 @@ mod worktree;
 pub use crate::core::{keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
-pub use checkout::{checkouts, count_changes, review};
+pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{
     Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
 };

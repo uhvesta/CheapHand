@@ -1,8 +1,12 @@
-//! Profiles: how a session treats its model. Each is a Markdown file whose text is the system
-//! prompt and whose front matter names the tools, who looks after the context and the models it is
-//! for. Two are built in, and a file of the user's can add one or take the place of either.
+//! Profiles: how a chat treats its model. Each is a Markdown file whose text is the system prompt
+//! and whose front matter names the tools, who looks after the context and the models it is for.
 //!
-//! The model that a session starts with picks the profile, and the session keeps it, so that a
+//! There is one for each kind of chat: a session, a chat beside it, one that works out an intent, one
+//! that answers questions, and those that the user adds. A profile with `models` is what its kind
+//! goes by with those. A file of the user's can add one, take the place of another, or say only what
+//! is different in it.
+//!
+//! The model that a chat starts with picks among those of its kind, and the chat keeps it, so that a
 //! switch of models doesn't change what the conversation rests on.
 
 use std::collections::BTreeMap;
@@ -20,15 +24,24 @@ use crate::json::Json;
 use crate::skills::{names_in, split_front};
 use crate::text::one_line;
 
-/// The profile of sessions from before there were any.
-pub(crate) const FIRST: &str = "full";
+/// The profile of sessions from before there were any. It also names the kind of chat that a session
+/// is.
+pub const FIRST: &str = "full";
+/// What users call that kind.
+const MAIN: &str = "main";
 /// Stands for every model that is small, in a profile's `models`.
 const SMALL: &str = "small";
 
-const BUILT_IN: [(&str, &str); 2] = [
+const BUILT_IN: [(&str, &str); 5] = [
     ("lean", include_str!("../profiles/lean.md")),
     ("full", include_str!("../profiles/full.md")),
+    ("side", include_str!("../profiles/side.md")),
+    ("intent", include_str!("../profiles/intent.md")),
+    ("ask", include_str!("../profiles/ask.md")),
 ];
+
+/// How many profiles may start from one another in a row.
+const DEEP: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
@@ -45,10 +58,55 @@ pub struct Profile {
     pub meter: bool,
     /// The system prompt, with `{context}` and `{tools}` still in it.
     pub prompt: String,
+    /// The kind of chat that it is for: the name of another one, or its own.
+    pub kind: String,
+    /// The one that it only changes, or nothing for one that stands by itself.
+    pub of: String,
+    /// The model that a new chat of this kind begins with, and how hard it thinks.
+    pub model: String,
+    pub effort: String,
+    /// What it isn't told of.
+    pub without: Vec<Told>,
+    /// Where one can start a chat of this kind.
+    pub offered: Offered,
+    /// Which of the places it is from decides, the first being the user's own.
+    pub(crate) place: usize,
     /// Where it is from; nowhere for one that is built in.
     pub path: Option<PathBuf>,
     /// The whole file, to copy.
     pub source: String,
+}
+
+/// What a system prompt goes on with after the text of its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Told {
+    /// The list of skills.
+    Skills,
+    /// What `AGENTS.md` and the like say.
+    Instructions,
+}
+
+/// Where a kind of chat is there to be picked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Offered {
+    /// Beside a session.
+    Chat,
+    /// For a comment on a change, to answer it.
+    Review,
+    #[default]
+    Both,
+}
+
+impl Offered {
+    pub fn in_chats(self) -> bool {
+        self != Self::Review
+    }
+
+    pub fn in_reviews(self) -> bool {
+        self != Self::Chat
+    }
 }
 
 /// A profile or a tool whose file can't be used.
@@ -60,38 +118,61 @@ pub struct Broken {
     pub why: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Head {
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    models: Words,
-    tools: Words,
-    #[serde(default)]
-    context: Context,
+    of: Option<String>,
+    description: Option<String>,
+    models: Option<Words>,
+    tools: Option<Words>,
+    context: Option<Context>,
     meter: Option<bool>,
+    model: Option<String>,
+    effort: Option<String>,
+    without: Option<Tolds>,
+    offered: Option<Offered>,
+}
+
+/// A profile as its file has it.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub name: String,
+    head: Head,
+    /// Empty where the file leaves it out.
+    prompt: String,
+    path: Option<PathBuf>,
+    source: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum Tolds {
+    One(Told),
+    List(Vec<Told>),
+}
+
+impl Tolds {
+    fn list(&self) -> Vec<Told> {
+        match self {
+            Self::One(t) => vec![*t],
+            Self::List(l) => l.clone(),
+        }
+    }
 }
 
 /// One text with commas, or a list.
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 enum Words {
     One(String),
     List(Vec<String>),
 }
 
-impl Default for Words {
-    fn default() -> Self {
-        Self::List(Vec::new())
-    }
-}
-
 impl Words {
-    fn list(self) -> Vec<String> {
+    fn list(&self) -> Vec<String> {
         let list = match self {
             Self::One(t) => t.split(',').map(str::to_owned).collect(),
-            Self::List(l) => l,
+            Self::List(l) => l.clone(),
         };
         list.iter()
             .map(|w| w.trim().to_owned())
@@ -100,24 +181,52 @@ impl Words {
     }
 }
 
-#[derive(Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Context {
-    #[default]
     Kept,
     Edited,
 }
 
-impl Profile {
+impl Draft {
     fn read(name: &str, text: &str, path: Option<PathBuf>) -> Result<Self, String> {
         let (front, prompt) = split_front(text).ok_or(
             "it has to begin with --- and lines such as \"tools: bash, edit\", closed by another ---",
         )?;
-        let head: Head = serde_yaml_ng::from_str(front.text()).map_err(|e| e.to_string())?;
-        let edited = head.context == Context::Edited;
-        if prompt.is_empty() {
-            return Err("the system prompt is missing after the second ---".to_owned());
+        let mut head: Head = if front.text().trim().is_empty() {
+            Head::default()
+        } else {
+            serde_yaml_ng::from_str(front.text()).map_err(|e| e.to_string())?
+        };
+        if head.of.as_deref() == Some(MAIN) {
+            head.of = Some(FIRST.to_owned());
         }
+        Ok(Self {
+            name: name.to_owned(),
+            head,
+            prompt,
+            path,
+            source: text.to_owned(),
+        })
+    }
+
+    /// The one that it only changes.
+    fn base(&self) -> Option<&str> {
+        let part = self.head.tools.is_none() || self.prompt.is_empty();
+        let named = self.head.of.as_deref();
+        named.or(part.then_some(self.name.as_str()))
+    }
+
+    /// The whole of it, with what `base` has where it says nothing itself. `place` is its own.
+    fn over(&self, base: Option<Profile>, place: usize) -> Result<Profile, String> {
+        let h = &self.head;
+        let again = base.as_ref().is_some_and(|b| b.name == self.name);
+        let b = base.unwrap_or_default();
+        let edited = h.context.map_or(b.edited, |c| c == Context::Edited);
+        let or = |own: &Option<String>, b: &String| own.clone().unwrap_or_else(|| b.clone());
+        let prompt = Some(&self.prompt)
+            .filter(|p| !p.is_empty())
+            .unwrap_or(&b.prompt);
         if edited != prompt.contains("{context}") {
             return Err(if edited {
                 "with \"context: edited\" the prompt has to tell the model of its file, as {context}"
@@ -126,17 +235,68 @@ impl Profile {
             }
             .to_owned());
         }
-        Ok(Self {
-            name: name.to_owned(),
-            description: one_line(&head.description),
-            models: head.models.list(),
-            tools: head.tools.list(),
+        let models = h.models.as_ref().map(Words::list);
+        let kind = if again || (!b.kind.is_empty() && models.is_some()) {
+            b.kind.clone()
+        } else if models.is_some() {
+            FIRST.to_owned()
+        } else {
+            self.name.clone()
+        };
+        if models.is_some() && again && kind == self.name && kind != FIRST {
+            return Err(format!(
+                "it is for every model. For some of them write another file, with \"of: {kind}\" and \"models\""
+            ));
+        }
+        Ok(Profile {
+            name: self.name.clone(),
+            description: match &h.description {
+                Some(d) => one_line(d),
+                None => b.description.clone(),
+            },
+            // One that is only changed stays where it was among the others.
+            place: if again && models.is_none() {
+                b.place
+            } else {
+                place
+            },
+            models: match models {
+                Some(m) => m,
+                None if again => b.models.clone(),
+                None => Vec::new(),
+            },
+            tools: h.tools.as_ref().map_or(b.tools, Words::list),
+            meter: h.meter.unwrap_or(match h.context {
+                None if !b.name.is_empty() => b.meter,
+                _ => edited,
+            }),
             edited,
-            meter: head.meter.unwrap_or(edited),
-            prompt,
-            path,
-            source: text.to_owned(),
+            prompt: prompt.clone(),
+            kind,
+            of: self.base().unwrap_or_default().to_owned(),
+            model: or(&h.model, &b.model).trim().to_owned(),
+            effort: or(&h.effort, &b.effort).trim().to_owned(),
+            without: h.without.as_ref().map_or(b.without, Tolds::list),
+            offered: h.offered.unwrap_or(b.offered),
+            path: self.path.clone(),
+            source: self.source.clone(),
         })
+    }
+}
+
+impl Profile {
+    /// Whether it is the one that its kind of chat goes by with any model that has none of its own.
+    pub fn leads(&self) -> bool {
+        self.kind == self.name
+    }
+
+    /// Whether it is what sessions go by.
+    pub fn is_main(&self) -> bool {
+        self.kind == FIRST
+    }
+
+    pub fn tells(&self, what: Told) -> bool {
+        !self.without.contains(&what)
     }
 }
 
@@ -239,12 +399,12 @@ fn text_of(path: &Path) -> Result<String, String> {
 /// Which models are small, by name, as Copilot's list last said.
 pub(crate) type Sizes = BTreeMap<String, bool>;
 
-/// Profiles and tools from files, the first of a name winning, also where it can't be used.
+/// Profiles and tools from the files of one place.
 #[derive(Debug, Clone, Default)]
 pub struct Ways {
-    pub profiles: Vec<Profile>,
+    pub drafts: Vec<Draft>,
     pub tools: Vec<Arc<CustomTool>>,
-    pub broken: Vec<Broken>,
+    pub(crate) broken: Vec<Broken>,
     pub(crate) broken_tools: Vec<Broken>,
 }
 
@@ -255,14 +415,16 @@ impl Ways {
         for (name, path) in files_in(dir, ".md") {
             let text = text_of(&path);
             let meant = |t: &String| {
-                split_front(t)
-                    .is_some_and(|(h, _)| h.text().lines().any(|l| l.starts_with("tools:")))
+                split_front(t).is_some_and(|(h, _)| {
+                    let has = |k| h.text().lines().any(|l| l.starts_with(k));
+                    has("tools:") || has("of:")
+                })
             };
             if self.knows(&name) || (others && !text.as_ref().is_ok_and(meant)) {
                 continue;
             }
-            match text.and_then(|t| Profile::read(&name, &t, Some(path.clone()))) {
-                Ok(x) => self.profiles.push(x),
+            match text.and_then(|t| Draft::read(&name, &t, Some(path.clone()))) {
+                Ok(x) => self.drafts.push(x),
                 Err(why) => self.broken.push(Broken { name, path, why }),
             }
         }
@@ -287,7 +449,7 @@ impl Ways {
     }
 
     fn knows(&self, name: &str) -> bool {
-        self.profiles.iter().any(|x| x.name == name) || self.broken.iter().any(|b| b.name == name)
+        self.drafts.iter().any(|x| x.name == name) || self.broken.iter().any(|b| b.name == name)
     }
 
     fn knows_tool(&self, name: &str) -> bool {
@@ -295,18 +457,8 @@ impl Ways {
             || self.broken_tools.iter().any(|b| b.name == name)
     }
 
-    /// Adds those of `more` whose name isn't taken.
-    fn add(&mut self, more: &Self) {
-        for p in &more.profiles {
-            if !self.knows(&p.name) {
-                self.profiles.push(p.clone());
-            }
-        }
-        for b in &more.broken {
-            if !self.knows(&b.name) {
-                self.broken.push(b.clone());
-            }
-        }
+    /// Adds the tools of `more` whose name isn't taken.
+    fn add_tools_of(&mut self, more: &Self) {
         for t in &more.tools {
             if !self.knows_tool(&t.name) {
                 self.tools.push(t.clone());
@@ -320,10 +472,56 @@ impl Ways {
     }
 }
 
+/// The whole of the profile `name`, from the place `from` on, or `None` where there is none.
+fn whole(
+    places: &[&Ways],
+    name: &str,
+    from: usize,
+    deep: usize,
+) -> Option<Result<Profile, Broken>> {
+    let (at, w) = { places.iter().enumerate().skip(from) }.find(|(_, w)| w.knows(name))?;
+    if let Some(b) = w.broken.iter().find(|b| b.name == name) {
+        return Some(Err(b.clone()));
+    }
+    let d = w.drafts.iter().find(|d| d.name == name)?;
+    let base = match d.base() {
+        Some(b) if b == name => {
+            let under = whole(places, name, at + 1, deep + 1);
+            under.ok_or(if d.head.of.is_some() {
+                format!("there is no other {name} that it could change")
+            } else if d.head.tools.is_none() {
+                "missing field `tools`".to_owned()
+            } else {
+                "the system prompt is missing after the second ---".to_owned()
+            })
+        }
+        Some(b) if deep >= DEEP => Err(format!("it goes round in circles by way of {b}")),
+        Some(b) => {
+            let under = whole(places, b, 0, deep + 1);
+            under.ok_or_else(|| format!("there is no profile {b} that it could start from"))
+        }
+        None => return Some(d.over(None, at).map_err(|why| broken(d, why))),
+    };
+    let base = base.and_then(|b| b.map_err(|e| format!("it starts from another. {e}")));
+    let all = base.and_then(|b| d.over(Some(b), at));
+    Some(all.map_err(|why| broken(d, why)))
+}
+
+fn broken(d: &Draft, why: String) -> Broken {
+    Broken {
+        name: d.name.clone(),
+        path: d.path.clone().unwrap_or_default(),
+        why,
+    }
+}
+
 /// The profiles and tools there are, and how a new session comes to its profile.
 #[derive(Debug, Clone)]
 pub struct Profiles {
-    pub ways: Ways,
+    /// The first of a name wins, also where it can't be used.
+    pub list: Vec<Profile>,
+    pub tools: Vec<Arc<CustomTool>>,
+    pub broken: Vec<Broken>,
     /// The one for every model that no rule names; empty goes by the model.
     fixed: String,
     rules: Vec<(String, String)>,
@@ -336,9 +534,9 @@ impl Default for Profiles {
 }
 
 fn built_in() -> Ways {
-    let read = |(name, text): (&str, &str)| Profile::read(name, text, None).ok();
+    let read = |(name, text): (&str, &str)| Draft::read(name, text, None).ok();
     Ways {
-        profiles: BUILT_IN.into_iter().filter_map(read).collect(),
+        drafts: BUILT_IN.into_iter().filter_map(read).collect(),
         ..Ways::default()
     }
 }
@@ -366,51 +564,77 @@ pub(crate) fn read_rules(rules: &[String]) -> Result<Vec<(String, String)>, Stri
 
 impl Profiles {
     /// The profiles in `profiles/` and the tools in `tools/` of each folder, then those of
-    /// plugins, and after them the built-in ones. The first of a name wins.
+    /// plugins, and after them the built-in ones.
     pub(crate) fn gather<'a>(
         dirs: &[PathBuf],
         plugins: impl Iterator<Item = &'a Ways>,
         fixed: &str,
         rules: Vec<(String, String)>,
     ) -> Self {
-        let mut ways = Ways::default();
-        for d in dirs {
-            ways.add_profiles(&d.join("profiles"), false);
-            ways.add_tools(&d.join("tools"), false);
+        let own = dirs.iter().map(|d| {
+            let mut w = Ways::default();
+            w.add_profiles(&d.join("profiles"), false);
+            w.add_tools(&d.join("tools"), false);
+            w
+        });
+        let own: Vec<Ways> = own.collect();
+        let last = built_in();
+        let mut places: Vec<&Ways> = own.iter().collect();
+        for w in plugins {
+            places.push(w);
         }
-        plugins.for_each(|w| ways.add(w));
-        ways.add(&built_in());
-        Self {
-            ways,
+        places.push(&last);
+        let mut out = Self {
+            list: Vec::new(),
+            tools: Vec::new(),
+            broken: Vec::new(),
             fixed: Some(fixed)
                 .filter(|f| *f != "auto")
                 .unwrap_or_default()
                 .to_owned(),
             rules,
+        };
+        let mut tools = Ways::default();
+        let mut known: Vec<&str> = Vec::new();
+        for w in &places {
+            tools.add_tools_of(w);
+            let names = w.drafts.iter().map(|d| &d.name);
+            for name in names.chain(w.broken.iter().map(|b| &b.name)) {
+                if known.contains(&name.as_str()) {
+                    continue;
+                }
+                known.push(name);
+                match whole(&places, name, 0, 0) {
+                    Some(Ok(p)) => out.list.push(p),
+                    Some(Err(b)) => out.broken.push(b),
+                    None => {}
+                }
+            }
         }
-    }
-
-    /// The files that can't be used, tools too.
-    pub fn all_broken(&self) -> impl Iterator<Item = &Broken> {
-        self.ways.broken.iter().chain(&self.ways.broken_tools)
+        out.broken.append(&mut tools.broken_tools);
+        out.tools = tools.tools;
+        out
     }
 
     /// The profile of this name, or what is wrong with it.
     pub fn get(&self, name: &str) -> Result<&Profile, String> {
-        if let Some(b) = self.ways.broken.iter().find(|b| b.name == name) {
+        let name = if name == MAIN { FIRST } else { name };
+        let mine = |b: &&Broken| b.name == name && b.path.extension().is_none_or(|e| e == "md");
+        if let Some(b) = self.broken.iter().find(mine) {
             return Err(format!("The profile {name} can't be used. {b}."));
         }
-        self.ways
-            .profiles
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| {
-                let names: Vec<_> = self.ways.profiles.iter().map(|p| p.name.as_str()).collect();
-                format!(
-                    "There is no profile {name} here. There are: {}.",
-                    names.join(", ")
-                )
-            })
+        self.list.iter().find(|p| p.name == name).ok_or_else(|| {
+            let names: Vec<_> = self.list.iter().map(|p| p.name.as_str()).collect();
+            format!(
+                "There is no profile {name} here. There are: {}.",
+                names.join(", ")
+            )
+        })
+    }
+
+    /// The kinds of chats: those that others are only the change of for some models.
+    pub fn kinds(&self) -> impl Iterator<Item = &Profile> {
+        self.list.iter().filter(|p| p.leads())
     }
 
     /// Lets every session and sub-agent go by this one, whatever the settings say.
@@ -428,32 +652,74 @@ impl Profiles {
             .try_for_each(|n| self.get(n).map(drop))
     }
 
-    /// The profile for a session that starts with `model`. `sizes` says which models are small, and
-    /// with `ask` what it doesn't know is worth asking for.
-    pub(crate) fn pick(&self, model: &str, sizes: &Sizes, ask: bool) -> Result<&Profile, Unpicked> {
+    /// The profile for a chat of this kind that starts with `model`; no kind is a session. `sizes`
+    /// says which models are small, and with `ask` what it doesn't know is worth asking for.
+    pub(crate) fn pick(
+        &self,
+        kind: &str,
+        model: &str,
+        sizes: &Sizes,
+        ask: bool,
+    ) -> Result<&Profile, Unpicked> {
+        let kind = if kind.is_empty() { FIRST } else { kind };
         let bare = tier_of(model).0;
         let fits = |p: &str| fits(p, model) || fits(p, bare);
-        let rule = self.rules.iter().find(|(p, _)| fits(p)).map(|r| &r.1);
-        if let Some(name) = rule.or(Some(&self.fixed)).filter(|n| !n.is_empty()) {
-            return self.get(name).map_err(Unpicked::Bad);
+        if kind == FIRST {
+            let rule = self.rules.iter().find(|(p, _)| fits(p)).map(|r| &r.1);
+            if let Some(name) = rule.or(Some(&self.fixed)).filter(|n| !n.is_empty()) {
+                return self.get(name).map_err(Unpicked::Bad);
+            }
         }
-        for p in &self.ways.profiles {
-            for m in &p.models {
+        let of: Vec<_> = self.list.iter().filter(|p| p.kind == kind).collect();
+        let mut places: Vec<_> = of.iter().map(|p| p.place).collect();
+        places.sort_unstable();
+        places.dedup();
+        for place in places {
+            // In one place the narrowest goes first: a name before a pattern, and that before all
+            // that are small and all there are.
+            let mut best: Option<(usize, &Profile)> = None;
+            let here = of.iter().filter(|p| p.place == place);
+            for (p, m) in here.flat_map(|p| p.models.iter().map(move |m| (*p, m))) {
+                let wide = match m.as_str() {
+                    SMALL => 2,
+                    "*" => 3,
+                    m if m.contains('*') => 1,
+                    _ => 0,
+                };
+                if best.is_some_and(|(b, _)| b <= wide) {
+                    continue;
+                }
                 if m != SMALL {
                     if fits(m) {
-                        return Ok(p);
+                        best = Some((wide, p));
                     }
                     continue;
                 }
                 let small = match sizes.get(bare) {
                     Some(s) => *s,
-                    None if ask && !model.is_empty() => return Err(Unpicked::Unsure),
+                    None if ask && !model.is_empty() => {
+                        // One of the others may be narrower.
+                        let narrow = |p: &&&Profile| {
+                            let all = p.models.iter().filter(|m| *m != SMALL && *m != "*");
+                            p.place == place && { all }.any(|m| fits(m))
+                        };
+                        if of.iter().any(|p| narrow(&p)) {
+                            continue;
+                        }
+                        return Err(Unpicked::Unsure);
+                    }
                     None => sounds_small(bare),
                 };
                 if small {
-                    return Ok(p);
+                    best = Some((wide, p));
                 }
             }
+            if let Some((_, p)) = best {
+                return Ok(p);
+            }
+        }
+        if kind != FIRST {
+            return self.get(kind).map_err(Unpicked::Bad);
         }
         Err(Unpicked::Bad(format!(
             "No profile is for the model {model}. Name one with --profile or the setting \"profile\"."
@@ -538,7 +804,7 @@ mod tests {
 
     fn picked(p: &Profiles, model: &str) -> String {
         let sizes = [("plain", true), ("x-mini", false)].map(|(m, b)| (m.to_owned(), b));
-        match p.pick(model, &sizes.into(), false) {
+        match p.pick("", model, &sizes.into(), false) {
             Ok(p) => p.name.clone(),
             Err(e) => format!("{e:?}"),
         }
@@ -547,7 +813,7 @@ mod tests {
     #[test]
     fn without_a_setting_the_model_picks_one_that_is_built_in() {
         let p = Profiles::default();
-        assert_eq!(p.ways.profiles.len(), 2, "both can be read");
+        assert_eq!(p.list.len(), BUILT_IN.len(), "all can be read");
         for m in [
             "x-5-mini",
             "Y-Flash-2",
@@ -571,8 +837,11 @@ mod tests {
             assert_eq!(picked(&p, m), "full", "{m}");
         }
         // Copilot may know better than the name.
-        assert_eq!(p.pick("new", &Sizes::new(), true), Err(Unpicked::Unsure));
-        assert_eq!(p.pick("", &Sizes::new(), true).unwrap().name, "full");
+        assert_eq!(
+            p.pick("", "new", &Sizes::new(), true),
+            Err(Unpicked::Unsure)
+        );
+        assert_eq!(p.pick("", "", &Sizes::new(), true).unwrap().name, "full");
     }
 
     fn put(dir: &Path, files: &[(&str, &str)]) {
@@ -619,7 +888,7 @@ mod tests {
         let p = gather("auto", &["local/z:30b: named"]);
         assert_eq!(p.get("mine").unwrap().prompt, "Mine.");
         assert_eq!(p.get("full").unwrap().prompt, "Full.");
-        assert_eq!(p.ways.profiles.len(), 4);
+        assert_eq!(p.list.len(), BUILT_IN.len() + 2);
         for (m, name) in [
             ("big-1", "mine"),
             ("x-nano", "mine"),
@@ -642,9 +911,78 @@ mod tests {
         p.fix("none");
         assert_eq!(
             p.check(),
-            Err("There is no profile none here. There are: mine, named, full, lean.".into())
+            Err(
+                "There is no profile none here. There are: mine, named, full, lean, side, intent, ask."
+                    .into()
+            )
         );
         assert!(read_rules(&["big".into()]).is_err() && read_rules(&[": x".into()]).is_err());
+    }
+
+    #[test]
+    fn a_file_changes_only_what_it_names() {
+        let t = tempfile::tempdir().unwrap();
+        let (own, theirs) = (t.path().join("a"), t.path().join("b"));
+        put(
+            &own,
+            &[
+                ("profiles/ask.md", "---\nmodel: quick\n---\n"),
+                (
+                    "profiles/side-gpt.md",
+                    "---\nof: side\nmodels: gpt-*\ntools: [bash]\n---\n",
+                ),
+                (
+                    "profiles/safe.md",
+                    "---\nof: ask\noffered: both\nwithout: skills\n---\nIs it safe?\n{tools}",
+                ),
+                (
+                    "profiles/big.md",
+                    "---\nof: main\nmodels: big-*\nmodel: big-1\n---\n",
+                ),
+            ],
+        );
+        put(
+            &theirs,
+            &[
+                (
+                    "profiles/ask.md",
+                    "---\neffort: low\nmodel: slow\n---\nTheirs. {tools}",
+                ),
+                ("profiles/side-1.md", "---\nof: side\nmodels: gpt-1\n---\n"),
+            ],
+        );
+        let p = Profiles::gather(&[own, theirs], std::iter::empty(), "", Vec::new());
+        assert_eq!(p.broken, []);
+        // Each key from the first that has it, and the rest from the one that is built in.
+        let first = Profiles::default();
+        let ask = p.get("ask").unwrap();
+        assert_eq!(
+            (&*ask.model, &*ask.effort, &*ask.prompt),
+            ("quick", "low", "Theirs. {tools}")
+        );
+        assert_eq!(ask.tools, first.get("ask").unwrap().tools);
+        assert!(!ask.offered.in_chats() && ask.leads());
+
+        // Another kind that starts from one, and what a kind goes by with some models.
+        let safe = p.get("safe").unwrap();
+        assert!(safe.leads() && safe.offered.in_chats() && !safe.tells(Told::Skills));
+        assert_eq!(
+            (&*safe.model, &*safe.prompt),
+            ("quick", "Is it safe?\n{tools}")
+        );
+        let mut kinds: Vec<_> = p.kinds().map(|k| k.name.as_str()).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, ["ask", "full", "intent", "safe", "side"]);
+        let side = |m| p.pick("side", m, &Sizes::new(), false).unwrap();
+        assert_eq!(side("gpt-1").name, "side-gpt", "one's own come first");
+        assert_eq!((side("gpt-1").tools.len(), &*side("o").name), (1, "side"));
+        assert_eq!(side("gpt-1").prompt, first.get("side").unwrap().prompt);
+        // That is nothing for a session, and what is for one is nothing for them.
+        assert_eq!(
+            (picked(&p, "gpt-1"), picked(&p, "big-1")),
+            ("full".into(), "big".into())
+        );
+        assert_eq!(side("big-1").name, "side");
     }
 
     #[test]
@@ -665,16 +1003,16 @@ mod tests {
                 "only with \"context: edited\"",
             ),
         ] {
-            put(t.path(), &[("profiles/lean.md", text)]);
+            put(t.path(), &[("profiles/own.md", text)]);
             let p = Profiles::gather(
                 &[t.path().to_owned()],
                 std::iter::empty(),
-                "lean",
+                "own",
                 Vec::new(),
             );
             let e = p.check().unwrap_err();
             assert!(
-                e.starts_with("The profile lean can't be used. ") && e.contains(why),
+                e.starts_with("The profile own can't be used. ") && e.contains(why),
                 "{e}"
             );
         }

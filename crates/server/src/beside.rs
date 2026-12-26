@@ -74,9 +74,6 @@ impl Hub {
         if o.side.is_empty() {
             "side".clone_into(&mut o.side);
         }
-        if !matches!(o.side.as_str(), "side" | "intent") {
-            return Err(RpcError::bad("\"side\" has to be \"side\" or \"intent\"."));
-        }
         let home = &self.s.home;
         let main = self.live.get(&o.beside);
         let saved = load_session(home, &o.beside);
@@ -93,10 +90,13 @@ impl Hub {
         }
         if !o.anew {
             let fits = |b: &(String, String)| b.0 == o.beside && b.1 == o.side;
-            let known = sessions_beside(home);
+            // The others belong to a comment on a change.
+            let mut known = sessions_beside(home);
+            known.retain(|k| k.about.as_os_str().is_empty());
             // One in which nothing was said yet is known only here.
             let new = self.live.iter().find(|(id, l)| {
                 l.open()
+                    && !self.questions.contains_key(*id)
                     && l.beside.as_ref().is_some_and(fits)
                     && !known.iter().any(|k| k.id == **id)
             });
@@ -114,10 +114,10 @@ impl Hub {
                 return Ok(o);
             }
         }
-        if o.model.is_empty()
+        if o.like_model.is_empty()
             && let Some(s) = saved
         {
-            (o.model, o.effort) = (s.model, s.effort);
+            (o.like_model, o.like_effort) = (s.model, s.effort);
         }
         if o.cwd.is_empty() {
             o.parent.clone_from(&o.beside);

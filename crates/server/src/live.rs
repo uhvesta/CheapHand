@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use cheaphand_core::{Env, Word};
-use cheaphand_protocol::{Command, Event, Happened};
+use cheaphand_protocol::{Command, Event, Happened, Permissions};
 use tokio::sync::mpsc::{self, error::SendError};
 
 /// How much of a running command's output is kept.
@@ -170,6 +170,18 @@ impl Live {
     pub fn unwritten(&mut self) -> (bool, &[Happened]) {
         let from = self.written.replace(self.log.len());
         (from.is_none(), &self.log[from.unwrap_or(0)..])
+    }
+
+    /// What runs in it without asking.
+    pub fn permissions(&self) -> Option<Permissions> {
+        let of = |h: &Happened| match &h.event {
+            Event::Mode { permissions, .. } | Event::Ready { permissions, .. } => {
+                Some(*permissions)
+            }
+            _ => None,
+        };
+        let now = self.state.get("mode").and_then(of);
+        now.or_else(|| self.log.iter().rev().find_map(of))
     }
 
     pub fn title(&self) -> String {

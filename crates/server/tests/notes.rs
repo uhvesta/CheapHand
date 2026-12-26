@@ -23,8 +23,13 @@ fn at(line: u32) -> Value {
 impl Rig {
     /// A session that has said something, in a folder with a file of six lines.
     async fn new(script: Script) -> Option<Self> {
+        Self::with(script, |_| ()).await
+    }
+
+    async fn with(script: Script, first: impl Fn(&World)) -> Option<Self> {
         let w = World::new(script).await?;
         w.write("work/a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+        first(&w);
         Self::serve(&w);
         let (client, events) = Self::front(&w).await;
         let open = OpenSession {
@@ -237,4 +242,173 @@ async fn a_busy_agent_takes_comments_too() {
     let gone = json!({"change": {"do": "remove", "id": 1}});
     r.ask("notes.change", gone).await.unwrap();
     assert_eq!(r.all().await[0].stands, Stands::Answered);
+}
+
+/// What was said in a thread, each with who it was.
+fn told(t: &Thread) -> Vec<(bool, &str, &str)> {
+    t.said
+        .iter()
+        .map(|s| (s.agent, s.by.as_str(), s.text.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_question_is_answered_by_another_chat_at_once() {
+    let look = "pwd; ls -A; git -C $HOME/work diff HEAD; cd $HOME/work && git log -1 --format=%s && rg -n two";
+    let script = Script::new([says("Hello."), says("Taken out.")]).when(
+        "am reviewing",
+        [
+            bash(look),
+            says("a.txt:2 is the second of six."),
+            says("Since the start."),
+        ],
+    );
+    let begun = |w: &World| {
+        let git = "git init -qb main && git add . && git -c user.name=J -c user.email=j@x commit -qm Counted && echo seven >> a.txt";
+        let done = std::process::Command::new("sh")
+            .args(["-c", git])
+            .current_dir(w.path("work"))
+            .status();
+        assert!(done.unwrap().success());
+    };
+    let Some(mut r) = Rig::with(script, begun).await else {
+        return;
+    };
+    r.w.write(
+        "home/profiles/ask.md",
+        "---\nof: ask\nmodel: quick\neffort: low\n---\n",
+    );
+    r.say("hi").await;
+    r.idle().await;
+    r.note(2, "two", "@ask why two?").await;
+    let answered = |n: usize| move |e: &Event| matches!(e, Event::Notes { threads } if threads[0].stands == Stands::Answered && threads[0].said.len() == n);
+    r.until(answered(2)).await;
+    let all = r.all().await;
+    let first = (false, "ask", "@ask why two?");
+    let second = (true, "ask", "a.txt:2 is the second of six.");
+    assert_eq!(told(&all[0]), [first, second]);
+    assert_eq!(
+        (all[0].with.as_str(), all[0].chat.is_empty()),
+        ("ask", false)
+    );
+
+    // It is another model with a prompt of its own, and hears no more than it has to.
+    let asked = r.w.model.asked();
+    let its = asked
+        .iter()
+        .rfind(|a| a["model"] == "quick")
+        .expect("its own model");
+    let of = |role: &str| {
+        let m = its["messages"].as_array().unwrap().iter();
+        let m = m
+            .filter(|m| m["role"] == role)
+            .map(|m| m["content"].to_string());
+        m.collect::<Vec<_>>().join("\n")
+    };
+    assert!(
+        of("system").contains("You help somebody understand code"),
+        "{}",
+        of("system")
+    );
+    let user = of("user");
+    let work = r.w.path("work").canonicalize().unwrap();
+    let work = work.display();
+    for part in [
+        format!(
+            "I am reviewing a change. The change is in the checkout {work}, on the branch main."
+        ),
+        format!("All of it: cd {work} && git diff "),
+        format!("My question is about {work}/a.txt:2\\n> two\\n\\nwhy two?"),
+    ] {
+        assert!(user.contains(&part), "{part}: {user}");
+    }
+    // It works in an empty folder of its own.
+    let own = r.w.path("home/spaces").canonicalize().unwrap();
+    let own = std::fs::read_dir(own).unwrap().next().unwrap().unwrap();
+    let own = own.path().display().to_string();
+    assert!(
+        of("system").contains(&format!("Working directory: {own}\\n")),
+        "{}",
+        of("system")
+    );
+    let saw = of("tool");
+    assert!(
+        saw.starts_with(&format!("\"{own}\\ndiff --git")) && saw.contains("Counted\\n"),
+        "{saw}"
+    );
+    let tools: Vec<_> = its["tools"].as_array().unwrap().iter().collect();
+    assert_eq!(tools.len(), 5, "{tools:?}");
+    // The session's agent hears nothing of it, and nothing waits to be sent.
+    let heard = |a: &Value| a["model"] != "quick" && a.to_string().contains("why two?");
+    assert!(!r.w.model.asked().iter().any(heard));
+    assert!(r.ask("notes.send", json!({})).await.is_err());
+
+    // Another question goes to the same chat, which knows what was said.
+    let reply = json!({"do": "reply", "id": 1, "text": "@ask since when?"});
+    r.ask("notes.change", json!({"change": reply}))
+        .await
+        .unwrap();
+    r.ask("notes.send", json!({"only": 1}))
+        .await
+        .expect("it is on its way");
+    r.until(answered(4)).await;
+    let last = r.w.model.asked().pop().unwrap();
+    let last = last["messages"].to_string();
+    assert!(
+        last.contains("why two?") && last.contains("since when?"),
+        "{last}"
+    );
+
+    // What nobody is named for goes to the session's agent, which gets all of it.
+    let reply = json!({"do": "reply", "id": 1, "text": "then take it out"});
+    r.ask("notes.change", json!({"change": reply}))
+        .await
+        .unwrap();
+    assert_eq!(r.all().await[0].stands, Stands::Unsent);
+    r.ask("notes.send", json!({"only": 1})).await.unwrap();
+    r.idle().await;
+    let got = r.w.model.last("user", None);
+    assert!(
+        got.contains("(@ask answered: Since the start.)\nthen take it out"),
+        "{got}"
+    );
+    let all = r.all().await;
+    assert_eq!(told(&all[0]).last(), Some(&(true, "", "Taken out.")));
+
+    // A word of the code is no kind of chat, and one that nobody can take otherwise is refused.
+    r.note(3, "three", "@param is missing").await;
+    assert_eq!(r.all().await[1].stands, Stands::Unsent);
+    let c = json!({"do": "add", "at": at(1), "code": "one", "text": "@! aks why"});
+    let why = r
+        .ask("notes.change", json!({"change": c}))
+        .await
+        .unwrap_err();
+    assert!(
+        why.contains("There is no @aks") && why.contains("@ask"),
+        "{why}"
+    );
+    for text in ["@ask", "@side why?"] {
+        let c = json!({"do": "add", "at": at(1), "code": "one", "text": text});
+        assert!(r.ask("notes.change", json!({"change": c})).await.is_err());
+    }
+    // And it is no chat to begin beside the session.
+    let open = OpenSession {
+        beside: r.session.clone(),
+        side: "ask".into(),
+        ..OpenSession::default()
+    };
+    let why = r.client.open(&open).await.unwrap_err().to_string();
+    assert!(why.contains("answers comments"), "{why}");
+
+    // With the session its folder goes, whatever is in it.
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(format!("{own}/copy"), "x").unwrap();
+    let (delete, close) = (
+        json!({"sessions": [r.session]}),
+        json!({"session": r.session}),
+    );
+    r.client.call("session.close", close).await.unwrap();
+    r.client.call("session.delete", delete).await.unwrap();
+    assert!(!std::path::Path::new(&own).exists());
+    r.client.stop(true).await.unwrap();
 }

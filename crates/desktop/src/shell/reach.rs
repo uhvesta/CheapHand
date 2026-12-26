@@ -165,8 +165,6 @@ impl Shell {
         }
         match window.focused(cx) {
             Some(f) if f != self.focus => At::Thing,
-            // Escape takes that back, and stops nothing yet.
-            _ if self.has_marked(window) => At::Thing,
             _ => At::Nowhere,
         }
     }
@@ -252,10 +250,7 @@ impl Shell {
                     self.leave_beside(window, cx);
                 }
             }
-            Leave::Place => {
-                self.marks.clear();
-                self.write_on(window, cx);
-            }
+            Leave::Place => self.write_on(window, cx),
             Leave::Menu | Leave::Turn => {
                 if !self.writes_beside(window, cx) {
                     self.write_on(window, cx);

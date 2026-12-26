@@ -67,7 +67,7 @@ impl Plugin {
             (self.skills.len(), "skill"),
             (self.agents.len(), "agent"),
             (self.prompts.len(), "command"),
-            (self.ways.profiles.len(), "profile"),
+            (self.ways.drafts.len(), "profile"),
             (self.ways.tools.len(), "tool"),
             (self.mcp.len(), "MCP server"),
             (self.hooks.len(), "hook file"),
@@ -727,7 +727,7 @@ mod tests {
             json!({"T": "${CLAUDE_PLUGIN_OPTION_TOKEN}", "U": "${CLAUDE_PLUGIN_OPTION_URL:-https://x}"})
         );
         assert_eq!(
-            (p.ways.profiles.len(), p.ways.tools.len(), p.bin),
+            (p.ways.drafts.len(), p.ways.tools.len(), p.bin),
             (1, 1, true)
         );
         assert_eq!(p.ways.broken.len() + p.ways.broken_tools.len(), 0);

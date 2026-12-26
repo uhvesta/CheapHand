@@ -68,6 +68,10 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
 
+In the message box, `@NAME …` opens a chat of that kind beside the session: `@side`, `@intent`, or one of [your own](profiles.md#other-kinds-of-chats).
+
+In a comment on a change, `@ask WHY` asks about the code. Another chat with a model and a prompt of its own answers in the thread, at once and without a Send, and the session's agent hears nothing of it. The first word of each comment decides: one without a name in front is for the agent that wrote the change, also under an answer, and then the agent gets the questions and answers above it as well. That holds in review-base too. `@! ask` is the same, and is refused where there is no such kind.
+
 Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`; `/unarchive` for `/archived`; `/child` for `/sub`; `/pull`, `/pr-comments` for `/pr`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
 
 ## What was tried

@@ -31,7 +31,7 @@ pub(crate) fn entry(home: &Path, p: &Plugin, on: bool) -> PluginEntry {
         skills: p.skills.iter().map(|s| s.name.clone()).collect(),
         agents: p.agents.iter().map(|a| a.name.clone()).collect(),
         commands: p.prompts.iter().map(|c| c.name.clone()).collect(),
-        profiles: p.ways.profiles.iter().map(|w| w.name.clone()).collect(),
+        profiles: p.ways.drafts.iter().map(|w| w.name.clone()).collect(),
         tools: p.ways.tools.iter().map(|t| t.name.clone()).collect(),
         mcp_servers: p.mcp.keys().cloned().collect(),
         hooks: p.hooks.len(),

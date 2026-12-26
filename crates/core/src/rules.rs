@@ -172,6 +172,8 @@ pub enum Judgement {
 #[derive(Debug, Clone, Default)]
 pub struct Ground {
     pub cwd: PathBuf,
+    /// The project that it is all about, where that isn't the folder it works in.
+    pub about: Option<PathBuf>,
     pub user_home: PathBuf,
     /// The project's folder, and others that belong to the work.
     pub roots: Vec<PathBuf>,
@@ -188,16 +190,20 @@ pub struct Ground {
 }
 
 impl Ground {
-    /// `look` keeps what is seen of the project while one call is judged.
-    fn here<'a>(&'a self, look: &'a Look) -> Here<'a> {
+    /// `look` keeps what is seen of the project while one call is judged, and `text` is that: it says
+    /// whether the call is for the project that this is about.
+    fn here<'a>(&'a self, look: &'a Look, text: &str) -> Here<'a> {
+        let named = |a: &&PathBuf| text.contains(&*a.to_string_lossy());
+        let about = self.about.as_ref().filter(named);
         Here {
             cwd: &self.cwd,
+            about: about.unwrap_or(&self.cwd),
             home: &self.user_home,
             own: &self.home,
             path: &self.path,
             ripgreprc: &self.ripgreprc,
             look,
-            trusted: self.trusted,
+            trusted: self.trusted && (self.about.is_none() || about.is_some()),
         }
     }
 
@@ -208,6 +214,7 @@ impl Ground {
             && to(&self.cwd.join(path)).is_some_and(|at| {
                 self.roots
                     .iter()
+                    .chain(&self.about)
                     .filter_map(|r| to(r))
                     .any(|r| at.starts_with(r))
             })
@@ -332,7 +339,7 @@ impl Rules {
         // A tool for files may do what a command could with the same file.
         if let Some((path, writes)) = call.file {
             let page = !writes && shell::is_page(path, &ground.kept);
-            let secret = !page && shell::opens_secret(path, ground.here(&Look::default()));
+            let secret = !page && shell::opens_secret(path, ground.here(&Look::default(), path));
             if !writes {
                 return if secret {
                     ask("It reads where keys or passwords are kept.".to_owned())
@@ -364,7 +371,7 @@ impl Rules {
     ) -> Judgement {
         let whole = call.detail;
         let look = Look::default();
-        let here = ground.here(&look);
+        let here = ground.here(&look, whole);
         let ask = |why: String| Judgement::Ask {
             why,
             suggest: self.suggest(s, whole, ground, here),
@@ -902,6 +909,74 @@ mod tests {
             bash(&r, Permissions::All, "case x in x) ls;; esac"),
             Judgement::Run
         );
+    }
+
+    #[test]
+    fn a_chat_elsewhere_reads_what_it_is_about() {
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path().canonicalize().unwrap();
+        // The code may be in a folder of cheaphand's own as well.
+        for at in ["code/shop", "home/spaces/old-oak/shop"] {
+            let (code, own) = (top.join(at), top.join("home/spaces/new-elm"));
+            for d in [&code.join("src"), &own, &top.join("other")] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            for r in [&code, &top.join("other")] {
+                assert!(crate::spaces::git(r, &["init", "-q"]).is_some());
+            }
+            for (f, text) in [("src/a.rs", "fn a() {}"), (".env", "KEY=1")] {
+                std::fs::write(code.join(f), text).unwrap();
+            }
+            std::fs::write(own.join("try.py"), "1").unwrap();
+            std::fs::write(top.join("home/token"), "x").unwrap();
+            let ground = Ground {
+                cwd: own.clone(),
+                about: Some(code.clone()),
+                user_home: top.clone(),
+                roots: vec![own.clone()],
+                home: top.join("home"),
+                path: "/usr/bin:/bin".into(),
+                ..Ground::default()
+            };
+            let c = code.display();
+            let runs = |p, tool: &str, detail: &str, file| {
+                let call = Call {
+                    tool,
+                    detail,
+                    file,
+                    must_ask: false,
+                };
+                let j = Rules::default().judge(call, AgentMode::Chat, p, &ground);
+                j == Judgement::Run
+            };
+            for (s, want) in [
+                (format!("cd {c} && git diff HEAD~1"), true),
+                (format!("cd {c} && git log -3 && rg -n 'fn a' src"), true),
+                (format!("cat {c}/src/a.rs; ls"), true),
+                (format!("rg -n a {c}/src"), true),
+                ("cat try.py".to_owned(), true),
+                (format!("cat {c}/.env"), false),
+                (format!("cd {c} && cargo test"), false),
+                (format!("echo x > {c}/src/a.rs"), false),
+                (format!("ls {c}; git -C {}/other log", top.display()), false),
+                (format!("ls {c}; cat ../../token"), false),
+            ] {
+                assert_eq!(runs(Permissions::Ask, "bash", &s, None), want, "{s}");
+            }
+            // Its own folder is where it may change things, and the code is not.
+            let [a, own] =
+                [code.join("src/a.rs"), own.join("b.py")].map(|p| p.display().to_string());
+            assert!(runs(Permissions::Ask, "read", "", Some((&a, false))));
+            assert!(!runs(Permissions::Edits, "edit", "", Some((&a, true))));
+            assert!(runs(Permissions::Edits, "write", "", Some((&own, true))));
+            assert!(runs(Permissions::Edits, "bash", "echo x > c.py", None));
+            assert!(!runs(
+                Permissions::Edits,
+                "bash",
+                &format!("echo x > {a}"),
+                None
+            ));
+        }
     }
 
     #[test]

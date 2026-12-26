@@ -5,7 +5,6 @@ mod archive;
 mod bars;
 mod below;
 mod beside;
-mod copying;
 mod cut;
 mod editor;
 mod entries;
@@ -30,7 +29,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cheaphand_view::{Body, Entry, Menu};
-use gpui::base::input::{InputEvent, InputState, SelectAll, TextareaState};
+use gpui::base::input::{InputEvent, InputState, Paste, SelectAll, TextareaState};
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
@@ -47,7 +46,6 @@ use crate::aside::Purpose;
 use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
-use crate::marks::Marks;
 use crate::pair::Pairing;
 use crate::tree::Row;
 use crate::world::World;
@@ -153,9 +151,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Complete, Some("Picker > Input")),
         KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
         KeyBinding::new("escape", Escape, SHELL),
-        KeyBinding::new(with!("a"), SelectAll, SHELL),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-a", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("escape", Escape, Some("Setting > Input")),
         KeyBinding::new("tab", Next, SHELL),
         KeyBinding::new("shift-tab", Before, SHELL),
@@ -281,10 +276,6 @@ pub struct Shell {
     at_side: bool,
     /// Sub-agents that wait for their user.
     asking: Vec<String>,
-    /// What is marked of the text that isn't in a box, and whether the mouse is held where that
-    /// scrolls.
-    pub(crate) marks: Marks,
-    scrolls: bool,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
     /// The keys came to where they are by Tab.
@@ -481,8 +472,6 @@ impl Shell {
             at_beside: false,
             at_side: false,
             asking: Vec::new(),
-            marks: Marks::default(),
-            scrolls: false,
             drawn: RefCell::new(None),
             by_tab: false,
             drawer: None,
@@ -757,8 +746,6 @@ impl Shell {
             self.mind_parts(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
-            self.marks
-                .follow(copying::talk_area(t.id), |r| pane.find(r));
             pane.mind_news(c);
             pane.mind_answer(c);
             if c.found.is_some() || c.reveal.is_some() {
@@ -839,7 +826,7 @@ impl Shell {
         };
         let own = [&self.picker, &self.terminal.focus];
         let takes = own.iter().any(|f| f.contains_focused(window, cx));
-        if takes || Self::in_text(window) {
+        if takes || window.is_action_available(&SelectAll, cx) {
             return;
         }
         let shell = self.focus.clone();
@@ -864,8 +851,9 @@ impl Shell {
         {
             return cx.stop_propagation();
         }
-        // Text that was marked has the keys, to be copied.
-        let marked = self.has_marked(window);
+        // Text that was marked has the keys, to be copied. It can be marked, but not pasted into.
+        let marked =
+            window.is_action_available(&SelectAll, cx) && !window.is_action_available(&Paste, cx);
         let moves = matches!(k.key.as_str(), "enter" | "up" | "down");
         let writes = k.key_char.is_some() && !(marked && moves);
         let here = self.focus.is_focused(window);
@@ -1135,7 +1123,6 @@ fn icon(name: &'static str, size: f32) -> gpui::Svg {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mind_time(window, cx);
-        self.marks.forget();
         let l = self.look;
         self.mind_drawer(window);
         let (sidebar, panel, _) = self.split(window);
@@ -1206,8 +1193,6 @@ impl Render for Shell {
                 };
                 this.send(Action::DoBeside(it), window, cx);
             }))
-            .on_action(cx.listener(Self::on_copy))
-            .on_action(cx.listener(Self::on_mark_all))
             .on_action(cx.listener(Self::on_new_line))
             .on_action(cx.listener(Self::on_complete))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.on_escape(window, cx)))

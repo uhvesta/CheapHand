@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::instructions::find_instructions;
 use crate::kit::Kit;
 use crate::plugins::AgentKind;
-use crate::profile::{Profile, Profiles, Unpicked, load_sizes};
+use crate::profile::{FIRST, Profile, Profiles, Told, Unpicked, load_sizes};
 use crate::skills::Skill;
 use crate::text::cut;
 use crate::toolset::Toolset;
@@ -83,19 +83,19 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
         all.fix(profile);
     }
     all.check()?;
-    let p = match all.pick(&c.model, &load_sizes(&c.home), false) {
+    let p = match all.pick("", &c.model, &load_sizes(&c.home), false) {
         Ok(p) => p,
         Err(Unpicked::Bad(why)) => return Err(why),
         Err(Unpicked::Unsure) => return Err("The profile depends on the model.".to_owned()),
     };
-    let tools = Toolset::of(p, &all.ways.tools, c.agents, c.questions, &c.tools);
+    let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
     Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools))
 }
 
 /// What system prompts are put together from, whatever the profile.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Prompts {
-    /// The user's text in place of every profile's.
+    /// The user's text in place of that of every profile for sessions.
     own: Option<String>,
     /// The facts of the machine.
     facts: String,
@@ -124,8 +124,9 @@ impl Prompts {
             .ok()
             .map(|t| t.trim_end().to_owned())
             .filter(|t| !t.trim().is_empty());
-        let mut facts = format!("\n\nWorking directory: {}", p.cwd.display());
-        if p.root() != p.cwd {
+        let cwd = k.away.as_ref().unwrap_or(&p.cwd);
+        let mut facts = format!("\n\nWorking directory: {}", cwd.display());
+        if p.root() != cwd {
             facts.push_str(&format!("\nGit repository: {}", p.root().display()));
         }
         facts.push_str(&format!("\nSystem: {}\nDate: {}", now.system, now.today));
@@ -220,19 +221,23 @@ impl Prompts {
     /// `{context}` still in the first.
     fn pieces(&self, p: &Profile, tools: &Toolset) -> Vec<(String, String)> {
         let (name, head) = match &self.own {
-            Some(own) => ("your prompt file".to_owned(), own),
-            None => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
+            Some(own) if p.kind == FIRST => ("your prompt file".to_owned(), own),
+            _ => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
         };
         let mut out = vec![
             (name, head.replace("{tools}", &tools.lines())),
             ("folder, system and date".to_owned(), self.facts.clone()),
-            (many(self.skills.0, "skill"), self.skills.1.clone()),
         ];
+        if p.tells(Told::Skills) {
+            out.push((many(self.skills.0, "skill"), self.skills.1.clone()));
+        }
         if tools.has_agent() {
             let name = many(self.agents.0, "named sub-agent");
             out.push((name, self.agents.1.clone()));
         }
-        out.extend(self.rules.iter().cloned());
+        if p.tells(Told::Instructions) {
+            out.extend(self.rules.iter().cloned());
+        }
         out
     }
 

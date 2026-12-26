@@ -13,6 +13,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Questions with choices | Yes | The `ask` tool; `questions: false` takes it away |
 | Side question | Yes | `/btw`, and `/side` for a chat that is kept beside the session. It gets the end of the conversation and the path of the whole of it. Another model for one or, with `side_model`, for all; `/clear` and `/compact` by itself; the earlier ones are kept and found again |
 | Intent | Yes | `/intent`: worked out in a chat beside the session, then pinned: said once, put back word for word after a summary, given to sub-agents |
+| Questions on a change | Yes | `@ask WHY` in a comment on a line, in the review of the desktop app or in review-base: another chat with its own model answers in the thread. Prompt, tools and model of each kind of chat, for each model, and [kinds of your own](profiles.md#other-kinds-of-chats) |
 | Loops and later messages | Yes | `/every`, `/after`, `/schedules`. A model that paces its own loop is `/goal` |
 | Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
 | Handing a change over for review | Yes | A pull request on your machine, in [review-base](https://github.com/uhvesta/knowledge-base) where it is installed, always with the same sections. Your comments there go to the agent, and it answers in the thread |
