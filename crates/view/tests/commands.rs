@@ -11,7 +11,7 @@ use cheaphand_client::{Client, Events, connect};
 use cheaphand_protocol::{Command, Event, OpenSession};
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
-use cheaphand_view::{Ask, Body, Chat, Effect, Entry, builtins};
+use cheaphand_view::{Ask, Body, Chat, Effect, Entry, Side, builtins};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -38,6 +38,11 @@ impl Front {
         w.write(
             "home/plugins/kit/skills/tidy/SKILL.md",
             "---\ndescription: Tidies up\n---\nTidy.\n",
+        );
+        // A kind of chat of one's own.
+        w.write(
+            "home/profiles/helper.md",
+            "---\nof: side\ndescription: Helps out\n---\nYou help out.\n\n{tools}\n",
         );
         let s = Serving {
             home: w.path("home"),
@@ -78,6 +83,13 @@ impl Front {
         f.until(|c| c.ready).await;
         f.settle().await;
         Some(f)
+    }
+
+    /// Goes on in a chat of this kind beside the session.
+    async fn beside(&mut self, kind: &str) {
+        self.chat = self.chat.beside(Side::named(kind), false);
+        self.until(|c| c.ready).await;
+        self.settle().await;
     }
 
     /// Takes in what there is, for at most a few milliseconds.
@@ -326,13 +338,16 @@ const TYPED: &[&str] = &[
     "/nope",
 ];
 
-const STATES: [&str; 6] = [
+const STATES: [&str; 9] = [
     "new",
     "after two turns",
     "while it works",
     "while it asks",
     "forked",
     "rewound",
+    "side",
+    "intent",
+    "helper",
 ];
 
 async fn in_state(state: &str) -> Option<Front> {
@@ -351,6 +366,9 @@ async fn in_state(state: &str) -> Option<Front> {
     let mut f = Front::new(script.when("what is this?", [says("A test.")])).await?;
     if state == "new" {
         return Some(f);
+    }
+    if let "side" | "intent" | "helper" = state {
+        f.beside(state).await;
     }
     f.turn("write numbers").await;
     f.turn("and now?").await;
@@ -719,4 +737,106 @@ async fn sessions_are_put_away_and_deleted() {
     f.submit("/resume");
     f.until(|c| c.menu.is_some()).await;
     assert_eq!(titles(&f), ["first", "Sessions of every folder"]);
+}
+
+/// What goes back, copies, begins anew, makes shorter or runs a skill does so in every kind of chat
+/// beside a session, which stays the kind that it is. The session hears nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_kind_of_chat_can_do_it() {
+    let mut all = Vec::new();
+    for kind in ["side", "intent", "helper"] {
+        all.push(tokio::spawn(async move {
+            let script = Script::new([
+                says("One."),
+                says("Two."),
+                says("Another two."),
+                says("Tidied."),
+                says("On."),
+                says("Anew."),
+            ])
+            .when("summary", [says("<summary>Said one.</summary>")]);
+            let mut f = Front::new(script).await?;
+            let main = f.chat.session.clone();
+            let prompt = format!("You are of the kind {kind}.");
+            let own = format!("---\nof: {kind}\n---\n{prompt}\n\n{{tools}}\n");
+            let own = own.replace("of: helper", "of: side");
+            f.w.write(&format!("home/profiles/{kind}.md"), &own);
+            f.beside(kind).await;
+            let is = |f: &Front| {
+                let o = &f.chat;
+                assert!(o.is_beside(), "{kind}");
+                let told = f.w.model.last("system", None);
+                assert!(told.contains(&prompt), "{kind}: {told}");
+            };
+            let earlier = |f: &Front| f.chat.earlier().map(|s| s.id.clone()).collect::<Vec<_>>();
+            f.turn("say one").await;
+            f.turn("say two").await;
+            is(&f);
+            let first = f.chat.session.clone();
+
+            // Back to before the second message, which is in the box again.
+            f.submit("/rewind");
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.settle().await;
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.until(|c| c.ready && c.session != first).await;
+            f.settle().await;
+            assert_eq!(f.chat.draft(), "say two", "{kind}");
+            f.chat.typed("", 0);
+            f.turn("say another two").await;
+            is(&f);
+            let rewound = f.chat.session.clone();
+            let last = f.w.model.last("user", None);
+            assert!(last.contains("another two"), "{kind}: {last}");
+            f.submit("/resume");
+            f.settle().await;
+            assert_eq!(earlier(&f), [""; 0], "{kind}: the one that was left shows");
+
+            // A copy, with the other among the earlier ones.
+            f.submit("/fork");
+            f.until(|c| c.menu.is_some()).await;
+            f.chat.choose();
+            f.until(|c| c.ready && c.session != rewound).await;
+            f.settle().await;
+            assert_eq!(earlier(&f), [rewound.as_str()], "{kind}");
+            f.turn("/tidy the shelf").await;
+            is(&f);
+            let last = f.w.model.last("user", None);
+            assert!(
+                last.contains("Use the tidy skill (") && last.contains("the shelf"),
+                "{last}"
+            );
+            f.submit("/compact with They counted to two.");
+            let short = |c: &Chat| {
+                let told = |e: &Entry| matches!(&e.body, Body::Pill(_));
+                c.entries.iter().any(told)
+            };
+            f.until(short).await;
+            f.turn("go on").await;
+            is(&f);
+            let all = f.w.model.asked().pop().unwrap().to_string();
+            assert!(
+                all.contains("counted to two") && !all.contains("another two"),
+                "{all}"
+            );
+            f.submit("/uncompact");
+            f.until(|c| !short(c)).await;
+            f.settle().await;
+            let copy = f.chat.session.clone();
+
+            f.submit("/clear say it anew");
+            f.until(|c| c.ready && c.session != copy).await;
+            f.until(|c| !c.busy && c.has_talk()).await;
+            f.settle().await;
+            is(&f);
+            assert_eq!(earlier(&f).len(), 2, "{kind}");
+            assert_ne!(f.chat.session, main);
+            Some(())
+        }));
+    }
+    for a in all {
+        a.await.unwrap();
+    }
 }

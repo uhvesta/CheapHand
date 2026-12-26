@@ -638,6 +638,7 @@ impl Chat {
         c.settings = self.settings.clone();
         c.host = self.host.clone();
         c.has_page = self.has_page;
+        c.keys_help = self.keys_help.clone();
         (c.model, c.effort) = (self.model.clone(), self.effort.clone());
         c
     }

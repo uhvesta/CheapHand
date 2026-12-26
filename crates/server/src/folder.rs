@@ -333,8 +333,8 @@ fn list(
     open: &[Here],
 ) -> SessionList {
     let now = now_ms();
-    let rewound = all.iter().filter(|s| s.origin.how == "rewind");
-    let left: Vec<_> = rewound.map(|s| s.origin.from.clone()).collect();
+    let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
+    let left: Vec<_> = all.iter().filter_map(of).collect();
     let entry = |s: SessionInfo| {
         let here = open.iter().find(|h| h.id == s.id);
         SessionEntry {

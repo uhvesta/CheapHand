@@ -12,8 +12,8 @@ use crate::menu::{Item, Menu, Pick};
 
 /// Commands that a chat beside a session has no use for.
 pub(super) const OF_A_SESSION: &[&str] = &[
-    "sub", "cd", "fork", "rewind", "undo", "archive", "archived", "links", "unread", "detach",
-    "quit", "machine", "intent", "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair",
+    "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "intent",
+    "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair",
 ];
 
 impl Chat {
@@ -23,7 +23,7 @@ impl Chat {
     }
 
     pub(super) fn beside_are(&mut self, mut all: Vec<SessionEntry>, show: bool) {
-        all.retain(|s| s.how == self.opening.side);
+        all.retain(|s| s.how == self.opening.side && !s.left);
         self.others = all;
         if show {
             self.offer_earlier();

@@ -1,22 +1,24 @@
 /help
-    always: [Keys and commands: 63 lines, /help]
+    new, after two turns, while it works, while it asks, forked, rewound: [Keys and commands: 63 lines, /help]
+    side, intent: [Keys and commands: 46 lines, /help]
+    helper: [Keys and commands: 45 lines, /help]
 /model
     always: [Model: 1 lines, Name one]
 /model other high
-    new, after two turns, forked, rewound: (The model is other with high effort now.)
+    new, after two turns, forked, rewound, side, intent, helper: (The model is other with high effort now.)
     while it works, while it asks: · The model changes to other once this turn is over.
 /model scripted default
-    new, after two turns, forked, rewound: (The model is scripted now.)
+    new, after two turns, forked, rewound, side, intent, helper: (The model is scripted now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /model a b c
     always: ! /model takes a name, an effort, and long for more context. Without any it lists the models. What new sessions begin with is in /settings.
 /effort
     always: [How hard scripted thinks: 4 lines, own]
 /effort high
-    new, after two turns, forked, rewound: (The model is scripted with high effort now.)
+    new, after two turns, forked, rewound, side, intent, helper: (The model is scripted with high effort now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /effort none
-    new, after two turns, forked, rewound: (The model is scripted now.)
+    new, after two turns, forked, rewound, side, intent, helper: (The model is scripted now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /mode
     always: [How it works: 3 lines, chat]
@@ -27,16 +29,19 @@
 /mode x
     always: ! Sorry, there is no mode "x"; it can be chat, plan or autopilot.
 /goal
-    always: · No goal is set. /goal GOAL sets one: the model works until a check after each turn finds it met.
+    new, after two turns, while it works, while it asks, forked, rewound: · No goal is set. /goal GOAL sets one: the model works until a check after each turn finds it met.
+    side, intent, helper: (/goal is for a session, and this is a chat beside one.)
 /goal off
-    always: · There is no goal any more.
+    new, after two turns, while it works, while it asks, forked, rewound: · There is no goal any more.
+    side, intent, helper: (/goal is for a session, and this is a chat beside one.)
 /goal resume
-    always: · There is no goal to go on with. Set one with /goal.
+    new, after two turns, while it works, while it asks, forked, rewound: · There is no goal to go on with. Set one with /goal.
+    side, intent, helper: (/goal is for a session, and this is a chat beside one.)
 /permissions
-    new, after two turns, while it works, forked, rewound: [What runs without asking in this session: 6 lines, Everything runs]
+    new, after two turns, while it works, forked, rewound, side, intent, helper: [What runs without asking in this session: 6 lines, Everything runs]
     while it asks: [What runs without asking in this session: 6 lines, Asks first]
 /permissions edits
-    new, after two turns, while it works, forked, rewound: (Edits run: files in the folder it works in are changed without asking.)
+    new, after two turns, while it works, forked, rewound, side, intent, helper: (Edits run: files in the folder it works in are changed without asking.)
     while it asks: (The model is scripted now.)
 /permissions x
     always: ! /permissions takes ask, edits, auto, all or never. Without any it lists them.
@@ -68,78 +73,91 @@
     always: [Settings: 50 lines, Keep commands in a sandbox]
 /rewind
     new: · There is nothing to go back to yet.
-    after two turns, forked: [Go back to before which message?: 2 lines, and now?]
+    after two turns, forked, side, intent, helper: [Go back to before which message?: 2 lines, and now?]
     while it works: [Go back to before which message?: 3 lines, wait]
     while it asks: [Go back to before which message?: 3 lines, touch it]
     rewound: [Go back to before which message?: 2 lines, Take back the last rewind]
 /undo
     new: · There is nothing to undo yet.
-    after two turns, forked, rewound: [Back to before: write numbers: 1 lines, Files only]
+    after two turns, forked, rewound, side, intent, helper: [Back to before: write numbers: 1 lines, Files only]
     while it works: · The model is working. Stop it first, with Esc.
     while it asks: [Back to before: touch it: 1 lines, Files only]
 /retry
-    new, after two turns, while it asks, forked, rewound: (Nothing went wrong. Say how to go on.)
+    new, after two turns, while it asks, forked, rewound, side, intent, helper: (Nothing went wrong. Say how to go on.)
     while it works: (The model is at work.)
 /fork
     new: · There is nothing to fork yet.
-    after two turns, forked: [Copy the conversation from where?: 3 lines, From here, with everything so far]
+    after two turns, forked, side, intent, helper: [Copy the conversation from where?: 3 lines, From here, with everything so far]
     while it works, while it asks: [Copy the conversation from where?: 4 lines, From here, with everything so far]
     rewound: [Copy the conversation from where?: 2 lines, From here, with everything so far]
 /diff
     new: · No files were changed in this session.
-    after two turns, while it works, while it asks, forked, rewound: shows it
+    after two turns, while it works, while it asks, forked, rewound, side, intent, helper: shows it
 /pr nonsense
-    always: ! /pr takes the link of a pull request or OWNER/REPO#NUMBER. Alone it lists yours.
+    new, after two turns, while it works, while it asks, forked, rewound: ! /pr takes the link of a pull request or OWNER/REPO#NUMBER. Alone it lists yours.
+    side, intent, helper: (/pr is for a session, and this is a chat beside one.)
 /pr update
-    always: ! This session isn't about a pull request. /pr LINK starts one that is.
+    new, after two turns, while it works, while it asks, forked, rewound: ! This session isn't about a pull request. /pr LINK starts one that is.
+    side, intent, helper: (/pr is for a session, and this is a chat beside one.)
 /pair
-    always: 
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side, intent, helper: (/pair is for a session, and this is a chat beside one.)
 /intent
-    always: 
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side, helper: (/intent is for a session, and this is a chat beside one.)
+    intent: › /intent
 /intent pin
-    always: · There is no intent to pin yet. /intent opens a chat to work it out, and /intent pin TEXT pins your own words.
+    new, after two turns, while it works, while it asks, forked, rewound: · There is no intent to pin yet. /intent opens a chat to work it out, and /intent pin TEXT pins your own words.
+    side, intent, helper: 
 /intent pin What: a shop
     always: 
 /goal intent
     new, after two turns, while it asks, forked, rewound: · Working toward this goal, checked after each turn: What: a shop | › What: a shop | · The goal is paused. (the script is over) /goal resume goes on.
     while it works: · Working toward this goal, checked after each turn: What: a shop | › What: a shop
+    side, intent, helper: (/goal is for a session, and this is a chat beside one.)
 /btw what is this?
-    always: 
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side: › what is this?
+    intent, helper: (/btw is for a session, and this is a chat beside one.)
 /context
     always: context in 3 parts
 /usage
     new, forked: used: Conversation 300, Checks ?, Together 300, Conversation 300, Checks ?, Together 300
     after two turns, rewound: used: Conversation 300, Checks ?, Together 300, Conversation 600, Checks ?, Together 600
-    while it works: used: Conversation 100, Conversation 400
+    while it works, side, intent: used: Conversation 100, Conversation 400
     while it asks: used: Conversation 300, Checks ?, Together 300, Conversation 800, Checks ?, Together 800
+    helper: used: Conversation 100, Conversation 300
 /status
     always: · This session:
 /cd
-    always: · This session works in ~/work.
+    new, after two turns, while it works, while it asks, forked, rewound: · This session works in ~/work.
+    side, intent, helper: (/cd is for a session, and this is a chat beside one.)
 /copy
-    new, after two turns, while it asks, forked, rewound: copied "(the script is over)" | (Copied the last answer.)
-    while it works: copied "They are still there." | (Copied the last answer.)
+    new, after two turns, while it asks, forked, rewound, intent: copied "(the script is over)" | (Copied the last answer.)
+    while it works, helper: copied "They are still there." | (Copied the last answer.)
+    side: copied "A test." | (Copied the last answer.)
 /copy code
     new: (No answer has a code block.)
-    after two turns, while it works, while it asks, forked, rewound: copied "1 2 3" | (Copied the code block.)
+    after two turns, while it works, while it asks, forked, rewound, side, intent, helper: copied "1 2 3" | (Copied the code block.)
 /copy output
     new: (There is nothing to copy yet.)
-    after two turns, while it works, while it asks, forked, rewound: copied "1\n2\n3" | (Copied the last output.)
+    after two turns, while it works, while it asks, forked, rewound, side, intent, helper: copied "1\n2\n3" | (Copied the last output.)
 /copy command
     new: (There is nothing to copy yet.)
-    after two turns, forked, rewound: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)
+    after two turns, forked, rewound, side, intent, helper: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)
     while it works: copied "sleep 60" | (Copied the last command.)
     while it asks: copied "touch asked" | (Copied the last command.)
 /copy 2
     new, after two turns, while it asks, forked, rewound: copied "(the script is over)" | (Copied an earlier answer.)
-    while it works: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
+    while it works, helper: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
+    side, intent: copied "They are still there." | (Copied an earlier answer.)
 /copy that
     always: ! /copy takes code, output or command, a number for an earlier answer, or nothing for the last one.
 /find zebra
     always: (Nothing here says "zebra".)
 /find numbers
     new: (Nothing here says "numbers".)
-    after two turns, while it works, while it asks, rewound: (1 of 3 from the end. Ctrl-F goes to the one before.)
+    after two turns, while it works, while it asks, rewound, side, intent, helper: (1 of 3 from the end. Ctrl-F goes to the one before.)
     forked: (1 of 4 from the end. Ctrl-F goes to the one before.)
 /rename
     always: ! Give it a name: /rename NAME.
@@ -164,13 +182,16 @@
 /skills
     always: [3 skills. The model uses them by itself, or run one with /NAME: 4 lines, /intent]
 /agents
-    always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
+    new, after two turns, while it works, while it asks, forked, rewound: · There are no named agents here. The model can still hand tasks to plain sub-agents.
+    side, intent, helper: (/agents is for a session, and this is a chat beside one.)
 /profile
-    always: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
+    new, after two turns, while it works, while it asks, forked, rewound: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
+    side, intent, helper: (/profile is for a session, and this is a chat beside one.)
 /profile none
-    always: ! There is no profile none here. /profile lists them.
+    new, after two turns, while it works, while it asks, forked, rewound: ! There is no profile none here. /profile lists them.
+    side, intent, helper: (/profile is for a session, and this is a chat beside one.)
 /kinds
-    always: [Kinds of chats: 6 lines, Sessions]
+    always: [Kinds of chats: 7 lines, Sessions]
 /kinds ask
     always: [@ask: 6 lines, Model]
 /kinds side tools
@@ -208,32 +229,40 @@
 /trust
     new, after two turns, while it asks, forked, rewound: · This folder is trusted already.
     while it works: · The model is working; stop it first.
+    side, intent, helper: (/trust is for a session, and this is a chat beside one.)
 /resume
     new, after two turns, while it works, while it asks: [This folder has no other sessions: 1 lines, Sessions of every folder]
     forked, rewound: [1 other session in this folder: 2 lines, write numbers]
+    side, intent, helper: (There are no earlier ones. /clear begins another.)
 /resume zebra
     new, after two turns, while it works, while it asks: · There are no other sessions.
     forked, rewound: [1 other session: 0 lines, ]
+    side, intent, helper: (There are no earlier ones. /clear begins another.)
 /links
-    always: · Status: Open
+    new, after two turns, while it works, while it asks, forked, rewound: · Status: Open
+    side, intent, helper: (/links is for a session, and this is a chat beside one.)
 /reviews
     always: · The agent of this session has sent you nothing to review. /send-review asks it to.
 /go
-    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    new, after two turns, while it works, while it asks, side, intent, helper: · There is nowhere else to go yet.
     forked, rewound: [Go to: 1 lines, write numbers]
 /go zebra
-    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    new, after two turns, while it works, while it asks, side, intent, helper: · There is nowhere else to go yet.
     forked, rewound: [Go to: 0 lines, ]
 /go -
     always: (There is no session to go back to yet.)
 /archived
-    always: · There is nothing in the archive.
+    new, after two turns, while it works, while it asks, forked, rewound: · There is nothing in the archive.
+    side, intent, helper: (/archived is for a session, and this is a chat beside one.)
 /machine
-    always: machines: Show("")
+    new, after two turns, while it works, while it asks, forked, rewound: machines: Show("")
+    side, intent, helper: (/machine is for a session, and this is a chat beside one.)
 /machine me@box
-    always: machines: Show("me@box")
+    new, after two turns, while it works, while it asks, forked, rewound: machines: Show("me@box")
+    side, intent, helper: (/machine is for a session, and this is a chat beside one.)
 /unread
-    always: (Marked as unread, until you come back to it.)
+    new, after two turns, while it works, while it asks, forked, rewound: (Marked as unread, until you come back to it.)
+    side, intent, helper: (/unread is for a session, and this is a chat beside one.)
 /vim plain
     always: (editor_mode is plain from now on.)
 /nope

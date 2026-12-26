@@ -871,15 +871,15 @@ impl Chat {
     /// All keys and commands. It is a list, so that nothing of it stays in the conversation.
     fn help(&mut self) {
         let mut items = self.keys_help.clone();
-        items.extend(builtins().iter().map(|b| Item {
-            group: "Commands",
-            plain: true,
-            about: format!("/{} {}", b.name, b.takes).trim_end().to_owned(),
-            ..Item::new(
-                format!("/{}", b.name),
-                b.about,
-                Pick::Command(b.name.to_owned()),
-            )
+        // In a chat beside a session some have no use, or do something else.
+        items.extend(builtins().iter().filter_map(|b| {
+            let (does, name) = (self.about_command(b)?, self.name_command(b));
+            Some(Item {
+                group: "Commands",
+                plain: true,
+                about: format!("/{name} {}", b.takes).trim_end().to_owned(),
+                ..Item::new(format!("/{name}"), does, Pick::Command(b.name.to_owned()))
+            })
         }));
         self.menu = Some(Menu::new("Keys and commands", items).searched());
     }
