@@ -913,7 +913,12 @@ impl Scene {
     }
 
     pub fn scroll(&mut self, lines: f32) {
-        let position = self.middle();
+        let at = self.middle();
+        self.scroll_at(at.x.into(), at.y.into(), lines);
+    }
+
+    pub fn scroll_at(&mut self, x: f32, y: f32, lines: f32) {
+        let position = point(px(x), px(y));
         self.input(PlatformInput::Scroll(ScrollEvent {
             position,
             delta: ScrollDelta::Lines(Point { x: 0., y: lines }),

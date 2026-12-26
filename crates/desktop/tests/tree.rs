@@ -5,7 +5,7 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_desktop::desk::Action;
-use scene::wide;
+use scene::{Scene, session, wide};
 use serde_json::{Value, json};
 
 #[test]
@@ -31,6 +31,22 @@ fn the_tree_goes_by_keys() {
     s.press("n");
     let open = asked(&s, "session.open");
     assert!(open["parent"].is_string(), "{open}");
+}
+
+/// The keys come to a place that shows, wherever the list was scrolled to.
+#[test]
+fn the_keys_come_to_a_line_in_view() {
+    let mut s = Scene::ready();
+    let many = |i: u64| session(&format!("a{i}"), "shop", &format!("Session {i}"), i);
+    s.set_sessions((0..100).map(many).collect());
+    s.press("ctrl-0");
+    s.scroll_at(100., 400., -60.);
+    s.point(700., 400.);
+    s.calm();
+    let away = s.image();
+    s.press("ctrl-0");
+    s.calm();
+    assert!(s.image() != away);
 }
 
 #[test]
