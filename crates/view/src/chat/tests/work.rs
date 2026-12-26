@@ -100,7 +100,7 @@ fn all_that_is_at_work_is_listed_and_kept_fresh() {
         listed(&t),
         [
             "Agents | Play the game (rewind) | 22s · m2 · 0.40 credits · cargo test",
-            "Agents | Read the rules | 22s · starts",
+            "Agents | Read the rules | 22s · thinks",
             "Running now | pair-start | 22s",
             "Commands in the background | npm run dev | 22s",
             "Scheduled | how far is it? | every 10m",

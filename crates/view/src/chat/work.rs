@@ -165,7 +165,7 @@ impl Chat {
     /// The sub-agent, if it is at work, and those that it started.
     fn agents_of(&self, a: &Of<'_>, depth: usize, out: &mut Vec<Item>) {
         if a.sub.works {
-            let now = doing(a.steps, a.state);
+            let now = doing(a.steps, a.state, self.now.saturating_sub(a.since) / 1000);
             // Blanks at the begin of a line of a menu are cut off.
             let mark = if depth > 0 { "↳ " } else { "" };
             let mut label = format!("{}{}", mark.repeat(depth), a.sub.title_or(a.task));

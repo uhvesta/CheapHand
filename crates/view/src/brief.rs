@@ -370,7 +370,10 @@ impl SubAgent {
 impl Call {
     /// What a sub-agent does right now. `None` once it is done.
     pub fn doing(&self) -> Option<String> {
-        let now = self.sub.works.then(|| doing(&self.steps, self.state))?;
+        let now = self
+            .sub
+            .works
+            .then(|| doing(&self.steps, self.state, self.sub.seconds))?;
         Some(match self.sub.seconds {
             0 => now,
             s => format!("{} · {now}", so_long(s)),
@@ -383,14 +386,18 @@ pub(crate) fn so_long(seconds: u64) -> String {
     duration(seconds * 1000).replace(".0s", "s")
 }
 
-pub(crate) fn doing(steps: &[Step], state: CallState) -> String {
+/// So many seconds after it began a sub-agent without a step isn't only starting.
+const STARTS: u64 = 5;
+
+pub(crate) fn doing(steps: &[Step], state: CallState, seconds: u64) -> String {
     let runs = |s: &&Step| s.state == CallState::Running || s.sub.works;
     let all = Step::flat(steps);
     let asks = all.iter().any(|s| s.1.state == CallState::Asking);
     match steps.iter().rev().find(runs) {
         _ if asks || state == CallState::Asking => "waits for your answer".to_owned(),
         Some(s) => first_line(&plain_command(&s.line()), LONG),
-        None if steps.is_empty() => "starts".to_owned(),
+        None if steps.is_empty() && seconds < STARTS => "starts".to_owned(),
+        None if steps.is_empty() => "thinks".to_owned(),
         None => format!("thinks, after {}", plural(steps.len(), "step")),
     }
 }
