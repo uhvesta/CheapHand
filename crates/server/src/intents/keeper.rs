@@ -10,6 +10,7 @@ use cheaphand_protocol::{Intent, Intents, Lot, Stage, Standing, Way, Why, WhyKin
 use serde::{Deserialize, Serialize};
 
 use super::old::{self, Wrong};
+use super::put_under;
 
 /// What there is in the file.
 #[derive(Default, Serialize, Deserialize)]
@@ -272,6 +273,9 @@ impl Keeper {
     pub fn refresh(&mut self) {
         let home = &self.home;
         let old = std::mem::take(&mut self.kept.all.intents);
+        let above: HashMap<_, _> = { old.iter() }
+            .map(|i| (i.id.clone(), i.parent.clone()))
+            .collect();
         let mut all: Vec<Intent> = Vec::with_capacity(old.len());
         for mut i in old.into_iter().filter(|i| !i.plain) {
             let Some(s) = load_session(home, &i.id) else {
@@ -281,6 +285,18 @@ impl Keeper {
             i.archived = load_about(home, &i.id).standing == Standing::Archived;
             i.parent = parent_of(home, &i.id);
             all.push(i);
+        }
+        let known: HashSet<String> = all.iter().map(|i| i.id.clone()).collect();
+        let gone = |id: &str| !known.contains(id) && load_session(home, id).is_none();
+        for i in &mut all {
+            let was = i.parent.clone();
+            // What stood under one that was deleted stands where that stood.
+            while let Some(up) = above.get(&i.parent).filter(|_| gone(&i.parent)) {
+                i.parent.clone_from(up);
+            }
+            if i.parent != was {
+                let _ = put_under(home, &i.id, &i.parent);
+            }
         }
         self.kept.all.intents = all;
         self.climb();
@@ -382,6 +398,40 @@ mod tests {
     use cheaphand_protocol::NewIntent;
 
     use super::*;
+
+    #[test]
+    fn what_stood_under_a_deleted_one_stands_where_that_stood() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        let mut k = Keeper::load(home, Env::default());
+        let mut above = String::new();
+        let mut ids = Vec::new();
+        for title in ["Shop", "Pay", "Look at two", "Ask the bank"] {
+            let id = write_session(home, title, Path::new("/w"), "").unwrap();
+            put_under(home, &id, &above).unwrap();
+            let new = NewIntent {
+                title: title.into(),
+                parent: above,
+                ..NewIntent::default()
+            };
+            k.change(|t| t.add(&id, new, 1)).unwrap();
+            above = id.clone();
+            ids.push(id);
+        }
+        let parent = |k: &Keeper| k.all().get(&ids[3]).unwrap().parent.clone();
+        for id in &ids[1..3] {
+            fs::remove_dir_all(home.join("sessions").join(id)).unwrap();
+        }
+        k.refresh();
+        assert_eq!(parent(&k), ids[0]);
+        // Also from the next start on.
+        k.refresh();
+        assert_eq!(parent(&k), ids[0]);
+        assert_eq!(parent(&Keeper::load(home, Env::default())), ids[0]);
+        fs::remove_dir_all(home.join("sessions").join(&ids[0])).unwrap();
+        k.refresh();
+        assert_eq!(parent(&k), "");
+    }
 
     #[test]
     fn one_that_the_server_is_killed_with_again_and_again_waits_for_its_user() {
