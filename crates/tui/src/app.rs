@@ -297,6 +297,7 @@ impl App {
         let mut input = Some(EventStream::new());
         let mut hup = signal(SignalKind::hangup())?;
         let mut term = signal(SignalKind::terminate())?;
+        let mut int = signal(SignalKind::interrupt())?;
         let (says, mut tells) = mpsc::unbounded_channel();
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
@@ -350,6 +351,8 @@ impl App {
                         drop(input.take());
                         self.aside(act).await?;
                         input = Some(EventStream::new());
+                        // Ctrl-C in the editor was for the editor.
+                        int = signal(SignalKind::interrupt())?;
                     } else if act == Act::Picture {
                         self.picture();
                     } else if act == Act::Repaint {
@@ -381,6 +384,7 @@ impl App {
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
+                _ = int.recv() => self.leaving = Some(Leaving::Close),
                 () = clock => {}
             }
             dirty = true;
@@ -740,7 +744,7 @@ impl App {
                     .both
                     .front()
                     .chat
-                    .error(format!("Your editor can't be opened: {e}.")),
+                    .error(format!("Nothing came back from your editor: {e}.")),
             }
         }
         enter()?;
@@ -805,6 +809,8 @@ async fn edited(home: &Path, text: &str) -> io::Result<String> {
             .open(&at)?;
         f.write_all(text.as_bytes())?;
     }
+    // The keys that end a program are for the editor, and reach this one too while it runs.
+    let _quiet = [SignalKind::interrupt(), SignalKind::quit()].map(signal);
     // The variable may hold arguments, such as `code --wait`.
     let ran = Command::new("sh")
         .args(["-c", &format!("{editor} \"$1\""), "sh"])

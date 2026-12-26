@@ -118,3 +118,22 @@ async fn errors_and_the_way_on() {
     t.press("/retry\r");
     t.sees("The second is done.");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_that_is_broken_off_takes_nothing_along() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut c = Command::new(program());
+    c.current_dir(w.path("work"))
+        .env_clear()
+        .envs(w.env())
+        // What Ctrl-C does: all that the terminal shows gets the signal.
+        .env("VISUAL", "kill -INT $PPID; printf ' and more' >>");
+    let mut t = Window::of(c);
+    t.sees("Ask for something");
+    t.press("half a thought\u{7}");
+    t.sees("half a thought and more");
+    t.press("\u{15}\u{4}");
+    assert!(t.child.wait().unwrap().success());
+}
