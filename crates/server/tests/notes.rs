@@ -252,6 +252,132 @@ fn told(t: &Thread) -> Vec<(bool, &str, &str)> {
         .collect()
 }
 
+/// What works in a chat works in a comment too, where it makes sense, and the thread says what came
+/// of it.
+#[tokio::test]
+async fn commands_work_in_a_question() {
+    let answers = [
+        "One.",
+        "Two.",
+        "Two again.",
+        "Anew.",
+        "Tidy.",
+        "Short.",
+        "Quick.",
+        "First.",
+    ];
+    let script = Script::new([says("Hello.")])
+        .when("KEEP-THIS", [says("<summary>They asked twice.</summary>")])
+        .when("am reviewing", answers.map(says));
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.w.write(
+        "home/skills/tidy/SKILL.md",
+        "---\nname: tidy\ndescription: Tidies up\n---\nTidy.\n",
+    );
+    r.say("hi").await;
+    r.idle().await;
+    let begun = r.w.model.asked().len();
+    r.note(2, "two", "@ask /compact").await;
+    let mut n = 0;
+    let mut now = async |r: &mut Rig, text: &str| {
+        if !text.is_empty() {
+            let reply = json!({"do": "reply", "id": 1, "text": format!("@ask {text}")});
+            let change = json!({"change": reply});
+            r.ask("notes.change", change).await.unwrap();
+        }
+        n += 2;
+        r.until(|e| matches!(e, Event::Notes { threads } if threads[0].stands == Stands::Answered && threads[0].said.len() == n))
+            .await;
+        let t = r.all().await.remove(0);
+        (t.said.last().unwrap().text.clone(), t.chat)
+    };
+    let (told, chat) = now(&mut r, "").await;
+    assert_eq!(
+        (told.as_str(), chat.as_str()),
+        ("_Nothing was asked here yet._", "")
+    );
+    assert_eq!(now(&mut r, "why one?").await.0, "One.");
+    let (told, chat) = now(&mut r, "why two?").await;
+    assert_eq!(told, "Two.");
+
+    // The last question goes, and the one before stays.
+    let (told, rewound) = now(&mut r, "/rewind").await;
+    assert_eq!(told, "_The last question and its answer are taken back._");
+    assert_ne!(rewound, chat);
+    assert_eq!(now(&mut r, "why two again?").await.0, "Two again.");
+    let last = |r: &Rig| r.w.model.asked().pop().unwrap().to_string();
+    let all = last(&r);
+    assert!(
+        all.contains("why one?") && !all.contains("why two?"),
+        "{all}"
+    );
+    assert!(all.contains("You help somebody understand code"), "{all}");
+
+    // Another chat, which is told again where the change is.
+    assert_eq!(now(&mut r, "/clear why anew?").await.0, "Anew.");
+    let all = last(&r);
+    assert!(
+        all.contains("My question is about") && all.contains("why anew?"),
+        "{all}"
+    );
+    assert!(!all.contains("why one?"), "{all}");
+
+    assert_eq!(now(&mut r, "/tidy the shelf").await.0, "Tidy.");
+    let user = r.w.model.last("user", None);
+    assert!(
+        user.contains("Use the tidy skill (") && user.contains("). the shelf"),
+        "{user}"
+    );
+
+    let told = now(&mut r, "/compact KEEP-THIS").await.0;
+    assert!(
+        told.starts_with("_What was said here is a summary now: about "),
+        "{told}"
+    );
+    assert_eq!(now(&mut r, "and now?").await.0, "Short.");
+    let all = last(&r);
+    assert!(
+        all.contains("They asked twice.") && !all.contains("the shelf"),
+        "{all}"
+    );
+
+    assert_eq!(
+        now(&mut r, "/model other low").await.0,
+        "_other low answers here from now on._"
+    );
+    assert_eq!(now(&mut r, "who are you?").await.0, "Quick.");
+    assert_eq!(r.w.model.asked().pop().unwrap()["model"], "other");
+
+    let told = now(&mut r, "/clear").await.0;
+    assert!(told.contains("knows nothing of this"), "{told}");
+    assert_eq!(now(&mut r, "why first?").await.0, "First.");
+    let all = last(&r);
+    assert!(
+        all.contains("My question is about") && !all.contains("who are you?"),
+        "{all}"
+    );
+    // With one question there is nothing left, and the next one begins anew.
+    let (told, chat) = now(&mut r, "/undo").await;
+    assert_eq!(
+        (told.as_str(), chat.as_str()),
+        ("_The last question and its answer are taken back._", "")
+    );
+
+    let told = now(&mut r, "/goal be done").await.0;
+    assert!(
+        told.starts_with("_There is no /goal in a comment. Here you have /clear"),
+        "{told}"
+    );
+    // The session's agent heard nothing of it all.
+    let all = r.w.model.asked();
+    let its = all[begun..]
+        .iter()
+        .filter(|a| !a.to_string().contains("understand code"));
+    assert_eq!(its.count(), 0);
+}
+
 #[tokio::test]
 async fn a_question_is_answered_by_another_chat_at_once() {
     let look = "pwd; ls -A; git -C $HOME/work diff HEAD; cd $HOME/work && git log -1 --format=%s && rg -n two";

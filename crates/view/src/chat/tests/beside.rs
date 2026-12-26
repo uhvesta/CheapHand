@@ -235,16 +235,18 @@ fn a_side_chat_offers_only_what_it_can_do() {
     assert_eq!(offers(&mut t, "/clear"), ["/clear"]);
     assert_eq!(offers(&mut t, "/new"), ["/clear"]);
     let all = offers(&mut t, "/");
-    for gone in ["/fork", "/cd", "/archive", "/goal", "/pr", "/btw"] {
+    for gone in ["/sub", "/cd", "/archive", "/goal", "/pr", "/btw"] {
         assert!(!all.contains(&gone.to_owned()), "{gone}");
     }
-    assert!(all.contains(&"/compact".to_owned()));
+    for there in ["/compact", "/rewind", "/undo", "/fork"] {
+        assert!(all.contains(&there.to_owned()), "{there}");
+    }
     // Its context is its own.
     let asks = t.say("/compact with it was twice");
     assert_eq!(asks[0].0, "session.compact");
     // In the session all of them are there.
     let mut main = T::new();
-    assert!(offers(&mut main, "/").contains(&"/fork".to_owned()));
+    assert!(offers(&mut main, "/").contains(&"/sub".to_owned()));
 }
 
 /// All of it may be put aside, and it is still the conversation that is taken up again.
