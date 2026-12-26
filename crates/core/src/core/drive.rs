@@ -225,6 +225,7 @@ impl Core {
         }
         let text = self.held.take().unwrap_or_else(|| text.to_owned());
         self.writing = true;
+        self.part.push_str(&text);
         fx.events.push(Event::Delta { text });
     }
 
@@ -232,6 +233,7 @@ impl Core {
     pub(super) fn answered(&mut self, text: &str, fx: &mut Fx) {
         self.held = None;
         self.writing = false;
+        self.part.clear();
         self.last_answer = text.to_owned();
         self.find_intent(text, fx);
         if !text.is_empty() && !(self.landing.asked && word_of(text).is_some()) {
@@ -254,6 +256,10 @@ impl Core {
         if !self.busy {
             return;
         }
+        if aborted {
+            self.keep_part();
+        }
+        self.part.clear();
         if !aborted && !self.failed && !self.opts.child && self.does_between(fx) {
             return;
         }

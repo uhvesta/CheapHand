@@ -3,6 +3,7 @@
 //! waits for nothing, so tests drive it with plain data.
 
 mod aim;
+mod cut;
 mod drive;
 mod events;
 mod form;
@@ -575,6 +576,8 @@ pub(crate) struct Core {
     held: Option<String>,
     /// The front ends have pieces of an answer that isn't whole yet.
     writing: bool,
+    /// What there is of the answer that is being written.
+    part: String,
     /// What the model was given last, and the same once it is known that it never got there.
     sent: String,
     unsent: Option<String>,
@@ -932,6 +935,7 @@ impl Core {
         self.running = false;
         self.failed = true;
         self.again = true;
+        self.part.clear();
         if std::mem::take(&mut self.writing) {
             fx.events.push(Event::Again);
         }

@@ -412,6 +412,7 @@ impl Core {
         fold(&mut self.items, kind, data);
         match kind {
             "user.message" => {
+                Self::show_part(data.text("content"), fx);
                 self.show_own(id, fx);
                 self.show_cost(id, fx);
                 self.show_due(id, fx);
@@ -586,6 +587,7 @@ impl Core {
             "session.info" if data.text("infoType") == "persistence" => self.unkept = None,
             "assistant.turn_retry" => {
                 // What it wrote so far comes again, from the beginning.
+                self.part.clear();
                 if std::mem::take(&mut self.writing) {
                     fx.events.push(Event::Again);
                 }

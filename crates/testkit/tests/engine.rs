@@ -2276,6 +2276,65 @@ async fn a_session_is_forked_while_it_works() {
     assert!(!asked.contains("All done."), "{asked}");
 }
 
+/// What the user read of an answer that they stopped stays, for them and for the model: with the next
+/// message, after the session was closed, and in a copy.
+#[tokio::test]
+async fn the_part_of_an_answer_that_was_stopped_is_kept() {
+    let long = || {
+        says("The first part of it. </answer> And then the rest, which nobody ever reads.")
+            .paced(Duration::from_millis(400))
+    };
+    let w = world!(Script::new([long(), says("Fine."), says("Copied.")]));
+    let mut s = w.open().await;
+    s.say("tell me");
+    let mut read = String::new();
+    while !read.contains("And") {
+        let e = s.until(|e| matches!(e, Event::Delta { .. })).await;
+        if let Event::Delta { text } = e.event {
+            read.push_str(&text);
+        }
+    }
+    s.tell(Command::Abort);
+    s.until(|e| matches!(e, Event::Idle { .. })).await;
+    let id = s.agent.id.clone();
+    let shows = |s: &cheaphand_testkit::Session| {
+        let all: Vec<_> = s.seen.iter().map(|h| &h.event).collect();
+        let is = |e: &&Event| matches!(e, Event::Answer { text } if text.starts_with("The first part of it."));
+        let at = all.iter().position(is).expect("the part");
+        assert_eq!(all.iter().filter(|e| is(e)).count(), 1);
+        assert!(matches!(all[at + 1], Event::Note { text } if text == "Stopped."));
+        let next = |e: &&Event| matches!(e, Event::User { text } if text == "go on");
+        assert!(all.iter().position(next).is_none_or(|n| n > at));
+    };
+    s.tell(Command::Fork { at: String::new() });
+    let to = match s.until(|e| matches!(e, Event::Moved { .. })).await.event {
+        Event::Moved { to, .. } => to,
+        _ => unreachable!(),
+    };
+    s.close().await;
+
+    let resume = |id: &str| Start {
+        resume: id.to_owned(),
+        ..w.begin()
+    };
+    let mut s = w.open_with(resume(&id)).await;
+    shows(&s);
+    s.turn("go on").await;
+    let said = w.model.last("user", None);
+    assert!(said.contains("go on") && said.contains("stopped your last answer"));
+    assert_eq!(said.matches("The first part of it.").count(), 1, "{said}");
+    assert!(!said.contains("nobody ever reads"), "{said}");
+    s.close().await;
+    let s = w.open_with(resume(&id)).await;
+    shows(&s);
+    s.close().await;
+
+    let mut copy = w.open_with(resume(&to)).await;
+    shows(&copy);
+    copy.turn("and you?").await;
+    assert!(w.model.last("user", None).contains("The first part of it."));
+}
+
 #[tokio::test]
 async fn what_was_at_work_when_its_session_ended_can_go_on() {
     let w = world!(

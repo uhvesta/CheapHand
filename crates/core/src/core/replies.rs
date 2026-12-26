@@ -230,6 +230,7 @@ impl Core {
                     self.heard(&p.text);
                 }
                 self.owes_less();
+                self.show_parts_owed(fx);
                 if let Some(m) = start {
                     self.begin_with(m, r, fx);
                 }

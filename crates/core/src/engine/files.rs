@@ -15,7 +15,7 @@ use crate::core::{Branched, Fx, START, save_own};
 use crate::snapshot::{SnapError, TurnFiles, off_mark, read_mark};
 use crate::spending::Ledger;
 use crate::store::{
-    SessionInfo, is_full, list_sessions, load_about, load_session, now_ms, save_about,
+    Owed, SessionInfo, is_full, list_sessions, load_about, load_session, now_ms, save_about,
     save_session, session_dir,
 };
 use crate::text::first_line;
@@ -624,7 +624,14 @@ impl Engine {
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.copied(&core.session, b.rewind, at),
-            owed: Default::default(),
+            owed: Owed {
+                notices: if b.at.is_empty() {
+                    core.parts_owed()
+                } else {
+                    Vec::new()
+                },
+                ..Owed::default()
+            },
             // A turn that runs goes on there, and isn't one to be tried again here.
             unfinished: Some(b.at.is_empty() && !core.busy && core.is_unfinished()),
             damaged: None,
