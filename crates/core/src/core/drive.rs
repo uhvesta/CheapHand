@@ -247,6 +247,7 @@ impl Core {
         self.squeeze = false;
         self.withheld.clear();
         self.open_calls.clear();
+        self.doomed.clear();
         self.running = false;
         self.landing.checking = false;
         self.settle_all(fx);

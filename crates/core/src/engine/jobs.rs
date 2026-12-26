@@ -356,10 +356,18 @@ impl Engine {
     }
 
     /// Ends one command, by its name in the background or by the call that runs it.
-    pub(super) fn kill_task(&self, id: &str) {
+    pub(super) fn kill_task(&mut self, id: &str) {
         let is = |j: &&Running| j.task.as_deref() == Some(id) || j.spec.call == id;
+        let mut found = false;
         for j in self.jobs.values().filter(is) {
+            found = true;
             let _ = j.control.send(Control::Kill(BY_USER));
+        }
+        if !found {
+            // It shows already, but the runtime hasn't had it run yet.
+            let mut all =
+                std::iter::once(&mut self.core).chain(self.subs.iter_mut().map(|s| &mut s.core));
+            all.any(|c| c.stop_early(id));
         }
     }
 

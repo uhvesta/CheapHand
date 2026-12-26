@@ -826,6 +826,21 @@ impl Core {
         &self.open_calls
     }
 
+    /// The user stopped this call before it did anything, and it won't. Says whether it is one of this
+    /// session's.
+    pub fn stop_early(&mut self, call: &str) -> bool {
+        let is = self.calls_at_work().any(|c| c == call) && !self.is_doomed(call);
+        if is {
+            let why = format!("{BY_USER}.{}", not_again(BY_USER));
+            self.doomed.push((call.to_owned(), why));
+        }
+        is
+    }
+
+    fn is_doomed(&self, call: &str) -> bool {
+        self.doomed.iter().any(|d| d.0 == call)
+    }
+
     pub fn has_point(&self, id: &str) -> bool {
         self.all_points().iter().any(|p| p.id == id)
     }

@@ -1870,6 +1870,29 @@ fn call_tool(p: &mut Play, call: &str, tool: &str, args: Value) {
     p.event("permission.requested", json!({"requestId": format!("p-{call}"), "permissionRequest": {"kind": "custom-tool", "toolCallId": call, "toolName": tool, "args": args}}));
 }
 
+/// A slow machine takes a moment from showing a command to running it.
+#[test]
+fn what_is_stopped_before_it_runs_does_not() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.turn("go");
+    let args = json!({"command": "touch a"});
+    let start = json!({"toolCallId": "1", "toolName": "bash", "arguments": args});
+    p.event("tool.execution_start", start.clone());
+    assert!(p.core.stop_early("1") && !p.core.stop_early("2"));
+    p.fx = Fx::default();
+    // Nor is anything asked about it.
+    p.event("permission.requested", json!({"requestId": "p", "permissionRequest": {"kind": "custom-tool", "toolCallId": "1", "toolName": "bash", "args": args}}));
+    assert!(p.fx.permits.iter().any(|a| a.0 == "p" && a.1) && p.fx.judge.is_empty());
+    p.event("external_tool.requested", start);
+    assert!(p.fx.jobs.is_empty());
+    let (_, said, _) = &p.fx.results[0];
+    assert!(
+        said.contains("stopped by the user. Don't start it again"),
+        "{said}"
+    );
+}
+
 /// The runtime asks about nothing that a hook has let run.
 #[test]
 fn what_is_forbidden_stays_so_where_a_hook_lets_it_run() {

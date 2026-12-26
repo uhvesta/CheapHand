@@ -97,6 +97,12 @@ impl Core {
         } else {
             tool_name(kind, r)
         };
+        if self.is_doomed(r.text("toolCallId")) {
+            // It does nothing, and says why.
+            fx.permits
+                .push((data.text("requestId").to_owned(), true, String::new()));
+            return;
+        }
         let mut p = Pending {
             id: data.text("requestId").to_owned(),
             call: r.text("toolCallId").to_owned(),
