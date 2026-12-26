@@ -4,16 +4,17 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_core::text::first_line;
+use cheaphand_core::text::{count, first_line};
 use cheaphand_core::{
     Config, Env, Kit, Start, load_about, load_session, make_space, rb_file, whereabouts,
 };
 use cheaphand_protocol::{
-    AgentMode, Command, Event, Happened, RpcError, Thread, addressed, question_message,
+    AgentMode, Command, Event, Happened, RpcError, Said, Thread, addressed, question_message,
 };
 
 use crate::folder::folder_of;
 use crate::hub::Hub;
+use crate::live::Live;
 
 /// Where to find the change of a session in `at`, what it is measured against and what is said of it.
 fn pointers(home: &Path, session: &str, env: &Env, at: &Path) -> String {
@@ -45,6 +46,76 @@ fn pointers(home: &Path, session: &str, env: &Env, at: &Path) -> String {
     out
 }
 
+/// What a command in a comment has its chat do, in place of answering.
+enum Wish {
+    /// With what the summary is to keep.
+    Compact(String),
+    Rewind,
+    /// The model, and how hard it thinks.
+    Model(String, String),
+}
+
+/// What somebody says to a chat, where it begins with a command.
+enum Slash {
+    /// Another chat, which is asked this if it is anything.
+    Clear(String),
+    Do(Wish),
+    /// What a skill or a kept message makes of it.
+    Say(String),
+    /// What is wrong with it.
+    No(String),
+}
+
+/// Whether what was said before this is over for the chat, or for one that has nothing left.
+fn begins_anew(text: &str, empty: bool) -> bool {
+    match text.split_whitespace().next().unwrap_or_default() {
+        "/clear" | "/new" | "/reset" => true,
+        "/rewind" | "/undo" | "/checkpoint" => empty,
+        _ => false,
+    }
+}
+
+/// The command at the beginning of what is said, with what it has to say on it. The names are those
+/// that the same has in the message box.
+fn slash(text: &str, kit: impl FnOnce() -> Option<Kit>) -> Option<Slash> {
+    let line = text.strip_prefix('/')?;
+    let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.');
+    if name.is_empty() || !name.chars().all(plain) {
+        // Such as a path.
+        return None;
+    }
+    let rest = rest.trim();
+    Some(match name {
+        "clear" | "new" | "reset" => Slash::Clear(rest.to_owned()),
+        "compact" | "compress" => Slash::Do(Wish::Compact(rest.to_owned())),
+        "rewind" | "undo" | "checkpoint" => Slash::Do(Wish::Rewind),
+        "model" | "models" => match rest.split_whitespace().collect::<Vec<_>>()[..] {
+            [m] => Slash::Do(Wish::Model(m.to_owned(), String::new())),
+            [m, e] => Slash::Do(Wish::Model(m.to_owned(), e.to_owned())),
+            _ => Slash::No("Name one, as in /model NAME, or /model NAME low. For all new questions it is set in the settings.".to_owned()),
+        },
+        name => {
+            let k = kit();
+            // Elsewhere what a plugin brings goes by /PLUGIN:NAME.
+            let own = name.split_once(':').map_or(name, |n| n.1);
+            let k = k.as_ref();
+            let kept = k.and_then(|k| k.prompts.iter().find(|p| p.name == name || p.name == own));
+            let skill = k.and_then(|k| k.skills.iter().find(|s| s.name == name || s.name == own));
+            match (kept, skill) {
+                (Some(p), _) => Slash::Say(p.fill(rest)),
+                (_, Some(s)) => {
+                    let text = format!("Use the {} skill ({}). {rest}", s.name, s.path.display());
+                    Slash::Say(text.trim_end().to_owned())
+                }
+                _ => Slash::No(format!(
+                    "There is no /{name} in a comment. Here you have /clear, /compact, /rewind, /model NAME and your skills."
+                )),
+            }
+        }
+    })
+}
+
 /// A question at work in a chat.
 pub(crate) struct Question {
     /// The session with the comment, and the comment.
@@ -54,6 +125,8 @@ pub(crate) struct Question {
     /// What was said last, and what went wrong.
     last: String,
     wrong: String,
+    /// What it does in place of answering, and whether it was told to.
+    wish: Option<(Wish, bool)>,
 }
 
 impl Hub {
@@ -123,11 +196,57 @@ impl Hub {
             }
             return self.questions_later.push((main.to_owned(), id));
         }
+        let mut t = t;
+        let mut wish = None;
+        // What was said before it began anew is over for it.
+        let own = |s: &Said| addressed(&s.text).filter(|a| !s.agent && a.to == t.with);
+        let over = |s: &Said| own(s).is_some_and(|a| begins_anew(&a.text, t.chat.is_empty()));
+        let last = t.said.len().saturating_sub(1);
+        if let Some(at) = t.said[..last].iter().rposition(over) {
+            t.said.drain(..(at + 2).min(last));
+        }
+        let said = t.said.last().and_then(|s| {
+            let own = addressed(&s.text).filter(|a| !s.agent && a.to == t.with);
+            Some(own?.text)
+        });
+        match said.and_then(|text| slash(&text, || self.kit_of(main))) {
+            None => {}
+            Some(Slash::Say(text)) => {
+                if let Some(s) = t.said.last_mut() {
+                    s.text = text;
+                }
+            }
+            Some(Slash::Clear(text)) => {
+                if let Ok(n) = self.notes_of(main) {
+                    n.asked(id, "");
+                }
+                if text.is_empty() {
+                    let done = "What you ask next here goes to a chat that knows nothing of this.";
+                    return self.says_there(main, id, &t.with, done);
+                }
+                t.chat.clear();
+                t.said = vec![Said {
+                    text,
+                    by: t.with.clone(),
+                    ..Said::default()
+                }];
+            }
+            Some(Slash::No(why)) => return self.says_there(main, id, &t.with, &why),
+            Some(Slash::Do(_)) if t.chat.is_empty() => {
+                return self.says_there(main, id, &t.with, "Nothing was asked here yet.");
+            }
+            Some(Slash::Do(_)) if self.questions.contains_key(&t.chat) => {
+                let why = "It is still at work on your question. Try it again after that.";
+                return self.says_there(main, id, &t.with, why);
+            }
+            Some(Slash::Do(w)) => wish = Some(w),
+        }
         let first = t.chat.is_empty();
         let about = match t.root.as_str() {
             "" => self.folder_of_session(main).unwrap_or_default(),
             root => PathBuf::from(root),
         };
+        let was_open = self.live.get(&t.chat).is_some_and(Live::open);
         let chat = match self.chat_for(main, &t, &about) {
             Ok(chat) => chat,
             Err(e) => {
@@ -139,7 +258,12 @@ impl Hub {
             }
         };
         self.write_said(&chat);
-        if let Some(l) = self.live.get_mut(&chat) {
+        if wish.is_some() {
+            // It does it once it is open.
+            if let Some(l) = self.live.get_mut(&chat) {
+                l.told();
+            }
+        } else if let Some(l) = self.live.get_mut(&chat) {
             // It works elsewhere, so files go by their whole path.
             let mut t = t.clone();
             about.display().to_string().clone_into(&mut t.root);
@@ -153,16 +277,130 @@ impl Hub {
             n.asked(id, &chat);
         }
         let _ = self.save_notes(main);
+        let waits = wish.is_some() && was_open;
         self.questions.insert(
-            chat,
+            chat.clone(),
             Question {
                 main: main.to_owned(),
                 id,
                 kind: t.with,
                 last: String::new(),
                 wrong: String::new(),
+                wish: wish.map(|w| (w, false)),
             },
         );
+        if waits {
+            self.begin_wish(&chat);
+        }
+    }
+
+    /// The skills and kept messages of a session's folder.
+    fn kit_of(&self, session: &str) -> Option<Kit> {
+        let cwd = self.folder_of_session(session).ok()?;
+        let c = Config::load(&self.env).ok()?;
+        Some(Kit::gather(&c, &self.env, &cwd))
+    }
+
+    /// Answers a command in the thread of a comment.
+    fn says_there(&mut self, main: &str, id: u64, by: &str, text: &str) {
+        if let Ok(n) = self.notes_of(main) {
+            n.told(id, by, format!("_{text}_"));
+        }
+        let _ = self.save_notes(main);
+        self.tell_notes(main);
+    }
+
+    /// Tells the chat what a command wants of it.
+    fn begin_wish(&mut self, chat: &str) {
+        let Some(q) = self.questions.get_mut(chat) else {
+            return;
+        };
+        let Some((w, begun @ false)) = &mut q.wish else {
+            return;
+        };
+        *begun = true;
+        let c = match w {
+            Wish::Compact(focus) => Command::Compact {
+                focus: focus.clone(),
+                with: String::new(),
+                label: String::new(),
+                from: String::new(),
+                to: String::new(),
+                show: false,
+            },
+            Wish::Rewind => Command::Points,
+            Wish::Model(id, effort) => Command::Model {
+                id: id.clone(),
+                effort: effort.clone(),
+            },
+        };
+        if let Some(l) = self.live.get_mut(chat) {
+            l.give(0, c);
+        }
+    }
+
+    /// Takes in what comes of that.
+    fn mind_wish(&mut self, chat: &str, e: &Event) {
+        let Some(q) = self.questions.get(chat) else {
+            return;
+        };
+        let Some((w, begun)) = &q.wish else { return };
+        if !begun {
+            if let Event::Ready { .. } = e {
+                self.begin_wish(chat);
+            }
+            return;
+        }
+        let (main, id) = (q.main.clone(), q.id);
+        // Where it goes on: here, elsewhere or, with nothing left, in a new one.
+        let mut to = chat.to_owned();
+        let done = match (w, e) {
+            (
+                Wish::Compact(_),
+                Event::Pill { before, after, .. } | Event::Compacted { before, after, .. },
+            ) => format!(
+                "What was said here is a summary now: about {} tokens in place of {}.",
+                count(*after),
+                count(*before)
+            ),
+            (Wish::Rewind, Event::Points { list, .. }) => match &list[..] {
+                [] | [_] => {
+                    to.clear();
+                    "The last question and its answer are taken back.".to_owned()
+                }
+                [.., last] => {
+                    let c = Command::Rewind {
+                        at: last.id.clone(),
+                        talk: true,
+                        files: false,
+                        mine: false,
+                    };
+                    if let Some(l) = self.live.get_mut(chat) {
+                        l.give(0, c);
+                    }
+                    return;
+                }
+            },
+            (Wish::Rewind, Event::Moved { to: now, .. }) => {
+                to.clone_from(now);
+                "The last question and its answer are taken back.".to_owned()
+            }
+            (Wish::Model(..), Event::ModelChanged { id, effort }) => {
+                format!("{id} {effort}").trim_end().to_owned() + " answers here from now on."
+            }
+            (_, Event::Error { text, .. } | Event::Note { text }) => text.clone(),
+            _ => return,
+        };
+        let Some(q) = self.questions.remove(chat) else {
+            return;
+        };
+        if let Some(l) = self.live.get_mut(chat) {
+            l.done();
+        }
+        if let Ok(n) = self.notes_of(&main) {
+            n.asked(id, &to);
+        }
+        self.says_there(&main, id, &q.kind, &done);
     }
 
     /// The chat of a comment, opened again, or a new one.
@@ -209,6 +447,12 @@ impl Hub {
         let Some(q) = self.questions.get_mut(chat) else {
             return;
         };
+        if q.wish.is_some() {
+            if h.agent.is_none() {
+                self.mind_wish(chat, &h.event);
+            }
+            return;
+        }
         let main = q.main.clone();
         match &h.event {
             Event::Permission { .. }

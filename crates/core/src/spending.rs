@@ -181,8 +181,11 @@ impl Ledger {
         let ids = was_too(&all, id);
         let mut models = self.models.clone();
         let mut beside = Vec::new();
-        for s in sessions_beside(home) {
-            if !ids.contains(&s.origin.from) {
+        let chats = sessions_beside(home);
+        let left = left_by(&chats);
+        for s in chats {
+            // One that goes on elsewhere since a rewind counts there.
+            if !ids.contains(&s.origin.from) || left.contains(&s.id) {
                 continue;
             }
             let Some(l) = Self::load(home, &s.id) else {
@@ -230,6 +233,12 @@ fn was_too(all: &[SessionInfo], id: &str) -> Vec<String> {
     ids
 }
 
+/// Those that were left with a rewind.
+fn left_by(all: &[SessionInfo]) -> HashSet<String> {
+    let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
+    all.iter().filter_map(of).collect()
+}
+
 /// How many sessions stand under the one with these ids in the tree, and what they and the chats
 /// beside them used.
 fn under(home: &Path, all: &[SessionInfo], ids: &[String]) -> (u64, Tally) {
@@ -253,12 +262,13 @@ fn under(home: &Path, all: &[SessionInfo], ids: &[String]) -> (u64, Tally) {
         found.insert(k);
     }
     // One that was rewound goes on in another, which has what it used too.
-    let rewound = all.iter().filter(|s| s.origin.how == "rewind");
-    let left: HashSet<_> = rewound.map(|s| s.origin.from.as_str()).collect();
+    let left = left_by(all);
     let chats = sessions_beside(home);
-    let chats = chats.iter().filter(|c| found.contains(&*c.origin.from));
+    let over = left_by(&chats);
+    let chats = chats.iter().filter(|c| !over.contains(&c.id));
+    let chats = chats.filter(|c| found.contains(&*c.origin.from));
     let chats: Vec<_> = chats.map(|c| c.id.as_str()).collect();
-    found.retain(|k| !left.contains(k) && !ids.iter().any(|i| i == k));
+    found.retain(|k| !left.contains(*k) && !ids.iter().any(|i| i == k));
     let mut sum = Tally::default();
     for l in found.iter().chain(&chats) {
         sum += Ledger::load(home, l).map(|l| l.total()).unwrap_or_default();
@@ -360,7 +370,7 @@ mod tests {
                 origin: Origin {
                     from: from.into(),
                     how: how.into(),
-                    at: String::new(),
+                    ..Origin::default()
                 },
                 ..SessionInfo::default()
             };

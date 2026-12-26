@@ -171,6 +171,11 @@ impl Live {
         self.coming = true;
     }
 
+    /// What was on its way came to it, and it was no message.
+    pub fn done(&mut self) {
+        self.coming = false;
+    }
+
     /// What the file with its conversation lacks, and whether there is none of this run yet.
     pub fn unwritten(&mut self) -> (bool, &[Happened]) {
         let from = self.written.replace(self.log.len());

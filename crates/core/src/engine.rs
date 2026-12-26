@@ -613,7 +613,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         Origin {
             from: s.maker,
             how: if beside { s.side } else { "agent".to_owned() },
-            at: String::new(),
+            at: old.origin.at,
+            again: old.origin.again,
         }
     };
     // The session it is beside said these.

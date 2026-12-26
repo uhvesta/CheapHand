@@ -190,7 +190,7 @@ pub fn copy_foreign(env: &Env, home: &Path, id: &str) -> Result<String, CantCopy
                     origin: Origin {
                         from: id.to_owned(),
                         how: FROM_CLI.to_owned(),
-                        at: String::new(),
+                        ..crate::store::Origin::default()
                     },
                     ..SessionInfo::default()
                 },

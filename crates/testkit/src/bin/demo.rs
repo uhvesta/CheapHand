@@ -30,16 +30,13 @@ printf '# Shop\n\nA coupon comes off once, and never below 0.\n' > README.md
 git log --oneline"#;
 
 const SEND: &str = r#"cheaphand review --title "Take the coupon off once" --body - <<'EOF'
-`total` took the coupon off **twice**, so two customers paid too little last week.
+**What:** The coupon comes off once, and one that is worth more than the cart makes it 0.
 
-- The coupon comes off once
-- One that is worth more than the cart makes it 0
+**Why:** `total` took it off **twice**, so two customers paid too little last week.
 
-```rust
-assert_eq!(total(&[3], 5), 0);
-```
+**Approach:** The second subtraction is gone, and the first can't go below 0.
 
-Tested with `sh test.sh`.
+**Tested:** `sh test.sh`, with a new test for a coupon that is worth more than the cart.
 EOF"#;
 
 fn talk(s: Say) -> Say {

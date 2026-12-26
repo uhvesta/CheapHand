@@ -25,6 +25,9 @@ pub struct Origin {
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
+    /// For a chat beside a session, the one that it goes on from since a rewind.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub again: String,
 }
 
 impl Origin {
@@ -34,6 +37,37 @@ impl Origin {
             self.how.as_str(),
             "" | "fork" | "rewind" | "agent" | crate::elsewhere::FROM_CLI
         )
+    }
+
+    /// The one that this goes on from since a rewind.
+    pub fn rewound(&self) -> Option<&str> {
+        let from = if self.how == "rewind" {
+            &self.from
+        } else {
+            &self.again
+        };
+        Some(from.as_str()).filter(|f| !f.is_empty())
+    }
+
+    /// How a copy of `id`, which came about in this way, came about.
+    pub(crate) fn copied(&self, id: &str, rewind: bool, at: String) -> Self {
+        let beside = self.is_beside();
+        let id = id.to_owned();
+        Self {
+            // The copy of a chat beside a session is one as well.
+            from: if beside {
+                self.from.clone()
+            } else {
+                id.clone()
+            },
+            how: match (beside, rewind) {
+                (true, _) => self.how.clone(),
+                (_, true) => "rewind".to_owned(),
+                _ => "fork".to_owned(),
+            },
+            at,
+            again: if beside && rewind { id } else { String::new() },
+        }
     }
 }
 
@@ -204,6 +238,7 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
             from: word("from"),
             how,
             at: word("at"),
+            again: word("again"),
         },
         damaged: Some(path),
         ..SessionInfo::default()
@@ -235,7 +270,7 @@ pub fn list_sessions(home: &Path) -> Vec<SessionInfo> {
     all
 }
 
-/// The chats beside sessions, the latest first.
+/// The chats beside sessions, the latest first, also those that were left with a rewind.
 pub fn sessions_beside(home: &Path) -> Vec<SessionInfo> {
     let mut all = all_sessions(home);
     all.retain(|s| s.origin.is_beside());
@@ -392,7 +427,7 @@ mod tests {
             let origin = Origin {
                 from: "x".into(),
                 how: "fork".into(),
-                at: String::new(),
+                ..Origin::default()
             };
             save_session(
                 t.path(),

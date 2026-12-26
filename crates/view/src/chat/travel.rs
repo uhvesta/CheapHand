@@ -297,6 +297,7 @@ impl Chat {
         self.leave_session();
         self.open(to);
         self.later = Some(match how {
+            "fork" if self.is_beside() => "This is a copy of the chat. The other one is among the earlier ones, which /resume lists.".to_owned(),
             "fork" => format!(
                 "This is a copy of the conversation. \"{from}\" is as it was, and /resume goes back to it. Both work on the same files."
             ),
