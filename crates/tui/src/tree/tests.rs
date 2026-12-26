@@ -1413,3 +1413,26 @@ fn nothing_that_was_written_is_lost_by_one_key() {
     t.press(KeyCode::Enter);
     assert!(t.has("not sent yet"));
 }
+
+#[test]
+fn what_went_wrong_keeps_its_lines_in_the_inbox() {
+    let mut t = T::new(shop());
+    t.all.inbox = vec![Waiting {
+        session: "refunds".into(),
+        why: Why {
+            kind: WhyKind::Failed,
+            text: "The provider refused: no credits\nGo on with /retry.".into(),
+            ..Why::default()
+        },
+        ..Waiting::default()
+    }];
+    t.changed();
+    t.serve();
+    t.p.open_inbox();
+    t.serve();
+    let rows = t.rows();
+    assert!(
+        rows.iter().any(|r| r.trim() == "Go on with /retry."),
+        "{rows:?}"
+    );
+}
