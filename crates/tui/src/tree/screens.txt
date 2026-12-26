@@ -238,7 +238,7 @@
 
 
 
-┃ Refunds asks How long can someone send things back?
+┃ Refunds asks  How long can someone send things back?
 ┃ 1 14 days   2 30 days   3 Something else
 
   Enter opens it · d draft · e edit · a new · p pause · / find
