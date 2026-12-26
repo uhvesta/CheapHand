@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use cheaphand_client::Need;
 use cheaphand_protocol::{About, SessionEntry, Standing};
 use cheaphand_text::one_line;
+use cheaphand_view::has_words;
 
 use crate::aside::is_space;
 use crate::desk::{Action, Desk, Talk};
@@ -428,13 +429,12 @@ fn about_of<'a>(d: &'a Desk, s: Option<&'a SessionEntry>, t: Option<&Talk>) -> O
 }
 
 fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, held: &[At], out: &mut Vec<Row>) {
-    let sought = d.sought.trim().to_lowercase();
+    let sought = d.sought.trim();
     let flat = !sought.is_empty() || d.only.is_some();
     let fits = |n: &Node| {
-        let has = |t: &str| t.to_lowercase().contains(&sought);
         d.only.map_or(n.group != Group::Archived, |g| n.group == g)
             && d.machine.as_ref().is_none_or(|m| n.host == *m)
-            && (sought.is_empty() || has(&n.title) || has(&n.host) || has(name_of(&n.cwd)))
+            && has_words(sought, &[&n.title, &n.host, name_of(&n.cwd)])
     };
     let nodes: Vec<Node> = nodes.into_iter().map(|n| n.0).filter(fits).collect();
     let up = if flat {

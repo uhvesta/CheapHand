@@ -11,6 +11,16 @@ pub struct Found {
     pub nth: usize,
 }
 
+/// Whether each word of `want` is in one of these texts, in whatever order.
+pub fn has_words(want: &str, texts: &[&str]) -> bool {
+    if want.trim().is_empty() {
+        return true;
+    }
+    let all = texts.join("\n").to_lowercase();
+    let want = want.to_lowercase();
+    want.split_whitespace().all(|w| all.contains(w))
+}
+
 impl Chat {
     /// Goes to the last place that has `what`, and with nothing to the one before the last found.
     /// What is folded is looked through too, and opened.
