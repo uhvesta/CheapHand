@@ -106,6 +106,21 @@ fn a_new_session_keeps_its_line_while_something_is_written_in_it() {
     assert!(!s.has_row("New session"));
 }
 
+/// It is only opened for that, which takes a moment.
+#[test]
+fn one_that_isnt_open_gets_its_new_name() {
+    let mut s = wide();
+    let (x, y) = s.row("Release notes");
+    s.right_click(x, y);
+    s.write("rename");
+    s.press("enter");
+    s.write("News of July");
+    s.press("enter");
+    s.on_all("blog", [scene::ready()]);
+    let to = json!({"session": "blog", "title": "News of July"});
+    assert_eq!(s.asked("session.rename"), [to]);
+}
+
 #[test]
 fn lines_stay_where_they_are_while_others_work() {
     let mut s = wide();

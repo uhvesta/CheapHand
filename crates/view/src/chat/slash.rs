@@ -538,7 +538,8 @@ impl Chat {
                 self.find(rest);
             }
             "rename" if rest.is_empty() => self.error("Give it a name: /rename NAME."),
-            "rename" => self.tell_open(Command::Rename {
+            // From the tree it is for one that only opens now.
+            "rename" => self.send(Command::Rename {
                 title: rest.to_owned(),
             }),
             "export" if self.session.is_empty() => self.flash("The session isn't open yet."),
