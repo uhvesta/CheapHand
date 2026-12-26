@@ -300,15 +300,17 @@ impl Rules {
         ground: &Ground,
     ) -> Judgement {
         let edits = |r: &RuleText| r.tool == EDITS && r.command.is_none();
-        let permissions = match permissions {
-            Permissions::Ask if self.of(Verdict::Allow).any(edits) => Permissions::Edits,
+        let by = match permissions {
+            Permissions::Ask | Permissions::Never if self.of(Verdict::Allow).any(edits) => {
+                Permissions::Edits
+            }
             p => p,
         };
         let bash = call.tool == "bash" || call.tool == "shell";
         let script = bash.then(|| shell::parse(call.detail));
         let judged = match &script {
-            Some(s) => self.judge_script(s, call, mode, permissions, ground),
-            None => self.judge_tool(call, mode, permissions, ground),
+            Some(s) => self.judge_script(s, call, mode, by, ground),
+            None => self.judge_tool(call, mode, by, ground),
         };
         match (judged, permissions) {
             (Judgement::Ask { why, .. }, Permissions::Never) => Judgement::Refuse {
@@ -1440,9 +1442,12 @@ mod tests {
         let r = rules(&[(Verdict::Allow, "edits")]);
         for s in ["touch a", "cp a b", "mkdir -p x && mv a x"] {
             assert_eq!(bash(&r, Permissions::Ask, s), Judgement::Run, "{s}");
+            assert_eq!(bash(&r, Permissions::Never, s), Judgement::Run, "{s}");
         }
         for s in ["cp a /etc/x", "cp ~/.ssh/id_rsa a", "make", "rm -rf /w"] {
             assert!(asks(&bash(&r, Permissions::Ask, s)), "{s}");
+            let j = bash(&r, Permissions::Never, s);
+            assert!(matches!(j, Judgement::Refuse { .. }), "{s}");
         }
         let file = |tool, path, mode| {
             let call = Call {
