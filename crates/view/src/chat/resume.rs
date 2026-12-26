@@ -4,10 +4,10 @@
 use cheaphand_protocol::{SessionEntry, Standing};
 use cheaphand_text::{one_line, tilde};
 
-use super::ask::{Ask, origin_of};
+use super::ask::{Ask, host_name, origin_of};
 use super::{Chat, Effect};
 use crate::intents::is_through;
-use crate::menu::{HERE, Menu, OURS, Row, THIS_FOLDER};
+use crate::menu::{Menu, OURS, Row, THIS_FOLDER};
 
 /// How long ago something was, in one unit.
 pub fn since(ms: u64) -> String {
@@ -78,8 +78,7 @@ impl Chat {
     fn row(&self, s: &SessionEntry) -> Row {
         let from = match s.host.as_str() {
             "" => s.kept_by.clone(),
-            HERE => "this computer".to_owned(),
-            host => host.rsplit_once('@').map_or(host, |x| x.1).to_owned(),
+            host => host_name(host).to_owned(),
         };
         let now = s.used.saturating_add(s.ago);
         Row {
@@ -125,6 +124,12 @@ impl Chat {
             ));
         } else if !s.how.is_empty() {
             said.push(format!("This is a {}.", origin_of(s)));
+        }
+        if !s.host.is_empty() && s.cant.is_empty() {
+            said.push(format!(
+                "It is on {}, and the window goes over there.",
+                host_name(&s.host)
+            ));
         }
         said.join(" ")
     }

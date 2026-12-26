@@ -590,9 +590,8 @@ impl Chat {
         let at_work = if s.working { "at work, " } else { "" };
         let folder = format!("  {}", tilde(&s.cwd, &self.home));
         let on = match s.host.as_str() {
-            "" => "",
-            HERE => ", on this computer",
-            host => &format!(", on {}", host.rsplit_once('@').map_or(host, |x| x.1)),
+            "" => String::new(),
+            host => format!(", on {}", host_name(host)),
         };
         let hint = format!("{at_work}{}{on}{folder}", origin_of(s));
         let pick = if s.cant.is_empty() {
@@ -608,6 +607,14 @@ impl Chat {
             unread: s.about.unread > 0,
             ..Item::new(title, hint, pick)
         }
+    }
+}
+
+/// The machine of a session, if that isn't the one of the window.
+pub(super) fn host_name(host: &str) -> &str {
+    match host {
+        HERE => "this computer",
+        _ => host.rsplit_once('@').map_or(host, |x| x.1),
     }
 }
 
