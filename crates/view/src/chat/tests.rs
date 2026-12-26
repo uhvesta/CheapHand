@@ -1265,6 +1265,19 @@ fn a_break_stops_the_turn_first() {
 }
 
 #[test]
+fn a_question_of_a_turn_that_was_stopped_runs_no_more() {
+    let mut t = T::new();
+    t.on(Event::ToolStart {
+        id: "c".into(),
+        tool: "ask".into(),
+        args: "Why?".into(),
+    });
+    t.on(Event::Idle { aborted: true });
+    let call = t.0.entries.iter().find_map(|e| e.call()).unwrap();
+    assert_eq!(call.state, CallState::Failed);
+}
+
+#[test]
 fn only_the_output_of_the_last_command_is_copied() {
     let mut t = T::new();
     for (id, output) in [("a", "one\nexit 0"), ("b", "exit 0")] {

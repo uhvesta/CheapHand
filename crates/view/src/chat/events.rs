@@ -833,13 +833,7 @@ impl Chat {
         self.past_comes();
         self.mend_cut_off();
         // A call that was cut off in an earlier run never got its end.
-        for e in &mut self.entries {
-            if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {
-                c.state = CallState::Failed;
-                "stopped".clone_into(&mut c.output);
-                e.rev += 1;
-            }
-        }
+        self.cut_calls(|_| true);
         if let Some(text) = self.later.take() {
             self.note(text);
         }
@@ -849,7 +843,18 @@ impl Chat {
         self.go_on_behind();
     }
 
-    /// The turn is over.
+    /// Ends the calls of which nobody tells any more.
+    fn cut_calls(&mut self, which: impl Fn(&Call) -> bool) {
+        for e in &mut self.entries {
+            let running = |c: &&mut Call| c.state == CallState::Running && which(c);
+            if let Some(c) = e.call_mut().filter(running) {
+                c.state = CallState::Failed;
+                "stopped".clone_into(&mut c.output);
+                e.rev += 1;
+            }
+        }
+    }
+
     /// Takes over the comments on the changes as they are now.
     pub fn notes_are(&mut self, threads: Vec<Thread>) {
         self.notes = threads;
@@ -914,6 +919,8 @@ impl Chat {
             self.over();
         }
         if aborted {
+            // A command and a sub-agent tell of their end themselves.
+            self.cut_calls(|c| !c.is_shell() && !c.is_agent());
             self.note("Stopped.");
         } else if self.mode == AgentMode::Plan {
             self.offer_to_go();
