@@ -243,12 +243,14 @@ pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
     for t in d.talks.iter().rev() {
         let c = &t.chat;
         let known = d.sessions.iter().any(|s| s.id == c.session);
-        if known || !(c.has_talk() || t.id == d.front) {
+        if known || t.item != 0 || !(c.has_talk() || t.id == d.front) {
             continue;
         }
         nodes.push((node(d, None, Some(t)), usize::MAX));
     }
-    for (i, s) in d.sessions.iter().enumerate() {
+    // Those that work on an item stand with that one.
+    let own = |s: &&SessionEntry| s.item == 0;
+    for (i, s) in d.sessions.iter().enumerate().filter(|s| own(&s.1)) {
         let t = d.talks.iter().find(|t| t.chat.session == s.id);
         nodes.push((node(d, Some(s), t), i));
     }
@@ -364,7 +366,7 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         forked,
         group,
         depth: 0,
-        front: d.archive.is_none() && t.is_some_and(|t| t.id == d.front),
+        front: d.archive.is_none() && d.plan.sheet.is_none() && t.is_some_and(|t| t.id == d.front),
         unseen: about_of(d, s, t).is_some_and(|a| a.unread > 0),
         under: false,
         session,

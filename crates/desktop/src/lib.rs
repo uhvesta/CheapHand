@@ -19,6 +19,7 @@ pub mod settings;
 pub mod shell;
 pub mod shells;
 pub mod start;
+pub mod todo;
 pub mod tree;
 pub mod world;
 
