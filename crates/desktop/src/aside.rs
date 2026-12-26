@@ -485,6 +485,21 @@ impl Desk {
         crate::tree::ago(s.ago)
     }
 
+    /// Says of a title whether several sessions that show have it, so that [`Self::apart`] needn't
+    /// look through thousands for each of those that have a title of their own.
+    fn shared_titles(&self) -> impl Fn(&SessionEntry) -> bool {
+        let title = |s: &SessionEntry| {
+            let words = self.title_in(s).split_whitespace();
+            words.collect::<Vec<_>>().join(" ")
+        };
+        let shown = |s: &&SessionEntry| s.about.standing != Standing::Archived;
+        let mut often: HashMap<String, usize> = HashMap::new();
+        for s in self.sessions.iter().filter(shown) {
+            *often.entry(title(s)).or_default() += 1;
+        }
+        move |s| often.get(&title(s)).is_some_and(|n| *n > 1)
+    }
+
     /// The changes that agents sent for review, by their titles: without one those that aren't done
     /// with.
     fn review_offers(&self, want: &str) -> Vec<Offer> {
@@ -577,7 +592,7 @@ impl Desk {
                     && (is_id(&want, &s.id)
                         || has_words(&want, &[self.title_in(s), name_of(&s.cwd), &s.host]))
             };
-            let up = parents(&self.sessions);
+            let (up, shared) = (parents(&self.sessions), self.shared_titles());
             let all = self.sessions.iter().filter(fits);
             let offer = |s: &SessionEntry| Offer {
                 label: self.title_of(&s.id),
@@ -586,8 +601,8 @@ impl Desk {
                     if !s.host.is_empty() {
                         path.insert(0, format!("on {}", short(&s.host)));
                     }
-                    let apart = self.apart(s);
-                    path.extend((!apart.is_empty()).then_some(apart));
+                    let apart = shared(s).then(|| self.apart(s));
+                    path.extend(apart.filter(|a| !a.is_empty()));
                     path.join(" / ")
                 },
                 icon: "",

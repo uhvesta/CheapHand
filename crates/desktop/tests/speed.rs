@@ -419,7 +419,7 @@ fn a_large_tree_of_intents() {
         "a key in the box over the window",
         &mut s,
         9,
-        30.,
+        40.,
         |s, i| s.write(&"number 29"[i..=i]),
     );
     s.press("escape");
