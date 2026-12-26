@@ -53,7 +53,7 @@ cheaphand -p "add a test for parse()" --permissions edits   # one task, with the
 make 2>&1 | cheaphand -p "explain this"   # what is piped in goes along with the message
 ```
 
-With `-p`, a pipe or a file on standard input is read to its end, and one that stays silent for 3 seconds is left alone. In a loop that reads its own list from standard input, give it `< /dev/null`.
+With `-p`, a pipe or a file on standard input is read to its end, however long that takes, and after 3 seconds of silence it says that it waits. Where standard input stays open and nothing comes, as in a service, a CI job or `ssh` without `-n`, and in a loop that reads its own list from it, give it `< /dev/null`.
 
 `cheaphand models` lists the names `-m` and the settings take, and `cheaphand --help` the rest. If something doesn't work, `cheaphand doctor` says what is missing and what to do about it, and prints what a bug report needs, without keys. `cheaphand completions bash` (or `zsh`, `fish`) writes completions for your shell.
 

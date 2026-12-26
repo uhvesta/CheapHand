@@ -21,7 +21,7 @@ use crate::{Here, Stop, fit, pick_session, say};
 
 /// How long the end may take once somebody wants it.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// How long to wait for what is piped in to begin, and again for more of it before saying so.
+/// How long nothing may come from standard input before its user hears that this waits for it.
 const SILENCE: Duration = Duration::from_secs(3);
 /// More than this can be piped in by mistake, and helps no model.
 const MOST: usize = 64 << 20;
@@ -58,8 +58,9 @@ async fn ended() -> u8 {
     }
 }
 
-/// What a pipe or a file gives on standard input, beside the message. A pipe that was only left open,
-/// as `ssh` and some programs do, must not hold the task up.
+/// What a pipe or a file gives on standard input, beside the message. What writes to a pipe may take
+/// as long as it likes to begin, and nobody can tell that from one that was only left open, as `ssh`
+/// and some programs do. So this waits for the end, and says so.
 fn piped() -> Result<Option<String>, Stop> {
     let from = File::from(stdin().as_fd().try_clone_to_owned()?);
     let kind = from.metadata()?.file_type();
@@ -84,15 +85,11 @@ fn piped() -> Result<Option<String>, Stop> {
                 some if some.is_empty() => break,
                 some => all.extend(some),
             },
-            Err(RecvTimeoutError::Timeout) if all.is_empty() => {
-                say(
-                    "Nothing came from standard input in 3 seconds, so this goes on without it. With < /dev/null it doesn't wait.",
-                );
-                return Ok(None);
-            }
             Err(RecvTimeoutError::Timeout) => {
                 if !waits {
-                    say("Reading standard input until it ends.");
+                    say(
+                        "Waiting for the end of the piped input, which goes along with the message. Add < /dev/null to skip it.",
+                    );
                 }
                 waits = true;
             }
