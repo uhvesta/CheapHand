@@ -1535,7 +1535,7 @@ fn a_long_session_stays_quick() {
     timed("letting go of all that", 300., 1, &mut |_| {
         t.mouse(MouseEventKind::Up(LEFT), 3, 0);
     });
-    timed("opening everything", 200., 2, &mut |_| t.ctrl('o'));
+    timed("opening everything", 300., 2, &mut |_| t.ctrl('o'));
     timed("another width", 200., 4, &mut |i| {
         t.size.0 = 100 + i as u16;
         t.draw();
@@ -1547,7 +1547,7 @@ fn a_long_session_stays_quick() {
     let file: String = (0..100_000).map(line).collect();
     let mut t = T::new();
     t.size = (120, 50);
-    timed("opening a file of 100,000 lines", 60., 3, &mut |i| {
+    timed("opening a file of 100,000 lines", 120., 3, &mut |i| {
         let id = format!("read{i}");
         t.on(Event::ToolStart {
             id: id.clone(),

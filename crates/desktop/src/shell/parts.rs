@@ -557,6 +557,19 @@ impl Shell {
         }
     }
 
+    /// The page of a review that shows, whose text is its own to mark.
+    pub(super) fn review_piece(&self) -> Option<Entity<Workbench>> {
+        let there = |d: &Desk| d.page.is_some() && d.archive.is_none() && d.settings.is_none();
+        let parts = self.parts.as_ref().filter(|_| self.store.with_state(there));
+        parts.map(|p| p.piece.clone())
+    }
+
+    /// Marks nothing of it anymore. Whether all of it was.
+    pub(super) fn unmark_review(&self, cx: &mut Context<Self>) -> bool {
+        let piece = self.review_piece();
+        piece.is_some_and(|p| p.update(cx, |p, cx| p.deselect(cx)))
+    }
+
     pub(super) fn pieces(&self) -> AnyElement {
         let feed = self.parts.as_ref().map(|p| p.feed.clone());
         div()

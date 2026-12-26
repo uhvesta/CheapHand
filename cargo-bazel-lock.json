@@ -1,5 +1,5 @@
 {
-  "checksum": "ae5baa737cc3f675e37bcbac0b6c6f4b4a442fb2be49c2a4ae8527b1bb47a847",
+  "checksum": "dc81f81780c3fb816fca9aea263de2dbb8c38d68c0c5fefcaac59015d8e3f262",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -376,7 +376,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/agent-setup"
         }
@@ -9795,7 +9795,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/kb-app"
         }
@@ -9846,7 +9846,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/kb-core"
         }
@@ -15518,7 +15518,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/rb-app"
         }
@@ -15550,7 +15550,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/rb-names"
         }
@@ -15571,7 +15571,7 @@
       },
       "repository": {
         "Git": {
-          "commitish": {"Rev": "0b835d18e354d72e58f01fc71546408ef9cb8f68"},
+          "commitish": {"Rev": "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff"},
           "remote": "https://github.com/uhvesta/knowledge-base",
           "strip_prefix": "crates/rb-query"
         }
@@ -24057,10 +24057,10 @@
   "inputs": {
     "cargo_bazel_version": "0.18.0",
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-    "cargo_lock": "sha256:1c5b65f3c25bc2154362c2846c4c9ea4120a701f6d753f1040b2917e98e7bcb2",
+    "cargo_lock": "sha256:b237006bf025f300eb472893aee64cdb1d0c20d1471ff4db91e46a3117b04d8c",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:9249a6ae540c880e6dfa47e45e1d47737dee24df4d3d114a3723c7338a8cda0f",
-    "resolution": "sha256:1ee5f4efc180123db52450cd9fefbef71b98b4e108b1af04a4fe60eacfabd93f",
+    "manifests": "sha256:e9bf7a238ed0685b3d99c18f8bf712fa85f5dfcef3c746805cbd5b69b6852f57",
+    "resolution": "sha256:e2873aa81838be8d0313a7269db61b9a6b31caba2df92753ca28533b2d7d57c3",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

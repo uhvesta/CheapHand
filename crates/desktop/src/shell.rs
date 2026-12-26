@@ -1313,7 +1313,10 @@ impl Render for Shell {
                     this.send(it, window, cx);
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.calm()))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.calm();
+                this.unmark_review(cx);
+            }))
             .capture_any_mouse_up(cx.listener(Self::let_go))
             .size_full()
             .relative()

@@ -27,6 +27,7 @@ rust_test(
     deps = all_crate_deps(normal = True, normal_dev = True) + [
         ":server",
         "//crates/client",
+        "//crates/core",
         "//crates/protocol",
         "//crates/testkit",
     ],
