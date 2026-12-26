@@ -11,6 +11,7 @@ use serde_json::Value;
 use similar::{DiffTag, TextDiff};
 
 use crate::config::{expand_home, replace_file};
+use crate::job::text_of;
 use crate::json::Json;
 use crate::runtime::MOST_PICTURE;
 use crate::shell::resolve;
@@ -339,7 +340,8 @@ fn read(path: &Path, from: u64, lines: u64, limit: usize) -> Result<String, Stri
     if from > n {
         return Err(format!("{name} has only {}", plural(n as usize, "line")));
     }
-    let mut text = String::from_utf8_lossy(&out).into_owned();
+    // One that begins as text can have zeros further on.
+    let mut text = text_of(&out);
     if last < n || from > 1 {
         let more = if last < n {
             format!("; offset {} goes on", last + 1)
@@ -691,6 +693,10 @@ mod tests {
         fs::write(d.join("empty"), "").unwrap();
         fs::write(d.join("a.png"), "x").unwrap();
         fs::write(d.join("latin"), b"\xe9\n").unwrap();
+        let late = ["x\n".repeat(5_000).as_str(), "a\0b\n"].concat();
+        fs::write(d.join("late"), late).unwrap();
+        let late = see(d, json!({"path": "late", "offset": 5_001}), 1000).unwrap();
+        assert!(late.starts_with("a\u{FFFD}b\n"), "{late:?}");
         let see = |p: &str| see(d, json!({"path": p}), 1000);
         assert!(
             see("bin")

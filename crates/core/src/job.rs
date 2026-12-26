@@ -292,9 +292,9 @@ fn whole_chars(b: &[u8]) -> usize {
     }
 }
 
-/// What a command wrote, as text. Some providers refuse a request with a zero in it, and so all that
+/// What a command wrote or a file holds, as text. Some providers refuse a request with a zero in it, and so all that
 /// come after.
-fn text_of(bytes: &[u8]) -> String {
+pub(crate) fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace('\0', "\u{FFFD}")
 }
 
