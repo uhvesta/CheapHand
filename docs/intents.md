@@ -21,7 +21,7 @@ A session that was never opened costs nothing: it has no process and asks no mod
 
 - The arrows go through it and fold, and `/` finds a session by its title.
 - Enter opens a session. One with an intent shows its chat with the intent beside it, and Esc goes back. What an agent handed off shows as a chat too, where you can talk to it, and `x` stops it. Any other session takes the place of the conversation, and the one before it goes on.
-- The line at the foot has the keys for what is chosen, such as `r` for ready, `e` to edit and `a` for a new one. Each can be clicked, and `?` shows the rest.
+- The line at the foot has the keys for what is chosen, such as `r` for ready, `e` to edit and `a` for a new one. Each can be clicked, and `?` shows the rest. `x` puts a session away, and asks first where others stand under it.
 - `p` is Run or Pause, `+` and `-` say how many intents agents work on at the same time, `u` takes back what was laid out last, and Shift with an arrow moves an intent.
 - In the chat of an intent, Ctrl-X O goes to the intent and back. `/intents ready`, `draft`, `start`, `stop`, `done`, `edit` and `archive` do there what the keys do.
 
