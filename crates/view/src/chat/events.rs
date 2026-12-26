@@ -645,7 +645,7 @@ impl Chat {
             Event::Landed { how, why } => self.landed(&how, &why),
             Event::Aside { question, answer } => self.got_aside(question, answer),
             Event::Schedules { list } => self.schedules = list,
-            Event::Tasks { list } => self.tasks = list,
+            Event::Tasks { list } => self.tasks_are(list),
             Event::Mcp { list, off } => {
                 self.servers = list;
                 self.servers_off = off;

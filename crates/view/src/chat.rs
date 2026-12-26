@@ -227,6 +227,7 @@ pub struct Chat {
     /// Something was asked of the session for that, and isn't there yet.
     plans: bool,
     pub next: Next,
+    /// Each with the time here at which it was seen to begin as its `ms`, or 0.
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
     pub servers: Vec<McpServer>,

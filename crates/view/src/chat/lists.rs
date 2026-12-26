@@ -1,6 +1,8 @@
 //! The lists of what a session has: modes and rules, servers, background commands, schedules.
 
-use cheaphand_protocol::{AgentMode, Command, Keep, McpServer, Permissions, Rule, Verdict};
+use cheaphand_protocol::{
+    AgentMode, Command, Keep, McpServer, Permissions, Rule, TaskInfo, Verdict,
+};
 use cheaphand_text::{duration, first_line, plural, span, tilde};
 
 use super::questions::plain_rule;
@@ -406,6 +408,19 @@ impl Chat {
 
     // ------------------------------------------------------------ what goes on by itself
 
+    /// The server tells of a command when it begins, and not how long it runs meanwhile.
+    pub(super) fn tasks_are(&mut self, mut list: Vec<TaskInfo>) {
+        let live = self.ready && !self.is_past();
+        for t in &mut list {
+            t.ms = match self.tasks.iter().find(|o| o.id == t.id) {
+                Some(old) => old.ms,
+                None if live => self.now,
+                None => 0,
+            };
+        }
+        self.tasks = list;
+    }
+
     pub(super) fn offer_tasks(&mut self) {
         if self.tasks.is_empty() {
             return self.note("No command runs in the background.");
@@ -414,7 +429,11 @@ impl Chat {
             .tasks
             .iter()
             .map(|t| {
-                let hint = format!("{}, {}", t.status, duration(t.ms));
+                let hint = match t.ms {
+                    // It began before this window looked.
+                    0 => t.status.clone(),
+                    since => format!("{}, {}", t.status, duration(self.now - since)),
+                };
                 Item::new(first_line(&t.command, 80), hint, Pick::Task(t.id.clone()))
             })
             .collect();

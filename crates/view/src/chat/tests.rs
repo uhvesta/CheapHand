@@ -1289,6 +1289,27 @@ fn escape_goes_from_the_models_back_to_the_kind_they_are_for() {
 }
 
 #[test]
+fn commands_in_the_background_say_how_long_they_run() {
+    let mut t = T::new();
+    let task = |id: &str| TaskInfo {
+        id: id.into(),
+        command: "make".into(),
+        status: "running".into(),
+        ..TaskInfo::default()
+    };
+    let list = vec![task("1")];
+    t.on(Event::Tasks { list });
+    t.0.now += 60_000;
+    let list = vec![task("1"), task("2")];
+    t.on(Event::Tasks { list });
+    t.0.now += 5_000;
+    t.say("/tasks");
+    let hints = t.0.menu.as_ref().unwrap().shown();
+    let hints: Vec<_> = hints.iter().map(|i| i.hint.as_str()).collect();
+    assert_eq!(hints, ["running, 1m 05s", "running, 5.0s"]);
+}
+
+#[test]
 fn a_question_of_a_turn_that_was_stopped_runs_no_more() {
     let mut t = T::new();
     t.on(Event::ToolStart {

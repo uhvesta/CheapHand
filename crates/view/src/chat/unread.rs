@@ -62,6 +62,11 @@ impl Chat {
         }
     }
 
+    /// What comes now is of the past.
+    pub(super) fn is_past(&self) -> bool {
+        self.unread.past > 0
+    }
+
     /// The session was opened: `past` events follow of what was, and of that so many turns are
     /// new.
     pub(super) fn opened_with(&mut self, past: u64, turns: u64) {
