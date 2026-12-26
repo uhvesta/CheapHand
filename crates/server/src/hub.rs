@@ -138,6 +138,8 @@ pub(crate) struct Hub {
     rests: Duration,
     /// The MCP servers that were off when that was last looked up.
     servers_off: Option<ServersOff>,
+    /// How many AI credits may be used after the user's last word, by what they were told of last.
+    pub(crate) most_credits: u64,
     pub(crate) peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
@@ -208,7 +210,9 @@ pub(crate) async fn run(
     let (notes, mut inbox) = mpsc::unbounded_channel();
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
-    let servers_off = Config::load(&env).ok().map(|c| c.servers_off);
+    let settings = Config::load(&env).ok();
+    let most_credits = settings.as_ref().map_or(0, |c| c.most_credits);
+    let servers_off = settings.map(|c| c.servers_off);
     let rests = rests_after(&env);
     let mut h = Hub {
         runtimes: Runtimes::staying(rests * STAYS),
@@ -216,6 +220,7 @@ pub(crate) async fn run(
         intents: Keeper::load(&s.home, env.clone()),
         waits: Vec::new(),
         servers_off,
+        most_credits,
         env,
         s,
         peers: HashMap::new(),
@@ -588,15 +593,16 @@ impl Hub {
 
     /// Has every open session look which MCP servers the user turned off, if that isn't what it was. They
     /// do so by themselves before each request to the model, and one that rests would keep them running.
-    fn look_at_servers(&mut self) {
-        if self.live.is_empty() {
-            return;
-        }
+    pub(crate) fn look_at_servers(&mut self) {
         let Ok(c) = Config::load(&self.env) else {
             return;
         };
+        let most = std::mem::replace(&mut self.most_credits, c.most_credits);
+        if self.live.is_empty() {
+            return;
+        }
         let before = self.servers_off.replace(c.servers_off.clone());
-        if before.is_none_or(|b| b == c.servers_off) {
+        if before.is_none_or(|b| b == c.servers_off) && most == c.most_credits {
             return;
         }
         for l in self.live.values() {

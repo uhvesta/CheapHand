@@ -101,6 +101,7 @@ pub use spaces::{
     drop_empty_space, losses, make_named_space, make_space, quiet_git, remove_space, space_of,
     spaces_left,
 };
+pub use spending::millicredits_of;
 pub use store::{
     HANDED, Origin, SessionInfo, clock, drop_session, edit_session, goes_on_in, left_for,
     list_sessions, load_about, load_session, log_path, notes_path, now_ms, open_log, put_beside,

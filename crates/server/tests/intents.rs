@@ -708,6 +708,63 @@ async fn two_are_at_work_at_once_and_a_question_is_answered_from_the_inbox() {
     f.client.stop(true).await.unwrap();
 }
 
+/// Those that Run has begun share what may be used, and what isn't begun by then waits.
+#[tokio::test]
+async fn the_agents_stop_once_the_credits_are_used_up() {
+    let step = || bash("echo hi").costs(1000);
+    let mut w = world!(
+        Script::new([])
+            .when(
+                "Title: First",
+                [step(), done("It works.").costs(1000), says("Bye.")]
+            )
+            .when(
+                "Title: Second",
+                [
+                    step(),
+                    says("That is half of it."),
+                    done("Now it works."),
+                    says("Bye.")
+                ]
+            )
+            .when("Title: Third", [step(), done("This too."), says("Bye.")])
+    );
+    w.set("most_credits", json!(3));
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let first = f.ready("First", "").await;
+    let second = f.ready("Second", "").await;
+    let third = f.ready("Third", "").await;
+    f.run(true, 1).await;
+    let t = f.until(|t| !t.run && is(t, &second, Stage::NeedsYou)).await;
+    assert!(t.paused.contains("credits"), "{}", t.paused);
+    assert_eq!(
+        why(t.get(&first).unwrap()),
+        (WhyKind::SaysDone, "It works.")
+    );
+    let (kind, text) = why(t.get(&second).unwrap());
+    assert!(
+        kind == WhyKind::Stopped && text.contains("credits"),
+        "{text}"
+    );
+    assert!(is(&t, &third, Stage::Open));
+    let last = w.model.asked().last().unwrap()["messages"].to_string();
+    assert!(last.contains("Title: Second") && last.contains("credits for this are used up"));
+
+    // Run gives them as many again.
+    f.run(true, 1).await;
+    let t = f.until(|t| is(t, &third, Stage::NeedsYou)).await;
+    assert_eq!(
+        why(t.get(&second).unwrap()),
+        (WhyKind::SaysDone, "Now it works.")
+    );
+    assert_eq!(
+        why(t.get(&third).unwrap()),
+        (WhyKind::SaysDone, "This too.")
+    );
+    assert!(t.run && t.paused.is_empty());
+}
+
 #[tokio::test]
 async fn one_that_isnt_done_goes_on_and_is_there_after_a_restart() {
     let w = world!(Script::new([]).when(

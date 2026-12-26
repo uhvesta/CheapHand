@@ -546,6 +546,7 @@ impl Scene {
                 &["ask", "edits", "auto", "all"],
                 "What runs without asking in new sessions.",
             ),
+            setting("most_credits", "0", &[], "How many AI credits may be used."),
             setting(
                 "compact_at",
                 "60%",

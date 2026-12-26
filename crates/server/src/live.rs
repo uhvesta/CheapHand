@@ -201,6 +201,7 @@ impl Live {
         self.halted &= matches!(
             c,
             Command::Abort
+                | Command::WrapUp
                 | Command::Kill { .. }
                 | Command::Rename { .. }
                 | Command::Done { .. }

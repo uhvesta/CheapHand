@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
     Word, above_path, aim_path, drop_empty_space, drop_session, edit_session, left_for,
-    list_sessions, load_about, load_session, make_named_space, now_ms, read_about, save_about,
-    sends_of, space_of, take_trees,
+    list_sessions, load_about, load_session, make_named_space, millicredits_of, now_ms, read_about,
+    save_about, sends_of, space_of, take_trees,
     text::{first_line, plural},
     write_session,
 };
@@ -48,6 +48,9 @@ const CHANGED: &str = "I changed the intent of this session.";
 
 /// Why one stands still that its user stopped. They know that, so it isn't in the inbox.
 const BY_HAND: &str = "You stopped it.";
+/// Why one goes no further, and why nothing is begun any more.
+const SPENT: &str = "The AI credits that you allow in the settings are used up. Start it again to give it as many more.";
+const ALL_SPENT: &str = "The AI credits that you allow in the settings are used up. Run gives the agents as many again.";
 
 /// What an agent is told that calls its tool some other way.
 const TAKES: &str = "It takes steps: a list of {text, state: open, doing or done}, link: a text, later: {title, and intent or open}, and done: a text.";
@@ -243,11 +246,16 @@ impl Hub {
     }
 
     fn run_intents(&mut self, on: Option<bool>, at_once: Option<u64>) -> Result<(), RpcError> {
+        if on == Some(true) {
+            self.look_at_servers();
+            self.intents.count_anew();
+        }
         let done = self.intents.change(|t| {
             t.at_once = at_once.unwrap_or(t.at_once).max(1);
             if on == Some(true) {
                 // What stood still for a reason that is gone by now is tried again.
-                let again = |w: &Why| w.kind == WhyKind::Failed || w.text == BY_HAND;
+                let again =
+                    |w: &Why| w.kind == WhyKind::Failed || [BY_HAND, SPENT].contains(&&*w.text);
                 for i in &mut t.intents {
                     if i.stage == Stage::NeedsYou && i.why.as_ref().is_some_and(again) {
                         (i.stage, i.why) = (Stage::Open, None);
@@ -304,6 +312,11 @@ impl Hub {
         self.intents.said.remove(id);
         self.intents.wrong.remove(id);
         self.intents.only_asked.remove(id);
+        self.intents.spent.remove(id);
+        if !self.intents.counted.contains_key(id) {
+            let used = millicredits_of(&self.s.home, id);
+            self.intents.count(id, used);
+        }
         self.intents.set(id, Stage::Working, None);
         self.write_intent(id);
         self.say_in(id, says);
@@ -773,6 +786,18 @@ impl Hub {
         }
     }
 
+    /// What agents may use since their user had them run is used up. Those at work come to an end.
+    fn out_of_credits(&mut self) {
+        self.pause_intents(ALL_SPENT.to_owned());
+        let at_work = self.intents.all().intents.iter();
+        let at_work = at_work.filter(|i| i.at_work()).map(|i| i.id.clone());
+        for id in at_work.collect::<Vec<_>>() {
+            if let Some(l) = self.live.get_mut(&id) {
+                l.give(0, Command::WrapUp);
+            }
+        }
+    }
+
     fn pause_intents(&mut self, why: String) {
         let _ = self.intents.change(|t| {
             if std::mem::take(&mut t.run) {
@@ -998,6 +1023,7 @@ impl Hub {
         match &h.event {
             Event::Busy if main => {
                 self.intents.wrong.remove(id);
+                self.intents.spent.remove(id);
                 // Its user wrote to it by hand. If the agent only answers, it stands as it did.
                 if !draft && !over && !was_at_work {
                     self.intents.nudged.insert(id.to_owned());
@@ -1023,6 +1049,16 @@ impl Hub {
                         .wrong
                         .insert(id.to_owned(), (text.clone(), *way));
                 }
+            }
+            Event::Usage { millicredits, .. } if main => {
+                let used = self.intents.count(id, *millicredits);
+                let most = self.most_credits.saturating_mul(1000);
+                if most > 0 && used >= most && was_at_work && self.intents.all().run {
+                    self.out_of_credits();
+                }
+            }
+            Event::Landed { how, .. } if main && how == "credits" => {
+                self.intents.spent.insert(id.to_owned());
             }
             Event::Idle { aborted } if main && was_at_work => {
                 self.turn_over(id, *aborted);
@@ -1061,6 +1097,9 @@ impl Hub {
         }
         if let Some((text, way)) = self.intents.wrong.remove(id) {
             return self.went_wrong(id, text, way);
+        }
+        if self.intents.spent.remove(id) {
+            return self.stand_still(id, WhyKind::Stopped, SPENT.to_owned());
         }
         if aborted {
             return self.stand_still(id, WhyKind::Stopped, BY_HAND.to_owned());

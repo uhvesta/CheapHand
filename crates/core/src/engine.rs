@@ -269,6 +269,8 @@ struct Engine {
     mcp: Map<String, Value>,
     /// How the settings were when it was last looked up which servers are off.
     settings: Option<Stamp>,
+    /// Whoever opened it said how many credits it may use.
+    own_limit: bool,
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
     origin: Origin,
@@ -727,6 +729,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             mcp: kit.mcp.clone(),
             // It may have changed since it was read.
             settings: None,
+            own_limit: s.most_credits.is_some(),
             hook_dirs,
             kit: Arc::new(kit),
             origin,
@@ -1186,7 +1189,7 @@ impl Engine {
             .await;
     }
 
-    /// Goes by what the settings say of MCP servers by now. Another session may have changed them, or
+    /// Goes by what the settings say of MCP servers and of credits by now. Another session may have changed them, or
     /// `cheaphand mcp`, or the user in the file.
     async fn look_at_servers(&mut self) {
         let now = self.c.stamp();
@@ -1198,6 +1201,9 @@ impl Engine {
             return;
         };
         self.settings = now;
+        if !self.own_limit {
+            self.core.opts.most_credits = c.most_credits;
+        }
         if c.servers_off != self.core.servers.off {
             self.with_core(|core, _, fx| core.turn_off(c.servers_off, fx))
                 .await;

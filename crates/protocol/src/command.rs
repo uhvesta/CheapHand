@@ -124,6 +124,9 @@ pub enum Command {
     },
     /// Stops the turn, and every command it runs but those in the background.
     Abort,
+    /// It has no more credits until the user has their say again: it says where things stand, and
+    /// stops.
+    WrapUp,
     Model {
         id: String,
         #[serde(default)]

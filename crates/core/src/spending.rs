@@ -94,6 +94,11 @@ fn path(home: &Path, id: &str) -> PathBuf {
     session_dir(home, id).join("usage.json")
 }
 
+/// What a session used in all so far, in thousandths of an AI credit.
+pub fn millicredits_of(home: &Path, id: &str) -> u64 {
+    Ledger::load(home, id).map_or(0, |l| l.total().nano / 1_000_000)
+}
+
 impl Ledger {
     /// That of an earlier session, or `None` where nothing was counted yet.
     pub fn load(home: &Path, id: &str) -> Option<Self> {

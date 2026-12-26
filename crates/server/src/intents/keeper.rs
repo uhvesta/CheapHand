@@ -22,6 +22,8 @@ pub(super) struct Kept {
     pub ended: bool,
     /// How often in a row it was killed while each of these was at work.
     pub killed: BTreeMap<String, u64>,
+    /// The thousandths of an AI credit that agents used since their user had them run.
+    pub used: u64,
 }
 
 /// So many times, and one that the server was killed with is left to its user. It may be what kills
@@ -58,6 +60,10 @@ pub(crate) struct Keeper {
     pub failing: bool,
     /// Those that their user only asked something, though it isn't their turn yet.
     pub only_asked: HashSet<String>,
+    /// What each session had used in all when that was last looked at.
+    pub counted: HashMap<String, u64>,
+    /// Those that stopped because the credits are used up.
+    pub spent: HashSet<String>,
     /// What to say to sessions that are just closing.
     pub later: Vec<(String, String)>,
     /// The environment of whoever had the agents run.
@@ -169,6 +175,8 @@ impl Keeper {
             said: HashMap::new(),
             nudged: HashSet::new(),
             only_asked: HashSet::new(),
+            counted: HashMap::new(),
+            spent: HashSet::new(),
             wrong: HashMap::new(),
             last: HashMap::new(),
             failing: false,
@@ -209,6 +217,18 @@ impl Keeper {
         self.broken = None;
         self.save()?;
         Ok(done)
+    }
+
+    /// A session used so much in all by now. Gives what they used since their user had them run.
+    pub fn count(&mut self, id: &str, all: u64) -> u64 {
+        let before = self.counted.insert(id.to_owned(), all).unwrap_or(all);
+        self.kept.used += all.saturating_sub(before);
+        self.kept.used
+    }
+
+    /// Their user has them run, with as many credits again.
+    pub fn count_anew(&mut self) {
+        self.kept.used = 0;
     }
 
     pub fn set(&mut self, id: &str, stage: Stage, why: Option<Why>) {

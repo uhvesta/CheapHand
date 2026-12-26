@@ -140,6 +140,17 @@ const FEW: &[(&str, &[Said])] = &[
                     ("autopilot", "Autopilot"),
                 ],
             ),
+            (
+                "most_credits",
+                "Credit limit",
+                "For each message or goal, and for all intents together after Run. Under more settings it can be any number.",
+                &[
+                    ("0", "No limit"),
+                    ("100", "100 AI credits"),
+                    ("500", "500 AI credits"),
+                    ("2000", "2,000 AI credits"),
+                ],
+            ),
         ],
     ),
     (
@@ -321,8 +332,8 @@ const MORE: &[(&str, &[Named])] = &[
             ),
             (
                 "most_credits",
-                "AI credits for one message at most",
-                Some("For autopilot and goals, which wrap up then. 0 is no limit."),
+                "Any other credit limit",
+                Some("In AI credits. 0 is no limit."),
             ),
             (
                 "bash_timeout",

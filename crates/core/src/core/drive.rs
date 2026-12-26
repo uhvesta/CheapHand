@@ -34,6 +34,12 @@ pub(super) struct Landing {
     /// there are no more.
     from: u64,
     told: bool,
+    /// How many requests came after that, and how many of them were its own.
+    past: (u32, u32),
+    /// The user was told that they are used up.
+    ended: bool,
+    /// They are, by what others used.
+    over: bool,
     /// The goal is being checked: the session is at work, but no turn runs.
     pub checking: bool,
 }
@@ -55,6 +61,8 @@ const PLAN_OVER: &str = "Plan mode is over: you can change things now.";
 const AUTOPILOT: &str = "Autopilot: nobody is there to answer. Decide open questions yourself and say what you assumed. Go on until the task is done and checked.";
 const AUTOPILOT_OVER: &str = "Autopilot is off: the user is there again.";
 const LANDED: &str = "Is the task done and checked? If not, go on with it. If it is, reply with only DONE. If you can't go on without the user, reply with only BLOCKED: and what you need.";
+/// So many requests after that, of all and of its own, and it is stopped.
+const MOST_PAST: (u32, u32) = (20, 5);
 const SPENT: &str = "The credits for this are used up. Stop here and say where things stand.";
 const FAILED: &str = "The model failed.";
 const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
@@ -312,22 +320,14 @@ impl Core {
             }
             return false;
         }
-        // The end of a background command wakes the model.
-        if next || self.has_tasks() {
+        let spent = self.over_credits();
+        let goal = self.goal.as_ref().is_some_and(|g| g.state == GoalState::On);
+        // The end of a background command wakes the model, while there are credits.
+        if next || self.has_tasks() && !spent {
             return false;
         }
-        let spent = self.over_credits();
-        if let Some(g) = self
-            .goal
-            .as_mut()
-            .filter(|g| g.state == GoalState::On && spent)
-        {
-            g.state = GoalState::Paused;
-            g.why = format!(
-                "It used {} AI credits. /goal resume gives it as many again.",
-                self.opts.most_credits
-            );
-            self.push_goal(fx);
+        if goal && spent {
+            self.end_of_credits(fx);
             return false;
         }
         if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
@@ -345,6 +345,9 @@ impl Core {
             return true;
         }
         if self.mode != AgentMode::Autopilot {
+            if spent && self.landing.told {
+                self.end_of_credits(fx);
+            }
             return false;
         }
         if self.landing.asked {
@@ -361,11 +364,7 @@ impl Core {
             }
         }
         if spent {
-            let why = format!(
-                "It used {} AI credits. Send a message to go on.",
-                self.opts.most_credits
-            );
-            self.landed("limit", &why, fx);
+            self.end_of_credits(fx);
             return false;
         }
         if self.opts.autopilot_turns > 0 && self.landing.turns >= self.opts.autopilot_turns {
@@ -383,21 +382,70 @@ impl Core {
         true
     }
 
-    /// Whether what autopilot or a goal may use is used up.
+    /// Tells the user once that it goes no further, and why.
+    fn end_of_credits(&mut self, fx: &mut Fx) {
+        if std::mem::replace(&mut self.landing.ended, true) {
+            return;
+        }
+        let used = match self.opts.most_credits {
+            _ if self.landing.over => {
+                "The AI credits that you allow in the settings are used up.".to_owned()
+            }
+            most => format!("It used {most} AI credits, the most you allow in the settings."),
+        };
+        match self.goal.as_mut().filter(|g| g.state == GoalState::On) {
+            Some(g) => {
+                g.state = GoalState::Paused;
+                g.why = format!("{used} /goal resume gives it as many again.");
+                self.push_goal(fx);
+            }
+            None => self.landed("credits", &format!("{used} Send a message to go on."), fx),
+        }
+    }
+
+    /// Whether what it may use after the user's last word is used up. What came to be heard then waits
+    /// for the next one.
+    pub(super) fn waits_for_credits(&mut self, fx: &mut Fx) -> bool {
+        let waits = !self.busy && !self.opts.child && self.over_credits();
+        if waits {
+            self.end_of_credits(fx);
+        }
+        waits
+    }
+
     fn over_credits(&self) -> bool {
         let most = self.opts.most_credits.saturating_mul(1_000_000_000);
-        most > 0 && self.ledger.total().nano.saturating_sub(self.landing.from) >= most
+        self.landing.over
+            || most > 0 && self.ledger.total().nano.saturating_sub(self.landing.from) >= most
     }
 
-    /// Whether the credits for going on by itself are used up.
+    /// Whether the credits since the user's last word are used up.
     pub fn is_spent(&self) -> bool {
-        self.landing.told && self.over_credits()
+        self.over_credits()
     }
 
-    /// Has the model wrap up once the credits are used, instead of cutting it off.
-    pub(super) fn mind_credits(&mut self, fx: &mut Fx) {
-        if self.goes_alone() && self.over_credits() {
-            self.wrap_up(fx);
+    /// What it shares its credits with has used them.
+    pub(super) fn has_no_more(&mut self, fx: &mut Fx) {
+        self.landing.over = true;
+        self.wrap_up(fx);
+    }
+
+    /// Has the model wrap up once the credits are used, instead of cutting it off. One that goes on all
+    /// the same is stopped, and so are its sub-agents.
+    pub(super) fn mind_credits(&mut self, own: bool, fx: &mut Fx) {
+        // The one above a sub-agent counts for it.
+        if self.opts.child || !self.over_credits() {
+            return;
+        }
+        if self.running && !self.landing.told {
+            return self.wrap_up(fx);
+        }
+        let past = &mut self.landing.past;
+        *past = (past.0 + 1, past.1 + u32::from(own));
+        if (past.0 > MOST_PAST.0 || past.1 > MOST_PAST.1) && !self.stopping {
+            self.landing.past = (0, 0);
+            self.end_of_credits(fx);
+            self.abort(fx);
         }
     }
 
@@ -417,7 +465,7 @@ impl Core {
     }
 
     /// The user is there, so what goes on by itself is counted from here.
-    pub(super) fn land_anew(&mut self) {
+    pub(crate) fn land_anew(&mut self) {
         self.landing = Landing {
             from: self.ledger.total().nano,
             ..Landing::default()

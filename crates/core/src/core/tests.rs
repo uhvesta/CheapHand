@@ -1497,6 +1497,62 @@ fn whatever_comes_in_whatever_order_a_command_runs_only_when_it_may() {
     }
 }
 
+/// Whatever way it works in, and also what it hears when nobody says anything.
+#[test]
+fn an_ordinary_message_has_its_credits_too() {
+    let spend = |p: &mut Play| {
+        let nano = json!({"totalNanoAiu": 1e9});
+        p.event("assistant.usage", json!({"copilotUsage": nano}));
+    };
+    let told = |p: &Play| {
+        let mut all = p.events.iter();
+        all.any(|e| matches!(e, Event::Landed { how, .. } if how == "credits"))
+    };
+    let mut p = Play::new(|o| o.most_credits = 2);
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    spend(&mut p);
+    assert!(p.nothing_sent());
+    spend(&mut p);
+    assert!(p.sent().contains("credits for this are used up"));
+    p.answer("Half of it is done.");
+    assert!(told(&p));
+    // What ends in the background begins nothing, and comes with the next message.
+    p.act(|c, now, fx| c.hear("The build is done.".into(), now, fx));
+    assert!(p.nothing_sent());
+    p.say("go on");
+    assert!(p.sent().contains("The build is done."));
+    p.turn("go on");
+    spend(&mut p);
+    assert!(p.nothing_sent());
+    p.answer("All is done.");
+
+    // One that goes on all the same is stopped.
+    p.say("again");
+    p.sent();
+    p.turn("again");
+    spend(&mut p);
+    spend(&mut p);
+    p.sent();
+    for _ in 0..5 {
+        spend(&mut p);
+        assert!(!p.calls.iter().any(|c| c.method == "session.abort"));
+    }
+    spend(&mut p);
+    assert!(p.calls.iter().any(|c| c.method == "session.abort"));
+
+    // And without a limit nothing is said.
+    let mut p = Play::new(|_| ());
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    for _ in 0..50 {
+        spend(&mut p);
+    }
+    assert!(p.nothing_sent());
+}
+
 #[test]
 fn what_goes_on_by_itself_wraps_up_once_its_credits_are_used() {
     let spend = |p: &mut Play, credits: f64| {
@@ -1527,7 +1583,7 @@ fn what_goes_on_by_itself_wraps_up_once_its_credits_are_used() {
     let Event::Landed { how, why } = p.last(|e| matches!(e, Event::Landed { .. })) else {
         unreachable!()
     };
-    assert!(how == "limit" && why.contains("2 AI credits") && p.nothing_sent());
+    assert!(how == "credits" && why.contains("2 AI credits") && p.nothing_sent());
     let Event::Usage { millicredits, .. } = p.last(|e| matches!(e, Event::Usage { .. })) else {
         unreachable!()
     };

@@ -1116,6 +1116,7 @@ $ touch a && …  asks
 ┃ › How hard it thinks                        Its own
 ┃   What runs without asking                  Edits run
 ┃   How a session begins                      Chat
+┃   Credit limit                              No limit
 ┃   Look
 ┃   Colors                                    As the system
 ┃   Show what the session and each turn took  On
@@ -1124,8 +1125,7 @@ $ touch a && …  asks
 ┃   Summarize once the context is this full   60%
 ┃   Kinds of chats
 ┃   Prompt, tools and model of each           /kinds
-┃   Safety
-┃   Keep commands in a sandbox                Off                     ↓
+┃   Safety                                                            ↓
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Enter changes it · Esc closes
 

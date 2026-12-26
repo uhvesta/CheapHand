@@ -42,6 +42,7 @@ With **Run**, an agent takes the first ready one from the top, then the next one
 - How many intents agents work on at the same time stands beside `Run`, and you change it there or with `/intents 3`. If more are at work than you allow, those finish first.
 - Each intent has a folder of its own under `~/.cheaphand/spaces`, and its agent fetches what it needs there.
 - The agent is told the intent and those above it. It keeps a list of steps, attaches what it makes, and notes work it comes across as a draft behind its own.
+- With a credit limit in the settings, what all agents use after **Run** counts together. Once it is reached, those at work say where things stand and stop, nothing new begins, and Run gives them as many again. Without one there is no limit.
 - If a sign-in or credits are missing, or the model's provider is in trouble twice in a row, it pauses by itself and says why.
 - When the server ends, what was at work is taken up again in the same session. One that it was killed with three times waits for you instead.
 - What you stop goes on only when you say so. Its commands in the background end with it, unless you have its chat open.

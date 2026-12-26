@@ -121,6 +121,7 @@ impl T {
                                     unset("sandbox", SettingKind::Flag, "false"),
                                     unset("side_model", SettingKind::Text, ""),
                                     unset("goal_turns", SettingKind::Number, "50"),
+                                    unset("most_credits", SettingKind::Number, "0"),
                                     unset("skill_dirs", SettingKind::List, ""),
                                 ],
                             })

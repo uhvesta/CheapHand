@@ -185,6 +185,7 @@ Commands all take `session`:
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
 | `session.reply` | `id`, and `text`, or `filled` where the question has `fields`: by the `key` of each its answers, as a list of texts. `how` is `decline` or `cancel` where there is no answer; the agent hears which | Answers a `question` event |
 | `session.abort` | | Stops the turn and every command it runs, but those in the background |
+| `session.wrap_up` | | Has the agent say where things stand and stop, as when its credits are used up |
 | `session.shell` | `command`, `share` | Runs a command for the user. With `share` the model gets it and its output with the next message |
 | `session.background` | `call` | Moves the command of this tool call into the background |
 | `session.kill` | `id` | Ends one command, in the background or not: `id` is that of the `tasks`, or of its `tool_start`. The turn goes on, and the model hears that its user did that |
@@ -264,7 +265,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `pull` | `pull` (`name`, `title`, `base`, `state`, `head`: the commit that the checkout has, `latest`: the one on GitHub, `newer`, `rewritten`) | The pull request that the session was opened for, when it is opened and whenever something is new |
 | `intent` | `text`, `state` (`none`, `pinned`, `held`, `cleared`), `draft` | |
 | `goal` | `text`, `state` (`on`, `paused`, `met`, `impossible`, `off`), `turns`, `why` | |
-| `landed` | `how` (`done`, `blocked`, `limit`, `failed`), `why` | Autopilot stopped going on by itself |
+| `landed` | `how` (`done`, `blocked`, `limit`, `failed`, `credits`), `why` | Autopilot stopped going on by itself. With `credits` the limit in the settings was reached, whatever way it works in |
 | `aside` | `question`, `answer` | |
 | `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
 | `agent` | `call`, and as far as it is known `title` (a few words on what it is for), `name` (the named agent that it works as), `model` and `used` (a tally, as in `spent`) | More on the sub-agent that this `tool_start` began. It comes again with every request that it makes, and the latest one holds |

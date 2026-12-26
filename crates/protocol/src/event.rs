@@ -387,7 +387,8 @@ pub enum Event {
         #[serde(default)]
         draft: String,
     },
-    /// Why autopilot ended: `done`, `blocked`, `limit` or `failed`.
+    /// Why it goes on no further: autopilot is `done`, `blocked`, at its `limit` or `failed`, or the
+    /// `credits` are used up, whatever way it works in.
     Landed {
         how: String,
         why: String,

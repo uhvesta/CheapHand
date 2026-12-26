@@ -787,6 +787,7 @@ impl Core {
 
     /// Counts what a request took.
     pub fn charge(&mut self, what: For, model: &str, used: Tally, fx: &mut Fx) {
+        let own = matches!(what, For::Talk);
         let c = Charge {
             what,
             model: model.to_owned(),
@@ -795,7 +796,7 @@ impl Core {
         self.ledger.add(&c);
         fx.charges.push(c);
         self.push_usage(fx);
-        self.mind_credits(fx);
+        self.mind_credits(own, fx);
         if !self.busy {
             self.tell_cost(fx);
         }
@@ -972,6 +973,7 @@ impl Core {
                 }
                 self.abort(fx);
             }
+            Command::WrapUp => self.has_no_more(fx),
             Command::Model { id, effort } => {
                 self.after_plan = None;
                 self.switch_model(id, effort, fx);
@@ -1767,6 +1769,7 @@ impl Core {
             && !self.rests
             && !self.compacting
             && !self.landing.checking
+            && !self.waits_for_credits(fx)
         {
             self.begin(now, fx);
             self.deliver(aside(&text), fx);

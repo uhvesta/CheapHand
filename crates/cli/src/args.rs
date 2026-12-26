@@ -109,7 +109,7 @@ pub(crate) struct Task {
     #[arg(long, value_name = "N")]
     pub max_turns: Option<u64>,
 
-    /// How many AI credits autopilot or a goal may use by itself, 0 for no limit
+    /// How many AI credits each message, or a goal, may use before it wraps up, 0 for no limit
     #[arg(long, value_name = "N")]
     pub max_credits: Option<u64>,
     /// What runs without asking: ask, edits, auto, all or never

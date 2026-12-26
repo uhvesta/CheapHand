@@ -281,6 +281,8 @@ impl Engine {
                 "It goes on in a session of its own now. Open that one to write in it.".to_owned(),
             ));
         };
+        // The user had their say, from which the credits of all count.
+        self.core.land_anew();
         let images = self.images_of(&text);
         let c = Command::Prompt { text, queue: false };
         self.with(&who, |core, now, fx| {

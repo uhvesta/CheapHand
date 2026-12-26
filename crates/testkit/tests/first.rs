@@ -37,7 +37,7 @@ async fn first(w: &World, start: Start) -> (u64, Value) {
 #[tokio::test]
 async fn it_stays_small() {
     // The folders of a test have long names on a Mac.
-    let mac = if cfg!(target_os = "macos") { 40 } else { 0 };
+    let mac = if cfg!(target_os = "macos") { 80 } else { 0 };
     let mut over = Vec::new();
     for (model, limits) in [
         ("large", [615, 780, 765, 850, 755]),

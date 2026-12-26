@@ -537,7 +537,7 @@ fn settings_are_changed_with_a_click() {
     s.press("enter");
     s.calm();
     s.check("settings");
-    s.click(1053., 389.);
+    s.click(1053., 462.);
     let want = json!({"key": "colorblind", "value": "true"});
     assert_eq!(last(&s, "settings.set"), want);
     // Text is written in its line, and Escape leaves it as it was.
@@ -652,7 +652,7 @@ fn settings_go_by_the_keys() {
     s.press("ctrl-,");
     s.calm();
     // Down to the first, and on to the colors.
-    s.press("down down down right");
+    s.press("down down down down right");
     s.press("enter");
     assert_eq!(
         last(&s, "settings.set"),

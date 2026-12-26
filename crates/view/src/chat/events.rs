@@ -1161,6 +1161,7 @@ impl Chat {
             "done" => format!("Autopilot: the task is done.{why}"),
             "blocked" => format!("Autopilot stopped, because it needs you.{why}"),
             "limit" => format!("Autopilot stopped.{why}"),
+            "credits" => format!("Stopped.{why}"),
             _ => format!("Autopilot stopped, because something went wrong.{why}"),
         });
     }
