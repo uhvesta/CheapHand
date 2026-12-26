@@ -429,7 +429,10 @@ async fn servers_that_dont_start_are_named() {
     assert!(w.model.last("tool", None).contains("exited before"));
     for name in ["quits", "missing"] {
         let note = |e: &Event| matches!(e, Event::Note { text } if text.contains(&format!("MCP server {name} failed")));
-        assert!(s.seen.iter().any(|h| note(&h.event)), "{}", s.told());
+        // One that nobody asked for is looked at beside the turns.
+        if !s.seen.iter().any(|h| note(&h.event)) {
+            s.until(note).await;
+        }
     }
 }
 

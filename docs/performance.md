@@ -95,8 +95,8 @@ What the model is told of servers and skills before the first word, in tokens (a
 | 2 servers with 8 tools | 1,660 | 100 |
 | 3 servers with 15 tools | 3,110 | 130 |
 | 6 servers with 90 tools | 1,030 | 190 |
-| 40 skills with long descriptions | SK40 | NEW40 |
-| 100 skills | SK100 | NEW100 |
+| 40 skills with long descriptions | 820 | 400 |
+| 100 skills | 2,040 | 990 |
 
 The test also kills all runtimes with `kill -9` while every session runs a command, and then the server. After the first all turns go on by themselves, on other runtimes: a command that ran is told as stopped, and the model hears that it was cut off. A turn whose runtime ends three times may be why, so then it stops with an error. After the second each session has all that was said in it once, and `/retry` goes on with its turn. The limits are in [the test](../crates/cli/tests/many.rs):
 

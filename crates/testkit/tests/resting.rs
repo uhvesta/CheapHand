@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cheaphand_core::{Runtimes, Start, Word};
 use cheaphand_protocol::{Command, Event};
-use cheaphand_testkit::{Script, Session, World, bash, call, of_server, says};
+use cheaphand_testkit::{Script, Session, World, bash, of_server, says};
 use serde_json::{Value, json};
 
 /// How long a session here does nothing before it leaves its runtime.
