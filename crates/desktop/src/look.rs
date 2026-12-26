@@ -243,7 +243,6 @@ macro_rules! icons {
 
 icons!(
     "archive",
-    "archive",
     "arrow-up",
     "bot",
     "check",
@@ -257,7 +256,9 @@ icons!(
     "file",
     "folder",
     "gear",
+    "inbox",
     "machine",
+    "more",
     "note",
     "panel",
     "panel-right",
@@ -270,6 +271,7 @@ icons!(
     "session",
     "stop",
     "terminal",
+    "todo",
     "trash",
     "upload",
     "warning",

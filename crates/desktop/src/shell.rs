@@ -8,6 +8,8 @@ mod beside;
 mod cut;
 mod editor;
 mod entries;
+mod inbox;
+mod item;
 mod machines;
 mod pair;
 mod palette;
@@ -21,6 +23,7 @@ mod settings;
 mod side;
 mod talk;
 mod terminal;
+mod todo;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,6 +50,7 @@ use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
 use crate::pair::Pairing;
+use crate::todo::{Deed, Sheet};
 use crate::tree::Row;
 use crate::world::World;
 
@@ -83,6 +87,7 @@ actions!(
         TogglePair,
         SendNotes,
         AllChanges,
+        TodoTree,
         Settings,
         Find,
         Models,
@@ -157,6 +162,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Next, Some("Beside > Input")),
         KeyBinding::new("shift-tab", Before, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Intent > Input")),
+        // There it takes an item out from under its own.
+        KeyBinding::new("alt-left", gpui::NoAction {}, Some("Todo")),
+        KeyBinding::new("escape", Escape, Some("Todo > Input")),
+        KeyBinding::new("tab", Next, Some("Todo > Input")),
+        KeyBinding::new("shift-tab", Before, Some("Todo > Input")),
+        KeyBinding::new("enter", inbox::SayIt, Some("Reply > Input")),
+        KeyBinding::new("shift-enter", inbox::LineThere, Some("Reply > Input")),
         // What runs there has its own use for them.
         KeyBinding::new("tab", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("shift-tab", gpui::NoAction {}, Some("Terminal")),
@@ -176,6 +188,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-e"), TogglePair, SHELL),
         KeyBinding::new(with!("shift-enter"), SendNotes, SHELL),
         KeyBinding::new(with!("shift-r"), AllChanges, SHELL),
+        KeyBinding::new(with!("shift-t"), TodoTree, SHELL),
         KeyBinding::new("enter", Send, ASK),
         KeyBinding::new("up", Up, ASK),
         KeyBinding::new("down", Down, ASK),
@@ -206,6 +219,7 @@ pub fn bind_keys(cx: &mut App) {
         Some("Beside > Input"),
         Some("Intent > Input"),
         Some("Tree > Input"),
+        Some("Todo > Input"),
     ] {
         cx.bind_keys([
             KeyBinding::new(with!("shift-a"), Agents, at),
@@ -218,6 +232,7 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-`", ToggleTerminal, at),
             KeyBinding::new(with!("shift-e"), TogglePair, at),
             KeyBinding::new(with!("shift-r"), AllChanges, at),
+            KeyBinding::new(with!("shift-t"), TodoTree, at),
             KeyBinding::new(with!("alt-down"), NextSession, at),
             KeyBinding::new(with!("alt-up"), LastSession, at),
         ]);
@@ -282,7 +297,7 @@ pub struct Shell {
     by_tab: bool,
     /// What lies over the conversation for want of room, and what was in view with it.
     drawer: Option<Drawer>,
-    drawn_at: (u64, bool, bool),
+    drawn_at: (u64, bool, Option<Option<Sheet>>),
     /// What is written there, the intent, and which ones the boxes were last filled with.
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
@@ -290,6 +305,8 @@ pub struct Shell {
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
+    /// The boxes of the pages of the todo tree and the inbox.
+    plan: todo::Boxes,
     stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
@@ -475,13 +492,14 @@ impl Shell {
             drawn: RefCell::new(None),
             by_tab: false,
             drawer: None,
-            drawn_at: (0, false, false),
+            drawn_at: (0, false, None),
             words,
             intent,
             beside: (0, 0),
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
             terminal: terminal::Held::new(cx),
+            plan: todo::Boxes::new(window, cx),
             stops: settings::Stops::default(),
             parts: None,
             seen: HashMap::new(),
@@ -744,6 +762,7 @@ impl Shell {
             }
             self.mind_beside(t.beside.as_ref(), window, cx);
             self.mind_parts(d, window, cx);
+            self.mind_plan(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
             pane.mind_news(c);
@@ -815,6 +834,9 @@ impl Shell {
             return self.to_settings(window, cx);
         }
         self.by_tab = false;
+        if self.store.with_state(|d| d.plan.sheet.is_some()) {
+            return self.plan.focus.focus(window, cx);
+        }
         self.message.read(cx).focus_handle(cx).focus(window, cx);
     }
 
@@ -829,7 +851,12 @@ impl Shell {
         if takes || window.is_action_available(&SelectAll, cx) {
             return;
         }
-        let shell = self.focus.clone();
+        // There the keys do something without a box.
+        let shell = if self.store.with_state(|d| d.plan.sheet.is_some()) {
+            self.plan.focus.clone()
+        } else {
+            self.focus.clone()
+        };
         window.defer(cx, move |window, cx| {
             if window.focused(cx) == Some(was) {
                 shell.focus(window, cx);
@@ -860,7 +887,10 @@ impl Shell {
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        let there = |d: &Desk| d.page.is_none() && d.archive.is_none() && d.settings.is_none();
+        let there = |d: &Desk| {
+            let over = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
+            !over && d.plan.sheet.is_none()
+        };
         if self.store.with_state(there) {
             cx.stop_propagation();
             self.write_on(window, cx);
@@ -945,6 +975,7 @@ impl Shell {
         self.store.with_state(|d| {
             let t = d.in_view();
             let pages = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
+            let pages = pages || d.plan.sheet.is_some();
             let b = t.beside.as_ref();
             let c = match b {
                 Some(b) if beside => &b.chat,
@@ -1096,12 +1127,15 @@ impl Shell {
             _ => None,
         };
         let rows: Vec<_> = self.rows.iter().filter_map(session).collect();
-        let Some(at) = rows.iter().position(|r| r.1) else {
-            return;
-        };
         let n = rows.len();
-        let next = (at + if back { n - 1 } else { 1 }) % n;
-        self.send(rows[next].0.clone(), window, cx);
+        let next = match rows.iter().position(|r| r.1) {
+            Some(at) => (at + if back { n - 1 } else { 1 }) % n,
+            None if back => n.saturating_sub(1),
+            None => 0,
+        };
+        if let Some(to) = rows.get(next) {
+            self.send(to.0.clone(), window, cx);
+        }
     }
 }
 
@@ -1247,6 +1281,18 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &TodoTree, window, cx| {
+                // It is no key for who has no such thing.
+                if this.store.with_state(|d| d.plan.tree.is_used()) {
+                    this.deed(Deed::Tree, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &inbox::SayIt, window, cx| this.say_it(window, cx)))
+            .on_action(cx.listener(|this, _: &inbox::LineThere, window, cx| {
+                this.plan
+                    .reply
+                    .update(cx, |b, cx| b.insert("\n", window, cx));
+            }))
             .on_action(cx.listener(|this, _: &AllChanges, window, cx| {
                 this.send(Action::AllChanges, window, cx);
             }))
@@ -1263,14 +1309,24 @@ impl Render for Shell {
                     .flex()
                     .when(sidebar, |e| e.child(self.sidebar(window, cx)))
                     .child({
-                        let beside = self.beside(window, cx).or_else(|| self.pair(cx));
+                        let sheet = self.store.with_state(|d| d.plan.sheet.is_some());
+                        let beside = (!sheet)
+                            .then(|| self.beside(window, cx).or_else(|| self.pair(cx)))
+                            .flatten();
                         let main = if beside.is_some() && self.alone(window) {
                             None
                         } else {
                             let main = self.settings(cx);
                             let main = main.or_else(|| self.archive(window, cx));
+                            let main = main.or_else(|| self.sheet(window, cx));
                             let main = main.or_else(|| self.review(window, cx));
-                            Some(main.unwrap_or_else(|| self.talk(window, cx)))
+                            Some(main.unwrap_or_else(|| {
+                                if beside.is_some() {
+                                    self.talk(window, cx)
+                                } else {
+                                    self.with_item(Self::talk, window, cx)
+                                }
+                            }))
                         };
                         let both = div().flex_1().min_h_0().flex();
                         div()

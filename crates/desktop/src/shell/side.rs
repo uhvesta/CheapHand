@@ -12,6 +12,7 @@ use gpui::{
 use super::reach::Reach as _;
 use super::room::Drawer;
 use super::{Shell, icon};
+use crate::aside::Purpose;
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
@@ -71,6 +72,7 @@ impl Shell {
             d.only,
             d.folds,
             d.archive.is_some(),
+            d.plan.sheet.is_some(),
             &self.held,
         )
             .hash(&mut h);
@@ -166,8 +168,21 @@ impl Shell {
                                 },
                             )),
                     )
-                    .child(self.button("new-session", "plus", false, cx, || Action::Add)),
+                    .child(
+                        div()
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(|this, _, window, cx| {
+                                    // Or the button would have the keys, and not the box.
+                                    window.prevent_default();
+                                    let new = Action::Palette(Some(Purpose::New));
+                                    this.send(new, window, cx);
+                                }),
+                            )
+                            .child(self.button("new-session", "plus", false, cx, || Action::Add)),
+                    ),
             )
+            .children(self.todo_lines(cx))
             .child(
                 div()
                     .id("sessions-area")

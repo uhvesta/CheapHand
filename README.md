@@ -135,6 +135,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
 | Ctrl-Shift-X, Ctrl-, | The archive, and the settings |
+| Ctrl-Shift-T | To the todo tree, once there is one: arrows move and fold, with Alt they move the item, Enter opens it, R is ready, D draft, N adds one in it, A one after it, X drops it, Space shows all that can be done |
 | Ctrl-W, Ctrl-Q | Close the window, and leave |
 | **Beside the conversation** |  |
 | Ctrl-Shift-R | All changes of the checkout |

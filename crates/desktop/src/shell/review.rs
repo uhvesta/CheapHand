@@ -14,6 +14,8 @@ use crate::look::Look;
 
 /// What the bar and the page need to know.
 struct Said {
+    /// It was opened from the inbox.
+    inbox: bool,
     title: String,
     about: String,
     url: String,
@@ -52,6 +54,7 @@ impl Shell {
                 _ => None,
             };
             Some(Said {
+                inbox: d.plan.reviews.is_some(),
                 title: p.title.clone(),
                 about: p.about.clone(),
                 url: p.url.clone(),
@@ -138,7 +141,7 @@ impl Shell {
                     .gap_1()
                     .on_click(self.sends(|| Action::ClosePage, cx))
                     .child(icon("chevron-left", 12.).text_color(l.faint))
-                    .child("Conversation"),
+                    .child(if said.inbox { "Inbox" } else { "Conversation" }),
             )
             .children(said.asks.clone().map(|asks| {
                 // Its question stands in the conversation, out of sight.

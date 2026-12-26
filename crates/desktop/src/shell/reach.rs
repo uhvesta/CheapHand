@@ -6,6 +6,7 @@ use gpui::{Context, Div, FocusHandle, Focusable, Hsla, Stateful, Window};
 use super::Shell;
 use crate::desk::{Action, Desk, Do};
 use crate::look::{Look, ring};
+use crate::todo::Deed;
 
 /// Something to press that Tab reaches as well. Enter or Space press it then.
 pub(super) trait Reach: Sized {
@@ -33,6 +34,8 @@ pub(super) enum At {
     Archive(bool),
     /// The boxes of the pane beside the conversation.
     Beside,
+    /// The boxes with what an item says, and with an answer in the inbox.
+    Item,
     /// A block, a button or the tree.
     Thing,
     Nowhere,
@@ -50,6 +53,8 @@ pub(super) struct Open {
     pub setting: bool,
     pub settings: bool,
     pub archive: bool,
+    /// The todo tree or the inbox.
+    pub sheet: bool,
     pub page: bool,
 }
 
@@ -65,6 +70,7 @@ pub(super) enum Leave {
     Setting,
     Settings,
     Archive,
+    Sheet,
     Page,
     Beside,
     /// The keys go back to the message box, and that is all.
@@ -86,11 +92,12 @@ pub(super) const fn nearest(o: Open) -> Leave {
         Open { setting: true, .. } => Leave::Setting,
         Open { drawer: true, .. } => Leave::Drawer,
         Open {
-            at: At::Sessions(false),
+            at: At::Sessions(false) | At::Item,
             ..
         } => Leave::Place,
         Open { settings: true, .. } => Leave::Settings,
         Open { archive: true, .. } => Leave::Archive,
+        Open { sheet: true, .. } => Leave::Sheet,
         Open { page: true, .. } => Leave::Page,
         Open { at: At::Beside, .. } => Leave::Beside,
         Open { at: At::Thing, .. } => Leave::Place,
@@ -163,6 +170,9 @@ impl Shell {
         if boxes.iter().any(|b| on(b.read(cx).focus_handle(cx))) {
             return At::Beside;
         }
+        if self.plan.has_keys(window, cx) {
+            return At::Item;
+        }
         match window.focused(cx) {
             Some(f) if f != self.focus => At::Thing,
             _ => At::Nowhere,
@@ -198,6 +208,7 @@ impl Shell {
             setting,
             settings,
             archive,
+            sheet: self.store.with_state(|d| d.plan.sheet.is_some()),
             page,
         };
         match nearest(open) {
@@ -232,6 +243,12 @@ impl Shell {
             Leave::Archive => {
                 self.write_on(window, cx);
                 self.send(Action::Archive, window, cx);
+            }
+            Leave::Sheet => {
+                // An entry that shows in place of the list goes back to it first.
+                let list = self.alone(window) && self.store.with_state(|d| d.plan.picked);
+                let it = if list { Deed::Entry(None) } else { Deed::Leave };
+                self.deed(it, window, cx);
             }
             Leave::Page => {
                 self.write_on(window, cx);
@@ -384,6 +401,7 @@ mod tests {
             setting: true,
             settings: true,
             archive: true,
+            sheet: true,
             page: true,
         };
         // Each time what was left is gone.
@@ -402,6 +420,7 @@ mod tests {
                 Leave::Drawer => o.drawer = false,
                 Leave::Place => o.at = At::Message,
                 Leave::Archive => o.archive = false,
+                Leave::Sheet => o.sheet = false,
                 Leave::Page => (o.page, o.at) = (false, At::Beside),
                 Leave::Beside => o.at = At::Message,
                 Leave::Turn => break,
@@ -409,8 +428,8 @@ mod tests {
         }
         use Leave::*;
         let want = [
-            Ssh, Palette, Words, Menu, Setting, Drawer, Place, Settings, Archive, Page, Beside,
-            Turn,
+            Ssh, Palette, Words, Menu, Setting, Drawer, Place, Settings, Archive, Sheet, Page,
+            Beside, Turn,
         ];
         assert_eq!(left, want);
         let bare = Open {
@@ -422,6 +441,7 @@ mod tests {
             setting: false,
             settings: false,
             archive: false,
+            sheet: false,
             page: false,
         };
         assert_eq!(nearest(bare), Place);
