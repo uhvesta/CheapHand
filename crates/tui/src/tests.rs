@@ -592,6 +592,7 @@ fn files_that_are_read_and_changed() {
 #[test]
 fn what_was_done_is_folded() {
     let mut t = T::new();
+    t.size.1 = 28;
     let read = |id: &str, tool: &str, args: &str| {
         let start = Event::ToolStart {
             id: id.into(),
@@ -1111,20 +1112,20 @@ fn text_holds_still_while_it_is_selected() {
     let mut t = T::new();
     let mut text = numbered(60);
     t.on(Event::Delta { text: text.clone() });
-    let row = t.row_with("Line 51 ");
+    let row = t.row_with("Line 53 ");
     t.mouse(MouseEventKind::Down(LEFT), 2, row);
     for i in 61..90 {
         let more = format!("\n\nLine {i} of it.");
         text.push_str(&more);
         t.on(Event::Delta { text: more });
-        assert_eq!(t.row_with("Line 51 "), row);
+        assert_eq!(t.row_with("Line 53 "), row);
     }
     t.mouse(MouseEventKind::Drag(LEFT), 71, row + 4);
     t.on(Event::Answer { text });
     t.mouse(MouseEventKind::Up(LEFT), 71, row + 4);
     assert_eq!(
         t.copied.pop().unwrap(),
-        "Line 51 of it.\n\nLine 52 of it.\n\nLine 53 of it."
+        "Line 53 of it.\n\nLine 54 of it.\n\nLine 55 of it."
     );
     // Then it goes along with what is written again.
     t.row_with("Line 89 ");

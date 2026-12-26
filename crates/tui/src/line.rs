@@ -13,6 +13,8 @@ pub(crate) enum Ink {
     Text,
     Quiet,
     Faint,
+    /// The lines around and between things.
+    Rule,
     Accent,
     Ok,
     Warn,
@@ -33,6 +35,12 @@ pub(crate) enum Ground {
     None,
     /// The user's own words.
     Said,
+    /// What takes them, and the questions and lists that come in its place.
+    Sheet,
+    /// A line of a list that is picked.
+    Chosen,
+    /// Something in a sheet that stands for itself, such as a command to be approved.
+    Well,
     Added,
     Removed,
 }
@@ -82,6 +90,7 @@ pub(crate) const TEXT: Look = Look::of(Ink::Text);
 pub(crate) const QUIET: Look = Look::of(Ink::Quiet);
 pub(crate) const PILL: Look = Look::of(Ink::Accent).pill();
 pub(crate) const FAINT: Look = Look::of(Ink::Faint);
+pub(crate) const RULE: Look = Look::of(Ink::Rule);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Span {

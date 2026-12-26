@@ -10,6 +10,7 @@ use crate::line::{Ground, Ink, Look};
 pub(crate) struct Theme {
     quiet: Color,
     faint: Color,
+    rule: Color,
     accent: Color,
     ok: Color,
     warn: Color,
@@ -21,6 +22,7 @@ pub(crate) struct Theme {
     kind: Color,
     call: Color,
     said: Color,
+    chosen: Color,
     pill: Color,
     added: Color,
     removed: Color,
@@ -33,7 +35,8 @@ impl Theme {
     pub fn dark(exact: bool) -> Self {
         Self {
             quiet: Color::Indexed(248),
-            faint: Color::Indexed(242),
+            faint: Color::Indexed(244),
+            rule: Color::Indexed(238),
             accent: Color::Indexed(111),
             ok: Color::Indexed(114),
             warn: Color::Indexed(215),
@@ -45,7 +48,8 @@ impl Theme {
             kind: Color::Indexed(116),
             call: Color::Indexed(111),
             said: Color::Indexed(236),
-            pill: Color::Indexed(239),
+            chosen: Color::Indexed(239),
+            pill: Color::Indexed(240),
             added: tint(exact, 0x12, 0x29, 0x1d),
             removed: tint(exact, 0x33, 0x1a, 0x1d),
             plain: false,
@@ -55,7 +59,8 @@ impl Theme {
     pub fn light(exact: bool) -> Self {
         Self {
             quiet: Color::Indexed(240),
-            faint: Color::Indexed(246),
+            faint: Color::Indexed(243),
+            rule: Color::Indexed(251),
             accent: Color::Indexed(26),
             ok: Color::Indexed(28),
             warn: Color::Indexed(130),
@@ -67,6 +72,7 @@ impl Theme {
             kind: Color::Indexed(30),
             call: Color::Indexed(26),
             said: Color::Indexed(254),
+            chosen: Color::Indexed(251),
             pill: Color::Indexed(251),
             added: tint(exact, 0xdd, 0xf4, 0xe4),
             removed: tint(exact, 0xfb, 0xe3, 0xe4),
@@ -96,6 +102,8 @@ impl Theme {
     pub fn over(self, b: Backdrop, exact: bool) -> Self {
         Self {
             said: b.shade(12, exact),
+            chosen: b.shade(38, exact),
+            rule: b.shade(55, exact),
             ..self
         }
     }
@@ -107,6 +115,11 @@ impl Theme {
         }
     }
 
+    /// Whether nothing but the words tells things apart.
+    pub fn is_plain(&self) -> bool {
+        self.plain
+    }
+
     pub fn style(&self, l: Look) -> Style {
         let mut s = Style::new();
         for (on, m) in [
@@ -115,7 +128,10 @@ impl Theme {
             (l.underline, Modifier::UNDERLINED),
             (l.strike, Modifier::CROSSED_OUT),
             (l.reverse, Modifier::REVERSED),
-            (self.plain && l.ink == Ink::Faint, Modifier::DIM),
+            (
+                self.plain && matches!(l.ink, Ink::Faint | Ink::Rule),
+                Modifier::DIM,
+            ),
         ] {
             if on {
                 s = s.add_modifier(m);
@@ -133,6 +149,7 @@ impl Theme {
             Ink::Text | Ink::Came(_) | Ink::Went(_) => return s,
             Ink::Quiet => self.quiet,
             Ink::Faint => self.faint,
+            Ink::Rule => self.rule,
             Ink::Accent => self.accent,
             Ink::Ok => self.ok,
             Ink::Warn => self.warn,
@@ -165,8 +182,9 @@ impl Theme {
     fn behind(&self, g: Ground) -> Option<Color> {
         let color = match g {
             _ if self.plain => return None,
-            Ground::None => return None,
-            Ground::Said => self.said,
+            Ground::None | Ground::Well => return None,
+            Ground::Said | Ground::Sheet => self.said,
+            Ground::Chosen => self.chosen,
             Ground::Added => self.added,
             Ground::Removed => self.removed,
         };

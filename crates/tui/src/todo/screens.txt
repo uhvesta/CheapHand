@@ -70,10 +70,10 @@
 
 
 
+
+
   ~/shop
-╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Ask, or say what you're after
-╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
 === a permission in the inbox
@@ -212,14 +212,14 @@
 
 === an item at work
  Todo › Open the shop › …  working, step 3 of 4 │ Its agent  Ctrl-X O, Esc
-                                                │cheaphand 0.2.0
- Coupon codes                                   │~/shop
-                                                │
- Done when  One code at checkout takes off what │  /          commands, and /help for all of them and the keys
-            it says, once, and a check shows    │  @          name a file
-            it.                                 │  !          run a command yourself
-                                                │  Shift-Tab  chat, plan or autopilot
- Steps      ✓ Look at how the total is made     │  Ctrl-P     what runs without asking
+                                                │╭─────────────────────────────────────────────────────────────────────╮
+ Coupon codes                                   ││                   │  /          commands, and /help for all of it   │
+                                                ││  cheaphand 0.2.0  │  @          name a file                         │
+ Done when  One code at checkout takes off what ││  ~/shop           │  !          run a command yourself              │
+            it says, once, and a check shows    ││                   │  Shift-Tab  chat, plan or autopilot             │
+            it.                                 ││                   │  Ctrl-P     what runs without asking            │
+                                                │╰─────────────────────────────────────────────────────────────────────╯
+ Steps      ✓ Look at how the total is made     │
             ✓ Keep the codes                    │
             ● Take one off at checkout          │
             ○ Test it                           │
@@ -252,22 +252,22 @@
             ○ Test it
 
  Its agent  Ctrl-X O, Esc
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+
+
 
 
 
 
   ~/shop
-╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Steer it
-╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
 === long and wide titles

@@ -56,7 +56,7 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 
 ## How it works on a task
 
-Shift-Tab or `/mode` switches between three ways of working, and the last line of the window always says which it is:
+Shift-Tab or `/mode` switches between three ways of working. The last line of the window always says which it is, and in the terminal the line at the left of the message box has its color: blue for plan, purple for autopilot, and orange in all of them while everything runs without asking:
 
 - **chat** does what you ask, and stops.
 - **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.

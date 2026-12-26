@@ -18,6 +18,7 @@ mod panel;
 mod peek;
 mod screen;
 mod select;
+mod sheet;
 mod status;
 #[cfg(test)]
 mod tests;

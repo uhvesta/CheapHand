@@ -8,7 +8,7 @@ use cheaphand_view::{
 };
 
 use crate::line::{
-    FAINT, Ground, Ink, Line, Look, PILL, QUIET, Span, TEXT, code_spans, fit, flow, marked,
+    FAINT, Ground, Ink, Line, Look, PILL, QUIET, RULE, Span, TEXT, code_spans, fit, flow, marked,
     width_of, wrap, wrap_code,
 };
 use crate::markdown::{finished, markdown};
@@ -215,12 +215,12 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
     match &e.body {
         Body::Hello => greeting(place, width),
         Body::User(t) => {
-            let mut ls = marked("› ", ACCENT.bold(), said(t, w, TEXT.bold(), whole));
-            for l in &mut ls {
-                l.ground = Ground::Said;
-            }
+            let mut ls = marked("› ", ACCENT.bold(), said(t, w, TEXT, whole));
             if e.waits {
                 ls.push(Line::of("  read at the next step", FAINT));
+            }
+            for l in &mut ls {
+                l.ground = Ground::Said;
             }
             ls
         }
@@ -228,7 +228,7 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         Body::Thinking(t) => thinking(t, w, e.live, whole),
         Body::Call(c) => call(c, w, shown),
         Body::Note(t) => marked("· ", QUIET, wrap(t, w, QUIET)),
-        Body::Error(t) => marked("! ", DANGER.bold(), wrap(t, w, DANGER)),
+        Body::Error(t) => marked("! ", Look::of(Ink::Warn).bold(), wrap(t, w, TEXT)),
         Body::Changed { files, diff, .. } => {
             marked("± ", ACCENT.bold(), changed(files, diff, w, shown))
         }
@@ -339,23 +339,58 @@ fn first_lines(text: &str, n: usize) -> &str {
     end.map_or(text, |(at, _)| &text[..at])
 }
 
-/// What a new session begins with, in the folder `place`.
+/// What a new session begins with, in the folder `place`: in a box, with two columns where there is
+/// room for them.
 fn greeting(place: &str, width: usize) -> Vec<Line> {
-    let mut out = vec![
-        Line::of(format!("cheaphand {VERSION}"), TEXT.bold()),
-        Line::of(fit(place, width), QUIET),
-        Line::default(),
-    ];
-    for (keys, about) in [
-        ("/", "commands, and /help for all of them and the keys"),
+    const KEYS: [(&str, &str); 5] = [
+        ("/", "commands, and /help for all of it"),
         ("@", "name a file"),
         ("!", "run a command yourself"),
         ("Shift-Tab", "chat, plan or autopilot"),
         ("Ctrl-P", "what runs without asking"),
-    ] {
-        let mut l = Line::of(format!("  {keys:<11}"), ACCENT);
-        l.add(fit(about, width.saturating_sub(13)), QUIET);
-        out.push(l);
+    ];
+    let boxed = width >= 44;
+    // What the box takes at both sides.
+    let inner = if boxed { width - 6 } else { width };
+    let head = [
+        Line::of(format!("cheaphand {VERSION}"), TEXT.bold()),
+        Line::of(fit(place, inner), QUIET),
+    ];
+    let key = |(name, about): (&str, &str), room: usize| {
+        let mut l = Line::of(format!("{name:<11}"), TEXT);
+        l.add(fit(about, room.saturating_sub(11)), QUIET);
+        l
+    };
+    let left = head.iter().map(Line::width).max().unwrap_or(0);
+    let mut out: Vec<Line> = if boxed && inner >= left + 5 + 11 + 33 {
+        let head = [Line::default()].into_iter().chain(head);
+        let mut head = head.chain(std::iter::repeat(Line::default()));
+        KEYS.iter()
+            .map(|k| {
+                let mut l = head.next().unwrap_or_default();
+                l.add(" ".repeat(left + 2 - l.width()), TEXT);
+                l.add("│  ", RULE);
+                l.spans.extend(key(*k, inner - l.width()).spans);
+                l
+            })
+            .collect()
+    } else {
+        let keys = KEYS.iter().map(|k| key(*k, inner));
+        head.into_iter()
+            .chain([Line::default()])
+            .chain(keys)
+            .collect()
+    };
+    if boxed {
+        for l in &mut out {
+            let pad = " ".repeat(inner - l.width());
+            *l = std::mem::take(l).after("│  ", RULE);
+            l.add(pad, TEXT);
+            l.add("  │", RULE);
+        }
+        let rule = "─".repeat(width - 2);
+        out.insert(0, Line::of(format!("╭{rule}╮"), RULE));
+        out.push(Line::of(format!("╰{rule}╯"), RULE));
     }
     out
 }

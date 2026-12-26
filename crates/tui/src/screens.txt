@@ -1,36 +1,35 @@
 === a change to a file is asked about
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 * Read src/cart.rs, lines 1 to 40
 ± Edit src/cart.rs  asks
-────────────────────────────────────────────────────────────────────────
-Change this file?
-  src/cart.rs
-  @@ -10,4 +10,3 @@
-   fn total() {
-  -    let sum = sum - coupon;
-  -    let total = sum - coupon;
-  +    let total = sum - coupon;
-   }
 
-› 1. Yes
-  2. Yes, and allow all edits  in this session
-  3. No  or say what to do instead
-
-Enter answers · Tab adds words · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Change this file?
+┃   src/cart.rs
+┃   @@ -10,4 +10,3 @@
+┃    fn total() {
+┃   -    let sum = sum - coupon;
+┃   -    let total = sum - coupon;
+┃   +    let total = sum - coupon;
+┃    }
+┃
+┃ › 1. Yes
+┃   2. Yes, and allow all edits  in this session
+┃   3. No  or say what to do instead
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Tab adds words · Esc stops
 
 === a diff
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › The cart total is wrong when a coupon is used. Fix it and run the
   tests.
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ~ Looking at the cart …
 
 $ rg -n total src  src/cart.rs:12:    let total = sum - coupon;
@@ -52,6 +51,7 @@ $ cargo test  4.2s · 30 lines
   -    let sum = sum - coupon;
   -    let total = sum - coupon;
   +    let total = sum - coupon;
+
   ~/shop · Fix the cart total
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -59,7 +59,6 @@ $ cargo test  4.2s · 30 lines
   Chat · Asks first · Enter opens it            12.3k/160k · gpt-x high
 
 === a diff in a narrow window
-
     // Once is enough.
     let total = sum - coupon;
 
@@ -74,6 +73,7 @@ $ cargo test  4.2s · 30 lines
   -    let sum = sum - coupon;
   -    let total = sum - coupon;
   +    let total = sum - coupon;
+
   ~/shop · Fix the cart total
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -81,14 +81,13 @@ $ cargo test  4.2s · 30 lines
   Chat · Asks first              12.3k/160k
 
 === a file that was read, opened
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 * Read src/cart.rs, lines 1 to 40
 $ cat src/coupon.rs
@@ -100,39 +99,44 @@ $ cat src/none.rs  exit 1 · cat: src/none.rs: No such file or directo…
 ± Edited src/cart.rs
 $ cargo test -q 2>&1 | tail -30  1m 01s · 3 lines
 $ git rev-parse --short HEAD  0139b5f
-  ~/shop                                 ↓ 1 line below, End goes there
+$ npm run build  running
+
+
+
+
+  ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === a long command in a small window
-  Ctrl-P     what runs without asking
+Ctrl-P     what runs without asking
 
 $ echo 0 …  asks
-────────────────────────────────────────
-Run this command?
-  echo 0
-  echo 1
-  … 36 more lines: Ctrl-O shows them ab…
-  echo 38
-  echo 39
-
-› 1. Yes
-  2. Yes, and don't ask again for echo
-     …  in this session
-  3. No  or say what to do instead
-Enter answers · Tab adds words
+  ~/shop
+┃ Run this command?
+┃   echo 0
+┃   echo 1
+┃   … 36 more lines: Ctrl-O shows them …
+┃   echo 38
+┃   echo 39
+┃
+┃ › 1. Yes
+┃   2. Yes, and don't ask again for
+┃      echo …  in this session
+┃   3. No  or say what to do instead
+  Enter answers · Tab adds words
 
 === a long message
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -151,14 +155,14 @@ cheaphand 0.2.0
   Chat · Asks first · @ names a file            12.3k/160k · gpt-x high
 
 === a long paste in the message box
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -177,18 +181,18 @@ cheaphand 0.2.0
   Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a message with a paste
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Why is the last one slow? [Pasted 60 lines] Only look.
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   The last one waits for a lock.
+
 
 
 
@@ -203,36 +207,36 @@ cheaphand 0.2.0
   Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a model with how hard it thinks and how much it holds
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
 
 
 
-────────────────────────────────────────────────────────────────────────
-Model of this session  deep
-› Deep          400k or 2M  3x
-
-  Effort  low  medium [high] ← →     Context  400k [2M] Tab
-
-  With more context it costs more.
-
-↑ ↓ model · ← → effort · Tab context · Enter picks · Esc closes
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Model of this session  deep
+┃ › Deep          400k or 2M  3x
+┃
+┃   Effort  low  medium [high] ← →     Context  400k [2M] Tab
+┃
+┃   With more context it costs more.
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ↑ ↓ model · ← → effort · Tab context · Enter picks · Esc closes
 
 === a paste that is looked at
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
   [Pasted 60 lines]  15 to 28 of 60 rows, Up and Down scroll
   │ 12:00:15 GET /cart/15 200
   │ 12:00:16 GET /cart/16 200
@@ -255,15 +259,14 @@ Model of this session  deep
   Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a paste that is opened in the conversation
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Why is the last one slow? [Pasted 60 lines]
   12:00:01 GET /cart/1 200
   12:00:02 GET /cart/2 200
@@ -274,6 +277,7 @@ cheaphand 0.2.0
   12:00:07 GET /cart/7 200
   12:00:08 GET /cart/8 200
   12:00:09 GET /cart/9 200
+
   ~/shop                               ↓ 54 lines below, End goes there
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -281,119 +285,117 @@ cheaphand 0.2.0
   Tab opens it, Backspace takes it out.         12.3k/160k · gpt-x high
 
 === a permission
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 $ rm -rf build && git push origin main  asks
 
-
-────────────────────────────────────────────────────────────────────────
-Run this command?
-  It pushes to a remote.
-  rm -rf build && git push origin main
-
-› 1. Yes
-  2. Yes, and don't ask again for rm … and git push …  in this session
-  3. No  or say what to do instead
-
-Enter answers · Tab adds words · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run this command?
+┃   It pushes to a remote.
+┃   rm -rf build && git push origin main
+┃
+┃ › 1. Yes
+┃   2. Yes, and don't ask again for rm … and git push …
+┃      in this session
+┃   3. No  or say what to do instead
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Tab adds words · Esc stops
 
 === a permission, the second answer
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 $ rm -rf build && git push origin main  asks
 
-────────────────────────────────────────────────────────────────────────
-Run this command?
-  It pushes to a remote.
-  rm -rf build && git push origin main
-
-  1. Yes
-› 2. Yes, and don't ask again for rm … and git push …
-     [in this session]   always in ~/shop
-  3. No  or say what to do instead
-
-Enter answers · ← → for how long · Tab adds words · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run this command?
+┃   It pushes to a remote.
+┃   rm -rf build && git push origin main
+┃
+┃   1. Yes
+┃ › 2. Yes, and don't ask again for rm … and git push …
+┃      [in this session]   always in ~/shop
+┃   3. No  or say what to do instead
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · ← → for how long · Tab adds words · Esc stops
 
 === a permission, with words for a no
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 $ rm -rf build && git push origin main  asks
 
-
-────────────────────────────────────────────────────────────────────────
-Run this command?
-  It pushes to a remote.
-  rm -rf build && git push origin main
-
-  1. Yes
-  2. Yes, and don't ask again for rm … and git push …  in this session
-› 3. No, please don't, build it anew
-
-Enter answers · Esc takes the words back
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run this command?
+┃   It pushes to a remote.
+┃   rm -rf build && git push origin main
+┃
+┃   1. Yes
+┃   2. Yes, and don't ask again for rm … and git push …
+┃      in this session
+┃ › 3. No, please don't, build it anew
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Esc takes the words back
 
 === a permission, with words for a yes
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 $ rm -rf build && git push origin main  asks
 
-────────────────────────────────────────────────────────────────────────
-Run this command?
-  It pushes to a remote.
-  rm -rf build && git push origin main
-
-  1. Yes
-› 2. Yes, and don't ask again for rm … and git push …,
-     and say what else to do
-  3. No  or say what to do instead
-
-Enter answers · Esc takes the words back
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run this command?
+┃   It pushes to a remote.
+┃   rm -rf build && git push origin main
+┃
+┃   1. Yes
+┃ › 2. Yes, and don't ask again for rm … and git push …,
+┃      and say what else to do
+┃   3. No  or say what to do instead
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Esc takes the words back
 
 === a question
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -401,25 +403,25 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-  Which database should the shop use?
 
-› 1. SQLite          one file, nothing to run
-  2. Postgres        for more than one server
-  3. Something else  in your own words
-
-Enter answers · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃   Which database should the shop use?
+┃
+┃ › 1. SQLite          one file, nothing to run
+┃   2. Postgres        for more than one server
+┃   3. Something else  in your own words
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Esc stops
 
 === a question, answered in own words
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -427,28 +429,30 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-  Which database should the shop use?
 
-  1. SQLite          one file, nothing to run
-  2. Postgres        for more than one server
-› 3. 2 files
-
-Enter answers · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃   Which database should the shop use?
+┃
+┃   1. SQLite          one file, nothing to run
+┃   2. Postgres        for more than one server
+┃ › 3. 2 files
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Esc stops
 
 === a refusal
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 $ rm -rf build && git push origin ma…  not run: please don't, build it …
+
 
 
 
@@ -463,21 +467,21 @@ $ rm -rf build && git push origin ma…  not run: please don't, build it …
   Chat · Asks first · ⠙ Working 1s, Esc stops   12.3k/160k · gpt-x high
 
 === a selection
-cheaphand 0.2.0
 ~/shop
 
-  /          commands, and /h…
-  @          name a file
-  !          run a command yo…
-  Shift-Tab  chat, plan or au…
-  Ctrl-P     what runs withou…
-
+/          commands, and /hel…
+@          name a file
+!          run a command your…
+Shift-Tab  chat, plan or auto…
+Ctrl-P     what runs without …
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › go
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   one two three four five six
   seven eight nine ten
 
     code  here
+
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -485,15 +489,13 @@ cheaphand 0.2.0
   Chat · Asks first
 
 === a setting that is written
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -504,21 +506,22 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-Turns for a goal at most
-› 50
-  Then it pauses. 0 is no limit.
-Enter saves it · Esc goes back
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Turns for a goal at most
+┃ › 50
+┃   Then it pauses. 0 is no limit.
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter saves it · Esc goes back
 
 === a sub-agent
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 @ Find where the total is computed
   … 2 commands before
@@ -530,6 +533,7 @@ cheaphand 0.2.0
 
 
 
+
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -537,14 +541,13 @@ cheaphand 0.2.0
   Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
 
 === a sub-agent of a sub-agent asks
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 @ Check every price
     $ ls src
@@ -553,26 +556,27 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-Run this command?  for the sub-agent: Check the prices in src/cart.rs
-  sed -i s/1/2/ src/cart.rs
-
-› 1. Yes
-  2. No  or say what to do instead
-
-Enter answers · Tab adds words · Esc stops
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run this command?  for the sub-agent: Check the prices in src/cart.rs
+┃   sed -i s/1/2/ src/cart.rs
+┃
+┃ › 1. Yes
+┃   2. No  or say what to do instead
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter answers · Tab adds words · Esc stops
 
 === a sub-agent that is done
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 @ Find where the total is computed  agent done, 6 commands · 12s
+
 
 
 
@@ -589,18 +593,17 @@ cheaphand 0.2.0
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === a task
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › The cart total is wrong when a coupon is used. Fix it and run the
   tests.
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ~ Looking at the cart …
 
 $ rg -n total src  src/cart.rs:12:    let total = sum - coupon;
@@ -616,6 +619,7 @@ $ cargo test  4.2s · 30 lines
 
 ± 1 file changed +1 −2  src/cart.rs
 
+
   ~/shop · Fix the cart total
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -623,23 +627,23 @@ $ cargo test  4.2s · 30 lines
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === an error
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Clean up
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 · The model didn't answer. Trying again…
 
   I'll look
 
 ! The connection to the model broke off.
   Check the network, then go on with /retry.
+
 
 
   ~/shop
@@ -649,19 +653,19 @@ cheaphand 0.2.0
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === autopilot with a goal
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 · Everything runs without asking now, as you. /allow off goes back to
   asking.
 
 · Working toward this goal, checked after each turn: all tests pass
+
 
 
 
@@ -675,14 +679,14 @@ cheaphand 0.2.0
   Autopilot · EVERYTHING RUNS · ⠴ Working 1m 05s, Esc stops  12.3k/160k
 
 === commands
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -701,13 +705,12 @@ cheaphand 0.2.0
   Chat · Asks first · Tab completes             12.3k/160k · gpt-x high
 
 === context
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 · 12.3k of 200k tokens in use, 6%. It is summarized at 160k.
   System prompt     900  █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
@@ -720,6 +723,7 @@ cheaphand 0.2.0
   folder, system and date           40
   AGENTS.md                        250
   the tool bash                   1.2k
+
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -727,14 +731,14 @@ cheaphand 0.2.0
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === files
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -753,19 +757,19 @@ cheaphand 0.2.0
   Chat · Asks first · Tab completes             12.3k/160k · gpt-x high
 
 === files that were read and changed
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 * Read src/cart.rs, lines 1 to 40
 ± Edited src/cart.rs  +1 −2
 ± Wrote notes.md  +29
 ± Edit src/none.rs  there is no file src/none.rs
+
 
 
 
@@ -779,41 +783,39 @@ cheaphand 0.2.0
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === models
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
 
-────────────────────────────────────────────────────────────────────────
-Model of this session  type to search
-› GPT X         200k or 1M  1x  in use
-  Tiny          64k         0.33x  off in your Copilot settings
-  Deep          400k or 2M  3x
-
-  Context [200k] 1M  Tab
-
-  With more context it costs more.
-
-↑ ↓ model · Tab context · Enter picks · Esc closes
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Model of this session  type to search
+┃ › GPT X         200k or 1M  1x  in use
+┃   Tiny          64k         0.33x  off in your Copilot settings
+┃   Deep          400k or 2M  3x
+┃
+┃   Context [200k] 1M  Tab
+┃
+┃   With more context it costs more.
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ↑ ↓ model · Tab context · Enter picks · Esc closes
 
 === models that can't be had
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -822,23 +824,25 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-The models can't be had right now
-› Sign in       to GitHub Copilot
-  Try again
-
-  You're not signed in yet. Sign in with /login.
-Enter picks · Esc closes
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ The models can't be had right now
+┃ › Sign in       to GitHub Copilot
+┃   Try again
+┃
+┃   You're not signed in yet. Sign in with /login.
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter picks · Esc closes
 
 === new session
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -858,30 +862,30 @@ cheaphand 0.2.0
 
 === no room for a question
 $ touch a && …  asks
-────────────────────
-Run this command?
-  touch a && rm -rf
-  b
-
-Too small to show t…
+  ~/shop
+┃ Run this command?
+┃   touch a && rm
+┃   -rf b
+┃
+  Too small to show…
 
 === nothing is new any more
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Fix the cart
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   I look at it first.
 
   It is fixed.
-
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Thanks
+
 
 
 
@@ -892,41 +896,39 @@ cheaphand 0.2.0
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === settings
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-────────────────────────────────────────────────────────────────────────
-Settings  type to search
-  New sessions
-  Model                                     Copilot's choice
-› How hard it thinks                        Its own
-  What runs without asking                  Edits run
-  How a session begins                      Chat
-  Look
-  Colors                                    As the system
-  Show what the session and each turn took  On
-  Long conversations
-  Summarize long conversations              On
-  Summarize once the context is this full   60%
-  Kinds of chats
-  Prompt, tools and model of each           /kinds
-  Safety
-  Keep commands in a sandbox                Off
-  Agent                                                               ↓
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  For models that let you choose. In the file: effort.
-Enter changes it · Esc closes
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Settings  type to search
+┃   New sessions
+┃   Model                                     Copilot's choice
+┃ › How hard it thinks                        Its own
+┃   What runs without asking                  Edits run
+┃   How a session begins                      Chat
+┃   Look
+┃   Colors                                    As the system
+┃   Show what the session and each turn took  On
+┃   Long conversations
+┃   Summarize long conversations              On
+┃   Summarize once the context is this full   60%
+┃   Kinds of chats
+┃   Prompt, tools and model of each           /kinds
+┃   Safety
+┃   Keep commands in a sandbox                Off                     ↓
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter changes it · Esc closes
 
 === settings, looked through
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -934,24 +936,26 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-Settings  side
-  Agent
-› Model for side chats  The session's own
-
-  Left empty, the session's own. In the file: side_model.
-
-Enter changes it · Esc closes
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Settings  side
+┃   Agent
+┃ › Model for side chats  The session's own
+┃
+┃   Left empty, the session's own. In the file: side_model.
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter changes it · Esc closes
 
 === the keys
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
   /            commands               Up, Ctrl-R   earlier messages
   @            name a file            Ctrl-G       write in your editor
   !            run a command          Ctrl-V       paste a picture
@@ -970,14 +974,13 @@ cheaphand 0.2.0
   Chat · Asks first                             12.3k/160k · gpt-x high
 
 === usage
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it        │
+│  cheaphand 0.2.0  │  @          name a file                              │
+│  ~/shop           │  !          run a command yourself                   │
+│                   │  Shift-Tab  chat, plan or autopilot                  │
+│                   │  Ctrl-P     what runs without asking                 │
+╰──────────────────────────────────────────────────────────────────────────╯
 
 · Since your last message                      credits       in      out
   Conversation                                    1.84      61k     2.1k
@@ -1005,6 +1008,7 @@ cheaphand 0.2.0
   less than it took.
 
 
+
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -1012,14 +1016,13 @@ cheaphand 0.2.0
   Chat · Asks first · / commands · ? keys           12.3k/160k · gpt-x high
 
 === usage in a narrow window
-cheaphand 0.2.0
 ~/shop
 
-  /          commands, and /help for al…
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+/          commands, and /help for all …
+@          name a file
+!          run a command yourself
+Shift-Tab  chat, plan or autopilot
+Ctrl-P     what runs without asking
 
 · Since your last message
                credits       in      out
@@ -1047,6 +1050,7 @@ cheaphand 0.2.0
   Copilot told nothing of what 1 of 42
   requests cost, so a sum with a + is
   less than it took.
+
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
@@ -1054,14 +1058,14 @@ cheaphand 0.2.0
   Chat · Asks first          12.3k/160k
 
 === vim's normal mode, and a status line of the user's own
-cheaphand 0.2.0
-~/shop
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
 
 
 
@@ -1080,20 +1084,20 @@ cheaphand 0.2.0
   Chat · Asks first                    NORMAL · 12.3k/160k · gpt-x high
 
 === what is new
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
-
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 › Fix the cart
-
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   I look at it first.
 ── new ────────────────────────────────────────────────────────────────
   It is fixed.
+
 
 
 
@@ -1106,14 +1110,13 @@ cheaphand 0.2.0
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
 === what was done, folded
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
-  !          run a command yourself
-  Shift-Tab  chat, plan or autopilot
-  Ctrl-P     what runs without asking
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
 
 * Read src/cart.rs, src/coupon.rs  2 files
 $ cat src/none.rs  exit 1 · cat: src/none.rs: No such file or directo…
@@ -1121,6 +1124,11 @@ $ cat src/none.rs  exit 1 · cat: src/none.rs: No such file or directo…
 $ cargo test -q 2>&1 | tail -30  1m 01s · 3 lines
 $ git rev-parse --short HEAD  0139b5f
 $ npm run build  running
+
+
+
+
+
 
 
 

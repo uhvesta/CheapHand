@@ -14,7 +14,8 @@ use ratatui_core::layout::{Position, Rect};
 use serde_json::{Value, json};
 use tokio::time::{Duration, timeout};
 
-use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, wrap};
+use crate::line::{FAINT, Ink, Line, Look, TEXT, fit, wrap};
+use crate::sheet;
 use crate::theme::Theme;
 
 const ACCENT: Look = Look::of(Ink::Accent);
@@ -383,17 +384,14 @@ impl Machines {
             Asked::Notice => "Esc leaves it.",
         };
         lines.extend(wrap(help, inner, FAINT));
-        let height = (lines.len() as u16 + 1).min(area.height);
+        let height = (lines.len() as u16 + 2).min(area.height);
         let top = area.bottom() - height;
-        for x in area.left()..area.right() {
-            for y in top..area.bottom() {
-                buf[(x, y)].reset();
-                buf[(x, y)].set_style(theme.style(TEXT));
-            }
-            buf[(x, top)].set_symbol("─").set_style(theme.style(QUIET));
-        }
+        let own = Rect::new(area.x, top, area.width, height);
+        sheet::draw(buf, own, theme, WARN, true);
         // The end counts, where not all fits.
-        let skip = lines.len().saturating_sub(height as usize - 1);
+        let skip = lines
+            .len()
+            .saturating_sub((height as usize).saturating_sub(2));
         for (i, l) in lines.iter().skip(skip).enumerate() {
             let row = Rect::new(area.x + 2, top + 1 + i as u16, area.width - 2, 1);
             let mut x = row.x;
@@ -453,20 +451,20 @@ mod tests {
         assert_eq!(
             all[4..],
             [
-                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-                "─".repeat(50).as_str(),
-                "  ssh asks, for box",
-                "",
-                "  me@box's password:",
-                "",
-                "  > •••••••",
-                "",
-                "  Enter gives it to ssh, and it is kept nowhere;",
-                "  Esc leaves it.",
+                "╻",
+                "┃ ssh asks, for box",
+                "┃",
+                "┃ me@box's password:",
+                "┃",
+                "┃ > •••••••",
+                "┃",
+                "┃ Enter gives it to ssh, and it is kept nowhere;",
+                "┃ Esc leaves it.",
+                "╹",
             ],
             "{all:#?}"
         );
-        assert_eq!((at.x, at.y), (11, 10));
+        assert_eq!((at.x, at.y), (11, 9));
         m.news("me@box", &News::Asks(Asking::Settled(1)));
         assert!(!m.asks() && m.typed.is_empty());
     }

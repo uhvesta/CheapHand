@@ -144,6 +144,12 @@ impl Hit {
     pub fn new(row: usize, cols: Range<usize>, what: Target) -> Self {
         Self { row, cols, what }
     }
+
+    /// The same so many rows further down and columns to the right.
+    pub fn moved(self, rows: usize, cols: usize) -> Self {
+        let cols = self.cols.start + cols..self.cols.end + cols;
+        Self::new(self.row + rows, cols, self.what)
+    }
 }
 
 /// A press that may become a click: on what, and which question was asked then.

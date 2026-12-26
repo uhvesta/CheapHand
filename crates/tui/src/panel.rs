@@ -8,6 +8,7 @@ use crate::blocks::draw_diff;
 use crate::line::{FAINT, Ground, Line, Look, QUIET, TEXT, fit, width_of, wrap};
 use crate::screen::{Field, Screen};
 use crate::select::{Hit, Target};
+use crate::sheet::EDGE;
 
 /// Most rows of a list, and of one with headings, which is long.
 const ROWS: usize = 10;
@@ -21,8 +22,8 @@ const WORDS: usize = 5;
 pub(crate) struct Panel {
     pub lines: Vec<Line>,
     pub hits: Vec<Hit>,
-    /// The rule over it.
-    pub rule: Look,
+    /// The line at its left.
+    pub side: Look,
     /// Where something is written in it: the row and the column of the caret.
     pub caret: Option<(usize, usize)>,
     /// Where the message box is in it, for clicks.
@@ -31,8 +32,10 @@ pub(crate) struct Panel {
 }
 
 impl Screen {
-    /// What stands in place of the message box now, in at most `room` lines.
+    /// What stands in place of the message box now, in at most `room` lines, right of the edge that
+    /// the box has.
     pub(crate) fn panel(&self, width: usize, room: usize) -> Option<Panel> {
+        let width = width - EDGE;
         let room = room.saturating_sub(LEAST).max(4);
         if let Some(m) = self.chat.menu.as_ref().filter(|m| !m.typed) {
             return Some(list(m, self.chat.about_chosen(), width, room));
@@ -65,7 +68,7 @@ impl Screen {
                     _ => {
                         let mut ls = wrap(&plain_command(detail), inner, TEXT);
                         for l in &mut ls {
-                            l.ground = Ground::Said;
+                            l.ground = Ground::Well;
                         }
                         ls
                     }
@@ -126,9 +129,6 @@ impl Screen {
             f.row += first;
         }
         out.append(&mut answers.lines);
-        if out.len() + 4 < room {
-            out.push(Line::default());
-        }
         Panel {
             lines: out,
             ..answers
@@ -142,7 +142,7 @@ impl Screen {
         let mut p = Panel {
             lines: Vec::new(),
             hits: Vec::new(),
-            rule: WARN,
+            side: WARN,
             caret: None,
             field: None,
             keys: c.answer_keys(),
@@ -164,7 +164,7 @@ impl Screen {
             }
             for row in first..p.lines.len() {
                 if on {
-                    p.lines[row].ground = Ground::Said;
+                    p.lines[row].ground = Ground::Chosen;
                 }
                 p.hits.push(Hit::new(row, 0..width, Target::Answer(i)));
             }
@@ -313,7 +313,7 @@ pub(crate) fn row(item: &Item, on: bool, wide: usize, width: usize) -> Line {
     };
     l.add(fit(&hint, width.saturating_sub(wide + 6)), look);
     if on {
-        l.ground = Ground::Said;
+        l.ground = Ground::Chosen;
     }
     l
 }
@@ -355,7 +355,7 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> Panel {
     let mut p = Panel {
         lines: Vec::new(),
         hits: Vec::new(),
-        rule: ACCENT,
+        side: ACCENT,
         caret: None,
         field: None,
         keys: m.keys(),
