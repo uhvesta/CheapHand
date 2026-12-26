@@ -418,6 +418,7 @@ impl App {
                 for (who, a) in std::mem::take(&mut self.held) {
                     self.send(who, a);
                 }
+                self.both.reads_todo();
             }
             News::Happened(session, h) => self.both.happened(&session, h),
             News::Cut(why, door) => {
@@ -618,7 +619,7 @@ impl App {
         match e {
             Event::Key(k) => return self.both.key(k),
             Event::Mouse(m) => self.both.mouse(m),
-            Event::Paste(t) => self.both.front().paste(&t),
+            Event::Paste(t) => self.both.paste(&t),
             Event::FocusGained => self.both.main.chat.look(true),
             Event::FocusLost => self.both.main.chat.look(false),
             Event::Resize(..) => {}
@@ -682,7 +683,8 @@ impl App {
                 | Effect::Pull(_)
                 | Effect::PullChanges
                 | Effect::Review(_)
-                | Effect::Pair => {}
+                | Effect::Pair
+                | Effect::Todo(_) => {}
             }
         }
         Ok(())

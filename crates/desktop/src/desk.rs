@@ -1918,6 +1918,10 @@ impl Desking {
                     Wish::PullChanges => pulls.push(Action::PullChanges),
                     Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
+                    Wish::Todo(_) => {
+                        t.chat
+                            .flash("This window doesn't show the list yet. The terminal does.");
+                    }
                 }
             }
         }

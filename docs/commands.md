@@ -11,6 +11,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
 | `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Work out what you want in a chat beside this one, and pin it to the session |
+| `/todo [add TITLE\|this\|items]` | A list of work that agents go through: see it, or put something on it |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
 | `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the rules |
 | `/allow [project\|everywhere] RULE` | Let this run without asking |

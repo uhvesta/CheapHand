@@ -19,6 +19,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod todo;
 mod vim;
 
 pub use app::{CantShow, Left, Start, run};

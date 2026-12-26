@@ -15,6 +15,7 @@ mod menu;
 pub mod pair;
 mod show;
 mod spending;
+pub mod todo;
 
 pub use brief::Brief;
 pub use chat::{Chat, Effect, Goal, Leaving, Notice, NoticeKind, Usage};

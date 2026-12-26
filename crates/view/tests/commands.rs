@@ -96,6 +96,11 @@ impl Front {
                 }
                 Effect::Copy(t) => self.did.push(format!("copied {t:?}")),
                 Effect::Machine(w) => self.did.push(format!("machines: {w:?}")),
+                Effect::Todo(w) => {
+                    // The session has another name each time.
+                    let w = format!("{w:?}").replace(&self.chat.session, "SESSION");
+                    self.did.push(format!("todo: {w}"));
+                }
                 Effect::Leave(how) => self.did.push(format!("left: {how:?}")),
                 Effect::Draft(t) if !t.is_empty() => self.did.push(format!("in the box: {t:?}")),
                 _ => {}
@@ -259,6 +264,12 @@ const TYPED: &[&str] = &[
     "/pr nonsense",
     "/pr update",
     "/pair",
+    "/todo",
+    "/todo add",
+    "/todo add Fix the login",
+    "/todo this",
+    "/todo items",
+    "/todo what",
     "/intent",
     "/intent pin",
     "/intent pin What: a shop",
