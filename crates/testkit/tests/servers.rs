@@ -612,6 +612,57 @@ async fn a_call_to_one_that_was_turned_off_does_nothing() {
     assert_eq!(starts(&w, "ran"), 1);
 }
 
+/// What was stopped before the server ran isn't done once it does.
+#[tokio::test]
+async fn a_call_that_was_stopped_while_the_server_started_is_never_made() {
+    let mut w = world!(Script::new([adds("sums"), adds("sums"), says("5")]));
+    let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
+    let slow = format!(
+        "until [ -e '{}' ]; do sleep 0.05; done; tee -a '{}' | '{}' 4",
+        w.path("go").display(),
+        w.path("heard").display(),
+        sums.display()
+    );
+    let def = json!({"command": "sh", "args": ["-c", slow]});
+    w.set("mcp_servers", json!({"sums": def}));
+    w.set("permissions", json!("all"));
+    let mut s = w.open().await;
+    s.say("add");
+    let waits = |e: &Event| matches!(e, Event::ToolOutput { text, .. } if text.contains("sums is starting"));
+    s.until(waits).await;
+    until_it_is(&mut s, "sums", "pending").await;
+    s.tell(Command::Abort);
+    s.idle().await;
+    // For as long as it takes to say that a call goes on.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    w.write("go", "");
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    let heard = w.read("heard");
+    assert_eq!(heard.matches("tools/call").count(), 1, "{heard}");
+    let on = notes(&s).iter().any(|n| n.contains("called off"));
+    assert!(!on, "{:?}", notes(&s));
+}
+
+/// A call that never ends doesn't keep it.
+#[tokio::test]
+async fn a_shared_server_that_is_turned_off_ends_in_the_middle_of_a_call() {
+    let hangs = of_server("sums", "add", json!({"a": 14, "b": 1}));
+    let mut w = world!(Script::new([hangs, says("ok")]));
+    w.set("mcp_runs", json!("shared"));
+    w.set("permissions", json!("all"));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
+    s.say("add");
+    until_it_is(&mut s, "sums", "connected").await;
+    until_run(&w, "ran", 1).await;
+    s.tell(switch("sums", false));
+    until_run(&w, "ran", 0).await;
+    s.idle().await;
+}
+
 /// A server may ask the user for a few things while its tool runs.
 #[tokio::test]
 async fn what_a_server_asks_for_is_filled_in() {

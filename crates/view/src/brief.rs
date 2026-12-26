@@ -264,9 +264,18 @@ impl Call {
         match self.state {
             CallState::Asking => "asks".to_owned(),
             CallState::Running if self.tool == "ask" => String::new(),
+            // It says what it waits for.
+            CallState::Running if self.tool.contains('/') && !self.output.is_empty() => {
+                self.output.lines().last().unwrap_or_default().to_owned()
+            }
             CallState::Running => "running".to_owned(),
             CallState::Denied => status,
             CallState::Failed => {
+                // Below what a server says the model reads how its tools are used.
+                let ends = ["\n\nWhat it takes: ", " It has:\n"];
+                let cut = ends.iter().filter_map(|e| body.find(e)).min();
+                let served = self.tool.contains('/');
+                let body = cut.filter(|_| served).map_or(body, |at| &body[..at]);
                 let own = format!("{}: ", self.tool);
                 let why = reason(body);
                 with(why.strip_prefix(&own).unwrap_or(&why).to_owned())
@@ -1093,6 +1102,28 @@ mod tests {
             ),
             ("read", Done, "a\nb\nc", 1, ""),
             ("srv/tool", Done, "a\nb", 1, "2 lines"),
+            ("srv/tool", Running, "", 0, "running"),
+            (
+                "srv/tool",
+                Running,
+                "srv is starting\n",
+                0,
+                "srv is starting",
+            ),
+            (
+                "srv/tool",
+                Failed,
+                "It is closed\n\nWhat it takes: tool(a: string)\nFails on an error",
+                1,
+                "It is closed",
+            ),
+            (
+                "srv/tool",
+                Failed,
+                "srv has no tool \"tool\". It has:\n- stop: Fails on an error",
+                1,
+                "srv has no tool \"tool\".",
+            ),
             ("bash", Done, "a\nb\n\n24 passed\nexit 0", 1, "24 passed"),
             (
                 "bash",

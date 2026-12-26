@@ -29,6 +29,12 @@ pub(super) struct Serve {
     left: bool,
 }
 
+impl Serve {
+    fn server(&self) -> &str {
+        self.label.split('/').next().unwrap_or_default()
+    }
+}
+
 impl Engine {
     /// Has the servers of session `who` at hand from now on, which is being opened. They hear nothing of
     /// it when it is opened again.
@@ -100,7 +106,7 @@ impl Engine {
                 (_, Some(why)) => Err(why),
                 (None, _) => Err("There are no MCP servers here.".to_owned()),
                 (Some(all), _) => Ok(match &w.args {
-                    None => all.told(&w.server, &w.tool).await,
+                    None => all.told(&w.server, &w.tool, &call).await,
                     Some(args) => all.call(&w.server, &w.tool, args, &call).await,
                 }),
             };
@@ -126,22 +132,27 @@ impl Engine {
         if let Some(all) = self.serving.get(who).cloned()
             && self.serves.values().any(waits)
         {
-            tokio::spawn(async move { all.call_off().await });
-        }
-        for (call, s) in self.serves.iter_mut().filter(|(_, s)| s.who == who) {
-            if !std::mem::replace(&mut s.left, true) {
-                let (inbox, call) = (self.inbox.clone(), call.clone());
-                tokio::spawn(async move {
-                    sleep(LATE).await;
-                    let _ = inbox.send(Inbox::Serves { call });
-                });
+            let theirs = self.serves.iter_mut().filter(|(_, s)| s.who == who);
+            for (call, s) in theirs {
+                if !std::mem::replace(&mut s.left, true) {
+                    let (all, inbox, call) = (all.clone(), self.inbox.clone(), call.clone());
+                    let server = s.server().to_owned();
+                    tokio::spawn(async move {
+                        sleep(LATE).await;
+                        // One that is still starting makes no call any more.
+                        if all.is_at(&server, &call).await {
+                            let _ = inbox.send(Inbox::Serves { call });
+                        }
+                    });
+                }
             }
+            tokio::spawn(async move { all.call_off().await });
         }
     }
 
     pub(super) fn still_serves(&self, call: &str) {
         if let Some(s) = self.serves.get(call) {
-            let (name, server) = (&s.label, s.label.split('/').next().unwrap_or_default());
+            let (name, server) = (&s.label, s.server());
             self.tell(Event::Note {
                 text: format!(
                     "{name} can't be called off while other sessions use {server}, so it goes on there until it is done."
@@ -155,6 +166,12 @@ impl Engine {
             News::Is(is) => self.with(who, |c, _, fx| c.server_is(&is, fx)).await,
             News::Has(name, tools) => {
                 self.with(who, |c, _, _| c.server_has(&name, tools)).await;
+            }
+            News::Waits(call, mut text) => {
+                if self.serves.get(&call).is_some_and(|s| !s.left) {
+                    text.push('\n');
+                    self.show(who, Event::ToolOutput { id: call, text });
+                }
             }
             News::Event(event) => {
                 let who = who.to_owned();

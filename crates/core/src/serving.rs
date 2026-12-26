@@ -17,7 +17,7 @@ use copilot_sdk::types::SessionEvent;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as Turns, mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::json::Json;
@@ -34,6 +34,9 @@ const SIGN_IN: &str = "It needs a sign-in, which only the user can make, with /m
 /// How long the servers of a session that is closed may take to end.
 const GOODBYE: Duration = Duration::from_secs(3);
 
+/// How long a server may take to start before the user hears that it does.
+const SLOW: Duration = Duration::from_secs(1);
+
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -44,6 +47,8 @@ pub(crate) enum News {
     Is(Value),
     /// Its tools.
     Has(String, Vec<String>),
+    /// What this call waits for.
+    Waits(String, String),
     /// What is asked for a call of the session's.
     Event(Box<SessionEvent>),
 }
@@ -72,6 +77,8 @@ struct Caller {
     who: String,
     tell: Tell,
     wanted: mpsc::UnboundedSender<(String, Wanted)>,
+    /// Changes when its session calls off what it does.
+    stops: watch::Receiver<u64>,
 }
 
 /// What a call of a tool gave: how it went, in the runtime's words, the text, and the pictures.
@@ -208,8 +215,13 @@ impl Place {
     }
 
     async fn call(&self, tool: &str, args: &Value, c: Caller) -> Result<Given, String> {
-        let id = c.id.clone();
+        let (id, stops) = (c.id.clone(), c.stops.clone());
         held(&self.callers).push(c);
+        // It may have been stopped while the server started. Whoever stops it later finds it here.
+        if stops.has_changed().unwrap_or(true) {
+            held(&self.callers).retain(|c| c.id != id);
+            return Err("not run: the user stopped it.".to_owned());
+        }
         let params = json!({"name": tool, "arguments": args, "toolCallId": id});
         let r = self.ask("tools.execute", params).await;
         held(&self.callers).retain(|c| c.id != id);
@@ -407,6 +419,8 @@ pub(crate) struct Serving {
     wanted: mpsc::UnboundedSender<(String, Wanted)>,
     looks: Turns<JoinSet<()>>,
     over: watch::Sender<bool>,
+    /// How many times the calls were called off.
+    stops: watch::Sender<u64>,
 }
 
 impl Serving {
@@ -432,6 +446,7 @@ impl Serving {
             wanted,
             looks: Turns::default(),
             over: watch::Sender::default(),
+            stops: watch::Sender::default(),
         }
     }
 
@@ -443,9 +458,27 @@ impl Serving {
         self.all.iter().map(|o| o.server()).collect()
     }
 
+    /// Has the server run for a call, and tells of it where that takes a while.
+    async fn start_for(&self, one: &One, call: &str) -> Result<(Arc<Place>, u64), String> {
+        let mut start = std::pin::pin!(self.start(one));
+        tokio::select! {
+            r = &mut start => return r,
+            () = sleep(SLOW) => {}
+        }
+        let waits = |text| (self.tell)(News::Waits(call.to_owned(), text));
+        waits(format!("{} is starting", one.server().name));
+        let r = start.await;
+        waits("running".to_owned());
+        r
+    }
+
     /// Has the server run, and gives where. What it offers is known from then on.
     async fn start(&self, one: &One) -> Result<(Arc<Place>, u64), String> {
         let place = self.place(one).await?;
+        if !matches!(place.on.try_lock().as_deref(), Ok(On::Yes(..))) {
+            let is = json!({"serverName": one.server().name, "status": "pending"});
+            (self.tell)(News::Is(is));
+        }
         match self.knows(one, &place, true).await {
             Ok(n) => return Ok((place, n)),
             // Its runtime ended just now.
@@ -568,9 +601,14 @@ impl Serving {
             if !off(&s.name) {
                 continue;
             }
-            let place = one.place.lock().await.take();
-            if let Some(p) = place.filter(|_| !s.is_shared()) {
-                p.stop(&s.name).await;
+            if let Some(p) = one.place.lock().await.take() {
+                if s.is_shared() {
+                    // It ends with the last that has it, which a call would keep it from.
+                    held(&p.callers).retain(|c| c.who != self.who);
+                    self.call_off_in(&p).await;
+                } else {
+                    p.stop(&s.name).await;
+                }
             }
             let is = json!({"serverName": s.name, "status": "stopped"});
             (self.tell)(News::Is(is));
@@ -579,28 +617,40 @@ impl Serving {
 
     /// Calls off all calls of the session. One to a shared server goes on while others are at it.
     pub async fn call_off(&self) {
+        self.stops.send_modify(|n| *n += 1);
         for one in &self.all {
-            let Some(p) = one.place.lock().await.clone() else {
-                continue;
-            };
-            let theirs = |c: &Caller| c.who != self.who;
-            let at_work = {
-                let all = held(&p.callers);
-                !all.is_empty() && !all.iter().any(theirs)
-            };
-            if at_work {
-                let _ = p.ask("abort", json!({})).await;
+            let place = one.place.lock().await.clone();
+            if let Some(p) = place.filter(|p| !held(&p.callers).is_empty()) {
+                self.call_off_in(&p).await;
             }
         }
     }
 
+    async fn call_off_in(&self, p: &Place) {
+        let theirs = |c: &Caller| c.who != self.who;
+        let others = held(&p.callers).iter().any(theirs);
+        if !others {
+            let _ = p.ask("abort", json!({})).await;
+        }
+    }
+
+    /// Whether a server is still at this call.
+    pub async fn is_at(&self, name: &str, call: &str) -> bool {
+        let Some(one) = self.one(name) else {
+            return false;
+        };
+        let its = |c: &Caller| c.who == self.who && c.call == call;
+        let place = one.place.lock().await.clone();
+        place.is_some_and(|p| held(&p.callers).iter().any(its))
+    }
+
     /// What one server, or one of its tools, takes.
-    pub async fn told(&self, name: &str, tool: &str) -> Given {
+    pub async fn told(&self, name: &str, tool: &str, call: &str) -> Given {
         let Some(one) = self.one(name) else {
             return Given::failed(self.no_such(name));
         };
         if !one.server().is_known()
-            && let Err(why) = self.start(one).await
+            && let Err(why) = self.start_for(one, call).await
         {
             return Given::failed(why);
         }
@@ -653,8 +703,9 @@ impl Serving {
         call: &str,
     ) -> Result<Given, String> {
         let mut again = true;
+        let stops = self.stops.subscribe();
         loop {
-            let (place, n) = self.start(one).await?;
+            let (place, n) = self.start_for(one, call).await?;
             let s = one.server();
             let Some(t) = s.tool(tool) else {
                 return Err(no_tool(&s, tool));
@@ -665,6 +716,7 @@ impl Serving {
                 who: self.who.clone(),
                 tell: self.tell.clone(),
                 wanted: self.wanted.clone(),
+                stops: stops.clone(),
             };
             let given = match place.call(t.text("call"), args, caller).await {
                 Err(why) if place.is_over() => return Err(broke_off(&why)),
