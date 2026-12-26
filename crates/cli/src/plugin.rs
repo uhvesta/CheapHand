@@ -221,7 +221,7 @@ pub(crate) fn add_server(
         (_, true) => format!(
             "Added {name}. MCP servers are off, so it starts once you turn them on: cheaphand mcp on all."
         ),
-        _ => format!("Added {name}. New sessions start it."),
+        _ => format!("Added {name}. New sessions have it."),
     });
     Ok(())
 }

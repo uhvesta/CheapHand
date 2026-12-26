@@ -372,6 +372,13 @@ async fn doctor_finds_everything() {
     assert!(
         said.contains("server: not running") && !said.contains(&w.path("").display().to_string())
     );
+    // A folder beside the home, whose name begins with the same.
+    let mut beside = w.path("").display().to_string();
+    beside = format!("{}-too", beside.trim_end_matches('/'));
+    std::fs::create_dir_all(&beside).unwrap();
+    let said = text(&cheaphand(&w, &["doctor", "-C", &beside]).await.stdout);
+    std::fs::remove_dir_all(&beside).unwrap();
+    assert!(said.contains(&format!("this folder: {beside}")), "{said}");
     // Another copy may run where this one is meant.
     w.write(".local/bin/cheaphand", "#!/bin/sh\necho cheaphand 0.0.1\n");
     let at = w.path(".local/bin/cheaphand");

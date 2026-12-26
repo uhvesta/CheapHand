@@ -34,7 +34,20 @@ impl Report {
         if self.me.is_empty() {
             text.to_owned()
         } else {
-            text.replace(&self.me, "~")
+            // Not where it is only a part of another folder's name.
+            let named = |c: char| c.is_alphanumeric() || "-_".contains(c);
+            let mut out = String::new();
+            let mut done = 0;
+            for (at, me) in text.match_indices(&self.me) {
+                let end = at + me.len();
+                let rest = text[end..].trim_start_matches('.');
+                if !text[..at].ends_with(named) && !rest.starts_with(named) {
+                    out.push_str(&text[done..at]);
+                    out.push('~');
+                    done = end;
+                }
+            }
+            out + &text[done..]
         }
     }
 
