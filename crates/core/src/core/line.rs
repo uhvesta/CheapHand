@@ -658,6 +658,9 @@ impl Core {
         if !self.hears.is_empty() {
             notices.insert(0, std::mem::take(&mut self.hears));
         }
+        if !self.came.is_empty() {
+            notices.insert(0, std::mem::take(&mut self.came));
+        }
         let prompt = if notices.is_empty() {
             text.into_owned()
         } else {
