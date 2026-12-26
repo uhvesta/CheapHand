@@ -1871,3 +1871,110 @@ fn what_is_open_closes_from_anywhere_in_it() {
     t.mouse(MouseEventKind::Up(LEFT), 9, 6);
     assert!(t.rows().join("\n").contains("row 50"));
 }
+
+#[test]
+fn a_click_closes_what_is_open_from_anywhere_in_it() {
+    let mut t = T::new();
+    t.on(Event::Answer { text: numbered(20) });
+    t.on(bash("a", "cat long.txt"));
+    let long: String = (0..80).map(|n| format!("row {n} of it\n")).collect();
+    t.on(end("a", true, &long, 9));
+    t.on(Event::Answer { text: numbered(20) });
+    let call = t.s.chat.entries.len() - 2;
+    t.draw();
+    let open = |t: &mut T, up: usize| {
+        t.s.chat.now += 1000;
+        if !t.s.is_open(call) {
+            t.s.fold(call);
+        }
+        t.s.up = up;
+        t.draw();
+    };
+    // With its first line in view, that stays where it is.
+    open(&mut t, 106);
+    let line = t.row_with("$ cat long.txt");
+    assert!(line > 0);
+    let row = t.row_with("row 5 of it");
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.draw();
+    assert!(t.s.is_open(call), "it waits until the button is up");
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(!t.s.is_open(call));
+    assert_eq!(t.row_with("Read long.txt"), line);
+    // With that further up it is at the top then, where the eyes find it.
+    open(&mut t, 60);
+    tap(&mut t, 6, 9, 1);
+    assert!(!t.s.is_open(call));
+    let seen = t.rows().join("\n");
+    assert!(
+        seen.contains("Read long.txt") && !seen.contains("row 50"),
+        "{seen}"
+    );
+    // Two clicks take a word and three the line, and it is open as before.
+    open(&mut t, 60);
+    let row = t.row_with("row 50 of it");
+    let before = t.rows();
+    tap(&mut t, 6, row, 2);
+    assert_eq!(t.copied.pop().unwrap(), "50");
+    assert!(t.s.is_open(call));
+    assert_eq!(t.row_with("row 50 of it"), row);
+    assert_eq!(t.rows()[..8], before[..8]);
+    // The next click only takes that away, and the one after it closes.
+    tap(&mut t, 6, row, 1);
+    assert!(t.s.is_open(call) && t.s.selection.is_none());
+    tap(&mut t, 6, row, 1);
+    assert!(!t.s.is_open(call));
+    open(&mut t, 60);
+    tap(&mut t, 6, row, 3);
+    assert_eq!(t.copied.pop().unwrap(), "row 50 of it");
+    assert!(t.s.is_open(call));
+    tap(&mut t, 6, row, 1);
+    // A drag marks, also one that comes back to where it began, and so does nothing else.
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 2, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 9, row);
+    t.mouse(MouseEventKind::Up(LEFT), 9, row);
+    assert_eq!(t.copied.pop().unwrap(), "row 50 o");
+    tap(&mut t, 6, row, 1);
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 2, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 9, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 2, row);
+    t.mouse(MouseEventKind::Up(LEFT), 2, row);
+    assert!(t.s.is_open(call));
+    // Nor does the wheel with the button down.
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.mouse(MouseEventKind::ScrollUp, 6, row);
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(t.s.is_open(call));
+    // A drag that some terminals tell of within the same cell is a click.
+    open(&mut t, 60);
+    tap(&mut t, 6, row, 1);
+    open(&mut t, 60);
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 6, row);
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(!t.s.is_open(call));
+}
+
+#[test]
+fn a_file_of_the_folder_is_named_from_there() {
+    let mut t = T::new();
+    t.s.chat.cwd = "/home/me/real".into();
+    let edit = Event::ToolStart {
+        id: "a".into(),
+        tool: "edit".into(),
+        args: "/home/me/real/game/main.blood".into(),
+    };
+    t.on(edit);
+    t.on(end("a", true, "@@ -1,2 +1,3 @@\n a\n+b\n c", 9));
+    assert!(t.rows()[t.row_with("main.blood") as usize].contains("Edited game/main.blood"));
+    let at = t.s.chat.entries.len() - 1;
+    t.s.fold(at);
+    let seen = t.rows().join("\n");
+    assert!(
+        seen.contains(" edit game/main.blood") && !seen.contains("/home/me"),
+        "{seen}"
+    );
+}

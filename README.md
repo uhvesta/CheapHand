@@ -93,7 +93,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
-| Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
+| Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it. A click anywhere in it closes it too |
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
@@ -107,7 +107,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
 | `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
-| Click | Open a command or a thought, and fold it with a click on its first line; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
+| Click | Open a command, a change or a thought, and close it with a click anywhere in it; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part, and `/copy 2` the answer before. While you write, Ctrl-Y puts back what Ctrl-U, Ctrl-K or Ctrl-W cut |
 | Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first. What you were writing comes back after it |
@@ -141,7 +141,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | --- | --- |
 | **In the message box** |  |
 | Enter | Sends; Shift-Enter starts a line, Ctrl-Enter sends once the turn is over |
-| Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it, and a click on it closes that too |
+| Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it. A click anywhere in it closes it too, and a drag marks text |
 | Up, Ctrl-R | Takes back what waits, then earlier messages, one by one; or searches them |
 | Alt-M | Sends what is typed and what waits right now, without waiting for the turn (Option-M on a Mac) |
 | Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |

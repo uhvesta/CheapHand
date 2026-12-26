@@ -70,8 +70,9 @@ const HELP: Keys = &[
             ("Ctrl-T", "opens the thoughts"),
             (
                 "Tab",
-                "goes from block to block: Enter opens one, Ctrl-Y copies it; so does a click",
+                "goes from block to block: Enter opens one, Ctrl-Y copies it",
             ),
+            ("Click", "opens a block, and closes it from anywhere in it"),
             ("Ctrl-Y", "copies the last answer"),
             (
                 "Drag",

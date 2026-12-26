@@ -168,10 +168,13 @@ impl Call {
         self.short.as_ref().unwrap_or(&self.args)
     }
 
-    /// The command, or the tool and what it is given.
+    /// The command, or the tool and what it is given: all of it, but for the folder that a file of
+    /// the session's own is in.
     pub fn head(&self) -> String {
         let known = self.is_shell() || self.is_agent() || self.tool == "ask";
-        match (known, self.args.trim_end()) {
+        let file = matches!(self.tool.as_str(), "read" | "edit" | "write");
+        let args = if file { self.said() } else { &self.args };
+        match (known, args.trim_end()) {
             (true, args) if !args.is_empty() => args.to_owned(),
             (_, "") => self.tool.clone(),
             (_, args) => format!("{} {args}", self.tool),

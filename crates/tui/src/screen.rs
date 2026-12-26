@@ -11,7 +11,7 @@ use crate::blocks::Drawn;
 use crate::editor::Editor;
 use crate::line::{Ground, Line, Look, QUIET, RULE, TEXT, fit, width_of};
 use crate::peek::Peek;
-use crate::select::{Hit, Press, Selection, Tap, Target};
+use crate::select::{Folded, Hit, Press, Selection, Tap, Target};
 use crate::sheet::{self, EDGE};
 use crate::theme::Theme;
 use crate::vim::Vim;
@@ -63,6 +63,8 @@ pub(crate) struct Screen {
     pub hits: Vec<Hit>,
     pub crept: u64,
     pub tapped: Tap,
+    /// What the last click folded, from inside it.
+    pub folded: Option<Folded>,
 
     pub input: Field,
     /// The keyboard is a Mac's, as far as that can be known.
@@ -140,6 +142,7 @@ impl Screen {
             hits: Vec::new(),
             crept: 0,
             tapped: Tap::default(),
+            folded: None,
             input: Field::default(),
             mac: on_a_mac(),
             asked: String::new(),

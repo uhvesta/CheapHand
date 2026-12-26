@@ -290,8 +290,10 @@ impl Shell {
                         .text_color(l.quiet)
                         .child(self.marks.words(head.clone()).leads()),
                 );
-                let whole =
-                    open.then(|| div().pl(px(28.)).child(self.formatted(talk, e, text, cx)));
+                let whole = open.then(|| {
+                    let whole = div().pl(px(28.)).child(self.formatted(talk, e, text, cx));
+                    self.closes((key, 0), whole, cx)
+                });
                 div().child(row).children(whole).into_any_element()
             }
             Body::Pill(p) => self.pill_entry(talk, e, p, open, true, cx),
@@ -474,7 +476,7 @@ impl Shell {
                     .text_color(l.accent)
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.accent.opacity(0.17)))
-                    .on_click(self.folds(key, cx))
+                    .on_click(own(self.folds(key, cx)))
                     .child(icon("pill", 14.).text_color(l.accent))
                     .child(div().min_w_0().truncate().child(p.head())),
             )
@@ -519,6 +521,7 @@ impl Shell {
             }
             body.children(rows)
         });
+        let inner = inner.map(|e| self.closes((key, 0), e, cx));
         let instead = (!p.text.is_empty()).then(|| {
             div()
                 .mt(px(10.))
@@ -572,12 +575,14 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.hover))
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         let item = gpui::ClipboardItem::new_string(code.to_string());
                         cx.write_to_clipboard(item);
                     })
                     .child(icon("copy", 14.).text_color(l.faint))
             })
             .on_link_click(|url, _, _, cx| {
+                cx.stop_propagation();
                 // What the model writes opens nothing but pages.
                 if url.starts_with("https://") || url.starts_with("http://") {
                     cx.open_url(url);
@@ -661,7 +666,7 @@ impl Shell {
             .text_size(px(13.))
             .cursor_pointer()
             .hover(move |s| s.bg(l.raised))
-            .on_click(click)
+            .on_click(own(click))
             .child(icon(picture, 16.).text_color(color).ml(px(4.)))
             .when(open, |e| e.bg(l.raised))
     }
@@ -714,12 +719,13 @@ impl Shell {
                 font_style: Some(FontStyle::Italic),
                 ..TextStyleRefinement::default()
             };
-            div()
+            let whole = div()
                 .pl(px(28.))
                 .py_1()
                 .text_size(px(13.))
                 .line_height(px(20.))
-                .child(self.marks.words(t).style(look))
+                .child(self.marks.words(t).style(look));
+            self.closes((e.key, 0), whole, cx)
         });
         div().child(row).children(whole).into_any_element()
     }
@@ -749,10 +755,13 @@ impl Shell {
         }
         let lang = c.lang();
         if c.is_diff() || (open && c.shows_diff()) {
-            return div()
-                .child(row)
-                .child(self.diff(key, body, &lang))
-                .into_any_element();
+            let diff = self.diff(key, body, &lang).into_any_element();
+            let diff = if open {
+                self.closes((key, 0), diff, cx)
+            } else {
+                diff
+            };
+            return div().child(row).child(diff).into_any_element();
         }
         let most = if open { MOST } else { FEW };
         if !body.trim().is_empty() {
@@ -774,22 +783,25 @@ impl Shell {
         div()
             .child(row)
             .when(!under.is_empty(), |e| {
-                e.child(
-                    div()
-                        .ml(px(28.))
-                        .mt_1()
-                        .mb_2()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(8.))
-                        .bg(l.raised)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .text_size(px(13.))
-                        .line_height(px(20.))
-                        .children(under),
-                )
+                let under = div()
+                    .ml(px(28.))
+                    .mt_1()
+                    .mb_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.))
+                    .bg(l.raised)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .children(under);
+                e.child(if open {
+                    self.closes((key, 0), under, cx)
+                } else {
+                    under.into_any_element()
+                })
             })
             .into_any_element()
     }
@@ -920,7 +932,7 @@ impl Shell {
             .text_size(px(13.))
             .cursor_pointer()
             .hover(move |s| s.bg(l.raised))
-            .on_click(self.sends(move || Action::Changes(key), cx))
+            .on_click(own(self.sends(move || Action::Changes(key), cx)))
             .child(icon("diff", 15.).text_color(l.accent))
             .child(div().flex_none().child({
                 let t = format!("{} changed", plural(files.len(), "file"));
@@ -1154,6 +1166,16 @@ impl Shell {
                 .text_color(l.faint)
                 .child(self.marks.words(r.clone()))
         }))
+    }
+}
+
+/// A click that isn't one on what is around it as well.
+pub(super) fn own(
+    click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    move |e, window, cx| {
+        cx.stop_propagation();
+        click(e, window, cx);
     }
 }
 

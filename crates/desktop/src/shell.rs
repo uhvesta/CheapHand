@@ -338,6 +338,8 @@ pub struct Shell {
     /// scrolls.
     pub(crate) marks: Marks,
     scrolls: bool,
+    /// What the last click folded, from inside it.
+    folded: Option<heads::Folded>,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
     /// The colors of the code that shows, kept until it or they change.
@@ -569,6 +571,7 @@ impl Shell {
             asking: Vec::new(),
             marks: Marks::default(),
             scrolls: false,
+            folded: None,
             drawn: RefCell::new(None),
             colored: entries::Colored::default(),
             by_tab: false,
@@ -960,6 +963,7 @@ impl Shell {
     /// A button that was pressed with the mouse doesn't keep the keys, so that Enter doesn't press it
     /// again. Nor does the tree: who clicks a session wants to write in it.
     fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.marks.after_press();
         let Some(was) = window.focused(cx) else {
             return;
         };
@@ -1344,7 +1348,11 @@ impl Render for Shell {
                     this.send(it, window, cx);
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, e, window, cx| {
+                this.marks.before_press();
+                if this.open_again(e, window, cx) {
+                    return cx.stop_propagation();
+                }
                 this.calm();
                 this.unmark_review(cx);
             }))

@@ -21,6 +21,14 @@ pub(crate) struct Point {
     pub col: usize,
 }
 
+/// An entry that a click inside it folded, and the first line that was in view then. If a second
+/// click follows, which picks a word there, it is opened again.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Folded {
+    entry: u64,
+    top: usize,
+}
+
 /// What a selection grows by: a second press takes a word, and a third a line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Unit {
@@ -159,6 +167,9 @@ impl Hit {
 /// A press that may become a click: on what, and which question was asked then.
 pub(crate) struct Press {
     what: Option<Target>,
+    cell: (usize, usize),
+    /// It took a selection away, which is all that this click does.
+    clears: bool,
     question: String,
 }
 
@@ -251,13 +262,19 @@ impl Screen {
     }
 
     fn press(&mut self, col: usize, row: usize) {
-        self.selection = None;
+        let clears = self.selection.take().is_some_and(|s| s.is_some());
+        let folded = self.folded.take().filter(|_| self.is_again(col, row));
+        if let Some(f) = folded {
+            self.open_again(f);
+        }
         self.pressed = Some(Press {
-            what: self.target(col, row),
+            what: self.target(col, row).filter(|_| folded.is_none()),
+            cell: (col, row),
+            clears,
             question: asked(&self.chat),
         });
         let input = self.input;
-        if matches!(self.target(col, row), Some(Target::Head(_))) {
+        if folded.is_none() && matches!(self.target(col, row), Some(Target::Head(_))) {
             return;
         }
         if row < self.page && self.total > 0 {
@@ -296,6 +313,24 @@ impl Screen {
         }
     }
 
+    /// Whether a press here comes so soon after another that they belong together.
+    fn is_again(&self, col: usize, row: usize) -> bool {
+        let t = self.tapped;
+        let near = t.cell.1 == row && t.cell.0.abs_diff(col) <= 1;
+        t.at > 0 && self.chat.now < t.at + AGAIN && near
+    }
+
+    /// Opens what the click before this one folded, with everything where it was.
+    fn open_again(&mut self, f: Folded) {
+        let at = self.chat.entries.iter().position(|e| e.key == f.entry);
+        let Some(at) = at.filter(|at| !self.is_open(*at)) else {
+            return;
+        };
+        self.fold(at);
+        self.up = self.total.saturating_sub(f.top + self.page);
+        self.top = f.top;
+    }
+
     /// What this press takes: a word where it is the second one on this place, then a line.
     fn unit_of_press(&mut self, col: usize, row: usize) -> Unit {
         if row < self.page
@@ -306,10 +341,8 @@ impl Screen {
             self.tapped = Tap::default();
             return Unit::Cell;
         }
-        let t = self.tapped;
-        let near = t.cell.1 == row && t.cell.0.abs_diff(col) <= 1;
-        let again = t.at > 0 && self.chat.now < t.at + AGAIN && near;
-        let unit = match t.unit {
+        let again = self.is_again(col, row);
+        let unit = match self.tapped.unit {
             Unit::Cell if again => Unit::Word,
             Unit::Word if again => Unit::Line,
             _ => Unit::Cell,
@@ -380,6 +413,12 @@ impl Screen {
     }
 
     fn drag(&mut self, col: usize, row: usize) {
+        // Some terminals tell of the smallest move, within the same cell.
+        let cell = self.pressed.as_ref().map(|p| p.cell);
+        let still = self.selection.as_ref().is_some_and(|s| !s.moved);
+        if still && cell == Some((col, row)) {
+            return;
+        }
         if let Some(s) = self.selection.as_mut().filter(|s| s.held) {
             (s.moved, s.row, s.col) = (true, row, col);
             self.stretch();
@@ -433,6 +472,7 @@ impl Screen {
         if let Some(s) = &mut self.selection {
             s.held = false;
             let (some, follows) = (s.is_some(), s.follows);
+            let click = !some && !s.moved && p.cell == (col, row);
             if some {
                 let text = self.selected();
                 if !text.trim().is_empty() {
@@ -447,12 +487,18 @@ impl Screen {
             if follows {
                 self.up = 0;
             }
-            // A click opens what is folded, and one on its first line folds it again. In what is
-            // open a click does nothing, so that words can be picked there.
-            if let Some((i, n)) = on.filter(|_| !some)
-                && (n == 0 || !self.is_open(i) || self.on_a_pill(col, row))
+            // A click opens what is folded, and one anywhere in it folds it again, unless it is
+            // one that only takes a selection away.
+            if let Some((i, n)) = on.filter(|_| click)
+                && let Some(entry) = self.chat.entries.get(i).map(|e| e.key)
             {
+                let inside = n > 0 && self.is_open(i);
+                if inside && p.clears {
+                    return;
+                }
+                let top = self.top;
                 self.fold(i);
+                self.folded = inside.then_some(Folded { entry, top });
             }
             return;
         }
@@ -493,13 +539,6 @@ impl Screen {
             }
             _ => {}
         }
-    }
-
-    /// Whether a cell of the transcript shows a pill.
-    fn on_a_pill(&self, col: usize, row: usize) -> bool {
-        let p = self.point(col, row);
-        let on = self.line(p.line).map(|l| l.cut(col, col + 1));
-        on.is_some_and(|[_, on, _]| on.spans.iter().any(|s| s.look.pill))
     }
 
     /// The selected text, without the margin and with wrapped lines whole again.
