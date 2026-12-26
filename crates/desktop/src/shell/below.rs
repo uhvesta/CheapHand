@@ -1085,6 +1085,9 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
     if !c.questions.is_empty() {
         return ("Waiting for you".to_owned(), l.warn, false);
     }
+    if let Some(does) = Chat::runs_yourself(c.draft()).filter(|_| !c.of_agent) {
+        return (format!("Enter {does}"), l.warn, false);
+    }
     if c.busy || c.compacting {
         let took = c.now.saturating_sub(c.since) / 1000 * 1000;
         let what = if c.compacting {

@@ -969,6 +969,18 @@ impl Chat {
         &self.draft
     }
 
+    /// What Enter does with a message that is a command of the user's own.
+    pub fn runs_yourself(message: &str) -> Option<&'static str> {
+        let m = message.trim_start();
+        if m.starts_with("!!") {
+            Some("runs it as you, and the model doesn't see it")
+        } else if m.starts_with('!') {
+            Some("runs it as you, and shows it to the model")
+        } else {
+            None
+        }
+    }
+
     /// Puts a message into the message box.
     fn write(&mut self, message: &str) {
         self.draft = self.pastes.boxed(message);

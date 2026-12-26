@@ -344,7 +344,7 @@ const MORE: &[(&str, &[Named])] = &[
             ("prompt_file", "A prompt of your own", None),
             (
                 "compact_at",
-                "Summarize once the context is this full",
+                "Any other size to summarize at",
                 Some("A share such as 60%, or tokens such as 400k. Left empty, when it must."),
             ),
             ("compact_rules", "Summarize sooner or later, by model", None),

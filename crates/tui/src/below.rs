@@ -57,8 +57,19 @@ impl Screen {
         self.shows_keys || c.menu.as_ref().is_some_and(|m| m.typed) || c.opened_paste().is_some()
     }
 
+    /// A command of the user's own is being written.
+    fn runs_yourself(&self) -> bool {
+        self.editor.text().trim_start().starts_with('!')
+            && self.chat.questions.is_empty()
+            && !self.covers()
+            && !self.chat.of_agent
+    }
+
     /// The color of how the session works, and first of all of that everything runs.
     pub fn mode_look(&self) -> Look {
+        if self.runs_yourself() {
+            return WARN;
+        }
         match (self.chat.permissions, self.chat.mode) {
             (Permissions::All, _) => WARN,
             (_, AgentMode::Autopilot) => PILOT,
@@ -160,7 +171,14 @@ impl Screen {
     fn helps(&self) -> &'static [(&'static str, &'static str)] {
         let c = &self.chat;
         let empty = self.editor.is_empty();
-        if c.menu.is_some() {
+        if self.runs_yourself() && self.editor.text().trim_start().starts_with("!!") {
+            &[("Enter", "runs it as you, and the model doesn't see it")]
+        } else if self.runs_yourself() {
+            &[
+                ("Enter", "runs it as you"),
+                ("!!", "keeps it from the model"),
+            ]
+        } else if c.menu.is_some() {
             &[("Tab", "completes"), ("Esc", "closes")]
         } else if self.covers() || self.vim.normal {
             &[]

@@ -174,7 +174,10 @@ impl Engine {
             above: of(&s.parent)
                 .map(|p| p.spec.call.clone())
                 .unwrap_or_default(),
-            task: s.spec.task.clone(),
+            task: match s.spec.title.as_str() {
+                "" => s.spec.task.clone(),
+                title => title.to_owned(),
+            },
         })
     }
 
