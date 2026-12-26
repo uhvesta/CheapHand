@@ -99,12 +99,20 @@ fn a_long_session() {
     r.each("a step of the wheel", &mut s, 100, 8., |s, _| s.scroll(3.));
     r.each("a step back", &mut s, 100, 8., |s, _| s.scroll(-3.));
     s.scroll(-10_000.);
-    s.on(user("go on"));
-    s.on(Event::Busy);
-    r.each("a piece of an answer", &mut s, 200, 60., |s, i| {
-        let end = if i % 8 == 7 { "\n\n" } else { " " };
-        s.on(scene::delta(&format!("Word {i} and `more` of it.{end}")));
-    });
+    // As much shows of a short one, so what it costs more is what comes before.
+    let mut short = Scene::sized(1280., 800., "light").readied();
+    short.pour(S, (0..10).flat_map(turn).collect());
+    for (s, name) in [
+        (&mut short, "a piece of an answer, after 80 entries"),
+        (&mut s, "a piece of an answer"),
+    ] {
+        s.on(user("go on"));
+        s.on(Event::Busy);
+        r.each(name, s, 200, 60., |s, i| {
+            let end = if i % 8 == 7 { "\n\n" } else { " " };
+            s.on(scene::delta(&format!("Word {i} and `more` of it.{end}")));
+        });
+    }
     r.each("a moment that goes by", &mut s, 60, 60., |s, _| s.wait(100));
     s.press("shift-tab");
     r.each("the panel, open and shut", &mut s, 20, 100., |s, _| {

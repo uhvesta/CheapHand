@@ -56,7 +56,8 @@ What it takes to lay the window out and paint it, up to the graphics card, measu
 | Opening a session of 10,000 entries, until its end shows | 1 s | 0.34 s |
 | A key there | 16 ms | 6 ms |
 | A step of the wheel there | 8 ms | 3 ms |
-| A piece of an answer there | 60 ms | 23 ms |
+| A piece of an answer there | 60 ms | 13 ms |
+| The same after 80 entries | 60 ms | 9 ms |
 | A piece of an answer after 500 paragraphs of it | 32 ms | 9 ms |
 | After 3,000 paragraphs | 32 ms | 10 ms |
 | Showing 2,000 sessions | 60 ms | 22 ms |
