@@ -1,15 +1,16 @@
 //! Sub-agents: sessions of their own on the same runtime, with the same shell, for as long as they
 //! work for the one that handed something off to them.
 
-use cheaphand_protocol::{Command, Event, Happened};
+use cheaphand_protocol::{About, Command, Event, Happened};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::Engine;
+use crate::between::own_prompt_of;
 use crate::core::{AgentSpec, BY_USER, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
-use crate::store::{Owed, now_ms};
+use crate::store::{Owed, now_ms, save_about};
 use crate::text::first_line;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
@@ -70,7 +71,7 @@ impl Engine {
     }
 
     /// Opens a session for a sub-agent and gives it its task.
-    async fn begin_sub(&mut self, parent: &str, spec: AgentSpec) {
+    async fn begin_sub(&mut self, parent: &str, mut spec: AgentSpec) {
         if self.core.is_spent() {
             let text = "The credits for this are used up.".to_owned();
             return self.refuse_sub(parent, &spec, text).await;
@@ -107,6 +108,18 @@ impl Engine {
             ..self.core.opts.clone()
         };
         let mut core = Core::new(opts, Uuid::new_v4().to_string(), false);
+        let (prompt, task) = own_prompt_of(&spec.task);
+        if !prompt.is_none() {
+            let about = About {
+                prompt,
+                ..About::default()
+            };
+            if let Err(e) = save_about(&self.c.home, &core.session, &about) {
+                let text = format!("Its instructions can't be written down: {e}.");
+                return self.refuse_sub(parent, &spec, text).await;
+            }
+            spec.task = task;
+        }
         core.sizes = self.core.sizes.clone();
         core.title = match spec.title.trim() {
             "" => first_line(&spec.task, 60),

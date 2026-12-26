@@ -285,7 +285,7 @@ fn bare(line: &str) -> String {
 }
 
 /// The asides of the harness in a message.
-fn asides(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn asides(text: &str) -> impl Iterator<Item = &str> {
     let parts = super::by_whom(text).into_iter();
     parts.filter(|(theirs, _)| !theirs).map(|(_, t)| t)
 }
@@ -328,13 +328,22 @@ impl Core {
     /// The conversation isn't what it was: what the agent knows is read off it again.
     pub(super) fn mind_intent(&mut self) {
         self.told_intent = self.heard_intent();
+        self.told_prompt = None;
         self.oriented = self.items.iter().any(|i| {
             matches!(i, Item::User { text, .. } if asides(text).any(|a| a.starts_with(ORIENTED)))
         });
     }
 
-    /// What the agent still has to hear of the intent and of where it is. It counts as told.
+    /// What the agent still has to hear of what holds for this session, of its intent and of where it
+    /// is. It counts as told.
     pub(super) fn intent_word(&mut self) -> Option<String> {
+        match (self.word_of_prompt(), self.word_of_intent()) {
+            (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn word_of_intent(&mut self) -> Option<String> {
         if let Some(b) = self.beside.clone() {
             return self.word_beside(&b);
         }

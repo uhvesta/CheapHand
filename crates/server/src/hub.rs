@@ -12,9 +12,9 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
-    About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL,
-    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of, read_frame, reply_line,
-    reply_text,
+    About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened,
+    OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of,
+    read_frame, reply_line, reply_text,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -1464,6 +1464,7 @@ impl Hub {
             copilot: false,
             intent: false,
             bounds: None,
+            prompt: OwnPrompt::default(),
         })
     }
 }

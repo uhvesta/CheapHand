@@ -17,8 +17,8 @@ mod spending;
 mod wire;
 
 pub use about::{
-    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, RbReview, Review, Sent,
-    Standing, pull_of,
+    About, AboutChange, Attachment, AttachmentKind, LinkTo, OwnPrompt, Past, PullOf, RbReview,
+    Review, Sent, Standing, pull_of,
 };
 pub use api::{
     Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,

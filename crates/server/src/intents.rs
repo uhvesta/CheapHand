@@ -544,6 +544,14 @@ impl Hub {
             format!("new-{n}")
         };
         let mut lot = t.lay(by, list, new, now_ms())?;
+        for (id, ..) in &lot.prompts {
+            if load_about(&home, id).prompt.theirs {
+                return Err(format!(
+                    "Nothing was laid out. The user has changed the instructions of \"{}\" and they are theirs now. Leave them out, and say what you would change there.",
+                    t.get(id).map_or("", |i| &i.title)
+                ));
+            }
+        }
         let mut ids: Vec<(String, String)> = Vec::new();
         for new in &lot.added {
             let i = t.get(new).cloned().unwrap_or_default();
@@ -558,6 +566,11 @@ impl Hub {
                         at.clone_from(id);
                     }
                 }
+            }
+        }
+        for (at, ..) in &mut lot.prompts {
+            if let Some(id) = ids.iter().find(|n| n.0 == *at) {
+                at.clone_from(&id.1);
             }
         }
         lot.added = ids.into_iter().map(|n| n.1).collect();
@@ -582,6 +595,10 @@ impl Hub {
             Ok(())
         });
         self.or_drop(&lot.added, done)?;
+        for (id, was, now) in &mut lot.prompts {
+            // The rest is there by now. What can't be written is told.
+            *was = tree::instruct(&home, id, now.clone())?;
+        }
         self.intents.laid(by, lot);
         self.announce();
         let under = self.intents.all().words_under(by);
@@ -601,7 +618,7 @@ impl Hub {
     /// Takes back what the agent of a session laid out last. Gives what there is to say of that.
     fn undo_lot(&mut self, by: &str) -> Result<String, RpcError> {
         let lot = self.intents.lot(by).cloned().unwrap_or_default();
-        if lot.added.is_empty() && lot.changed.is_empty() {
+        if lot.added.is_empty() && lot.changed.is_empty() && lot.prompts.is_empty() {
             return Err(RpcError::failed(
                 "Nothing was laid out here that could be taken back.",
             ));
@@ -632,6 +649,11 @@ impl Hub {
             self.rename(&i.id, &i.title);
             if i.plain {
                 let _ = std::fs::remove_file(aim_path(&self.s.home, &i.id));
+            }
+        }
+        for (id, was, now) in lot.prompts.iter().filter(|p| !gone.contains(&p.0)) {
+            if load_about(&self.s.home, id).prompt == *now {
+                let _ = tree::instruct(&self.s.home, id, was.clone());
             }
         }
         for id in &gone {

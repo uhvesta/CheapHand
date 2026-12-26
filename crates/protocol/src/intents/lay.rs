@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::OwnPrompt;
+
 use super::{Intent, Intents, NewIntent, Stage, Unsettled, title_line, words};
 
 /// How an agent names the session that it is in itself.
@@ -32,6 +34,12 @@ pub struct Laid {
     /// The user told the agent to go on by itself here and in all under it.
     #[serde(skip_serializing_if = "super::is_false")]
     pub by_yourself: bool,
+    /// Instructions for its agent alone, which go behind cheaphand's own prompt, or with `prompt_alone`
+    /// in place of it. An empty text takes out what there is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(skip_serializing_if = "super::is_false")]
+    pub prompt_alone: bool,
 }
 
 /// What was laid out at once, to take it back.
@@ -41,6 +49,8 @@ pub struct Lot {
     pub added: Vec<String>,
     /// Those that were there already, as they were and as they are since.
     pub changed: Vec<(Intent, Intent)>,
+    /// Those that got instructions of their own: the session, what it had, and what it has since.
+    pub prompts: Vec<(String, OwnPrompt, OwnPrompt)>,
 }
 
 /// These and all under them.
@@ -73,6 +83,12 @@ impl Laid {
         }
         for l in all_of(&list) {
             let title = title_line(&l.title);
+            if l.id == THIS && l.prompt.is_some() {
+                return Err("The prompt of this session isn't yours to write. Only those under it get one from you.".to_owned());
+            }
+            if l.prompt_alone && l.prompt.as_ref().is_none_or(|p| p.trim().is_empty()) {
+                return Err("\"prompt_alone\" goes with a \"prompt\".".to_owned());
+            }
             if l.id.is_empty() && title.is_empty() {
                 return Err("A new one needs a title.".to_owned());
             }
@@ -196,7 +212,10 @@ impl Intents {
             ));
         }
         let new = |now: &str, new: &str| !new.trim().is_empty() && now != new.trim();
-        let says = new(&i.title, &l.title) || new(&i.text, &l.intent) || new(&i.open, &l.open);
+        let says = new(&i.title, &l.title)
+            || new(&i.text, &l.intent)
+            || new(&i.open, &l.open)
+            || l.prompt.is_some();
         let splits = l.under.iter().any(|n| n.id.is_empty()) && !i.draft;
         if (says || splits) && !i.is_untouched() && !l.agreed {
             let how = if i.draft {
@@ -267,6 +286,10 @@ impl Intents {
             }
             l.id.clone()
         };
+        if let Some(text) = &l.prompt {
+            let new = OwnPrompt::new(text, l.prompt_alone, false)?;
+            lot.prompts.push((id.clone(), OwnPrompt::default(), new));
+        }
         for n in &l.under {
             self.lay_one(by, &id, n, alone, new, now, lot)?;
         }

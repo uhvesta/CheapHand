@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{KindView, KindsView, ToolView};
+use cheaphand_protocol::{KindView, KindsView, OwnPrompt, ToolView};
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::config::{Config, Env, write_whole};
@@ -131,10 +131,14 @@ pub fn describe_kinds(c: &Config, k: &Kit) -> KindsView {
             tools: p.tools.clone(),
             prompt: p.prompt.clone(),
             without: words(&p.without, told),
-            sent: prompts.text(p, &tools),
-            sizes: { prompts.sizes(p, &tools, c.bash_timeout).into_iter() }
-                .filter(|s| s.1 > 0)
-                .collect(),
+            sent: prompts.text(p, &tools, &OwnPrompt::default()),
+            sizes: {
+                prompts
+                    .sizes(p, &tools, &OwnPrompt::default(), c.bash_timeout)
+                    .into_iter()
+            }
+            .filter(|s| s.1 > 0)
+            .collect(),
             given: given.contains(&p.name),
             path: { p.path.as_ref() }.map_or_else(String::new, |p| p.display().to_string()),
             own: own(&p.name),

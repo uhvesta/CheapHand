@@ -5,7 +5,8 @@ use std::fs;
 use std::io::Write as _;
 
 use cheaphand_core::{
-    Errand, Start, Word, conversation_path, load_session, save_about, told_in, write_whole,
+    Errand, Start, Word, conversation_path, load_session, own_prompt_of, save_about, told_in,
+    write_whole,
 };
 use cheaphand_protocol::{About, AgentMode, Event, Happened, RpcError, Verdict};
 
@@ -116,7 +117,9 @@ impl Hub {
         let (env, cwd) = (l.env.clone(), l.cwd.clone());
         // A named agent may bring a model of its own.
         let own = |t: &str| if e.agent.is_empty() { t } else { "" }.to_owned();
+        let (prompt, text) = own_prompt_of(&e.text);
         let id = self.launch(Start {
+            prompt: prompt.clone(),
             env,
             cwd: cwd.into(),
             like: (own(&e.model), own(&e.effort)),
@@ -133,13 +136,14 @@ impl Hub {
             ..Start::default()
         })?;
         let about = About {
+            prompt,
             parent: by.to_owned(),
             ..About::default()
         };
         save_about(&self.s.home, &id, &about)
             .map_err(|e| RpcError::failed(format!("Its place can't be written down: {e}.")))?;
-        let title = cheaphand_core::text::first_line(&e.text, 60);
-        self.say_to(&id, by, e.text);
+        let title = cheaphand_core::text::first_line(&text, 60);
+        self.say_to(&id, by, text);
         let text = format!(
             "Started the session \"{title}\" ({id}). It works by itself, and its answers don't come back here."
         );

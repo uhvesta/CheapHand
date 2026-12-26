@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Tally, Verdict, Way,
+    About, AgentMode, Command, Decision, Event, Happened, Keep, OwnPrompt, Permissions, Tally,
+    Verdict, Way,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -61,8 +62,8 @@ use crate::skills::{INTENT, Skill, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
-    HANDED, Origin, Owed, SessionInfo, forget_session, in_words, is_full, load_session, no_room,
-    no_way_in, now_ms, open_log, save_session, session_dir, sessions_beside,
+    HANDED, Origin, Owed, SessionInfo, forget_session, in_words, is_full, load_about, load_session,
+    no_room, no_way_in, now_ms, open_log, save_about, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
@@ -133,6 +134,8 @@ pub struct Start {
     /// What the session that it is a chat beside lets happen, where that is open. Its record says
     /// what it was otherwise.
     pub bounds: Option<Bounds>,
+    /// The instructions of a new one that no other has.
+    pub prompt: OwnPrompt,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -520,6 +523,14 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         s.resume.clone()
     };
+    if !s.prompt.is_none() {
+        let about = About {
+            prompt: s.prompt.clone(),
+            ..load_about(&c.home, &id)
+        };
+        save_about(&c.home, &id, &about)
+            .map_err(|e| CantStart(format!("Its instructions can't be written down: {e}.")))?;
+    }
     // One in which nothing was said yet has nothing to be resumed.
     let begun = known.is_none() || old.hears.is_empty();
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);

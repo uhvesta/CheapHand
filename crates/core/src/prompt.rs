@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cheaphand_protocol::OwnPrompt;
+
 use crate::config::Config;
+use crate::core::instruct;
 use crate::instructions::find_instructions;
 use crate::kit::Kit;
 use crate::plugins::AgentKind;
@@ -87,7 +90,7 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
         Err(Unpicked::Unsure) => return Err("The profile depends on the model.".to_owned()),
     };
     let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
-    Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools))
+    Ok(Prompts::gather(c, k, &Facts::now()).text(p, &tools, &OwnPrompt::default()))
 }
 
 /// What system prompts are put together from, whatever the profile.
@@ -220,11 +223,21 @@ impl Prompts {
     }
 
     /// What the system prompt is made of, in its order: a name for each piece, and its text, with
-    /// `{context}` still in the first.
-    fn pieces(&self, p: &Profile, tools: &Toolset) -> Vec<(String, String)> {
-        let (name, head) = match &self.own {
-            Some(own) if p.kind == FIRST => ("your prompt file".to_owned(), own),
-            _ => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
+    /// `{context}` still in the first. `own` is what the session has of its own. It stands in place of
+    /// the first where it says so and that is cheaphand's, but never of what the user wrote.
+    fn pieces(&self, p: &Profile, tools: &Toolset, own: &OwnPrompt) -> Vec<(String, String)> {
+        let instructions = "the instructions of this session";
+        let block = instruct::block(own);
+        let theirs = self.own.as_ref().filter(|_| p.kind == FIRST);
+        let first = own.alone && theirs.is_none() && p.path.is_none();
+        // Without knowing where its context is the model can't look after that.
+        let needed = { p.prompt.split("\n\n") }.filter(|t| t.contains("{context}"));
+        let alone: Vec<_> = std::iter::once(block.as_str()).chain(needed).collect();
+        let alone = alone.join("\n\n");
+        let (name, head) = match theirs {
+            _ if first => (instructions.to_owned(), &alone),
+            Some(own) => ("your prompt file".to_owned(), own),
+            None => (format!("the prompt of profile \"{}\"", p.name), &p.prompt),
         };
         let mut out = vec![
             (name, head.replace("{tools}", &tools.lines())),
@@ -240,6 +253,9 @@ impl Prompts {
         if p.tells(Told::Instructions) {
             out.extend(self.rules.iter().cloned());
         }
+        if !first && !block.is_empty() {
+            out.push((instructions.to_owned(), format!("\n\n{block}")));
+        }
         out
     }
 
@@ -249,13 +265,22 @@ impl Prompts {
     }
 
     /// The whole system prompt, still with `{context}` in it.
-    pub fn text(&self, p: &Profile, tools: &Toolset) -> String {
-        self.pieces(p, tools).into_iter().map(|(_, t)| t).collect()
+    pub fn text(&self, p: &Profile, tools: &Toolset, own: &OwnPrompt) -> String {
+        self.pieces(p, tools, own)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect()
     }
 
     /// About how many tokens each piece of it is, and each tool that is told with it.
-    pub fn sizes(&self, p: &Profile, tools: &Toolset, timeout: u64) -> Vec<(String, u64)> {
-        let pieces = self.pieces(p, tools).into_iter();
+    pub fn sizes(
+        &self,
+        p: &Profile,
+        tools: &Toolset,
+        own: &OwnPrompt,
+        timeout: u64,
+    ) -> Vec<(String, u64)> {
+        let pieces = self.pieces(p, tools, own).into_iter();
         let mut out: Vec<_> = pieces.map(|(name, t)| (name, tokens_of(&t))).collect();
         for t in tools.declared(timeout) {
             let schema = serde_json::to_string(&t.parameters).unwrap_or_default();

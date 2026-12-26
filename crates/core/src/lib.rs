@@ -51,7 +51,7 @@ mod unlisted;
 mod worktree;
 
 pub use crate::core::{BEGUN, DRAFT, WRITTEN, above_path, aim_path, keep_draft, said_path};
-pub use between::{Bounds, Errand, Want, Word, conversation_path};
+pub use between::{Bounds, Errand, Want, Word, conversation_path, own_prompt_of};
 pub use carry::{
     begin_part, drop_move, drop_moves, is_same, left_at, look, pack, place, read_parcel, room,
     settle, sweep_moves, write_part,

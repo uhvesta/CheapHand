@@ -394,19 +394,14 @@ async fn a_session_lays_out_a_goal_under_itself_and_takes_it_back() {
 async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     let level = json!([{"title": "Pay", "open": "Which bank?"}, {"title": "Imprint", "open": "Whose name?"}]);
     let goal = json!({"id": "this", "intent": "What: A shop\nDone when: It sells"});
-    let w = world!(Script::new([
-        lay(&level),
-        says("First the goal."),
-        lay(&goal),
-        says("The goal is there."),
-        lay(&level),
-        says("Pay comes next."),
-        // It may be told only afterwards what came of a call, and says something to that.
-        says("I built it."),
-        says("I built it."),
-        says("I built it."),
-        says("I built it."),
-    ]));
+    let w = world!(
+        // The last that was said decides, however often it hears something between.
+        Script::new([])
+            .when("Work on the intent", [says("I built it.")])
+            .when("Those two", [lay(&level), says("Pay comes next.")])
+            .when("that is the goal", [lay(&goal), says("The goal is there.")])
+            .when("Lay out the shop", [lay(&level), says("First the goal.")])
+    );
     serve(&w);
     let mut f = front(&w.path("home")).await;
     let s = f.client.open(&in_work(&w)).await.unwrap().session;
@@ -428,7 +423,12 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     let file = w.path(&format!("home/sessions/{s}/intent.md"));
     f.turn(&s, "Those two").await;
     let told = heard();
-    assert_eq!(told.matches("It is still a draft").count(), 1, "{told}");
+    assert_eq!(
+        told.matches("It is still a draft").count(),
+        1,
+        "{}",
+        told.replace("\\n", "\n")
+    );
     let t = f.until(|t| t.intents.len() == 3).await;
     let next = t.get(t.to_settle()[0]).unwrap();
     assert_eq!(next.title, "Pay");
@@ -447,6 +447,98 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
         (WhyKind::SaysDone, "I built it.")
     );
     assert!(file.exists());
+    f.client.stop(true).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_that_is_laid_out_may_have_instructions_of_its_own() {
+    let all = json!([
+        {"title": "Pay", "by_yourself": true, "open": "Which bank?", "prompt": "Ask the bank first.",
+         "under": [{"title": "Look at two", "open": "Which?"}]},
+        {"title": "Judge", "by_yourself": true, "open": "Is it any good?", "prompt": "You are a judge.", "prompt_alone": true},
+    ]);
+    let other = json!({"id": "Pay", "prompt": "Never ask.", "agreed": true});
+    let w = world!(
+        Script::new([lay(&all), says("There."), says("I see."),])
+            .when(
+                "Tell it otherwise",
+                [lay(&other), says("Oh."), says("Oh."), says("Oh.")]
+            )
+            .when(
+                "Title: Pay",
+                [says("Which one?"), says("Fine."), says("Good.")]
+            )
+            .when("Title: Look at two", [says("Hm.")])
+            .when("Title: Judge", [says("No.")])
+    );
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let s = f.client.open(&in_work(&w)).await.unwrap().session;
+    f.turn(&s, "Lay it out by yourself").await;
+    let t = f.until(|t| t.intents.len() == 4).await;
+    let of = |title: &str| {
+        let i = t.intents.iter().find(|i| i.title == title);
+        i.unwrap().id.clone()
+    };
+    let (pay, look, judge) = (of("Pay"), of("Look at two"), of("Judge"));
+    let system = |said: &str| {
+        let r = asked_of(&w, said);
+        r["messages"][0]["content"].to_string()
+    };
+    f.open(&pay).await;
+    f.turn(&pay, "Go to the bank").await;
+    let told = system("Go to the bank");
+    assert!(
+        told.contains("Ask the bank first.") && told.contains("not the user's"),
+        "{told}"
+    );
+    let whole = told.len();
+    // Nothing of it goes on to those under it.
+    f.open(&look).await;
+    f.turn(&look, "Look at both").await;
+    assert!(
+        !asked_of(&w, "Look at both")
+            .to_string()
+            .contains("Ask the bank first.")
+    );
+    f.open(&judge).await;
+    f.turn(&judge, "Is it good?").await;
+    let told = system("Is it good?");
+    assert!(
+        told.starts_with("\"Instructions for this session") && told.contains("You are a judge."),
+        "{told}"
+    );
+    assert!(told.len() < whole, "{told}");
+
+    // The user's own hand counts, from the next message on, and no agent writes over it.
+    let mine = json!({"do": "prompt", "text": "Ask me first."});
+    f.call("about.change", json!({"session": pay, "change": mine}))
+        .await
+        .unwrap();
+    f.turn(&pay, "And now?").await;
+    let r = asked_of(&w, "And now?")["messages"].to_string();
+    assert_eq!(r.matches("Ask me first.").count(), 1, "{r}");
+    assert!(
+        r.contains("The user's instructions for this session alone"),
+        "{r}"
+    );
+    f.turn(&s, "Tell it otherwise").await;
+    f.turn(&s, "What came of it?").await;
+    let told = w.model.asked().last().unwrap()["messages"].to_string();
+    assert!(
+        told.contains("The user has changed the instructions of"),
+        "{told}"
+    );
+    let none = json!({"do": "prompt", "text": ""});
+    f.call("about.change", json!({"session": pay, "change": none}))
+        .await
+        .unwrap();
+    f.turn(&pay, "At last").await;
+    let r = asked_of(&w, "At last")["messages"].to_string();
+    assert!(r.contains("don't hold any more"), "{r}");
+    let list = f.list().await;
+    let about = &list.sessions.iter().find(|x| x.id == pay).unwrap().about;
+    assert!(about.prompt.theirs && about.prompt.text.is_empty());
     f.client.stop(true).await.unwrap();
 }
 
@@ -581,6 +673,8 @@ async fn one_that_isnt_done_goes_on_and_is_there_after_a_restart() {
             says("Hm."),
             says("I can't."),
             bash("sleep 60"),
+            // The server that ends may still hear it.
+            done("Third."),
             done("Third."),
             says("Bye."),
         ]

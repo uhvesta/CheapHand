@@ -301,6 +301,50 @@ pub struct About {
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
+    /// Instructions of its own.
+    #[serde(skip_serializing_if = "OwnPrompt::is_none")]
+    pub prompt: OwnPrompt,
+}
+
+/// What the agent of one session alone has in its system prompt. The agent of the session above it
+/// may write that, and its user may change it or take it out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnPrompt {
+    pub text: String,
+    /// It stands in place of cheaphand's own prompt, and not behind it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
+    /// The user wrote it, or took it out. No agent writes over it then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub theirs: bool,
+}
+
+/// Longest of it, in bytes.
+const MOST_PROMPT: usize = 20_000;
+
+impl OwnPrompt {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// As it is kept.
+    ///
+    /// # Errors
+    /// Says that it is too long.
+    pub fn new(text: &str, alone: bool, theirs: bool) -> Result<Self, String> {
+        let text = text.trim().to_owned();
+        if text.len() > MOST_PROMPT {
+            return Err(
+                "These instructions are too long. Put them into a file and name that.".to_owned(),
+            );
+        }
+        Ok(Self {
+            alone: alone && !text.is_empty(),
+            text,
+            theirs,
+        })
+    }
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
@@ -328,6 +372,9 @@ impl About {
             standing: Standing::Open,
             was: Standing::Open,
             past: Vec::new(),
+            prompt: Some(self.prompt.clone())
+                .filter(|p| p.theirs)
+                .unwrap_or_default(),
             ..self.clone()
         };
         matches!(self.standing, Standing::Open | Standing::Archived) && bare.is_empty()
@@ -510,6 +557,18 @@ impl About {
                 };
                 format!("Removed {}", self.attachments.remove(at).name)
             }
+            AboutChange::Prompt { text, alone } => {
+                let new = OwnPrompt::new(&text, alone, true)?;
+                if (&new.text, new.alone) == (&self.prompt.text, self.prompt.alone) {
+                    return Ok(());
+                }
+                self.prompt = new;
+                if self.prompt.text.is_empty() {
+                    "Took out its instructions".to_owned()
+                } else {
+                    "Changed its instructions".to_owned()
+                }
+            }
         };
         self.remember(text, now);
         Ok(())
@@ -562,6 +621,12 @@ pub enum AboutChange {
     },
     Detach {
         id: u64,
+    },
+    /// Instructions for its agent alone, or none any more without a text.
+    Prompt {
+        text: String,
+        #[serde(default)]
+        alone: bool,
     },
 }
 

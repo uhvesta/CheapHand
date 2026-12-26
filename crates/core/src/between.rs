@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{AgentMode, Permissions, Rule, Verdict};
+use cheaphand_protocol::{AgentMode, OwnPrompt, Permissions, Rule, Verdict};
 use serde_json::Value;
 
 use crate::store::{SessionInfo, list_sessions, session_dir};
@@ -89,6 +89,22 @@ pub enum Word {
     },
 }
 
+/// What an agent may begin a task with: instructions for the one that takes it, which go into the
+/// system prompt of that.
+const PROMPT: [(&str, bool); 2] = [("<prompt>", false), ("<prompt alone>", true)];
+const PROMPT_END: &str = "</prompt>";
+
+/// The instructions that a task begins with, and the rest of it.
+pub fn own_prompt_of(task: &str) -> (OwnPrompt, String) {
+    let from = task.trim_start();
+    let own = PROMPT.into_iter().find_map(|(open, alone)| {
+        let (text, rest) = from.strip_prefix(open)?.split_once(PROMPT_END)?;
+        let new = OwnPrompt::new(text, alone, false).ok()?;
+        (!rest.trim().is_empty()).then(|| (new, rest.trim().to_owned()))
+    });
+    own.unwrap_or_else(|| (OwnPrompt::default(), task.to_owned()))
+}
+
 const HEAD: (&str, &str) = (
     "[This message is from another session, \"",
     "\", not from the user]\n",
@@ -165,6 +181,31 @@ pub fn conversation_path(home: &Path, id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_may_begin_with_a_prompt() {
+        let of = |t: &str| {
+            let (p, task) = own_prompt_of(t);
+            (p.text, p.alone, task)
+        };
+        let same = |t: &str| (String::new(), false, t.to_owned());
+        assert_eq!(
+            of("<prompt>\nLook only.\n</prompt>\nFind it"),
+            ("Look only.".into(), false, "Find it".into())
+        );
+        assert_eq!(
+            of("<prompt alone>You are a judge.</prompt> Judge"),
+            ("You are a judge.".into(), true, "Judge".into())
+        );
+        for t in [
+            "Find it",
+            "<prompt>x",
+            "<prompt>x</prompt>",
+            "Say <prompt>x</prompt> y",
+        ] {
+            assert_eq!(of(t), same(t));
+        }
+    }
     use crate::store::save_session;
 
     #[test]

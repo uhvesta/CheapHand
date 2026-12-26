@@ -1,5 +1,6 @@
 //! What is kept about sessions for the people who own them: their place in the tree, where they
-//! stand, and what goes with them. The model is never told of any of it.
+//! stand, and what goes with them. The model is told of none of it but the instructions that a session
+//! has of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,8 +11,8 @@ use cheaphand_core::{
     notes_path, now_ms, read_about, save_about, sessions_beside, spaces_left,
 };
 use cheaphand_protocol::{
-    About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
-    Went, Why, pull_of,
+    About, AboutChange, Archived, AttachmentKind, Losses, OwnPrompt, PullOf, Review, RpcError,
+    Sent, Standing, Went, Why, pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -153,6 +154,19 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
         .map_err(RpcError::bad)?;
     save(home, id, &a)?;
     Ok(a)
+}
+
+/// Gives a session instructions of its own, and says which it had. What the user had to do with is
+/// left to them.
+pub(crate) fn instruct(home: &Path, id: &str, new: OwnPrompt) -> Result<OwnPrompt, String> {
+    let _held = hold();
+    let mut a = kept(home, id).map_err(|e| e.message)?;
+    if a.prompt.theirs {
+        return Err("The user has changed its instructions.".to_owned());
+    }
+    let was = std::mem::replace(&mut a.prompt, new);
+    save(home, id, &a).map_err(|e| e.message)?;
+    Ok(was)
 }
 
 /// One more turn of it is over that nobody saw. Without that being written down it only shows as

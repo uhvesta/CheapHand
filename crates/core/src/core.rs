@@ -6,6 +6,7 @@ mod aim;
 mod drive;
 mod events;
 mod form;
+pub(crate) mod instruct;
 mod intent;
 mod line;
 mod login;
@@ -22,8 +23,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_protocol::{
-    AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
-    Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
+    AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, OwnPrompt,
+    Permissions, Point, Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
@@ -444,6 +445,10 @@ pub(crate) struct Core {
     intent: intent::Intent,
     /// The intent that the agent has in its conversation.
     told_intent: Option<String>,
+    /// The instructions of its own that its system prompt has, and those that its agent heard of last,
+    /// where that is known.
+    own_prompt: OwnPrompt,
+    told_prompt: Option<String>,
     /// A chat beside a session was told so, and how long the other conversation was.
     oriented: bool,
     said_lines: usize,
@@ -668,6 +673,7 @@ impl Core {
 
     fn open(&mut self, fx: &mut Fx) {
         self.ready = false;
+        self.read_own_prompt();
         if self.profile.is_some() {
             fx.open = true;
             return;
@@ -737,7 +743,7 @@ impl Core {
         let Some(p) = &self.profile else {
             return String::new();
         };
-        let text = self.opts.prompts.text(p, &self.tools) + &self.opts.role;
+        let text = self.opts.prompts.text(p, &self.tools, &self.own_prompt) + &self.opts.role;
         text.replace("{context}", &self.context_path().display().to_string())
     }
 
@@ -747,7 +753,10 @@ impl Core {
         let mut all = Vec::new();
         if let Some(p) = &self.profile {
             let timeout = self.opts.bash_timeout;
-            all = self.opts.prompts.sizes(p, &self.tools, timeout);
+            all = self
+                .opts
+                .prompts
+                .sizes(p, &self.tools, &self.own_prompt, timeout);
             all[0].1 += tokens_of(&self.opts.role);
         }
         all.push(("the tools of MCP servers".to_owned(), mcp));
