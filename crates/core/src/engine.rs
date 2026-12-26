@@ -2,6 +2,7 @@
 //! [`Core`] that decides. It is a task of its own: commands go in, events come out.
 
 mod files;
+mod handed;
 mod jobs;
 mod others;
 mod subs;
@@ -20,17 +21,18 @@ use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
 use copilot_sdk::types::{NamedProviderConfig, SessionEvent};
 use copilot_sdk::{Client, ToolResult};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use self::files::Files;
+use self::handed::record_of;
 use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
-use crate::between::{Errand, ForItem, Word};
+use crate::between::{ForItem, Want, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
@@ -56,8 +58,8 @@ use crate::skills::{INTENT, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
-    Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room, no_way_in,
-    now_ms, open_log, save_session, session_dir, sessions_beside,
+    HANDED, Origin, SessionInfo, forget_session, in_words, is_full, load_session, no_room,
+    no_way_in, now_ms, open_log, save_session, session_dir, sessions_beside,
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
@@ -136,7 +138,7 @@ pub struct Agent {
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::UnboundedReceiver<Happened>,
     /// What it wants of other sessions, and what it hears from them.
-    pub wants: mpsc::UnboundedReceiver<Errand>,
+    pub wants: mpsc::UnboundedReceiver<Want>,
     pub words: mpsc::UnboundedSender<Word>,
 }
 
@@ -256,7 +258,7 @@ struct Engine {
     waiting_subs: Vec<(String, AgentSpec)>,
     /// What is wanted of other sessions right now.
     errands: Vec<AgentSpec>,
-    wants: mpsc::UnboundedSender<Errand>,
+    wants: mpsc::UnboundedSender<Want>,
     count: u64,
     files: Files,
     /// The model's commands, which wait until the files are copied.
@@ -591,7 +593,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     core.recall_usage(match (ledger, &known) {
         (Some(l), _) => l,
         (None, known) => Ledger {
-            partly: known.is_some(),
+            // What it used for the one that handed it off is counted there.
+            partly: known.is_some() && old.origin.how != HANDED,
             ..Ledger::default()
         },
     });
@@ -613,8 +616,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         Origin {
             from: s.maker,
             how: if beside { s.side } else { "agent".to_owned() },
-            at: old.origin.at,
-            again: old.origin.again,
+            ..old.origin
         }
     };
     // The session it is beside said these.
@@ -745,10 +747,8 @@ impl Engine {
         self.finish_files(&mut inbox).await;
         self.sessions.clear();
         for s in &self.subs {
-            let id = s.core.session.as_str().into();
-            // It doesn't answer any more if this is its end.
-            let gone = self.runtime.client.delete_session(&id);
-            let _ = timeout(SLOW, gone).await;
+            // Each stays a session, with what it said.
+            self.keep_sub(s);
         }
         self.runtime.stop().await;
         commands.close();
@@ -980,8 +980,12 @@ impl Engine {
             let Some(s) = self.subs.get_mut(i) else {
                 return;
             };
+            let was = (s.core.mode, s.core.permissions);
             s.core.follow(&self.core, &mut fx);
             s.core.heed(&self.core, &mut fx);
+            if was != (s.core.mode, s.core.permissions) {
+                s.core.push_mode(&mut fx);
+            }
             let who = s.core.session.clone();
             Box::pin(self.apply(&who, fx)).await;
         }
@@ -1062,6 +1066,9 @@ impl Engine {
         }
         for c in fx.calls {
             self.call(who, c).await;
+        }
+        if !mine {
+            self.mind_record(who, &fx.events);
         }
         for e in fx.events {
             if self.writes.on()
@@ -1171,26 +1178,13 @@ impl Engine {
 
     fn save(&mut self) {
         let core = &self.core;
-        let using = core.own_model();
         let info = SessionInfo {
-            id: core.session.clone(),
-            cwd: core.ground.cwd.clone(),
-            about: core.ground.about.clone().unwrap_or_default(),
-            title: core.title.clone(),
-            model: using.model,
-            effort: using.effort,
-            mode: core.mode,
-            permissions: Some(core.permissions),
-            rules: core.own_rules(),
             goal: core.open_goal().to_owned(),
             used: self.used,
             created: self.created,
-            named: core.named,
-            hears: core.hears.clone(),
             agent: self.agent.clone(),
-            profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
-            damaged: None,
+            ..record_of(core)
         };
         match save_session(&core.opts.home, &info) {
             Ok(()) => self.unkept = false,
@@ -1412,12 +1406,6 @@ fn give_back() {
         // SAFETY: it only gives pages back that hold nothing, and any thread may call it.
         unsafe { malloc_trim(0) };
     }
-}
-
-/// Asks for something whose answer nobody waits for.
-fn ask_only(client: &Client, method: &'static str, session: &str) {
-    let (client, params) = (client.clone(), json!({"sessionId": session}));
-    tokio::spawn(async move { ask(&client, method, params).await });
 }
 
 /// Deletes sessions with all that was said in them, and gives those that couldn't be with the

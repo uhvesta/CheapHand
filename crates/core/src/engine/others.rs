@@ -6,7 +6,7 @@ use cheaphand_protocol::{Event, Keep, Verdict};
 use serde_json::Value;
 
 use super::Engine;
-use crate::between::{Errand, Word};
+use crate::between::{Errand, Want, Word};
 use crate::core::{AgentSpec, JobDone};
 
 impl Engine {
@@ -31,7 +31,7 @@ impl Engine {
             todo: None,
         };
         self.errands.push(spec);
-        let _ = self.wants.send(e);
+        let _ = self.wants.send(Want::Errand(e));
     }
 
     /// Passes on what the agent says of its item of the todo tree.
@@ -40,11 +40,11 @@ impl Engine {
             call: call.clone(),
             ..AgentSpec::default()
         });
-        let _ = self.wants.send(Errand {
+        let _ = self.wants.send(Want::Errand(Errand {
             call,
             todo: Some(said),
             ..Errand::default()
-        });
+        }));
     }
 
     pub(super) async fn word(&mut self, w: Word) {
@@ -64,6 +64,7 @@ impl Engine {
                         call,
                         child: session,
                         title,
+                        handed: false,
                     });
                 }
                 let d = JobDone {
@@ -80,6 +81,8 @@ impl Engine {
                     self.save();
                 }
             }
+            Word::Says { text } => self.with_core(|c, now, fx| c.hear(text, now, fx)).await,
+            Word::Release { session } => self.release(session),
             Word::Told {
                 session,
                 title,

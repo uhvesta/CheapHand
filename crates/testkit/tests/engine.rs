@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use cheaphand_core::text::paste_block;
-use cheaphand_core::{Start, load_session};
+use cheaphand_core::{HANDED, Start, Want, Word, list_sessions, load_session};
 use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions,
 };
@@ -1965,4 +1965,102 @@ async fn what_was_said_is_there_where_the_folder_cant_be_entered() {
     s.until(|e| matches!(e, Event::Answer { text } if text == "Two."))
         .await;
     s.close().await;
+}
+
+/// The sessions that agents handed something off to.
+fn handed(w: &World) -> Vec<cheaphand_core::SessionInfo> {
+    let mut all = list_sessions(&w.path("home"));
+    all.retain(|s| s.origin.how == HANDED);
+    all
+}
+
+/// Once it has given its result, an engine of its own goes on with it, also while the one that
+/// handed it off is at work.
+#[tokio::test]
+async fn what_was_handed_off_goes_on_by_itself() {
+    let w = world!(
+        Script::new([
+            hand_on("Count the words."),
+            says("Counted."),
+            says("eight, sorry")
+        ])
+        .when("You are a sub-agent", [bash("echo 7"), says("seven")])
+    );
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    let [child] = &handed(&w)[..] else {
+        panic!("{:?}", handed(&w))
+    };
+    let call = started(&s).remove(0).1;
+    assert_eq!(
+        (child.title.as_str(), &child.origin.from, &child.origin.call),
+        ("Count the words.", &s.agent.id, &call)
+    );
+    let told = Event::Child {
+        call,
+        child: child.id.clone(),
+        title: child.title.clone(),
+        handed: true,
+    };
+    assert!(s.seen.iter().any(|h| h.event == told), "{}", s.told());
+
+    let session = child.id.clone();
+    let _ = s.agent.words.send(Word::Release {
+        session: session.clone(),
+    });
+    let gone = Want::Gone {
+        session: session.clone(),
+    };
+    assert_eq!(s.agent.wants.recv().await, Some(gone));
+    let mut own = w
+        .open_with(Start {
+            resume: session,
+            ..w.begin()
+        })
+        .await;
+    own.turn("really?").await;
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(last.contains("seven") && last.contains("really?"), "{last}");
+    assert!(!last.contains("You are a sub-agent"), "{last}");
+    assert_eq!(handed(&w).len(), 1, "it is still known where it came from");
+}
+
+/// The end of a session ends the work it handed off, and what was said there stays.
+#[tokio::test]
+async fn what_was_at_work_when_its_session_ended_can_go_on() {
+    let w = world!(
+        Script::new([hand_on("Count the words."), says("I was stopped.")])
+            .when("You are a sub-agent", [bash("echo 7; sleep 20")])
+    );
+    let mut s = w.open().await;
+    s.say("split it");
+    s.until(|e| matches!(e, Event::ToolOutput { .. })).await;
+    s.close().await;
+    let mut own = w
+        .open_with(Start {
+            resume: handed(&w)[0].id.clone(),
+            ..w.begin()
+        })
+        .await;
+    own.turn("go on").await;
+    let last = w.model.asked().last().unwrap().to_string();
+    assert!(
+        last.contains("sleep 20") && last.contains("go on"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn what_failed_before_it_said_anything_is_forgotten() {
+    let w = world!(
+        Script::new([hand_on("Count the words."), says("It failed.")])
+            .when("You are a sub-agent", [Say::fails(402, "Nothing left")])
+    );
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    let Some(Want::Gone { session }) = s.agent.wants.recv().await else {
+        panic!("{}", s.told())
+    };
+    assert!(handed(&w).is_empty());
+    assert!(!w.path("home/sessions").join(session).exists());
 }

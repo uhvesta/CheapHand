@@ -161,6 +161,7 @@ fn made(call: &str, session: &str, title: &str) -> Event {
         call: call.into(),
         child: session.into(),
         title: title.into(),
+        handed: false,
     }
 }
 

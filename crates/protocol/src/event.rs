@@ -456,11 +456,14 @@ pub enum Event {
     Heard,
     /// The model broke off and is asked again: what it had written of its answer is void.
     Again,
-    /// The call `call` of the `agent` tool started the session `child`, which goes its own way.
+    /// The call `call` of the `agent` tool started the session `child`, which goes its own way. With
+    /// `handed` it works for this one until it has given its result, and what it does comes here too.
     Child {
         call: String,
         child: String,
         title: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
     },
     /// A message that the agent of another session sent, because its user asked for it.
     Told {

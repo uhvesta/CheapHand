@@ -46,7 +46,7 @@ mod turns;
 mod worktree;
 
 pub use crate::core::{item_path, keep_draft, said_path};
-pub use between::{Errand, Word, conversation_path};
+pub use between::{Errand, Want, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{
@@ -84,7 +84,7 @@ pub use spaces::{
     drop_empty_space, losses, make_item_space, make_space, remove_space, space_of, spaces_left,
 };
 pub use store::{
-    Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
-    put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
+    HANDED, Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms,
+    open_log, put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
 };
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

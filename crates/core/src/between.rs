@@ -29,6 +29,16 @@ pub struct Errand {
     pub todo: Option<Value>,
 }
 
+/// What a session's engine has for whoever runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Want {
+    Errand(Errand),
+    /// It let go of a session that worked for it, and another engine can go on with that.
+    Gone {
+        session: String,
+    },
+}
+
 /// What a session is for in the todo tree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum ForItem {
@@ -52,6 +62,10 @@ pub enum Word {
     },
     /// Something about its work changed, which it is told with the next message.
     Heard { text: String },
+    /// Something that its agent hears at once, in a turn of its own if there is none.
+    Says { text: String },
+    /// The user goes on by itself with this session, which worked for it.
+    Release { session: String },
     /// A message that another session's agent sent.
     Told {
         session: String,

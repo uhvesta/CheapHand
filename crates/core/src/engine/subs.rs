@@ -1,37 +1,47 @@
-//! Sub-agents: sessions of their own on the same runtime, with the same shell.
+//! Sub-agents: sessions of their own on the same runtime, with the same shell, for as long as they
+//! work for the one that handed something off to them.
 
 use cheaphand_protocol::{Command, Event, Happened};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{Engine, ask_only};
+use super::Engine;
 use crate::between::ForItem;
 use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
-use crate::store::session_dir;
+use crate::store::now_ms;
 use crate::text::first_line;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
 /// its own doesn't count, or six that each hand something on would wait for ever.
 const MOST: usize = 6;
 
-/// How many that are done can still be talked to. Of others only what was said stays.
+/// How many that are done stay here, where they can be talked to at once. Others go on by an engine
+/// of their own.
 const KEPT: usize = 12;
 
 pub(super) struct Sub {
     pub core: Core,
     /// The session that asked for it, and how many levels it is below the main one.
-    parent: String,
+    pub parent: String,
     depth: u64,
-    spec: AgentSpec,
+    pub spec: AgentSpec,
     from: Instant,
+    /// When it was begun, and last used.
+    pub created: u64,
+    pub used: u64,
     answer: String,
     pub commands: u64,
     /// How it ended, once it has, and whether well.
     ended: Option<(String, bool)>,
     /// Whoever started it has its answer. It goes on only if somebody talks to it.
     told: bool,
+    /// It said or did something, and its last turn went wrong.
+    pub said: bool,
+    pub failed: bool,
+    /// It is let go of once its turn is over.
+    pub leaves: bool,
     /// Its name among what runs in the background, if whoever started it goes on meanwhile.
     pub task: Option<String>,
 }
@@ -77,8 +87,6 @@ impl Engine {
         let depth = self.depth_of(parent) + 1;
         let nests = depth < self.c.agent_depth;
         let opts = CoreOptions {
-            // Its files go inside the main session's folder.
-            home: session_dir(&self.core.opts.home, &self.core.session),
             role: of_child(kind.as_ref()),
             agents: nests,
             questions: false,
@@ -92,6 +100,7 @@ impl Engine {
         };
         let mut core = Core::new(opts, Uuid::new_v4().to_string(), false);
         core.sizes = self.core.sizes.clone();
+        core.title = first_line(&spec.task, 60);
         core.model = kind
             .map(|k| k.model)
             .filter(|m| !m.is_empty())
@@ -113,18 +122,25 @@ impl Engine {
         );
         let who = core.session.clone();
         let (call, background) = (spec.call.clone(), spec.background);
-        self.subs.push(Sub {
+        let sub = Sub {
             core,
             parent: parent.to_owned(),
             depth,
             spec,
             from: Instant::now(),
+            created: now_ms(),
+            used: now_ms(),
             answer: String::new(),
             commands: 0,
             ended: None,
             told: false,
+            said: false,
+            failed: false,
+            leaves: false,
             task: None,
-        });
+        };
+        self.hand_off(&sub);
+        self.subs.push(sub);
         Box::pin(self.apply(&who, fx)).await;
         if background {
             self.sub_goes_on(&call).await;
@@ -188,7 +204,7 @@ impl Engine {
     pub(super) async fn say_to_sub(&mut self, call: &str, text: String) {
         let Some(who) = self.sub_of(call) else {
             return self.tell(Event::error(
-                "That sub-agent can't be talked to any more.".to_owned(),
+                "It goes on in a session of its own now. Open that one to write in it.".to_owned(),
             ));
         };
         let c = Command::Prompt { text, queue: false };
@@ -257,8 +273,8 @@ impl Engine {
         .await;
     }
 
-    /// Passes on what happened in a session: the main one's events as they are, and of a
-    /// sub-agent's those that say what it does.
+    /// Passes on what happened in a session: the main one's events as they are, and those of a
+    /// sub-agent with the call that started it.
     pub(super) fn show(&mut self, who: &str, e: Event) {
         if who == self.core.session {
             return self.tell(e);
@@ -267,32 +283,27 @@ impl Engine {
             return;
         };
         match &e {
-            Event::Answer { text } => s.answer.clone_from(text),
+            // The server says when one is over.
+            Event::Stopped => return,
+            Event::Busy => s.failed = false,
+            Event::Delta { .. } | Event::ToolStart { .. } => s.said = true,
+            Event::Answer { text } => {
+                s.said = true;
+                s.answer.clone_from(text);
+            }
             Event::Idle { aborted } => {
                 let how = if *aborted { "stopped" } else { "done" };
                 s.ended.get_or_insert((how.to_owned(), !aborted));
             }
             Event::Error { text, .. } => {
+                s.failed = true;
                 // Its session didn't open, or the model failed.
                 if s.answer.is_empty() {
                     s.answer.clone_from(text);
                 }
                 s.ended.get_or_insert(("failed".to_owned(), false));
             }
-            Event::User { .. }
-            | Event::Delta { .. }
-            | Event::Thinking { .. }
-            | Event::Busy
-            | Event::ToolStart { .. }
-            | Event::ToolOutput { .. }
-            | Event::ToolEnd { .. }
-            | Event::Writing { .. }
-            | Event::Wrote { .. }
-            | Event::Permission { .. }
-            | Event::Settled { .. }
-            | Event::Note { .. }
-            | Event::ContextEdited { .. } => {}
-            _ => return,
+            _ => {}
         }
         let _ = self.out.send(Happened {
             agent: Some(s.spec.call.clone()),
@@ -314,7 +325,6 @@ impl Engine {
             let why = format!("stopped, since the sub-agent above {how}");
             self.stop_below(who.clone(), Some(spec.call.clone()), &why, true);
             if how == "failed" {
-                self.subs.retain(|s| s.core.session != who);
                 self.let_go_of(&who);
             } else {
                 self.rest(&who);
@@ -339,11 +349,13 @@ impl Engine {
             }
         }
         while self.subs.iter().filter(|s| !s.works()).count() > KEPT {
-            let Some(at) = self.subs.iter().position(|s| !s.works()) else {
+            let Some(s) = self.subs.iter().find(|s| !s.works()) else {
                 break;
             };
-            let s = self.subs.remove(at);
-            self.let_go_of(&s.core.session);
+            self.let_go_of(&s.core.session.clone());
+        }
+        while let Some(s) = self.subs.iter().find(|s| s.leaves && !s.works()) {
+            self.let_go_of(&s.core.session.clone());
         }
         while self.at_work() < MOST {
             // The deepest first: what is begun ends before more is begun.
@@ -359,7 +371,7 @@ impl Engine {
     }
 
     /// Its turn is over, but it can still be talked to.
-    fn rest(&mut self, session: &str) {
+    pub(super) fn rest(&mut self, session: &str) {
         self.drop_jobs(session);
         self.held.retain(|h| h.0 != session);
         self.tools.clear(session);
@@ -367,9 +379,10 @@ impl Engine {
     }
 
     fn let_go_of(&mut self, session: &str) {
-        self.rest(session);
-        self.sessions.remove(session);
-        ask_only(&self.runtime.client, "session.delete", session);
+        if let Some(at) = self.subs.iter().position(|s| s.core.session == session) {
+            let s = self.subs.remove(at);
+            self.part_with(&s);
+        }
     }
 
     pub(super) fn stop_subs(&mut self, why: &str) {
@@ -390,7 +403,7 @@ impl Engine {
                 s.parent == who && !s.told && (all || agent.is_some() || s.task.is_none())
             }) {
                 let s = self.subs.remove(at);
-                self.let_go_of(&s.core.session);
+                self.part_with(&s);
                 let ms = s.from.elapsed().as_millis() as u64;
                 ends.push((agent.clone(), s.spec.call.clone(), ms));
                 above.push((s.core.session, Some(s.spec.call)));

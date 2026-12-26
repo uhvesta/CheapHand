@@ -13,21 +13,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::write_whole;
 
+/// How a session came about that an agent handed something off to.
+pub const HANDED: &str = "handed";
+
 /// How a session came from another one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork`, `rewind`, `agent` for one that the agent of that session started, `copilot` for a copy of
-    /// one of Copilot CLI, or the kind of a
-    /// chat beside it, such as `side` or `intent`.
+    /// `fork`, `rewind`, `agent` for one that the agent of that session started because its user
+    /// asked for it, `handed` for one that it handed something off to, `copilot` for a copy of one of
+    /// Copilot CLI, or the kind of a chat beside it, such as `side` or `intent`.
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
     /// For a chat beside a session, the one that it goes on from since a rewind.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub again: String,
+    /// The call that handed it off.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub call: String,
 }
 
 impl Origin {
@@ -35,7 +41,7 @@ impl Origin {
     pub fn is_beside(&self) -> bool {
         !matches!(
             self.how.as_str(),
-            "" | "fork" | "rewind" | "agent" | crate::elsewhere::FROM_CLI
+            "" | "fork" | "rewind" | "agent" | HANDED | crate::elsewhere::FROM_CLI
         )
     }
 
@@ -67,6 +73,7 @@ impl Origin {
             },
             at,
             again: if beside && rewind { id } else { String::new() },
+            call: String::new(),
         }
     }
 }
@@ -239,6 +246,7 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
             how,
             at: word("at"),
             again: word("again"),
+            call: word("call"),
         },
         damaged: Some(path),
         ..SessionInfo::default()
