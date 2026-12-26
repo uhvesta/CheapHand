@@ -48,6 +48,9 @@ pub struct SessionEntry {
     /// The machine that it is on, which a front end that knows several fills in.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub host: String,
+    /// The item of the todo tree that it works on, or 0.
+    #[serde(skip_serializing_if = "crate::about::is_none")]
+    pub item: u64,
     #[serde(skip_serializing_if = "About::is_empty")]
     pub about: About,
 }
@@ -105,6 +108,10 @@ pub struct OpenSession {
     /// there is opens again.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub beside: String,
+    /// The item of the todo tree whose session it is to be: the one that there is, or a new one. Its
+    /// planning chat is opened `beside` it, by [`crate::item_name`].
+    #[serde(skip_serializing_if = "crate::about::is_none")]
+    pub item: u64,
     /// What for: `side` for questions, `intent` to work out what the user wants of that session.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub side: String,

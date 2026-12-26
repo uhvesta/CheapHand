@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Why;
+
 /// Where a session stands, as its owner says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +84,9 @@ pub struct Review {
     /// Nobody has looked at it since.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new: bool,
+    /// Its user is through with it as it was sent then, in milliseconds of Unix time.
+    #[serde(skip_serializing_if = "is_none")]
+    pub dealt: u64,
 }
 
 /// A change as it is sent for review.
@@ -266,13 +271,16 @@ pub struct About {
     pub unread: u64,
     #[serde(skip_serializing_if = "is_none")]
     pub turns: u64,
+    /// What its agent came to when it worked by itself, until its user has seen it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<Box<Why>>,
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
-fn is_none(n: &u64) -> bool {
+pub(crate) fn is_none(n: &u64) -> bool {
     *n == 0
 }
 
@@ -373,7 +381,7 @@ impl About {
             }
             AboutChange::Unread { on } => {
                 if !on {
-                    (self.unread, self.turns) = (0, 0);
+                    (self.unread, self.turns, self.says) = (0, 0, None);
                 } else if self.unread == 0 {
                     self.unread = now;
                 }
@@ -383,6 +391,13 @@ impl About {
                 let all = self.attachments.iter_mut().filter(|a| a.id == id);
                 for r in all.filter_map(|a| a.review.as_mut()) {
                     r.new = false;
+                }
+                return Ok(());
+            }
+            AboutChange::Dealt { id } => {
+                let all = self.attachments.iter_mut().filter(|a| a.id == id);
+                for r in all.filter_map(|a| a.review.as_mut()) {
+                    (r.new, r.dealt) = (false, r.sent);
                 }
                 return Ok(());
             }
@@ -468,6 +483,10 @@ pub enum AboutChange {
     },
     /// The review with this id was opened.
     Looked {
+        id: u64,
+    },
+    /// Its user is through with the review, until it is sent again.
+    Dealt {
         id: u64,
     },
     Tag {
