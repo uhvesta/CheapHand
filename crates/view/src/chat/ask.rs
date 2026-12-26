@@ -110,6 +110,10 @@ pub enum Ask {
         on: bool,
         force: bool,
     },
+    /// Goes on with a session that went to another machine, as it was then.
+    Back {
+        session: String,
+    },
     /// What would be lost with a session.
     Losses {
         session: String,
@@ -174,6 +178,7 @@ impl Ask {
         match self {
             Self::Unread { session, .. }
             | Self::Archive { session, .. }
+            | Self::Back { session }
             | Self::Losses { session, .. }
             | Self::Delete { session } => Some(session),
             _ => None,
@@ -229,6 +234,7 @@ impl Ask {
                 "session.archive",
                 json!({"session": session, "on": on, "force": force}),
             ),
+            Self::Back { session } => ("move.back", json!({"session": session})),
             Self::Losses { session, .. } => ("session.losses", json!({"sessions": [session]})),
             Self::Delete { session } => (
                 "session.delete",
@@ -427,6 +433,10 @@ impl Chat {
             Ask::Archive {
                 session, title, on, ..
             } => self.archived(session, title, on, &read(v)?),
+            Ask::Back { session } => {
+                self.open(&session);
+                self.later = Some("This is the session as it was when it went. The other one goes its own way from there.".to_owned());
+            }
             Ask::Losses { session, title } => self.offer_delete(session, &title, &read(v)?),
             Ask::Delete { session } => self.deleted(&session),
             Ask::Set {

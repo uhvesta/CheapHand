@@ -12,8 +12,9 @@ use crate::menu::{Item, Menu, Pick};
 
 /// Commands that a chat beside a session has no use for.
 pub(super) const OF_A_SESSION: &[&str] = &[
-    "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "intent",
-    "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "intents", "inbox",
+    "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "move",
+    "intent", "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "intents",
+    "inbox",
 ];
 
 impl Chat {
@@ -133,7 +134,8 @@ impl Chat {
             return Some("fill in the intent of this session from what the two of you found out");
         }
         if !self.is_beside() {
-            return Some(b.about);
+            // Nothing tells of what is off until somebody turns it on.
+            return (b.name != "move" || self.can_move()).then_some(b.about);
         }
         match b.name {
             "new" => Some("begin another chat; this one stays among the earlier ones"),

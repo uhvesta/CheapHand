@@ -3,6 +3,7 @@
 
 mod beside;
 mod between;
+mod carry;
 mod files;
 mod folder;
 mod handed;
@@ -26,7 +27,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cheaphand_core::{Env, end_leftovers, make_home, own_env, sweep_output};
+use cheaphand_core::{Env, end_leftovers, make_home, own_env, sweep_moves, sweep_output};
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
 use rustix::process::{setsid, umask};
@@ -197,6 +198,7 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     let home = s.home.clone();
     tokio::task::spawn_blocking(move || {
         sweep_output(&home);
+        sweep_moves(&home);
         sweep_received(&home);
     });
     let mut signals = Vec::new();

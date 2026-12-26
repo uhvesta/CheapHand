@@ -2,6 +2,7 @@
 //! runs. Every front end is such a client.
 
 mod asks;
+mod carry;
 mod far;
 mod fleet;
 mod known;
@@ -33,6 +34,7 @@ use crate::far::{After, Asks, Lost};
 use crate::wire::{Link, Shared, Wire, run_far, run_here};
 
 pub use asks::{ASKS, Asking, Hush, Kind as Asked, Question, pass_on};
+pub use carry::{Arrived, NotMoved, Stop};
 pub use far::{BRIDGE, Far, Host, NoHost, OWN_SETTINGS, Own, Place};
 pub use fleet::{Fleet, Need, News, Told};
 pub use names::ssh_names;
@@ -115,7 +117,10 @@ pub struct Client {
 }
 
 fn gone() -> RpcError {
-    RpcError::failed("The server is gone.")
+    RpcError {
+        code: RpcError::GONE,
+        message: "The server is gone.".to_owned(),
+    }
 }
 
 /// Connects if a server is there.

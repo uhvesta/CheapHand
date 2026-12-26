@@ -3,6 +3,7 @@
 
 pub(crate) mod ask;
 mod beside;
+pub(crate) mod carry;
 mod events;
 mod extras;
 pub(crate) mod kinds;
@@ -22,13 +23,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cheaphand_protocol::{
-    AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, KindsView, McpServer,
+    AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, Haul, KindsView, McpServer,
     ModelInfo, OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
     SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
 };
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
 use self::ask::Ask;
+use self::carry::CarryWish;
 use self::line::Own;
 pub use self::line::{Waiting, When, Which};
 use self::models::Choosing;
@@ -86,6 +88,8 @@ pub enum Effect {
     Intents(Wish),
     /// Show what waits for the user.
     Inbox,
+    /// Something for moving a session to another machine.
+    Carry(CarryWish),
 }
 
 /// How the user leaves.
@@ -350,6 +354,11 @@ pub struct Chat {
     /// It has a page for the settings, so that no list of them has to come up.
     pub has_page: bool,
 
+    /// A session that is to go to another machine, while the user is asked about it, and one that is
+    /// on its way.
+    haul: Option<Haul>,
+    trek: Option<carry::Trek>,
+
     effects: Vec<Effect>,
     keys: u64,
 }
@@ -494,6 +503,8 @@ impl Chat {
             keys_help: Vec::new(),
             unfolded: Vec::new(),
             has_page: false,
+            haul: None,
+            trek: None,
             effects: Vec::new(),
             keys: 0,
         }
@@ -1038,6 +1049,11 @@ impl Chat {
                 return self.fill(&t);
             }
             return self.effects.push(Effect::Beside(w));
+        }
+        if let Some(to) = self.moves_to().filter(|_| self.ended) {
+            let why = format!("The session is on its way to {to}. /move stop keeps it here.");
+            self.flash(why);
+            return self.fill(&t);
         }
         let c = if let Some(command) = t.strip_prefix("!!") {
             Command::Shell {

@@ -223,7 +223,7 @@ impl Around {
 }
 
 /// Whether what is at `path`, `own` from the top of its project, is a place with keys.
-fn is_kept(own: &str, path: &Path) -> bool {
+pub(crate) fn is_kept(own: &str, path: &Path) -> bool {
     if path.is_dir() {
         return Around::of(own).keeps;
     }

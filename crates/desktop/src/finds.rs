@@ -126,6 +126,9 @@ impl Desk {
             }
         }
         for b in builtins() {
+            if b.name == "move" && !self.can_move() {
+                continue;
+            }
             if b.name.starts_with(word) || slash.is_none() && begins(b.about, word) {
                 let go = Action::Command {
                     name: b.name.to_owned(),

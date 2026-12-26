@@ -21,6 +21,7 @@ use tca::{Effect, Reducer};
 
 use crate::aside::{Changed, Head, Page, PageOf, Palette, Purpose, Reading};
 use crate::beside::{Beside, Kid, What};
+use crate::carry::Carrying;
 use crate::changes::spot_of;
 use crate::drafts::{Drafts, Place};
 use crate::intents::{Deed, Plan};
@@ -122,6 +123,8 @@ pub struct Desk {
     pub palette: Option<Palette>,
     /// What is looked for among the archived sessions, while those are in view.
     pub archive: Option<String>,
+    /// A session on its way to another machine, and the one that it is to stand under there.
+    pub(crate) lands_under: Option<(String, String)>,
     /// The settings of this computer, by which the window looks whatever session is in view.
     pub own: Vec<SettingView>,
     /// The page with the settings is in view.
@@ -388,6 +391,8 @@ pub enum Action {
     Fleet(Fleet),
     /// Something about another machine.
     Far(String, News),
+    /// A session that goes to one.
+    Carry(Carrying),
     /// Shows only what is on this machine, or everything again.
     OnlyOn(String),
     /// Folds or opens a part or a session of the tree, or a part of the panel.
@@ -592,6 +597,7 @@ impl Desk {
             folds: 0,
             palette: None,
             archive: None,
+            lands_under: None,
             own: Vec::new(),
             settings: None,
             page: None,
@@ -1017,6 +1023,7 @@ impl Desking {
             Action::Link(l) => return self.link(d, "", l),
             Action::Far(machine, news) => return self.news(d, &machine, news),
             Action::Fleet(it) => return self.with_fleet(d, it),
+            Action::Carry(it) => return self.with_carry(d, it),
             Action::Intents(it) => return self.with_intents(d, it),
             Action::Places { last, names } => (d.last_on, d.ssh_names) = (last, names),
             Action::Answered {
@@ -2085,6 +2092,7 @@ impl Desking {
         let mut asks = Vec::new();
         let mut wanted = Vec::new();
         let mut machines = Vec::new();
+        let mut carries = Vec::new();
         let mut goes = Vec::new();
         let mut pulls = Vec::new();
         for t in &mut d.talks {
@@ -2102,6 +2110,7 @@ impl Desking {
                     Wish::Leave(how) => leaves.push((t.id, how)),
                     Wish::Beside(w) => wanted.push((t.id, w)),
                     Wish::Machine(w) => machines.push(w),
+                    Wish::Carry(w) => carries.push((t.id, w)),
                     Wish::Elsewhere { session, cwd, .. } => goes.push((session, cwd)),
                     Wish::Pull(url) => pulls.push(Action::OpenPull(url)),
                     Wish::PullChanges => pulls.push(Action::PullChanges),
@@ -2125,6 +2134,9 @@ impl Desking {
         for w in machines {
             let a = d.of_wish(w);
             out.push(self.act(d, a));
+        }
+        for (id, w) in carries {
+            out.push(self.wants_carry(d, id, w));
         }
         for (session, cwd) in goes {
             self.go(d, &session, &cwd);
@@ -2207,7 +2219,7 @@ impl Desking {
         Effect::future(listed).cancellable(id, true)
     }
 
-    fn list_all(&self, d: &Desk) -> Effect<Action> {
+    pub(crate) fn list_all(&self, d: &Desk) -> Effect<Action> {
         let others = d.machines.iter().map(|m| self.list(d, &m.name));
         let all = others.chain([self.list(d, "")]);
         Effect::merge(all.collect::<Vec<_>>())

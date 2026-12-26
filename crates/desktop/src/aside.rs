@@ -11,6 +11,7 @@ use cheaphand_view::{Body, Chat, Entry};
 use serde_json::Value;
 
 use crate::beside::Stands;
+use crate::carry::Carrying;
 use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::intents::Deed;
@@ -703,6 +704,11 @@ impl Desk {
                         Action::Palette(Some(Purpose::Move)),
                     ),
                     (
+                        "Move to another machine",
+                        "with its conversation and its code",
+                        Action::Carry(Carrying::Where(id.clone())),
+                    ),
+                    (
                         "Status",
                         "open, shelved or done",
                         Action::Palette(Some(Purpose::Stand)),
@@ -726,7 +732,11 @@ impl Desk {
                 let own = own
                     .iter()
                     .map(|(name, hint, go)| (*name, &**hint, go.clone()));
+                let went = self.entry_of(here).is_some_and(|s| s.about.went.is_some());
                 let mut out: Vec<_> = all;
+                if went || !self.can_move() {
+                    out.retain(|a| !matches!(a.2, Action::Carry(_)));
+                }
                 out.splice(1..1, own);
                 listed(out, &want)
             }

@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::{count, duration, first_line, tilde};
 use cheaphand_core::{
-    Kit, Start, describe_settings, is_agents_own, list_sessions, now_ms, set_setting, start,
-    system_prompt,
+    Kit, Start, describe_settings, is_agents_own, list_sessions, load_about, now_ms, set_setting,
+    start, system_prompt,
 };
 use cheaphand_protocol::{Command, Event, LONG};
 
@@ -47,6 +47,9 @@ pub(crate) fn sessions(h: &Here, all: bool) {
         );
         if let Some(path) = &s.damaged {
             put!("          {} can't be read", h.short(path));
+        }
+        if let Some(w) = load_about(&h.config.home, &s.id).went {
+            put!("          moved to {}", w.to);
         }
     }
     if !any {

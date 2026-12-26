@@ -503,6 +503,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let begun = known.is_none() || old.hears.is_empty();
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);
     core.hears = [s.hears, old.hears.clone()].concat();
+    core.came.clone_from(&old.came);
     core.model = model;
     core.effort = effort;
     core.sizes = load_sizes(&c.home);
@@ -1242,6 +1243,7 @@ impl Engine {
             goal: core.open_goal().to_owned(),
             used: self.used,
             created: self.created,
+            came: core.untold(),
             agent: self.agent.clone(),
             origin: self.origin.clone(),
             ..record_of(core)

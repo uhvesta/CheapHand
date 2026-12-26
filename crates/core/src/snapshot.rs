@@ -393,6 +393,85 @@ impl Shadow {
         })
     }
 
+    /// The repositories within, by their paths, which no copy has.
+    pub fn inner(&self) -> Result<Vec<String>, SnapError> {
+        let args = ["ls-files", "-z", "--others", "--exclude-standard"];
+        let all = self.git(&args, "")?;
+        let dirs = all.split('\0').filter_map(|p| p.strip_suffix('/'));
+        Ok(dirs.map(str::to_owned).collect())
+    }
+
+    /// Whether there is such a copy, at least its top.
+    pub fn has(&self, tree: &str) -> bool {
+        self.git(&["cat-file", "-e", tree], "").is_ok()
+    }
+
+    /// Whether a file is as a tree has it, also one that Git ignores.
+    pub fn is_at(&self, tree: &str, path: &str) -> bool {
+        let entry = self.git(&["ls-tree", "-z", tree, "--", path], "");
+        let entry = entry.unwrap_or_default();
+        let id = entry.split([' ', '\t']).nth(2).unwrap_or_default();
+        let own = match self.look(path) {
+            Some(m) if m.is_symlink() => return !id.is_empty(),
+            Some(_) => self.git(&["hash-object", "--no-filters", "--", path], ""),
+            None => return id.is_empty(),
+        };
+        own.is_ok_and(|o| o.trim() == id)
+    }
+
+    /// The files of a tree, by their paths.
+    pub fn files(&self, tree: &str) -> Result<Vec<String>, SnapError> {
+        let all = self.git(&["ls-tree", "-r", "-z", "--name-only", tree], "")?;
+        let all = all.split('\0').filter(|p| !p.is_empty());
+        Ok(all.map(str::to_owned).collect())
+    }
+
+    /// The same tree without these files.
+    pub fn without(&self, tree: &str, paths: &[String]) -> Result<String, SnapError> {
+        let index = self.dir.join("without-index");
+        let _ = fs::remove_file(&index);
+        self.git_at(&["read-tree", tree], "", Some(&index))?;
+        let remove = ["update-index", "-z", "--force-remove", "--stdin"];
+        self.git_at(&remove, &joined(paths), Some(&index))?;
+        let new = self.git_at(&["write-tree"], "", Some(&index))?;
+        let _ = fs::remove_file(&index);
+        Ok(new.trim().to_owned())
+    }
+
+    /// Writes what these trees hold into one file, but not what the objects `known` hold.
+    pub fn pack(&self, trees: &[&str], known: &[&str], to: &Path) -> Result<(), SnapError> {
+        let own = trees.iter().map(|t| format!("{t}\n"));
+        let known = known.iter().map(|t| format!("^{t}\n"));
+        let list: String = own.chain(known).collect();
+        let base = to.display().to_string();
+        let args = PACK.iter().copied();
+        let args: Vec<_> = args.chain(["--stdout"]).collect();
+        let out = File::create(to).map_err(io(to, "written"))?;
+        let mut cmd = Command::new("git");
+        cmd.args(&args)
+            .current_dir(&self.root)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(Stdio::piped())
+            .stdout(out)
+            .stderr(Stdio::piped());
+        run_with(cmd, list.as_bytes()).map_err(|why| SnapError::Git(base, why))
+    }
+
+    /// Takes in what [`Shadow::pack`] wrote elsewhere.
+    pub fn unpack(&self, from: &Path) -> Result<(), SnapError> {
+        let input = File::open(from).map_err(io(from, "read"))?;
+        let mut cmd = Command::new("git");
+        cmd.args(UNPACK)
+            .current_dir(&self.root)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(input)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        run_with(cmd, b"").map_err(|why| SnapError::Git("index-pack".to_owned(), why))
+    }
+
     /// Whether a folder on the way to `path` is a link now, so that what is there is another file.
     fn behind_link(&self, path: &str, known: &mut HashMap<String, bool>) -> bool {
         let Some((dir, _)) = path.rsplit_once('/') else {
@@ -598,6 +677,36 @@ impl Shadow {
             dir = d.parent();
         }
     }
+}
+
+/// What Git is asked with to write objects into one file, without what whoever reads it has.
+pub(crate) const PACK: [&str; 5] = [
+    "pack-objects",
+    "--revs",
+    "--thin",
+    "--delta-base-offset",
+    "-q",
+];
+/// And to take them in.
+pub(crate) const UNPACK: [&str; 3] = ["index-pack", "--stdin", "--fix-thin"];
+
+/// Runs Git with this on its input, and says why it failed.
+pub(crate) fn run_with(mut cmd: Command, input: &[u8]) -> Result<(), String> {
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("git can't be started: {e}"))?;
+    let mut stdin = child.stdin.take();
+    let out = std::thread::scope(|scope| {
+        scope.spawn(move || stdin.as_mut().map(|i| i.write_all(input)));
+        child.wait_with_output()
+    });
+    let out = out.map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let last = said.lines().rfind(|l| !l.trim().is_empty());
+    Err(first_line(last.unwrap_or("it failed"), 200))
 }
 
 /// Removes copies that are older than the last period.

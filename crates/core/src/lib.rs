@@ -1,5 +1,6 @@
 //! The agent: what it knows, decides and runs, without a front end.
 mod between;
+mod carry;
 mod checkout;
 mod config;
 mod core;
@@ -48,6 +49,10 @@ mod worktree;
 
 pub use crate::core::{BEGUN, DRAFT, above_path, aim_path, keep_draft, said_path};
 pub use between::{Errand, Want, Word, conversation_path};
+pub use carry::{
+    begin_part, drop_move, drop_moves, is_same, left_at, look, pack, place, read_parcel, room,
+    settle, sweep_moves, write_part,
+};
 pub use cheaphand_text as text;
 pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{

@@ -3,6 +3,7 @@
 
 mod about;
 mod api;
+mod carry;
 mod command;
 mod event;
 mod intents;
@@ -23,6 +24,10 @@ pub use api::{
     PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
     PullNote, Pulled, Reviewed, ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry,
     SkillList,
+};
+pub use carry::{
+    Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,
+    Placed, Plot, Room, RoomRoot, Take, Went,
 };
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{

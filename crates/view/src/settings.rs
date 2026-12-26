@@ -380,6 +380,11 @@ const MORE: &[(&str, &[Named])] = &[
                 "Other machines",
                 Some("Their sessions show beside those here."),
             ),
+            (
+                "move_sessions",
+                "Move sessions between machines",
+                Some("With their code, over ssh. It has to be on on both."),
+            ),
             ("notify_command", "Command for each notification", None),
             ("provider", "A model provider of your own", None),
             (

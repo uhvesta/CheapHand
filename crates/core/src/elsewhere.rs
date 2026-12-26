@@ -65,7 +65,7 @@ pub enum CantCopy {
 }
 
 /// Where the Copilot runtime, and so the CLI too, keeps its sessions.
-fn kept_in(env: &Env) -> PathBuf {
+pub(crate) fn kept_in(env: &Env) -> PathBuf {
     let own = env.get("COPILOT_HOME").filter(|h| !h.is_empty());
     let home = own.map(PathBuf::from).unwrap_or_else(|| {
         let user = env.get("HOME").map(String::as_str).unwrap_or("/");

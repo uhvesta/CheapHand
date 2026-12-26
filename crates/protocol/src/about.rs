@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Why;
+use crate::{Went, Why};
 
 /// Where a session stands, as its owner says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -295,6 +295,9 @@ pub struct About {
     /// An agent made it, and the user wrote in it all the same.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wrote: bool,
+    /// It goes on on another machine, and this is what stayed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub went: Option<Went>,
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,

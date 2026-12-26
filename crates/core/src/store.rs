@@ -114,6 +114,9 @@ pub struct SessionInfo {
     /// What its agent is to hear with the first message, while none was sent.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hears: String,
+    /// What its agent is to hear with the next message, since it came from another machine.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub came: String,
     #[serde(flatten)]
     pub origin: Origin,
     /// Its record, if that can't be read, and then little of the rest is known.

@@ -582,6 +582,7 @@ impl Engine {
             created: now_ms(),
             named: !b.rewind || core.named,
             hears: String::new(),
+            came: core.came.clone(),
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.copied(&core.session, b.rewind, at),

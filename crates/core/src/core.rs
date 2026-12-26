@@ -412,6 +412,8 @@ pub(crate) struct Core {
     pub ground: Ground,
     /// What the agent hears with the first message, while there was none.
     pub hears: String,
+    /// What it hears with the next one, since it came from another machine.
+    pub came: String,
     /// The user's messages with their ids, to go back to.
     pub points: Vec<Point>,
     /// Files that earlier turns changed, by the message each began with, to show on a resume.

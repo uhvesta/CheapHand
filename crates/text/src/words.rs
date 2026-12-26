@@ -84,6 +84,22 @@ pub fn plural(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
+/// An amount of data, such as `640 kB` or `1.2 GB`.
+pub fn bytes(n: u64) -> String {
+    let (unit, name) = match n {
+        0..1000 => return plural(n as usize, "byte"),
+        1000..1_000_000 => (1000, "kB"),
+        1_000_000..1_000_000_000 => (1_000_000, "MB"),
+        _ => (1_000_000_000, "GB"),
+    };
+    let (whole, tenth) = (n / unit, n % unit * 10 / unit);
+    if whole >= 10 || tenth == 0 {
+        format!("{whole} {name}")
+    } else {
+        format!("{whole}.{tenth} {name}")
+    }
+}
+
 /// `path` with the home directory written `~`.
 pub fn tilde(path: &str, home: &str) -> String {
     if home.len() < 2 {

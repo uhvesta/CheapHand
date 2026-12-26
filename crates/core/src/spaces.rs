@@ -54,7 +54,7 @@ const MADE: [&str; 20] = [
 ];
 const MADE_ENDS: [&str; 5] = [".pyc", ".o", ".log", ".class", ".egg-info"];
 
-fn spaces(home: &Path) -> PathBuf {
+pub(crate) fn spaces(home: &Path) -> PathBuf {
     // The way sessions' folders are written down: without links in it.
     let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
     home.join("spaces")
@@ -293,16 +293,15 @@ fn ignored(at: &Path) -> Vec<String> {
         "--ignored",
     ];
     let all = git(at, &args).unwrap_or_default();
-    let made = |p: &str| {
-        let name = p
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or_default();
-        MADE.contains(&name) || MADE_ENDS.iter().any(|e| name.ends_with(e))
-    };
     let all = all.lines().filter_map(|l| l.strip_prefix("!! "));
-    all.filter(|p| !made(p)).map(str::to_owned).collect()
+    all.filter(|p| !is_made(p)).map(str::to_owned).collect()
+}
+
+/// Whether a build or a package manager makes this again, by its name.
+pub(crate) fn is_made(path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    let name = path.rsplit('/').next().unwrap_or_default();
+    MADE.contains(&name) || MADE_ENDS.iter().any(|e| name.ends_with(e))
 }
 
 /// How many files are changed in a checkout, those of the repositories within included. Each of them
