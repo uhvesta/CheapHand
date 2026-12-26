@@ -169,7 +169,8 @@ impl Planner {
         self.from = begin(self.from, Some(self.at), count, shown as usize);
         let top = Rect::new(mid.x, mid.y, mid.width, shown);
         self.hits.extend(list.draw(buf, top, self.from, theme));
-        if mid.height < shown + 4 {
+        self.cut = mid.height < shown + 4;
+        if self.cut {
             return caret;
         }
         let y = mid.y + shown + 1;
@@ -178,7 +179,9 @@ impl Planner {
         let rest = Rect::new(mid.x, y + 2, mid.width, mid.bottom().saturating_sub(y + 2));
         let rest = inner(rest);
         let page = self.about_waiting(&w, rest.width as usize);
-        self.down = begin(self.down, None, page.len(), rest.height as usize);
+        let room = rest.height as usize;
+        self.down = begin(self.down, None, page.len(), room);
+        self.cut = self.down + room < page.len();
         self.hits.extend(page.draw(buf, rest, self.down, theme));
         caret
     }

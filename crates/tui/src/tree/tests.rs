@@ -729,6 +729,34 @@ fn a_question_is_answered_by_its_number_or_in_words() {
 }
 
 #[test]
+fn a_command_is_only_allowed_where_all_of_it_shows() {
+    let long: Vec<_> = (0..40).map(|n| format!("rm old/{n}")).collect();
+    let mut t = T::shop();
+    t.go_to("Refunds");
+    t.turns("Refunds", |i| {
+        let why = i.why.as_mut().unwrap();
+        (why.kind, why.text) = (WhyKind::Permission, long.join("\n"));
+    });
+    assert!(t.has("Enter shows all of it") && !t.has("Allow it once"));
+    t.press(KeyCode::Char('1'));
+    assert!(t.asked.iter().all(|a| a.0 != "session.answer"));
+    assert_eq!(t.last("session.open")["resume"], "Refunds");
+    // The chat has the question, with nothing of it left out, so it doesn't stand beside that too.
+    let asked = Event::Permission {
+        id: "q1".into(),
+        call: "c1".into(),
+        tool: "bash".into(),
+        detail: long.join("\n"),
+        why: String::new(),
+        suggest: Vec::new(),
+        edits: false,
+    };
+    t.p.happened("Refunds", &asked.into());
+    t.size = (130, 60);
+    assert!(t.has("rm old/39") && !t.has("wants to run"));
+}
+
+#[test]
 fn the_user_says_whether_it_is_done() {
     let mut t = T::shop();
     t.size.1 = 34;

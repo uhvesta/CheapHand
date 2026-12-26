@@ -516,13 +516,14 @@ pub(crate) fn within(s: &mut Screen, buf: &mut Buffer, area: Rect) -> Option<Pos
     }
     let own = Rect::new(0, 0, area.width, area.height);
     let mut part = Buffer::filled(own, Cell::default());
-    let at = s.draw(&mut part)?;
+    // A question has no caret, and shows all the same.
+    let at = s.draw(&mut part);
     for y in 0..area.height {
         for x in 0..area.width {
             buf[(area.x + x, area.y + y)] = part[(x, y)].clone();
         }
     }
-    Some(Position {
+    at.map(|at| Position {
         x: area.x + at.x,
         y: area.y + at.y,
     })

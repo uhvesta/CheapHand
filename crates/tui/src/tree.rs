@@ -127,6 +127,8 @@ pub(crate) struct Planner {
     entry: Option<Entry>,
     /// Which line of the inbox is chosen.
     at: usize,
+    /// More belongs to the question in view than shows.
+    cut: bool,
     /// The next `x` puts this session away.
     sure: Option<String>,
     /// All keys show.
@@ -172,6 +174,7 @@ impl Planner {
             back: View::Tree,
             talk: None,
             wanted: None,
+            cut: false,
             talks: 0,
             at_chat: false,
             entry: None,
@@ -763,7 +766,10 @@ impl Planner {
             return self.waits().map(|w| (&w.why, w.session.as_str()));
         }
         let i = self.chosen().filter(|i| i.stage == Stage::NeedsYou)?;
-        Some((i.why.as_ref()?, i.id.as_str()))
+        let why = i.why.as_ref()?;
+        // The chat beside an intent has its question.
+        let there = self.view == View::Intent && foot::is_asked(why.kind);
+        (!there).then_some((why, i.id.as_str()))
     }
 
     /// Answers the question in view with one of what there is to choose.
@@ -772,6 +778,13 @@ impl Planner {
             return;
         };
         let (session, question) = (session.to_owned(), why.id.clone());
+        if why.kind == WhyKind::Permission && nth == 0 && self.cut {
+            // Nobody allows what they haven't seen all of.
+            return match self.view {
+                View::Inbox => self.open_waiting(false),
+                _ => self.open_session(&session),
+            };
+        }
         let a = match (why.kind, why.choices.get(nth)) {
             (WhyKind::Question, Some(c)) => IntentAsk::Reply {
                 session,

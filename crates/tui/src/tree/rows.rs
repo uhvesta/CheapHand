@@ -325,6 +325,7 @@ impl Planner {
         // In a low window the last lines say the most.
         let most = (area.height as usize).saturating_sub(4);
         let skip = below.len().saturating_sub(most);
+        self.cut |= skip > 0;
         let height = (below.len() - skip) as u16;
         let y = area.bottom() - height;
         let foot = Rect::new(area.x, y, area.width, height);

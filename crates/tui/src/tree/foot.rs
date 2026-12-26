@@ -7,7 +7,7 @@ use crossterm::event::KeyCode;
 use super::entry::{Entry, Of};
 use super::page::{ACCENT, OK, Page, WARN, What, barred, keys};
 use super::{Planner, View};
-use crate::line::{FAINT, Ink, Line, Look, TEXT, fit, width_of, wrap};
+use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of, wrap};
 
 /// Most lines of what an agent says in the box above the keys.
 const SAID: usize = 4;
@@ -193,9 +193,16 @@ impl Planner {
     }
 
     /// The box with what the chosen intent waits for, in the tree and beside its chat.
-    pub(super) fn asks(&self, width: usize) -> Option<Page> {
-        let i = self.chosen().filter(|i| i.stage == Stage::NeedsYou)?;
-        let why = i.why.as_ref()?;
+    pub(super) fn asks(&mut self, width: usize) -> Option<Page> {
+        let mut cut = false;
+        let page = self.asked_page(width, &mut cut);
+        self.cut = cut;
+        page
+    }
+
+    fn asked_page(&self, width: usize, cut: &mut bool) -> Option<Page> {
+        let i = self.chosen()?;
+        let (why, _) = self.why()?;
         let look = if matches!(why.kind, WhyKind::SaysDone | WhyKind::AllDone) {
             OK
         } else {
@@ -228,14 +235,21 @@ impl Planner {
             } else {
                 SAID
             };
-            if said.len() > most {
+            *cut = said.len() > most;
+            if *cut {
                 said.truncate(most);
                 let last = fit(&said[most - 1].text(), inner - 1);
                 said[most - 1] = Line::of(last.trim_end_matches('…').to_owned() + "…", TEXT);
             }
             p.lines.extend(said);
         }
-        p.take(choices(why, inner), 0);
+        if *cut && why.kind == WhyKind::Permission {
+            let mut l = Line::of("Enter", ACCENT.bold());
+            l.add(" shows all of it", QUIET);
+            p.add(l, What::Key(KeyCode::Enter));
+        } else {
+            p.take(choices(why, inner), 0);
+        }
         Some(barred(p, look))
     }
 }
