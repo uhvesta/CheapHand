@@ -14,9 +14,9 @@ use cheaphand_desktop::look::{Assets, fonts};
 use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened, Haul,
     ItemChange, KindsView, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind,
-    SettingView, SettingsView, Standing, Stands, Thread, Todo, addressed, item_named,
+    SettingView, SettingsView, Standing, Stands, Take, Thread, Todo, addressed, item_named,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -75,6 +75,9 @@ pub struct Outside {
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
     pub todo: Mutex<Todo>,
+    /// The session that is to go, which was asked for last, and what was done with it.
+    pub haul: Mutex<Haul>,
+    pub hauled: Mutex<Vec<String>>,
     tell: Mutex<Option<Sender<Action>>>,
     now: AtomicU64,
     opened: AtomicU64,
@@ -381,6 +384,31 @@ impl Server for Seen {
         };
         whole(&self.asked).push((method.to_owned(), params));
         Box::pin(async move { answer })
+    }
+
+    fn weigh(&self, from: &str, to: &str, take: Take) -> BoxFuture<Result<Haul, String>> {
+        whole(&self.hauled).push(format!("weigh {} {from} > {to}", take.session));
+        let mut h = whole(&self.haul);
+        (h.from, h.to) = (from.into(), to.into());
+        h.going.session.clone_from(&take.session);
+        for (s, id) in h.going.sessions.iter_mut().zip([&take.session]) {
+            s.id.clone_from(id);
+        }
+        h.take = take;
+        let h = h.clone();
+        Box::pin(async move { Ok(h) })
+    }
+
+    fn carry(&self, talk: u64, h: Haul, _: Sender<Action>) -> BoxFuture<()> {
+        let files = h.take.files.join(" ");
+        let line = format!("carry {} {talk} {files}", h.take.session);
+        whole(&self.hauled).push(line);
+        *whole(&self.haul) = h;
+        Box::pin(std::future::ready(()))
+    }
+
+    fn stop_carry(&self) {
+        whole(&self.hauled).push("stop".into());
     }
 }
 

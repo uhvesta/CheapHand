@@ -106,6 +106,12 @@ impl Desk {
     /// Puts the list of one machine among the others: the ones used last come first, by the clock
     /// here.
     pub(crate) fn listed_on(&mut self, machine: &str, new: Vec<SessionEntry>, now: u64) {
+        // Of one that was moved the live one counts, and what stayed only where that isn't known.
+        let live = |s: &&SessionEntry| s.about.went.is_none();
+        let came: Vec<_> = new.iter().filter(live).map(|s| s.id.clone()).collect();
+        let stayed =
+            |s: &SessionEntry| s.host != machine && s.about.went.is_some() && came.contains(&s.id);
+        self.sessions.retain(|s| !stayed(s));
         let taken = |id: &str| {
             let other = |s: &&SessionEntry| s.host != machine && s.id == id;
             self.sessions.iter().any(|s| other(&s))
@@ -113,7 +119,10 @@ impl Desk {
         let mut new: Vec<_> = new
             .into_iter()
             // The same folder reached in two ways has the same sessions.
-            .filter(|s| !s.left && (machine.is_empty() || !taken(&s.id)))
+            .filter(|s| {
+                let first = machine.is_empty() && s.about.went.is_none();
+                !s.left && (first || !taken(&s.id))
+            })
             .collect();
         for s in &mut new {
             machine.clone_into(&mut s.host);
@@ -313,7 +322,8 @@ impl Desking {
                     .collect();
                 let more = self.keep_list(&all);
                 self.take_list(d, &all, None);
-                return more;
+                // Of one that was moved there, what stayed counts again.
+                return Effect::merge([more, self.list_all(d)]);
             }
             Fleet::Rename(name) => {
                 let more = self.with_fleet(d, Fleet::Remove(name.clone()));

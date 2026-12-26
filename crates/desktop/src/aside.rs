@@ -11,6 +11,7 @@ use cheaphand_view::{Body, Chat, Entry};
 use serde_json::Value;
 
 use crate::beside::{Stands, What};
+use crate::carry::Carrying;
 use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::machines::short;
@@ -677,7 +678,7 @@ impl Desk {
             Purpose::Row => {
                 let (id, cwd) = (here.clone(), self.entry_of(here).map(|s| s.cwd.clone()));
                 let unread = self.entry_of(here).is_some_and(|s| s.about.unread > 0);
-                let all = vec![
+                let mut all = vec![
                     (
                         "Open",
                         "",
@@ -710,6 +711,11 @@ impl Desk {
                         Action::Palette(Some(Purpose::Move)),
                     ),
                     (
+                        "Move to another machine",
+                        "with its conversation and its code",
+                        Action::Carry(Carrying::Where(id.clone())),
+                    ),
+                    (
                         "Status",
                         "open, shelved or done",
                         Action::Palette(Some(Purpose::Stand)),
@@ -724,6 +730,10 @@ impl Desk {
                     ),
                     ("Delete", "asks first", Action::Remove(id)),
                 ];
+                let went = self.entry_of(here).is_some_and(|s| s.about.went.is_some());
+                if self.machines.is_empty() || went {
+                    all.retain(|a| !matches!(a.2, Action::Carry(_)));
+                }
                 listed(all, &want)
             }
             Purpose::Rename => {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_client::Hush;
-use cheaphand_protocol::Happened;
+use cheaphand_protocol::{Happened, Haul, Take};
 use cheaphand_view::Notice;
 use serde_json::Value;
 use tca::{BoxFuture, Sender};
@@ -44,6 +44,15 @@ pub trait Server: Send + Sync {
 
     /// Gives `ssh` the answer to a question, or none.
     fn answer(&self, id: u64, says: Option<Hush>);
+
+    /// Asks two machines what it would mean to move a session from the one to the other.
+    fn weigh(&self, from: &str, to: &str, take: Take) -> BoxFuture<Result<Haul, String>>;
+
+    /// Moves a session, and tells how far it is as [`Action::Carry`], for the conversation `talk`.
+    fn carry(&self, talk: u64, h: Haul, tell: Sender<Action>) -> BoxFuture<()>;
+
+    /// Stops the one that is on its way.
+    fn stop_carry(&self);
 }
 
 /// The computer around the window.

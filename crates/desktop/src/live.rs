@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use cheaphand_client::{Fleet, Hush, News, Place, Said, Told, ssh_names};
+use cheaphand_client::{Fleet, Hush, News, Place, Said, Stop, Told, ssh_names};
+use cheaphand_protocol::{Haul, Take};
 use cheaphand_view::Notice;
 use serde_json::Value;
 use tca::{BoxFuture, Sender};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::carry::Carrying;
 use crate::desk::Action;
 use crate::drafts::Drafts;
 use crate::world::{Desktop, Link, Server};
@@ -24,6 +26,8 @@ pub struct LiveServer {
     user_home: PathBuf,
     fleet: Fleet,
     told: Mutex<Option<UnboundedReceiver<Told>>>,
+    /// Stops the session that is on its way to another machine.
+    stop: Mutex<Stop>,
 }
 
 impl LiveServer {
@@ -42,6 +46,7 @@ impl LiveServer {
             user_home: user_home.into(),
             fleet,
             told: Mutex::new(Some(told)),
+            stop: Mutex::default(),
         }
     }
 
@@ -119,6 +124,32 @@ impl Server for LiveServer {
 
     fn answer(&self, id: u64, says: Option<Hush>) {
         self.fleet.answer(id, says);
+    }
+
+    fn weigh(&self, from: &str, to: &str, take: Take) -> BoxFuture<Result<Haul, String>> {
+        let (f, from, to) = (self.fleet.clone(), from.to_owned(), to.to_owned());
+        Box::pin(async move { f.weigh(&from, &to, take).await.map_err(|e| e.message) })
+    }
+
+    fn carry(&self, talk: u64, h: Haul, tell: Sender<Action>) -> BoxFuture<()> {
+        let (f, stop) = (self.fleet.clone(), Stop::default());
+        if let Ok(mut s) = self.stop.lock() {
+            *s = stop.clone();
+        }
+        Box::pin(async move {
+            let legs = tell.clone();
+            let leg = move |l| {
+                legs.send(Action::Carry(Carrying::Leg(talk, l)));
+            };
+            let r = f.carry(h.clone(), stop, leg).await;
+            tell.send(Action::Carry(Carrying::Done(talk, Box::new(h), r)));
+        })
+    }
+
+    fn stop_carry(&self) {
+        if let Ok(s) = self.stop.lock() {
+            s.press();
+        }
     }
 }
 
