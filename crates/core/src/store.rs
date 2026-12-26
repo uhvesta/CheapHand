@@ -98,10 +98,13 @@ pub struct Owed {
     pub waits: Vec<String>,
     /// What the harness has to say.
     pub notices: Vec<String>,
+    /// The last message that the model had read by then. While the session is closed it may read
+    /// more of these.
+    pub after: String,
 }
 
 impl Owed {
-    fn is_none(&self) -> bool {
+    pub fn is_none(&self) -> bool {
         self.said.is_empty() && self.waits.is_empty() && self.notices.is_empty()
     }
 }

@@ -595,6 +595,57 @@ fn what_the_agent_didnt_hear_waits_for_it_in_the_record() {
     assert_eq!(p.core.owed(), Owed::default());
 }
 
+/// The session of a stopped tool, closed with these words waiting, and what the model read after.
+fn read_after(words: &[&str], read: &[&str]) -> Play {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.event("user.message", json!({"content": "go"}));
+    for w in words {
+        p.tell(Command::Prompt {
+            text: (*w).into(),
+            queue: true,
+        });
+    }
+    let first = p.core.owed().after;
+    assert!(!first.is_empty());
+    let mut all = vec![json!({"type": "user.message", "id": first, "data": {"content": "go"}})];
+    for (n, r) in read.iter().enumerate() {
+        let id = format!("later{n}");
+        all.push(json!({"type": "user.message", "id": id, "data": {"content": r}}));
+    }
+    again(p, &json!(all))
+}
+
+#[test]
+fn what_the_model_read_while_the_session_closed_doesnt_wait_any_more() {
+    assert!(read_after(&["in blue"], &["in blue"]).core.owed().is_none());
+    let p = read_after(&["in blue"], &["in blue\n\n<harness>\nNow.\n</harness>"]);
+    assert!(p.core.owed().is_none());
+    let mut p = read_after(&["in blue", "and big"], &["in blue"]);
+    assert_eq!(p.core.owed().waits, ["and big"]);
+    p.say("please");
+    assert_eq!(p.sent(), "and big\nplease");
+    // The same words from before are another message.
+    assert_eq!(read_after(&["go"], &[]).core.owed().waits, ["go"]);
+}
+
+#[test]
+fn a_stop_before_the_message_was_written_down_keeps_it() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.tell(Command::Abort);
+    p.event("session.idle", json!({"aborted": true}));
+    assert_eq!(p.core.owed().said, ["go"]);
+    // Only the user sends it on.
+    p.act(|c, now, fx| c.told_by("x".into(), "Other".into(), "hi".into(), now, fx));
+    assert!(!p.sent().contains("go"));
+    p.event("session.idle", json!({}));
+    p.say("now");
+    assert_eq!(p.sent(), "go\n\nnow");
+}
+
 #[test]
 fn a_stopped_turn_is_over_also_where_the_conversation_doesnt_say() {
     let mut p = Play::new(|_| {});

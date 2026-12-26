@@ -529,6 +529,10 @@ impl Core {
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
                 self.steered.clear();
+                // A stop can come before the runtime wrote down what the turn began with.
+                if self.calls_made == 0 && data.flag("aborted") {
+                    self.never_began(fx);
+                }
                 self.begins = None;
                 let stopped = data.flag("aborted") && (self.stopping || !self.failed);
                 self.turn_over(stopped, now, fx)

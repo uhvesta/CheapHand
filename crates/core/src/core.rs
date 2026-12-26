@@ -508,6 +508,8 @@ pub(crate) struct Core {
     /// What it said to the running turn and the model hasn't come to. The runtime drops that where
     /// the turn is stopped.
     steered: Vec<String>,
+    /// The last message that the model had read when it was written down what it hadn't.
+    owed_after: String,
     /// The prompt that a turn began with, until it is in the conversation.
     begins: Option<String>,
     /// How many the runtime hasn't said it has. A stop that comes before it has one doesn't stop it.
@@ -572,6 +574,16 @@ pub(crate) struct Core {
 const MOST_ASKED: u8 = 3;
 const UNHEARD: &str =
     "The model hadn't read your last message yet. It goes along with the next one.";
+
+/// What is left of `text` once the model has read `read`.
+fn unread(text: &str, read: &str) -> Option<String> {
+    let (all, has) = (format!("\n{read}\n"), format!("\n{text}\n"));
+    if all.contains(&has) {
+        return None;
+    }
+    let rest = text.strip_prefix(read).filter(|r| r.starts_with('\n'));
+    Some(rest.map_or(text, str::trim_start).to_owned())
+}
 
 /// The mark around what the harness says in a message of the user's.
 const OPEN: &str = "<harness>";
@@ -838,7 +850,9 @@ impl Core {
             Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
             Command::Abort => {
                 self.force_no_more();
-                self.stops();
+                if self.busy || self.compacting {
+                    self.stops();
+                }
                 self.abort(fx);
             }
             Command::Model { id, effort } => {
@@ -1032,6 +1046,7 @@ impl Core {
         }
         self.busy = true;
         self.new_turn = true;
+        self.stops_no_more();
         self.calls_made = 0;
         self.tools_run = 0;
         self.retried = false;
@@ -1189,10 +1204,17 @@ impl Core {
                 t.id, t.command
             )
         }));
+        let (said, waits): (Vec<_>, _) = (said.cloned().collect(), self.own_words());
+        let after = match self.points.last() {
+            _ if said.is_empty() && waits.is_empty() => String::new(),
+            Some(p) => p.id.clone(),
+            None => self.owed_after.clone(),
+        };
         Owed {
-            said: said.cloned().collect(),
-            waits: self.own_words(),
+            said,
+            waits,
             notices,
+            after,
         }
     }
 
@@ -1201,6 +1223,27 @@ impl Core {
         self.unsent = Some(o.said.join("\n\n")).filter(|s| !s.is_empty());
         self.notices.extend(o.notices);
         self.waits_again(o.waits);
+        self.owed_after = o.after;
+    }
+
+    /// Forgets of that what the model did read while the session was closed.
+    pub(super) fn owes_less(&mut self) {
+        let after = std::mem::take(&mut self.owed_after);
+        let from = match self.points.iter().position(|p| p.id == after) {
+            Some(at) => at + 1,
+            None if after.is_empty() => 0,
+            // It isn't there any more, so nobody knows how much came since.
+            None => self.points.len().saturating_sub(1),
+        };
+        let read = self.points[from..].iter().map(|p| self.picked_up(&p.text));
+        let read: Vec<_> = read.collect();
+        for t in &read {
+            self.unsent = self.unsent.take().and_then(|p| match unread(&said(&p), t) {
+                Some(rest) if rest == said(&p) => Some(p),
+                rest => rest,
+            });
+            self.waits_less(|w| unread(w, t));
+        }
     }
 
     /// Whether the last turn is at work or failed.

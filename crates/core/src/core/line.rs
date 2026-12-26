@@ -301,6 +301,17 @@ impl Core {
         }
     }
 
+    /// Leaves of each message that waits what `rest` says.
+    pub(super) fn waits_less(&mut self, rest: impl Fn(&str) -> Option<String>) {
+        let words = self.own_words();
+        let left: Vec<_> = words.iter().filter_map(|w| rest(w)).collect();
+        if left != words {
+            self.line.all.retain(|w| !w.say().is_some_and(Say::is_own));
+            self.line.held = false;
+            self.waits_again(left);
+        }
+    }
+
     pub(super) fn waits_already(&self, text: &str) -> bool {
         self.line.all.iter().any(|w| w.shown() == text)
     }
@@ -634,22 +645,12 @@ impl Core {
         self.line.stop = Some(self.line.count);
     }
 
-    pub(super) fn go_on(&mut self) {
-        self.line.held = false;
+    pub(super) fn stops_no_more(&mut self) {
+        self.line.stop = None;
     }
 
-    /// What the model is to hear with the next message if the session ends now: that it came from
-    /// another machine, and what the user said that is held.
-    pub fn untold(&self) -> String {
-        let held = self.line.all.iter().filter(|_| self.line.held);
-        let held = held.filter_map(Waiting::say).filter(|s| s.is_own());
-        let mut out = self.came.clone();
-        for s in held {
-            let gap = if out.is_empty() { "" } else { "\n\n" };
-            let text = s.whole(|p| &p.text);
-            out += &format!("{gap}The user said this before, and you haven't read it: {text}");
-        }
-        out
+    pub(super) fn go_on(&mut self) {
+        self.line.held = false;
     }
 
     /// The user's message, or one that came by itself, begins a turn or goes along with one.
@@ -661,8 +662,9 @@ impl Core {
             self.unsent = Some(unsent + &text);
             return;
         }
-        // What didn't get to the model before goes along.
+        // What didn't get to the model before goes along, if it is the user who says something.
         if !self.busy
+            && s.is_own()
             && let Some(before) = self.unsent.take()
         {
             text = format!("{before}\n\n{text}");

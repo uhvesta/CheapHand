@@ -742,6 +742,10 @@ impl Engine {
         mut asks: mpsc::UnboundedReceiver<(String, Wanted)>,
         mut words: mpsc::UnboundedReceiver<Word>,
     ) {
+        let owed = [self.owed.said.clone(), self.owed.waits.clone()].concat();
+        for text in owed {
+            self.know_images(&text);
+        }
         self.with_core(|c, _, fx| c.start(fx)).await;
         if !self.core.hears.is_empty() {
             self.save();
@@ -1296,7 +1300,7 @@ impl Engine {
             goal: core.open_goal().to_owned(),
             used: self.used,
             created: self.created,
-            came: core.untold(),
+            came: core.came.clone(),
             agent: self.agent.clone(),
             origin: self.origin.clone(),
             owed: self.owed.clone(),

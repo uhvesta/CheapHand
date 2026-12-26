@@ -231,10 +231,7 @@ impl Core {
                 for p in self.all_points() {
                     self.heard(&p.text);
                 }
-                // The end may have come between the conversation and the record.
-                if let Some(last) = self.points.last() {
-                    self.unsent.take_if(|p| super::said(p) == last.text);
-                }
+                self.owes_less();
                 if let Some(m) = start {
                     self.begin_with(m, r, fx);
                 }

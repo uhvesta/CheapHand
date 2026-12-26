@@ -2231,8 +2231,11 @@ async fn what_an_agent_didnt_hear_before_its_session_was_closed_it_hears_after()
     assert!(f.seen.iter().any(|(_, h)| waits(&h.event, true)));
     f.say(&id, "please").await;
     f.idle().await;
-    let sent = r.w.model.last("user", None);
-    assert!(sent.contains("in blue\nplease\n"), "{sent}");
+    // The runtime may have come to it while the session was closed.
+    let sent = r.w.model.asked().pop().unwrap()["messages"].clone();
+    let sent = sent.to_string();
+    assert_eq!(sent.matches("in blue").count(), 1, "{sent}");
+    assert!(sent.contains("please"), "{sent}");
     assert!(sent.contains("`echo one; sleep 60`, ended when the session was closed"));
     r.end(&f).await;
 }
