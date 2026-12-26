@@ -75,13 +75,13 @@ Sessions share what they need. Up to 16 of them are on one process of the Copilo
 | The server, after 20 turns more in resting sessions | 2 MB more | 0.8 MB more |
 | A window's own memory, and its share of a processor while nothing goes on | 8 MB, 0.5% | 2 MB, 0% |
 
-A thousand open within 9 s, and take 160 MB and no work while nothing goes on. With all of them at work at the same moment it is 4.8 GB, most of it the runtimes'. 
+A thousand open within 9 s, and take 160 MB and no work while nothing goes on. With all of them at work at the same moment it is 4.8 GB, most of it the runtimes'.
 
 [MCP servers](../README.md#mcp-servers-that-cost-nothing-until-they-are-used) come on top once they are used, and what one takes is up to it. For 20 sessions that have two small ones in Node:
 
 | | Processes of servers | Their memory |
 |---|---|---|
-| Up to 0.2.325 | 40 | 274 MB |
+| Before this | 40 | 274 MB |
 | Before one is used | 0 | 0 |
 | After each session used one of the two | 20 | 137 MB |
 | The same with `mcp_runs` `shared` | 1 | 7 MB |
@@ -90,7 +90,7 @@ The runtimes take 45 MB more with 20 servers at work, and 15 MB more with a shar
 
 What the model is told of servers and skills before the first word, in tokens (a quarter of the characters):
 
-| | Up to 0.2.325 | Now |
+| | Before this | Now |
 |---|---|---|
 | 2 servers with 8 tools | 1,660 | 100 |
 | 3 servers with 15 tools | 3,110 | 130 |
