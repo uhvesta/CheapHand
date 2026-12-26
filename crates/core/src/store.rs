@@ -1,11 +1,13 @@
 //! cheaphand's own record of its sessions, one folder each under `sessions/`. The runtime keeps the
 //! conversations; this says which are cheaphand's, and where each ran.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cheaphand_protocol::{About, AgentMode, Permissions, Rule};
@@ -140,6 +142,64 @@ impl SessionInfo {
     }
 }
 
+/// What a file is known by: another one under its name, or a change to it, has another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mark {
+    file: (u64, u64),
+    size: u64,
+    changed: (i64, i64),
+}
+
+impl Mark {
+    /// `None` without a file, and for one that changed a moment ago: it could change again without
+    /// getting another time.
+    pub fn of(path: &Path) -> Option<Self> {
+        const MOMENT: i64 = 2;
+        let m = fs::metadata(path).ok()?;
+        let now = (now_ms() / 1000) as i64;
+        (m.ctime() + MOMENT < now).then(|| Self {
+            file: (m.dev(), m.ino()),
+            size: m.len(),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+}
+
+/// What was read of the files of many sessions, so that a list of them reads only those anew that
+/// changed.
+pub(crate) struct Known<K, T>(LazyLock<Mutex<HashMap<PathBuf, (K, T)>>>);
+
+impl<K: PartialEq, T: Clone> Known<K, T> {
+    pub const fn new() -> Self {
+        Self(LazyLock::new(Mutex::default))
+    }
+
+    /// What is known of `path` as long as it has the same mark, or else what `read` gives.
+    pub fn get(&self, path: &Path, mark: Option<K>, read: impl FnOnce() -> T) -> T {
+        let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(mark) = mark else {
+            return read();
+        };
+        if let Some((_, t)) = all().get(path).filter(|(m, _)| *m == mark) {
+            return t.clone();
+        }
+        let t = read();
+        all().insert(path.to_owned(), (mark, t.clone()));
+        t
+    }
+
+    /// Lets go of those that aren't `there` any more. There are `count` that are.
+    pub fn keep(&self, count: usize, there: impl Fn(&Path) -> bool) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.len() > count {
+            all.retain(|p, _| there(p));
+        }
+    }
+}
+
+static SESSIONS: Known<Mark, Option<SessionInfo>> = Known::new();
+static ABOUTS: Known<Mark, About> = Known::new();
+
 /// Where a record that couldn't be read is put.
 const OLD: &str = "session.json.damaged";
 
@@ -252,9 +312,12 @@ pub fn load_about(home: &Path, id: &str) -> About {
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
         return About::default();
     }
-    let text = fs::read_to_string(session_dir(home, id).join(ABOUT));
-    let read = text.ok().and_then(|t| serde_json::from_str(&t).ok());
-    read.unwrap_or_default()
+    let path = session_dir(home, id).join(ABOUT);
+    ABOUTS.get(&path, Mark::of(&path), || {
+        let text = fs::read_to_string(&path).ok();
+        let read = text.and_then(|t| serde_json::from_str(&t).ok());
+        read.unwrap_or_default()
+    })
 }
 
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
@@ -287,14 +350,21 @@ pub fn put_beside(home: &Path, id: &str, main: &str) -> io::Result<()> {
 }
 
 fn all_sessions(home: &Path) -> Vec<SessionInfo> {
-    let names = fs::read_dir(home.join("sessions"))
-        .into_iter()
-        .flatten()
-        .flatten();
-    let mut out: Vec<_> = names
-        .filter_map(|e| load_session(home, &e.file_name().to_string_lossy()))
-        .collect();
-    out.sort_by_key(|s| std::cmp::Reverse(s.used));
+    let dirs = fs::read_dir(home.join("sessions")).into_iter().flatten();
+    let ids = dirs.flatten().map(|e| e.file_name());
+    let ids: HashSet<String> = ids.map(|n| n.to_string_lossy().into_owned()).collect();
+    let read = |id: &String| {
+        let path = session_dir(home, id).join("session.json");
+        SESSIONS.get(&path, Mark::of(&path), || load_session(home, id))
+    };
+    let mut out: Vec<_> = ids.iter().filter_map(read).collect();
+    let there = |p: &Path| {
+        let id = p.parent().and_then(Path::file_name);
+        id.is_some_and(|id| ids.contains(&*id.to_string_lossy()))
+    };
+    SESSIONS.keep(ids.len(), there);
+    ABOUTS.keep(ids.len(), there);
+    out.sort_by(|a, b| (b.used, &a.id).cmp(&(a.used, &b.id)));
     out
 }
 
@@ -418,6 +488,32 @@ mod tests {
         let gone = t.path().join("gone");
         assert!(!is_full(&gone) && room_in(&gone).is_err());
         assert_eq!(no_way_in(&gone), Some("is gone"));
+    }
+
+    #[test]
+    fn only_a_file_that_changed_is_read_anew() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("f");
+        fs::write(&at, "1").unwrap();
+        // Another change now could go unseen, so it isn't remembered yet.
+        assert_eq!(
+            (Mark::of(&at), Mark::of(&t.path().join("none"))),
+            (None, None)
+        );
+        let mark = |size| {
+            Some(Mark {
+                file: (1, 1),
+                size,
+                changed: (1, 1),
+            })
+        };
+        let known = Known::new();
+        let read = |mark, now| known.get(&at, mark, || now);
+        assert_eq!((read(None, 1), read(mark(1), 2)), (1, 2));
+        assert_eq!((read(mark(1), 3), read(mark(2), 4)), (2, 4));
+        assert_eq!((read(mark(2), 5), read(None, 6)), (4, 6));
+        known.keep(0, |_| false);
+        assert_eq!(read(mark(2), 7), 7);
     }
 
     #[test]
