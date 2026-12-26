@@ -892,6 +892,13 @@ impl Engine {
         })
         .await;
         self.tell_of_sub(who);
+        let spent = self.core.is_spent();
+        let sub = self.subs.iter_mut().find(|s| s.core.session == who);
+        if let Some(s) = sub.filter(|_| spent) {
+            let mut fx = Fx::default();
+            s.core.wrap_up(&mut fx);
+            self.apply(who, fx).await;
+        }
     }
 
     async fn take(&mut self, m: Inbox) {

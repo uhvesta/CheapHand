@@ -395,7 +395,15 @@ impl Core {
 
     /// Has the model wrap up once the credits are used, instead of cutting it off.
     pub(super) fn mind_credits(&mut self, fx: &mut Fx) {
-        if self.goes_alone() && self.running && !self.landing.told && self.over_credits() {
+        if self.goes_alone() && self.over_credits() {
+            self.wrap_up(fx);
+        }
+    }
+
+    /// Says once that there are no more credits, also to a sub-agent, whose credits are those of the
+    /// one above it.
+    pub fn wrap_up(&mut self, fx: &mut Fx) {
+        if self.running && !self.landing.told {
             self.landing.told = true;
             self.deliver(aside(SPENT), fx);
         }

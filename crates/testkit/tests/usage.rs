@@ -1,9 +1,9 @@
 //! What requests cost, as the real Copilot runtime passes it on from a scripted model.
 
 use cheaphand_core::Start;
-use cheaphand_protocol::{Command, Event, Permissions, Spending};
+use cheaphand_protocol::{AgentMode, Command, Event, Permissions, Spending};
 use cheaphand_testkit::{Script, Session, World, bash, call, says};
-use serde_json::json;
+use serde_json::{Value, json};
 
 macro_rules! world {
     ($script:expr) => {
@@ -185,4 +185,37 @@ async fn the_runtime_leaves_nothing_in_the_temporary_folder() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(left, ["mine"]);
+}
+
+#[tokio::test]
+async fn sub_agents_wrap_up_too_once_the_credits_are_used() {
+    let steps = (0..4).map(|_| bash("echo hi").costs(1000));
+    let mut w = world!(
+        Script::new([
+            call("agent", json!({"task": "look around"})).costs(1000),
+            says("That is where it stands."),
+        ])
+        .when("You are a sub-agent", steps.chain([says("a report")]))
+    );
+    w.set("most_credits", json!(2));
+    let mut s = w
+        .open_with(Start {
+            mode: Some(AgentMode::Autopilot),
+            ..w.begin()
+        })
+        .await;
+    s.turn("go").await;
+    let told = |r: &&Value| {
+        let all = r["messages"].to_string();
+        all.contains("You are a sub-agent") && all.contains("credits for this are used up")
+    };
+    let asked = w.model.asked();
+    let told: Vec<_> = asked.iter().filter(told).collect();
+    assert_eq!(
+        told.len(),
+        4,
+        "from the step after the one that used the last"
+    );
+    let last = told[3]["messages"].to_string();
+    assert_eq!(last.matches("credits for this are used up").count(), 1);
 }
