@@ -1,6 +1,6 @@
 ---
 name: lay-out
-description: Lay out a goal as a tree of sessions under this one, once the user asks for that.
+description: Lay out a goal as sessions under this one, when the user asks.
 ---
 Only do this when the user asks for it. Each piece becomes a session under this one, which is a draft. Nothing starts in a draft. An agent works through a piece in its own session, in a folder of its own, once the user marks it as ready.
 

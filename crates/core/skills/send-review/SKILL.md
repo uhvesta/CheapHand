@@ -1,6 +1,6 @@
 ---
 name: send-review
-description: Hand the user your change as a pull request on their own machine, whenever code is ready for their review.
+description: Hand the user your change as a pull request on their machine, once code is ready for review.
 ---
 It opens in review-base on the user's machine: the commits of the branch and what isn't committed yet, against the branch that it left. Nothing goes to GitHub, and you don't push or open anything there unless the user asks for that.
 
