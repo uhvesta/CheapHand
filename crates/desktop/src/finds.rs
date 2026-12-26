@@ -8,6 +8,7 @@ use crate::desk::{Action, Desk};
 use crate::keys::named;
 use crate::pair::Pairing;
 use crate::settings::{How, Line, parts};
+use crate::todo::{Form, Shows, Todoing};
 
 /// Things to do, by words that people look for them with, and the keys that do them as well.
 fn deeds() -> Vec<(&'static str, &'static str, &'static str, Action)> {
@@ -42,6 +43,24 @@ fn deeds() -> Vec<(&'static str, &'static str, &'static str, Action)> {
             "attachments links tags files right side",
             "Ctrl-Shift-I",
             Action::Panel,
+        ),
+        (
+            "Todo",
+            "tree plan queue items work run",
+            "",
+            Action::Todo(Todoing::Show(Shows::Tree)),
+        ),
+        (
+            "Add a todo",
+            "new item task write",
+            "",
+            Action::Todo(Todoing::Form(Some(Form::default()))),
+        ),
+        (
+            "Propose items for the todo tree",
+            "break up plan intent",
+            "",
+            Action::Todo(Todoing::Propose(String::new())),
         ),
         ("Terminal", "shell pane", "Ctrl-`", Action::Terminals),
         (

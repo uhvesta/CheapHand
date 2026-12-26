@@ -136,8 +136,19 @@ pub enum Row {
         on: bool,
     },
     Session(Node),
+    /// The todo tree, over the sessions.
+    Todo(Todos),
     /// Room between two parts.
     Gap,
+}
+
+/// What the line of the todo tree says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Todos {
+    pub working: usize,
+    /// How many items want something of the person.
+    pub need: usize,
+    pub on: bool,
 }
 
 /// How many sessions stand like this, and whether only those show.
@@ -243,7 +254,9 @@ pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
     for t in d.talks.iter().rev() {
         let c = &t.chat;
         let known = d.sessions.iter().any(|s| s.id == c.session);
-        if known || !(c.has_talk() || t.id == d.front) {
+        // The chat of an item only shows here if it is told to, and the server lists it then.
+        let of_item = d.item_of(t).is_some();
+        if known || of_item || !(c.has_talk() || t.id == d.front) {
             continue;
         }
         nodes.push((node(d, None, Some(t)), usize::MAX));
@@ -275,6 +288,13 @@ pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
                 one,
             });
         }
+    }
+    if d.todo.is_there() {
+        out.push(Row::Todo(Todos {
+            working: d.todo.tree.working(),
+            need: d.todo.tree.need_you().count(),
+            on: d.todo.shows.is_some() || d.item_in_view().is_some_and(|i| !i.shown),
+        }));
     }
     let here = Machine::default();
     for m in std::iter::once(&here).chain(&d.machines) {
@@ -364,7 +384,7 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         forked,
         group,
         depth: 0,
-        front: d.archive.is_none() && t.is_some_and(|t| t.id == d.front),
+        front: d.archive.is_none() && d.todo.shows.is_none() && t.is_some_and(|t| t.id == d.front),
         unseen: about_of(d, s, t).is_some_and(|a| a.unread > 0),
         under: false,
         session,

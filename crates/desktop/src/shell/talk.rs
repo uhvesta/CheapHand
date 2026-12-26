@@ -425,6 +425,7 @@ impl Shell {
                     }))
             }))
             .children(away)
+            .children(self.todo_strip(window, cx))
             .children(self.over(cx))
             .child(
                 div()

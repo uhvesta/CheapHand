@@ -1,7 +1,7 @@
 //! Where the keys go: what Tab stops at, from block to block, and what Escape leaves.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, FocusHandle, Focusable, Hsla, Stateful, Window};
+use gpui::{Context, FocusHandle, Focusable, Hsla, Window};
 
 use super::Shell;
 use crate::desk::{Action, Desk, Do};
@@ -17,7 +17,7 @@ pub(super) trait Reach: Sized {
     fn reach_on(self, ring: Hsla) -> Self;
 }
 
-impl Reach for Stateful<Div> {
+impl<E: StatefulInteractiveElement> Reach for E {
     fn reach_on(self, color: Hsla) -> Self {
         self.tab_index(0)
             .focus_visible(move |s| s.shadow(ring(color)))
@@ -50,6 +50,9 @@ pub(super) struct Open {
     pub setting: bool,
     pub settings: bool,
     pub archive: bool,
+    /// Something of the todo tree that is being written, and the tree in place of the conversation.
+    pub form: bool,
+    pub todo: bool,
     pub page: bool,
 }
 
@@ -65,6 +68,8 @@ pub(super) enum Leave {
     Setting,
     Settings,
     Archive,
+    Form,
+    Todo,
     Page,
     Beside,
     /// The keys go back to the message box, and that is all.
@@ -83,6 +88,7 @@ pub(super) const fn nearest(o: Open) -> Leave {
             ..
         } => Leave::Words,
         Open { menu: true, .. } => Leave::Menu,
+        Open { form: true, .. } => Leave::Form,
         Open { setting: true, .. } => Leave::Setting,
         Open { drawer: true, .. } => Leave::Drawer,
         Open {
@@ -91,6 +97,7 @@ pub(super) const fn nearest(o: Open) -> Leave {
         } => Leave::Place,
         Open { settings: true, .. } => Leave::Settings,
         Open { archive: true, .. } => Leave::Archive,
+        Open { todo: true, .. } => Leave::Todo,
         Open { page: true, .. } => Leave::Page,
         Open { at: At::Beside, .. } => Leave::Beside,
         Open { at: At::Thing, .. } => Leave::Place,
@@ -107,6 +114,9 @@ impl Shell {
         }
         if self.tree.is_focused(window) {
             return "Tree".to_owned();
+        }
+        if self.todo.keys.is_focused(window) {
+            return "Todo".to_owned();
         }
         match self.block(window) {
             Some((_, key)) => format!("Block {key}"),
@@ -164,7 +174,7 @@ impl Shell {
             return At::Beside;
         }
         match window.focused(cx) {
-            Some(f) if f != self.focus => At::Thing,
+            Some(f) if f != self.focus && f != self.todo.keys => At::Thing,
             _ => At::Nowhere,
         }
     }
@@ -188,6 +198,12 @@ impl Shell {
             let s = d.settings.as_ref();
             (s.is_some(), s.is_some_and(|s| s.writes.is_some()))
         });
+        let (form, todo) = self.store.with_state(|d| {
+            let t = &d.todo;
+            let edits = d.plan_in_view().is_some_and(|p| p.1.edits.is_some());
+            (t.form.is_some() || t.writes.is_some() || edits, t.shows)
+        });
+        let todo = todo.is_some();
         let at = self.at(window, cx);
         let open = Open {
             at,
@@ -198,6 +214,8 @@ impl Shell {
             setting,
             settings,
             archive,
+            form,
+            todo,
             page,
         };
         match nearest(open) {
@@ -232,6 +250,10 @@ impl Shell {
             Leave::Archive => {
                 self.write_on(window, cx);
                 self.send(Action::Archive, window, cx);
+            }
+            Leave::Form => self.leave_form(window, cx),
+            Leave::Todo => {
+                self.leave_todo(window, cx);
             }
             Leave::Page => {
                 self.write_on(window, cx);
@@ -384,6 +406,8 @@ mod tests {
             setting: true,
             settings: true,
             archive: true,
+            form: true,
+            todo: true,
             page: true,
         };
         // Each time what was left is gone.
@@ -402,6 +426,8 @@ mod tests {
                 Leave::Drawer => o.drawer = false,
                 Leave::Place => o.at = At::Message,
                 Leave::Archive => o.archive = false,
+                Leave::Form => o.form = false,
+                Leave::Todo => o.todo = false,
                 Leave::Page => (o.page, o.at) = (false, At::Beside),
                 Leave::Beside => o.at = At::Message,
                 Leave::Turn => break,
@@ -409,8 +435,8 @@ mod tests {
         }
         use Leave::*;
         let want = [
-            Ssh, Palette, Words, Menu, Setting, Drawer, Place, Settings, Archive, Page, Beside,
-            Turn,
+            Ssh, Palette, Words, Menu, Form, Setting, Drawer, Place, Settings, Archive, Todo, Page,
+            Beside, Turn,
         ];
         assert_eq!(left, want);
         let bare = Open {
@@ -422,6 +448,8 @@ mod tests {
             setting: false,
             settings: false,
             archive: false,
+            form: false,
+            todo: false,
             page: false,
         };
         assert_eq!(nearest(bare), Place);

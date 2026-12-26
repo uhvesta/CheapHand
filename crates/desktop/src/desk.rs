@@ -25,6 +25,7 @@ use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::settings::LOOKS;
 use crate::shells::Typing;
+use crate::todo::{Shows, Todo, Todoing};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 
@@ -73,6 +74,8 @@ pub struct Talk {
     shown: u64,
     /// The one that waits for this one's pull request, and shows until it is there.
     wanted_by: u64,
+    /// The item of the todo tree that it was opened for, or 0.
+    pub todo: u64,
 }
 
 /// How things stand with the server.
@@ -120,6 +123,7 @@ pub struct Desk {
     pub own: Vec<SettingView>,
     /// The page with the settings is in view.
     pub settings: Option<SettingsPage>,
+    pub todo: Todo,
     pub page: Option<Page>,
     pub pair: Pair,
     pub noted: Vec<(u64, Result<(), String>)>,
@@ -492,6 +496,7 @@ pub enum Action {
     },
     /// What the settings of this computer are now, for a session that is on another.
     OwnSettings(Result<Value, String>),
+    Todo(Todoing),
 }
 
 impl Desk {
@@ -519,6 +524,7 @@ impl Desk {
             archive: None,
             own: Vec::new(),
             settings: None,
+            todo: Todo::default(),
             page: None,
             define: None,
             pair: Pair::default(),
@@ -576,6 +582,7 @@ impl Desk {
             changed: Changed::default(),
             shown: self.shows,
             wanted_by: 0,
+            todo: 0,
         });
         self.last
     }
@@ -634,15 +641,65 @@ impl Desk {
         }
     }
 
+    /// Nothing is in view in place of the conversation.
+    pub(crate) fn leaves_pages(&mut self) {
+        self.page = None;
+        self.archive = None;
+        self.settings = None;
+        self.todo.shows = None;
+        self.todo.form = None;
+        self.todo.writes = None;
+    }
+
+    /// Adds a talk that is to be the chat of an item of the todo tree.
+    pub(crate) fn make_about(&mut self, item: u64) -> u64 {
+        let mut opening = self.opening.clone();
+        opening.todo = item;
+        let id = self.make("", "");
+        let home = self.home.clone();
+        if let Some(t) = self.talk_mut(id) {
+            let mut chat = Chat::new("", &home, opening);
+            chat.keys_help = std::mem::take(&mut t.chat.keys_help);
+            t.chat = chat;
+            t.todo = item;
+        }
+        id
+    }
+
+    /// What the agent of a session proposed isn't wanted.
+    pub(crate) fn drops_plan(&mut self, session: &str) {
+        for t in &mut self.talks {
+            let chats = t.sides().map(|b| &mut b.chat);
+            for c in chats.filter(|c| c.session == session) {
+                c.proposed = None;
+            }
+            if t.chat.session == session {
+                t.chat.proposed = None;
+            }
+        }
+    }
+
+    /// Puts this into the message box in view, if there is nothing in it.
+    pub(crate) fn fills(&mut self, text: &str) {
+        let t = self.in_view_mut();
+        if t.chat.draft().trim().is_empty() {
+            t.chat.fill(text);
+            t.refill += 1;
+        }
+    }
+
+    /// The environment that sessions are opened with.
+    pub(crate) const fn env(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.opening.env
+    }
+
     /// The user looks at `id`.
-    fn show(&mut self, id: u64) {
+    pub(crate) fn show(&mut self, id: u64) {
         if self.front != id {
             self.at_end = false;
         }
         self.front = id;
-        self.page = None;
-        self.archive = None;
-        self.settings = None;
+        self.leaves_pages();
         self.shows += 1;
         let shows = self.shows;
         if let Some(t) = self.talk_mut(id) {
@@ -835,6 +892,7 @@ impl Reducer for Desking {
         for t in &mut d.talks {
             // Beside the changes only the answers to comments on them show.
             let shows = d.archive.is_none()
+                && d.todo.shows.is_none()
                 && match d.page {
                     None => d.at_end && d.settings.is_none(),
                     Some(_) => t.chat.answers_comments(),
@@ -842,6 +900,7 @@ impl Reducer for Desking {
             t.chat.sees(shows && t.id == d.front);
         }
         d.mind_changed();
+        d.mind_todo();
         let files = self.ask_changed(d);
         let page = d
             .mind_page()
@@ -882,6 +941,7 @@ impl Desking {
             Action::Link(l) => return self.link(d, "", l),
             Action::Far(machine, news) => return self.news(d, &machine, news),
             Action::Fleet(it) => return self.with_fleet(d, it),
+            Action::Todo(it) => return self.with_todo(d, it),
             Action::Places { last, names } => (d.last_on, d.ssh_names) = (last, names),
             Action::Answered {
                 talk,
@@ -1057,6 +1117,7 @@ impl Desking {
             Action::Search(text) => d.sought = text,
             Action::Archive => {
                 d.settings = None;
+                d.todo.shows = None;
                 d.archive = if d.archive.is_none() {
                     Some(String::new())
                 } else {
@@ -1609,6 +1670,7 @@ impl Desking {
                     None => Some(SettingsPage::default()),
                 };
                 d.archive = None;
+                d.todo.shows = None;
                 let c = &mut d.in_view_mut().chat;
                 c.menu = None;
                 c.ask_about(Ask::Settings { show: false });
@@ -1729,11 +1791,24 @@ impl Desking {
                 d.held = later;
                 let asked = now.into_iter().map(|(talk, h, a)| self.send(talk, h, a));
                 let asked = Effect::merge(asked.collect::<Vec<_>>());
-                return Effect::merge([asked, self.list(d, host)]);
+                let todo = if host.is_empty() {
+                    d.todo.anew();
+                    self.read_todo()
+                } else {
+                    Effect::none()
+                };
+                return Effect::merge([asked, self.list(d, host), todo]);
             }
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);
+                }
+                if matches!(h.event, Event::Todo) {
+                    return if host.is_empty() {
+                        self.read_todo()
+                    } else {
+                        Effect::none()
+                    };
                 }
                 if matches!(h.event, Event::Settings) {
                     // One asks for all of them.
@@ -1945,17 +2020,24 @@ impl Desking {
 
     // ------------------------------------------------------------ sessions
 
-    fn begin(&self, d: &mut Desk, id: u64, resume: &str) {
+    pub(crate) fn begin(&self, d: &mut Desk, id: u64, resume: &str) {
         let Some(t) = d.talk_mut(id) else { return };
         t.chat.history = History::new(self.world.desktop.said(&t.chat.cwd));
         t.chat.open(resume);
     }
 
-    fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str, host: &str) {
+    pub(crate) fn new_talk(&self, d: &mut Desk, cwd: Option<String>, parent: &str, host: &str) {
         // With no folder it gets one of its own.
         let cwd = cwd.unwrap_or_default();
         // One that nothing was said in is as good as new.
+        let items: Vec<u64> = { d.talks.iter() }
+            .filter(|t| d.item_of(t).is_some())
+            .map(|t| t.id)
+            .collect();
         let unused = |t: &&Talk| {
+            if t.todo != 0 || items.contains(&t.id) {
+                return false;
+            }
             let c = &t.chat;
             let there = c.cwd == cwd || cwd.is_empty() && c.folder.space;
             there && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
@@ -1973,7 +2055,7 @@ impl Desking {
         self.let_go(d);
     }
 
-    fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
+    pub(crate) fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
         let open = |t: &&Talk| t.chat.session == session;
         if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
             return d.show(id);
@@ -1985,7 +2067,7 @@ impl Desking {
     }
 
     /// Leaves sessions that are open for nothing, those first that weren't looked at for longest.
-    fn let_go(&self, d: &mut Desk) {
+    pub(crate) fn let_go(&self, d: &mut Desk) {
         let front = d.front;
         let idle = |t: &&Talk| {
             let c = &t.chat;
@@ -2206,6 +2288,12 @@ impl Desking {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
                     d.archive = Some(String::new());
+                    return;
+                }
+                if c.draft().trim() == "/todo" {
+                    c.typed("", 0);
+                    d.in_view_mut().refill += 1;
+                    drop(self.act(d, Action::Todo(Todoing::Show(Shows::Tree))));
                     return;
                 }
                 if c.draft().trim() == "/sub" && c.has_talk() {

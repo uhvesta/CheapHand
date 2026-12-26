@@ -21,6 +21,7 @@ mod settings;
 mod side;
 mod talk;
 mod terminal;
+mod todo;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -287,6 +288,8 @@ pub struct Shell {
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
     beside: (u64, u64),
+    /// What the todo tree is shown and written with.
+    todo: todo::Held,
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
@@ -437,8 +440,10 @@ impl Shell {
         let dark = is_dark(window);
         let look = if dark { Look::dark() } else { Look::light() };
         look.install(cx);
+        let todo = todo::Held::new(window, &mut subscriptions, cx);
         let mut this = Self {
             store,
+            todo,
             look,
             looked: (String::new(), false, dark),
             message,
@@ -661,6 +666,7 @@ impl Shell {
         self.rows.iter().position(|r| match r {
             Row::Session(n) => n.title == title,
             Row::Machine { name, .. } => name == title,
+            Row::Todo(_) => title == "Todo",
             Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
             _ => false,
         })
@@ -743,6 +749,7 @@ impl Shell {
                 self.panes.entry(t.id).or_default().list.remeasure();
             }
             self.mind_beside(t.beside.as_ref(), window, cx);
+            self.mind_todo(d, window, cx);
             self.mind_parts(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
@@ -814,6 +821,10 @@ impl Shell {
             // There is none on that page.
             return self.to_settings(window, cx);
         }
+        if self.store.with_state(|d| d.todo.shows.is_some()) {
+            // Nor there.
+            return self.todo.keys.focus(window, cx);
+        }
         self.by_tab = false;
         self.message.read(cx).focus_handle(cx).focus(window, cx);
     }
@@ -824,7 +835,7 @@ impl Shell {
         let Some(was) = window.focused(cx) else {
             return;
         };
-        let own = [&self.picker, &self.terminal.focus];
+        let own = [&self.picker, &self.terminal.focus, &self.todo.keys];
         let takes = own.iter().any(|f| f.contains_focused(window, cx));
         if takes || window.is_action_available(&SelectAll, cx) {
             return;
@@ -851,6 +862,13 @@ impl Shell {
         {
             return cx.stop_propagation();
         }
+        if !m.modified()
+            && self.store.with_state(|d| d.todo.shows.is_some())
+            && matches!(self.at(window, cx), reach::At::Nowhere)
+            && self.todo_key(k, window, cx)
+        {
+            return cx.stop_propagation();
+        }
         // Text that was marked has the keys, to be copied. It can be marked, but not pasted into.
         let marked =
             window.is_action_available(&SelectAll, cx) && !window.is_action_available(&Paste, cx);
@@ -860,7 +878,10 @@ impl Shell {
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        let there = |d: &Desk| d.page.is_none() && d.archive.is_none() && d.settings.is_none();
+        let there = |d: &Desk| {
+            let pages = d.archive.is_some() || d.settings.is_some() || d.todo.shows.is_some();
+            d.page.is_none() && !pages
+        };
         if self.store.with_state(there) {
             cx.stop_propagation();
             self.write_on(window, cx);
@@ -945,6 +966,7 @@ impl Shell {
         self.store.with_state(|d| {
             let t = d.in_view();
             let pages = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
+            let pages = pages || d.todo.shows.is_some();
             let b = t.beside.as_ref();
             let c = match b {
                 Some(b) if beside => &b.chat,
@@ -1263,12 +1285,32 @@ impl Render for Shell {
                     .flex()
                     .when(sidebar, |e| e.child(self.sidebar(window, cx)))
                     .child({
-                        let beside = self.beside(window, cx).or_else(|| self.pair(cx));
-                        let main = if beside.is_some() && self.alone(window) {
+                        let alone = self.alone(window);
+                        let page = self.todo_page(cx);
+                        let sides = self.todo_sides(alone, cx);
+                        // What is proposed in the chat beside takes the place of the conversation.
+                        let (plan, by_beside) =
+                            sides.plan.map_or((None, false), |p| (Some(p.0), p.1));
+                        let (instead, plan) = if by_beside {
+                            (plan, None)
+                        } else {
+                            (None, plan)
+                        };
+                        let beside = if page.is_some() || alone && instead.is_some() {
+                            None
+                        } else {
+                            let beside = plan.or_else(|| self.beside(window, cx));
+                            beside.or_else(|| self.pair(cx))
+                        };
+                        // The words of an item, its chat and a pane of that need more.
+                        let roomy = self.split(window).2 > 1200.;
+                        let before = sides.item.filter(|_| beside.is_none() || roomy);
+                        let main = if alone && (beside.is_some() || before.is_some()) {
                             None
                         } else {
                             let main = self.settings(cx);
                             let main = main.or_else(|| self.archive(window, cx));
+                            let main = main.or(page).or(instead);
                             let main = main.or_else(|| self.review(window, cx));
                             Some(main.unwrap_or_else(|| self.talk(window, cx)))
                         };
@@ -1279,7 +1321,7 @@ impl Render for Shell {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(both.children(main).children(beside))
+                            .child(both.children(before).children(main).children(beside))
                             .children(self.terminal(window, cx))
                     })
                     .when(panel, |e| e.child(self.panel(window, cx)))

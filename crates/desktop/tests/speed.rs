@@ -261,6 +261,60 @@ fn a_huge_paste() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "only a release build keeps the limits")]
+fn a_todo_tree_of_thousands() {
+    use cheaphand_desktop::todo::{Shows, Todoing};
+    use cheaphand_protocol::{TodoItem, TodoTree};
+    let mut r = Report::default();
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    let items = (1..=2000).map(|id| TodoItem {
+        id,
+        // Twenty at the top, ten in each, and nine in each of those.
+        parent: match (id - 1) % 100 {
+            0 => 0,
+            n if n % 10 == 0 || n == 1 => id - n,
+            n => id - n % 10 + u64::from(n < 10),
+        },
+        title: format!("Item {id}, with a title as long as they are"),
+        done_when: "it works".into(),
+        ..TodoItem::default()
+    });
+    let tree = TodoTree {
+        at_once: 1,
+        items: items.collect(),
+        ..TodoTree::default()
+    };
+    let from = Instant::now();
+    s.set_todo(tree.clone());
+    r.time("reading it", from.elapsed(), 60.);
+    r.each("opening it", &mut s, 10, 16., |s, i| {
+        let shows = Todoing::Show(Shows::Tree);
+        s.send(Action::Todo(if i % 2 == 0 {
+            shows
+        } else {
+            Todoing::Close
+        }));
+    });
+    s.send(Action::Todo(Todoing::Show(Shows::Tree)));
+    r.each("a key in it", &mut s, 40, 16., |s, _| s.press("down"));
+    r.each("folding", &mut s, 10, 16., |s, i| {
+        s.press(if i % 2 == 0 { "left" } else { "right" });
+    });
+    r.each("scrolling", &mut s, 40, 16., |s, _| s.scroll(-12.));
+    r.each("a change by somebody else", &mut s, 10, 33., |s, _| {
+        s.set_todo(tree.clone());
+    });
+    r.each("an item with a hundred in it", &mut s, 6, 16., |s, i| {
+        s.send(Action::Todo(Todoing::Open(if i % 2 == 0 {
+            1
+        } else {
+            101
+        })));
+    });
+    r.over();
+}
+
+#[test]
 fn nothing_is_drawn_while_nothing_moves() {
     let mut s = Scene::sized(1280., 800., "light").readied();
     let moves = |s: &mut Scene| s.cx.update(|cx| s.shell.read(cx).moves());

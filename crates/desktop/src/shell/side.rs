@@ -74,6 +74,8 @@ impl Shell {
             &self.held,
         )
             .hash(&mut h);
+        let item = d.item_in_view().map(|i| i.id);
+        (d.todo.tree.rev, d.todo.shows, item).hash(&mut h);
         for t in &d.talks {
             (t.id, &t.chat.session, &t.chat.title, &t.parent).hash(&mut h);
             (t.chat.has_talk(), t.chat.busy, t.chat.questions.len()).hash(&mut h);
@@ -349,6 +351,7 @@ impl Shell {
                     .into_any_element()
             }
             Row::Session(n) => self.session(line, at, n, cx),
+            Row::Todo(t) => self.todo_row(line, *t, cx),
         }
     }
 

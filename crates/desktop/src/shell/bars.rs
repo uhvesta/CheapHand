@@ -7,6 +7,7 @@ use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
 use super::reach::Reach as _;
 use super::room::Drawer;
 use super::side::SIDE;
+use super::todo::title as todo_title;
 use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::Action;
@@ -23,7 +24,7 @@ impl Shell {
         // Its button stands over the sessions, if they stand there.
         let (sidebar, panel, _) = self.split(window);
         let panel = panel || self.drawer == Some(Drawer::Panel);
-        let (title, under, color, folder, session, page) = store.with_state(|d| {
+        let (title, under, color, folder, session, page, item) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let title = if c.session.is_empty() {
                 "New session".to_owned()
@@ -43,7 +44,7 @@ impl Shell {
                 under = format!("on {host}{dot}{under}");
             }
             let mut color = l.faint;
-            let page = d.settings.is_some() || d.archive.is_some();
+            let page = d.settings.is_some() || d.archive.is_some() || d.todo.shows.is_some();
             let folder = cheaphand_text::tilde(&c.cwd, &c.home);
             let folder = if page { String::new() } else { folder };
             let title = if d.settings.is_some() {
@@ -63,11 +64,27 @@ impl Shell {
             } else if d.archive.is_some() {
                 under = "Sessions that you put away. Nothing of them is deleted.".to_owned();
                 "Archive".to_owned()
+            } else if let Some((name, about)) = todo_title(d) {
+                under = match c.flashed().filter(|_| page) {
+                    Some(t) => {
+                        color = l.text;
+                        t.to_owned()
+                    }
+                    None => about,
+                };
+                name
             } else {
                 title
             };
-            (title, under, color, folder, c.session.clone(), page)
+            let folder = if d.item_in_view().is_some() {
+                String::new()
+            } else {
+                folder
+            };
+            let item = d.item_in_view().is_some();
+            (title, under, color, folder, c.session.clone(), page, item)
         });
+        let state = self.item_state(cx);
         div()
             .h(px(TOP))
             .w_full()
@@ -125,7 +142,8 @@ impl Shell {
                             .when(!folder.is_empty(), |e| e.child(self.folder(folder, cx))),
                     ),
             )
-            .when(!page, |e| {
+            .children(state)
+            .when(!page && !item, |e| {
                 e.child(self.button("panel", "panel-right", panel, cx, || Action::Panel))
             })
             .into_any_element()

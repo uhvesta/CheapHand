@@ -13,6 +13,7 @@ use crate::beside::{Stands, What};
 use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::machines::short;
+use crate::todo::Todoing;
 use crate::tree::{Group, name_of, parents};
 
 /// What the box over the window is for.
@@ -41,6 +42,16 @@ pub enum Purpose {
     /// What to do with a session of the tree.
     Row,
     Rename,
+    /// What to do with an item of the todo tree, and what some of that asks for.
+    Item,
+    ItemInto,
+    ItemWaits,
+    ItemLink,
+    ItemGone,
+    /// What can be done where a mark or a place was refused.
+    Refused,
+    /// Where in the todo tree a session is to stand.
+    Adopt,
 }
 
 impl Purpose {
@@ -90,6 +101,25 @@ impl Purpose {
                 "Pick the folder that this session works in",
             ),
             Self::Place => ("Folder", "What to do", "Where this session works"),
+            Self::Item => ("Item", "What to do", "Do something with this item"),
+            Self::ItemInto => ("Move into", "An item", "Pick the item to put this one into"),
+            Self::ItemWaits => (
+                "Waits for",
+                "An item, or what else it waits for",
+                "Agents leave it alone until then",
+            ),
+            Self::ItemLink => (
+                "Attach",
+                "A link or a file's path",
+                "Its agent can read what is attached",
+            ),
+            Self::ItemGone => ("Remove", "Pick one", "This can't be undone"),
+            Self::Refused => ("Not like that", "Pick another way", ""),
+            Self::Adopt => (
+                "Make it a todo in",
+                "An item",
+                "The session is the item's chat from then on",
+            ),
             Self::New => ("New session on", "A machine", "Pick where the session runs"),
             Self::Attach => (
                 "Attach",
@@ -492,6 +522,13 @@ impl Desk {
             .collect()
         };
         match p.purpose {
+            Purpose::Item
+            | Purpose::ItemInto
+            | Purpose::ItemWaits
+            | Purpose::ItemLink
+            | Purpose::ItemGone
+            | Purpose::Refused
+            | Purpose::Adopt => self.todo_offers(p, &want),
             Purpose::Checkout => {
                 let all = self.checkouts.iter();
                 let all = all.filter(|c| c.to_lowercase().contains(&want));
@@ -639,7 +676,7 @@ impl Desk {
             Purpose::Row => {
                 let (id, cwd) = (here.clone(), self.entry_of(here).map(|s| s.cwd.clone()));
                 let unread = self.entry_of(here).is_some_and(|s| s.about.unread > 0);
-                let all = vec![
+                let mut all = vec![
                     (
                         "Open",
                         "",
@@ -684,8 +721,16 @@ impl Desk {
                             on: true,
                         },
                     ),
-                    ("Delete", "asks first", Action::Remove(id)),
+                    ("Delete", "asks first", Action::Remove(id.clone())),
                 ];
+                let is = |i: &cheaphand_protocol::TodoItem| i.session == id;
+                if on.is_empty() && !self.todo.tree.items.iter().any(is) {
+                    let go = Action::Todo(Todoing::Ask(Purpose::Adopt, id.clone()));
+                    let hint = "an item in the tree, with this as its chat";
+                    // Who has no such tree finds it by its name.
+                    let at = if self.todo.is_there() { 6 } else { all.len() };
+                    all.insert(at, ("Make it a todo", hint, go));
+                }
                 listed(all, &want)
             }
             Purpose::Rename => {
@@ -794,7 +839,7 @@ impl Desk {
 }
 
 /// Things to do as lines of the box: those whose name has `want` in it.
-fn listed(all: Vec<(&str, &str, Action)>, want: &str) -> Vec<Offer> {
+pub(crate) fn listed(all: Vec<(&str, &str, Action)>, want: &str) -> Vec<Offer> {
     let fits = |a: &(&str, &str, Action)| a.0.to_lowercase().contains(want);
     let one = |(label, hint, go): (&str, &str, Action)| Offer {
         label: label.to_owned(),

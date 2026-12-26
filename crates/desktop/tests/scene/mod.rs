@@ -16,7 +16,7 @@ use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
     NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
-    SettingsView, Standing, Stands, Thread,
+    SettingsView, Standing, Stands, Thread, TodoChange, TodoItem, TodoNew, TodoTree,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -70,6 +70,7 @@ pub struct Outside {
     pub notes: Mutex<Vec<Thread>>,
     /// What is known of names in the code, by what is asked for.
     pub names: Mutex<serde_json::Map<String, Value>>,
+    pub todo: Mutex<TodoTree>,
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
     tell: Mutex<Option<Sender<Action>>>,
@@ -80,6 +81,13 @@ pub struct Outside {
 impl Outside {
     fn answer(&self, method: &str, params: &Value) -> Value {
         match method {
+            "todo.read" => serde_json::to_value(&*whole(&self.todo)).unwrap(),
+            "todo.change" | "todo.run" | "todo.say" => {
+                let mut t = whole(&self.todo);
+                todo_does(&mut t, method, params);
+                t.rev += 1;
+                serde_json::to_value(&*t).unwrap()
+            }
             "session.open" => {
                 let resume = params["resume"].as_str().unwrap_or_default();
                 let id = if resume.is_empty() {
@@ -230,6 +238,99 @@ impl Outside {
         };
         serde_json::to_value(v).unwrap()
     }
+}
+
+/// What the server does to the todo tree, as far as the window needs it to.
+fn todo_does(t: &mut TodoTree, method: &str, params: &Value) {
+    use cheaphand_protocol::Progress;
+    let id = params["id"].as_u64().unwrap_or(0);
+    match method {
+        "todo.run" => {
+            let on = params["on"] == true;
+            t.at_once = params["at_once"].as_u64().unwrap_or(t.at_once);
+            if let Some(item) = params["item"].as_u64() {
+                let to = if on {
+                    Progress::Working
+                } else {
+                    Progress::Open
+                };
+                let all = t.items.iter_mut().filter(|i| i.id == item);
+                all.for_each(|i| i.progress = to);
+            } else {
+                t.pausing = !on && t.running && t.working() > 0;
+                t.running = on;
+            }
+            return;
+        }
+        "todo.say" => {
+            for i in t.items.iter_mut().filter(|i| i.id == id) {
+                (i.progress, i.ask) = (Progress::Working, None);
+            }
+            return;
+        }
+        _ => {}
+    }
+    let change = serde_json::from_value(params["change"].clone()).unwrap();
+    let mut one = |id: u64, does: &dyn Fn(&mut TodoItem)| {
+        t.items.iter_mut().filter(|i| i.id == id).for_each(does);
+    };
+    match change {
+        TodoChange::Mark { id, mark, .. } => one(id, &|i| i.mark = mark),
+        TodoChange::Agree { id } => one(id, &|i| i.progress = Progress::Done),
+        TodoChange::Edit {
+            id,
+            title,
+            done_when,
+            ..
+        } => one(id, &|i| {
+            i.title.clone_from(title.as_ref().unwrap());
+            i.done_when.clone_from(done_when.as_ref().unwrap());
+        }),
+        TodoChange::Attach { id, target } => one(id, &|i| {
+            let mut a = Attachment::read(&target).unwrap();
+            a.id = i.links.len() as u64 + 1;
+            i.links.push(a);
+        }),
+        TodoChange::Remove { id } => drop(t.items.drain(t.span(id).unwrap())),
+        TodoChange::Move { id, parent, before } => {
+            let mut all: Vec<_> = t.items.drain(t.span(id).unwrap()).collect();
+            all[0].parent = parent;
+            put(t, parent, before, all);
+        }
+        TodoChange::Add {
+            parent,
+            before,
+            items,
+            ..
+        } => {
+            fn flat(items: Vec<TodoNew>, parent: u64, next: &mut u64, out: &mut Vec<TodoItem>) {
+                for n in items {
+                    *next += 1;
+                    let id = *next;
+                    out.push(TodoItem {
+                        id,
+                        parent,
+                        title: n.title,
+                        done_when: n.done_when,
+                        mark: n.mark,
+                        ..TodoItem::default()
+                    });
+                    flat(n.items, id, next, out);
+                }
+            }
+            let mut next = t.items.iter().map(|i| i.id).max().unwrap_or(0);
+            let mut new = Vec::new();
+            flat(items, parent, &mut next, &mut new);
+            put(t, parent, before, new);
+        }
+        _ => {}
+    }
+}
+
+fn put(t: &mut TodoTree, parent: u64, before: u64, all: Vec<TodoItem>) {
+    let end = t.span(parent).map_or(t.items.len(), |s| s.end);
+    let at = t.span(before).map_or(end, |s| s.start);
+    t.items.splice(at..at, all);
 }
 
 /// The description of a change, as its author wrote it.
@@ -988,6 +1089,23 @@ impl Scene {
             attachment,
             again: false,
         });
+    }
+
+    /// The todo tree is this one now, and the window hears of it.
+    pub fn set_todo(&mut self, mut t: TodoTree) {
+        t.rev = whole(&self.outside.todo).rev + 1;
+        *whole(&self.outside.todo) = t;
+        self.happened("", Event::Todo.into());
+    }
+
+    /// The item that the keys are at in the tree.
+    pub fn todo_at(&mut self) -> String {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).todo_at())
+    }
+
+    pub fn todo(&self) -> TodoTree {
+        whole(&self.outside.todo).clone()
     }
 
     /// There are these chats beside the session.

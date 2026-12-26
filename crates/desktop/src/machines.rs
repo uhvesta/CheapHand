@@ -68,6 +68,9 @@ impl Desk {
     /// Why the machine that the box is about isn't there.
     pub fn why_of_palette(&self) -> String {
         let p = self.palette.as_ref();
+        if p.is_some_and(|p| p.purpose == Purpose::Refused) {
+            return self.why_refused();
+        }
         let of = p.filter(|p| p.purpose == Purpose::OfMachine);
         let m = of.and_then(|p| self.machine_of(&p.of));
         m.filter(|m| m.state != Reach::Up)

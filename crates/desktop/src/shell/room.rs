@@ -41,7 +41,11 @@ fn width(window: &Window) -> f32 {
 impl Shell {
     pub(super) fn split(&self, window: &Window) -> (bool, bool, f32) {
         // What the panel holds is about the session in view, which those pages aren't.
-        let of = |d: &Desk| d.panel && d.settings.is_none() && d.archive.is_none();
+        // Beside the words of an item there is no room for it.
+        let of = |d: &Desk| {
+            let todo = d.todo.shows.is_some() || d.item_in_view().is_some();
+            d.panel && d.settings.is_none() && d.archive.is_none() && !todo
+        };
         let (sessions, panel, page) = self
             .store
             .with_state(|d| (d.sidebar, of(d), d.page.is_some()));
@@ -75,9 +79,10 @@ impl Shell {
 
     /// It is closed by going anywhere from it, and has no reason to be once there is room.
     pub(super) fn mind_drawer(&mut self, window: &Window) {
-        let now = self
-            .store
-            .with_state(|d| (d.front, d.page.is_some(), d.archive.is_some(), d.sidebar));
+        let now = self.store.with_state(|d| {
+            let over = d.archive.is_some() || d.todo.shows.is_some();
+            (d.front, d.page.is_some(), over, d.sidebar)
+        });
         let there = split(width(window), now.3, true, now.1);
         let fits = match self.drawer {
             Some(Drawer::Sessions) => width(window) >= NARROW,

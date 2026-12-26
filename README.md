@@ -116,6 +116,8 @@ A key or a click answers a question only once it has been there for a moment, so
 
 What it shows and does is the same as in the terminal, with the sessions as a tree at the left and, in a panel that Ctrl-Shift-I opens, what you keep about a session at the right. Under the title stands the folder that the session works in: a click copies its path, opens it or picks another. On a Mac it is Cmd in place of Ctrl, but for Ctrl-Tab and the terminal.
 
+`/todo` opens the todo tree: items that hold others, which agents work through once you press Run. Nothing of it shows until you open it or it has an item. In it the arrows move and fold, N adds an item and Shift-N one inside, Enter opens one with its chat, R, D and I mark it as ready, a draft or an incomplete spec, Alt-Up and Alt-Down or the mouse move it, and Space shows all that can be done.
+
 | Keys | What they do |
 | --- | --- |
 | **In the message box** |  |
