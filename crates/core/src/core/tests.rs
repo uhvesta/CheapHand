@@ -2015,6 +2015,40 @@ fn a_file_that_changes_while_the_question_waits_stays_as_it_is() {
     }
 }
 
+/// A model that edits its own context has the file of it before these too, and is told how much there
+/// is after them.
+#[test]
+fn a_tool_for_files_goes_with_a_context_that_is_edited() {
+    let mut p = Play::new(|_| {});
+    let full = p.core.opts.profiles.get("full").unwrap().clone();
+    p.core.wear(full);
+    std::fs::write(p.core.ground.cwd.join("a"), "one\n").unwrap();
+    p.say("go");
+    p.turn("go");
+    p.usage(1200, 200_000);
+    let args = json!({"path": "a"});
+    call_tool(&mut p, "1", "read", args.clone());
+    p.event(
+        "external_tool.requested",
+        json!({"toolCallId": "1", "toolName": "read", "arguments": args}),
+    );
+    assert!(p.core.context_path().exists());
+    let d = JobDone {
+        text: "one\n".into(),
+        ok: true,
+        shown: Some("1 line".into()),
+        file: true,
+        ..JobDone::default()
+    };
+    p.act(|c, now, fx| c.job_done("1", Runner::Model, "", d, now, fx));
+    let (_, text, _) = &p.fx.results[0];
+    assert!(
+        text.starts_with("one\n[done, 0.0s; context 1.2k of 200k tokens; model call 1, "),
+        "{text}"
+    );
+    assert!(matches!(p.events.last(), Some(Event::ToolEnd { output, .. }) if output == "1 line"));
+}
+
 #[test]
 fn changes_to_files_are_asked_about_with_what_they_change() {
     let mut p = Play::new(|_| {});

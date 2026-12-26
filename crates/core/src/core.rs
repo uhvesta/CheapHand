@@ -213,6 +213,8 @@ pub(crate) struct JobDone {
     pub ms: u64,
     /// What the user sees in place of the text and the status, where that is something else.
     pub shown: Option<String>,
+    /// It was a tool for files, whose text says how it went.
+    pub file: bool,
 }
 
 /// A command that goes on in the background.
@@ -1698,14 +1700,14 @@ impl Core {
                         );
                         return self.refused(call, why, fx);
                     }
-                    return fx.jobs.push(JobSpec {
+                    JobSpec {
                         call,
                         work: Work::File(f),
                         command: String::new(),
                         timeout: 0,
                         runner: Runner::Model,
                         background: false,
-                    });
+                    }
                 }
             },
             Doer::Bash => {
@@ -1820,6 +1822,9 @@ impl Core {
             return;
         }
         let end = match &self.profile {
+            Some(p) if d.file && p.meter && d.status.is_empty() => {
+                self.meter(if d.ok { "done" } else { "failed" }, d.ms, now)
+            }
             _ if d.status.is_empty() => String::new(),
             Some(p) if !p.meter => format!("[{}]", d.status),
             _ => self.meter(&d.status, d.ms, now),

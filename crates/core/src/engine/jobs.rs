@@ -108,6 +108,7 @@ pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
                 ok,
                 ms: from.elapsed().as_millis() as u64,
                 shown: Some(w.shown),
+                file: true,
             };
             let news = News::Done(d);
             let _ = inbox.send(Inbox::News { job, news });

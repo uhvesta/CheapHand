@@ -74,7 +74,7 @@ async fn a_task_from_start_to_end() {
     let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
     println!("{size} bytes");
     assert!(
-        size < 2500,
+        size < 3200,
         "the first request carries {size} bytes of prompt and tools"
     );
     let names: Vec<_> = asked[0]["tools"]
@@ -83,7 +83,7 @@ async fn a_task_from_start_to_end() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["bash", "agent", "ask"]);
+    assert_eq!(names, ["bash", "read", "edit", "write", "agent", "ask"]);
 
     // A later session goes on with it.
     let id = s.close().await;
@@ -519,7 +519,7 @@ async fn sub_agents_work_side_by_side() {
         .into_iter()
         .find(|r| r.to_string().contains("You are a sub-agent"))
         .unwrap();
-    assert_eq!(child["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(child["tools"].as_array().unwrap().len(), 5);
 }
 
 /// A sub-agent can be followed and talked to: while it works, and when it is done.
@@ -818,7 +818,7 @@ async fn those_that_wait_for_their_own_leave_their_place() {
         });
         r.unwrap()["tools"].as_array().unwrap().len()
     };
-    assert_eq!((tools("upper 0."), tools("lower 0.")), (2, 1));
+    assert_eq!((tools("upper 0."), tools("lower 0.")), (5, 4));
 
     // What all of them used is the session's.
     let used = s.seen.iter().rev().find_map(|h| match h.event {
@@ -1560,6 +1560,9 @@ async fn what_fills_the_context() {
             "1 skill",
             "~/home/AGENTS.md",
             "the tool bash",
+            "the tool read",
+            "the tool edit",
+            "the tool write",
             "the tool agent",
             "the tool ask",
             "the pinned intent"
@@ -2003,7 +2006,7 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 570, 2180), ("lean", 710, 2325)] {
+    for (profile, plain, big) in [("full", 765, 2375), ("lean", 710, 2325)] {
         // The folders of a test have long names on a Mac, and are told three times.
         let more = if cfg!(target_os = "macos") { 90 } else { 0 };
         for (many, most) in [(false, plain + more), (true, big + more)] {

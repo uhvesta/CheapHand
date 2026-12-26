@@ -6,10 +6,10 @@ You need neither to start. Two profiles are built in for sessions:
 
 | Profile | For | Tools | Context |
 |---|---|---|---|
-| `full` | every other model | `bash`, `agent`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
+| `full` | every other model | `bash`, `read`, `edit`, `write`, `agent`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
 | `lean` | small models | `read`, `bash`, `edit`, `write`, `agent` | Kept for it, with a few plain rules, in the manner of [Pi](https://github.com/badlogic/pi-mono) |
 
-Both also get your own tools, and `mcp`, with which they use those of your MCP servers. A first request takes about 600 tokens with `full` and about 740 with `lean`.
+Both also get your own tools, and `mcp`, with which they use those of your MCP servers. A first request takes about 800 tokens with `full` and about 740 with `lean`.
 
 ## Which one a session gets
 
@@ -106,8 +106,8 @@ Tools:
 | `model`, `effort` | What a new chat of this kind begins with. |
 | `offered` | Where a kind of your own is there to be picked: `chat`, `review` or `both` (the default). |
 | `without` | What the prompt leaves out after the text: `skills`, `instructions` or both. |
-| `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command, and what the model makes of it is what it sees next. The prompt has to name the file, as `$CHEAPHAND_CONTEXT` or `{context}`. |
-| `meter` | Whether each command's result ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
+| `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command and each use of a tool for files, and what the model makes of it is what it sees next. The prompt has to name the file, as `$CHEAPHAND_CONTEXT` or `{context}`. |
+| `meter` | Whether the result of each command and each tool for files ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
 | `mcp_listed` | `true` tells the model every tool of your MCP servers whole, as `SERVER-TOOL`, for one that doesn't manage to look them up with `mcp`. |
 | `description` | One line for `/profile`. |
 

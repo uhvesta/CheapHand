@@ -29,7 +29,7 @@ fn tools(w: &World, n: usize) -> Vec<String> {
         .collect()
 }
 
-const FULL: [&str; 3] = ["bash", "agent", "ask"];
+const FULL: [&str; 6] = ["bash", "read", "edit", "write", "agent", "ask"];
 const LEAN: [&str; 5] = ["read", "bash", "edit", "write", "agent"];
 
 fn with_model(w: &World, model: &str) -> Start {
@@ -173,7 +173,7 @@ async fn a_sub_agent_gets_the_profile_for_its_own_model() {
         let (mine, theirs) = if root == "large" {
             (&FULL[..], &LEAN[..5])
         } else {
-            (&LEAN[..], &FULL[..2])
+            (&LEAN[..], &FULL[..5])
         };
         assert_eq!((tools(&w, 0), tools(&w, 1)), (own(mine), own(theirs)));
         let system = w.model.last("system", Some(1));

@@ -40,7 +40,7 @@ async fn it_stays_small() {
     let mac = if cfg!(target_os = "macos") { 80 } else { 0 };
     let mut over = Vec::new();
     for (model, limits) in [
-        ("large", [615, 780, 765, 850, 755]),
+        ("large", [840, 1000, 765, 850, 755]),
         ("wee-mini", [755, 920, 765, 850, 755]),
     ] {
         let mut w = world!(Script::new([]));

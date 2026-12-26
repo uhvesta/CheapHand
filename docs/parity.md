@@ -130,4 +130,4 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 - **Settings:** hooks and permissions in `.claude/settings.json` aren't read.
 - **Sources:** folders, Git with a branch or commit, and GitHub. Not npm, zip archives or commands.
 
-What it costs: a first request takes about 590 tokens here, with the prompt and all three tools, or about 850 with the five that a small model gets.
+What it costs: a first request takes about 800 tokens here, with the prompt and all six tools, or about 740 with the five that a small model gets.
