@@ -15,11 +15,13 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
+    Todo, Waiting,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::names::Names;
+use crate::todo::whole;
 use crate::{files, plugins, pulls, reviews, tree};
 
 /// The folder in cheaphand's own for files that clients send.
@@ -31,6 +33,13 @@ pub(crate) enum Task {
     List {
         cwd: String,
         open: Vec<Here>,
+        /// Those that work on items of the todo tree.
+        items: Vec<(String, u64)>,
+    },
+    /// The todo tree, and what waits in open sessions.
+    Todo {
+        todo: Todo,
+        inbox: Vec<Waiting>,
     },
     /// The chats beside a session.
     Beside {
@@ -154,14 +163,15 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
 
 pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     Ok(match t {
-        Task::List { cwd, open } => {
+        Task::List { cwd, open, items } => {
             let fits =
                 |s: &SessionInfo| cwd.is_empty() || s.cwd == Path::new(&cwd) || s.damaged.is_some();
-            json_of(list(home, list_sessions(home), fits, &open))
+            json_of(list(home, list_sessions(home), fits, &open, &items))
         }
+        Task::Todo { todo, inbox } => json_of(whole(home, todo, inbox)),
         Task::Beside { main, open } => {
             let fits = |s: &SessionInfo| s.origin.from == main;
-            json_of(list(home, sessions_beside(home), fits, &open))
+            json_of(list(home, sessions_beside(home), fits, &open, &[]))
         }
         Task::About {
             session,
@@ -265,6 +275,7 @@ fn list(
     all: Vec<SessionInfo>,
     fits: impl Fn(&SessionInfo) -> bool,
     open: &[Here],
+    items: &[(String, u64)],
 ) -> SessionList {
     let now = now_ms();
     let rewound = all.iter().filter(|s| s.origin.how == "rewind");
@@ -287,6 +298,7 @@ fn list(
             asks: here.is_some_and(|h| h.asks),
             failed: here.is_some_and(|h| h.failed),
             about: load_about(home, &s.id),
+            item: items.iter().find(|i| i.0 == s.id).map_or(0, |i| i.1),
             id: s.id,
             ..SessionEntry::default()
         }

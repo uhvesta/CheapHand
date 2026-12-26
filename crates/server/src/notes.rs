@@ -457,6 +457,7 @@ impl Hub {
                 self.notes_of(&session)?.sent(&ids);
                 self.save_notes(&session)?;
                 self.tell_notes(&session);
+                self.dealt(&session);
             }
             _ => {
                 return Err(RpcError {
