@@ -422,6 +422,11 @@ fn a_proposal_is_ticked_changed_and_taken() {
             Event::Idle { aborted: false },
         ],
     );
+    // Nothing is proposed before its user says that they know enough.
+    s.check("todo-found-out");
+    s.click(842., 658.);
+    let made = json!({"session": "plan-item-9", "name": "intent", "args": ""});
+    assert_eq!(last(&s, "session.run"), made);
     let mut todo = shop();
     todo.items[8].proposal = Some(proposed());
     s.set_todo(todo);

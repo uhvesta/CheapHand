@@ -9,7 +9,7 @@ The todo tree holds what you want done. Agents work through it, and what they ne
 - An item that holds others is done by doing those. Agents only take items that hold none.
 - Items can be moved at any time, and `Draft` takes one back, which stops its agent.
 
-**Planning.** Each item has a chat to work out with an agent what done means and which pieces it falls into. The agent proposes that, and nothing of it is in the tree before you add it, changed if you like. If the item comes from a conversation, the agent there can read it.
+**Planning.** Each item has a chat in which you find out with an agent what there is to know: it reads, tries and talks things through. Once you know enough, **Fill in the item** or `/intent` there starts the skill `intent`. It proposes what done means and which pieces the item falls into, and nothing of it is in the tree before you add it, changed if you like. If the item comes from a conversation, the agent there can read it.
 
 ## Agents
 

@@ -503,6 +503,8 @@ pub enum Action {
     DoBeside(Do),
     /// Its owner wants to write the intent in the box.
     WriteIntent,
+    /// The chat is to make an intent of what was said in it.
+    MakeIntent,
     /// The intent that is being worked out reads like this now, and whether the box knows it.
     Intend {
         text: String,
@@ -1701,6 +1703,14 @@ impl Desking {
             Action::WriteIntent => {
                 if let Some(b) = &mut d.in_view_mut().beside {
                     b.by_hand = true;
+                }
+            }
+            Action::MakeIntent => {
+                let t = d.in_view_mut();
+                // It goes on from what stands in the box.
+                t.keep_intent();
+                if let Some(b) = &mut t.beside {
+                    b.chat.write_intent("");
                 }
             }
             Action::PinIntent => {

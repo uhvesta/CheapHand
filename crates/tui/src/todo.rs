@@ -281,7 +281,7 @@ impl Planner {
         self.talks += 1;
         let mut screen = Screen::new(chat, main.theme);
         screen.hint = if planned {
-            "Say what you want done"
+            "Ask, or say what you're after"
         } else {
             "Steer it"
         };

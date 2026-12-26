@@ -754,13 +754,37 @@ impl Shell {
         })
     }
 
+    /// Fills in the item from what was said in the chat that plans it, once there is something.
+    pub(super) fn make_item(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let name = self.store.with_state(|d| {
+            let t = d.in_view();
+            let there = t.item != 0 && t.planned && t.chat.has_talk() && !t.chat.busy;
+            there.then_some(match d.plan.wants {
+                Some(_) => "Bring it up to date",
+                None => "Fill in the item",
+            })
+        })?;
+        Some(
+            div()
+                .mx(px(24.))
+                .mb_2()
+                .flex()
+                .flex_none()
+                .child(
+                    self.make_button(name)
+                        .on_click(self.sends(|| Action::Todo(Deed::Make), cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// What the chat of an item says before anything was said in it.
     pub(super) fn item_hello(&self, planned: bool) -> gpui::Div {
         let l = self.look;
         let (what, about) = if planned {
             (
                 "What do you want?",
-                "Work it out here. This chat changes no files and starts nothing.",
+                "Find out here what there is to know. Nothing starts before you say so.",
             )
         } else {
             ("Its agent starts here", "What you say steers it.")

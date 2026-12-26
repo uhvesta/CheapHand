@@ -14,6 +14,7 @@ use serde_json::json;
 use super::{Core, Fx, aside};
 use crate::between::ForItem;
 use crate::config::write_whole;
+use crate::skills::{INTENT_TEXT, split_front};
 use crate::store::session_dir;
 use crate::transcript::Item;
 
@@ -23,20 +24,13 @@ const CLEARED: &str = "The user cleared their intent for this session: it no lon
 pub(super) const ORIENTED: &str = "This is a chat beside";
 
 /// What a chat is for that works out an intent.
-const WORK_OUT: &str = " Here you work out with the user what to build there, up to a short, clean spec of it: their intent. They pin that to the session, whose agent then goes by it.
-
-Ask one short question at a time, and read what tells you more before you do. If they haven't said yet what it is about and nothing shows it, just ask that.
-
-Once you know what is to be built and how somebody sees that it is done, end your answer with the spec in such a block, and again each time it changes:
-
-```intent
-What: …
-Why: …
-Done when: …
-Leave alone: …
-```
-
-It holds only what the user said or agreed to and what the code shows, in as few words as that takes. Leave out a line that you know nothing for. Until then write no block: one that says that something is open is of no use to anybody.";
+const FIND_OUT: &str = " Here the user finds out with you what there is to know, before that session's agent builds anything. Once they think that it is enough, they start the skill intent, which makes a spec of it. Until then write none.";
+/// Begins what the agent hears when the user starts that skill.
+const STARTED: &str = "The user started the skill intent.";
+/// Where its spec goes. It isn't in the skill, so that no change to that can keep it from being found.
+const SHOW: &str = "Put the spec at the end of your answer, in a block that begins with ```intent and ends with ```. The user can change it there and pin it to the session, whose agent then goes by it.";
+/// The same in a chat that plans an item of the todo tree.
+const SHOW_ITEM: &str = "This chat plans an item of the todo tree, so don't write the spec in your answer: show it with the tool propose, all of it each time. What becomes the title, in a few words. The outcome is what stands under Done when, without that name, and after it the lines Why, Leave alone, Found and Open that have something to say. The smaller items go in items, each with what its own agent has to know. The user changes it there and takes from it what they want.";
 
 /// How much of the end of the other conversation a chat beside it begins with, in bytes.
 const TAIL: usize = 2_000;
@@ -144,7 +138,7 @@ fn label(line: &str) -> Option<&'static str> {
     let bare = bare.trim_start_matches(|c: char| c == '-' || c.is_whitespace());
     let (l, _) = bare.split_once(':')?;
     let l = l.trim().to_lowercase();
-    ["what", "why", "done when", "leave alone"]
+    ["what", "why", "done when", "leave alone", "found", "open"]
         .into_iter()
         .find(|k| *k == l)
 }
@@ -157,9 +151,26 @@ fn says_something(text: &str) -> bool {
     })
 }
 
-/// The intent in an answer of the model's: the last block marked as one, or without any the lines
-/// that begin as its lines do.
-pub(crate) fn intent_in(answer: &str) -> Option<String> {
+/// What the agent hears when the user starts the skill intent, with the words behind it. `file` is
+/// read anew each time, since the user may have changed it. `item` is what the chat is for in the
+/// todo tree.
+pub(crate) fn intent_skill(file: Option<&Path>, words: &str, item: ForItem) -> String {
+    let text = file.and_then(|f| fs::read_to_string(f).ok());
+    let text = text.unwrap_or_else(|| INTENT_TEXT.to_owned());
+    let body = split_front(&text).map_or(text, |(_, body)| body);
+    let from = file.map_or(String::new(), |f| format!(" It is in {}.", f.display()));
+    let show = if item == ForItem::Plan {
+        SHOW_ITEM
+    } else {
+        SHOW
+    };
+    let told = aside(&format!("{STARTED}{from}\n\n{}\n\n{show}", body.trim()));
+    format!("/intent {words}").trim_end().to_owned() + "\n\n" + &told
+}
+
+/// The intent in an answer of the model's: the last block marked as one. Where it was asked for one,
+/// the lines that begin as its lines do are it too.
+pub(crate) fn intent_in(answer: &str, asked: bool) -> Option<String> {
     let lines: Vec<&str> = answer.lines().collect();
     let fence = |l: &str| {
         let l = l.trim_start();
@@ -197,7 +208,7 @@ pub(crate) fn intent_in(answer: &str) -> Option<String> {
         let text = lines[first..end].join("\n");
         Some(text.replace("**", "").replace("__", ""))
     };
-    let text = found.or_else(tagged).or_else(labelled)?;
+    let text = found.or_else(tagged).or_else(|| asked.then(labelled)?)?;
     let text = without_blanks(&text);
     says_something(&text).then_some(text)
 }
@@ -247,23 +258,41 @@ fn is_blank(says: &str) -> bool {
 
 /// The text without the lines that are left open. Without saying what is wanted it is none at all.
 fn without_blanks(text: &str) -> String {
-    let (mut out, mut blank, mut what) = (Vec::new(), false, None);
+    // What goes on from a line with a label goes with it.
+    let mut parts: Vec<(Option<&str>, Vec<&str>)> = vec![(None, Vec::new())];
     for l in text.trim().lines() {
-        if let Some(name) = label(l) {
-            blank = is_blank(l.split_once(':').map_or("", |x| x.1));
-            if name == "what" {
-                what = Some(!blank);
-            }
-        }
-        // What goes on from such a line goes with it.
-        if !blank {
-            out.push(l);
+        match label(l) {
+            Some(name) => parts.push((Some(name), vec![l])),
+            None => parts.last_mut().expect("there is one").1.push(l),
         }
     }
-    if what == Some(false) {
+    let says = |(name, lines): &(Option<&str>, Vec<&str>)| {
+        let Some(name) = name else { return true };
+        let first = lines[0].split_once(':').map_or("", |x| x.1);
+        // Points may begin on the next line.
+        let more = lines[1..].iter().copied();
+        let mut all = std::iter::once(first)
+            .chain(more)
+            .skip_while(|l| bare(l).is_empty())
+            .take(1);
+        // What is open may well be "not decided yet" and more.
+        all.any(|l| match *name {
+            "open" => !matches!(bare(l).as_str(), "" | "none" | "nothing" | "n/a"),
+            _ => !is_blank(l),
+        })
+    };
+    if parts.iter().any(|p| p.0 == Some("what") && !says(p)) {
         return String::new();
     }
-    out.join("\n").trim().to_owned()
+    parts.retain(says);
+    let lines: Vec<_> = parts.into_iter().flat_map(|p| p.1).collect();
+    lines.join("\n").trim().to_owned()
+}
+
+/// A line in small letters, without the marks around it.
+fn bare(line: &str) -> String {
+    let marks = |c: char| !c.is_alphanumeric();
+    line.trim_matches(marks).to_lowercase()
 }
 
 /// The asides of the harness in a message.
@@ -272,13 +301,19 @@ fn asides(text: &str) -> impl Iterator<Item = &str> {
     parts.filter(|(theirs, _)| !theirs).map(|(_, t)| t)
 }
 
+/// Whether the user started the skill with this message.
+fn asks_for_intent(text: &str) -> bool {
+    asides(text).any(|a| a.starts_with(STARTED))
+}
+
 impl Core {
     /// The intent as the agent has it in its conversation.
     fn heard_intent(&self) -> Option<String> {
-        let mut now = None;
+        let (mut now, mut asked) = (None, false);
         for i in &self.items {
             match i {
                 Item::User { text, .. } => {
+                    asked = asks_for_intent(text);
                     for a in asides(text) {
                         if a.contains(CLEARED) {
                             now = None;
@@ -289,7 +324,7 @@ impl Core {
                     }
                 }
                 Item::Assistant { text, .. } if self.works_out() => {
-                    now = intent_in(text).or(now);
+                    now = intent_in(text, asked).or(now);
                 }
                 _ => {}
             }
@@ -298,7 +333,8 @@ impl Core {
     }
 
     fn works_out(&self) -> bool {
-        self.beside.as_ref().is_some_and(|b| b.intent)
+        // What an item is to say comes by a tool.
+        self.opts.item != ForItem::Plan && self.beside.as_ref().is_some_and(|b| b.intent)
     }
 
     /// The conversation isn't what it was: what the agent knows is read off it again.
@@ -377,7 +413,7 @@ impl Core {
                 text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
             }
             if b.intent {
-                text.push_str(WORK_OUT);
+                text.push_str(FIND_OUT);
             }
             out.push(text);
         } else if lines != self.said_lines {
@@ -395,7 +431,7 @@ impl Core {
             if !now.is_empty() && self.told_intent.as_deref() != Some(now) {
                 self.told_intent = Some(now.to_owned());
                 out.push(format!(
-                    "The intent as it stands, by the user's hand; go on from it:\n{}",
+                    "The intent as it stands, by the user's hand:\n{}",
                     block(now)
                 ));
             }
@@ -408,7 +444,7 @@ impl Core {
         if !self.works_out() {
             return;
         }
-        if let Some(draft) = intent_in(answer) {
+        if let Some(draft) = intent_in(answer, asks_for_intent(&self.sent)) {
             self.told_intent = Some(draft.clone());
             fx.events.push(Event::Intent {
                 text: String::new(),
@@ -540,24 +576,41 @@ mod tests {
     #[test]
     fn the_intent_is_found_in_an_answer() {
         let one = "Fine.\n\n```intent\nWhat: a\nDone when: b\n```\nPin it?";
-        assert_eq!(intent_in(one).as_deref(), Some("What: a\nDone when: b"));
+        assert_eq!(
+            intent_in(one, true).as_deref(),
+            Some("What: a\nDone when: b")
+        );
         // The last one, whatever other blocks there are.
         let two = format!("```sh\n```intent\nls\n```\n{one}\n~~~ Intent:\nWhat: c\n~~~\n");
-        assert_eq!(intent_in(&two).as_deref(), Some("What: c"));
+        assert_eq!(intent_in(&two, true).as_deref(), Some("What: c"));
         let open = "```intent\nWhat: a\nWhy: b";
-        assert_eq!(intent_in(open).as_deref(), Some("What: a\nWhy: b"));
+        assert_eq!(intent_in(open, true).as_deref(), Some("What: a\nWhy: b"));
         let bare = "Here it is:\n\n- **What:** the ü shop\n- **Done when:** it pays\n  and prints\n\nIs that right?";
         assert_eq!(
-            intent_in(bare).as_deref(),
+            intent_in(bare, true).as_deref(),
             Some("- What: the ü shop\n- Done when: it pays\n  and prints")
         );
         // A line that is left open isn't one.
         let some = "```intent\nWhat: a\nWhy: Not yet known\n  and more\nDone when: b\nLeave alone: None\n```";
-        assert_eq!(intent_in(some).as_deref(), Some("What: a\nDone when: b"));
+        assert_eq!(
+            intent_in(some, true).as_deref(),
+            Some("What: a\nDone when: b")
+        );
         let kept = "```intent\nWhat: a\nLeave alone: Nothing to do with prices changes\n```";
-        assert!(intent_in(kept).unwrap().contains("prices"));
+        assert!(intent_in(kept, true).unwrap().contains("prices"));
+        let points = "```intent\nWhat:\n- a\nFound:\n- `src/a.rs:3` adds up\nLeave alone:\nOpen: Not decided yet whether b\n```";
+        assert_eq!(
+            intent_in(points, false).as_deref(),
+            Some("What:\n- a\nFound:\n- `src/a.rs:3` adds up\nOpen: Not decided yet whether b")
+        );
+        assert_eq!(
+            intent_in("```intent\nWhat: a\nOpen: None.\n```", true).as_deref(),
+            Some("What: a")
+        );
+        // Nobody asked for one, so it only looks like it.
+        assert_eq!(intent_in(bare, false), None);
         let tagged = "<intent>What: x</intent> ok";
-        assert_eq!(intent_in(tagged).as_deref(), Some("What: x"));
+        assert_eq!(intent_in(tagged, true).as_deref(), Some("What: x"));
     }
 
     #[test]
@@ -609,7 +662,7 @@ mod tests {
             "```intent\nWhat: Not yet known. Start by finding out what problem the session is about.\nWhy: The session asked for work but gave no goal, files, or error.\nDone when: We agree on the problem and where its code lives.\nLeave alone: Nothing in this folder yet; it is empty.\n```",
             "```intent\n- **What:** TBD\n- **Why:** a\n```",
         ] {
-            assert_eq!(intent_in(t), None, "{t:?}");
+            assert_eq!(intent_in(t, true), None, "{t:?}");
         }
     }
 }

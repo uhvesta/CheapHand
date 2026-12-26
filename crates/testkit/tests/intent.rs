@@ -251,3 +251,70 @@ async fn it_is_there_after_a_restart() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     s.turn("four").await;
 }
+
+/// Until the user starts the skill it is a chat like any other, and then the skill's text goes along
+/// as they have it.
+#[tokio::test]
+async fn a_spec_is_made_when_the_user_starts_the_skill() {
+    let block = |t: &str| says(&format!("Two things are open.\n\n```intent\n{t}\n```"));
+    let first = "What: bills for shops\nDone when:\n- they print\nFound: `src/a.rs:3` adds up\nOpen: Not decided whether they are mailed";
+    let w = world!(Script::new([
+        bash("echo 42"),
+        says("It adds up in one place.\n\nWhat: bills\nDone when: they print"),
+        block(first),
+        block("What: bills for all\nDone when: they print"),
+    ]));
+    let begin = Start {
+        maker: "main".into(),
+        side: "intent".into(),
+        ..w.begin()
+    };
+    let mut s = w.open_with(begin).await;
+    let drafts = |s: &Session| {
+        let of = |e: &Event| match e {
+            Event::Intent { draft, .. } => Some(draft.clone()),
+            _ => None,
+        };
+        s.seen
+            .iter()
+            .filter_map(|h| of(&h.event))
+            .collect::<Vec<_>>()
+    };
+    s.turn("how do bills add up?").await;
+    assert_eq!(drafts(&s), Vec::<String>::new());
+    assert!(!got(&w).contains("```intent"), "{}", got(&w));
+    assert_eq!(times(&w, "Until then write none"), 1);
+    assert_eq!(
+        times(&w, "Leave alone"),
+        0,
+        "it isn't told what comes later"
+    );
+
+    let run = |args: &str| Command::Run {
+        name: "intent".into(),
+        args: args.into(),
+    };
+    s.tell(run("for shops"));
+    s.idle().await;
+    assert_eq!(drafts(&s), [first]);
+    let all = got(&w);
+    assert!(
+        all.contains("/intent for shops") && all.contains("Leave alone: What mustn't change"),
+        "{all}"
+    );
+    assert!(all.contains("begins with ```intent"), "{all}");
+    let typed = |e: &Event| matches!(e, Event::User { text } if text == "/intent for shops");
+    assert!(s.seen.iter().any(|h| typed(&h.event)), "{}", s.told());
+
+    // The user has changed it meanwhile.
+    let file = w.path("home/own/skills/intent/SKILL.md");
+    std::fs::write(&file, "---\nname: intent\n---\nMINE NOW").unwrap();
+    s.tell(run(""));
+    s.idle().await;
+    assert_eq!(times(&w, "MINE NOW"), 1);
+    assert_eq!(times(&w, "begins with ```intent"), 2);
+    assert_eq!(
+        drafts(&s).last().unwrap(),
+        "What: bills for all\nDone when: they print"
+    );
+}

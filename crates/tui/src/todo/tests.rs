@@ -649,7 +649,7 @@ fn a_proposal_is_ticked_and_changed_before_it_goes_in() {
     t.size = (60, 26);
     t.check("a proposal in a narrow window");
     t.press(KeyCode::Tab);
-    assert!(t.p.at_chat && t.has("Say what you want done"));
+    assert!(t.p.at_chat && t.has("Ask, or say what you're after"));
     t.key(KeyCode::Char('x'), KeyModifiers::CONTROL);
     t.press(KeyCode::Char('o'));
     t.press(KeyCode::Down);

@@ -380,7 +380,7 @@ impl Shell {
         let t = d.in_view();
         let hint = match (t.item, t.planned, p.wants.is_some()) {
             (0, ..) => "Ask for something, or / for commands",
-            (_, true, false) => "Say what you want",
+            (_, true, false) => "Ask, or say what you're after",
             (_, true, true) => "Say what to change, or edit the list",
             (_, false, _) => "Steer this item",
         };

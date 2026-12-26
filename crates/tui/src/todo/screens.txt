@@ -72,7 +72,7 @@
 
 
 ────────────────────────────────────────────────────────────────────────
-› Say what you want done
+› Ask, or say what you're after
 ────────────────────────────────────────────────────────────────────────
 Chat · Asks first · ~/shop                                         gpt-x
 
@@ -126,7 +126,7 @@ Chat · Asks first · ~/shop                                         gpt-x
                                                 │
                                                 │
                                                 │───────────────────────────────────────────────────────────────────────
- enter add 3 as ready   d add as drafts         │› Say what you want done
+ enter add 3 as ready   d add as drafts         │› Ask, or say what you're after
  space tick   e change   n not now   tab chat   │───────────────────────────────────────────────────────────────────────
  esc back                                       │Chat · Asks first · ~/shop                                        gpt-x
 

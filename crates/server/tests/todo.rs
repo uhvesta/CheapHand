@@ -128,6 +128,16 @@ impl Front {
         self.event(|e| matches!(e, Event::Idle { .. })).await;
     }
 
+    /// Has what was said in a planning chat made into what its item says.
+    async fn fill_in(&mut self, session: &str) {
+        let c = Command::Run {
+            name: "intent".into(),
+            args: String::new(),
+        };
+        self.client.command(session, &c).await.unwrap();
+        self.event(|e| matches!(e, Event::Idle { .. })).await;
+    }
+
     async fn plan(&mut self, id: u64) -> String {
         let o = OpenSession {
             beside: format!("item-{id}"),
@@ -180,6 +190,7 @@ async fn an_item_is_planned_and_worked_through_in_its_order() {
     let w = world!(
         Script::new([])
             .when("which agents work through later", [
+                says("By card or by invoice?"),
                 call("propose", json!({"items": [{"title": "a", "outcome": "b", "under": "nowhere"}]})),
                 call("propose", proposal),
                 says("There it is."),
@@ -202,12 +213,18 @@ async fn an_item_is_planned_and_worked_through_in_its_order() {
 
     let chat = f.plan(pay).await;
     f.turn(&chat, "Let's plan it").await;
+    let t = f.todo().await;
+    assert!(
+        t.item(pay).unwrap().proposal.is_none(),
+        "it finds out first"
+    );
+    f.fill_in(&chat).await;
     let r = asked_of(&w, "Let's plan it");
     assert_eq!(tools(&r).last().map(String::as_str), Some("propose"));
     let told = r["messages"].to_string();
     assert!(told.contains("# Pay") && told.contains("- Shop"), "{told}");
     assert!(
-        w.model.asked()[1]["messages"]
+        w.model.asked()[2]["messages"]
             .to_string()
             .contains("isn't among those before it")
     );

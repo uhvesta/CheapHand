@@ -20,7 +20,7 @@ const BUILTINS: &[Builtin] = &[
     c("mode", "[chat|plan|autopilot]", "how it works; Shift-Tab goes through them"),
     c("plan", "[TASK]", "look around and write a plan first"),
     c("autopilot", "[TASK]", "go on until the task is done"),
-    c("intent", "[pin [TEXT]|unpin|clear|undo]", "work out what you want in a chat beside this one, and pin it to the session"),
+    c("intent", "[pin [TEXT]|unpin|clear|undo]", "find out what to build in a chat beside this one, make a spec of it there and pin it to the session"),
     c("todo", "[TITLE]", "the tree of what you want done, which agents work through; with a title, a new item"),
     c("inbox", "", "what waits for you, from the todo tree and every session"),
     c("goal", "[GOAL|intent|resume|off]", "work until a check finds this met"),

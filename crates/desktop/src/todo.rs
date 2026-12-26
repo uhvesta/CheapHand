@@ -232,6 +232,8 @@ pub enum Deed {
     },
     /// The item in view isn't done, and its chat is to say why.
     Missing,
+    /// The chat that plans the item in view is to fill it in from what was said there.
+    Make,
     /// All that can be done with the item in view.
     More,
     /// Leaves the page that lies over the conversation.
@@ -702,6 +704,7 @@ impl Desking {
                 d.plan.over_chat = false;
                 d.in_view_mut().chat.flash("Say what is missing.");
             }
+            Deed::Make => d.in_view_mut().chat.write_intent(""),
             Deed::More => return self.with_todo(d, Deed::Menu(front, "")),
             Deed::Leave => {
                 d.plan.sheet = None;

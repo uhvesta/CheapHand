@@ -99,7 +99,7 @@ pub(crate) const KINDS: [(&str, &str); 2] = [
         "side",
         "answers beside the session, which goes on undisturbed",
     ),
-    ("intent", "works out with you what you want"),
+    ("intent", "finds out with you what to build"),
 ];
 
 impl Side {

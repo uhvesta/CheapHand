@@ -232,9 +232,14 @@ impl Planner {
 
     fn draw_chat(&mut self, buf: &mut Buffer, mut area: Rect, theme: &Theme) -> Option<Position> {
         let draft = self.chosen().is_some_and(|i| i.draft);
+        let shown = self.picks.is_some();
         let t = self.talk.as_mut()?;
         let (name, about) = match (self.view, t.planned) {
             (View::Chat, _) => ("Chat", t.screen.chat.title.as_str()),
+            (_, true) if t.screen.chat.has_talk() && !shown => (
+                "Planning chat",
+                "/intent fills in the item once you know enough",
+            ),
             (_, true) if draft => ("Planning chat", "Nothing starts while it is a draft"),
             (_, true) => ("Planning chat", ""),
             (_, false) => ("Its agent", ""),

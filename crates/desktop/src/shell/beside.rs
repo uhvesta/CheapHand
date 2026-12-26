@@ -99,7 +99,7 @@ impl Shell {
         self.panes.entry(b.id).or_default().keep_step(&b.chat);
         let hint = match b.what {
             What::Side => "Ask about this session",
-            What::Intent => "Say what you want",
+            What::Intent => "Ask, or say what you're after",
             What::Kind(_) => "Ask here",
             What::Agent(_) => "Message this sub-agent",
         };
@@ -300,17 +300,48 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The intent as it stands, which can be written in. While there is none, only a way to write one
-    /// shows, and the room is for the conversation.
+    /// The button that makes a spec of what was said.
+    pub(super) fn make_button(&self, name: &'static str) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        div()
+            .id("make-intent")
+            .h(px(26.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(7.))
+            .border_1()
+            .border_color(l.line)
+            .text_size(px(12.))
+            .text_color(l.quiet)
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.hover).text_color(l.text))
+            .reach(&l)
+            .child(name)
+    }
+
+    /// The intent as it stands, which can be written in. While there is none, only the ways to one
+    /// show, and the room is for the conversation.
     fn draft_of_intent(&self, b: &Beside, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let empty = b.intent.trim().is_empty();
+        // It is made of what was said, and one at a time.
+        let make = |name: &'static str| {
+            (b.chat.has_talk() && !b.chat.busy).then(|| {
+                self.make_button(name)
+                    .on_click(self.sends(|| Action::MakeIntent, cx))
+            })
+        };
         if empty && !b.by_hand {
             return div()
                 .mx(px(24.))
                 .mb_2()
                 .flex_none()
                 .flex()
+                .items_center()
+                .gap_4()
+                .children(make("Make the intent spec"))
                 .child(
                     div()
                         .id("write-intent")
@@ -332,7 +363,7 @@ impl Shell {
                 .into_any_element();
         }
         let about = match Intent::tokens_of(&b.intent) {
-            0 => "It comes from the chat, or write it here".to_owned(),
+            0 => "Write what you want here".to_owned(),
             n => format!("{} tokens, sent once", count(n)),
         };
         div()
@@ -363,6 +394,7 @@ impl Shell {
                     .text_size(px(12.))
                     .text_color(l.faint)
                     .child(div().flex_1().child(about))
+                    .children(make(if empty { "Make it" } else { "Update" }))
                     .children((!empty).then(|| {
                         div()
                             .id("pin-intent")

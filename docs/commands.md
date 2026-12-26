@@ -10,7 +10,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
-| `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Work out what you want in a chat beside this one, and pin it to the session |
+| `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Find out what to build in a chat beside this one, make a spec of it there and pin it to the session |
 | `/todo [TITLE]` | The tree of what you want done, which agents work through; with a title, a new item |
 | `/inbox` | What waits for you, from the todo tree and every session |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |

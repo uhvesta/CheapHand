@@ -520,6 +520,7 @@ impl Shell {
                         e.child(self.to_the_end(cx, state.clone()))
                     }),
             )
+            .children(self.make_item(cx))
             .child(self.below(window, cx))
             .into_any_element()
     }
