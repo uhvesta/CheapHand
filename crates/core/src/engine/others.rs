@@ -92,6 +92,10 @@ impl Engine {
             }
             Word::Says { text } => self.with_core(|c, now, fx| c.hear(text, now, fx)).await,
             Word::Release { session } => self.release(session),
+            Word::Bounds(most) => {
+                self.with_core(|c, _, fx| c.bound(most, fx)).await;
+                self.hold_subs().await;
+            }
             Word::Told {
                 session,
                 title,

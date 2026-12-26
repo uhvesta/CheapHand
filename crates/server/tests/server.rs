@@ -1537,6 +1537,117 @@ async fn a_chat_beside_a_session_may_do_no_more_than_it() {
     r.end(&f).await;
 }
 
+/// It goes by the rules of the session as they are, before anything was said there, and while it is
+/// open itself, and they stay that session's.
+#[tokio::test]
+async fn a_chat_beside_a_session_follows_what_is_forbidden_there() {
+    let tries = [bash("touch made"), says("Tried.")];
+    let script =
+        Script::new([says("Hello.")]).when(SIDE, [tries.clone(), tries.clone(), tries].concat());
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.w.set("permissions", json!("all"));
+    let mut f = r.front().await;
+    let main = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    let made = r.w.path("work/made");
+    let deny = |keep, remove| Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "bash(touch:*)".into(),
+        keep,
+        remove,
+    };
+    let rules = |e: &Event| matches!(e, Event::Rules { .. });
+    let is = |p| move |e: &Event| matches!(e, Event::Mode { permissions, .. } if *permissions == p);
+    let mode = |mode| Command::Permissions { mode };
+
+    // Nothing was said there yet, so no file tells of it.
+    f.client
+        .command(&main, &deny(Keep::Session, false))
+        .await
+        .unwrap();
+    f.until(rules).await;
+    let side = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    let side = side.session;
+    f.ready().await;
+    f.say(&side, "make it").await;
+    assert_eq!(f.idle().await, side);
+    assert!(!made.exists());
+
+    // It isn't lifted by the chat, and is there once it is in the session.
+    f.client
+        .command(&side, &deny(Keep::Session, true))
+        .await
+        .unwrap();
+    f.until(|e| matches!(e, Event::Note { text } if text.contains("Lift it there")))
+        .await;
+    let saved = cheaphand_core::load_session(&r.w.path("home"), &side).unwrap();
+    assert_eq!(saved.rules, []);
+    f.client
+        .command(&main, &deny(Keep::Session, true))
+        .await
+        .unwrap();
+    f.until(rules).await;
+    f.say(&side, "make it").await;
+    f.idle().await;
+    assert!(made.exists());
+
+    // What is forbidden for all, and how much is asked about, holds there at once too.
+    std::fs::remove_file(&made).unwrap();
+    f.client
+        .command(&main, &deny(Keep::User, false))
+        .await
+        .unwrap();
+    f.until(rules).await;
+    f.say(&side, "make it").await;
+    f.idle().await;
+    assert!(!made.exists());
+    f.client
+        .command(&main, &mode(Permissions::Ask))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        f.until(is(Permissions::Ask)).await;
+    }
+    f.client
+        .command(&side, &mode(Permissions::All))
+        .await
+        .unwrap();
+    f.until(|e| matches!(e, Event::Note { text } if text.contains("no more than the session")))
+        .await;
+    r.end(&f).await;
+}
+
+/// Opened again, it asks as the session does by then.
+#[tokio::test]
+async fn a_chat_beside_a_session_isnt_looser_when_it_is_opened_again() {
+    let script = Script::new([says("Hello.")]).when(SIDE, [says("Aside.")]);
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.w.set("permissions", json!("all"));
+    let mut f = r.front().await;
+    let main = talked(&r, &mut f, &r.new_session(), "hi").await;
+    let side = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    f.ready().await;
+    f.say(&side.session, "and?").await;
+    f.idle().await;
+    f.client.close(&side.session).await.unwrap();
+    f.until(|e| matches!(e, Event::Stopped)).await;
+    let mode = Command::Permissions {
+        mode: Permissions::Ask,
+    };
+    f.client.command(&main, &mode).await.unwrap();
+    f.until(|e| matches!(e, Event::Mode { .. })).await;
+    let again = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    assert_eq!((&again.session, again.joined), (&side.session, false));
+    let (_, ready) = f.until(|e| matches!(e, Event::Ready { .. })).await;
+    let asks = matches!(ready, Event::Ready { permissions, .. } if permissions == Permissions::Ask);
+    assert!(asks, "{ready:?}");
+    r.end(&f).await;
+}
+
 #[tokio::test]
 async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
     let script = Script::new([

@@ -37,6 +37,16 @@ impl Errand {
     }
 }
 
+/// The most that a session lets happen, which no chat beside it may go past.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bounds {
+    pub permissions: Permissions,
+    /// It only plans.
+    pub plan: bool,
+    /// What it forbids or asks about, wherever that is kept.
+    pub rules: Vec<Rule>,
+}
+
 /// What a session's engine has for whoever runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Want {
@@ -45,6 +55,8 @@ pub enum Want {
     Gone {
         session: String,
     },
+    /// It lets more happen now, or less.
+    Bounds(Bounds),
 }
 
 /// What a session hears from others.
@@ -63,6 +75,8 @@ pub enum Word {
     Came { text: String },
     /// Something that its agent hears at once, in a turn of its own if there is none.
     Says { text: String },
+    /// What the session that it is a chat beside lets happen now.
+    Bounds(Bounds),
     /// The user goes on by itself with this session, which worked for it.
     Release { session: String },
     /// A message that another session's agent sent.

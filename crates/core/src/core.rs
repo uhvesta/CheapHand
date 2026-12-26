@@ -40,7 +40,7 @@ use pills::Put;
 pub(crate) use pills::{START, Want};
 use swap::{Moving, Stage, Withheld};
 
-use crate::between::{find_session, from_other};
+use crate::between::{Bounds, find_session, from_other};
 use crate::config::expand_home;
 use crate::filetools::{FileCall, Seen};
 use crate::json::Json;
@@ -435,6 +435,8 @@ pub(crate) struct Core {
     pub goal: Option<Goal>,
     /// The session that this is a chat beside.
     pub beside: Option<Beside>,
+    /// What that one lets happen, and so the most that happens here.
+    pub most: Option<Bounds>,
     intent: intent::Intent,
     /// The intent that the agent has in its conversation.
     told_intent: Option<String>,

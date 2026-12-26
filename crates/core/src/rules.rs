@@ -244,6 +244,8 @@ impl Ground {
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
     list: Vec<(Rule, RuleText)>,
+    /// Those of the session that this is a chat beside, which are no others' to lift.
+    above: Vec<(Rule, RuleText)>,
 }
 
 /// A tool call to judge. For `bash`, `detail` is the command.
@@ -290,13 +292,51 @@ impl Rules {
         Some(self.list.remove(at).0)
     }
 
+    /// All that hold, those from above too.
     pub fn list(&self) -> Vec<Rule> {
-        self.list.iter().map(|(r, _)| r.clone()).collect()
+        let own = |a: &&(Rule, RuleText)| !self.has(a);
+        let above = self.above.iter().filter(own);
+        self.list
+            .iter()
+            .chain(above)
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+
+    /// Those that hold by themselves.
+    pub fn own(&self) -> impl Iterator<Item = &Rule> {
+        self.list.iter().map(|(r, _)| r)
+    }
+
+    fn has(&self, a: &(Rule, RuleText)) -> bool {
+        let same = |(r, t): &(Rule, RuleText)| *t == a.1 && r.verdict == a.0.verdict;
+        self.list.iter().any(same)
+    }
+
+    /// Whether this one comes from above alone.
+    pub fn is_above(&self, verdict: Verdict, rule: &str) -> bool {
+        let text = rule.parse::<RuleText>();
+        let is = |a: &&(Rule, RuleText)| text.as_ref() == Ok(&a.1) && a.0.verdict == verdict;
+        self.above.iter().find(is).is_some_and(|a| !self.has(a))
+    }
+
+    /// Goes by what is forbidden or asked about in the session above from now on. What was lifted
+    /// there and is kept for others too is lifted here as well.
+    pub fn hold(&mut self, above: &[Rule]) {
+        let above = above.iter().filter(|r| r.verdict != Verdict::Allow);
+        let above = above.filter_map(|r| Some((r.clone(), r.rule.parse().ok()?)));
+        let was = std::mem::replace(&mut self.above, above.collect());
+        for old in was.iter().filter(|(r, _)| r.keep != Keep::Session) {
+            if !self.above.contains(old) {
+                self.list.retain(|r| r != old);
+            }
+        }
     }
 
     fn of(&self, v: Verdict) -> impl Iterator<Item = &RuleText> {
         self.list
             .iter()
+            .chain(&self.above)
             .filter(move |(r, _)| r.verdict == v)
             .map(|(_, t)| t)
     }
