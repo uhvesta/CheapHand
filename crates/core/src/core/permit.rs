@@ -10,7 +10,7 @@ use crate::between::{Bounds, find_session, looser, read_from_other};
 use crate::filetools::FileCall;
 use crate::json::Json;
 use crate::rules::{Call, EDITS, Judgement};
-use crate::shell::looks_elsewhere;
+use crate::shell::reaches_others;
 use crate::text::one_line;
 use crate::text::without_pastes;
 use crate::toolset::Doer;
@@ -150,7 +150,7 @@ impl Core {
                 p.detail = format!("{args}\n\nruns: {}", t.command);
             }
             _ if matches!(kind, "shell" | "custom-tool") => {
-                p.guest = self.guest && looks_elsewhere(&p.detail);
+                p.guest = self.guest && reaches_others(&p.detail);
             }
             _ => {}
         }

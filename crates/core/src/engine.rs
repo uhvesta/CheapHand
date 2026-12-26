@@ -527,6 +527,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         intent: s.intent,
         unattended: s.unattended,
         child: false,
+        guest: false,
         own_provider: provider.is_some(),
         vision: c.provider.at("vision") != &Value::Bool(false),
         models: c.provider.texts("models"),

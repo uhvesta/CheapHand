@@ -102,6 +102,7 @@ impl Engine {
             sessions: false,
             intent: false,
             child: true,
+            guest: spec.guest,
             kind: String::new(),
             free_effort: false,
             shared_tokens: Vec::new(),

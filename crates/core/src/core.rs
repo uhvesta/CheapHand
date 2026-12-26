@@ -243,6 +243,8 @@ pub(crate) struct AgentSpec {
     /// The model that is asked for, and whether that is its id by now and not what people call it.
     pub model: String,
     pub named: bool,
+    /// It isn't the user's word that led to it.
+    pub guest: bool,
 }
 
 /// A tool call for a second model to look at.
@@ -379,6 +381,8 @@ pub(crate) struct CoreOptions {
     pub intent: bool,
     /// It works for another agent.
     pub child: bool,
+    /// The task that it begins with came of another session's message.
+    pub guest: bool,
     /// The models come from a provider with the user's own key.
     pub own_provider: bool,
     /// They take pictures.
@@ -604,7 +608,7 @@ fn unread(text: &str, read: &str) -> Option<String> {
 }
 
 /// The mark around what the harness says in a message of the user's.
-const OPEN: &str = "<harness>";
+pub(crate) const OPEN: &str = "<harness>";
 const CLOSE: &str = "</harness>";
 
 pub(crate) fn aside(text: &str) -> String {
@@ -1539,6 +1543,7 @@ impl Core {
                     title: one_line(args.text("title")),
                     model: args.text("model").trim().to_owned(),
                     named: false,
+                    guest: self.guest,
                 });
             }
             Doer::Ask => return self.ask_user(call, &args.unpacked(), fx),

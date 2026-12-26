@@ -1035,6 +1035,37 @@ async fn a_message_of_another_session_leads_no_further_by_itself() {
     r.end(&f).await;
 }
 
+/// Nor by a sub-agent, whose task isn't the user's word either.
+#[tokio::test]
+async fn a_message_of_another_session_leads_no_further_by_a_sub_agent() {
+    let look = "cheaphand sessions find tap";
+    let script = Script::new([])
+        .when(
+            OTHER,
+            [call("agent", json!({"task": "Find it."})), says("No.")],
+        )
+        .when("Find it.", [bash(look), says("Nothing.")])
+        .when("start", [errand("new", "Go."), says("Good.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let main = f.client.open(&with(&r, Permissions::All)).await.unwrap();
+    f.ready().await;
+    f.say(&main.session, "start one").await;
+    let (_, e) = f.until(|e| matches!(e, Event::Child { .. })).await;
+    let Event::Child { child, .. } = e else {
+        unreachable!()
+    };
+    f.client.open(&r.again(&child)).await.unwrap();
+    let (_, Event::Permission { detail, why, .. }) = f.until(asks).await else {
+        unreachable!()
+    };
+    assert_eq!(detail, look);
+    assert!(why.starts_with("Another session's message"), "{why}");
+    r.end(&f).await;
+}
+
 /// A person puts an empty session under another. It works in the same folder, at any depth.
 #[tokio::test]
 async fn a_person_puts_a_session_under_another() {

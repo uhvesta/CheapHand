@@ -709,7 +709,7 @@ impl Core {
 
     /// The model gets this message now, so it shows in the conversation.
     fn is_said(&mut self, s: &Say, fx: &mut Fx) {
-        self.guest = s.from.is_some();
+        self.guest = s.from.is_some() || std::mem::take(&mut self.opts.guest);
         let text = s.whole(|p| &p.text);
         self.heard(&text);
         let shown = s.whole(|p| &p.shown);

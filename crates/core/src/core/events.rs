@@ -403,7 +403,12 @@ impl Core {
                 }
                 let text = said(data.text("content"));
                 self.unfinished |= !text.is_empty();
-                if let Some((title, text)) = crate::between::read_from_other(&text) {
+                let told = crate::between::read_from_other(&text);
+                if !text.is_empty() {
+                    // It may go on with that.
+                    self.guest = told.is_some();
+                }
+                if let Some((title, text)) = told {
                     fx.events.push(Event::Told {
                         from: String::new(),
                         title: title.to_owned(),

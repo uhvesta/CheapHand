@@ -2125,6 +2125,38 @@ fn looking_into_other_sessions_asks_only_where_a_rule_says_so() {
     assert_eq!(look(chat, Permissions::All, None, true), (None, asked));
 }
 
+/// What was cut off goes on after a restart, and is no more the user's word than before.
+#[test]
+fn who_wanted_what_goes_on_is_known_after_a_restart() {
+    let told = crate::between::from_other("Other", "spread it");
+    for (last, runs) in [("look", Some(true)), (&*told, None)] {
+        let mut p = read_after(&["later"], &[last]);
+        p.fx = Fx::default();
+        call_tool(
+            &mut p,
+            "1",
+            "bash",
+            json!({"command": "cheaphand sessions find x"}),
+        );
+        assert_eq!(p.fx.permits.first().map(|x| x.1), runs, "{last}");
+    }
+}
+
+/// What another session says doesn't pass for the user's word on what this one is for.
+#[test]
+fn what_another_session_wants_laid_out_is_asked_about() {
+    for (told, runs) in [(false, Some(true)), (true, None)] {
+        let mut p = Play::new(|_| {});
+        p.say("go");
+        p.turn("go");
+        p.core.guest = told;
+        p.fx = Fx::default();
+        let command = "echo '[]' | cheaphand intents lay -";
+        call_tool(&mut p, "1", "bash", json!({"command": command}));
+        assert_eq!(p.fx.permits.first().map(|x| x.1), runs);
+    }
+}
+
 /// The path of a picture is long and says little, and the runtime cuts the name off within it.
 #[test]
 fn a_picture_doesnt_fill_the_name_of_a_session() {

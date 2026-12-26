@@ -566,12 +566,21 @@ fn looks(name: &str, args: &[Arg]) -> bool {
 
 /// Whether the command seems to look into other sessions, also where a shell in it does.
 pub(crate) fn looks_elsewhere(command: &str) -> bool {
+    seems(command, "sessions", &["find", "read"])
+}
+
+/// Whether the command seems to do that, or to lay out sessions with what they are for.
+pub(crate) fn reaches_others(command: &str) -> bool {
+    looks_elsewhere(command) || seems(command, "intents", &["lay"])
+}
+
+fn seems(command: &str, what: &str, does: &[&str]) -> bool {
     let bare = command.replace("\\\n", " ").replace(['"', '\'', '\\'], "");
     let words: Vec<&str> = bare.split_whitespace().collect();
     let is = |w: &str| w.rsplit(['/', '(', '`', ';', '|', '&']).next() == Some("cheaphand");
     words
         .windows(3)
-        .any(|w| is(w[0]) && w[1] == "sessions" && matches!(w[2], "find" | "read"))
+        .any(|w| is(w[0]) && w[1] == what && does.contains(&w[2]))
 }
 
 /// The files with keys that the script would show or search though it names none.
