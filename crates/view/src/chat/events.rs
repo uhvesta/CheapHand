@@ -749,7 +749,7 @@ impl Chat {
             }
             Event::Due { id, line, .. } => self.is_due(id, &line),
             Event::Title { text } => self.title = text,
-            Event::Models { list, failed } => self.models_are(list, &failed),
+            Event::Models { list, failed, more } => self.models_are(list, &failed, more),
             Event::ModelChanged { id, effort, waited } => self.model_is(id, effort, waited),
             Event::Mode { mode, permissions } => self.mode_is(mode, permissions),
             Event::Rules { list } => {

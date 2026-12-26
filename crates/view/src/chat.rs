@@ -424,6 +424,7 @@ pub struct Chat {
     /// The event that is waited for to show it as a list.
     shows: Option<Shows>,
     choosing: Choosing,
+    awaits: models::Awaits,
     /// Thoughts are open, or folded, whatever the rest is.
     thoughts: Option<bool>,
     /// Which session is looked for, once their list is there.
@@ -596,6 +597,7 @@ impl Chat {
             can_back: String::new(),
             shows: None,
             choosing: Choosing::default(),
+            awaits: models::Awaits::default(),
             thoughts: None,
             seeks: String::new(),
             setting: String::new(),

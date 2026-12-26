@@ -12,6 +12,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::config::Env;
 use crate::engine::give_back_soon;
+use crate::models::Models;
 use crate::runtime::{Runtime, RuntimeError};
 use crate::serving::Shared;
 use crate::store::open_log;
@@ -104,22 +105,26 @@ impl Kind {
         if !n.whole {
             env.retain(|k, _| !of_terminal(k));
         }
-        let since = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
-        let dir = |name: &str| env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let gh = dir("GH_CONFIG_DIR")
-            .or_else(|| Some(dir("XDG_CONFIG_HOME")?.join("gh")))
-            .or_else(|| Some(dir("HOME")?.join(".config/gh")));
         Self {
-            since: [
-                since(&n.program),
-                gh.filter(|_| n.signs_in)
-                    .and_then(|d| since(&d.join("hosts.yml"))),
-            ],
+            since: [changed(&n.program), gh_changed(&env, n.signs_in)],
             program: n.program.clone(),
             signs_in: n.signs_in,
             env: env.shared(),
         }
     }
+}
+
+fn changed(p: &Path) -> Option<SystemTime> {
+    p.metadata().and_then(|m| m.modified()).ok()
+}
+
+/// When the GitHub CLI's sign-in was changed last, where the runtime takes it.
+pub(crate) fn gh_changed(env: &Env, signs_in: bool) -> Option<SystemTime> {
+    let dir = |name: &str| env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let gh = dir("GH_CONFIG_DIR")
+        .or_else(|| Some(dir("XDG_CONFIG_HOME")?.join("gh")))
+        .or_else(|| Some(dir("HOME")?.join(".config/gh")));
+    changed(&gh.filter(|_| signs_in)?.join("hosts.yml"))
 }
 
 /// What a session needs of the runtime that it is on.
@@ -201,6 +206,8 @@ pub struct Runtimes {
     stays: Duration,
     /// The MCP servers that sessions on them share.
     pub(crate) shared: Shared,
+    /// The models of the accounts that they work for.
+    pub(crate) models: Models,
 }
 
 impl std::fmt::Debug for Runtimes {
@@ -227,6 +234,11 @@ impl Runtimes {
 
     fn lock(&self) -> MutexGuard<'_, All> {
         self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// They are there for more than one session.
+    pub(crate) fn stay(&self) -> bool {
+        !self.stays.is_zero()
     }
 
     /// A place for the session `id`, on a runtime that is there or on a new one.

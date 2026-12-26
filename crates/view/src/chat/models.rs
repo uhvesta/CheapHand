@@ -1,6 +1,8 @@
 //! Picking the model, and the settings.
 
-use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind, SettingsView};
+use cheaphand_protocol::{
+    Command, LONG, Listing, ModelInfo, Permissions, SettingKind, SettingsView,
+};
 use cheaphand_text::count;
 
 use super::kinds::{KindPick, KindWish, kind_called};
@@ -15,9 +17,24 @@ pub(super) struct Choosing {
     key: String,
     model: String,
     effort: String,
-    /// The list shows from what was known before, and the answer only corrects it.
-    known: bool,
 }
+
+/// What the answer to a question for the models is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Awaits {
+    /// To show them.
+    #[default]
+    List,
+    /// To correct the list that was shown from what was known.
+    News,
+    /// The user wants them asked for anew, and sees them only then.
+    Anew,
+}
+
+/// What asks for the list anew, in place of a model's name.
+const REFRESH: &str = "refresh";
+/// It is told how long that takes at most.
+const LONGEST: u64 = 90_000;
 
 /// What a model does by itself, where it doesn't say what that is.
 const OWN: &str = "own";
@@ -46,27 +63,62 @@ impl Chat {
     /// Shows the models: at once those that are known, and the account's as soon as they are here.
     pub(super) fn ask_models(&mut self) {
         if self.models.is_empty() {
-            self.flash("Asking which models your account has.");
+            self.awaits = Awaits::List;
+            self.waits_for_models("Asking which models your account has.");
         } else {
             let list = self.models.clone();
             self.offer_models(list);
-            self.choosing.known = true;
+            self.awaits = Awaits::News;
         }
-        self.send(Command::Models);
+        self.send(Command::Models {
+            listing: Listing::Twice,
+        });
     }
 
-    /// The server's answer to that.
-    pub(super) fn models_are(&mut self, list: Vec<ModelInfo>, failed: &str) {
-        self.unflash();
+    /// `/model refresh`: shows them once Copilot has said which there are now.
+    fn refresh_models(&mut self) {
+        self.awaits = Awaits::Anew;
+        self.waits_for_models("Asking Copilot which models there are now.");
+        self.send(Command::Models {
+            listing: Listing::New,
+        });
+    }
+
+    fn waits_for_models(&mut self, says: &str) {
+        self.flash = Some((says.to_owned(), self.now + LONGEST));
+    }
+
+    /// The server's answer to that. With `more` it is what was known before, and another one follows.
+    pub(super) fn models_are(&mut self, list: Vec<ModelInfo>, failed: &str, more: bool) {
         let shows = self.menu.as_ref().filter(|m| m.has_model()).cloned();
-        if std::mem::take(&mut self.choosing.known) {
-            // It was left, or something was picked by now. A list that can't be had again is no news.
-            if shows.is_none() || !failed.is_empty() {
-                if failed.is_empty() {
-                    self.models = list;
-                }
+        if more {
+            // Without any it only says that they are being asked for.
+            if list.is_empty() || self.awaits == Awaits::Anew {
                 return;
             }
+            self.unflash();
+            if self.awaits == Awaits::List || shows.is_some() {
+                self.show_models(list, shows.as_ref());
+            } else {
+                self.models = list;
+            }
+            self.awaits = Awaits::News;
+            return;
+        }
+        self.unflash();
+        match std::mem::take(&mut self.awaits) {
+            // It was left, or something was picked by now. A list that can't be had again is no news.
+            Awaits::News if !failed.is_empty() => return,
+            Awaits::News if shows.is_none() => {
+                self.models = list;
+                return;
+            }
+            Awaits::Anew if !failed.is_empty() && !self.models.is_empty() => {
+                return self.error(format!(
+                    "Which models there are now can't be had: {failed}\n/model has those from before."
+                ));
+            }
+            _ => {}
         }
         if !failed.is_empty() && !self.setting("provider").is_empty() {
             // A provider of one's own has no list, so asking again wouldn't help.
@@ -92,9 +144,14 @@ impl Chat {
             self.menu = Some(Menu::new(title, items).about(vec![failed.to_owned()]));
             return;
         }
+        self.show_models(list, shows.as_ref());
+    }
+
+    /// Shows these in place of the list that is there, with the same line chosen.
+    fn show_models(&mut self, list: Vec<ModelInfo>, there: Option<&Menu>) {
         self.offer_models(list);
-        if let (Some(old), Some(m)) = (shows, &mut self.menu) {
-            m.like(&old);
+        if let (Some(old), Some(m)) = (there, &mut self.menu) {
+            m.like(old);
         }
     }
 
@@ -325,6 +382,9 @@ impl Chat {
         let mut words: Vec<_> = rest.split_whitespace().collect();
         if words.is_empty() {
             return self.ask_models();
+        }
+        if words == [REFRESH] {
+            return self.refresh_models();
         }
         let n = words.len();
         words.retain(|w| *w != "long");

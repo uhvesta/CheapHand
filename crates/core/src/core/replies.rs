@@ -7,11 +7,12 @@ use super::events::{explain, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, name_of, parts_of, tier_of};
 use crate::between::conversation_path;
 use crate::json::Json;
-use crate::profile::{Sizes, is_small};
+use crate::profile::sizes_in;
 use crate::prompt::OF_SERVERS;
 use crate::runtime::CantOpen;
 use crate::spending::{For, unheard};
 use crate::store::no_way_in;
+use crate::text::first_line;
 
 impl Core {
     pub fn reply(&mut self, ask: Ask, r: Result<Value, String>, now: u64, fx: &mut Fx) {
@@ -237,14 +238,15 @@ impl Core {
                 self.open_done(now, fx);
             }
             Ask::Sizes => {
-                self.learn_sizes(r, fx);
+                self.learn_sizes(r);
                 self.open(fx);
             }
-            Ask::Models => {
-                self.learn_sizes(r, fx);
+            Ask::Models { more } => {
+                self.learn_sizes(r);
                 fx.events.push(Event::Models {
                     list: r.list("models").iter().map(model_info).collect(),
                     failed: String::new(),
+                    more,
                 });
             }
             Ask::Quota => {
@@ -399,13 +401,11 @@ impl Core {
         }
     }
 
-    /// Which models Copilot calls small, for the sessions to come as well.
-    fn learn_sizes(&mut self, r: &Value, fx: &mut Fx) {
-        let one = |m: &Value| Some((m.text("id").to_owned(), is_small(m)?));
-        let sizes: Sizes = r.list("models").iter().filter_map(one).collect();
-        if !sizes.is_empty() && sizes != self.sizes {
-            self.sizes.clone_from(&sizes);
-            fx.sizes = Some(sizes);
+    /// Which models Copilot calls small.
+    fn learn_sizes(&mut self, r: &Value) {
+        let sizes = sizes_in(r);
+        if !sizes.is_empty() {
+            self.sizes = sizes;
         }
     }
 
@@ -489,9 +489,10 @@ impl Core {
                 });
                 self.serve(at, fx);
             }
-            Ask::Models => fx.events.push(Event::Models {
+            Ask::Models { .. } => fx.events.push(Event::Models {
                 list: Vec::new(),
                 failed: friendly(why),
+                more: false,
             }),
             Ask::Quota
             | Ask::Branch { .. }
@@ -609,7 +610,25 @@ fn friendly(why: &str) -> String {
     if why.starts_with("Not authenticated") {
         "You're not signed in yet. Sign in with /login.".to_owned()
     } else {
-        why.to_owned()
+        out_of_record(why).unwrap_or_else(|| why.to_owned())
+    }
+}
+
+/// What a request on the web failed with, which the runtime gives as a record of all it knows.
+fn out_of_record(why: &str) -> Option<String> {
+    let record: Value = serde_json::from_str(
+        why.split_once(", {")
+            .map(|r| format!("{{{}", r.1))?
+            .as_str(),
+    )
+    .ok()?;
+    match (record.num("status"), record.text("message")) {
+        (0, "") => None,
+        (0, message) => Some(first_line(message, 200)),
+        (status, _) => {
+            let text = format!("{status} {}", record.text("statusText"));
+            Some(format!("GitHub answered with {}", text.trim_end()))
+        }
     }
 }
 
@@ -629,6 +648,15 @@ mod tests {
                 "You're not signed in yet. Sign in with /login."
             );
         }
+        let failed = |record: &str| friendly(&format!("GenericFailure, {record}"));
+        assert_eq!(
+            failed(
+                r#"{"kind":"http","status":500,"statusText":"Internal Server Error","body":"{}"}"#
+            ),
+            "GitHub answered with 500 Internal Server Error"
+        );
+        assert_eq!(failed(r#"{"message":"no route to it"}"#), "no route to it");
+        assert_eq!(friendly("One, {two}"), "One, {two}");
         assert_eq!(friendly("Request a.b failed with message: No."), "No.");
         assert_eq!(friendly("Request to stop."), "Request to stop.");
     }

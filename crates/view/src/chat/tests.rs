@@ -9,6 +9,7 @@ use super::*;
 mod beside;
 mod carry;
 mod line;
+mod models;
 mod pasted;
 mod work;
 
@@ -972,6 +973,7 @@ fn a_model_is_picked_with_its_effort() {
             },
         ],
         failed: String::new(),
+        more: false,
     });
     assert_eq!(t.labels(), ["m1", "Two", "m3"], "models and nothing else");
     let m = t.0.menu.as_mut().unwrap();
@@ -1011,6 +1013,7 @@ fn a_model_is_picked_with_its_effort() {
     t.on(Event::Models {
         list,
         failed: String::new(),
+        more: false,
     });
     let m = t.0.menu.as_ref().unwrap();
     let i = m.chosen().unwrap();
@@ -1037,6 +1040,7 @@ fn two_sizes_that_read_the_same_are_no_choice() {
                 ..ModelInfo::default()
             }],
             failed: String::new(),
+            more: false,
         });
         let i = t.0.menu.as_ref().unwrap().chosen().unwrap();
         (i.hint.clone(), i.sizes.join(" "), i.about.clone())
@@ -1794,7 +1798,11 @@ fn escape_goes_from_the_models_back_to_the_kind_they_are_for() {
         ..ModelInfo::default()
     }];
     let failed = String::new();
-    t.on(Event::Models { list, failed });
+    t.on(Event::Models {
+        list,
+        failed,
+        more: false,
+    });
     assert!(t.0.menu.as_ref().unwrap().has_model());
     t.0.escape();
     assert_eq!(t.labels(), kind);
@@ -2732,7 +2740,11 @@ fn escape_goes_from_a_setting_back_to_all_of_them() {
         ..ModelInfo::default()
     }];
     let failed = String::new();
-    t.on(Event::Models { list, failed });
+    t.on(Event::Models {
+        list,
+        failed,
+        more: false,
+    });
     t.serve();
     assert_eq!(t.0.menu.as_ref().unwrap().keys().last().unwrap().1, "back");
     t.0.escape();
@@ -2777,12 +2789,14 @@ fn escape_after_trying_again_goes_past_the_failure() {
     t.on(Event::Models {
         list: list(""),
         failed: "The network is down.".into(),
+        more: false,
     });
     t.serve();
     t.0.choose();
     t.on(Event::Models {
         list: list("m1"),
         failed: String::new(),
+        more: false,
     });
     t.serve();
     assert!(t.0.menu.is_some());

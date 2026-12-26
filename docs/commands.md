@@ -5,7 +5,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | | |
 |---|---|
 | `/help` | Keys and commands |
-| `/model [NAME [EFFORT] [long]]` | Pick or name a model for this session. In the list Left and Right set the effort and Tab the context |
+| `/model [NAME [EFFORT] [long]\|refresh]` | Pick or name a model for this session. In the list Left and Right set the effort and Tab the context. It shows what is known at once, and puts it right in place if Copilot has other models by now. `/model refresh` asks first and shows it then |
 | `/effort [LEVEL]` | How hard the model thinks |
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |

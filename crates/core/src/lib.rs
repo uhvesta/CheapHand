@@ -23,6 +23,7 @@ mod kit;
 mod leftover;
 mod limits;
 mod mcp;
+mod models;
 mod past;
 mod picture;
 mod place;

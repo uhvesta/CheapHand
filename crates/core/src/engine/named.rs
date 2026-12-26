@@ -1,8 +1,8 @@
 //! The model that a sub-agent is asked for by name, the way people call it.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Engine, Inbox, ask};
+use super::Engine;
 use crate::core::AgentSpec;
 use crate::json::Json;
 
@@ -96,37 +96,51 @@ fn find_with_effort(all: &[Known], name: &str) -> Result<(String, String), Strin
     }
 }
 
+/// The models in the runtime's answer that can be picked.
+fn known_in(answer: &Value) -> Vec<Known> {
+    let on = |m: &&Value| m.at("policy").text("state") != "disabled";
+    let known = |m: &Value| {
+        let efforts = m.texts("supportedReasoningEfforts");
+        (m.text("id").to_owned(), m.text("name").to_owned(), efforts)
+    };
+    answer.list("models").iter().filter(on).map(known).collect()
+}
+
 impl Engine {
     /// Starts what `parent` hands off to a model of its own once it is known which is meant.
     pub(super) async fn start_named(&mut self, parent: &str, mut spec: AgentSpec) {
-        let own: Vec<_> = self.core.opts.models.clone();
         if self.core.opts.own_provider {
+            let own = &self.core.opts.models;
             // Without a list any name may be right.
             if own.is_empty() {
                 spec.named = true;
                 return self.start_sub(parent, spec).await;
             }
-            self.known_models = own
-                .into_iter()
-                .map(|m| (m.clone(), m, Vec::new()))
-                .collect();
+            let own = own.iter().map(|m| (m.clone(), m.clone(), Vec::new()));
+            let own: Vec<_> = own.collect();
+            return self.start_on(parent, spec, &own).await;
         }
-        if self.known_models.is_empty() {
-            let Some(client) = self.client() else {
-                return;
-            };
-            let inbox = self.inbox.clone();
-            let who = parent.to_owned();
-            tokio::spawn(async move {
-                let list = ask(&client, "models.list", json!({})).await;
-                let _ = inbox.send(Inbox::Models { who, spec, list });
-            });
-            return;
+        let known = self.runtimes.models.known(&self.needs);
+        let known = known.map(|k| known_in(&k.answer())).unwrap_or_default();
+        // One that isn't among them may be new.
+        let new = find_with_effort(&known, &spec.model).is_err()
+            && self.runtimes.models.may_have_changed(&self.needs);
+        if new {
+            return self.ask_for_named(parent, spec);
         }
-        match find_with_effort(&self.known_models, &spec.model) {
+        self.start_on(parent, spec, &known).await;
+    }
+
+    /// Starts it on the one of these models that is meant.
+    async fn start_on(&mut self, parent: &str, mut spec: AgentSpec, all: &[Known]) {
+        match find_with_effort(all, &spec.model) {
             Ok((id, effort)) => {
                 (spec.model, spec.effort, spec.named) = (id, effort, true);
                 self.start_sub(parent, spec).await;
+            }
+            Err(_) if all.is_empty() => {
+                let why = "No models can be picked.".to_owned();
+                self.refuse_sub(parent, &spec, why).await;
             }
             Err(why) => self.refuse_sub(parent, &spec, why).await,
         }
@@ -146,21 +160,8 @@ impl Engine {
         if waits != Some(true) {
             return;
         }
-        let on = |m: &&Value| m.at("policy").text("state") != "disabled";
-        let known = |m: &Value| {
-            let efforts = m.texts("supportedReasoningEfforts");
-            (m.text("id").to_owned(), m.text("name").to_owned(), efforts)
-        };
         match list {
-            Ok(l) => {
-                let all = l.list("models").iter().filter(on).map(known);
-                self.known_models = all.collect();
-                if self.known_models.is_empty() {
-                    let why = "No models can be picked.".to_owned();
-                    return self.refuse_sub(who, &spec, why).await;
-                }
-                self.start_named(who, spec).await;
-            }
+            Ok(l) => self.start_on(who, spec, &known_in(&l)).await,
             Err(why) => {
                 let why = format!("The models can't be listed: {why}.");
                 self.refuse_sub(who, &spec, why).await;

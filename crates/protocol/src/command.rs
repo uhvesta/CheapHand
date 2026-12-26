@@ -42,6 +42,19 @@ pub enum IntentTo {
     Draft,
 }
 
+/// How the list of models is told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listing {
+    /// Once, as it is known, or as soon as it is.
+    #[default]
+    Once,
+    /// What is known at once, and after that what is new.
+    Twice,
+    /// Once, and only when it was asked for anew.
+    New,
+}
+
 /// What a front end asks of a session. Each is the method `session.NAME` on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
@@ -132,7 +145,11 @@ pub enum Command {
         #[serde(default)]
         effort: String,
     },
-    Models,
+    /// Which models the account has, answered by [`crate::Event::Models`].
+    Models {
+        #[serde(default)]
+        listing: Listing,
+    },
     /// What the session used, by turn, model and what it was for, answered by
     /// [`crate::Event::Spending`].
     Usage,

@@ -373,6 +373,9 @@ pub enum Event {
         list: Vec<ModelInfo>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         failed: String,
+        /// This is what was known before. The list is being asked for anew, and follows.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     /// With `waited` it was asked for a while ago.
     ModelChanged {

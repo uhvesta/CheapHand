@@ -15,7 +15,7 @@ const fn c(name: &'static str, takes: &'static str, about: &'static str) -> Buil
 #[rustfmt::skip]
 const BUILTINS: &[Builtin] = &[
     c("help", "", "keys and commands"),
-    c("model", "[NAME [EFFORT] [long]]", "pick or name a model for this session"),
+    c("model", "[NAME [EFFORT] [long]|refresh]", "pick or name a model for this session; refresh asks which there are now"),
     c("effort", "[LEVEL]", "how hard the model thinks"),
     c("mode", "[chat|plan|autopilot]", "how it works; Shift-Tab goes through them"),
     c("plan", "[TASK]", "look around and write a plan first"),

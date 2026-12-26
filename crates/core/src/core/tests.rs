@@ -1,6 +1,6 @@
 //! The core driven with plain data, as the runtime and a user would.
 
-use cheaphand_protocol::{Decision, Field, FieldKind, Filled, GoalState, Way};
+use cheaphand_protocol::{Decision, Field, FieldKind, Filled, GoalState, Listing, Way};
 
 use super::*;
 use crate::between::conversation_path;
@@ -1757,8 +1757,11 @@ fn a_model_with_two_sizes_has_both_as_they_are() {
     let models = |r: Value| {
         let mut p = with_copilot("gpt-6-luna", &[("gpt-6-luna", false)], |_| {});
         opened(&mut p, "gpt-6-luna");
-        p.tell(Command::Models);
-        p.reply(|a| *a == Ask::Models, r);
+        p.tell(Command::Models {
+            listing: Listing::New,
+        });
+        assert_eq!(p.fx.models, Some(Listing::New));
+        p.act(|c, now, fx| c.reply(Ask::Models { more: false }, Ok(r), now, fx));
         let Event::Models { list, .. } = p.last(|e| matches!(e, Event::Models { .. })) else {
             unreachable!()
         };
@@ -1812,7 +1815,7 @@ fn the_model_picks_the_profile_as_long_as_nothing_was_said() {
     let mut p = with_copilot("wee", &[], |_| {});
     assert!(!p.fx.open, "it isn't known yet which is for it");
     p.reply(|a| *a == Ask::Sizes, list());
-    assert!(p.fx.open && !p.fx.anew && p.fx.sizes.as_ref().unwrap()["wee"]);
+    assert!(p.fx.open && !p.fx.anew && p.core.sizes["wee"]);
     assert_eq!(p.core.profile_name(), "lean");
     assert!(!p.core.system().contains("context.jsonl"));
     opened(&mut p, "wee");

@@ -7,7 +7,7 @@ use cheaphand_core::{
     Kit, Start, describe_settings, is_agents_own, list_sessions, load_about, now_ms, set_setting,
     start, system_prompt,
 };
-use cheaphand_protocol::{Command, Event, LONG};
+use cheaphand_protocol::{Command, Event, LONG, Listing};
 
 use crate::plugin::by_the_user;
 use crate::{Here, Stop, say};
@@ -216,7 +216,9 @@ pub(crate) async fn models(h: &Here) -> Result<ExitCode, Stop> {
         ..Start::default()
     };
     let mut a = start(s)?;
-    a.command(Command::Models);
+    a.command(Command::Models {
+        listing: Listing::New,
+    });
     while let Some(e) = a.events.recv().await {
         match e.event {
             Event::Models { failed, .. } if !failed.is_empty() => {

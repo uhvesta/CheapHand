@@ -247,6 +247,11 @@ impl Chat {
                 "checkpoints".to_owned(),
                 "the summary of each /compact".to_owned(),
             )],
+            // Without a letter Enter shows the models.
+            Some("model") if !words.is_empty() => vec![(
+                "refresh".to_owned(),
+                "ask Copilot which there are now, and pick one".to_owned(),
+            )],
             Some("effort") => self.efforts().iter().map(|e| about(e)).collect(),
             _ => return Vec::new(),
         };

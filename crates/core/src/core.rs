@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_protocol::{
-    AgentMode, Checkpoint, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo,
+    AgentMode, Checkpoint, Command, ContextPart, Event, FileChange, Keep, LONG, Listing, ModelInfo,
     OwnPrompt, Permissions, Point, Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
@@ -99,7 +99,10 @@ pub(crate) enum Ask {
     Pending(u64),
     /// Stops the summary that is being written.
     GiveUp,
-    Models,
+    /// With `more` it is what was known before, and the new list follows.
+    Models {
+        more: bool,
+    },
     Quota,
     Model {
         id: String,
@@ -284,8 +287,10 @@ pub(crate) struct Fx {
     pub open: bool,
     /// Close it before that, since it is there already with nothing in it.
     pub anew: bool,
-    /// Which models are small, as Copilot just said.
-    pub sizes: Option<Sizes>,
+    /// Tell which models there are.
+    pub models: Option<Listing>,
+    /// The runtime works for this account, or for nobody.
+    pub account: Option<String>,
     pub jobs: Vec<JobSpec>,
     pub agents: Vec<AgentSpec>,
     /// Calls of the tools of MCP servers, and what each wants.
@@ -1090,7 +1095,7 @@ impl Core {
             }
             Command::Compact { show: false, .. } | Command::Uncompact { .. }
                 if self.put_off(&cmd, now, fx) => {}
-            Command::Models => self.list_models(fx),
+            Command::Models { listing } => self.list_models(listing, fx),
             // The engine answers it, which knows of other sessions too.
             Command::Usage => {}
             Command::Quota if self.opts.own_provider => {}
@@ -1533,13 +1538,14 @@ impl Core {
         );
     }
 
-    fn list_models(&self, fx: &mut Fx) {
+    fn list_models(&self, listing: Listing, fx: &mut Fx) {
         if !self.opts.own_provider {
-            fx.call("models.list", json!({}), Ask::Models);
+            fx.models = Some(listing);
         } else if self.opts.models.is_empty() {
             fx.events.push(Event::Models {
                 list: Vec::new(),
                 failed: "Models come from your own provider here, which doesn't list them. Use /model NAME, or name them in \"models\" of the provider in the settings file.".to_owned(),
+                more: false,
             });
         } else {
             let one = |id: &String| ModelInfo {
@@ -1549,6 +1555,7 @@ impl Core {
             fx.events.push(Event::Models {
                 list: self.opts.models.iter().map(one).collect(),
                 failed: String::new(),
+                more: false,
             });
         }
     }

@@ -492,6 +492,7 @@ fn what_cant_be_seen_takes_no_answer() {
     t.key(KeyCode::Char('p'), KeyModifiers::ALT);
     t.on(Event::Models {
         failed: String::new(),
+        more: false,
         list: vec![ModelInfo {
             id: "m".into(),
             ..ModelInfo::default()
@@ -901,6 +902,7 @@ fn settings_and_models() {
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: String::new(),
+        more: false,
         list: vec![
             ModelInfo {
                 id: "gpt-x".into(),
@@ -952,6 +954,7 @@ fn settings_and_models() {
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: "You're not signed in yet. Sign in with /login.".into(),
+        more: false,
         list: Vec::new(),
     });
     t.check("models that can't be had");
@@ -1598,6 +1601,7 @@ fn nothing_breaks_it() {
                 }),
                 22 => t.on(Event::Models {
                     failed: String::new(),
+                    more: false,
                     list: vec![ModelInfo {
                         id: "m".into(),
                         ..ModelInfo::default()

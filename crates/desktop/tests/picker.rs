@@ -36,6 +36,7 @@ fn models(failed: &str) -> Event {
             Vec::new()
         },
         failed: failed.into(),
+        more: false,
     }
 }
 

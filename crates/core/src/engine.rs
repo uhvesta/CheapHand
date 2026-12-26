@@ -4,6 +4,7 @@
 mod files;
 mod handed;
 mod jobs;
+mod models;
 mod named;
 mod others;
 mod resting;
@@ -56,7 +57,7 @@ use crate::kept::{keep_rule, project_rules};
 use crate::kit::{Kit, shared};
 use crate::mcp::switch_server;
 use crate::picture::{MOST_SENT, read_picture};
-use crate::profile::{FIRST, load_sizes, save_sizes};
+use crate::profile::{FIRST, load_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
@@ -81,8 +82,6 @@ use crate::turns::{Outcome, Turns};
 use crate::unlisted::keep_out;
 use crate::warm::Warmth;
 
-/// How long a new session waits for Copilot's list of models.
-const PATIENCE: Duration = Duration::from_secs(5);
 /// A session that isn't open after this waits for one of its MCP servers.
 const SLOW: Duration = Duration::from_secs(3);
 
@@ -185,6 +184,12 @@ enum Inbox {
     Models {
         who: String,
         spec: AgentSpec,
+        list: Result<Value, String>,
+    },
+    /// The models for what the core of session `who` wants them for.
+    Listed {
+        who: String,
+        ask: Ask,
         list: Result<Value, String>,
     },
     Opened {
@@ -322,7 +327,6 @@ struct Engine {
     /// The sessions that were let go of, some of which are still being closed.
     parting: HashSet<String>,
     /// The models that there are, once one of them was asked for by name.
-    known_models: Vec<named::Known>,
     /// What is wanted of other sessions right now.
     errands: Vec<AgentSpec>,
     wants: mpsc::UnboundedSender<Want>,
@@ -768,7 +772,6 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         subs: Vec::new(),
         waiting_subs: Vec::new(),
         parting: HashSet::new(),
-        known_models: Vec::new(),
         errands: Vec::new(),
         wants,
         count: 0,
@@ -957,6 +960,10 @@ impl Engine {
     async fn take(&mut self, m: Inbox) {
         match m {
             Inbox::Models { who, spec, list } => self.models_came(&who, spec, list).await,
+            Inbox::Listed { who, ask, list } => {
+                self.with(&who, |c, now, fx| c.reply(ask, list, now, fx))
+                    .await;
+            }
             Inbox::Placed(place) => self.is_placed(place),
             Inbox::Opened { who, result } if self.rests.wakes(&who) => {
                 self.is_awake(who, result).await;
@@ -1395,9 +1402,11 @@ impl Engine {
             Box::pin(self.leave_subs(who)).await;
             Box::pin(self.stop_jobs_of(who)).await;
         }
-        if let Some(sizes) = fx.sizes {
-            save_sizes(&self.c.home, &sizes);
-            self.core.sizes = sizes;
+        if let Some(listing) = fx.models {
+            self.list_models(who, listing);
+        }
+        if let Some(account) = fx.account {
+            self.is_account(&account);
         }
         if fx.open {
             self.open(who, fx.anew);
@@ -1548,6 +1557,12 @@ impl Engine {
     /// Calls the runtime. The request is on its way before this returns, so calls keep their order.
     /// A session that rests is opened again for it.
     async fn call(&mut self, who: &str, c: Outgoing) {
+        match c.method {
+            // It needs no session, so that one can rest on.
+            "models.list" => return self.ask_sizes(who),
+            "session.send" => self.mind_models(),
+            _ => {}
+        }
         self.rests.asked += 1;
         if c.method == LOGIN_TO {
             return self.login_to(who, c);
@@ -1587,14 +1602,7 @@ impl Engine {
                 }
                 Some(r.map_err(|e| plain(&e)))
             };
-            // A session waits for this one, and can do without.
-            let result = if c.ask == Ask::Sizes {
-                tokio::time::timeout(PATIENCE, asked)
-                    .await
-                    .unwrap_or_else(|_| Some(Err("no answer".to_owned())))
-            } else {
-                asked.await
-            };
+            let result = asked.await;
             // It is lost with the runtime, and what it was for goes on elsewhere.
             let Some(result) = result else { return };
             // What the runtime told before it answered comes by another way, and has to be known
@@ -1808,13 +1816,6 @@ async fn runtime_ended(r: Option<&Lease>) {
         Some(r) => r.ended().await,
         None => std::future::pending().await,
     }
-}
-
-async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, String> {
-    client
-        .call(method, Some(params))
-        .await
-        .map_err(|e| plain(&e))
 }
 
 /// A conversation as the runtime tells it takes many times its size for a moment, in small pieces,

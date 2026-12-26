@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use super::{Ask, Core, Fx};
 use crate::json::Json;
 use crate::signin::{
-    COPILOT_TOKEN, gh_login, nobody_text, passed_over_text, signed_in_text, unreachable, who_of,
+    COPILOT_TOKEN, account_of, gh_login, nobody_text, passed_over_text, signed_in_text,
+    unreachable, who_of,
 };
 
 /// The id that a consent to store a sign-in in a plain file is asked under.
@@ -59,6 +60,7 @@ impl Core {
             return fx.call("account.getCurrentAuth", json!({}), Ask::AuthWhy);
         }
         self.login.signed_out = false;
+        fx.account = Some(account_of(r));
         if !self.login.refused.is_empty() {
             fx.note(passed_over_text(&self.login.refused, &who_of(r)));
         }
@@ -78,6 +80,7 @@ impl Core {
             self.login.refused.extend(fx.start_without.iter().cloned());
             return;
         } else {
+            fx.account = Some(String::new());
             if self.opts.copilot_token && !self.login.refused.iter().any(|r| r == COPILOT_TOKEN) {
                 self.login.refused.push(COPILOT_TOKEN.to_owned());
             }
@@ -104,6 +107,7 @@ impl Core {
         if !r.is_null() {
             self.login.signed_out = false;
             self.end_login(fx);
+            fx.account = Some(account_of(r.at("authInfo")));
             fx.events.push(Event::SignedIn {
                 login: r.at("authInfo").text("login").to_owned(),
             });
@@ -220,6 +224,7 @@ impl Core {
                 let a = r.at("account");
                 self.login.signed_out = false;
                 self.login.flow.clear();
+                fx.account = Some(account_of(a));
                 fx.events.push(Event::SignedIn { login: a.text("login").to_owned() });
                 if self.ready && !a.text("accountId").is_empty() {
                     fx.call("session.account.setActive", self.of(json!({"accountId": a.text("accountId")})), Ask::Other);

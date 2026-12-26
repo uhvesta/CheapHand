@@ -711,6 +711,7 @@ fn the_model_of_new_sessions_has_its_list() {
         Happened::from(Event::Models {
             list: vec![one("deep", "Deep"), one("quick", "Quick")],
             failed: String::new(),
+            more: false,
         }),
     );
     s.check("settings-model");

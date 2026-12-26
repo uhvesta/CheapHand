@@ -30,7 +30,7 @@ pub use carry::{
     Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,
     Placed, Plot, Room, RoomRoot, Take, Went,
 };
-pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
+pub use command::{BadCommand, Command, Decision, IntentTo, Keep, Listing};
 pub use event::{
     Checkpoint, Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point,
     Queued, Quota, Rule, Schedule, TaskInfo, Waits, Way,

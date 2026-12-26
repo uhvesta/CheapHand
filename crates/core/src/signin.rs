@@ -82,6 +82,14 @@ pub(crate) fn who_of(status: &Value) -> String {
     .to_owned()
 }
 
+/// The account in an answer to `auth.getStatus`, to tell it from others. Empty for nobody.
+pub(crate) fn account_of(status: &Value) -> String {
+    match (status.text("login"), status.text("host")) {
+        ("", _) => String::new(),
+        (login, host) => format!("{login}@{host}"),
+    }
+}
+
 /// What `/login` says to someone who is signed in, from the answer to `auth.getStatus`. A session
 /// keeps the account it has: another one that the GitHub CLI or the environment gives needs a new
 /// start.

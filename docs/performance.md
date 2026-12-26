@@ -105,6 +105,19 @@ cargo test --release -p cheaphand --test many -- --nocapture
 SESSIONS=1000 cargo test --release -p cheaphand --test many -- --nocapture many_sessions
 ```
 
+## The list of models
+
+`/model` shows its list as soon as it is asked for, in any chat, also after a new start and in a session that rests. All sessions share one list, which is kept in `~/.cheaphand/cache` for each account. Copilot is asked for a new one in the background when `/model` opens, when the first session opens after the server started, and with a message once the list is an hour old. What changed since comes into the open list in place, and `/model refresh` waits for it.
+
+A Copilot runtime goes by the first list that it got for as long as it runs, so a small one is started for each request and ends after it. That takes 0.04 s of a processor's time and 65 MB for as long as GitHub takes to answer, and no session that rests is woken. From Enter to the list, with a Copilot that takes 1.5 s to answer:
+
+| | Before this | Now |
+|---|---|---|
+| The first time ever | 1.5 s | 0.8 s |
+| In a new window | 0.02 s | 0.02 s |
+| After the server started | 1.5 s | 0.02 s |
+| In a session that rests | 1.6 s | 0.02 s |
+
 ## The prompt cache
 
 What a request costs depends most on how much of it the provider still has. A session's requests all begin with the very words of the one before, also after it rested or was opened again: by itself the Copilot runtime leaves out then what a GPT model thought before, and the cache would be lost with that. A new session or a sub-agent in the same folder begins with the same words too, down to the last paragraph, which has the path of its own context. That spares models whose cache goes by the longest common beginning, such as GPT, most of the first request again.

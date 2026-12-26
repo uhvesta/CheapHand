@@ -202,7 +202,7 @@ Commands all take `session`:
 | `session.btw` | `text` | Asks on the side: the model sees the conversation, and the conversation not the question. An `aside` event has the answer |
 | `session.schedule` | `text`, `seconds`, `once` | Sends `text` every so many seconds, or once after them |
 | `session.unschedule` | `id` | |
-| `session.models` | | Asks for a `models` event |
+| `session.models` | `listing` (optional) | Asks for a `models` event. All sessions share one list, which is kept on disk. `once`, which it is by itself, tells it as it is known, or as soon as it is. `twice` tells what is known at once, with `more`, and then what Copilot says now, unless what is known is less than a minute old. `new` tells it only once Copilot was asked again |
 | `session.quota` | | Asks for a `quota` event: what the account has used |
 | `session.usage` | | Asks for a `spending` event: what this session used, part by part |
 | `session.model` | `id`, `effort` (optional) | Changes the model. `:long` behind the `id` means its long context |
@@ -253,7 +253,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `due` | `to`, `id`, `line` | It is this command's turn. Only the client that asked gets it |
 | `unsaid` | `text` | This message of the user's was taken back just as it went in, and the conversation is as if it hadn't been said |
 | `title` | `text` | |
-| `models` | `list` of `id`, `name`, `context` (what it holds by itself), `long` (what it holds with long context, or 0), `long_in` and `long_out` (how much dearer that is, such as `2x`), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had | |
+| `models` | `list` of `id`, `name`, `context` (what it holds by itself), `long` (what it holds with long context, or 0), `long_in` and `long_out` (how much dearer that is, such as `2x`), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had. With `more` that is what was known before, which may be nothing, and another one follows | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
 | `diff` | `turn`, `since`, `text` | Those changes as Git writes them |
 | `intents` | | Something in the tree of intents or the inbox is different. It belongs to no session, and only clients that asked for it with `intents.get` get it |

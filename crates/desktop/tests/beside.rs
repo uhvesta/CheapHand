@@ -308,7 +308,15 @@ fn a_side_chat_has_its_own_model() {
     };
     let list = vec![one("deep", "Deep"), one("quick", "Quick")];
     let failed = String::new();
-    s.happened(SIDE, Event::Models { list, failed }.into());
+    s.happened(
+        SIDE,
+        Event::Models {
+            list,
+            failed,
+            more: false,
+        }
+        .into(),
+    );
     s.press("down right tab");
     s.check("side-model");
     s.press("enter");

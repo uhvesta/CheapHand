@@ -21,6 +21,7 @@ use thiserror::Error;
 use crate::core::tier_of;
 use crate::glob::fits;
 use crate::json::Json;
+use crate::models::last_answer;
 use crate::prompt::names_context;
 use crate::skills::{names_in, split_front};
 use crate::text::one_line;
@@ -771,20 +772,16 @@ fn sounds_small(model: &str) -> bool {
     })
 }
 
-/// What Copilot said of its models when they were last listed, so that a session needn't wait.
+/// Which models Copilot calls small, from what it said when they were last listed, so that a session
+/// needn't wait.
 pub(crate) fn load_sizes(home: &Path) -> Sizes {
-    fs::read_to_string(home.join("cache/models.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    last_answer(home).as_ref().map(sizes_in).unwrap_or_default()
 }
 
-pub(crate) fn save_sizes(home: &Path, sizes: &Sizes) {
-    // Without it they are asked for again.
-    let dir = home.join("cache");
-    let _ = fs::create_dir_all(&dir);
-    let text = serde_json::to_string(sizes).unwrap_or_default();
-    let _ = crate::config::write_whole(&dir.join("models.json"), &text);
+/// The same from the runtime's answer to `models.list`.
+pub(crate) fn sizes_in(answer: &Value) -> Sizes {
+    let one = |m: &Value| Some((m.text("id").to_owned(), is_small(m)?));
+    answer.list("models").iter().filter_map(one).collect()
 }
 
 #[cfg(test)]
