@@ -237,6 +237,8 @@ pub(crate) struct AgentSpec {
     /// The model that is asked for, and whether that is its id by now and not what people call it.
     pub model: String,
     pub named: bool,
+    /// How hard that is to think, or empty.
+    pub effort: String,
     /// It isn't the user's word that led to it.
     pub guest: bool,
 }
@@ -1653,6 +1655,7 @@ impl Core {
                     title: one_line(args.text("title")),
                     model: args.text("model").trim().to_owned(),
                     named: false,
+                    effort: String::new(),
                     guest: self.guest,
                 });
             }
@@ -1910,6 +1913,9 @@ impl Core {
 fn name_of(title: &str) -> String {
     title.replace('"', "'").replace(char::is_control, " ")
 }
+
+/// How a sub-agent ended that there never was. The model gets why with it.
+pub(crate) const NO_START: &str = "nothing was started";
 
 /// How something ended that the user stopped, while the turn that it is of goes on.
 pub(crate) const BY_USER: &str = "stopped by the user";

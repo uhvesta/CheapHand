@@ -6,7 +6,7 @@ use cheaphand_protocol::{Event, Point, Tally, Way};
 use serde_json::{Value, json};
 
 use super::swap::Stage;
-use super::{Ask, Core, CoreOptions, Fx, said};
+use super::{Ask, Core, CoreOptions, Fx, NO_START, said};
 use crate::json::Json;
 use crate::spending::{For, tally_of};
 use crate::store::time_of;
@@ -172,7 +172,10 @@ fn tool_end(data: &Value) -> Event {
     let output = refused.as_deref().unwrap_or(output);
     // The runtime counts a command that ran as a success, however it ended.
     let last = output.trim_end().rsplit('\n').next().unwrap_or_default();
-    let killed = last.starts_with("[killed") || last.starts_with("[lost");
+    let none = last
+        .strip_prefix('[')
+        .is_some_and(|l| l.starts_with(NO_START));
+    let killed = none || last.starts_with("[killed") || last.starts_with("[lost");
     let failed = killed || (last.starts_with("[exit ") && !last.starts_with("[exit 0"));
     Event::ToolEnd {
         id: data.text("toolCallId").to_owned(),

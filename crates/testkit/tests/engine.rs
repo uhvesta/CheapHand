@@ -609,8 +609,15 @@ async fn a_sub_agent_works_on_the_model_that_was_named() {
         call("agent", args)
     };
     let mut w = world!(
-        Script::new([agent("tiny flash 2"), says("ok"), agent("huge"), says("so")])
-            .when("You are a sub-agent", [says("It was fun.").tokens(70)])
+        Script::new([
+            agent("tiny flash 2"),
+            says("ok"),
+            agent("huge"),
+            says("so"),
+            agent("Tiny Flash 2 high"),
+            says("ok")
+        ])
+        .when("You are a sub-agent", [says("It was fun.").tokens(70)])
     );
     let provider = json!({"type": "openai", "base_url": w.model.url, "wire_api": "completions",
         "api_key_env": "SCRIPTED_KEY", "models": ["scripted", "tiny-2-flash", "tiny-2-flash-long"]});
@@ -638,6 +645,10 @@ async fn a_sub_agent_works_on_the_model_that_was_named() {
         last.contains("tiny-2-flash-long") && last.contains("nothing was started"),
         "{last}"
     );
+    // How hard it thinks can be said with the name.
+    s.turn("and a tiny flash 2 high").await;
+    let sub = |r: &Value| r["model"] == "tiny-2-flash" && r["reasoning_effort"] == "high";
+    assert!(w.model.asked().iter().any(sub));
 }
 
 /// Those that are done stay to be talked to, and that is no reason not to go back or to fork.

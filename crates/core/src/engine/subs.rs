@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::Engine;
 use crate::between::own_prompt_of;
-use crate::core::{AgentSpec, BY_USER, Core, CoreOptions, Fx, JobDone, Runner, Started};
+use crate::core::{AgentSpec, BY_USER, Core, CoreOptions, Fx, JobDone, NO_START, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
 use crate::store::{Owed, now_ms, save_about};
@@ -133,7 +133,9 @@ impl Engine {
             .chain(kind.map(|k| k.model))
             .find(|m| !m.is_empty())
             .unwrap_or_else(|| self.core.model.clone());
-        if core.model == self.core.model {
+        if !spec.effort.is_empty() {
+            core.effort.clone_from(&spec.effort);
+        } else if core.model == self.core.model {
             core.effort.clone_from(&self.core.effort);
         }
         let mut fx = Fx::default();
@@ -368,7 +370,7 @@ impl Engine {
     pub(super) async fn refuse_sub(&mut self, parent: &str, spec: &AgentSpec, text: String) {
         let d = JobDone {
             text,
-            status: "nothing was started".to_owned(),
+            status: NO_START.to_owned(),
             ok: false,
             ms: 0,
             ..JobDone::default()

@@ -2546,3 +2546,29 @@ fn escape_after_trying_again_goes_past_the_failure() {
     t.0.escape();
     assert!(t.0.menu.is_none());
 }
+
+/// A sub-agent that couldn't be started says why, also in a session that is read back.
+#[test]
+fn why_a_sub_agent_wasnt_started_is_told() {
+    let mut t = T::new();
+    t.on(Event::ToolStart {
+        id: "a".into(),
+        tool: "agent".into(),
+        args: "Look around".into(),
+    });
+    for end in [
+        "nothing was started",
+        "[nothing was started, 0 ms; context 1k of 100k tokens]",
+    ] {
+        t.on(Event::ToolEnd {
+            id: "a".into(),
+            ok: false,
+            output: format!("There are: a, b\nThere is no model \"c\".\n{end}"),
+            ms: 0,
+        });
+        let c = t.0.entries.last().and_then(Entry::call).unwrap();
+        let note = c.brief().note;
+        assert!(note.starts_with("nothing was started"), "{note}");
+        assert!(note.ends_with("There is no model \"c\"."), "{note}");
+    }
+}
