@@ -76,6 +76,32 @@
 › Say what you want done
 ~/shop                                                             gpt-x
 
+=== a permission in the inbox
+ Inbox  2 wait for you
+
+  ± Take coupon codes at checkout                               review
+  ? May it run cargo publish …                              permission
+
+ ──────────────────────────────────────────────────────────────────────
+
+ May it run this?
+ Chat › Words for the 2.0 release notes
+
+ │ cargo publish
+ │   --dry-run
+
+ 1 allow it once   2 no
+
+
+
+
+
+
+
+
+
+ enter chat   esc back
+
 === a proposal
  Todo › Open the shop › Customer a…  3 proposed │ Planning chat  Nothing starts while it is a draft  Ctrl-X O, Esc
                                                 │
@@ -100,9 +126,9 @@
                                                 │
                                                 │
                                                 │
-                                                │───────────────────────────────────────────────────────────────────────
- enter add 3 as ready   d add as drafts         │› Say what you want done
- space tick   e change   n not now   esc back   │~/shop                                                            gpt-x
+ enter add 3 as ready   d add as drafts         │───────────────────────────────────────────────────────────────────────
+ space tick   e change   n not now   tab chat   │› Say what you want done
+ esc back                                       │~/shop                                                            gpt-x
 
 === a proposal in a narrow window
  Todo › Open the shop › Customer accounts        3 proposed
@@ -130,7 +156,7 @@
 
 
  enter add 3 as ready   d add as drafts   space tick
- e change   n not now   esc back
+ e change   n not now   tab chat   esc back
 
 === a question in the inbox
  Inbox  3 wait for you
@@ -321,9 +347,10 @@ cheaphand 0.2.0
  enter review   c chat   y it's done   n not yet   esc back
 
 === the inbox in a small window
- Inbox  2 wait for you
+ Inbox  3 wait for you
 
   ± Take coupon codes at… review
+  ? How long can someo… question
   ✓ Words for th… says it's done
 
  ────────────────────────────────
@@ -336,7 +363,6 @@ cheaphand 0.2.0
    it takes off.
  Why
    Newsletter codes only worked
-   by phone.
 
  enter review   c chat
  y it's done   n not yet

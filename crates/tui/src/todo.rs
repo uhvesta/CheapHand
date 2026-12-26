@@ -209,6 +209,7 @@ impl Planner {
 
     pub fn open_inbox(&mut self) {
         self.show(View::Inbox);
+        self.at = 0;
         self.get();
     }
 
@@ -824,7 +825,7 @@ impl Planner {
         match k {
             KeyCode::Esc => self.go_back(),
             KeyCode::Enter if self.view == View::Inbox => self.open_waiting(true),
-            KeyCode::Enter if matches!(self.view, View::Item(_)) => {
+            KeyCode::Tab | KeyCode::Enter if matches!(self.view, View::Item(_)) => {
                 self.at_chat = self.talk.is_some();
             }
             KeyCode::Enter => {
@@ -898,7 +899,6 @@ impl Planner {
                     None => self.scroll(1, up),
                 }
             }
-            (View::Item(_), KeyCode::Tab) => self.at_chat = self.talk.is_some(),
             _ => {}
         }
     }

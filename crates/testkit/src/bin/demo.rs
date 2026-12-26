@@ -3,6 +3,7 @@
 //!
 //!     cargo run -p cheaphand-testkit --bin demo
 
+use std::cmp::Ordering;
 use std::io::stdin;
 use std::time::Duration;
 
@@ -50,6 +51,30 @@ fn helps(s: Say) -> Say {
     s.tokens(2_100).costs(45)
 }
 
+/// What the planning chat of an item in the todo tree comes to.
+fn proposal() -> Say {
+    let items = json!([
+        {"title": "Take a code at checkout", "outcome": "20 with a code for 5 makes 15, and `test.sh` shows it"},
+        {"title": "Say when a code ran out", "outcome": "An old code takes nothing off, and the customer reads why", "under": "Take a code at checkout"},
+        {"title": "Send codes by e-mail", "outcome": "Each customer gets one code"},
+    ]);
+    let outcome = "Customers pay less with a code, once";
+    call("propose", json!({"outcome": outcome, "items": items}))
+}
+
+/// The steps of an agent that works on an item, of which it is at one.
+fn steps(at: usize) -> Say {
+    let all = ["Read the cart", "Take the code off once", "Test it"];
+    let state = |n: usize| match n.cmp(&at) {
+        Ordering::Less => "done",
+        Ordering::Equal => "doing",
+        Ordering::Greater => "open",
+    };
+    let step = |(n, text): (usize, &&str)| json!({"text": text, "state": state(n)});
+    let all: Vec<_> = all.iter().enumerate().map(step).collect();
+    call("todo", json!({"steps": all}))
+}
+
 fn script() -> Script {
     // What every profile has: the default one has no tools for files.
     let edit = "sed -i -e '/let sum = sum - coupon;/d' -e 's/sum - coupon$/sum.saturating_sub(coupon)/' src/cart.rs";
@@ -65,6 +90,29 @@ fn script() -> Script {
         talk(bash(edit)),
         talk(bash(tests)),
         talk(says(FIXED)),
+    ])
+    // The todo tree: the planning chat of an item, and those that work on what comes of it.
+    .when("which agents work through later", [
+        talk(says("Should a code come off before the shipping or after it?")),
+        proposal(),
+        talk(says("I put it into three pieces. Take what fits.")),
+    ])
+    .when("# Say when a code ran out", [
+        talk(steps(0)),
+        talk(bash("cat src/coupon.rs")).after(Duration::from_secs(4)),
+        talk(call("ask", json!({"question": "How long should a code be good for?", "choices": [{"label": "30 days"}, {"label": "A year"}]}))),
+        talk(steps(2)).after(Duration::from_secs(4)),
+        talk(call("todo", json!({"done": "A code is good for as long as you said, and the customer reads why it isn't any more."}))),
+        talk(says("It is done.")),
+    ])
+    .when("# Send codes by e-mail", [
+        talk(steps(1)),
+        // It has a folder of its own, in which there is nothing yet.
+        talk(bash(&format!("git clone -q ~/work shop && cd shop && {CHANGE}"))).after(Duration::from_secs(4)),
+        talk(bash(&format!("cd shop && {SEND}"))),
+        talk(call("todo", json!({"later": {"title": "Codes for one customer only"}}))),
+        talk(call("todo", json!({"done": "Each customer gets one code."}))),
+        talk(says("It is there for you to review.")),
     ])
     // The chats beside a session.
     .when("they really want of that session", [

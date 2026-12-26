@@ -95,7 +95,7 @@ impl Planner {
     fn about_waiting(&self, w: &Waiting, width: usize) -> Page {
         let mut p = Page::default();
         let review = w.review.as_ref().and_then(|a| a.review.as_deref());
-        let mut lines = wrap(&if_long(w), width, TEXT.bold());
+        let mut lines = wrap(&head(w), width, TEXT.bold());
         if let (Some(r), Some(l)) = (review, lines.last_mut()) {
             l.add(format!("  +{}", r.add), OK);
             l.add(format!(" -{}", r.del), BAD);
@@ -116,6 +116,12 @@ impl Planner {
         if !text.trim().is_empty() {
             p.lines.push(Line::default());
             p.take(body(text, width), 0);
+        }
+        if w.why.kind == WhyKind::Permission {
+            p.lines.push(Line::default());
+            let lines = wrap(w.why.text.trim(), width.saturating_sub(2), TEXT);
+            let lines = lines.into_iter().map(|l| l.after("│ ", FAINT));
+            p.lines.extend(lines);
         }
         if is_asked(w.why.kind) {
             p.lines.push(Line::default());
@@ -179,10 +185,11 @@ impl Planner {
     }
 }
 
-/// The title, and of a question all of it.
-fn if_long(w: &Waiting) -> String {
+/// What it is about: the title, or all of a question.
+fn head(w: &Waiting) -> String {
     match w.why.kind {
         WhyKind::Question if !w.why.text.trim().is_empty() => w.why.text.trim().to_owned(),
+        WhyKind::Permission => "May it run this?".to_owned(),
         _ => title(w),
     }
 }

@@ -648,6 +648,10 @@ fn a_proposal_is_ticked_and_changed_before_it_goes_in() {
     t.check("a proposal");
     t.size = (60, 26);
     t.check("a proposal in a narrow window");
+    t.press(KeyCode::Tab);
+    assert!(t.p.at_chat && t.has("Say what you want done"));
+    t.key(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    t.press(KeyCode::Char('o'));
     t.press(KeyCode::Down);
     t.press(KeyCode::Down);
     t.press(KeyCode::Char(' '));
@@ -702,6 +706,14 @@ fn the_inbox_as_it_is_drawn() {
     assert_eq!(t.last("session.reply")["text"], "14 days");
     t.press(KeyCode::Down);
     t.check("a chat in the inbox");
+    let mut runs = asks("cargo publish\n  --dry-run", &[]);
+    runs.kind = WhyKind::Permission;
+    t.p.tree.todo.inbox[1].why = runs;
+    t.check("a permission in the inbox");
+    t.press(KeyCode::Char('1'));
+    assert_eq!(t.last("session.answer")["decision"], "once");
+    t.changed();
+    t.serve();
     t.size = (34, 20);
     t.p.at = 0;
     t.check("the inbox in a small window");

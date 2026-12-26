@@ -125,6 +125,7 @@ impl Planner {
         out.push(key(c(' '), "space", "tick"));
         out.push(key(c('e'), "e", "change"));
         out.push(key(c('n'), "n", "not now"));
+        out.push(key(KeyCode::Tab, "tab", "chat"));
         out
     }
 
@@ -213,10 +214,16 @@ impl Planner {
         } else {
             p.lines.push(l);
             let mut said = wrap(text, inner, TEXT);
-            if said.len() > SAID {
-                said.truncate(SAID);
-                let last = fit(&said[SAID - 1].text(), inner - 1);
-                said[SAID - 1] = Line::of(last.trim_end_matches('…').to_owned() + "…", TEXT);
+            // What is to be allowed has to be seen.
+            let most = if why.kind == WhyKind::Permission {
+                2 * SAID
+            } else {
+                SAID
+            };
+            if said.len() > most {
+                said.truncate(most);
+                let last = fit(&said[most - 1].text(), inner - 1);
+                said[most - 1] = Line::of(last.trim_end_matches('…').to_owned() + "…", TEXT);
             }
             p.lines.extend(said);
         }
