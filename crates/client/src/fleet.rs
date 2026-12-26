@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -196,6 +196,10 @@ impl Fleet {
         }
     }
 
+    pub(crate) fn home(&self) -> &Path {
+        &self.0.home
+    }
+
     pub fn has(&self, name: &str) -> bool {
         whole(&self.0.all).contains_key(name)
     }
@@ -295,7 +299,10 @@ impl Fleet {
                 } else {
                     format!("{name} is away. Nothing was done.")
                 };
-                return Err(RpcError::failed(why));
+                return Err(RpcError {
+                    code: RpcError::GONE,
+                    message: why,
+                });
             };
             let v = answer.await?;
             if lists && !name.is_empty() {
@@ -443,6 +450,8 @@ async fn run(f: &Fleet, name: &str, client: Client, mut events: Events) {
         let _ = f.call("", "settings.get", json!({})).await;
     }
     f.tell(name, News::Up(far.unwrap_or_default()));
+    let through = f.clone();
+    tokio::spawn(async move { through.carry_through().await });
     loop {
         tokio::select! {
             biased;

@@ -48,6 +48,20 @@ rust_test(
 )
 
 rust_test(
+    name = "carry",
+    srcs = ["tests/carry.rs"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":server",
+        "//crates/client",
+        "//crates/core",
+        "//crates/protocol",
+        "//crates/testkit",
+    ],
+)
+
+rust_test(
     name = "notes",
     srcs = ["tests/notes.rs"],
     # The Copilot runtime that these tests need. Without it they pass and do nothing.

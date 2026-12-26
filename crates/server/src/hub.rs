@@ -25,6 +25,7 @@ use tokio::time::{Instant, interval, sleep_until, timeout_at};
 
 use crate::Serving;
 use crate::beside::beside_of;
+use crate::carry::{Moving, Packing};
 use crate::folder::{KindChange, Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::names::Names;
@@ -83,6 +84,11 @@ pub(crate) enum Note {
     },
     /// Sessions are deleted, and nobody else worked in their folders.
     Clear(Clear),
+    /// What goes to another machine is in that parcel, or isn't in any.
+    Packed {
+        ids: Vec<String>,
+        parcel: Option<String>,
+    },
     Pull(Pull),
     /// These comments of a session are on GitHub.
     Posted {
@@ -112,12 +118,15 @@ pub(crate) struct Hub {
     pub(crate) env: Env,
     /// The MCP servers that were off when that was last looked up.
     servers_off: Option<ServersOff>,
-    peers: HashMap<u64, Peer>,
+    pub(crate) peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
     later: Vec<(u64, Value, OpenSession)>,
     /// Sessions to delete once those of them that are closing have closed.
     leaving: Vec<(u64, Value, Vec<String>, bool)>,
+    /// The same for those that go to another machine, and what is on its way there.
+    pub(crate) packing: Vec<Packing>,
+    pub(crate) moving: Vec<Moving>,
     /// What sessions want of others that are just closing.
     pub(crate) held: Vec<(String, Errand)>,
     /// Questions that wait, each with the session that asks.
@@ -190,6 +199,8 @@ pub(crate) async fn run(
         live: HashMap::new(),
         later: Vec::new(),
         leaving: Vec::new(),
+        packing: Vec::new(),
+        moving: Vec::new(),
         held: Vec::new(),
         asks: HashMap::new(),
         shells: Shells::default(),
@@ -305,6 +316,7 @@ impl Hub {
                 self.look_at_servers();
             }
             Note::Clear(c) => self.clear(c),
+            Note::Packed { ids, parcel } => self.packed(&ids, parcel),
             Note::Pull(p) => self.pulled(p),
             Note::Posted { session, ids } => self.posted(&session, &ids),
             // It changed one, which is for all of them.
@@ -395,6 +407,12 @@ impl Hub {
                 }
                 for (peer, id, ids, force) in std::mem::take(&mut self.leaving) {
                     if let Err(e) = self.delete(peer, &id, ids, force) {
+                        self.reply(peer, &id, Err(e));
+                    }
+                }
+                for p in std::mem::take(&mut self.packing) {
+                    let (peer, id) = p.asked();
+                    if let Err(e) = self.pack(p) {
                         self.reply(peer, &id, Err(e));
                     }
                 }
@@ -534,6 +552,7 @@ impl Hub {
         }
         let peers = &self.peers;
         self.shells.sweep(|p| peers.contains_key(&p));
+        self.sweep_moving();
     }
 
     fn answer(&mut self, peer: u64, text: &str) {
@@ -806,6 +825,9 @@ impl Hub {
             }
             _ if method.starts_with("todo.") => {
                 return self.in_todo(peer, id, &method["todo.".len()..], p);
+            }
+            _ if method.starts_with("move.") => {
+                return self.in_move(peer, id, &method["move.".len()..], p);
             }
             _ if method.starts_with("shell.") => {
                 return self.in_shell(peer, id, &method["shell.".len()..], &p);
@@ -1186,6 +1208,9 @@ impl Hub {
 
     /// Starts a session and passes on what comes from it.
     pub(crate) fn launch(&mut self, mut s: Start) -> Result<String, RpcError> {
+        if let Some(e) = self.is_gone(&s.resume) {
+            return Err(e);
+        }
         s.item |= self.is_of_item(&s.resume);
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
