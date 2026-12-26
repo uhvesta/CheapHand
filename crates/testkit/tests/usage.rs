@@ -178,6 +178,10 @@ async fn the_runtime_leaves_nothing_in_the_temporary_folder() {
     let mut s = w.open_with(start).await;
     s.turn("where?").await;
     assert!(s.told().contains(&format!("for a command: {at}")));
+    let ended = |e: &Event| matches!(e, Event::Note { text } if text.contains("MCP server tells"));
+    if !s.seen.iter().any(|h| ended(&h.event)) {
+        s.until(ended).await;
+    }
     s.close().await;
     assert_eq!(w.read("seen").trim(), at);
     let left: Vec<_> = std::fs::read_dir(&tmp)

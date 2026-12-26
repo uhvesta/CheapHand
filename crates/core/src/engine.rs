@@ -897,6 +897,7 @@ impl Engine {
             // Each stays a session, with what it said.
             self.keep_sub(s);
         }
+        self.end_servers().await;
         self.leave_runtime().await;
         commands.close();
         let late: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();

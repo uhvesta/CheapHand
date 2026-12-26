@@ -382,8 +382,8 @@ async fn a_message_that_the_runtime_had_no_time_to_write_down_is_sent_again() {
     let slow = |text| says(text).after(Duration::from_secs(20));
     let w = world!(
         Script::default()
-            .when("first word", [says("Noted.")])
             .when("plum", [slow("Late."), says("Plum.")])
+            .when("first word", [says("Noted.")])
             .when("pear", [slow("Late."), says("Pear.")])
     );
     for (early, late) in [("first word", "plum"), ("", "pear")] {

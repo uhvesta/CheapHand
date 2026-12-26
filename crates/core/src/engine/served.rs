@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_protocol::Event;
+use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use super::{Engine, Inbox};
@@ -74,6 +75,13 @@ impl Engine {
             }
         }
         tokio::spawn(all.look(move |name| off.has(name)));
+    }
+
+    /// Has all of them end that no other session uses.
+    pub(super) async fn end_servers(&mut self) {
+        let all = self.serving.drain().map(|(_, all)| all);
+        let all = all.map(|all| async move { all.end().await });
+        all.collect::<JoinSet<()>>().join_all().await;
     }
 
     pub(super) fn serve(&mut self, who: &str, call: String, w: Wish) {

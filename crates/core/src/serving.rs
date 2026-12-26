@@ -1,24 +1,27 @@
-//! MCP servers at work. Each runs in a session of the runtime that is there for that alone and says
-//! nothing to a model: one for all that a session of the user's has for itself, and one for each that
-//! several share. The runtime starts a server there when a tool of it is called, and makes the call as
-//! it does those of a model, so hooks, permissions and questions know the tool as they always did. What
-//! it asks about goes to the session whose call it is, which can rest meanwhile and loses nothing.
+//! MCP servers at work. Each runs in a session of the runtime that is there for it alone and says
+//! nothing to a model. So several sessions of the user's can share one, and one that never answers
+//! holds up no other, which the runtime would start after it. A server starts there when a tool of it is
+//! called, and the runtime makes the call as it does those of a model, so hooks, permissions and
+//! questions know the tool as they always did. What it asks about goes to the session whose call it is,
+//! which can rest meanwhile and loses nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use copilot_sdk::Client;
 use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
 use copilot_sdk::types::SessionEvent;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex as Turns, mpsc};
+use tokio::sync::{Mutex as Turns, mpsc, watch};
+use tokio::task::JoinSet;
+use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::elsewhere::kept_in;
 use crate::json::Json;
-use crate::leftover::AtWork;
+use crate::leftover::name_of_copy;
 use crate::mcp::Runs;
 use crate::runtime::{SessionSetup, Wanted, plain};
 use crate::runtimes::{Lease, Needs, Runtimes, of_terminal};
@@ -27,6 +30,9 @@ use crate::unlisted::keep_out;
 
 /// What the model hears of a server that nobody is signed in to.
 const SIGN_IN: &str = "It needs a sign-in, which only the user can make, with /mcp login.";
+
+/// How long the servers of a session that is closed may take to end.
+const GOODBYE: Duration = Duration::from_secs(3);
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -98,12 +104,12 @@ struct Place {
     client: Client,
     session: String,
     env: crate::config::Env,
-    /// Whoever wants one waits for no other than that.
-    on: Mutex<HashMap<String, Arc<Turns<On>>>>,
+    on: Turns<On>,
     callers: Arc<Mutex<Vec<Caller>>>,
     /// What ends with it.
     open: Option<(Session, Lease)>,
-    _note: Option<AtWork>,
+    /// How many places are just being closed.
+    closing: Arc<watch::Sender<usize>>,
 }
 
 impl Drop for Place {
@@ -111,10 +117,13 @@ impl Drop for Place {
         if let Some((session, lease)) = self.open.take()
             && let Ok(now) = tokio::runtime::Handle::try_current()
         {
+            let closing = self.closing.clone();
+            closing.send_modify(|n| *n += 1);
             now.spawn(async move {
                 let _ = lease.client.delete_session(session.id()).await;
                 drop(session);
                 lease.leave().await;
+                closing.send_modify(|n| *n -= 1);
             });
         }
     }
@@ -123,10 +132,6 @@ impl Drop for Place {
 impl Place {
     fn is_over(&self) -> bool {
         self.open.as_ref().is_some_and(|(_, l)| l.is_over())
-    }
-
-    fn on(&self, server: &str) -> Arc<Turns<On>> {
-        held(&self.on).entry(server.to_owned()).or_default().clone()
     }
 
     async fn ask(&self, what: &str, mut params: Value) -> Result<Value, String> {
@@ -147,8 +152,7 @@ impl Place {
     /// Has it run. Gives which time that is, and its tools.
     async fn start(&self, s: &Served) -> Result<(u64, Arc<Vec<Value>>), String> {
         // Whoever comes meanwhile waits for the same start.
-        let on = self.on(&s.name);
-        let mut on = on.lock().await;
+        let mut on = self.on.lock().await;
         let mut name = json!({"serverName": s.name});
         let (started, last) = match &*on {
             On::Yes(n, tools) => return Ok((*n, tools.clone())),
@@ -195,8 +199,7 @@ impl Place {
     }
 
     async fn stop(&self, server: &str) {
-        let on = self.on(server);
-        let mut on = on.lock().await;
+        let mut on = self.on.lock().await;
         if let &(On::Yes(n, _) | On::Fell(n)) = &*on {
             let name = json!({"serverName": server});
             let _ = self.ask("mcp.stopServer", name).await;
@@ -221,9 +224,8 @@ impl Place {
         })
     }
 
-    async fn fell(&self, server: &str, n: u64) {
-        let on = self.on(server);
-        let mut on = on.lock().await;
+    async fn fell(&self, n: u64) {
+        let mut on = self.on.lock().await;
         if matches!(&*on, On::Yes(now, _) if *now == n) {
             *on = On::Fell(n);
         }
@@ -307,6 +309,7 @@ pub(crate) struct Shared {
     places: Arc<Turns<Places>>,
     /// Those that were started once to see what they have.
     looked: Arc<Mutex<HashSet<PathBuf>>>,
+    closing: Arc<watch::Sender<usize>>,
 }
 
 /// What a session that is there for servers is made of.
@@ -360,19 +363,21 @@ impl Home {
             ..self.setup.clone()
         };
         let client = lease.client.clone();
-        let note = AtWork::session(&needs.home, &kept_in(&needs.env).join(&id));
         let opened = setup.open(&client, false, to).await;
         let (session, events) = opened.map_err(|e| e.to_string())?;
+        // A server that is killed can't delete it, and the next one goes by that.
+        let name = json!({"sessionId": id, "name": name_of_copy()});
+        let _ = client.call("session.name.set", Some(name)).await;
         let callers = Arc::default();
         tokio::spawn(pass_on(events, asks, Arc::clone(&callers)));
         Ok(Place {
             client,
             session: id,
             env: needs.env,
-            on: Mutex::default(),
+            on: Turns::default(),
             callers,
             open: Some((session, lease)),
-            _note: Some(note),
+            closing: self.runtimes.shared.closing.clone(),
         })
     }
 }
@@ -381,7 +386,7 @@ impl Home {
 struct One {
     /// With its tools as they are known by now.
     server: Mutex<Arc<Served>>,
-    /// Where it runs, if that is shared.
+    /// Where it runs, once it does.
     place: Turns<Option<Arc<Place>>>,
     /// The tools that the model has seen all of.
     seen: Mutex<HashSet<String>>,
@@ -397,11 +402,11 @@ impl One {
 pub(crate) struct Serving {
     who: String,
     all: Vec<Arc<One>>,
-    /// Where those run that are its own.
-    own: Turns<Option<Arc<Place>>>,
     home: Home,
     tell: Tell,
     wanted: mpsc::UnboundedSender<(String, Wanted)>,
+    looks: Turns<JoinSet<()>>,
+    over: watch::Sender<bool>,
 }
 
 impl Serving {
@@ -422,10 +427,11 @@ impl Serving {
         Self {
             who: who.to_owned(),
             all: servers.iter().map(one).collect(),
-            own: Turns::default(),
             home,
             tell,
             wanted,
+            looks: Turns::default(),
+            over: watch::Sender::default(),
         }
     }
 
@@ -454,11 +460,7 @@ impl Serving {
     /// Where a server runs, or is to run.
     async fn place(&self, one: &One) -> Result<Arc<Place>, String> {
         let s = one.server();
-        let mut at = if s.is_shared() {
-            one.place.lock().await
-        } else {
-            self.own.lock().await
-        };
+        let mut at = one.place.lock().await;
         // Its runtime may have ended.
         let place = match at.as_ref().filter(|p| !p.is_over()) {
             Some(p) => p.clone(),
@@ -477,13 +479,14 @@ impl Serving {
             return Err(why.clone());
         }
         let (status, error) = match &started {
-            Ok(_) if stays => ("connected", ""),
-            Ok(_) => ("stopped", ""),
+            Ok(_) => ("connected", ""),
             Err(why) if why == SIGN_IN => ("needs-auth", ""),
             Err(why) => ("failed", why.as_str()),
         };
         let is = json!({"serverName": s.name, "status": status, "error": error});
-        (self.tell)(News::Is(is));
+        if stays || started.is_err() {
+            (self.tell)(News::Is(is));
+        }
         let (n, tools) = started?;
         // Another session may have started it.
         if !s.has(&tools) {
@@ -513,12 +516,7 @@ impl Serving {
         {
             return Err(why);
         }
-        let at = if one.server().is_shared() {
-            one.place.lock().await.clone()
-        } else {
-            self.own.lock().await.clone()
-        };
-        let place = at.ok_or("It doesn't run.")?;
+        let place = one.place.lock().await.clone().ok_or("It doesn't run.")?;
         let params = json!({"serverName": name, "clientName": "cheaphand"});
         place.ask("mcp.oauth.login", params).await
     }
@@ -531,19 +529,36 @@ impl Serving {
             let known = s.is_known() || s.setup.is_null() || s.runs == Runs::Session;
             !known && !off(&s.name) && held(looked).insert(s.file().to_owned())
         };
-        let new: Vec<_> = self.all.iter().filter(new).cloned().collect();
-        if new.is_empty() {
-            return;
+        let mut looks = self.looks.lock().await;
+        for one in self.all.iter().filter(new) {
+            let (all, one) = (self.clone(), one.clone());
+            looks.spawn(async move {
+                // It ends with its place.
+                let Ok(place) = all.home.open().await else {
+                    return;
+                };
+                let mut over = all.over.subscribe();
+                tokio::select! {
+                    _ = all.knows(&one, &place, false) => {}
+                    _ = over.wait_for(|o| *o) => {}
+                }
+            });
         }
-        let Ok(place) = self.home.open().await else {
-            return;
+    }
+
+    /// The session is closed, and with it the servers that no other has. Whoever has the last one may
+    /// be about to exit, and would leave behind what is still open then.
+    pub async fn end(&self) {
+        self.over.send_replace(true);
+        let all = async {
+            while self.looks.lock().await.join_next().await.is_some() {}
+            for one in &self.all {
+                *one.place.lock().await = None;
+            }
+            let mut closing = self.home.runtimes.shared.closing.subscribe();
+            let _ = closing.wait_for(|n| *n == 0).await;
         };
-        let place = Arc::new(place);
-        for one in new {
-            let (all, place) = (self.clone(), place.clone());
-            // The last of them ends the place, and with it all that runs there.
-            tokio::spawn(async move { all.knows(&one, &place, false).await });
-        }
+        let _ = timeout(GOODBYE, all).await;
     }
 
     /// Ends those that the user turned off, but for what others have a share in.
@@ -553,9 +568,8 @@ impl Serving {
             if !off(&s.name) {
                 continue;
             }
-            if s.is_shared() {
-                *one.place.lock().await = None;
-            } else if let Some(p) = &*self.own.lock().await {
+            let place = one.place.lock().await.take();
+            if let Some(p) = place.filter(|_| !s.is_shared()) {
                 p.stop(&s.name).await;
             }
             let is = json!({"serverName": s.name, "status": "stopped"});
@@ -565,12 +579,10 @@ impl Serving {
 
     /// Calls off all calls of the session. One to a shared server goes on while others are at it.
     pub async fn call_off(&self) {
-        let own = self.own.lock().await.clone();
-        let mut places: Vec<_> = own.into_iter().collect();
         for one in &self.all {
-            places.extend(one.place.lock().await.clone());
-        }
-        for p in places {
+            let Some(p) = one.place.lock().await.clone() else {
+                continue;
+            };
             let theirs = |c: &Caller| c.who != self.who;
             let at_work = {
                 let all = held(&p.callers);
@@ -662,7 +674,7 @@ impl Serving {
             if given.how != "failure" || !text.contains("transport closed") {
                 return Ok(given);
             }
-            place.fell(&s.name, n).await;
+            place.fell(n).await;
             // It had ended before, and heard nothing of the call.
             let unheard = !text.contains("before the tool");
             if !std::mem::replace(&mut again, false) || !unheard {
@@ -689,10 +701,10 @@ pub(crate) async fn keep_tools(client: Client, who: String, s: &Served) {
         client,
         session: who,
         env: crate::config::Env::default(),
-        on: Mutex::default(),
+        on: Turns::default(),
         callers: Arc::default(),
         open: None,
-        _note: None,
+        closing: Arc::default(),
     };
     if let Ok((_, tools)) = place.start(s).await {
         s.with(&tools);

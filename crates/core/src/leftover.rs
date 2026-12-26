@@ -1,5 +1,6 @@
 //! The commands at work, written down while they run: a server that is killed can't end its own,
-//! so the next one does. The copies of a session that a request went out from are left in the same way.
+//! so the next one does. Sessions of the runtime that are none of the user's are left in the same way:
+//! those that MCP servers run in, and the copies that a request went out from.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,12 +49,12 @@ fn is_there(note: &str) -> bool {
     owner.is_some_and(|a| now_ms().saturating_sub(a.as_millis() as u64) < since)
 }
 
-/// What a copy is called that a request goes out from, so that it can be told from what anybody made.
+/// What a session is called that is none of the user's, so that it can be told from what anybody made.
 pub(crate) fn name_of_copy() -> String {
     format!("{COPY}{}", me())
 }
 
-/// Deletes the copies of sessions whose process ended before it could.
+/// Deletes those sessions whose process ended before it could.
 pub fn delete_copies(env: &Env) {
     for e in fs::read_dir(kept_in(env)).into_iter().flatten().flatten() {
         let name = record_of(&e.path())
