@@ -1117,6 +1117,7 @@ impl Chat {
             "say what to change in the plan",
             Pick::Nothing,
         ));
+        self.leave_trail();
         self.menu = Some(Menu::new("The plan is ready", items));
     }
 

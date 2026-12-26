@@ -1178,6 +1178,12 @@ impl Scene {
         self.cx.update(|cx| shell.read(cx).has_palette())
     }
 
+    /// What was looked for in the box over the window, and the line that is chosen.
+    pub fn palette(&mut self) -> Option<(String, String)> {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).palette_at())
+    }
+
     /// The key of the last entry that lists changed files.
     pub fn last_changed(&mut self) -> u64 {
         let shell = self.shell.clone();

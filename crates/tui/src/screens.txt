@@ -590,7 +590,7 @@ Ctrl-P     what runs without …
 ┃ › 50
 ┃   Then it pauses. 0 is no limit.
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Enter saves it · Esc goes back
+  Enter saves it · Esc back
 
 === a sub-agent
 ╭──────────────────────────────────────────────────────────────────────╮

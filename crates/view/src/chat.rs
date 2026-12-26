@@ -18,6 +18,7 @@ mod pulls;
 pub(crate) mod questions;
 mod resume;
 mod slash;
+pub(crate) mod trail;
 mod travel;
 mod tree;
 mod unread;
@@ -289,6 +290,7 @@ pub struct Chat {
     held: String,
 
     pub menu: Option<Menu>,
+    trail: trail::Trail,
     pub folder: FolderInfo,
     pub settings: SettingsView,
     /// The kinds of chats, once somebody asked for them, and which was shown last.
@@ -472,6 +474,7 @@ impl Chat {
             amends: false,
             held: String::new(),
             menu: None,
+            trail: trail::Trail::default(),
             folder: FolderInfo {
                 trusted: true,
                 ..FolderInfo::default()
@@ -563,6 +566,7 @@ impl Chat {
     pub fn effects(&mut self) -> Vec<Effect> {
         self.is_it_done();
         self.look_up();
+        self.mind_trail();
         let sent = self.effects.iter().filter_map(|e| match e {
             Effect::Ask(a) if a.changes() => Some(a.clone()),
             _ => None,
@@ -1084,6 +1088,7 @@ impl Chat {
         let changed = self.draft != text;
         self.caret = at;
         if changed {
+            self.leave_trail();
             self.calm();
             self.draft = text;
             self.history.rest();
@@ -1142,6 +1147,7 @@ impl Chat {
     /// Sends what is in the message box, or does what it says. With `queue` a message waits for
     /// the end of the turn.
     pub fn submit(&mut self, queue: bool) {
+        self.leave_trail();
         self.send_box(queue, false);
     }
 
@@ -1257,16 +1263,10 @@ impl Chat {
 
     // ------------------------------------------------------------ leaving things
 
-    /// Leaves the list, else stops the turn. Twice with nothing else to leave offers the earlier
+    /// Leaves the list for the one before it, else stops the turn. Twice with nothing else to leave offers the earlier
     /// messages to go back to.
     pub fn escape(&mut self) {
-        if let Some(m) = self.menu.take() {
-            // The models can be picked for a kind of chat too.
-            match self.chooses_for().filter(|_| m.has_model()) {
-                Some(k) if m.back => self.offer_kind(&k),
-                _ if m.back => self.offer_settings(),
-                _ => {}
-            }
+        if self.back_a_list() {
             return;
         }
         if self.close_paste() {

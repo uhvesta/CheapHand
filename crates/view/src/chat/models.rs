@@ -173,7 +173,6 @@ impl Chat {
                 "Another model reads the whole conversation anew once, which costs more.".into(),
             );
         }
-        menu.back = !key.is_empty();
         let now = Pick::Model(base);
         self.menu = Some(menu.searched().starting(|p| *p == now));
     }
@@ -185,11 +184,6 @@ impl Chat {
             ..Choosing::default()
         };
         self.ask_models();
-    }
-
-    /// The kind of chat that a model was to be picked for last, if it was one.
-    pub(super) fn chooses_for(&self) -> Option<String> {
-        self.choosing.key.strip_prefix('@').map(str::to_owned)
     }
 
     /// The models that are known by now.
@@ -532,7 +526,6 @@ impl Chat {
         if !l.about.is_empty() {
             menu.about = vec![l.about];
         }
-        menu.back = true;
         self.menu = Some(menu);
     }
 
@@ -544,7 +537,6 @@ impl Chat {
         let mut menu = Menu::writing(l.name, key, &l.value);
         let known = self.settings.settings.iter().find(|s| s.key == key);
         menu.about = known.map(|s| s.about.clone()).into_iter().collect();
-        menu.back = true;
         self.menu = Some(menu);
     }
 

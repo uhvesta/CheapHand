@@ -335,6 +335,7 @@ impl Desking {
                     of: String::new(),
                     text: name,
                     at: 0,
+                    before: None,
                 });
                 return more;
             }
@@ -358,6 +359,7 @@ impl Desking {
                     of: name,
                     text: String::new(),
                     at: 0,
+                    before: None,
                 });
             }
             Fleet::Answer(id, says) => {

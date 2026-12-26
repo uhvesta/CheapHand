@@ -200,10 +200,12 @@ impl Shell {
                 d.page.is_some(),
             )
         });
-        let (settings, setting) = self.store.with_state(|d| {
+        let (settings, writes, kind) = self.store.with_state(|d| {
             let s = d.settings.as_ref();
-            (s.is_some(), s.is_some_and(|s| s.writes.is_some()))
+            let writes = s.is_some_and(|s| s.writes.is_some());
+            (s.is_some(), writes, s.is_some_and(|s| s.kind.is_some()))
         });
+        let setting = writes || kind;
         let at = self.at(window, cx);
         let open = Open {
             at,
@@ -240,7 +242,7 @@ impl Shell {
         match leave {
             Leave::Page if self.unmark_review(cx) => {}
             Leave::Ssh => self.answer_ssh(false, window, cx),
-            Leave::Palette => self.send(Action::Palette(None), window, cx),
+            Leave::Palette => self.send(Action::LeavePalette, window, cx),
             Leave::Drawer => self.close_drawer(window, cx),
             Leave::Words => {
                 let words = match at {
@@ -259,8 +261,10 @@ impl Shell {
                 self.send(a, window, cx);
             }
             Leave::Setting | Leave::Settings => {
-                let it = if setting {
+                let it = if writes {
                     Action::WriteSetting(None)
+                } else if kind {
+                    Action::Kind(None)
                 } else {
                     Action::Settings
                 };

@@ -154,7 +154,7 @@ impl Screen {
             }
             // As with a letter, the list goes.
             if !m.typed {
-                self.chat.menu = None;
+                self.chat.close_menu();
             }
         }
         let put = self.chat.pasted(text);
@@ -441,7 +441,7 @@ impl Screen {
             KeyCode::Char(c) if m.seek(Some(c)) => {}
             KeyCode::Backspace if m.sought.is_some() => {
                 if !m.seek(None) {
-                    self.chat.menu = None;
+                    self.chat.back_a_list();
                 }
             }
             _ if m.typed => return false,
@@ -454,7 +454,7 @@ impl Screen {
             }
             // Typing goes back to the message.
             _ => {
-                self.chat.menu = None;
+                self.chat.close_menu();
                 return false;
             }
         }

@@ -156,7 +156,11 @@ impl Shell {
                             .border_color(l.line)
                             .text_size(px(11.))
                             .text_color(l.faint)
-                            .child("esc"),
+                            .child(if p.before.is_some() {
+                                "esc back"
+                            } else {
+                                "esc"
+                            }),
                     ),
             )
             .when(!lines.is_empty(), |e| {

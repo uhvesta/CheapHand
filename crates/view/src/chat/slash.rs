@@ -245,6 +245,12 @@ impl Chat {
 
     /// Does what the chosen line of the list means.
     pub fn choose(&mut self) {
+        let trail = self.trail();
+        self.choose_it();
+        self.came_by(trail);
+    }
+
+    fn choose_it(&mut self) {
         let Some(m) = &self.menu else { return };
         if !m.writes.is_empty() {
             let (key, value) = (m.writes.clone(), m.sought.clone().unwrap_or_default());

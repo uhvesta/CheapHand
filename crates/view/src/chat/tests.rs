@@ -2352,3 +2352,124 @@ fn a_session_that_is_left_goes_on() {
     t.0.start_over("");
     assert_eq!(t.asks()[0].0, "session.close");
 }
+
+/// Each list that led to another is there again, at the line that was chosen in it.
+#[test]
+fn escape_goes_back_one_list_and_closes_the_first() {
+    let mut t = T::new();
+    let one = |name: &str| json!({"name": name, "kind": name, "given": true, "tools": ["bash"]});
+    let kinds = json!({"kinds": [one("full"), one("side"), one("ask")],
+        "tools": [{"name": "read"}, {"name": "bash"}]});
+    let see = |show: &str| Ask::Kinds {
+        cwd: String::new(),
+        wish: crate::chat::kinds::KindWish::See,
+        show: Some(show.into()),
+    };
+    let menu = |t: &T| {
+        let m = t.0.menu.as_ref().expect("a list");
+        let says = m.keys().last().unwrap().1;
+        (m.title.clone(), m.chosen().unwrap().label.clone(), says)
+    };
+    t.0.answered(see(""), Ok(kinds.clone()));
+    let pick = |t: &mut T, label: &str| {
+        let at = t.labels().iter().position(|l| l.contains(label));
+        t.0.menu.as_mut().unwrap().at = at.unwrap_or_else(|| panic!("{label}"));
+        t.0.choose();
+    };
+    let first = menu(&t);
+    assert_eq!(first.2, "closes");
+    pick(&mut t, "ask");
+    assert_eq!(menu(&t).2, "back");
+    pick(&mut t, "Tools");
+    let tools = menu(&t);
+    assert!(tools.0.starts_with("Tools: ") && tools.2 == "back");
+    // One that was changed there is no step further.
+    pick(&mut t, "read");
+    t.0.answered(see("ask"), Ok(kinds.clone()));
+    assert!(menu(&t).0.starts_with("Tools: "));
+    t.0.escape();
+    assert_eq!(menu(&t).1, "Tools");
+    t.0.escape();
+    let list = menu(&t);
+    assert_eq!((list.0, list.2), (first.0, first.2));
+    assert!(list.1.contains("ask"));
+    t.0.escape();
+    assert!(t.0.menu.is_none());
+    // What was opened by itself has nothing to go back to.
+    t.0.answered(see("ask"), Ok(kinds));
+    assert_eq!(menu(&t).2, "closes");
+    t.0.escape();
+    assert!(t.0.menu.is_none());
+}
+
+#[test]
+fn escape_goes_from_a_setting_back_to_all_of_them() {
+    let mut t = T::new();
+    let all = json!({"path": "/c", "settings": [setting("theme", ""), setting("side_model", "")]});
+    t.0.answered(Ask::Settings { show: true }, Ok(all));
+    let m = t.0.menu.as_mut().unwrap();
+    let side = |i: &&Item| i.pick == Pick::Setting("side_model".into());
+    m.at = m.shown().iter().position(side).unwrap();
+    t.0.choose();
+    let list = vec![ModelInfo {
+        id: "m1".into(),
+        ..ModelInfo::default()
+    }];
+    let failed = String::new();
+    t.on(Event::Models { list, failed });
+    t.serve();
+    assert_eq!(t.0.menu.as_ref().unwrap().keys().last().unwrap().1, "back");
+    t.0.escape();
+    let m = t.0.menu.as_ref().unwrap();
+    assert_eq!(m.chosen().unwrap().pick, Pick::Setting("side_model".into()));
+    t.0.escape();
+    assert!(t.0.menu.is_none());
+}
+
+/// The lists of one session are none of the next one's.
+#[test]
+fn escape_goes_back_to_nothing_of_another_session() {
+    let mut t = T::new();
+    let list = |title: &str, pick| Some(Menu::new(title, vec![Item::new("a", "", pick)]));
+    let pick = Pick::Session {
+        id: "other".into(),
+        cwd: "/w".into(),
+        host: String::new(),
+    };
+    t.0.menu = list("Go to", pick);
+    t.0.choose();
+    t.serve();
+    t.0.menu = list("Another", Pick::Nothing);
+    t.serve();
+    assert!(!t.0.menu.as_ref().unwrap().back);
+}
+
+/// The models that couldn't be had are no list to go back to.
+#[test]
+fn escape_after_trying_again_goes_past_the_failure() {
+    let mut t = T::new();
+    let list = |id: &str| {
+        let ids: Vec<_> = Some(id).filter(|i| !i.is_empty()).into_iter().collect();
+        ids.into_iter()
+            .map(|id| ModelInfo {
+                id: id.into(),
+                ..ModelInfo::default()
+            })
+            .collect::<Vec<_>>()
+    };
+    t.0.command("model");
+    t.on(Event::Models {
+        list: list(""),
+        failed: "The network is down.".into(),
+    });
+    t.serve();
+    t.0.choose();
+    t.on(Event::Models {
+        list: list("m1"),
+        failed: String::new(),
+    });
+    t.serve();
+    assert!(t.0.menu.is_some());
+    t.0.escape();
+    assert!(t.0.menu.is_none());
+}

@@ -292,8 +292,10 @@ pub struct Menu {
     linked: bool,
     /// What is typed is the new value of this setting, and there is nothing to pick.
     pub writes: String,
-    /// It came from the list of the settings, and Escape goes back there.
+    /// Another list led to it, and Escape goes back there.
     pub back: bool,
+    /// It was seen where it came from.
+    pub(crate) minded: bool,
     /// It lists what is at work, and changes with that. `x` stops the chosen one.
     pub works: bool,
     /// What the user stopped in it.
@@ -626,7 +628,7 @@ impl Menu {
     /// told.
     pub fn keys(&self) -> Vec<(&'static str, &'static str)> {
         if !self.writes.is_empty() {
-            return vec![("Enter", "saves it"), ("Esc", "goes back")];
+            return vec![("Enter", "saves it"), self.escapes()];
         }
         let mut out = Vec::new();
         if self.any_levels() {
@@ -668,7 +670,7 @@ impl Menu {
                 },
             ));
             out.push(("Ctrl-T", "unread or read"));
-            out.push(("Esc", "closes"));
+            out.push(self.escapes());
             return out;
         }
         out.push(("Enter", does));
@@ -678,8 +680,12 @@ impl Menu {
         if self.has_sessions() {
             out.push(("Ctrl-T", "unread or read"));
         }
-        out.push(("Esc", if self.back { "goes back" } else { "closes" }));
+        out.push(self.escapes());
         out
+    }
+
+    const fn escapes(&self) -> (&'static str, &'static str) {
+        ("Esc", if self.back { "back" } else { "closes" })
     }
 
     /// Moves the choice, around the ends.

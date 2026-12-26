@@ -434,6 +434,8 @@ pub enum Action {
         session: String,
         answer: Result<Value, String>,
     },
+    /// Goes back to the box that this one was opened from, or closes it.
+    LeavePalette,
     /// Opens the box, or closes it.
     Palette(Option<Purpose>),
     Words(String),
@@ -1202,6 +1204,7 @@ impl Desking {
                     of: session,
                     text: String::new(),
                     at: 0,
+                    before: None,
                 });
             }
             Action::New(cwd) => self.new_talk(d, cwd, "", ""),
@@ -1331,10 +1334,14 @@ impl Desking {
                     of,
                     text: String::new(),
                     at: 0,
+                    before: None,
                 });
                 if goes {
                     return self.list_everywhere(d);
                 }
+            }
+            Action::LeavePalette => {
+                d.palette = d.palette.take().and_then(|p| p.before).map(|p| *p);
             }
             Action::Everywhere { machine, answer } => {
                 if let Some(mut all) = answer.ok().and_then(read_list) {
@@ -1363,13 +1370,20 @@ impl Desking {
                 let mut offers = d.offers();
                 if at < offers.len() {
                     // One that asks for more does so about the same session.
-                    let was = d.palette.take();
+                    let Some(mut was) = d.palette.take() else {
+                        return Effect::none();
+                    };
+                    was.at = at;
                     let go = offers.swap_remove(at).go;
                     if let [Action::Palette(Some(_))] = go[..] {
-                        d.palette = was;
+                        d.palette = Some(was.clone());
                     }
                     let go = go.into_iter().map(|a| self.act(d, a));
-                    return Effect::merge(go.collect::<Vec<_>>());
+                    let go = Effect::merge(go.collect::<Vec<_>>());
+                    if let Some(p) = &mut d.palette {
+                        p.follows(was);
+                    }
+                    return go;
                 }
             }
             Action::Pull { attachment, again } => {
@@ -2745,9 +2759,15 @@ impl Desking {
         if let Some(Pick::Command(name)) = picked {
             // As if it had been typed, since some are for the window.
             let line = format!("/{name}");
+            let (trail, id) = (c.trail(), d.front);
+            let c = &mut d.in_view_mut().chat;
             c.menu = None;
             c.typed(&line, line.len());
-            return self.do_it(d, Do::Submit { queue: false });
+            self.do_it(d, Do::Submit { queue: false });
+            if d.front == id {
+                d.in_view_mut().chat.came_by(trail);
+            }
+            return;
         }
         c.choose();
     }
@@ -2777,7 +2797,8 @@ fn at_menu(c: &mut Chat, it: Do) {
             c.stop_chosen();
         }
         Do::Seek(text) => m.look_for(text),
-        Do::CloseMenu | Do::Escape => c.menu = None,
+        Do::CloseMenu => c.close_menu(),
+        Do::Escape => drop(c.back_a_list()),
         _ => {}
     }
 }

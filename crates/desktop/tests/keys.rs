@@ -52,6 +52,28 @@ fn a_menu_by_the_right_button_takes_the_keys() {
     assert_eq!(s.keys_at(), "Message");
 }
 
+/// A box that was opened from another one goes back to it, at the line that led on.
+#[test]
+fn escape_in_a_box_goes_back_to_the_one_before() {
+    let mut s = wide();
+    let (x, y) = s.row("Release notes");
+    s.right_click(x, y);
+    let first = s.palette();
+    s.write("move");
+    let found = s.palette();
+    assert_ne!(first, found);
+    s.press("enter");
+    let list = s.palette();
+    assert_ne!(list, found);
+    s.press("down escape");
+    // What was looked for is there again, too.
+    assert_eq!(s.palette(), found);
+    s.press("enter");
+    assert_eq!(s.palette(), list);
+    s.press("escape escape");
+    assert!(!s.has_palette());
+}
+
 #[test]
 fn tab_goes_from_block_to_block() {
     let mut s = worked(1180.);

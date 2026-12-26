@@ -114,6 +114,24 @@ pub struct Palette {
     pub of: String,
     pub text: String,
     pub at: usize,
+    /// The one that it was opened from, for Escape.
+    pub before: Option<Box<Palette>>,
+}
+
+impl Palette {
+    /// Comes after `was`, or goes back to where the same stood already.
+    pub(crate) fn follows(&mut self, was: Self) {
+        let same = |p: &Self| p.purpose == self.purpose && p.of == self.of;
+        let mut up = Some(&was);
+        while let Some(p) = up {
+            if same(p) {
+                self.before.clone_from(&p.before);
+                return;
+            }
+            up = p.before.as_deref();
+        }
+        self.before = Some(Box::new(was));
+    }
 }
 
 /// A line of the box.

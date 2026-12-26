@@ -790,6 +790,16 @@ impl Shell {
         self.store.with_state(|d| d.palette.is_some())
     }
 
+    /// What was looked for in the box over the window and the line that is chosen, for a test.
+    #[doc(hidden)]
+    pub fn palette_at(&self) -> Option<(String, String)> {
+        self.store.with_state(|d| {
+            let p = d.palette.as_ref()?;
+            let line = d.offers().get(p.at).map(|o| o.label.clone());
+            Some((p.text.clone(), line.unwrap_or_default()))
+        })
+    }
+
     /// The shells that are open, for a test.
     #[doc(hidden)]
     pub fn terminals(&self) -> Vec<u64> {
