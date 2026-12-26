@@ -486,6 +486,10 @@ impl Shell {
             (host(&d.session), host(to))
         });
         if to != "-" && from != there {
+            if !self.can_move() {
+                let why = "A session stays on the machine that it runs on.";
+                return self.send(Action::Say(why.into()), window, cx);
+            }
             let it = Carrying::To {
                 session: d.session.clone(),
                 machine: there,
@@ -824,7 +828,7 @@ impl Shell {
                 }),
             )
             .when(!n.session.is_empty(), |e| {
-                let (drags, more) = (self.drags.clone(), self.has_machines());
+                let (drags, more) = (self.drags.clone(), self.can_move());
                 e.on_drag(taken, move |d, at, _, cx| {
                     drags.set(more);
                     cx.new(|_| Carried(d.title.clone(), l, at))
@@ -924,8 +928,8 @@ impl Shell {
             .into_any_element()
     }
 
-    fn has_machines(&self) -> bool {
-        self.store.with_state(|d| !d.machines.is_empty())
+    fn can_move(&self) -> bool {
+        self.store.with_state(Desk::can_move)
     }
 
     /// How strong something shows that is at work, which comes and goes.

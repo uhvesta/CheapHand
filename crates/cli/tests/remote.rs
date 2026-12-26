@@ -643,9 +643,19 @@ async fn a_session_moves_to_another_machine_and_back() {
     let mut t = Window::of(c);
     t.sees("Two is there.");
     t.press("/move box\r");
+    t.sees("Moving sessions is off.");
+    t.press("/settings move_sessions on\r");
+    t.sees("move_sessions is true");
+    t.press("/move box\r");
     t.sees("There is no other machine");
     t.press("/machine box\r");
     up(&mut t, "box");
+    // Whoever has the other machine is asked too.
+    t.press("/move box\r");
+    t.sees("Moving sessions is off on box");
+    let mut c = Command::new(program());
+    c.args(["config", "move_sessions", "on"]).env_clear();
+    assert!(run(c.envs(b.w.env())).status.success());
 
     b.weather.speed.store(400_000, Ordering::Relaxed);
     t.press("/move\r");

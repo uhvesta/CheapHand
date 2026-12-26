@@ -731,7 +731,7 @@ impl Desk {
                     ("Delete", "asks first", Action::Remove(id)),
                 ];
                 let went = self.entry_of(here).is_some_and(|s| s.about.went.is_some());
-                if self.machines.is_empty() || went {
+                if went || !self.can_move() {
                     all.retain(|a| !matches!(a.2, Action::Carry(_)));
                 }
                 listed(all, &want)

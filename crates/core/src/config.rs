@@ -65,6 +65,8 @@ pub struct Config {
     pub questions: bool,
     /// Keep commands from writing outside the project.
     pub sandbox: bool,
+    /// Whether sessions go to other machines, and come from them.
+    pub move_sessions: bool,
     pub sandbox_network: bool,
     /// Seconds a command may run when the model names no limit.
     pub bash_timeout: u64,
@@ -293,6 +295,7 @@ impl Config {
             judge_model: named("judge_model"),
             questions: flag("questions"),
             sandbox: flag("sandbox"),
+            move_sessions: flag("move_sessions"),
             sandbox_network: flag("sandbox_network"),
             bash_timeout: num("bash_timeout", 1, 86_400),
             output_limit: num("output_limit", 1000, 1_000_000) as usize,

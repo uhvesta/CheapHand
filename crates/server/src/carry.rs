@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    begin_part, drop_move, drop_moves, is_same, left_at, load_about, load_session, look, pack,
-    place, read_parcel, room, settle, write_part,
+    Config, begin_part, drop_move, drop_moves, is_same, left_at, load_about, load_session, look,
+    pack, place, read_parcel, room, settle, write_part,
 };
 use cheaphand_protocol::{Event, Going, Parcel, Room, RpcError, Take};
 use serde::de::DeserializeOwned;
@@ -170,6 +170,16 @@ impl Hub {
         method: &str,
         mut p: Value,
     ) -> Result<(), RpcError> {
+        // What was begun before it was turned off comes to its end.
+        let begins = matches!(method, "look" | "room" | "pack" | "begin");
+        if begins && !Config::load(&self.env).is_ok_and(|c| c.move_sessions) {
+            return Err(RpcError {
+                code: RpcError::OFF,
+                message:
+                    "Moving sessions is off on this machine. The setting move_sessions turns it on."
+                        .to_owned(),
+            });
+        }
         let text = |key: &str| p[key].as_str().unwrap_or_default().to_owned();
         let (home, env) = (self.s.home.clone(), self.env.clone());
         let which = text("id");

@@ -1022,7 +1022,6 @@ impl Chat {
         };
         self.emptied();
         self.menu = None;
-        let whole = t.clone();
         if self.history.add(&t) {
             self.effects.push(Effect::Remember(t.clone()));
         }
@@ -1049,6 +1048,11 @@ impl Chat {
             }
             return self.effects.push(Effect::Beside(w));
         }
+        if let Some(to) = self.moves_to().filter(|_| self.ended) {
+            let why = format!("The session is on its way to {to}. /move stop keeps it here.");
+            self.flash(why);
+            return self.fill(&t);
+        }
         let c = if let Some(command) = t.strip_prefix("!!") {
             Command::Shell {
                 command: command.trim().to_owned(),
@@ -1064,11 +1068,6 @@ impl Chat {
         };
         if matches!(&c, Command::Shell { command, .. } if command.is_empty()) {
             return;
-        }
-        if let Some(to) = self.moves_to().filter(|_| self.ended) {
-            let why = format!("The session is on its way to {to}. /move stop keeps it here.");
-            self.flash(why);
-            return self.fill(&whole);
         }
         self.send(c);
     }

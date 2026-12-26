@@ -1,7 +1,7 @@
 //! `/move`: a session goes to another machine. What goes and where to is shown first, with what
 //! stays and what would be missing there. The front end has the connections and does the work.
 
-use cheaphand_protocol::{Going, GoingFile, Haul, How, Leg, RoomRoot, Take};
+use cheaphand_protocol::{Going, GoingFile, Haul, How, Leg, Queued, RoomRoot, Take, Waits};
 use cheaphand_text::{bytes, plural, tilde};
 
 use super::{Chat, Effect};
@@ -229,9 +229,17 @@ fn about(h: &Haul) -> Vec<String> {
 }
 
 impl Chat {
+    /// Whether the user has turned it on.
+    pub fn can_move(&self) -> bool {
+        self.setting("move_sessions") == "true"
+    }
+
     /// The machine that the session is on, as [`Haul`] has it, is only known to the front end. So
     /// is which one a word means.
     pub(super) fn wants_to_move(&mut self, words: &str) {
+        if !self.can_move() && self.trek.is_none() {
+            return self.flash("Moving sessions is off. /settings move_sessions on turns it on.");
+        }
         if words == "stop" {
             return self.stop_move();
         }
@@ -459,7 +467,7 @@ impl Chat {
 
     fn begin_move(&mut self, h: Haul) {
         let g = &h.going;
-        if h.halt && g.session == self.session {
+        if (h.halt || self.stays) && g.session == self.session {
             self.take_queue_back();
         }
         self.note("");
@@ -475,13 +483,14 @@ impl Chat {
         self.effects.push(Effect::Carry(CarryWish::Go(Box::new(h))));
     }
 
-    /// What waits for the turn to end goes back into the message box, and so along.
+    /// The messages that wait go back into the message box, and so along.
     fn take_queue_back(&mut self) {
         let all = std::mem::take(&mut self.queue);
         for q in &all {
             self.tell(cheaphand_protocol::Command::Unqueue { id: q.id });
         }
-        let texts: Vec<_> = all.into_iter().map(|q| q.text).collect();
+        let says = |q: &Queued| !q.comes && matches!(q.what, Waits::Step | Waits::Message);
+        let texts: Vec<_> = all.into_iter().filter(says).map(|q| q.text).collect();
         if !texts.is_empty() {
             self.write_before(&texts.join("\n\n"));
         }

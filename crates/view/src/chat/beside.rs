@@ -137,7 +137,8 @@ impl Chat {
     /// What a command does here, or nothing where it has no use.
     pub(super) fn about_command(&self, b: &Builtin) -> Option<&'static str> {
         if !self.is_beside() {
-            return Some(b.about);
+            // Nothing tells of what is off until somebody turns it on.
+            return (b.name != "move" || self.can_move()).then_some(b.about);
         }
         match b.name {
             "new" => Some("begin another chat; this one stays among the earlier ones"),

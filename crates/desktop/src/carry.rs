@@ -41,9 +41,14 @@ impl Desk {
         all.chain(own).collect()
     }
 
+    /// Whether there is another machine, and the user has turned moving on.
+    pub fn can_move(&self) -> bool {
+        !self.machines.is_empty() && self.looks("move_sessions") == "true"
+    }
+
     /// The names of all machines, for what is let go of on one.
     pub fn landings(&self) -> Vec<String> {
-        if self.machines.is_empty() {
+        if !self.can_move() {
             return Vec::new();
         }
         let all = self.machines.iter().map(|m| m.name.clone());

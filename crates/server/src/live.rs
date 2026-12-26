@@ -186,7 +186,8 @@ impl Live {
 
     /// Whether a turn or a command of the user's isn't over.
     pub fn at_work(&self) -> bool {
-        let waits = |h: &Happened| matches!(&h.event, Event::Queue { list } if !list.is_empty());
+        // What is held stays so until the user says something.
+        let waits = |h: &Happened| matches!(&h.event, Event::Queue { list, held: false } if !list.is_empty());
         self.busy
             || self.compacting
             || !self.own.is_empty()

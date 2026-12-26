@@ -97,8 +97,15 @@ fn labels(t: &T) -> Vec<String> {
     m.shown().iter().map(line).collect()
 }
 
-fn talked() -> T {
+/// One whose user has turned it on.
+fn on() -> T {
     let mut t = T::new();
+    t.0.settings.settings.push(setting("move_sessions", "true"));
+    t
+}
+
+fn talked() -> T {
+    let mut t = on();
     t.on(Event::User { text: "hi".into() });
     t.on(Event::Title {
         text: "Count".into(),
@@ -115,8 +122,34 @@ fn last(t: &T) -> String {
 }
 
 #[test]
-fn a_word_names_a_machine() {
+fn off_there_is_nothing_of_it() {
+    let shown = |t: &mut T| {
+        t.0.typed("/mov", 4);
+        let some = t.0.menu.as_ref().map_or(0, |m| {
+            m.shown().iter().filter(|i| i.label == "/move").count()
+        });
+        t.0.typed("/move ", 6);
+        let takes = t.0.takes();
+        t.0.slash("help");
+        let help = labels(t).iter().any(|l| l.starts_with("/move "));
+        t.0.menu = None;
+        (some, takes, help)
+    };
+    assert_eq!(shown(&mut on()), (1, "[MACHINE|stop]", true));
     let mut t = T::new();
+    assert_eq!(shown(&mut t), (0, "", false));
+    t.on(Event::User { text: "hi".into() });
+    t.0.slash("move box");
+    assert!(carries(&mut t).is_empty());
+    assert_eq!(
+        t.0.flashed(),
+        Some("Moving sessions is off. /settings move_sessions on turns it on.")
+    );
+}
+
+#[test]
+fn a_word_names_a_machine() {
+    let mut t = on();
     t.0.slash("move box");
     assert!(carries(&mut t).is_empty(), "nothing was said yet");
     let mut t = talked();
@@ -226,8 +259,12 @@ fn one_on_its_way_tells_how_far_it_is() {
     let queued = Queued {
         id: 3,
         text: "and this".into(),
+        ..Queued::default()
     };
-    t.on(Event::Queue { list: vec![queued] });
+    t.on(Event::Queue {
+        list: vec![queued],
+        held: false,
+    });
     let mut h = haul();
     h.going.busy = vec![S.into()];
     t.0.weighed(Ok(h));

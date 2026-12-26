@@ -31,6 +31,8 @@ impl RpcError {
     pub const FAILED: i64 = 1;
     /// Whoever would have to answer isn't there. A client says it to itself.
     pub const GONE: i64 = 2;
+    /// Its user hasn't turned that on.
+    pub const OFF: i64 = 3;
 
     pub fn failed(message: impl Into<String>) -> Self {
         Self {

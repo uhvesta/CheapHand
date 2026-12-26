@@ -50,7 +50,9 @@ async fn reached(home: &Path) -> (Client, cheaphand_client::Events) {
 
 impl Rig {
     async fn new(a: Script, b: Script) -> Option<Self> {
-        let (a, b) = (World::new(a).await?, World::new(b).await?);
+        let (mut a, mut b) = (World::new(a).await?, World::new(b).await?);
+        a.set("move_sessions", true.into());
+        b.set("move_sessions", true.into());
         // Nothing is on the second machine yet.
         std::fs::remove_dir_all(b.path("work")).unwrap();
         let servers = vec![served(&a).await, served(&b).await];
@@ -449,4 +451,43 @@ async fn all_that_stands_under_it_goes_along() {
     assert!(went(r.entry("box", &all[1]).await) && !went(r.entry("box", &all[2]).await));
     let open = r.client("").sessions("").await.unwrap().sessions;
     assert!(open.iter().all(|s| s.id != other || s.about.went.is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_whose_user_has_not_turned_it_on_has_no_part_in_it() {
+    let Some(mut r) = Rig::new(Script::new([says("One.")]), Script::new([])).await else {
+        return;
+    };
+    let id = r.begin(&r.new_session()).await;
+    r.turn("", &id, "one").await;
+    let take = Take {
+        session: id,
+        ..Take::default()
+    };
+    let h = r.fleet.weigh("", "box", take.clone()).await.unwrap();
+    // The one that would take it in.
+    r.b.set("move_sessions", false.into());
+    let why = r.fleet.weigh("", "box", take.clone()).await.unwrap_err();
+    assert!(why.message.contains("off on box"), "{}", why.message);
+    let parcel = serde_json::json!({"parcel": {"session": "x", "id": "y", "bytes": 1, "sum": "z"}});
+    let to = r.client("box");
+    assert!(to.call("move.begin", parcel).await.is_err());
+    let to = h.to.clone();
+    let r2 = r.fleet.carry(h, Stop::default(), |_| {}).await;
+    assert!(matches!(r2, Err(NotMoved::Failed(_))), "{to}: {r2:?}");
+    assert!(!r.b.path("home/moves").exists());
+    // The one that it is on.
+    r.b.set("move_sessions", true.into());
+    r.a.set("move_sessions", false.into());
+    let why = r.fleet.weigh("", "box", take.clone()).await.unwrap_err();
+    assert!(why.message.contains("/settings move_sessions on"));
+    // It is as it was.
+    let id = take.session;
+    r.client("")
+        .open(&OpenSession {
+            resume: id.clone(),
+            ..r.new_session()
+        })
+        .await
+        .unwrap();
 }

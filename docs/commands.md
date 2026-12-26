@@ -26,7 +26,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/resume [WORDS]` | Go on with an earlier session, also with one of Copilot CLI, in a copy |
 | `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |
 | `/machine [USER@BOX]` | Sessions on other computers, over ssh: see, add, sign in, remove |
-| `/move [MACHINE\|stop]` | Move this session to another machine, with those under it, its whole conversation and its code. It says first what goes and what stays. [How that works](../README.md#moving-a-session) |
+| `/move [MACHINE\|stop]` | Move this session to another machine, with those under it, its whole conversation and its code. It says first what goes and what stays. Only there with the setting `move_sessions`. [How that works](../README.md#moving-a-session) |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/retry` | Go on from where the model failed |
 | `/undo` | Put back the files the last turn changed |

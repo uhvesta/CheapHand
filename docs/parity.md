@@ -105,7 +105,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | One task from a script | Yes | `-p`, `--output json` or `stream`, exit codes |
 | Sessions on another machine | Yes | `cheaphand --host me@box`: the window here, the session there, over `ssh`; a cut wire loses nothing |
 | Several machines at once | Yes | `/machine me@box`: their sessions in one list with those here |
-| Moving a session to another machine | Yes | `/move box`: the conversation and the code as it stands, over `ssh`, with nothing pushed anywhere |
+| Moving a session to another machine | Yes | `/move box`: the conversation and the code as it stands, over `ssh`, with nothing pushed anywhere. Off until you turn it on |
 | A server for other front ends | Yes | [docs/rpc.md](rpc.md) |
 | Agent Client Protocol, SDKs in other languages, editor plugins | No | The server is a few JSON lines over a socket |
 | Output that fits a JSON schema | No | Ask for JSON in the message and check it in the script |

@@ -10,8 +10,8 @@ use cheaphand_desktop::carry::Carrying;
 use cheaphand_desktop::desk::Action;
 use cheaphand_desktop::machines::Fleet;
 use cheaphand_protocol::{
-    Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Leg, Plot, Room, RoomRoot,
-    Standing, Went,
+    Checkout, Event, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Leg, Plot, Room,
+    RoomRoot, Standing, Went,
 };
 use scene::{Scene, forest, wide};
 
@@ -60,7 +60,9 @@ fn haul() -> Haul {
 }
 
 fn scene() -> Scene {
-    let s = wide();
+    let mut s = wide();
+    s.set("move_sessions", "true");
+    s.happened("", Event::Settings.into());
     *s.outside.haul.lock().unwrap() = haul();
     s
 }
@@ -105,6 +107,24 @@ fn sent(s: &Scene, method: &str) -> String {
     let all = s.outside.sent.lock().unwrap();
     let last = all.iter().rev().find(|x| x.1 == method);
     last.map(|x| x.0.clone()).unwrap_or("-".into())
+}
+
+#[test]
+fn off_there_is_nothing_of_it() {
+    let mut s = wide();
+    let from = s.row("Checkout page");
+    s.drag_on(from, (130., 700.), |s| s.check("carry-off"));
+    let to = s.row("Nightly benchmarks");
+    s.drag(from, to);
+    s.right_click(from.0, from.1);
+    s.write("another machine");
+    s.press("enter");
+    s.press("escape escape");
+    s.send(Action::Palette(Some(Purpose::Go)));
+    s.write("/move");
+    s.check("carry-unsaid");
+    assert!(done(&s).is_empty());
+    assert!(s.asked("about.change").is_empty());
 }
 
 #[test]

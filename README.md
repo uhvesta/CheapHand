@@ -232,13 +232,15 @@ The window is here, and the session is on `box`: the files, the commands (`!` to
 
 `/machine me@box` adds a machine to the list, in the terminal and in the desktop window, where Ctrl-K and "Add a machine" do the same. It offers the names in your `~/.ssh/config`, and writes nothing there. From then on its sessions stand among those of this computer, with its name beside them: in the desktop's tree, and in `/resume` in the terminal, where the window goes over to the machine of the session you pick. `/machine` alone shows them all, and what can be done with each. The list is the setting `machines` of this computer.
 
-- **Everything of a session is on its machine**: its files, commands, terminals and changes, and those nested under it. A question for you says which machine it is about. [It can move](#moving-a-session).
+- **Everything of a session is on its machine**: its files, commands, terminals and changes, and those nested under it. A question for you says which machine it is about. It can move to another one [if you turn that on](#moving-a-session).
 - **`ssh` asks you, and nobody else.** Whether a new machine is the right one, a passphrase or a password: the window shows the question in the words of `ssh` and passes on what you answer. It is kept nowhere. This only happens after you add a machine or ask to sign in; on its own, cheaphand only uses what works without a question.
 - **One that is away** keeps its sessions in the list, as they were last seen, and is tried again with longer and longer pauses. What you say in an open session goes there once it is back. Where cheaphand or the runtime is missing there, or is too old, the window says so and offers to put it there.
 
 Servers don't know of each other: only your window connects them.
 
 ### Moving a session
+
+This is off until you want it, and then there is no command, menu or question about it. `/settings move_sessions on` turns it on, or "Move sessions between machines" under more settings in the desktop app. It has to be on on both machines, and one where it is off neither gives a session away nor takes one in: `cheaphand config move_sessions on` turns it on there.
 
 `/move box` takes the session you are in to `box`, and `/move here` takes it back to this computer. It goes between any two machines on the list. In the desktop window you can also drag a session onto a machine in the tree, or choose "Move to another machine" from its menu. You see first what goes, where to, and what would be missing there, and nothing happens before you agree.
 

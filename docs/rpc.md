@@ -119,6 +119,8 @@ A wire between machines can be cut at any time, so a connection can be made to o
 
 A client that is connected to two servers moves a session from one, *A*, to the other, *B*. The servers never talk to each other. The client asks and carries, and every step can be asked again when its answer was lost.
 
+A server whose setting `move_sessions` is off, as it is at first, answers `move.look`, `move.room`, `move.pack` and `move.begin` with the error `3`. What was begun before that comes to its end.
+
 | Method | At | Parameters | Result |
 |---|---|---|---|
 | `move.look` | A | `session`, `alone` (without the sessions under it), `bare` (without files) | What goes: `sessions`, `roots` (folders, with the state of each repository in them), `asks` (files that only go if they are named), `stays`, `ends`, `needs`, and `busy`: the ids of those at work, which have to be done first |
@@ -283,7 +285,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 ## Errors
 
-`code` is JSON-RPC's: `-32700` for a line that isn't JSON, `-32601` for an unknown method, `-32602` for bad parameters, and `1` for anything else, with a `message` a user can read.
+`code` is JSON-RPC's: `-32700` for a line that isn't JSON, `-32601` for an unknown method, `-32602` for bad parameters, `3` for something that is turned off there, and `1` for anything else, with a `message` a user can read.
 
 In Rust, the crate `cheaphand-client` is a client, `cheaphand-protocol` has every method and event as a type, and `cheaphand-view` keeps what a front end shows of a session.
 

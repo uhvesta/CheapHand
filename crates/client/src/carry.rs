@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
+use crate::far::Host;
 use crate::fleet::Fleet;
 use crate::known::write;
 
@@ -126,12 +127,32 @@ fn read_as<T: DeserializeOwned>(v: Value) -> Result<T, RpcError> {
         .map_err(|e| RpcError::failed(format!("The server's answer can't be read: {e}.")))
 }
 
+/// Says to the user why a machine won't have anything to do with moving, if that is it.
+fn wont(machine: &str, e: RpcError) -> RpcError {
+    let name = machine.parse::<Host>();
+    let name = name.map_or_else(|_| machine.to_owned(), |h| h.name().to_owned());
+    match e.code {
+        RpcError::OFF if machine.is_empty() => {
+            RpcError::failed("Moving sessions is off. /settings move_sessions on turns it on.")
+        }
+        RpcError::OFF => RpcError::failed(format!(
+            "Moving sessions is off on {name}, and it has to be on on both machines. This turns it on there: cheaphand config move_sessions on"
+        )),
+        RpcError::NO_METHOD if !machine.is_empty() => RpcError::failed(format!(
+            "The cheaphand on {name} is older and can't move sessions yet."
+        )),
+        _ => e,
+    }
+}
+
 impl Fleet {
     /// Asks the machine `from` what goes with a session, and `to` how that would stand there.
     pub async fn weigh(&self, from: &str, to: &str, take: Take) -> Result<Haul, RpcError> {
         let ask = serde_json::to_value(&take).unwrap_or_default();
-        let going: Going = read_as(self.call(from, "move.look", ask).await?)?;
-        let room = self.call(to, "move.room", json!({"going": going})).await?;
+        let going = self.call(from, "move.look", ask).await;
+        let going: Going = read_as(going.map_err(|e| wont(from, e))?)?;
+        let room = self.call(to, "move.room", json!({"going": going})).await;
+        let room = room.map_err(|e| wont(to, e))?;
         let room: Room = read_as(room)?;
         if !room.no.is_empty() {
             return Err(RpcError::failed(room.no));

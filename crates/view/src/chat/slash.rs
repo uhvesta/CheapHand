@@ -212,6 +212,7 @@ impl Chat {
             .and_then(|d| d.strip_suffix(' '));
         let own = name.and_then(known);
         let b = own.and_then(|n| builtins().iter().find(|b| b.name == n));
+        let b = b.filter(|b| self.about_command(b).is_some());
         b.map_or("", |b| b.takes)
     }
 
