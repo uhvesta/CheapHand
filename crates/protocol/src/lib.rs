@@ -42,8 +42,8 @@ pub use todo::{
     WhyKind, item_name, item_named,
 };
 pub use wire::{
-    Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
-    socket_path,
+    Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, reply_text,
+    request_line, socket_path,
 };
 
 /// Behind a model's name: the same model with long context.

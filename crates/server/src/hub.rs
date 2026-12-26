@@ -14,7 +14,7 @@ use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_li
 use cheaphand_protocol::{
     About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL,
     PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, item_named, pull_of, read_frame,
-    reply_line,
+    reply_line, reply_text,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -1005,7 +1005,8 @@ impl Hub {
             let r = work(&home, &env, t);
             let done = r.is_ok();
             if !id.is_null() {
-                p.send(&reply_of(&id, r).into());
+                let line = r.map_or_else(|e| fault_line(&id, &e), |t| reply_text(&id, &t));
+                p.send(&line.into());
             }
             if changes && done {
                 let _ = notes.send(Note::Changed);

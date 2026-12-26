@@ -80,7 +80,12 @@ pub fn request_line(id: u64, method: &str, params: Value) -> String {
 }
 
 pub fn reply_line(id: &Value, result: Value) -> String {
-    line(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    reply_text(id, &result.to_string())
+}
+
+/// The same for a result that is JSON already.
+pub fn reply_text(id: &Value, result: &str) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}\n")
 }
 
 pub fn fault_line(id: &Value, e: &RpcError) -> String {

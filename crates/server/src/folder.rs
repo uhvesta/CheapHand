@@ -167,8 +167,8 @@ pub(crate) enum Task {
     },
 }
 
-fn json_of(v: impl Serialize) -> Value {
-    serde_json::to_value(v).unwrap_or_default()
+fn json_of(v: impl Serialize) -> String {
+    serde_json::to_string(&v).unwrap_or_else(|_| "null".to_owned())
 }
 
 fn load(env: &Env) -> Result<Config, RpcError> {
@@ -186,39 +186,15 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
     real.ok_or_else(|| RpcError::bad(format!("There is no folder {cwd}.")))
 }
 
-pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
+/// Does it, and gives the answer as JSON. Some are megabytes, so none is a `Value` first.
+pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<String, RpcError> {
     Ok(match t {
         Task::List {
             cwd,
             elsewhere,
             open,
             items,
-        } => {
-            let within = |at: &Path| cwd.is_empty() || at == Path::new(&cwd);
-            let fits = |s: &SessionInfo| within(&s.cwd) || s.damaged.is_some();
-            let known = list_sessions(home);
-            let (others, unreadable) = if elsewhere {
-                list_foreign(env, home, &known)
-            } else {
-                Default::default()
-            };
-            let mut l = list(home, known, fits, &open, &items);
-            let now = now_ms();
-            let others = others.into_iter().filter(|f| within(&f.cwd));
-            l.sessions.extend(others.map(|f| SessionEntry {
-                id: f.id,
-                cwd: f.cwd.display().to_string(),
-                title: f.title,
-                used: f.used,
-                ago: now.saturating_sub(f.used),
-                created: f.created,
-                kept_by: "Copilot CLI".to_owned(),
-                ..SessionEntry::default()
-            }));
-            l.sessions.sort_by_key(|s| std::cmp::Reverse(s.used));
-            l.unreadable = unreadable;
-            json_of(l)
-        }
+        } => json_of(sessions(home, env, &cwd, elsewhere, &open, &items)),
         Task::Todo { todo, inbox } => json_of(whole(home, todo, inbox)),
         Task::Beside { main, open } => {
             let fits = |s: &SessionInfo| s.origin.from == main;
@@ -272,7 +248,7 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         Task::Worktree { cwd, name } => {
             let w = open_worktree(&folder_of(&cwd)?, &name)
                 .map_err(|e| RpcError::failed(format!("{e}.")))?;
-            json!({"cwd": w.at.display().to_string(), "known": w.known})
+            json_of(json!({"cwd": w.at.display().to_string(), "known": w.known}))
         }
         Task::Read { cwd, path } => json_of(files::read(&cwd, &path)?),
         Task::Write {
@@ -281,14 +257,14 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             text,
             stamp,
         } => json_of(files::write(&cwd, &path, &text, &stamp)?),
-        Task::Checkouts { cwd } => json!({"checkouts": checkouts(&folder_of(&cwd)?)}),
+        Task::Checkouts { cwd } => json_of(json!({"checkouts": checkouts(&folder_of(&cwd)?)})),
         Task::Checkout { root } => {
             json_of(review(&folder_of(&root)?, "", "").map_err(RpcError::failed)?)
         }
         Task::Names { mut ask, names } => {
             let root = ask["root"].as_str().unwrap_or_default();
             ask["root"] = json!(folder_of(root)?);
-            names.ask(env, &ask)?
+            json_of(names.ask(env, &ask)?)
         }
         Task::Review { session, id } => json_of(reviews::read(home, &session, id)?),
         Task::Plugins { cwd } => {
@@ -306,11 +282,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         Task::Update { name } => json_of(plugins::update(home, &name)?),
         Task::Remove { name } => {
             plugins::remove(&load(env)?, &name)?;
-            json!({})
+            json_of(json!({}))
         }
         Task::Switch { skill, name, on } => {
             plugins::switch(&load(env)?, skill, &name, on)?;
-            json!({})
+            json_of(json!({}))
         }
         Task::Export {
             cwd,
@@ -321,9 +297,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
         } => {
             if inline {
                 let name = name_for(&title);
-                return Ok(json!({"name": name, "text": markdown_of(&title, &log)}));
+                return Ok(json_of(
+                    json!({"name": name, "text": markdown_of(&title, &log)}),
+                ));
             }
-            json!({"path": export(Path::new(&cwd), &path, &title, &log)?})
+            json_of(json!({"path": export(Path::new(&cwd), &path, &title, &log)?}))
         }
     })
 }
@@ -334,6 +312,41 @@ pub(crate) struct Here {
     pub working: bool,
     pub asks: bool,
     pub failed: bool,
+}
+
+/// The saved sessions of a folder or of all, with those of Copilot CLI if they are asked for.
+fn sessions(
+    home: &Path,
+    env: &Env,
+    cwd: &str,
+    elsewhere: bool,
+    open: &[Here],
+    items: &[(String, u64)],
+) -> SessionList {
+    let within = |at: &Path| cwd.is_empty() || at == Path::new(cwd);
+    let fits = |s: &SessionInfo| within(&s.cwd) || s.damaged.is_some();
+    let known = list_sessions(home);
+    let (others, unreadable) = if elsewhere {
+        list_foreign(env, home, &known)
+    } else {
+        Default::default()
+    };
+    let mut l = list(home, known, fits, open, items);
+    let now = now_ms();
+    let others = others.into_iter().filter(|f| within(&f.cwd));
+    l.sessions.extend(others.map(|f| SessionEntry {
+        id: f.id,
+        cwd: f.cwd.display().to_string(),
+        title: f.title,
+        used: f.used,
+        ago: now.saturating_sub(f.used),
+        created: f.created,
+        kept_by: "Copilot CLI".to_owned(),
+        ..SessionEntry::default()
+    }));
+    l.sessions.sort_by_key(|s| std::cmp::Reverse(s.used));
+    l.unreadable = unreadable;
+    l
 }
 
 /// Those of these sessions that fit.
