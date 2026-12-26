@@ -395,10 +395,14 @@ async fn a_message_that_the_runtime_had_no_time_to_write_down_is_sent_again() {
         s.say(late);
         until("the model was asked", || w.model.asked().len() > before).await;
         signal(started(&w).last().unwrap(), "-9");
+        let kept = w.path("copilot/session-state").join(&s.agent.id);
+        let kept = std::fs::read_to_string(kept.join("events.jsonl")).unwrap_or_default();
         s.idle().await;
         let said = asked(&w)["messages"].to_string();
         assert_eq!(said.matches(late).count(), 1, "{said}");
-        assert!(!said.contains("cut off by an error"), "{said}");
+        // On a slow machine it had the time, and then it is told to go on.
+        let nudged = said.contains("cut off by an error");
+        assert!(!nudged || kept.contains(late), "{said}");
         let users = { s.seen.iter() }.filter(|h| matches!(h.event, Event::User { .. }));
         assert_eq!(users.count(), 1 + usize::from(!early.is_empty()));
         assert!(wrong(&s).is_empty(), "{}", s.told());
