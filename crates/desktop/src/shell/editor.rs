@@ -4,15 +4,16 @@
 use gpui::base::Scrollbar;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, HighlightStyle, Hsla, ListHorizontalSizingBehavior, SharedString,
-    Stateful, Styled, StyledText, TextLayout, UnderlineStyle, UniformListScrollHandle, WeakEntity,
-    div, px, uniform_list,
+    AnyElement, Context, Div, HighlightStyle, Hsla, ListHorizontalSizingBehavior, Stateful, Styled,
+    TextLayout, UnderlineStyle, UniformListScrollHandle, WeakEntity, div, px, uniform_list,
 };
 
 use super::Shell;
+use super::copying::{code_area, code_row};
 use crate::desk::{Action, Define, Desk};
 use crate::editor::{Doc, Mark};
 use crate::look::{Look, MONO};
+use crate::marks::{Marks, Scroll};
 
 pub(super) const ROW: f32 = 20.;
 
@@ -26,6 +27,7 @@ impl Shell {
         list: &UniformListScrollHandle,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let area = code_area(doc);
         let digits = doc.len().max(1).to_string().len().max(3);
         let gutter = 14. + 7.6 * digits as f32;
         let rows = uniform_list(
@@ -36,6 +38,7 @@ impl Shell {
                 let over = this.over.clone();
                 let me = cx.entity().downgrade();
                 let store = this.store.clone();
+                let marks = this.marks.clone();
                 store.with_state(|d| {
                     let Some(doc) = of(d) else {
                         return Vec::new();
@@ -45,7 +48,8 @@ impl Shell {
                         .filter_map(|i| {
                             let at = caret.filter(|c| c.0 == i).map(|c| c.1);
                             let over = over.as_ref().filter(|o| o.0 == i).map(|o| o.1.clone());
-                            let (row, text) = line(doc, i, at, gutter, over, &l)?;
+                            marks.row(area, code_row(i));
+                            let (row, text) = line(&marks, doc, i, at, gutter, over, &l)?;
                             Some(names(row, i, text, &me))
                         })
                         .collect()
@@ -63,7 +67,7 @@ impl Shell {
             .relative()
             .flex_1()
             .min_h_0()
-            .child(rows)
+            .child(self.markable(area, Scroll::Rows(list.clone()), rows, cx))
             .child(Scrollbar::vertical(list).id(id))
             .into_any_element()
     }
@@ -148,6 +152,7 @@ fn names(
 type Drawn = (Stateful<Div>, Option<(String, TextLayout)>);
 
 fn line(
+    marks: &Marks,
     doc: &Doc,
     at: usize,
     caret: Option<usize>,
@@ -164,7 +169,7 @@ fn line(
     };
     let piece = |text: &str| {
         let looks = l.paint_code(doc.lang(), text);
-        StyledText::new(SharedString::from(text.to_owned())).with_highlights(looks)
+        marks.words(text.to_owned()).looks(looks).joined()
     };
     let (before, after) = r.text.split_at(caret.unwrap_or(r.text.len()));
     let first = {
@@ -172,7 +177,7 @@ fn line(
         if let Some(over) = over.filter(|o| o.end <= before.len()) {
             looks = marked(looks, over, l);
         }
-        StyledText::new(SharedString::from(before.to_owned())).with_highlights(looks)
+        marks.words(before.to_owned()).looks(looks)
     };
     // What is being written, and what goes, leads nowhere.
     let leads = caret.is_none() && r.number.is_some() && !r.text.is_empty();

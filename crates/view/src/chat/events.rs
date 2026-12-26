@@ -8,7 +8,7 @@ use cheaphand_text::{count, first_line, plural};
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
 use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
-use crate::intent::Intent;
+use crate::intent::{Intent, but_draft};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
 use crate::spending::Table;
@@ -23,6 +23,12 @@ fn grow(output: &mut String, text: &str) {
         let from = output.ceil_char_boundary(output.len() - MOST_RUNNING / 2);
         output.drain(..from);
     }
+}
+
+/// Whether what happened did so in a chat of another kind, which answers a comment, and in no
+/// sub-agent.
+fn is_chat(id: &str) -> bool {
+    id.starts_with('@')
 }
 
 impl Chat {
@@ -174,8 +180,11 @@ impl Chat {
         }
     }
 
-    /// The task of the sub-agent that the call `id` started.
-    pub fn task_of(&self, id: &str) -> Option<&str> {
+    /// The task of the sub-agent that the call `id` started, or the kind of chat that `@id` is.
+    pub fn task_of<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if is_chat(id) {
+            return Some(id);
+        }
         let c = self.entries[self.agent_at(id)?].call()?;
         if c.id == id {
             Some(&c.args)
@@ -250,10 +259,34 @@ impl Chat {
                             edits,
                         },
                     },
-                    &format!("The sub-agent {who} asks: run {tool}? {detail}"),
+                    &if is_chat(id) {
+                        format!("{who} asks: run {tool}? {detail}")
+                    } else {
+                        format!("The sub-agent {who} asks: run {tool}? {detail}")
+                    },
                 );
             }
             Event::Settled { id, allowed } => self.settled(&id, allowed),
+            Event::Question {
+                id: q,
+                text,
+                choices,
+            } => {
+                let subject = Subject::Question {
+                    text: text.clone(),
+                    choices,
+                };
+                let agent = Some(id.to_owned());
+                self.asked(
+                    Asked {
+                        id: q,
+                        agent,
+                        subject,
+                    },
+                    &text,
+                );
+            }
+            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
             // What it says later is no longer the answer that was given.
             Event::Answer { text } => self.change_call(id, |c| {
                 if c.state == CallState::Running {
@@ -283,6 +316,27 @@ impl Chat {
         self.written();
         self.add(body).live = true;
         self.stands_after(at);
+    }
+
+    /// A piece of an answer whose draft of an intent shows elsewhere.
+    fn piece_apart(&mut self, text: &str) {
+        let at = self.at_work();
+        let goes_on = at.is_some_and(|at| matches!(self.entries[at].body, Body::Answer(_)));
+        if !goes_on {
+            self.whole.clear();
+        }
+        self.whole.push_str(text);
+        let shown = but_draft(&self.whole, true);
+        let Some(at) = at.filter(|_| goes_on) else {
+            return self.piece(Body::Answer(shown));
+        };
+        let e = &mut self.entries[at];
+        if let Body::Answer(had) = &mut e.body
+            && *had != shown
+        {
+            *had = shown;
+            e.rev += 1;
+        }
     }
 
     /// The answer or thought that is being written. What was said meanwhile, by the user or in a
@@ -395,12 +449,16 @@ impl Chat {
             }
             // Most of it goes into the threads, so it shows once it is known what doesn't.
             Event::Delta { .. } if !self.noted.is_empty() => {}
+            Event::Delta { text } if self.drafts_apart => self.piece_apart(&text),
             Event::Delta { text } => self.piece(Body::Answer(text)),
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
-                let Some(text) = self.but_answers(text) else {
+                let Some(mut text) = self.but_answers(text) else {
                     return self.written();
                 };
+                if self.drafts_apart {
+                    text = but_draft(&text, false);
+                }
                 let at = self.at_work();
                 if let Some(Entry {
                     rev,
@@ -778,7 +836,9 @@ impl Chat {
         }
         self.busy = false;
         self.compacting = false;
-        self.questions.clear();
+        // A chat that answers a comment goes on by itself.
+        self.questions
+            .retain(|q| q.agent.as_deref().is_some_and(is_chat));
         if !aborted {
             self.over();
         }

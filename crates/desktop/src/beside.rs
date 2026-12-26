@@ -4,7 +4,7 @@
 use cheaphand_protocol::{
     AgentMode, Command, Event, Happened, IntentState, IntentTo, OpenSession, Permissions,
 };
-use cheaphand_view::{Ask, Chat, Effect as Wish};
+use cheaphand_view::{Ask, Chat, Effect as Wish, Side};
 
 use crate::desk::{Put, Talk};
 
@@ -15,8 +15,32 @@ pub enum What {
     Side,
     /// A chat that works out what is wanted.
     Intent,
+    /// A chat of another kind, by its name.
+    Kind(Side),
     /// The sub-agent that this call started.
     Agent(String),
+}
+
+impl From<Side> for What {
+    fn from(s: Side) -> Self {
+        match s {
+            Side::Chat => Self::Side,
+            Side::Intent => Self::Intent,
+            s @ Side::Kind(_) => Self::Kind(s),
+        }
+    }
+}
+
+impl What {
+    /// The kind of chat that it is, unless it is a sub-agent.
+    pub fn side(&self) -> Option<Side> {
+        Some(match self {
+            Self::Side => Side::Chat,
+            Self::Intent => Side::Intent,
+            Self::Kind(s) => *s,
+            Self::Agent(_) => return None,
+        })
+    }
 }
 
 pub struct Beside {
@@ -29,6 +53,8 @@ pub struct Beside {
     /// one the box was last filled with.
     pub intent: String,
     had: String,
+    /// Its owner writes in the box, which stays for as long, also with nothing in it.
+    pub by_hand: bool,
     /// The last one that the session told of.
     seen: String,
     pub refill: u64,
@@ -58,6 +84,7 @@ impl Beside {
             chat,
             intent: String::new(),
             had: String::new(),
+            by_hand: false,
             seen: String::new(),
             refill: 0,
             drafts: String::new(),
@@ -140,8 +167,7 @@ impl Talk {
             under.extend(self.beneath(Some(c)).map(|k| k.call.as_str()));
             at += 1;
         }
-        let beside = [&self.beside, &self.aside, &self.worked];
-        let chats = beside.into_iter().flatten().map(|b| &b.chat);
+        let chats = self.beside.iter().chain(&self.kept).map(|b| &b.chat);
         let asking = chats.chain([&self.chat]).flat_map(|c| &c.questions);
         let asking = asking.filter_map(|q| q.agent.as_deref());
         asking.into_iter().any(|a| under.contains(&a))
@@ -168,8 +194,7 @@ impl Talk {
         if let Some(a) = &k.above {
             return Some(What::Agent(a.clone()));
         }
-        let all = [&self.aside, &self.worked].into_iter().flatten();
-        all.into_iter()
+        { self.kept.iter() }
             .find(|b| b.chat.session == k.of)
             .map(|b| b.what.clone())
     }
@@ -205,14 +230,15 @@ impl Talk {
     pub fn intent_waits(&self) -> bool {
         let i = &self.chat.intent;
         let begun = |b: &Beside| b.chat.has_talk() && b.seen.is_empty();
-        let begun = i.state == IntentState::None && self.worked.as_ref().is_some_and(begun);
+        let begun = i.state == IntentState::None && { self.kept.iter() }
+            .any(|b| b.what == What::Intent && begun(b));
         !i.holds() && (begun || !i.draft.is_empty())
     }
 
     /// Shows an intent that the session has anew, unless its owner is writing in the one there is.
     pub(crate) fn mind_intent(&mut self) {
         let now = self.chat.intent.latest();
-        for b in [&mut self.beside, &mut self.worked].into_iter().flatten() {
+        for b in self.beside.iter_mut().chain(&mut self.kept) {
             if b.what != What::Intent || b.seen == now {
                 continue;
             }
@@ -245,9 +271,7 @@ impl Talk {
 
     /// The chats beside it, which have sessions of their own.
     pub(crate) fn sides(&mut self) -> impl Iterator<Item = &mut Beside> {
-        [&mut self.beside, &mut self.aside, &mut self.worked]
-            .into_iter()
-            .flatten()
+        { self.beside.iter_mut().chain(&mut self.kept) }
             .filter(|b| !matches!(b.what, What::Agent(_)))
     }
 
@@ -257,16 +281,12 @@ impl Talk {
         if main.is_empty() {
             return;
         }
-        for b in [&mut self.beside, &mut self.aside, &mut self.worked] {
-            if let Some(b) = b.as_mut().filter(|b| b.main.is_empty()) {
+        for b in self.beside.iter_mut().chain(&mut self.kept) {
+            if b.main.is_empty() {
                 b.main.clone_from(main);
             }
         }
-        for b in [&mut self.aside, &mut self.worked] {
-            if b.as_ref().is_some_and(|b| b.main != *main) {
-                *b = None;
-            }
-        }
+        self.kept.retain(|b| b.main == *main);
         let gone = |b: &Beside| !matches!(b.what, What::Agent(_)) && b.main != *main;
         if self.beside.as_ref().is_some_and(gone) {
             self.beside = None;
@@ -277,8 +297,10 @@ impl Talk {
     pub(crate) fn open_beside(&mut self, what: What, fresh: Option<Beside>) {
         self.close_beside();
         let kept = match &what {
-            What::Side => self.aside.take(),
-            What::Intent => self.worked.take(),
+            What::Side | What::Intent | What::Kind(_) => {
+                let at = self.kept.iter().position(|b| b.what == what);
+                at.map(|at| self.kept.remove(at))
+            }
             What::Agent(call) => {
                 let k = self.kids.iter_mut().find(|k| k.call == *call);
                 let Some((id, chat)) = k.and_then(|k| Some((k.id, k.chat.take()?))) else {
@@ -356,10 +378,12 @@ impl Talk {
     /// Puts what is open away, to go on with it later.
     pub(crate) fn close_beside(&mut self) {
         self.keep_intent();
-        let Some(b) = self.beside.take() else { return };
+        let Some(mut b) = self.beside.take() else {
+            return;
+        };
+        b.by_hand = false;
         match &b.what {
-            What::Side => self.aside = Some(b),
-            What::Intent => self.worked = Some(b),
+            What::Side | What::Intent | What::Kind(_) => self.kept.push(b),
             What::Agent(call) => {
                 if let Some(k) = self.kids.iter_mut().find(|k| k.call == *call) {
                     k.chat = Some(Box::new(b.chat));
@@ -381,9 +405,8 @@ impl Talk {
     /// Gives sub-agents and the chats beside this one what came of them. `id` is for a new one.
     pub(crate) fn pass_on(&mut self, session: &str, h: &Happened, id: &mut u64) {
         if session != self.chat.session {
-            let kept = [&mut self.beside, &mut self.aside, &mut self.worked];
             let mut its = false;
-            for b in kept.into_iter().flatten() {
+            for b in self.beside.iter_mut().chain(&mut self.kept) {
                 its |= b.chat.session == session && !matches!(b.what, What::Agent(_));
                 b.chat.happened(session, h.clone());
             }

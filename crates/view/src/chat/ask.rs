@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{
     Attachment, Command, FolderFiles, OpenSession, Opened, PluginList, PullNote, SessionEntry,
-    SessionList, SettingsView, SkillList, Standing,
+    SessionList, SkillList, Standing,
 };
 use cheaphand_text::{cut, duration, plural, tilde};
 use serde::de::DeserializeOwned;
@@ -329,6 +329,7 @@ impl Chat {
             Ask::Folder { says, .. } => {
                 self.folder = read(v)?;
                 match says {
+                    None if self.menu.as_ref().is_some_and(|m| m.typed) => self.offer(),
                     None => {}
                     Some(Says::Agents) => self.tell_agents(),
                     Some(Says::Profiles) => self.tell_profiles(),
@@ -389,13 +390,13 @@ impl Chat {
                 value,
                 show: false,
             } => {
-                self.settings = read::<SettingsView>(v)?;
+                self.settings_are(read(v)?);
                 if key == self.setting {
                     self.flash(format!("{key} is {value} from now on."));
                 }
             }
             Ask::Settings { show } | Ask::Set { show, .. } => {
-                self.settings = read::<SettingsView>(v)?;
+                self.settings_are(read(v)?);
                 if show {
                     self.offer_settings();
                 }

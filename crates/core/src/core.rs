@@ -309,6 +309,10 @@ impl Fx {
 pub(crate) struct CoreOptions {
     pub home: PathBuf,
     pub profiles: Arc<Profiles>,
+    /// The kind of chat that it is, by the name of its profile; empty for a session.
+    pub kind: String,
+    /// Nobody said how hard the model should think, so its profile may.
+    pub free_effort: bool,
     pub prompts: Arc<Prompts>,
     /// What comes after the text of the prompt, such as a named agent's instructions.
     pub role: String,
@@ -595,21 +599,22 @@ impl Core {
     /// The profile for the session's own model, which isn't the one it only plans with.
     fn picked(&self, ask: bool) -> Result<Profile, Unpicked> {
         let model = self.own_model().model;
-        self.opts.profiles.pick(&model, &self.sizes, ask).cloned()
+        let kind = &self.opts.kind;
+        self.opts
+            .profiles
+            .pick(kind, &model, &self.sizes, ask)
+            .cloned()
     }
 
     /// Goes by this profile from now on.
     pub fn wear(&mut self, p: Profile) {
         let o = &self.opts;
-        self.tools = Toolset::of(
-            &p,
-            &o.profiles.ways.tools,
-            o.agents,
-            o.questions,
-            &o.builtins,
-        );
+        self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
         self.tools.sessions = o.sessions;
         self.tools.serve(o.item);
+        if o.free_effort && !p.effort.is_empty() {
+            self.effort.clone_from(&p.effort);
+        }
         self.profile = Some(p);
     }
 

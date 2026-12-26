@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cheaphand_protocol::{About, AgentMode, Permissions};
+use cheaphand_protocol::{About, AgentMode, Permissions, Rule};
 use serde::{Deserialize, Serialize};
 
 use crate::config::write_whole;
@@ -19,8 +19,8 @@ use crate::config::write_whole;
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or `side` or
-    /// `intent` for a chat beside it.
+    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or the kind of a
+    /// chat beside it, such as `side` or `intent`.
     pub how: String,
     /// The message it stops before, or empty for all of them.
     pub at: String,
@@ -29,7 +29,7 @@ pub struct Origin {
 impl Origin {
     /// Whether it is a chat beside a session, which is in no list of them.
     pub fn is_beside(&self) -> bool {
-        matches!(self.how.as_str(), "side" | "intent")
+        !matches!(self.how.as_str(), "" | "fork" | "rewind" | "agent")
     }
 }
 
@@ -39,11 +39,17 @@ pub struct SessionInfo {
     #[serde(skip)]
     pub id: String,
     pub cwd: PathBuf,
+    /// The folder with what it is about, where it doesn't work in that itself.
+    #[serde(skip_serializing_if = "none")]
+    pub about: PathBuf,
     pub title: String,
     pub model: String,
     pub effort: String,
     pub mode: AgentMode,
     pub permissions: Option<Permissions>,
+    /// The rules that hold for it alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
     /// What it worked toward, if that wasn't reached.
     pub goal: String,
     /// The named agent whose instructions it follows.
@@ -64,6 +70,10 @@ pub struct SessionInfo {
     /// Its record, if that can't be read, and then little of the rest is known.
     #[serde(skip)]
     pub damaged: Option<PathBuf>,
+}
+
+fn none(at: &Path) -> bool {
+    at.as_os_str().is_empty()
 }
 
 impl SessionInfo {
@@ -196,12 +206,14 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
     }
 }
 
+pub(crate) const ABOUT: &str = "about.json";
+
 /// What its owner keeps about a session, in a file of its own: the session writes the other one.
 pub fn load_about(home: &Path, id: &str) -> About {
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
         return About::default();
     }
-    let text = fs::read_to_string(session_dir(home, id).join("about.json"));
+    let text = fs::read_to_string(session_dir(home, id).join(ABOUT));
     let read = text.ok().and_then(|t| serde_json::from_str(&t).ok());
     read.unwrap_or_default()
 }
@@ -209,7 +221,7 @@ pub fn load_about(home: &Path, id: &str) -> About {
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
     let dir = session_dir(home, id);
     fs::create_dir_all(&dir)?;
-    write_whole(&dir.join("about.json"), &serde_json::to_string(about)?)
+    write_whole(&dir.join(ABOUT), &serde_json::to_string(about)?)
 }
 
 /// Every session, the latest first, without the chats beside them.

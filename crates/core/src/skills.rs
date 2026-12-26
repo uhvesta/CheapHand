@@ -8,7 +8,8 @@ use serde_yaml_ng::Value as Yaml;
 
 use crate::config::Config;
 use crate::plugins::{DATA_VARS, ROOT_VARS};
-use crate::text::one_line;
+use crate::text::{cut, one_line};
+use crate::theirs::Theirs;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
@@ -35,6 +36,8 @@ pub enum SkillFrom {
     Own,
     /// The plugin of this name.
     Plugin(String),
+    /// A plugin that the user has in another program, by the name of that.
+    Theirs(&'static str),
 }
 
 /// How other tools name a skill's own folder in its text.
@@ -63,12 +66,17 @@ const MOST_DEPTH: usize = 3;
 
 /// The skills a session in `cwd` is told about; the first of a name wins. The user's own come
 /// first, so a repository can't replace one.
-pub(crate) fn find_skills(c: &Config, cwd: &Path, root: &Path, trusted: bool) -> Vec<Skill> {
+pub(crate) fn find_skills(
+    c: &Config,
+    theirs: &Theirs,
+    cwd: &Path,
+    root: &Path,
+    trusted: bool,
+) -> Vec<Skill> {
     let mut dirs = vec![c.home.join("skills")];
     dirs.extend(c.skill_dirs.iter().cloned());
-    dirs.extend(
-        [".agents/skills", ".copilot/skills", ".claude/skills"].map(|d| c.user_home.join(d)),
-    );
+    dirs.push(c.user_home.join(".agents/skills"));
+    dirs.extend([&theirs.copilot, &theirs.claude].map(|d| d.join("skills")));
     let mut out = Vec::new();
     for d in dirs {
         collect_skills(&d, 0, &mut out);
@@ -129,9 +137,14 @@ pub(crate) fn collect_skills(dir: &Path, depth: usize, out: &mut Vec<Skill>) {
     }
 }
 
-/// The skill in `text`, or `None` when it has no front matter. `dir` names it if nothing else does.
+/// The skill in `text`, or `None` when nothing is in it. `dir` names it if nothing else does, and its
+/// first line says what it is for.
 pub(crate) fn read_skill(text: &str, dir: &str, path: &Path) -> Option<Skill> {
-    let (head, _) = split_front(text)?;
+    let text = text.trim_start_matches('\u{feff}');
+    let (head, body) = split_front(text).unwrap_or_else(|| (Front::default(), text.to_owned()));
+    if head.text.trim().is_empty() && body.trim().is_empty() {
+        return None;
+    }
     let name = head.get("name");
     let folder = path.parent().unwrap_or(path);
     let mut knows = Vec::new();
@@ -157,16 +170,25 @@ pub(crate) fn read_skill(text: &str, dir: &str, path: &Path) -> Option<Skill> {
             name
         },
         // One line is what the model gets, so a folded description is unfolded.
-        description: one_line(&format!(
+        description: match one_line(&format!(
             "{} {}",
             head.get("description"),
             head.get("when_to_use")
-        )),
+        )) {
+            d if d.is_empty() => {
+                let mut first = body
+                    .lines()
+                    .map(|l| l.trim_start_matches(['#', ' ']).trim());
+                cut(first.find(|l| !l.is_empty()).unwrap_or(""), 200)
+            }
+            d => d,
+        },
         path: path.to_owned(),
     })
 }
 
 /// The front matter of a Markdown file.
+#[derive(Default)]
 pub(crate) struct Front {
     text: String,
     yaml: Option<Yaml>,
@@ -251,7 +273,11 @@ mod tests {
             read("---\ndescription: d\n---"),
             Some(("dir".into(), "d".into()))
         );
-        assert_eq!(read("# no front matter"), None);
+        // Without front matter its folder names it, and its first line says what it is for.
+        for t in ["# Ships it\n\nmore", "\u{feff}---\n---\nShips it\nmore"] {
+            assert_eq!(read(t), Some(("dir".into(), "Ships it".into())), "{t:?}");
+        }
+        assert_eq!(read("\n"), None);
         assert_eq!(
             split_front("---\na: 1\n---\n\nthe body\n").map(|p| p.1),
             Some("the body".into())

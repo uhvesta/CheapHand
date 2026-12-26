@@ -16,7 +16,7 @@ use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
     ItemChange, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
-    SettingsView, Standing, Stands, Thread, Todo, item_named,
+    SettingsView, Standing, Stands, Thread, Todo, addressed, item_named,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -168,9 +168,16 @@ impl Outside {
             "notes.change" => {
                 let mut all = whole(&self.notes);
                 let change = serde_json::from_value(params["change"].clone()).unwrap();
-                let said = |text| Said {
+                let kind = |text: &str| addressed(text).filter(|a| a.to == "ask").map(|a| a.to);
+                let said = |text: String| Said {
+                    by: kind(&text).unwrap_or_default(),
                     text,
                     ..Said::default()
+                };
+                // One with a name in front is on its way at once.
+                let stands = |with: &str| match with {
+                    "" => Stands::Unsent,
+                    _ => Stands::Sent,
                 };
                 match change {
                     NoteChange::Add {
@@ -185,14 +192,17 @@ impl Outside {
                             root,
                             at,
                             code,
+                            with: kind(&text).unwrap_or_default(),
+                            stands: stands(&kind(&text).unwrap_or_default()),
                             said: vec![said(text)],
                             ..Thread::default()
                         });
                     }
                     NoteChange::Reply { id, text } => {
                         let t = all.iter_mut().find(|t| t.id == id).unwrap();
+                        t.with = kind(&text).unwrap_or_default();
                         t.said.push(said(text));
-                        t.stands = Stands::Unsent;
+                        t.stands = stands(&t.with);
                     }
                     NoteChange::Resolve { id, .. } => {
                         let t = all.iter_mut().find(|t| t.id == id).unwrap();
@@ -539,6 +549,14 @@ impl Scene {
         self
     }
 
+    /// Brings the window to the front. Boxes show what is marked in them only there.
+    pub fn front(&mut self) {
+        self.cx
+            .update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+        self.settle();
+    }
+
     /// Lets everything that was started come to an end.
     pub fn settle(&mut self) {
         self.cx.update(still);
@@ -810,6 +828,35 @@ impl Scene {
             button,
             click_count: 1,
             ..MouseUpEvent::default()
+        }));
+    }
+
+    /// Clicks so many times in one place, and faster than two single clicks.
+    pub fn clicks(&mut self, x: f32, y: f32, times: usize) {
+        self.point(x, y);
+        for n in 1..=times {
+            self.press_at(x, y, n, Modifiers::default());
+        }
+    }
+
+    pub fn shift_click(&mut self, x: f32, y: f32) {
+        self.press_at(x, y, 1, Modifiers::shift());
+    }
+
+    fn press_at(&mut self, x: f32, y: f32, click_count: usize, modifiers: Modifiers) {
+        let (position, button) = (point(px(x), px(y)), MouseButton::Left);
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
+            ..MouseDownEvent::default()
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
         }));
     }
 

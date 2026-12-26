@@ -1,0 +1,251 @@
+//! What the user has set up in Claude Code and Copilot CLI: their folders, and the plugins that are
+//! on there. Of those plugins only the words count, which are skills, commands and named agents.
+//! What would start a program, such as a hook or a server, waits until it is added here too.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::config::Env;
+use crate::install::{inside, market, placed_at};
+use crate::json::Json;
+use crate::plugins::{Plugin, read_plugin, read_words};
+
+pub(crate) const CLAUDE: &str = "Claude Code";
+pub(crate) const COPILOT: &str = "Copilot CLI";
+
+/// Where the two keep what is the user's own.
+#[derive(Debug, Clone)]
+pub(crate) struct Theirs {
+    pub claude: PathBuf,
+    pub copilot: PathBuf,
+}
+
+impl Theirs {
+    pub fn of(env: &Env, user_home: &Path) -> Self {
+        let named = |key: &str, usual: &str| match env.get(key).filter(|d| !d.is_empty()) {
+            Some(d) => PathBuf::from(d),
+            None => user_home.join(usual),
+        };
+        Self {
+            claude: named("CLAUDE_CONFIG_DIR", ".claude"),
+            copilot: named("COPILOT_HOME", ".copilot"),
+        }
+    }
+
+    /// The plugins that are on in one of the two, each with whose it is. `home` is cheaphand's own
+    /// folder.
+    pub fn plugins(&self, home: &Path) -> Vec<(&'static str, Plugin)> {
+        let claude = self.of_claude(home).into_iter().map(|p| (CLAUDE, p));
+        let copilot = self.of_copilot(home).into_iter().map(|p| (COPILOT, p));
+        let mut out: Vec<(&'static str, Plugin)> = Vec::new();
+        for (whose, p) in claude.chain(copilot) {
+            if !out.iter().any(|(_, x)| x.name == p.name) {
+                out.push((whose, p));
+            }
+        }
+        out
+    }
+
+    fn of_claude(&self, home: &Path) -> Vec<Plugin> {
+        let there = read(&self.claude.join("plugins/installed_plugins.json"));
+        let settings = read(&self.claude.join("settings.json"));
+        let mut out = Vec::new();
+        for (id, installs) in there.members("plugins") {
+            if is_off(&settings, id) {
+                continue;
+            }
+            // One for a single project is a matter of that project.
+            let all = installs.as_array().map_or(&[][..], Vec::as_slice);
+            let Some(i) = all.iter().find(|i| i.text("scope") == "user") else {
+                continue;
+            };
+            let at = Path::new(i.text("installPath"));
+            let (name, _) = id.split_once('@').unwrap_or((id, ""));
+            out.extend(words(home, at, name, i.at("entryDeclarations")));
+        }
+        out
+    }
+
+    fn of_copilot(&self, home: &Path) -> Vec<Plugin> {
+        let there = read(&self.copilot.join("config.json"));
+        let settings = read(&self.copilot.join("settings.json"));
+        let mut out = Vec::new();
+        for i in there.list("installedPlugins") {
+            let (name, market) = (i.text("name"), i.text("marketplace"));
+            let off = i.at("enabled") == &Value::Bool(false);
+            if off || is_off(&settings, &format!("{name}@{market}")) {
+                continue;
+            }
+            out.extend(words(home, Path::new(i.text("cache_path")), name, i));
+        }
+        // Those of a marketplace that is a folder here are read where they are, and stand in the
+        // settings alone.
+        for (id, on) in settings.members("enabledPlugins") {
+            let Some((name, from)) = id.split_once('@').filter(|_| on == &Value::Bool(true)) else {
+                continue;
+            };
+            let known = settings.at("extraKnownMarketplaces");
+            let source = known.at(from).at("source");
+            let root = Path::new(source.text("path"));
+            if source.text("source") != "directory" || !root.is_absolute() {
+                continue;
+            }
+            let list = market(root);
+            let offer = list.list("plugins").iter().find(|o| o.text("name") == name);
+            let at = offer.and_then(|o| inside(root, &placed_at(&list, o)?));
+            if let (Some(offer), Some(at)) = (offer, at) {
+                out.extend(words(home, &at, name, offer));
+            }
+        }
+        out
+    }
+}
+
+/// Whether the user turned the plugin off.
+fn is_off(settings: &Value, id: &str) -> bool {
+    settings.at("enabledPlugins").at(id) == &Value::Bool(false)
+}
+
+/// The words of the plugin at `root`. `entry` is what its marketplace says of it, which names its
+/// skills where the plugin has no manifest.
+fn words(home: &Path, root: &Path, name: &str, entry: &Value) -> Option<Plugin> {
+    if !root.is_absolute() || !root.is_dir() {
+        return None;
+    }
+    let mut p = read_plugin(home, root).unwrap_or_default();
+    if p.root.as_os_str().is_empty() {
+        p = read_words(root, entry);
+    }
+    name.clone_into(&mut p.name);
+    Some(p)
+}
+
+/// The JSON object in a file, which may have lines that are comments, or nothing.
+fn read(path: &Path) -> Value {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let lines = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+    serde_json::from_str(&lines.collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    struct Home(tempfile::TempDir);
+
+    impl Home {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+
+        fn at(&self, f: &str) -> String {
+            self.0.path().join(f).display().to_string()
+        }
+
+        fn put(&self, f: &str, text: &str) {
+            let at = self.0.path().join(f);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+
+        fn skill(&self, dir: &str, name: &str) {
+            let text = format!("---\nname: {name}\ndescription: d\n---\nDo.\n");
+            self.put(&format!("{dir}/skills/{name}/SKILL.md"), &text);
+        }
+
+        /// The skills of each plugin that is found, with whose it is.
+        fn found(&self) -> Vec<(&'static str, String, Vec<String>)> {
+            let theirs = Theirs::of(&Env::new(), self.0.path());
+            let names = |p: &Plugin| p.skills.iter().map(|s| s.name.clone()).collect();
+            let all = theirs.plugins(&self.0.path().join(".cheaphand"));
+            all.iter()
+                .map(|(w, p)| (*w, p.name.clone(), names(p)))
+                .collect()
+        }
+    }
+
+    /// The files are as `claude plugin install` (2.1.358) leaves them.
+    #[test]
+    fn plugins_of_claude_code() {
+        let h = Home::new();
+        assert!(h.found().is_empty());
+        let cache = ".claude/plugins/cache";
+        h.skill(&format!("{cache}/notes/notes/0.3.5"), "jot");
+        h.put(
+            &format!("{cache}/notes/notes/0.3.5/.claude-plugin/plugin.json"),
+            r#"{"name": "notes", "skills": ["./skills/jot"]}"#,
+        );
+        // Its marketplace says which skills are its own, for it has no manifest.
+        for s in ["x", "y", "other"] {
+            h.skill(&format!("{cache}/sk/docs/unknown"), s);
+        }
+        h.skill(&format!("{cache}/two/off/1"), "off");
+        h.skill(&format!("{cache}/two/one/1"), "one");
+        let at = |scope: &str, p: &str, more: Value| {
+            let at = h.at(&format!("{cache}/{p}"));
+            json!([{"scope": scope, "installPath": at, "entryDeclarations": more}])
+        };
+        let there = json!({"version": 2, "plugins": {
+            "docs@sk": at("user", "sk/docs/unknown", json!({"strict": false, "skills": ["./skills/x", "./skills/y"]})),
+            "gone@two": at("user", "two/gone/1", json!({})),
+            "notes@notes": at("user", "notes/notes/0.3.5", json!({"strict": true})),
+            "off@two": at("user", "two/off/1", json!({})),
+            "one@two": at("project", "two/one/1", json!({})),
+        }});
+        h.put(".claude/plugins/installed_plugins.json", &there.to_string());
+        let on =
+            json!({"enabledPlugins": {"notes@notes": true, "docs@sk": true, "off@two": false}});
+        h.put(".claude/settings.json", &on.to_string());
+        let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            h.found(),
+            [
+                (CLAUDE, "docs".to_owned(), names(&["x", "y"])),
+                (CLAUDE, "notes".to_owned(), names(&["jot"])),
+            ]
+        );
+    }
+
+    /// The same for Copilot CLI: one that was copied, and one that is read from a folder here.
+    #[test]
+    fn plugins_of_copilot_cli() {
+        let h = Home::new();
+        h.skill(".copilot/installed-plugins/_direct/a-1", "aa");
+        h.skill(".copilot/installed-plugins/m/b", "bb");
+        let copied = |p: &str| h.at(&format!(".copilot/installed-plugins/{p}"));
+        let there = json!({"installedPlugins": [
+            {"name": "a", "marketplace": "", "cache_path": copied("_direct/a-1"), "enabled": true},
+            {"name": "b", "marketplace": "m", "cache_path": copied("m/b"), "enabled": false},
+        ]});
+        h.put(
+            ".copilot/config.json",
+            &format!("// This file is managed automatically.\n{there}"),
+        );
+        let local = ".copilot/local-plugins/notes";
+        h.skill(local, "jot");
+        h.put(&format!("{local}/plugin.json"), r#"{"name": "notes"}"#);
+        h.put(
+            &format!("{local}/.github/plugin/marketplace.json"),
+            r#"{"name": "notes", "plugins": [{"name": "notes", "source": "./"}, {"name": "out", "source": "../../.."}]}"#,
+        );
+        let settings = json!({
+            "extraKnownMarketplaces": {
+                "notes": {"source": {"source": "directory", "path": h.at(local)}},
+                "far": {"source": {"source": "github", "repo": "a/b"}},
+            },
+            "enabledPlugins": {"notes@notes": true, "out@notes": true, "x@far": true},
+        });
+        h.put(".copilot/settings.json", &settings.to_string());
+        assert_eq!(
+            h.found(),
+            [
+                (COPILOT, "a".to_owned(), vec!["aa".to_owned()]),
+                (COPILOT, "notes".to_owned(), vec!["jot".to_owned()]),
+            ]
+        );
+    }
+}

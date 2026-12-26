@@ -321,7 +321,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
         description: description.to_owned(),
         path: path.display().to_string(),
     };
-    let broken = k.profiles.all_broken().map(|b| format!("{b}."));
+    let broken = k.profiles.broken.iter().map(|b| format!("{b}."));
     let broken = broken.collect::<Vec<_>>().into_iter();
     Ok(FolderInfo {
         cwd: cwd.display().to_string(),
@@ -348,8 +348,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
             .collect(),
         profiles: k
             .profiles
-            .ways
-            .profiles
+            .list
             .iter()
             .map(|p| {
                 kept(
@@ -357,6 +356,15 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
                     &p.description,
                     p.path.as_deref().unwrap_or(Path::new("")),
                 )
+            })
+            .collect(),
+        kinds: k
+            .profiles
+            .kinds()
+            .filter(|p| !p.is_main() && p.offered.in_chats())
+            .map(|p| {
+                let path = p.path.as_deref().unwrap_or(Path::new(""));
+                kept(&p.name, &p.description, path)
             })
             .collect(),
         commands: k

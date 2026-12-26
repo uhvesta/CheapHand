@@ -1,0 +1,27 @@
+name: Keep Cargo's cache
+description: Saves the crates of others that Cargo built in this job, unless they are there already
+inputs:
+  key:
+    description: The key from the action cargo
+    required: true
+  hit:
+    description: The hit from the action cargo
+    required: true
+  profile:
+    description: The profile that was built
+    required: true
+runs:
+  using: composite
+  steps:
+    # Our own change with every push, and are most of it.
+    - if: inputs.hit != 'true'
+      shell: bash
+      run: |
+        ours=$(cargo metadata --format-version=1 --no-deps --locked | jq -r '.packages[] | "-p \(.name)"')
+        cargo clean --profile "${{ inputs.profile }}" $ours
+        du -sm target ~/.cargo/registry/cache ~/.cargo/git
+    - if: inputs.hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v5
+      with:
+        path: target
+        key: ${{ inputs.key }}

@@ -67,7 +67,7 @@ impl Plugin {
             (self.skills.len(), "skill"),
             (self.agents.len(), "agent"),
             (self.prompts.len(), "command"),
-            (self.ways.profiles.len(), "profile"),
+            (self.ways.drafts.len(), "profile"),
             (self.ways.tools.len(), "tool"),
             (self.mcp.len(), "MCP server"),
             (self.hooks.len(), "hook file"),
@@ -309,6 +309,29 @@ pub fn read_plugin(home: &Path, root: &Path) -> Option<Plugin> {
     p.data = kept.then_some(data);
     p.unused = unused(&m, root);
     Some(p)
+}
+
+/// The skills, agents and commands in the usual folders of `root`, or those that `entry` names. For a
+/// plugin that has no manifest.
+pub(crate) fn read_words(root: &Path, entry: &Value) -> Plugin {
+    let mut p = Plugin {
+        description: one_line(entry.text("description")),
+        root: root.to_owned(),
+        ..Plugin::default()
+    };
+    for d in part_paths(entry, "skills", false, root) {
+        collect_skills(&d, 0, &mut p.skills);
+    }
+    for d in part_paths(entry, "agents", false, root) {
+        collect_agents(&d, &mut p.agents);
+    }
+    for d in part_paths(entry, "commands", false, root) {
+        collect_prompts(&d, &mut p.prompts);
+    }
+    for s in &mut p.skills {
+        s.know(&ROOT_VARS, root);
+    }
+    p
 }
 
 fn needs(m: &Value) -> Vec<String> {
@@ -727,7 +750,7 @@ mod tests {
             json!({"T": "${CLAUDE_PLUGIN_OPTION_TOKEN}", "U": "${CLAUDE_PLUGIN_OPTION_URL:-https://x}"})
         );
         assert_eq!(
-            (p.ways.profiles.len(), p.ways.tools.len(), p.bin),
+            (p.ways.drafts.len(), p.ways.tools.len(), p.bin),
             (1, 1, true)
         );
         assert_eq!(p.ways.broken.len() + p.ways.broken_tools.len(), 0);

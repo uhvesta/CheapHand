@@ -275,7 +275,11 @@ impl Known {
             };
             let said = |s: &cheaphand_protocol::Said| {
                 json!({
-                    "author": if s.agent { "cheaphand" } else { "You" },
+                    "author": match (s.agent, s.by.as_str()) {
+                        (false, _) => "You",
+                        (true, "") => "cheaphand",
+                        (true, by) => by,
+                    },
                     "body": s.text,
                     "changed": s.changed.as_ref().map(|c| json!({"path": c.file, "line": c.line})),
                     "at": s.at / 1000,
@@ -303,7 +307,8 @@ impl Known {
             let mut replies: Vec<Value> = more.iter().map(said).collect();
             if t.stands == Stands::Open {
                 let body = "_No answer to this one. Reply to ask again._";
-                replies.push(json!({"author": "cheaphand", "body": body}));
+                let author = Some(t.with.as_str()).filter(|w| !w.is_empty());
+                replies.push(json!({"author": author.unwrap_or("cheaphand"), "body": body}));
             }
             c["replies"] = replies.into();
             Some(c)
@@ -913,7 +918,7 @@ pub fn dress(l: &Look, cx: &mut App) {
     t.input = l.line;
     t.ring = l.accent;
     t.caret = l.text;
-    t.selection = l.selected;
+    t.selection = l.marked();
     t.muted_foreground = l.faint;
 }
 

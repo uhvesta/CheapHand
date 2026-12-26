@@ -728,6 +728,7 @@ impl Project {
         let rc = self.at.join("rc").exists();
         Here {
             cwd: &self.at,
+            about: &self.at,
             home: &self.home,
             own,
             path: "/usr/bin:/bin",

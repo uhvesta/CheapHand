@@ -22,6 +22,9 @@ fn now(is: bool, about: &str) -> String {
     }
 }
 
+/// What [`Chat::covers`] says of a folder that was made for one session.
+pub(super) const OWN_FOLDER: &str = "in this session's folder";
+
 impl Chat {
     fn kept_in(&self, k: Keep) -> String {
         match k {
@@ -41,7 +44,7 @@ impl Chat {
             .find(|r| !r.is_empty())
             .map_or("", String::as_str);
         if self.folder.space || root.is_empty() {
-            return "in this session's folder".to_owned();
+            return OWN_FOLDER.to_owned();
         }
         format!("in {}", tilde(root, &self.home))
     }

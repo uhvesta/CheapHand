@@ -26,7 +26,7 @@ impl Core {
             return Some(text);
         }
         let mut text = format!(
-            "{ORIENTED} an item of the user's todo tree, which agents work through later. The two of you work out here what it is: what done means, and which pieces it falls into. Ask about what isn't clear, one or two questions at a time, look at whatever helps, and say so where something doesn't fit. As soon as you can, and each time it changes, show it with the tool propose. Don't do the work itself, and change no files. Nothing goes into the tree before the user takes it.\n\n{item}"
+            "{ORIENTED} an item of the user's todo tree, which agents work through later. The two of you work out here what it is: how somebody sees that it is done, and the smaller items that it falls into, where it is more than one agent should do at once. Ask one short question at a time, and read what tells you more before you do. Once you know that much, and each time it changes, show it with the tool propose: only what the user said or agreed to and what the code shows. Don't do the work itself, and change no files. Nothing goes into the tree before the user takes it.\n\n{item}"
         );
         let said = said_path(&self.opts.home, &self.session);
         if said.exists() {

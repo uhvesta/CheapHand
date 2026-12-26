@@ -218,6 +218,12 @@ pub struct Chat {
     models: Vec<ModelInfo>,
     files: Vec<String>,
     files_since: Option<u64>,
+    /// The draft of an intent shows in a place of its own, and not in the answer that holds it.
+    pub drafts_apart: bool,
+    /// The answer that is being written, with its draft.
+    whole: String,
+    /// When the folder was last looked at for what it brings.
+    folder_since: Option<u64>,
 
     /// The text of the message box, and where the caret is in it. A word stands in it for each
     /// long text that was pasted.
@@ -346,6 +352,9 @@ impl Chat {
             models: Vec::new(),
             files: Vec::new(),
             files_since: None,
+            drafts_apart: false,
+            whole: String::new(),
+            folder_since: None,
             draft: String::new(),
             caret: 0,
             pastes: Pastes::default(),
@@ -553,6 +562,9 @@ impl Chat {
             self.opening.model.clone_from(&self.model);
             self.opening.effort.clone_from(&self.effort);
         }
+        if self.ready {
+            self.opening.permissions = Some(self.permissions);
+        }
         self.opening.anew = true;
         self.first = None;
         self.open("");
@@ -595,9 +607,10 @@ impl Chat {
             // For one that nobody knows the folder of.
             o.cwd.clone_from(&self.cwd);
             if self.is_beside() {
-                // It keeps the model that it had.
+                // It keeps the model that it had, and what may run there.
                 o.model.clear();
                 o.effort.clear();
+                o.permissions = None;
             }
         }
         self.look_around();
@@ -645,6 +658,7 @@ impl Chat {
         // One that is to be made is looked at once it is there.
         if !self.cwd.is_empty() {
             let cwd = self.cwd.clone();
+            self.folder_since = Some(self.now);
             self.ask(Ask::Folder { cwd, says: None });
         }
         self.ask(Ask::Settings { show: false });
@@ -803,6 +817,18 @@ impl Chat {
             && self.slash(line)
         {
             return;
+        }
+        if t.starts_with('@')
+            && let Some(w) = self.wants_side(&t)
+        {
+            if self.is_beside() {
+                self.flash(format!(
+                    "@{} is beside a session, and this is a chat beside one.",
+                    w.side.name()
+                ));
+                return self.fill(&t);
+            }
+            return self.effects.push(Effect::Beside(w));
         }
         let c = if let Some(command) = t.strip_prefix("!!") {
             Command::Shell {

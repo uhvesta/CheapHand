@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use cheaphand_client::{Client, Events, connect};
+use cheaphand_core::Env;
 use cheaphand_protocol::{
     Attachment, Command, Event, OpenSession, Permissions, Reviewed, SessionList,
 };
@@ -19,6 +20,8 @@ struct Rig {
     client: Client,
     events: Events,
     session: String,
+    /// What the server said to the user.
+    heard: Vec<String>,
 }
 
 /// What `cheaphand review` leaves for the server, which isn't there to run in these tests.
@@ -36,6 +39,11 @@ fn send(title: &str, body: &str, n: u32) -> String {
 impl Rig {
     /// A session in a checkout with one commit on `main`.
     async fn new(script: Script) -> Option<Self> {
+        Self::with(script, |_, env| env).await
+    }
+
+    /// The same, in an environment that is made of the usual one.
+    async fn with(script: Script, theirs: impl FnOnce(&World, Env) -> Env) -> Option<Self> {
         let w = World::new(script).await?;
         w.write("work/a.txt", "one\n");
         let s = Serving {
@@ -57,7 +65,7 @@ impl Rig {
         };
         let open = OpenSession {
             cwd: w.path("work").display().to_string(),
-            env: w.env(),
+            env: theirs(&w, w.env()),
             permissions: Some(Permissions::All),
             ..OpenSession::default()
         };
@@ -67,6 +75,7 @@ impl Rig {
             client,
             events,
             session,
+            heard: Vec::new(),
         };
         r.until(|e| matches!(e, Event::Ready { .. })).await;
         Some(r)
@@ -76,9 +85,19 @@ impl Rig {
         loop {
             let got = timeout(Duration::from_secs(30), self.events.recv()).await;
             let (_, h) = got.expect("it never came").expect("a server");
+            if let Event::Note { text } = &h.event {
+                self.heard.push(text.clone());
+            }
             if fits(&h.event) {
                 return;
             }
+        }
+    }
+
+    /// Waits for something that the server says to the user.
+    async fn told(&mut self, what: &str) {
+        while !self.heard.iter().any(|t| t.contains(what)) {
+            self.until(|e| matches!(e, Event::Note { .. })).await;
         }
     }
 
@@ -185,7 +204,7 @@ async fn what_goes_to_review_base_is_attached_too() {
         "git init -qb main && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt"
     );
     let real = std::env::var("CHEAPHAND_TEST_RB")
-        .map(|rb| format!("{rb} submit --title 'From rb' --body 'Said there.'"));
+        .map(|rb| format!("{rb} submit --title 'From rb' --body '**What:** Said there.\n**Why:** a\n**Approach:** b\n**Tested:** c'"));
     let rb = real.as_deref().unwrap_or(rb);
     let script = Script::new([bash(&begin), bash(rb), says("There.")]);
     let Some(mut r) = Rig::new(script).await else {
@@ -195,6 +214,290 @@ async fn what_goes_to_review_base_is_attached_too() {
     let all = r.attached(|a| !a.is_empty()).await;
     let review = all[0].review.as_deref().unwrap();
     assert_eq!((all.len(), &*all[0].name), (1, "From rb"));
-    assert_eq!((&*review.body, &*review.base), ("Said there.", "main"));
+    assert!(review.body.contains("Said there."), "{}", review.body);
+    assert_eq!(review.base, "main");
     assert_eq!((review.files, review.add), (1, 1));
+}
+
+/// A program that does what `rb` does as far as this needs it, and notes how it was called. What is
+/// there is what the test writes there.
+const STAND_IN: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo "rb 0.0.0"; exit; }
+{ echo "$@"; cat; echo; echo "remote=$RB_REMOTE session=$RB_AGENT_SESSION"; } >> "$HOME/rb.log"
+[ -e "$HOME/refuses" ] && { echo "rb: No room." >&2; exit 1; }
+echo '{"number": 7, "link": "http://localhost:7420/local/work/pull/7", "id": 1}'
+"#;
+
+fn with_stand_in(w: &World, mut env: Env) -> Env {
+    use std::os::unix::fs::PermissionsExt;
+    w.write("bin/rb", STAND_IN);
+    let at = w.path("bin/rb");
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", w.path("bin").display(), env["PATH"]);
+    env.insert("PATH".into(), path);
+    env.insert("GIT_AUTHOR_NAME".into(), "Jeff".into());
+    env
+}
+
+/// What review-base's file holds with this comment of the user's.
+fn state(work: &std::path::Path, text: &str, replies: &Value) -> String {
+    let c = json!({"id": 1, "path": "a.txt", "line": 2, "text": "two", "author": "Jeff", "body": text, "at": 5, "replies": replies});
+    json!({"reviews": [{"name": "work", "number": 7, "path": work, "comments": [c]}]}).to_string()
+}
+
+#[tokio::test]
+async fn a_review_is_opened_in_review_base_and_its_comments_are_answered_there() {
+    let begin = format!(
+        "git init -qb main && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt; {}",
+        send("Count on", "**What:** more", 1)
+    );
+    let script = Script::new([
+        bash(&begin),
+        says("There."),
+        bash("echo three >> a.txt"),
+        says("[#1] Because it follows one."),
+    ]);
+    let Some(mut r) = Rig::with(script, with_stand_in).await else {
+        return;
+    };
+    r.say("go").await;
+    let all = r.attached(|a| !a.is_empty()).await;
+    let rb = all[0].review.as_ref().unwrap().rb.clone().unwrap();
+    assert_eq!(rb.number, 7);
+    assert!(all[0].about.ends_with("review-base #7"), "{}", all[0].about);
+    let log = r.w.read("rb.log");
+    let root = r.w.path("work").display().to_string();
+    let want = format!(
+        "submit {root} --as CheapHand --json --base main --title Count on --body -\n**What:** more\nremote=off session={}\n",
+        r.session
+    );
+    assert_eq!(log, want);
+
+    // What the user says there leads to a turn, and the answer goes there.
+    let work = r.w.path("work");
+    r.w.write(".rb/state.json", &state(&work, "why two?", &json!([])));
+    r.until(|e| matches!(e, Event::Idle { .. })).await;
+    let asked = r.w.model.last("user", Some(2));
+    assert!(asked.contains("#1 "), "{asked}");
+    assert!(asked.contains("a.txt:2\n> two\nwhy two?"), "{asked}");
+    // The agent changed something for it, so the review is brought up to date, as it was described.
+    let all = r
+        .attached(|a| a[0].review.as_ref().is_some_and(|r| r.times == 2))
+        .await;
+    assert_eq!(all[0].review.as_ref().unwrap().body, "**What:** more");
+    for _ in 0..500 {
+        if r.w.read("rb.log").contains("\nreply") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let log = r.w.read("rb.log");
+    let want = format!(
+        "reply 1 - --in 7 --json --as CheapHand\nBecause it follows one.\nremote=off session={}\n",
+        r.session
+    );
+    assert!(log.contains(&want), "{log}");
+    assert_eq!(log.matches("\nsubmit").count(), 1, "{log}");
+    assert_eq!(log.matches("\nreply").count(), 1, "{log}");
+}
+
+#[tokio::test]
+async fn a_review_without_review_base_and_a_damaged_one_are_spoken_of() {
+    let cut = "mkdir -p $CHEAPHAND_SENDS && echo '{\"root\": \"/w' > $CHEAPHAND_SENDS/9.json";
+    let begin = format!(
+        "git init -qb main && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt; {}",
+        send("Count on", "x", 1)
+    );
+    let script = Script::new([
+        bash(&begin),
+        says("There."),
+        bash(cut),
+        says("Again."),
+        bash(&format!("echo > $HOME/refuses; {}", send("", "", 2))),
+        says("More."),
+    ]);
+    // None that this machine has takes part.
+    let alone = |w: &World, mut env: Env| {
+        std::fs::create_dir_all(w.path("bin")).unwrap();
+        for p in ["git", "sh", "bash", "mkdir", "echo", "env", "cat"] {
+            let all = std::env::var("PATH").unwrap();
+            let mut all = std::env::split_paths(&all).map(|d| d.join(p));
+            if let Some(at) = all.find(|p| p.is_file()) {
+                std::os::unix::fs::symlink(at, w.path("bin").join(p)).unwrap();
+            }
+        }
+        env.insert("PATH".into(), w.path("bin").display().to_string());
+        env
+    };
+    let Some(mut r) = Rig::with(script, alone).await else {
+        return;
+    };
+    r.say("go").await;
+    r.told("brew install uhvesta/tap/rb").await;
+    let all = r.attached(|a| !a.is_empty()).await;
+    assert!(all[0].review.as_ref().unwrap().rb.is_none());
+
+    // The user hears of what got lost, and it is still there.
+    r.say("again").await;
+    r.told("can't be read").await;
+    let sends = cheaphand_core::sends_of(&r.w.path("home"), &r.session);
+    assert!(sends.join("9.damaged").exists());
+
+    // One that is refused shows here all the same.
+    with_stand_in(&r.w, r.w.env());
+    r.say("more").await;
+    r.told("didn't take the review: No room.").await;
+    r.attached(|a| a[0].review.as_ref().is_some_and(|r| r.times == 2))
+        .await;
+}
+
+/// Opens a review with the real program.
+fn begun() -> String {
+    format!(
+        "git init -qb main && git config user.name Jeff && git config user.email a@b.c && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt; {}",
+        send(
+            "Count on",
+            "**What:** more\\n**Why:** a\\n**Approach:** b\\n**Tested:** c",
+            1
+        )
+    )
+}
+
+/// Has the user comment there. It isn't new any more: it is made beside the file and then put in its
+/// place at once.
+fn says_there(text: &str, how: &str) -> String {
+    format!(
+        "cd $HOME; for i in 1 2 3 4 5 6 7 8 9; do [ -e .rb/state.json ] && break; sleep 0.3; done; \
+         rm -rf aside && cp -r .rb aside && cd work && env -u RB_AGENT_SESSION RB_HOME=$HOME/aside rb {how} '{text}' --in 1 && \
+         sed -E 's/\"at\": 1[0-9]+/\"at\": 5/' $HOME/aside/state.json > $HOME/.rb/new && mv $HOME/.rb/new $HOME/.rb/state.json"
+    )
+}
+
+/// All that is said to the only comment there.
+fn thread(r: &Rig) -> Vec<String> {
+    let state: Value = serde_json::from_str(&r.w.read(".rb/state.json")).unwrap_or_default();
+    let c = &state["reviews"][0]["comments"][0];
+    let all = std::iter::once(c).chain(c["replies"].as_array().into_iter().flatten());
+    all.filter_map(|s| {
+        Some(format!(
+            "{}: {}",
+            s["author"].as_str()?,
+            s["body"].as_str()?
+        ))
+    })
+    .collect()
+}
+
+/// The same with the real program, where `CHEAPHAND_TEST_RB` names one.
+#[tokio::test]
+async fn the_real_review_base_has_the_whole_thread() {
+    let Ok(rb) = std::env::var("CHEAPHAND_TEST_RB") else {
+        eprintln!("Not tested: $CHEAPHAND_TEST_RB isn't set.");
+        return;
+    };
+    let script = Script::new([
+        bash(&begun()),
+        bash(&says_there("why two?", "comment a.txt:2")),
+        cheaphand_testkit::says("There."),
+        cheaphand_testkit::says("[#1] Because it follows one."),
+        cheaphand_testkit::says("Fine."),
+        bash(&says_there("and three?", "reply 1")),
+        cheaphand_testkit::says("Hm."),
+        cheaphand_testkit::says("[#1] Later."),
+    ]);
+    let bin = std::path::PathBuf::from(rb);
+    let theirs = move |_: &World, mut env: Env| {
+        let path = format!("{}:{}", bin.parent().unwrap().display(), env["PATH"]);
+        env.insert("PATH".into(), path);
+        env
+    };
+    let Some(mut r) = Rig::with(script, theirs).await else {
+        return;
+    };
+    r.say("go").await;
+    r.until(|e| matches!(e, Event::Idle { .. })).await;
+    let want = ["Jeff: why two?", "CheapHand: Because it follows one."];
+    for _ in 0..200 {
+        if thread(&r).len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(thread(&r), want);
+    r.say("fine").await;
+    r.say("hm").await;
+    r.until(|e| matches!(e, Event::Idle { .. })).await;
+    for _ in 0..200 {
+        if thread(&r).len() > 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let more = ["Jeff: and three?", "CheapHand: Later."];
+    assert_eq!(thread(&r), [want, more].concat());
+}
+
+/// A question that is written there is answered there, and only what is for the agent comes to it.
+#[tokio::test]
+async fn the_real_review_base_can_be_asked() {
+    let Ok(rb) = std::env::var("CHEAPHAND_TEST_RB") else {
+        eprintln!("Not tested: $CHEAPHAND_TEST_RB isn't set.");
+        return;
+    };
+    let script = Script::new([
+        bash(&begun()),
+        bash(&says_there("@ask why two?", "comment a.txt:2")),
+        cheaphand_testkit::says("There."),
+        bash(&says_there("then say three", "reply 1")),
+        cheaphand_testkit::says("Hm."),
+        cheaphand_testkit::says("[#1] Done."),
+    ])
+    .when(
+        "am reviewing",
+        [cheaphand_testkit::says("Because it follows one.")],
+    );
+    let bin = std::path::PathBuf::from(rb);
+    let theirs = move |_: &World, mut env: Env| {
+        let path = format!("{}:{}", bin.parent().unwrap().display(), env["PATH"]);
+        env.insert("PATH".into(), path);
+        env
+    };
+    let Some(mut r) = Rig::with(script, theirs).await else {
+        return;
+    };
+    let long = async |r: &Rig, n: usize| {
+        for _ in 0..1000 {
+            if thread(r).len() >= n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    r.say("go").await;
+    long(&r, 2).await;
+    let asked = [
+        "Jeff: @ask why two?",
+        "CheapHand @ask: Because it follows one.",
+    ];
+    assert_eq!(thread(&r), asked);
+    let question = r.w.model.asked();
+    let question = question.iter().map(Value::to_string);
+    let question = question.filter(|q| q.contains("why two?") && q.contains("am reviewing"));
+    let question = question.collect::<Vec<_>>().join("\n");
+    for part in [
+        "Its title: Count on",
+        "In review-base: review 1",
+        "/.rb/state.json",
+    ] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+    r.say("on").await;
+    long(&r, 4).await;
+    let then = ["Jeff: then say three", "CheapHand: Done."];
+    assert_eq!(thread(&r), [asked, then].concat());
+    let got = r.w.model.last("user", None);
+    assert!(
+        got.contains("(@ask answered: Because it follows one.)\nthen say three"),
+        "{got}"
+    );
 }

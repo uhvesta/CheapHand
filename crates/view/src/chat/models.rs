@@ -1,6 +1,6 @@
 //! Picking the model, and the settings.
 
-use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind};
+use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind, SettingsView};
 use cheaphand_text::count;
 
 use super::{Ask, Chat};
@@ -317,6 +317,19 @@ impl Chat {
                 mode.label(),
                 self.whose()
             ));
+        }
+    }
+
+    /// The settings were read. A session in which nothing was said yet is a new one, so what they say
+    /// of those holds here too, unless something else was picked for it.
+    pub(super) fn settings_are(&mut self, now: SettingsView) {
+        let was: Permissions = self.setting("permissions").parse().unwrap_or_default();
+        let known = !self.settings.settings.is_empty();
+        self.settings = now;
+        let now = self.setting("permissions").parse().unwrap_or_default();
+        let new = known && self.ready && !self.has_talk() && !self.is_beside();
+        if new && now != was && self.permissions == was {
+            self.tell(Command::Permissions { mode: now });
         }
     }
 

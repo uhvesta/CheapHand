@@ -9,7 +9,7 @@ use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, review, setting_of};
 use crate::entry::Body;
-use crate::intent::side_wanted;
+use crate::intent::{Wanted, side_wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::show::code_blocks;
 
@@ -50,6 +50,11 @@ impl Chat {
         (!word.contains('"')).then_some((from, word))
     }
 
+    /// The chat beside this one that a line asks for.
+    pub(super) fn wants_side(&self, line: &str) -> Option<Wanted> {
+        side_wanted(line, |name| self.is_kind(name))
+    }
+
     fn files_for(&mut self, word: &str) -> Vec<Item> {
         if self.files_since.is_none_or(|t| self.now > t + FILES) {
             self.files_since = Some(self.now);
@@ -61,19 +66,34 @@ impl Chat {
         if found.contains(&word) {
             return Vec::new();
         }
-        found
+        let files = found
             .into_iter()
-            .map(|f| Item::new(f, "", Pick::File(f.to_owned())))
-            .collect()
+            .map(|f| Item::new(f, "", Pick::File(f.to_owned())));
+        // At the very beginning it may be somebody to talk to.
+        let kinds = if word.is_empty() || self.is_beside() || !self.draft.starts_with('@') {
+            Vec::new()
+        } else {
+            self.kinds_like(word)
+        };
+        let kinds = kinds.into_iter();
+        let kinds = kinds.map(|(n, about)| Item::new(n.clone(), &about, Pick::File(n)));
+        kinds.chain(files).collect()
     }
 
-    fn commands_for(&self) -> Vec<Item> {
+    fn commands_for(&mut self) -> Vec<Item> {
         let Some(word) = self.draft.strip_prefix('/') else {
             return Vec::new();
         };
         if word.contains(char::is_whitespace) {
             return Vec::new();
         }
+        // Skills come and go while a session is open.
+        if self.folder_since.is_none_or(|t| self.now > t + FILES) && !self.cwd.is_empty() {
+            self.folder_since = Some(self.now);
+            let cwd = self.cwd.clone();
+            self.ask(Ask::Folder { cwd, says: None });
+        }
+        let word = self.draft.strip_prefix('/').unwrap_or_default();
         let item = |name: &str, about: &str| {
             Item::new(
                 format!("/{name}"),
@@ -87,7 +107,16 @@ impl Chat {
         let kept = kept.map(|k| (k.name.as_str(), k.description.as_str()));
         let mut first = Vec::new();
         let mut rest = Vec::new();
-        for (name, about) in own.chain(kept) {
+        let mut all: Vec<_> = own.collect();
+        // Before anything is written, what the user has added stands where it is seen, after the one
+        // that Enter would take. A list of all commands is long.
+        let at = if word.is_empty() {
+            all.len().min(1)
+        } else {
+            all.len()
+        };
+        all.splice(at..at, kept);
+        for (name, about) in all {
             if name.starts_with(word) {
                 first.push(item(name, about));
             } else if word.len() > 1 && name.contains(word) {
@@ -291,10 +320,10 @@ impl Chat {
                 self.flash("Nothing went wrong. Say how to go on.");
             }
             "retry" => self.send(Command::Retry),
-            "intent" if side_wanted(&format!("/{line}")).is_none() => self.name_intent(rest),
+            "intent" if self.wants_side(&format!("/{line}")).is_none() => self.name_intent(rest),
             "side" | "btw" | "intent" => {
-                self.effects
-                    .extend(side_wanted(&format!("/{line}")).map(Effect::Beside));
+                let w = self.wants_side(&format!("/{line}"));
+                self.effects.extend(w.map(Effect::Beside));
             }
             "permissions" if rest.is_empty() => self.show_when_told(Shows::Rules, Command::Rules),
             "permissions" => match rest.parse::<Permissions>() {

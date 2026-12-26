@@ -441,6 +441,7 @@ mod tests {
         }
         let here = Here {
             cwd: &root,
+            about: &root,
             home: t.path(),
             own: Path::new(""),
             path: "",

@@ -312,7 +312,7 @@ async fn what_is_wrong_with_a_profile_is_said_and_nothing_else_is_used() {
     );
     assert_eq!(
         fails(with("nope")).await,
-        "There is no profile nope here. There are: far, odd, full."
+        "There is no profile nope here. There are: far, odd, full, side, intent, ask."
     );
     let e = fails(with("odd")).await;
     assert!(

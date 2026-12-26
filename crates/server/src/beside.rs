@@ -74,9 +74,6 @@ impl Hub {
         if o.side.is_empty() {
             "side".clone_into(&mut o.side);
         }
-        if !matches!(o.side.as_str(), "side" | "intent") {
-            return Err(RpcError::bad("\"side\" has to be \"side\" or \"intent\"."));
-        }
         let home = &self.s.home;
         let main = self.live.get(&o.beside);
         let saved = load_session(home, &o.beside);
@@ -94,16 +91,19 @@ impl Hub {
         if !o.anew
             && let Some(id) = self.chat_beside(&o)
         {
-            // It keeps the model that it had.
+            // It keeps the model that it had, and what may run there.
             o.model.clear();
             o.effort.clear();
+            o.permissions = None;
             o.resume = id;
             return Ok(o);
         }
-        if o.model.is_empty()
-            && let Some(s) = saved
-        {
-            (o.model, o.effort) = (s.model, s.effort);
+        if let Some(s) = saved {
+            // As much runs without asking as in the session, unless something else is wanted.
+            o.permissions = o.permissions.or(s.permissions);
+            if o.like_model.is_empty() {
+                (o.like_model, o.like_effort) = (s.model, s.effort);
+            }
         }
         if o.cwd.is_empty() {
             o.parent.clone_from(&o.beside);
@@ -122,10 +122,15 @@ impl Hub {
     /// The chat of that kind that was used last there.
     pub(crate) fn chat_beside(&self, o: &OpenSession) -> Option<String> {
         let fits = |b: &(String, String)| b.0 == o.beside && b.1 == o.side;
-        let known = sessions_beside(&self.s.home);
+        // The others belong to a comment on a change.
+        let mut known = sessions_beside(&self.s.home);
+        known.retain(|k| k.about.as_os_str().is_empty());
         // One in which nothing was said yet is known only here.
         let new = self.live.iter().find(|(id, l)| {
-            l.open() && l.beside.as_ref().is_some_and(fits) && !known.iter().any(|k| k.id == **id)
+            l.open()
+                && !self.questions.contains_key(*id)
+                && l.beside.as_ref().is_some_and(fits)
+                && !known.iter().any(|k| k.id == **id)
         });
         let last = || {
             let mut of = known

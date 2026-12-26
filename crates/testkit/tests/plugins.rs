@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use cheaphand_core::{Config, Start, add_plugin, switch_plugin, switch_skill};
-use cheaphand_protocol::{Command, Event};
+use cheaphand_protocol::{Command, Decision, Event, Keep};
 use cheaphand_testkit::{Script, World, bash, call, says};
 use serde_json::json;
 
@@ -208,4 +208,108 @@ async fn hooks_find_the_tools_they_mean() {
         "{}",
         s.told()
     );
+}
+
+/// Wherever a skill is, and in every kind of chat, the model is told of it and reads its file without a
+/// question. Some of these are places where keys are kept, too.
+#[tokio::test]
+async fn a_skill_is_read_without_a_question() {
+    let text = |n: &str| format!("---\nname: {n}\ndescription: Does {n}\n---\nTEXT OF {n}\n");
+    for (n, (dir, side)) in [
+        ("home/skills/a", ""),
+        (".agents/skills/b", "side"),
+        ("copilot/skills/c", "intent"),
+        (".claude/skills/d", "side"),
+        ("home/plugins/p/skills/e", "intent"),
+        ("copilot/local-plugins/q/skills/f", ""),
+        (".claude/plugins/cache/m/r/1/skills/g", "side"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let model = ["large", "wee-mini"][n % 2];
+        let look = match model {
+            "large" => bash("cat \"$SKILL\""),
+            _ => call("read", json!({"path": "$SKILL"})),
+        };
+        let mut w = world!(Script::new([look, says("ok")]));
+        w.set("permissions", json!("ask"));
+        let name = &dir[dir.len() - 1..];
+        w.write(&format!("{dir}/SKILL.md"), &text(name));
+        w.write("home/plugins/p/plugin.json", r#"{"name": "p"}"#);
+        // As Copilot CLI and Claude Code keep what was added there.
+        w.write(
+            "copilot/local-plugins/q/.github/plugin/marketplace.json",
+            r#"{"name": "q", "plugins": [{"name": "q", "source": "./"}]}"#,
+        );
+        let q = json!({"source": "directory", "path": w.path("copilot/local-plugins/q")});
+        let on = json!({"extraKnownMarketplaces": {"q": {"source": q}}, "enabledPlugins": {"q@q": true}});
+        w.write("copilot/settings.json", &on.to_string());
+        let r = json!([{"scope": "user", "installPath": w.path(".claude/plugins/cache/m/r/1")}]);
+        let there = json!({"version": 2, "plugins": {"r@m": r}});
+        w.write(".claude/plugins/installed_plugins.json", &there.to_string());
+
+        let mut s = w
+            .open_with(Start {
+                model: model.into(),
+                maker: if side.is_empty() { "" } else { "main" }.into(),
+                side: side.into(),
+                ..w.begin()
+            })
+            .await;
+        let path = w.path(dir).join("SKILL.md");
+        let path = path.display();
+        s.turn(&format!("Use the {name} skill ({path}).")).await;
+        let system = w.model.last("system", Some(0));
+        let told = format!("- {name}: Does {name} ({path}");
+        assert!(system.contains(&told), "{dir} {side}: {system}");
+        let got = w.model.last("tool", None);
+        assert!(
+            got.contains(&format!("TEXT OF {name}")),
+            "{dir} {side}: {got}"
+        );
+        let asked = |e: &Event| matches!(e, Event::Permission { .. });
+        assert!(
+            !s.seen.iter().any(|h| asked(&h.event)),
+            "{dir}: {}",
+            s.told()
+        );
+    }
+}
+
+/// What is allowed for a session holds for as long as there is that session, also after a restart.
+#[tokio::test]
+async fn what_is_allowed_for_a_session_lasts() {
+    let mut w = world!(Script::new([
+        bash("touch a"),
+        says("one"),
+        bash("touch a"),
+        says("two")
+    ]));
+    w.set("permissions", json!("ask"));
+    let mut s = w.open().await;
+    s.say("go");
+    let e = s.until(|e| matches!(e, Event::Permission { .. })).await;
+    let Event::Permission { id, suggest, .. } = e.event else {
+        unreachable!()
+    };
+    s.tell(Command::Answer {
+        id,
+        decision: Decision::Always,
+        feedback: String::new(),
+        rule: suggest.join("\n"),
+        keep: Keep::Session,
+    });
+    s.idle().await;
+    let id = s.close().await;
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    s.turn("again").await;
+    let asked = |e: &Event| matches!(e, Event::Permission { .. });
+    assert!(!s.seen.iter().any(|h| asked(&h.event)), "{}", s.told());
+    assert_eq!(w.model.asked().len(), 4);
 }

@@ -1,6 +1,8 @@
 //! What the user wants of a session, and the chats beside it.
 
-use cheaphand_protocol::{IntentState, OpenSession, item_name};
+use std::sync::{Mutex, PoisonError};
+
+use cheaphand_protocol::{IntentState, OpenSession, addressed, item_name};
 
 use crate::chat::Chat;
 
@@ -42,6 +44,44 @@ impl Intent {
     }
 }
 
+/// An answer without the draft of an intent in it, for where that shows by itself. While it is `live`,
+/// what may become the beginning of one is held back.
+pub(crate) fn but_draft(answer: &str, live: bool) -> String {
+    const OPENS: &str = "```intent";
+    let mut out: Vec<&str> = Vec::new();
+    let (mut within, mut cut) = (false, false);
+    for l in answer.lines() {
+        let bare = l.trim();
+        if within {
+            within = !(bare.len() > 2 && bare.chars().all(|c| c == '`'));
+        } else if bare.trim_end_matches(':').eq_ignore_ascii_case(OPENS) {
+            (within, cut) = (true, true);
+            // What comes after it is a paragraph of its own.
+            if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                out.push("");
+            }
+        } else if !(cut && bare.is_empty() && out.last().is_none_or(|l| l.trim().is_empty())) {
+            out.push(l);
+        }
+    }
+    if live
+        && !answer.ends_with('\n')
+        && out
+            .last()
+            .is_some_and(|l| !l.trim().is_empty() && OPENS.starts_with(l.trim()))
+    {
+        (cut, _) = (true, out.pop());
+    }
+    if !cut {
+        return answer.to_owned();
+    }
+    let text = out.join("\n").trim_end().to_owned();
+    if text.is_empty() && !live {
+        return "The draft is below.".to_owned();
+    }
+    text
+}
+
 /// What a chat beside a session is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -49,7 +89,18 @@ pub enum Side {
     Chat,
     /// To work out what is wanted of the session.
     Intent,
+    /// Another kind, by its name.
+    Kind(&'static str),
 }
+
+/// The kinds of chats that there are without anybody adding one, with what each is for.
+pub(crate) const KINDS: [(&str, &str); 2] = [
+    (
+        "side",
+        "answers beside the session, which goes on undisturbed",
+    ),
+    ("intent", "works out with you what you want"),
+];
 
 impl Side {
     /// As the server and the commands call it.
@@ -57,6 +108,38 @@ impl Side {
         match self {
             Self::Chat => "side",
             Self::Intent => "intent",
+            Self::Kind(name) => name,
+        }
+    }
+
+    /// The kind of this name. There are only a few, so their names stay for good.
+    pub fn named(name: &str) -> Self {
+        static KNOWN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+        match name {
+            "side" => Self::Chat,
+            "intent" => Self::Intent,
+            _ => {
+                let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(n) = known.iter().find(|n| **n == name) {
+                    return Self::Kind(n);
+                }
+                let name: &'static str = name.to_owned().leak();
+                known.push(name);
+                Self::Kind(name)
+            }
+        }
+    }
+
+    /// What its window is called.
+    pub fn title(self) -> String {
+        match self {
+            Self::Chat => "Side chat".to_owned(),
+            Self::Intent => "Intent".to_owned(),
+            Self::Kind(name) => {
+                let mut c = name.chars();
+                let first = c.next().map(|c| c.to_uppercase().to_string());
+                first.unwrap_or_default() + c.as_str()
+            }
         }
     }
 }
@@ -74,9 +157,34 @@ pub struct Wanted {
     pub text: String,
 }
 
-/// The chat that a line of the message box asks for, if it does.
-pub fn side_wanted(line: &str) -> Option<Wanted> {
+impl Wanted {
+    /// What is typed for it.
+    pub fn line(&self) -> String {
+        let sign = match self.side {
+            Side::Kind(_) => '@',
+            _ => '/',
+        };
+        format!("{sign}{} {}", self.side.name(), self.text)
+            .trim()
+            .to_owned()
+    }
+}
+
+/// The chat that a line of the message box asks for, if it does. `is_kind` says which names are
+/// kinds of chats.
+pub fn side_wanted(line: &str, is_kind: impl Fn(&str) -> bool) -> Option<Wanted> {
     let line = line.trim();
+    let named = |text: &str| {
+        let a = addressed(text).filter(|a| is_kind(&a.to))?;
+        Some(Wanted {
+            side: Side::named(&a.to),
+            anew: false,
+            text: a.text,
+        })
+    };
+    if line.starts_with('@') {
+        return named(line);
+    }
     let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let rest = rest.trim();
     let side = match word {
@@ -87,6 +195,11 @@ pub fn side_wanted(line: &str) -> Option<Wanted> {
     let (first, more) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     if side == Side::Intent && does_something(first, more) {
         return None;
+    }
+    if side == Side::Chat
+        && let Some(w) = named(rest)
+    {
+        return Some(w);
     }
     let anew = first == "new" && word != "/btw";
     let text = if anew { more.trim() } else { rest };
@@ -103,15 +216,36 @@ fn does_something(first: &str, more: &str) -> bool {
 }
 
 impl Chat {
+    /// Whether a kind of chat goes by this name.
+    pub fn is_kind(&self, name: &str) -> bool {
+        let known = &self.folder.kinds;
+        if known.is_empty() {
+            return KINDS.iter().any(|k| k.0 == name);
+        }
+        known.iter().any(|k| k.name == name)
+    }
+
+    /// The kinds of chats whose name begins so, with what they are for.
+    pub(crate) fn kinds_like(&self, word: &str) -> Vec<(String, String)> {
+        let known = self.folder.kinds.iter();
+        let known = known.map(|k| (k.name.clone(), k.description.clone()));
+        let mut all: Vec<_> = known.collect();
+        if all.is_empty() {
+            all.extend(KINDS.map(|(n, about)| (n.to_owned(), about.to_owned())));
+        }
+        all.retain(|k| k.0.starts_with(word));
+        all
+    }
+
     /// A chat beside this session. It opens the one there is, unless it is to be `anew`. Side chats
     /// may have a model of their own to begin with.
     pub fn beside(&self, side: Side, anew: bool) -> Self {
         let own = match side {
             Side::Chat => self.setting(SIDE_MODEL).split_whitespace().collect(),
-            Side::Intent => Vec::new(),
+            _ => Vec::new(),
         };
         let (model, effort) = match own[..] {
-            [] => (self.model.as_str(), self.effort.as_str()),
+            [] => ("", ""),
             [model] => (model, ""),
             [model, effort, ..] => (model, effort),
         };
@@ -121,12 +255,18 @@ impl Chat {
             anew,
             model: model.to_owned(),
             effort: effort.to_owned(),
+            like_model: self.model.clone(),
+            like_effort: self.effort.clone(),
+            // What the user lets run here may run there.
+            permissions: self.ready.then_some(self.permissions),
             env: self.env().clone(),
             ..OpenSession::default()
         };
         let (model, effort) = (o.model.clone(), o.effort.clone());
         let mut c = self.like(o);
-        (c.model, c.effort) = (model, effort);
+        if !model.is_empty() {
+            (c.model, c.effort) = (model, effort);
+        }
         c.open("");
         c
     }
@@ -167,7 +307,8 @@ mod tests {
 
     #[test]
     fn the_words_after_a_command_say_which_chat() {
-        let want = |l: &str| side_wanted(l).map(|w| (w.side, w.anew, w.text));
+        let is = |n: &str| ["ask", "side"].contains(&n);
+        let want = |l: &str| side_wanted(l, is).map(|w| (w.side, w.anew, w.text));
         let chat = |anew, text: &str| Some((Side::Chat, anew, text.to_owned()));
         let intent = |anew, text: &str| Some((Side::Intent, anew, text.to_owned()));
         assert_eq!(want("/side"), chat(false, ""));
@@ -181,6 +322,34 @@ mod tests {
         assert_eq!(want("/intent clear"), None);
         assert_eq!(want("/intent pin What: a"), None);
         assert_eq!(want("/sideways"), None);
+        let kind = |k: &'static str, text: &str| Some((Side::Kind(k), false, text.to_owned()));
+        assert_eq!(want("@ask why?"), kind("ask", "why?"));
+        assert_eq!(want("/side @ask"), kind("ask", ""));
+        assert_eq!(want("@! side why?"), chat(false, "why?"));
+        assert_eq!(want("@askew why?"), None);
+        assert_eq!(want("why @ask"), None);
+        assert_eq!(Side::Kind("ask").title(), "Ask");
+    }
+
+    #[test]
+    fn a_draft_is_taken_out_of_its_answer() {
+        let all = "Is that it?\n\n```intent\nWhat: a\n```\n\nOr more?\n\n```sh\nls\n```";
+        assert_eq!(
+            but_draft(all, false),
+            "Is that it?\n\nOr more?\n\n```sh\nls\n```"
+        );
+        // Letter by letter nothing of it shows.
+        for at in 0..=all.len() {
+            let now = but_draft(&all[..at], true);
+            assert!(!now.contains("intent") && !now.contains("What"), "{now:?}");
+        }
+        assert_eq!(
+            but_draft("```intent\nWhat: a", false),
+            "The draft is below."
+        );
+        assert_eq!(but_draft("```intent\nWhat: a", true), "");
+        let other = "```sh\nls\n```\n";
+        assert_eq!(but_draft(other, true), other);
     }
 
     #[test]

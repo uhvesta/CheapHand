@@ -410,7 +410,7 @@ enum For {
 impl<'a> Places<'a> {
     /// `sure` says that it goes to the only one of `folders` before all else.
     pub fn of(here: Here<'a>, folders: &[&str], sure: bool) -> Self {
-        let project = repository(here.cwd).unwrap_or_else(|| real(here.cwd));
+        let project = repository(here.about).unwrap_or_else(|| real(here.about));
         let mut p = Self {
             here,
             at: vec![here.cwd.to_owned()],
@@ -548,8 +548,8 @@ impl<'a> Places<'a> {
         }
         // A checkout that it made lies there too, and is a project like any other.
         let all = real(own).join(CHECKOUTS);
-        let work = self.project != all && self.project.starts_with(all);
-        !(work && to.starts_with(&self.project))
+        let work = |at: &Path| at != all && at.starts_with(&all) && to.starts_with(at);
+        !(work(&self.project) || work(&real(self.here.cwd)))
     }
 
     /// Everything that `text` may name, wherever the script is. `None` is what nobody can tell.

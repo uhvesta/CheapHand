@@ -458,6 +458,90 @@ fn commands_are_offered_while_one_is_typed() {
     assert!(t.noted().contains("no command /nope"));
 }
 
+/// The list of all commands is long, and what the user added is what they look for.
+#[test]
+fn skills_stand_where_they_are_seen() {
+    let mut t = T::new();
+    let kept = |name: &str| Kept {
+        name: name.into(),
+        ..Kept::default()
+    };
+    t.0.folder.skills = vec![kept("ship"), kept("tidy")];
+    t.0.typed("/", 1);
+    assert_eq!(t.labels()[..3], ["/help", "/ship", "/tidy"]);
+    // One that was added since is there as soon as it is known.
+    t.0.now += 60_000;
+    t.0.typed("", 0);
+    t.asks();
+    t.0.typed("/", 1);
+    let asks = t.asks();
+    assert_eq!(asks[0].0, "folder.info", "{asks:?}");
+    let ask = Ask::Folder {
+        cwd: t.0.cwd.clone(),
+        says: None,
+    };
+    let now = json!({"skills": [{"name": "new"}]});
+    t.0.answered(ask, Ok(now));
+    assert_eq!(t.labels()[..2], ["/help", "/new"]);
+    t.0.typed("/s", 2);
+    assert!(t.asks().is_empty(), "it is asked for now and then");
+}
+
+/// A folder that was made for the session is gone for the next one, so a rule kept for it would be
+/// asked about again there.
+#[test]
+fn never_asking_again_goes_beyond_a_folder_of_its_own() {
+    for (space, keep, about) in [
+        (true, "user", "in every session, from now on"),
+        (false, "project", "in ~/shop, from now on"),
+    ] {
+        let mut t = T::new();
+        t.0.folder.space = space;
+        t.permission("q");
+        t.0.now += 1000;
+        let choices = t.0.questions[0].choices(&t.0.covers());
+        assert_eq!(choices[2].about, about);
+        t.asks();
+        assert!(t.0.answer_key('p'));
+        let told = t.asks().pop().unwrap();
+        assert_eq!(
+            (&told.1["keep"], &told.1["decision"]),
+            (&json!(keep), &json!("always"))
+        );
+    }
+}
+
+/// The window opens with a new session, and what new ones are set to is meant for that one too.
+#[test]
+fn a_setting_for_new_sessions_reaches_one_that_is_still_new() {
+    let modes = |t: &mut T, value: &str| -> Vec<Value> {
+        let ask = Ask::Set {
+            key: "permissions".into(),
+            value: value.into(),
+            show: false,
+        };
+        let now = json!({"path": "/c.json", "settings": [setting("permissions", value)]});
+        t.0.answered(ask, Ok(now));
+        let all = t.asks().into_iter();
+        all.filter(|a| a.0 == "session.permissions")
+            .map(|a| a.1["mode"].clone())
+            .collect()
+    };
+    let mut t = T::new();
+    assert_eq!(modes(&mut t, "all"), ["all"]);
+    t.on(Event::Mode {
+        mode: AgentMode::Chat,
+        permissions: Permissions::Edits,
+    });
+    assert!(modes(&mut t, "auto").is_empty(), "it was picked here");
+    let mut t = T::new();
+    t.say("hello");
+    t.on(Event::User {
+        text: "hello".into(),
+    });
+    assert!(modes(&mut t, "all").is_empty(), "it isn't new any more");
+}
+
 #[test]
 fn files_are_offered_after_an_at_sign() {
     let mut t = T::new();

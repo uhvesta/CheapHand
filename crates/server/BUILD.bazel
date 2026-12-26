@@ -77,7 +77,7 @@ rust_test(
     name = "reviews",
     srcs = ["tests/reviews.rs"],
     # The Copilot runtime that these tests need. Without it they pass and do nothing.
-    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    env_inherit = ["CHEAPHAND_TEST_RB", "CHEAPHAND_TEST_RUNTIME", "PATH"],
     deps = all_crate_deps(normal = True, normal_dev = True) + [
         ":server",
         "//crates/client",

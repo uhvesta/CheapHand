@@ -2,7 +2,7 @@
 
 CheapHand is a harness around the Copilot runtime, and how it treats a model is a file you can replace. That file is a **profile**: the system prompt, the tools, who looks after the context, and the models it is for. A **tool** is a file too: a description, what it takes, and the command it runs.
 
-You need neither to start. Two profiles are built in:
+You need neither to start. Two profiles are built in for sessions:
 
 | Profile | For | Tools | Context |
 |---|---|---|---|
@@ -27,6 +27,54 @@ cheaphand config profile_rules 'local-*: lean, big-mini: full'   # by the model'
 
 `/profile` lists them, and `/profile NAME` starts a new session with one. With `--profile`, a session that is resumed changes to it.
 
+## Other kinds of chats
+
+A chat beside a session and an answer to a comment are for something else than a session, so each has a profile of its own:
+
+| Profile | What it is for | Where |
+|---|---|---|
+| `side` | `/side`: questions beside a session, which hears nothing of them | chats |
+| `intent` | `/intent`: looks around and works out with you what you want built | chats |
+| `ask` | `@ask` in front of a comment on a change: explains the code, and leaves it as it is | reviews |
+
+A file with one of these names changes it, and one with another name that is for no models is a kind of chat of your own. Say only what is different. This has `@ask` answered by a cheap model:
+
+```markdown
+---
+of: ask
+model: gpt-5-mini
+effort: low
+---
+```
+
+This is one more kind. In a review `@security is this safe?` asks it, and in the message box the same line opens a chat with it beside the session:
+
+```markdown
+---
+of: ask
+description: Looks for holes
+offered: both
+---
+You look for ways to misuse the code under review. …
+
+Tools:
+{tools}
+```
+
+And this, as `side-gpt.md`, is what side chats go by with some models:
+
+```markdown
+---
+of: side
+models: gpt-*
+tools: [read, bash]
+---
+```
+
+Which one counts is decided in this order. For the model of a new chat: the one you name, else the `model` of its kind, else that of the session. For all the rest: your own files before a project's, those before a plugin's, and the built-in ones last; in each of them a model's name before a pattern, that before `small`, and that before `*`; and then the kind itself. What a file leaves out comes from the one that it changes, also when that gets better with an update.
+
+Whatever a profile says, the same is asked about before it runs as in the session: a prompt can't loosen that.
+
 ## A profile
 
 Put a Markdown file into `~/.cheaphand/profiles`, or a project's `.cheaphand/profiles`. Its name is the profile's name, and one called `full` or `lean` takes the place of that one. The easiest start is a copy:
@@ -50,15 +98,19 @@ Tools:
 
 | Key | |
 |---|---|
+| `of` | The profile that this one only changes: what it leaves out, be it a key or the text, is as it is there. A file that leaves out its tools or its text changes the one with its own name. `main` stands for `full`. |
 | `tools` | `bash`, `read`, `edit`, `write`, `agent` and `ask` are CheapHand's. `custom` stands for all tools of your own and `mcp` for all of your MCP servers; to pick from them, name a tool, `SERVER/*` or `SERVER/TOOL`. Any other name is a tool of the Copilot runtime, such as `grep` or `web_fetch`. |
-| `models` | The models it is picked for by itself: names, patterns with `*`, or `small`. Your own profiles come before a project's, and those before the built-in ones; the first that fits wins. Without it, a profile is used only where you name it. |
+| `models` | The models it is picked for by itself: names, patterns with `*`, or `small`. Your own profiles come before a project's, and those before the built-in ones; the first that fits wins. With `of`, it is one for that kind of chat, and otherwise for sessions. Without it, a profile is a kind of its own, used where you name it. |
+| `model`, `effort` | What a new chat of this kind begins with. |
+| `offered` | Where a kind of your own is there to be picked: `chat`, `review` or `both` (the default). |
+| `without` | What the prompt leaves out after the text: `skills`, `instructions` or both. |
 | `context` | `kept` (the default) leaves the context alone, and a long conversation is summed up. With `edited`, the conversation is written to a file before each command, and what the model makes of it is what it sees next. The prompt has to name the file as `{context}`. |
 | `meter` | Whether each command's result ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
 | `description` | One line for `/profile`. |
 
 In the text, `{tools}` becomes a line for each tool. After it come the folder, the date, the skills and the instructions of the project, whatever the profile.
 
-The setting `prompt_file` replaces the text of every profile and leaves their tools as they are.
+The setting `prompt_file` replaces the text of every profile for sessions and leaves their tools as they are.
 
 ## A tool
 

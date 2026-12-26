@@ -1,23 +1,26 @@
 //! The conversation.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::Path;
 
 use cheaphand_view::{Body, Chat, Entry, Shown};
 use gpui::base::Scrollbar;
-use gpui::base::text::TextViewState;
+use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FollowMode, FontWeight, ListAlignment, ListOffset,
-    ListState, Window, div, list, px,
+    AnyElement, Context, Entity, FocusHandle, FollowMode, FontWeight, Hsla, ListAlignment,
+    ListOffset, ListState, Window, div, list, px,
 };
 
+use super::copying::talk_area;
 use super::cut::{LONG, Part, parts_of};
 use super::reach::Reach as _;
 use super::side::trouble;
 use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::{Action, Do};
+use crate::marks::{Row, Scroll};
 
 /// How wide the text gets, with the room beside it.
 pub(super) const WIDE: f32 = 780.;
@@ -30,8 +33,32 @@ const PATIENCE: u64 = 10_000;
 pub(super) struct Kept {
     pub rev: u64,
     pub state: Entity<TextViewState>,
+    /// What of it shows as marked, and in which text that is.
+    marked: Option<(RenderedText, Range<usize>)>,
     /// When it was last drawn, counted in drawings.
     used: u64,
+}
+
+impl Kept {
+    /// Shows this part of it as marked.
+    pub fn mark(&mut self, r: Option<Range<usize>>, color: Hsla, cx: &mut Context<Shell>) {
+        if r.is_none() && self.marked.is_none() {
+            return;
+        }
+        let now = r.map(|r| (self.state.read(cx).rendered_text(), r));
+        if self.marked == now {
+            return;
+        }
+        let looks = now
+            .iter()
+            .map(|(_, r)| RangeHighlight::new(r.clone(), color));
+        let looks: Vec<_> = looks.collect();
+        // It says no to what isn't in its text, and none is.
+        let _ = self
+            .state
+            .update(cx, |s, cx| s.set_range_highlights(looks, cx));
+        self.marked = now;
+    }
 }
 
 /// One row of the list: an entry, or a part of one with a long answer, so that only the parts in
@@ -162,6 +189,33 @@ impl Pane {
             }
         }
         self.items = now;
+    }
+
+    /// The rows of the list, for what is marked in them.
+    pub fn row(&self, at: usize) -> Option<Row> {
+        let i = self.items.get(at)?;
+        Some(Row {
+            at,
+            key: i.key,
+            part: i.part,
+        })
+    }
+
+    /// Where a row is now, which was at another place before.
+    pub fn find(&self, r: Row) -> Option<usize> {
+        let is = |at: usize| {
+            self.row(at)
+                .is_some_and(|n| (n.key, n.part) == (r.key, r.part))
+        };
+        // It seldom moves.
+        if is(r.at) {
+            return Some(r.at);
+        }
+        (0..self.items.len()).find(|at| is(*at))
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
     }
 
     /// Which entry, and which part of it, the list has at `at`.
@@ -349,10 +403,11 @@ impl Pane {
                 self.texts.remove(k);
             }
         }
-        let state = cx.new(|cx| TextViewState::markdown(text, cx).selectable(true));
+        let state = cx.new(|cx| TextViewState::markdown(text, cx).hit_testable(true));
         let kept = Kept {
             rev,
             state: state.clone(),
+            marked: None,
             used,
         };
         self.texts.insert(key, kept);
@@ -434,7 +489,12 @@ impl Shell {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(entries)
+                    .child(self.markable(
+                        talk_area(front),
+                        Scroll::List(state.clone()),
+                        entries,
+                        cx,
+                    ))
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
                     .when(bare, |e| match item {
                         (0, _) => e.child(self.hello(&place, own, cx)),

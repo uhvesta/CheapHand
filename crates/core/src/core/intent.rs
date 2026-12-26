@@ -22,6 +22,22 @@ const END: &str = "</intent>";
 const CLEARED: &str = "The user cleared their intent for this session: it no longer holds. What they asked for in messages does.";
 pub(super) const ORIENTED: &str = "This is a chat beside";
 
+/// What a chat is for that works out an intent.
+const WORK_OUT: &str = " Here you work out with the user what to build there, up to a short, clean spec of it: their intent. They pin that to the session, whose agent then goes by it.
+
+Ask one short question at a time, and read what tells you more before you do. If they haven't said yet what it is about and nothing shows it, just ask that.
+
+Once you know what is to be built and how somebody sees that it is done, end your answer with the spec in such a block, and again each time it changes:
+
+```intent
+What: …
+Why: …
+Done when: …
+Leave alone: …
+```
+
+It holds only what the user said or agreed to and what the code shows, in as few words as that takes. Leave out a line that you know nothing for. Until then write no block: one that says that something is open is of no use to anybody.";
+
 /// How much of the end of the other conversation a chat beside it begins with, in bytes.
 const TAIL: usize = 2_000;
 /// How many earlier versions are kept.
@@ -55,6 +71,8 @@ pub(crate) struct Beside {
     pub title: String,
     /// It works out the intent of that session.
     pub intent: bool,
+    /// Its first message says all that it is about.
+    pub brief: bool,
 }
 
 /// The file with what was said in the session that the chat `id` is beside.
@@ -180,8 +198,72 @@ pub(crate) fn intent_in(answer: &str) -> Option<String> {
         Some(text.replace("**", "").replace("__", ""))
     };
     let text = found.or_else(tagged).or_else(labelled)?;
-    let text = text.trim().to_owned();
+    let text = without_blanks(&text);
     says_something(&text).then_some(text)
+}
+
+/// Whether what stands after a label only says that its writer doesn't know.
+fn is_blank(says: &str) -> bool {
+    /// As in "not yet known" and "to be decided".
+    const OPEN: [&str; 14] = [
+        "agreed",
+        "clarified",
+        "clear",
+        "confirmed",
+        "decided",
+        "defined",
+        "determined",
+        "discussed",
+        "known",
+        "sure",
+        "specified",
+        "stated",
+        "tbd",
+        "worked",
+    ];
+    const ALONE: [&str; 6] = [
+        "tbd",
+        "unknown",
+        "unclear",
+        "undefined",
+        "unspecified",
+        "undecided",
+    ];
+    let low = says.to_lowercase();
+    let mut words = low
+        .split(|c: char| !c.is_alphanumeric() && c != '/')
+        .filter(|w| !w.is_empty());
+    let first = words.next();
+    let rest: Vec<_> = words.clone().take(3).collect();
+    let open = |w: Option<&&str>| w.is_some_and(|w| OPEN.contains(w));
+    match (first, rest.as_slice()) {
+        (None, _) | (Some("none" | "n/a" | "nothing"), [] | ["yet", ..]) => true,
+        (Some("not"), ["yet", r @ ..]) => r.is_empty() || open(r.first()),
+        (Some("yet"), ["to", "be", w, ..]) => open(Some(w)),
+        (Some("to"), ["be", w, ..]) | (Some("not"), [w, ..]) => open(Some(w)),
+        (Some(w), _) => ALONE.contains(&w),
+    }
+}
+
+/// The text without the lines that are left open. Without saying what is wanted it is none at all.
+fn without_blanks(text: &str) -> String {
+    let (mut out, mut blank, mut what) = (Vec::new(), false, None);
+    for l in text.trim().lines() {
+        if let Some(name) = label(l) {
+            blank = is_blank(l.split_once(':').map_or("", |x| x.1));
+            if name == "what" {
+                what = Some(!blank);
+            }
+        }
+        // What goes on from such a line goes with it.
+        if !blank {
+            out.push(l);
+        }
+    }
+    if what == Some(false) {
+        return String::new();
+    }
+    out.join("\n").trim().to_owned()
 }
 
 /// The asides of the harness in a message.
@@ -270,19 +352,32 @@ impl Core {
         let said = fs::read_to_string(&at).unwrap_or_default();
         let lines = said.lines().count();
         if !std::mem::replace(&mut self.oriented, true) {
+            let title = match b.title.trim() {
+                "" => "session".to_owned(),
+                t => format!("session \"{t}\""),
+            };
             let mut text = format!(
-                "{ORIENTED} the user's session \"{}\", which goes on by itself and hears nothing of what is said here.",
-                b.title
+                "{ORIENTED} the user's {title}, which goes on by itself and hears nothing of what is said here."
             );
-            if said.trim().is_empty() {
+            let tail = end_of(&said).replace(BEGIN, "< intent>");
+            let at = at.display();
+            if tail.is_empty() {
                 text.push_str(" Nothing was said there yet.");
+            } else if b.brief {
+                text.push_str(&format!(" What was said there is in {at}, {lines} lines. Search it where the reason for something may have been told."));
+            } else if tail == said.trim() {
+                // There is nothing to look up.
+                text.push_str(&format!(" This is all that was said there so far; {at} is kept up to date with it:\n\n{tail}"));
             } else {
-                let tail = end_of(&said).replace(BEGIN, "< intent>");
-                text.push_str(&format!(" What was said there is in {}, {lines} lines, kept up to date; search it, or read the part you need. This is its end, without what the tools gave:\n\n{tail}", at.display()));
+                text.push_str(&format!(" What was said there is in {at}, {lines} lines, kept up to date; search it, or read the part you need. This is its end, without what the tools gave:\n\n{tail}"));
             }
-            text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
+            // The prompts of these say it.
+            let told = self.profile.as_ref();
+            if !told.is_some_and(|p| matches!(p.kind.as_str(), "ask" | "side" | "intent")) {
+                text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
+            }
             if b.intent {
-                text.push_str(" The user wants to work out with you what they really want of that session, their intent. Ask about what isn't clear, one or two questions at a time, and say so where something doesn't fit. As soon as you can, and each time it changes, end your answer with the whole of it in such a block, which they can pin to that session:\n\n```intent\nWhat: …\nWhy: …\nDone when: …\nLeave alone: …\n```\n\nKeep it short and plain, and leave out a line that would say nothing.");
+                text.push_str(WORK_OUT);
             }
             out.push(text);
         } else if lines != self.said_lines {
@@ -456,8 +551,40 @@ mod tests {
             intent_in(bare).as_deref(),
             Some("- What: the ü shop\n- Done when: it pays\n  and prints")
         );
+        // A line that is left open isn't one.
+        let some = "```intent\nWhat: a\nWhy: Not yet known\n  and more\nDone when: b\nLeave alone: None\n```";
+        assert_eq!(intent_in(some).as_deref(), Some("What: a\nDone when: b"));
+        let kept = "```intent\nWhat: a\nLeave alone: Nothing to do with prices changes\n```";
+        assert!(intent_in(kept).unwrap().contains("prices"));
         let tagged = "<intent>What: x</intent> ok";
         assert_eq!(intent_in(tagged).as_deref(), Some("What: x"));
+    }
+
+    #[test]
+    fn a_line_that_is_left_open() {
+        for t in [
+            "",
+            "…",
+            "Unknown.",
+            "TBD",
+            "not yet known, ask",
+            "To be decided",
+            "None",
+            "N/A",
+            "Yet to be agreed on",
+            "nothing yet",
+        ] {
+            assert!(is_blank(t), "{t}");
+        }
+        for t in [
+            "To be able to pay",
+            "Not one test fails",
+            "Nothing is charged twice",
+            "None of the tests change",
+            "Not yet paid orders show in red",
+        ] {
+            assert!(!is_blank(t), "{t}");
+        }
     }
 
     #[test]
@@ -478,6 +605,9 @@ mod tests {
             "```intent\n```",
             "```intent\nWhat: …\nWhy: …\n```",
             "What do you mean by \"done when\"?",
+            // What a small model made of it when nothing was known.
+            "```intent\nWhat: Not yet known. Start by finding out what problem the session is about.\nWhy: The session asked for work but gave no goal, files, or error.\nDone when: We agree on the problem and where its code lives.\nLeave alone: Nothing in this folder yet; it is empty.\n```",
+            "```intent\n- **What:** TBD\n- **Why:** a\n```",
         ] {
             assert_eq!(intent_in(t), None, "{t:?}");
         }

@@ -199,16 +199,26 @@ pub(crate) fn git(at: &Path, args: &[&str]) -> Option<String> {
 /// Git in the repository at `at`, without the programs that its own settings name for a look at its
 /// files: nobody was asked about those, and it may be a download.
 pub(crate) fn git_in(at: &Path) -> Command {
-    let plain = || {
-        let mut c = Command::new("git");
-        c.args(["-c", "core.fsmonitor=false"])
-            .arg("-C")
-            .arg(at)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(Stdio::null());
-        c
-    };
-    let named = plain()
+    let had = std::env::var("GIT_CONFIG_COUNT").ok();
+    let mut c = plain_git(at);
+    c.envs(quiet_git(at, had.as_deref()));
+    c
+}
+
+fn plain_git(at: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.args(["-c", "core.fsmonitor=false"])
+        .arg("-C")
+        .arg(at)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null());
+    c
+}
+
+/// The variables that keep Git from running those programs, also where another program runs it.
+/// `had` is how many settings the environment names already.
+pub(crate) fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
+    let named = plain_git(at)
         .args(["config", "--show-scope", "--name-only", "-z"])
         .args(["--get-regexp", r"^filter\."])
         .output();
@@ -221,22 +231,23 @@ pub(crate) fn git_in(at: &Path) -> Command {
         .iter()
         .filter(|[scope, _]| matches!(*scope, "local" | "worktree"))
         .map(|[_, name]| *name);
+    let off = |name| match name {
+        name if str::ends_with(name, ".required") => (name, "false"),
+        name => (name, ""),
+    };
+    let all = theirs
+        .map(off)
+        .chain([("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null")]);
     // In the environment, since a name with `=` in it can't be told by `-c`.
-    let had = std::env::var("GIT_CONFIG_COUNT").ok();
     let mut n: usize = had.and_then(|n| n.parse().ok()).unwrap_or_default();
-    let mut c = plain();
-    for name in theirs {
-        let value = if name.ends_with(".required") {
-            "false"
-        } else {
-            ""
-        };
-        c.env(format!("GIT_CONFIG_KEY_{n}"), name)
-            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    let mut out = Vec::new();
+    for (name, value) in all {
+        out.push((format!("GIT_CONFIG_KEY_{n}"), name.to_owned()));
+        out.push((format!("GIT_CONFIG_VALUE_{n}"), value.to_owned()));
         n += 1;
     }
-    c.env("GIT_CONFIG_COUNT", n.to_string());
-    c
+    out.push(("GIT_CONFIG_COUNT".to_owned(), n.to_string()));
+    out
 }
 
 /// What is in a space.

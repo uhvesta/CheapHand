@@ -112,7 +112,8 @@ pub struct OpenSession {
     /// planning chat is opened `beside` it, by [`crate::item_name`].
     #[serde(skip_serializing_if = "crate::about::is_none")]
     pub item: u64,
-    /// What for: `side` for questions, `intent` to work out what the user wants of that session.
+    /// What for: `side` for questions, `intent` to work out what the user wants of that session, or
+    /// another kind of chat by the name of its profile.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub side: String,
     /// Not the chat there is, but another in its place.
@@ -122,6 +123,11 @@ pub struct OpenSession {
     pub model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub effort: String,
+    /// The model of the session that it is beside, and its effort, for when its kind has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub like_model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub like_effort: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<AgentMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,7 +262,8 @@ pub struct SkillEntry {
     pub told: bool,
     /// The user can run it by its name.
     pub named: bool,
-    /// `user`, `project`, `cheaphand` for one that comes with it, or `plugin`, and the name of that.
+    /// `user`, `project`, `cheaphand` for one that comes with it, `plugin`, and the name of that, or
+    /// the program that the user has its plugin in, such as `Claude Code`.
     pub from: String,
     pub plugin: String,
 }
@@ -288,6 +295,8 @@ pub struct FolderInfo {
     pub agents: Vec<Kept>,
     /// The path is empty for one that is built in.
     pub profiles: Vec<Kept>,
+    /// Those of them that are kinds of chats to start beside a session.
+    pub kinds: Vec<Kept>,
     pub commands: Vec<Kept>,
     pub plugins: Vec<PluginEntry>,
     /// The names of the MCP servers.

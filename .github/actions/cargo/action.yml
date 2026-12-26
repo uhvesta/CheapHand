@@ -1,0 +1,68 @@
+# Gets this Linux machine ready to build the window with Cargo, with the crates that were fetched and
+# built before. See the action bazel for when caches are saved.
+name: Cargo and its cache
+description: Installs Rust and what a window needs, and restores what Cargo made before
+inputs:
+  name:
+    description: Which cache
+    required: true
+outputs:
+  key:
+    description: What to keep it as
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: Whether it is there for these very crates
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Install what a window needs, and Rust
+      shell: bash
+      run: |
+        rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+        rustup toolchain install "$rust" --profile minimal --component clippy > "$RUNNER_TEMP/rustup" 2>&1 &
+        sudo apt-get update -q
+        sudo apt-get install -qy --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev \
+          libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libwayland-dev mesa-vulkan-drivers \
+          xvfb xauth
+        wait $! || { cat "$RUNNER_TEMP/rustup"; exit 1; }
+        rustup default "$rust"
+        # Nothing here is built twice in one job.
+        echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+    - id: key
+      shell: bash
+      run: |
+        crates=${{ hashFiles('Cargo.lock') }}
+        echo "crates=$crates" >> "$GITHUB_OUTPUT"
+        echo "key=cargo2-${{ inputs.name }}-$(rustc --version | cut -d' ' -f2)-$crates" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: target
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: cargo2-${{ inputs.name }}-
+    # Cargo throws nothing out that no crate needs any more.
+    - if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        if [ -d target ] && [ "$(du -sm target | cut -f1)" -gt 4000 ]; then rm -rf target; fi
+    # The crates themselves are the same for every machine, so there is one cache of them.
+    - id: crates
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git
+        key: crates-${{ steps.key.outputs.crates }}
+        restore-keys: crates-
+    - shell: bash
+      run: cargo fetch --locked
+    - if: steps.crates.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && runner.arch == 'X64'
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git
+        key: crates-${{ steps.key.outputs.crates }}

@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use cheaphand_core::{
     Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
-    list_sessions, load_about, losses, make_space, now_ms, remove_space, save_about, space_of,
+    list_sessions, load_about, load_session, losses, make_space, now_ms, remove_space, save_about,
+    space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -28,8 +29,10 @@ use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::names::Names;
 use crate::notes::Notes;
+use crate::notes::rb::{FromRb, InRb};
 use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
+use crate::questions::Question;
 use crate::shells::Shells;
 use crate::todo::{Keeper, Wait};
 use crate::tree::{self, lost_with};
@@ -86,6 +89,14 @@ pub(crate) enum Note {
         session: String,
         ids: Vec<u64>,
     },
+    /// Changes that a session's agent sent for review were looked at: whether one is new, and what
+    /// its user is to know.
+    Took {
+        session: String,
+        any: bool,
+        says: Vec<String>,
+    },
+    Rb(FromRb),
     /// Work elsewhere changed what the list of sessions says.
     Changed,
     /// And this what a setting is.
@@ -117,8 +128,14 @@ pub(crate) struct Hub {
     pub(crate) names: Arc<Names>,
     /// The commands at work that send a review with review-base.
     pub(crate) submits: HashSet<String>,
+    /// The chats that answer comments.
+    pub(crate) questions: HashMap<String, Question>,
+    /// Comments whose chat is just closing.
+    pub(crate) questions_later: Vec<(String, u64)>,
     /// The comments of the sessions that were asked for them.
     pub(crate) reviews: HashMap<String, Notes>,
+    /// The open sessions with a review in review-base.
+    pub(crate) in_rb: HashMap<String, InRb>,
     last_peer: u64,
     /// What whoever comes by the port has to say.
     token: String,
@@ -175,7 +192,10 @@ pub(crate) async fn run(
         pulls: Pulls::default(),
         names: Arc::default(),
         submits: HashSet::new(),
+        questions: HashMap::new(),
+        questions_later: Vec::new(),
         reviews: HashMap::new(),
+        in_rb: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
@@ -214,6 +234,7 @@ pub(crate) async fn run(
                     h.sweep();
                 }
                 h.look_at_pulls();
+                h.look_at_rb();
             }
             () = any(&mut signals) => break,
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
@@ -272,6 +293,8 @@ impl Hub {
                 self.todo.news = true;
                 self.announce();
             }
+            Note::Took { session, any, says } => self.took(&session, any, says),
+            Note::Rb(r) => self.heard_rb(r),
             Note::Set => self.tell_all(Event::Settings),
             Note::Clear(c) => self.clear(c),
             Note::Pull(p) => self.pulled(p),
@@ -318,6 +341,7 @@ impl Hub {
                     self.over(&session);
                 }
                 self.mind_notes(&session, &h);
+                self.mind_questions(&session, &h);
                 self.mind_reviews(&session, &h);
                 self.mind_todo(&session, &h);
                 if shows {
@@ -335,7 +359,14 @@ impl Hub {
                 }
                 self.asks.retain(|_, s| *s != session);
                 self.take_up_later();
-                self.reviews.remove(&session);
+                self.in_rb.remove(&session);
+                self.answered(&session);
+                for (main, id) in std::mem::take(&mut self.questions_later) {
+                    self.put_question(&main, id);
+                }
+                if !self.questions.values().any(|q| q.main == session) {
+                    self.reviews.remove(&session);
+                }
                 for (by, e) in std::mem::take(&mut self.held) {
                     self.reach(&by, e);
                 }
@@ -362,6 +393,16 @@ impl Hub {
                 .any(|w| w == session)
         };
         self.peers.retain(|_, p| !to(p) || p.send(&line));
+    }
+
+    /// Tells whoever watches a session something that the server has to say about it, also those that
+    /// come later.
+    pub(crate) fn say(&mut self, session: &str, e: Event) {
+        let h = e.into();
+        if let Some(l) = self.live.get_mut(session) {
+            l.remember(&h);
+            self.publish(session, &h);
+        }
     }
 
     /// A turn is over. Unless somebody has its end before their eyes there is something unread now.
@@ -805,7 +846,7 @@ impl Hub {
             self.notes.clone(),
         );
         tokio::spawn(async move {
-            let of = (home, ids.clone());
+            let of = (home.clone(), ids.clone());
             let lost = tokio::task::spawn_blocking(move || lost_with(&of.0, &of.1, &open)).await;
             let lost = lost.unwrap_or_default();
             if !force && !lost.losses.is_empty() {
@@ -813,10 +854,19 @@ impl Hub {
                 p.send(&reply_of(&id, Err(RpcError::failed(why))).into());
                 return;
             }
+            // Those of chats about a change, where nothing lies but what they tried.
+            let tried = ids.iter().filter_map(|id| load_session(&home, id));
+            let tried = tried.filter(|s| !s.about.as_os_str().is_empty());
+            let tried: Vec<_> = tried.filter_map(|s| space_of(&home, &s.cwd)).collect();
             let r = match Config::load(&env) {
                 Ok(c) => delete_sessions(&c, &env, &ids).await.map_err(|e| e.0),
                 Err(e) => Err(format!("{e}.")),
             };
+            if r.is_ok() {
+                for space in tried {
+                    let _ = tokio::task::spawn_blocking(move || remove_space(&space)).await;
+                }
+            }
             let r = r
                 .map_err(RpcError::failed)
                 .and_then(|left| match left.first() {
@@ -948,7 +998,8 @@ impl Hub {
                     self.write_said(&session);
                     self.before_message(&session);
                 }
-                let l = self.live.get_mut(&session).ok_or_else(closed)?;
+                let to = self.asker(&session, &c).unwrap_or_else(|| session.clone());
+                let l = self.live.get_mut(&to).ok_or_else(closed)?;
                 l.give(peer, c);
             }
         }
@@ -1016,7 +1067,9 @@ impl Hub {
                 s.title.clone_from(&p.title);
                 s.hears = pulls::line_of(p);
             }
-            if pull.is_some() || pulls::pull_for(&self.s.home, &o.resume).is_some() {
+            // A chat beside such a session is in the same checkout.
+            let about = |id: &str| pulls::pull_for(&self.s.home, id).is_some();
+            if pull.is_some() || about(&o.resume) || about(&o.beside) {
                 s.ask.extend(pulls::asks());
             }
             self.launch(s)
@@ -1071,6 +1124,8 @@ impl Hub {
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
         self.live.insert(session.clone(), l);
+        self.know_reviews(&session);
+        self.look_for_reviews(&session, false, Vec::new());
         let (notes, id) = (self.notes.clone(), session.clone());
         tokio::spawn(async move {
             loop {
@@ -1196,7 +1251,9 @@ impl Hub {
             mode: o.mode,
             permissions: o.permissions,
             at_most: None,
-            like: Default::default(),
+            like: (o.like_model.clone(), o.like_effort.clone()),
+            brief: false,
+            about: PathBuf::new(),
             allow: o.allow.clone(),
             ask: o.ask.clone(),
             deny: o.deny.clone(),

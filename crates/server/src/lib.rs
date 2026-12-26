@@ -12,6 +12,7 @@ mod notes;
 mod peer;
 mod plugins;
 mod pulls;
+mod questions;
 mod reviews;
 mod shells;
 mod todo;

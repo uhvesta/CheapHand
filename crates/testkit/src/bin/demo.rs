@@ -115,7 +115,7 @@ fn script() -> Script {
         talk(says("It is there for you to review.")),
     ])
     // The chats beside a session.
-    .when("they really want of that session", [
+    .when("Here you work out with the user", [
         talk(bash("grep -rn coupon src | head -5")),
         talk(says("So a coupon may never come off twice. What should happen with one that is worth more than the cart?")),
         talk(says(&format!("Then this is it. Say what doesn't fit, or change it below.\n\n{INTENT}"))),

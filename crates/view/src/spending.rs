@@ -93,10 +93,18 @@ fn agents(all: &[AgentUse], rows: &mut Vec<Spent>) {
 }
 
 fn chats(all: &[SessionUse], rows: &mut Vec<Spent>) {
-    for (how, one, many) in [
-        ("side", "Side chat", "Side chats"),
-        ("intent", "Intent chat", "Intent chats"),
-    ] {
+    let mut kinds: Vec<&str> = vec!["side", "intent"];
+    for c in all {
+        if !kinds.contains(&c.how.as_str()) {
+            kinds.push(&c.how);
+        }
+    }
+    for how in kinds {
+        let (one, many) = match how {
+            "side" => ("Side chat".to_owned(), "Side chats".to_owned()),
+            "intent" => ("Intent chat".to_owned(), "Intent chats".to_owned()),
+            how => (format!("@{how}"), format!("@{how}")),
+        };
         let mut t = Tally::default();
         let of: Vec<_> = all.iter().filter(|c| c.how == how).collect();
         for c in &of {

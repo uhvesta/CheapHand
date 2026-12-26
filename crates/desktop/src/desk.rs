@@ -13,7 +13,7 @@ use cheaphand_protocol::{
     Spot, Stands, pull_of,
 };
 use cheaphand_view::todo::TodoAsk;
-use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Side, Wanted};
+use cheaphand_view::{Ask, Body, Chat, Effect as Wish, History, Leaving, Menu, Pick, Wanted};
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
 
@@ -65,9 +65,8 @@ pub struct Talk {
     /// The session whose draft is in the box.
     drafts: String,
     pub beside: Option<Beside>,
-    /// The side chat and the one about the intent, while they are closed, and all sub-agents.
-    pub aside: Option<Beside>,
-    pub worked: Option<Beside>,
+    /// The chats beside it that are put away, to go on with them.
+    pub kept: Vec<Beside>,
     pub kids: Vec<Kid>,
     /// Whether the intent shows whole.
     pub intent_open: bool,
@@ -458,6 +457,8 @@ pub enum Action {
     SendOver(u64),
     /// Something done to that one.
     DoBeside(Do),
+    /// Its owner wants to write the intent in the box.
+    WriteIntent,
     /// The intent that is being worked out reads like this now, and whether the box knows it.
     Intend {
         text: String,
@@ -581,8 +582,7 @@ impl Desk {
             planned: false,
             drafts: String::new(),
             beside: None,
-            aside: None,
-            worked: None,
+            kept: Vec::new(),
             kids: Vec::new(),
             intent_open: false,
             unsent_why: String::new(),
@@ -605,8 +605,8 @@ impl Desk {
     /// The chat with this id beside another, open or put away.
     fn chat_beside(&mut self, id: u64) -> Option<&mut Chat> {
         let all = self.talks.iter_mut();
-        let all = all.flat_map(|t| [&mut t.beside, &mut t.aside, &mut t.worked]);
-        let b = all.flatten().find(|b| b.id == id)?;
+        let mut all = all.flat_map(|t| t.beside.iter_mut().chain(&mut t.kept));
+        let b = all.find(|b| b.id == id)?;
         Some(&mut b.chat)
     }
 
@@ -616,9 +616,9 @@ impl Desk {
 
     /// Whether this is the id of a conversation that is open, on its own or beside another.
     pub fn has_pane(&self, id: u64) -> bool {
-        let is = |b: &Option<Beside>| b.as_ref().is_some_and(|b| b.id == id);
         let kid = |t: &Talk| t.kids.iter().any(|k| k.id == id);
-        let beside = |t: &Talk| [&t.beside, &t.aside, &t.worked].into_iter().any(is) || kid(t);
+        let chat = |t: &Talk| t.beside.iter().chain(&t.kept).any(|b| b.id == id);
+        let beside = |t: &Talk| chat(t) || kid(t);
         self.talks.iter().any(|t| t.id == id || beside(t))
     }
 
@@ -852,8 +852,7 @@ impl Reducer for Desking {
         let now = self.world.desktop.now();
         for t in &mut d.talks {
             t.chat.now = now;
-            let beside = [&mut t.beside, &mut t.aside, &mut t.worked];
-            for b in beside.into_iter().flatten() {
+            for b in t.beside.iter_mut().chain(&mut t.kept) {
                 b.chat.now = now;
             }
         }
@@ -1563,7 +1562,13 @@ impl Desking {
             Action::Intend { text, typed } => {
                 if let Some(b) = &mut d.in_view_mut().beside {
                     b.intent = text;
+                    b.by_hand |= typed;
                     b.refill += u64::from(!typed);
+                }
+            }
+            Action::WriteIntent => {
+                if let Some(b) = &mut d.in_view_mut().beside {
+                    b.by_hand = true;
                 }
             }
             Action::PinIntent => {
@@ -2158,17 +2163,13 @@ impl Desking {
                 .chat
                 .flash("The session isn't open yet. Try again in a moment.");
         }
-        let side = match &what {
-            What::Side => Side::Chat,
-            _ => Side::Intent,
-        };
-        let fresh = || t.chat.beside(side, false);
-        let kept = match &what {
-            What::Side => t.aside.is_some(),
-            What::Intent => t.worked.is_some(),
-            What::Agent(_) => true,
-        } || t.beside.as_ref().is_some_and(|b| b.what == what);
-        let chat = (!kept).then(fresh);
+        let kept = t.beside.iter().chain(&t.kept).any(|b| b.what == what);
+        let side = what.side().filter(|_| !kept);
+        let chat = side.map(|side| {
+            let mut c = t.chat.beside(side, false);
+            c.drafts_apart = what == What::Intent;
+            c
+        });
         let new = what.clone();
         t.open_beside(what, chat.map(|c| Beside::new(new, id, c, &main)));
         t.intent_open = false;
@@ -2209,16 +2210,12 @@ impl Desking {
     /// Opens a chat beside the one in view, and says something there.
     fn opens_side(&self, d: &mut Desk, id: u64, w: &Wanted) {
         d.show(id);
-        let what = match w.side {
-            Side::Chat => What::Side,
-            Side::Intent => What::Intent,
-        };
+        let what = What::from(w.side);
         self.put_beside(d, Some(what.clone()));
         let t = d.in_view_mut();
         let Some(b) = t.beside.as_mut().filter(|b| b.what == what) else {
             // What was typed stays, to be sent again.
-            let line = format!("/{} {}", w.side.name(), w.text);
-            t.chat.fill(line.trim());
+            t.chat.fill(&w.line());
             t.refill += 1;
             return;
         };

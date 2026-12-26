@@ -148,6 +148,45 @@ pub fn review(at: &Path, branch: &str, base: &str) -> Result<Reviewed, String> {
     })
 }
 
+/// Where the change of `branch` against `base` is, for a model that works elsewhere and is to find it:
+/// nothing of the change itself.
+pub fn whereabouts(at: &Path, branch: &str, base: &str) -> String {
+    let now = branch_at(at);
+    let here = branch.is_empty() || branch == now;
+    let head = if here { "HEAD" } else { branch };
+    let Some(last) = git(at, &["rev-parse", "--verify", "-q", head]) else {
+        return format!("The code is in {}.\n", at.display());
+    };
+    let (from, name) = base_of(at, head, base);
+    let branch = if here { &now } else { branch };
+    let mut out = format!("The change is in the checkout {}", at.display());
+    if !branch.is_empty() {
+        out.push_str(&format!(", on the branch {branch}"));
+    }
+    let name = Some(name).filter(|n| !n.is_empty() && n != branch);
+    let of = name.map_or_else(String::new, |n| format!(", where it left {n}"));
+    let last = last.trim();
+    let (more, to) = if here {
+        (" and what isn't committed", String::new())
+    } else {
+        (" (another branch is checked out)", format!(" {last}"))
+    };
+    out.push_str(&format!(
+        ".\nBase: {from}{of}\nHead: {last}{more}\nAll of it: cd {} && git diff {from}{to}\n",
+        quoted(&at.display().to_string())
+    ));
+    out
+}
+
+/// A path as a shell takes it.
+fn quoted(path: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@".contains(c);
+    if path.chars().all(plain) {
+        return path.to_owned();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
 /// How many files a diff changes, and how many lines it adds and takes away.
 pub fn count_changes(diff: &str) -> (u64, u64, u64) {
     let (mut files, mut add, mut del) = (0, 0, 0);

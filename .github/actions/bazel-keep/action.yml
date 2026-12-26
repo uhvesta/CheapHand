@@ -1,0 +1,24 @@
+name: Keep Bazel's cache
+description: Saves what Bazel used in this job, and no more, unless it is there already
+inputs:
+  key:
+    description: The key from the action bazel
+    required: true
+  hit:
+    description: The hit from the action bazel
+    required: true
+runs:
+  using: composite
+  steps:
+    # What was used has a new time.
+    - shell: bash
+      run: |
+        find ~/.cache/bazel-disk -type f ! -newer "$RUNNER_TEMP/restored" -delete
+        du -sm ~/.cache/bazel-disk ~/.cache/bazel-repo
+    - if: inputs.hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          ~/.cache/bazel-disk
+          ~/.cache/bazel-repo
+        key: ${{ inputs.key }}

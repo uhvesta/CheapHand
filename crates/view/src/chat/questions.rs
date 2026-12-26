@@ -3,6 +3,7 @@
 use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep, Permissions};
 use cheaphand_text::without_pastes;
 
+use super::lists::OWN_FOLDER;
 use super::{Chat, NoticeKind};
 use crate::entry::CallState;
 
@@ -55,6 +56,16 @@ pub struct Choice {
     pub(crate) answer: Answer,
 }
 
+/// Where a rule holds that is kept for good. A folder that was made for one session is no place to keep
+/// it in: the next session has another one.
+fn kept_in(covers: &str) -> &str {
+    if covers == OWN_FOLDER {
+        "in every session"
+    } else {
+        covers
+    }
+}
+
 impl Asked {
     /// The rules that "don't ask again" would add, as one line.
     fn rules(&self) -> String {
@@ -84,8 +95,12 @@ impl Asked {
                 let never = || {
                     choice(
                         'p',
-                        format!("Yes, and never ask here for {r}"),
-                        &format!("{covers}, from now on"),
+                        if covers == OWN_FOLDER {
+                            format!("Yes, and never ask again for {r}")
+                        } else {
+                            format!("Yes, and never ask here for {r}")
+                        },
+                        &format!("{}, from now on", kept_in(covers)),
                         Answer::Always(Keep::Project),
                     )
                 };
@@ -303,6 +318,8 @@ impl Chat {
             Subject::Permission { suggest, .. } => suggest.clone(),
             Subject::Question { .. } => Vec::new(),
         };
+        let own = keep == Keep::Project && self.covers() == OWN_FOLDER;
+        let keep = if own { Keep::User } else { keep };
         let q = &self.questions[0];
         if let (Subject::Permission { call, .. }, None, false) =
             (&q.subject, &q.agent, feedback.is_empty())
@@ -312,10 +329,10 @@ impl Chat {
         }
         self.settled(&id, decision != Decision::Deny);
         if decision == Decision::Always {
-            let whose = if keep == Keep::Project {
-                self.covers()
-            } else {
-                "in this session".to_owned()
+            let whose = match keep {
+                Keep::Project => self.covers(),
+                Keep::User => "in any session".to_owned(),
+                Keep::Session => "in this session".to_owned(),
             };
             self.flash(format!(
                 "Won't ask again for {} {whose}.",

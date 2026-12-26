@@ -161,6 +161,11 @@ impl Look {
         self
     }
 
+    /// What lies behind marked text, in a box and out of one.
+    pub fn marked(&self) -> Hsla {
+        self.accent.opacity(0.4)
+    }
+
     /// Has the text views and the selection go by it.
     pub fn install(&self, cx: &mut App) {
         // Its theme writes over ours, which is set after it.
@@ -184,12 +189,13 @@ impl Look {
         c.primary_foreground = self.on_accent;
         c.muted = self.raised;
         c.muted_foreground = self.faint;
-        c.accent = self.raised;
+        // Boxes mark their text with this one, thinned to 40%.
+        c.accent = self.accent;
         c.accent_foreground = self.text;
         c.border = self.line;
         c.input = self.line;
         c.ring = self.accent;
-        c.selection = self.selected;
+        c.selection = self.marked();
         theme.tokens.colors = c;
         // Each blink draws the whole window, which nobody looks at after a while.
         theme.cursor_blink = CursorBlink::blinking(BLINK).with_idle_timeout(BLINKS);
@@ -197,6 +203,10 @@ impl Look {
         theme.tokens.typography.mono = MONO.into();
         let style = TextViewStyle::from_theme(&Theme::global(cx))
             .with_code_background(self.raised)
+            .with_inline_code(HighlightStyle {
+                background_color: Some(self.raised),
+                ..HighlightStyle::default()
+            })
             .with_link(self.accent);
         // The button that copies it has room of its own, also in a narrow window.
         let mut block = style.code_block().clone();

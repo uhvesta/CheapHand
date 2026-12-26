@@ -5,6 +5,7 @@ mod archive;
 mod bars;
 mod below;
 mod beside;
+mod copying;
 mod cut;
 mod editor;
 mod entries;
@@ -49,6 +50,7 @@ use crate::aside::Purpose;
 use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
+use crate::marks::Marks;
 use crate::pair::Pairing;
 use crate::todo::{Deed, Sheet};
 use crate::tree::Row;
@@ -156,6 +158,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Complete, Some("Picker > Input")),
         KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
         KeyBinding::new("escape", Escape, SHELL),
+        KeyBinding::new(with!("a"), SelectAll, SHELL),
+        KeyBinding::new(with!("v"), Paste, SHELL),
+        KeyBinding::new(with!("v"), gpui::NoAction {}, Some("Terminal")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-a", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("escape", Escape, Some("Setting > Input")),
         KeyBinding::new("tab", Next, SHELL),
         KeyBinding::new("shift-tab", Before, SHELL),
@@ -291,6 +298,10 @@ pub struct Shell {
     at_side: bool,
     /// Sub-agents that wait for their user.
     asking: Vec<String>,
+    /// What is marked of the text that isn't in a box, and whether the mouse is held where that
+    /// scrolls.
+    pub(crate) marks: Marks,
+    scrolls: bool,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
     /// The keys came to where they are by Tab.
@@ -377,7 +388,7 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
         let ask = cx.new(|cx| InputState::new(window, cx));
         let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
-        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 14));
+        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let seek_archive =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search the archive"));
         let subscriptions = vec![
@@ -489,6 +500,8 @@ impl Shell {
             at_beside: false,
             at_side: false,
             asking: Vec::new(),
+            marks: Marks::default(),
+            scrolls: false,
             drawn: RefCell::new(None),
             by_tab: false,
             drawer: None,
@@ -765,6 +778,8 @@ impl Shell {
             self.mind_plan(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
+            self.marks
+                .follow(copying::talk_area(t.id), |r| pane.find(r));
             pane.mind_news(c);
             pane.mind_answer(c);
             if c.found.is_some() || c.reveal.is_some() {
@@ -850,7 +865,7 @@ impl Shell {
         // The box over the window isn't drawn yet where a quick press opened it.
         let asks = self.ask.read(cx).focus_handle(cx).is_focused(window);
         let takes = asks || own.iter().any(|f| f.contains_focused(window, cx));
-        if takes || window.is_action_available(&SelectAll, cx) {
+        if takes || Self::in_text(window) {
             return;
         }
         // There the keys do something without a box.
@@ -880,20 +895,15 @@ impl Shell {
         {
             return cx.stop_propagation();
         }
-        // Text that was marked has the keys, to be copied. It can be marked, but not pasted into.
-        let marked =
-            window.is_action_available(&SelectAll, cx) && !window.is_action_available(&Paste, cx);
+        // Text that was marked has the keys, to be copied.
+        let marked = self.has_marked(window);
         let moves = matches!(k.key.as_str(), "enter" | "up" | "down");
         let writes = k.key_char.is_some() && !(marked && moves);
         let here = self.focus.is_focused(window);
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        let there = |d: &Desk| {
-            let over = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
-            !over && d.plan.sheet.is_none()
-        };
-        if self.store.with_state(there) {
+        if self.store.with_state(Self::has_message_box) {
             cx.stop_propagation();
             self.write_on(window, cx);
             let k = k.clone();
@@ -901,6 +911,22 @@ impl Shell {
                 window.dispatch_keystroke(k, cx);
             });
         }
+    }
+
+    /// The same for what is pasted.
+    fn on_stray_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.store.with_state(Self::has_message_box) {
+            self.write_on(window, cx);
+            window.defer(cx, |window, cx| {
+                window.dispatch_action(Box::new(Paste), cx);
+            });
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn has_message_box(d: &Desk) -> bool {
+        d.page.is_none() && d.archive.is_none() && d.settings.is_none()
     }
 
     /// Draws again after a moment, while something moves by itself.
@@ -1159,6 +1185,7 @@ fn icon(name: &'static str, size: f32) -> gpui::Svg {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mind_time(window, cx);
+        self.marks.forget();
         let l = self.look;
         self.mind_drawer(window);
         let (sidebar, panel, _) = self.split(window);
@@ -1229,6 +1256,9 @@ impl Render for Shell {
                 };
                 this.send(Action::DoBeside(it), window, cx);
             }))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_mark_all))
+            .on_action(cx.listener(Self::on_stray_paste))
             .on_action(cx.listener(Self::on_new_line))
             .on_action(cx.listener(Self::on_complete))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.on_escape(window, cx)))

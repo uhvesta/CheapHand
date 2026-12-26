@@ -22,6 +22,7 @@ mod place;
 mod plugins;
 mod profile;
 mod prompt;
+mod review_base;
 mod rules;
 mod runtime;
 mod sandbox;
@@ -34,6 +35,7 @@ mod snapshot;
 mod spaces;
 mod spending;
 mod store;
+mod theirs;
 mod toolset;
 mod transcript;
 mod trust;
@@ -43,7 +45,7 @@ mod worktree;
 pub use crate::core::{item_path, keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
-pub use checkout::{checkouts, count_changes, review};
+pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{
     Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
 };
@@ -62,9 +64,12 @@ pub use place::Place;
 pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};
 pub use prompt::system_prompt;
+pub use review_base::{
+    RbBy, RbComment, RbFor, ReviewBase, is_rb_submit, rb_comments, rb_file, rb_reviews, rb_user,
+};
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;
-pub use sending::{SENDS, is_rb_submit, rb_reviews, send_review, sends_of, take_sends};
+pub use sending::{SENDS, read_sends, send_review, sends_of, took_send};
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};

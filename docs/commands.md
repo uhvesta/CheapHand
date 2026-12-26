@@ -33,7 +33,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
 | `/review [WHAT]` | Look for bugs in the changes here |
-| `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one |
+| `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one. Those in review-base have their address |
 | `/init` | Write an AGENTS.md for this project |
 | `/side [new] [QUESTION]` | A chat beside this one, which reads it and which it doesn't see. In there, `/model`, `/clear`, `/compact` and `/delete` are about that chat alone, and `/resume` has the earlier ones |
 | `/btw QUESTION` | Ask something there right away |
@@ -69,6 +69,10 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/quit` | Leave, and end the session unless another window has it open |
 
 Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
+
+In the message box, `@NAME …` opens a chat of that kind beside the session: `@side`, `@intent`, or one of [your own](profiles.md#other-kinds-of-chats).
+
+In a comment on a change, `@ask WHY` asks about the code. Another chat with a model and a prompt of its own answers in the thread, at once and without a Send, and the session's agent hears nothing of it. The first word of each comment decides: one without a name in front is for the agent that wrote the change, also under an answer, and then the agent gets the questions and answers above it as well. That holds in review-base too. `@! ask` is the same, and is refused where there is no such kind.
 
 Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`; `/unarchive` for `/archived`; `/child` for `/sub`; `/pull`, `/pr-comments` for `/pr`; `/todos` for `/todo`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
 
