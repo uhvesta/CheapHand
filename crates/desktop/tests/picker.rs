@@ -57,6 +57,7 @@ fn a_model_is_picked_from_the_message_box() {
     s.on(Event::ModelChanged {
         id: "quick:long".into(),
         effort: "high".into(),
+        waited: false,
     });
     assert!(s.asked("settings.set").is_empty(), "it is for this session");
     // The keys are back in the message box.

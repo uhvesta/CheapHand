@@ -4,7 +4,7 @@
 use cheaphand_protocol::{
     AgentMode, AgentUse, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo,
     ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse, SettingKind, SettingView,
-    SettingsView, Spending, Tally, Way,
+    SettingsView, Spending, Tally, Waits, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect, Next};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -486,12 +486,20 @@ fn modes_goals_and_the_queue_are_in_view() {
             list: vec![Queued {
                 id: 1,
                 text: "then write the changelog".into(),
+                ..Queued::default()
             }],
+            held: false,
         },
     ]);
     t.s.chat.now += 65_000;
     t.check("autopilot with a goal");
     t.press(KeyCode::Up);
+    t.on(Event::TakenBack {
+        to: 1,
+        id: 1,
+        text: "then write the changelog".into(),
+    });
+    t.serve();
     assert_eq!(t.s.editor.text(), "then write the changelog");
 }
 
@@ -1462,6 +1470,104 @@ fn what_waits_and_where_it_runs_stand_over_the_message_box() {
     assert!(rows[9].starts_with("  ~/shop"), "{rows:#?}");
     assert_eq!(rows[10], "┃");
     assert!(rows[11].starts_with("  Chat · Asks first"), "{rows:#?}");
+}
+
+#[test]
+fn what_waits_is_sent_now_or_taken_back_by_key_and_click() {
+    let mut t = T::new();
+    let last = |t: &mut T| {
+        std::mem::take(&mut t.asked)
+            .pop()
+            .map(|a| a.0)
+            .unwrap_or_default()
+    };
+    let one = |id, text: &str, what| Queued {
+        id,
+        text: text.into(),
+        what,
+        comes: false,
+    };
+    t.on(Event::Busy);
+    t.on(Event::Queue {
+        list: vec![
+            one(
+                1,
+                "make it blue\nand round\n\nand small\nand so on",
+                Waits::Step,
+            ),
+            one(2, "/compact the colors", Waits::Command),
+            one(
+                3,
+                "/model deep low",
+                Waits::Model {
+                    model: "deep".into(),
+                    effort: "low".into(),
+                },
+            ),
+        ],
+        held: false,
+    });
+    t.check("messages, a command and a model wait");
+    t.asked.clear();
+    t.key(KeyCode::Char('m'), KeyModifiers::ALT);
+    assert_eq!(last(&mut t), "session.force");
+    t.key(KeyCode::Enter, KeyModifiers::CONTROL);
+    assert_eq!(last(&mut t), "session.force");
+    t.key(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    t.key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    assert_eq!(last(&mut t), "session.force");
+    // Option-M types this letter on a Mac. With something typed it stays one.
+    t.press(KeyCode::Char('µ'));
+    assert_eq!((last(&mut t), t.s.editor.text()), (String::new(), "µ"));
+    t.press(KeyCode::Backspace);
+    t.s.mac = true;
+    t.press(KeyCode::Char('µ'));
+    assert_eq!(
+        (last(&mut t).as_str(), t.s.editor.text()),
+        ("session.force", "")
+    );
+    t.press(KeyCode::Char('5'));
+    t.press(KeyCode::Char('µ'));
+    assert_eq!((last(&mut t), t.s.editor.text()), (String::new(), "5µ"));
+    t.key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    t.s.mac = false;
+    t.press(KeyCode::Up);
+    assert_eq!(last(&mut t), "session.take_back");
+    let row = t
+        .rows()
+        .iter()
+        .position(|r| r.contains("/compact"))
+        .unwrap();
+    t.click(10, row as u16);
+    let (method, params) = &t.asked[0];
+    assert_eq!(
+        (method.as_str(), &params["id"]),
+        ("session.take_back", &json!(2))
+    );
+}
+
+/// What was sent while the agent waits for another one for minutes.
+#[test]
+fn messages_wait_for_a_sub_agent() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.on(Event::ToolStart {
+        id: "1".into(),
+        tool: "agent".into(),
+        args: "Find the Snake game and play it.".into(),
+    });
+    t.on(Event::Queue {
+        list: vec![Queued {
+            id: 1,
+            text: "notice how the game is not being played?\nok".into(),
+            what: Waits::Step,
+            comes: false,
+        }],
+        held: false,
+    });
+    t.check("messages wait for a sub-agent");
+    t.size.0 = 50;
+    t.check("messages wait for a sub-agent, narrow");
 }
 
 #[test]

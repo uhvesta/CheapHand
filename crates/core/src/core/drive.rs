@@ -4,6 +4,7 @@
 use cheaphand_protocol::{AgentMode, Choice, Event, GoalState};
 use serde_json::{Value, json};
 
+use super::line::Say;
 use super::swap::Stage;
 use super::{Ask, Core, Fx, Using, aside, schedule_of};
 use crate::json::Json;
@@ -242,12 +243,33 @@ impl Core {
         if !self.busy {
             return;
         }
-        if !aborted && !self.opts.child && self.goes_on(fx) {
+        if !aborted && !self.failed && !self.opts.child && self.does_between(fx) {
             return;
+        }
+        let forced = aborted && std::mem::take(&mut self.forced);
+        self.turn_ends(aborted, forced, now, fx);
+    }
+
+    /// Whether it goes on without the user, until something is done.
+    pub(super) fn goes_alone(&self) -> bool {
+        let goal = self.goal.as_ref().is_some_and(|g| g.state == GoalState::On);
+        goal || self.mode == AgentMode::Autopilot
+    }
+
+    /// `forced` is one that the user stopped only to go on with what waits.
+    pub(super) fn turn_ends(&mut self, aborted: bool, forced: bool, now: u64, fx: &mut Fx) {
+        self.turning = false;
+        self.forced = false;
+        self.force_no_more();
+        if !aborted && !self.opts.child && self.goes_on(fx) {
+            return self.tell_line(fx);
         }
         self.held = None;
         self.landing.asked = false;
-        if aborted && let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
+        if aborted
+            && !forced
+            && let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On)
+        {
             g.state = GoalState::Paused;
             g.why = "You stopped it.".to_owned();
             self.push_goal(fx);
@@ -258,21 +280,25 @@ impl Core {
         if self.failed && std::mem::take(&mut self.again) && !aborted {
             return self.retry(now, fx);
         }
-        // A queued message is the next thing to do, but not after a stop: the user is there. And
-        // where the model just failed it would only fail as well.
-        if !aborted
-            && !self.failed
-            && let Some(next) = self.queue.pop_front()
-        {
-            self.push_queue(fx);
-            self.prompt(next.text, false, now, fx);
+        if forced && std::mem::take(&mut self.unanswered) && !self.begins_with_message() {
+            // It had the message just before it was stopped for it.
+            self.begin(now, fx);
+            self.running = true;
+            let params = self.of(json!({"messages": []}));
+            fx.call("session.sendMessages", params, Ask::SwapGo);
+        } else if (aborted && !forced) || self.failed {
+            // What waits is the next thing to do, but not after a stop: the user is there. And where
+            // the model just failed it would only fail as well.
+            self.hold();
         }
+        self.serve(now, fx);
+        self.look_for_given(fx);
     }
 
     /// Whether the session goes on by itself.
     fn goes_on(&mut self, fx: &mut Fx) -> bool {
         // A message that came in is the user's own way on.
-        let next = !self.queue.is_empty();
+        let next = self.has_line();
         if self.failed {
             if let Some(g) = self.goal.as_mut().filter(|g| g.state == GoalState::On) {
                 g.state = GoalState::Paused;
@@ -367,9 +393,7 @@ impl Core {
 
     /// Has the model wrap up once the credits are used, instead of cutting it off.
     pub(super) fn mind_credits(&mut self, fx: &mut Fx) {
-        let goal = self.goal.as_ref().is_some_and(|g| g.state == GoalState::On);
-        let alone = goal || self.mode == AgentMode::Autopilot;
-        if alone && self.running && !self.landing.told && self.over_credits() {
+        if self.goes_alone() && self.running && !self.landing.told && self.over_credits() {
             self.landing.told = true;
             self.deliver(aside(SPENT), fx);
         }
@@ -430,7 +454,7 @@ impl Core {
         });
         self.push_goal(fx);
         self.notices.push("This is a goal: after each turn it is checked whether it is met, and you go on until it is. Check your work as you go, since only what was shown counts.".to_owned());
-        self.prompt(text.to_owned(), false, now, fx);
+        self.say(Say::new(text.to_owned()).alone(), now, fx);
     }
 
     /// The goal of a session that is resumed. It waits for the user's word to go on.
@@ -498,8 +522,10 @@ impl Core {
         }
         let prompt = self.unsent.take().unwrap_or_else(|| aside(AGAIN));
         self.land_anew();
+        self.go_on();
         self.begin(now, fx);
         self.deliver(prompt, fx);
+        self.serve(now, fx);
     }
 
     pub(super) fn goal_checked(&mut self, answer: Result<&str, &str>, now: u64, fx: &mut Fx) {
@@ -543,10 +569,7 @@ impl Core {
     fn rest(&mut self, now: u64, fx: &mut Fx) {
         self.busy = false;
         fx.events.push(Event::Idle { aborted: false });
-        if let Some(next) = self.queue.pop_front() {
-            self.push_queue(fx);
-            self.prompt(next.text, false, now, fx);
-        }
+        self.serve(now, fx);
     }
 
     // ------------------------------------------------------------ questions
@@ -659,8 +682,8 @@ impl Core {
         }
         for t in due {
             // One that is still waiting its turn needn't wait twice.
-            if !self.queue.iter().any(|q| q.text == t.text) {
-                self.prompt(t.text, true, now, fx);
+            if !self.waits_already(&t.text) {
+                self.say(Say::new(t.text).later().by_itself(), now, fx);
             }
         }
         self.push_timers(now, fx);

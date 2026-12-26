@@ -96,6 +96,7 @@ fn another_side_chat_keeps_the_model_and_the_one_before() {
     t.on(Event::ModelChanged {
         id: "m2".into(),
         effort: String::new(),
+        waited: false,
     });
     t.on(Event::User {
         text: "why?".into(),

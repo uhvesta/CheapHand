@@ -13,16 +13,23 @@ const HELP: Keys = &[
         &[
             (
                 "Enter",
-                "sends; while the model works, it reads it at its next step",
+                "sends; while the model works it waits for its next step, and another one joins it",
             ),
             ("Shift-Enter, Ctrl-J", "starts a new line"),
             ("Ctrl-Q", "sends once the turn is over"),
+            (
+                "Alt-M, Ctrl-X Ctrl-S",
+                "stops the model and sends what is typed and what waits; so does Ctrl-Enter where the terminal tells it from Enter",
+            ),
             ("@", "names a file; a picture named that way is sent"),
             (
                 "!",
                 "runs a command that the model sees, and !! one that it doesn't",
             ),
-            ("Up, Ctrl-R", "earlier messages, one by one or to search"),
+            (
+                "Up, Ctrl-R",
+                "takes back what still waits, to change it; then earlier messages, one by one or to search",
+            ),
             ("Ctrl-S", "sets the message aside, and brings it back"),
             ("Ctrl-G", "writes in your editor"),
             (
@@ -227,6 +234,25 @@ impl Screen {
                 self.chat.command("model");
                 return Act::Nothing;
             }
+            KeyCode::Char('m') if alt => {
+                self.force();
+                return Act::Nothing;
+            }
+            KeyCode::Enter if ctrl || k.modifiers.contains(KeyModifiers::SUPER) => {
+                self.force();
+                return Act::Nothing;
+            }
+            // Alt-M on a Mac, where the terminal leaves Option to the keyboard. With something
+            // typed it may be meant as the letter that it is.
+            KeyCode::Char('µ') if self.mac => {
+                if self.editor.is_empty() && !self.chat.line().is_empty() {
+                    self.force();
+                    return Act::Nothing;
+                }
+                if self.chat.busy {
+                    self.chat.flash("Ctrl-X Ctrl-S sends it now. So does Option-M once your terminal has Option as Meta.");
+                }
+            }
             KeyCode::Up | KeyCode::Down if alt && self.editor.is_empty() => {
                 self.step(k.code == KeyCode::Up);
                 return Act::Nothing;
@@ -255,7 +281,9 @@ impl Screen {
 
     /// The key after Ctrl-X, which some know from their shell and other programs of this kind.
     fn second_key(&mut self, k: KeyEvent) -> Act {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
+            KeyCode::Char('s') if ctrl => self.force(),
             KeyCode::Char('e') => return Act::Edit,
             KeyCode::Char('b') => self.chat.to_background(),
             KeyCode::Char('o') => return Act::Other,
@@ -430,6 +458,14 @@ impl Screen {
         self.cursor = None;
         self.vim = Vim::default();
         self.chat.submit(queue);
+    }
+
+    /// Sends what is typed and what waits now.
+    fn force(&mut self) {
+        self.up = 0;
+        self.cursor = None;
+        self.vim = Vim::default();
+        self.chat.force();
     }
 
     /// A key for the message box.

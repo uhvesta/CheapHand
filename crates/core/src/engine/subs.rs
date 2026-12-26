@@ -201,6 +201,22 @@ impl Engine {
         Box::pin(self.with(&parent, |c, now, fx| c.task_started(&t, "", now, fx))).await;
     }
 
+    /// The turn that started them is about to be stopped, and they are to go on without it.
+    pub(super) async fn leave_subs(&mut self) {
+        let main = self.core.session.clone();
+        for (who, spec) in &mut self.waiting_subs {
+            if *who == main && !spec.background {
+                spec.background = true;
+                self.core.sub_stays(&first_line(&spec.task, 60));
+            }
+        }
+        let theirs = self.subs.iter().filter(|s| s.parent == main);
+        let calls: Vec<_> = theirs.map(|s| s.spec.call.clone()).collect();
+        for call in calls {
+            self.sub_goes_on(&call).await;
+        }
+    }
+
     /// Says something to a sub-agent: at its next step while it works, and otherwise it goes on
     /// with its conversation.
     pub(super) async fn say_to_sub(&mut self, call: &str, text: String) {
@@ -402,7 +418,10 @@ impl Engine {
         let mut above = vec![(session, call)];
         let mut ends = Vec::new();
         while let Some((who, agent)) = above.pop() {
-            for (_, s) in self.waiting_subs.extract_if(.., |w| w.0 == who) {
+            let stops = |w: &mut (String, AgentSpec)| {
+                w.0 == who && (all || agent.is_some() || !w.1.background)
+            };
+            for (_, s) in self.waiting_subs.extract_if(.., stops) {
                 ends.push((agent.clone(), s.call, 0));
             }
             while let Some(at) = self.subs.iter().position(|s| {

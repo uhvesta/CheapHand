@@ -885,16 +885,8 @@ impl Engine {
                 };
                 self.know_images(&text);
                 let shown = format!("/{name} {args}").trim_end().to_owned();
-                self.with_core(|c, now, fx| {
-                    c.command(Command::Prompt { text, queue: false }, now, fx);
-                    // The user sees what they typed.
-                    for e in &mut fx.events {
-                        if let Event::User { text } = e {
-                            text.clone_from(&shown);
-                        }
-                    }
-                })
-                .await;
+                self.with_core(|c, now, fx| c.run(text, shown, now, fx))
+                    .await;
             }
             Command::Answer {
                 id,
@@ -1142,7 +1134,10 @@ impl Engine {
             self.core.ledger.save(&self.c.home, who);
         }
         if fx.kill && mine {
-            self.stop_all().await;
+            if fx.leave {
+                self.leave_subs().await;
+            }
+            self.stop_all(fx.leave).await;
         }
         if let Some(sizes) = fx.sizes {
             save_sizes(&self.c.home, &sizes);
@@ -1234,6 +1229,11 @@ impl Engine {
             self.save();
         }
         self.ended |= mine && stopped;
+        if mine {
+            for c in fx.commands {
+                Box::pin(self.command(c)).await;
+            }
+        }
     }
 
     fn save(&mut self) {
@@ -1291,6 +1291,11 @@ impl Engine {
             } else {
                 asked.await
             };
+            // What the runtime told before it answered comes by another way, and has to be known
+            // first, or a message that just went in would go in again.
+            if matches!(c.ask, Ask::Pending(_) | Ask::GiveUp) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
             let _ = inbox.send(Inbox::Reply {
                 who,
                 ask: c.ask,

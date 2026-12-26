@@ -49,6 +49,8 @@ pub(crate) struct Live {
     /// What clients said last, and what of it came too late, because the session was ending.
     said: VecDeque<(u64, Command)>,
     pub late: Vec<(u64, Command)>,
+    /// The clients that do something themselves once it is due.
+    does: Vec<u64>,
 }
 
 /// The name of an event that only matters until the next of its kind.
@@ -70,7 +72,11 @@ fn state_of(e: &Event) -> Option<&'static str> {
 pub(crate) fn says(c: &Command) -> bool {
     matches!(
         c,
-        Command::Prompt { .. } | Command::Run { .. } | Command::Shell { .. } | Command::Retry
+        Command::Prompt { .. }
+            | Command::Run { .. }
+            | Command::Later { .. }
+            | Command::Shell { .. }
+            | Command::Retry
     )
 }
 
@@ -103,6 +109,8 @@ fn momentary(e: &Event) -> bool {
             | Event::Context { .. }
             | Event::Spending { .. }
             | Event::Aside { .. }
+            | Event::Due { .. }
+            | Event::TakenBack { .. }
     )
 }
 
@@ -134,6 +142,7 @@ impl Live {
             own: Vec::new(),
             said: VecDeque::new(),
             late: Vec::new(),
+            does: Vec::new(),
         }
     }
 
@@ -153,6 +162,31 @@ impl Live {
         }
     }
 
+    /// Fills in for the client `who` what only the server knows, and keeps in mind that it is to do
+    /// something.
+    pub fn sign(&mut self, c: &mut Command, who: u64) {
+        match c {
+            Command::Later { then, to, .. } => {
+                *to = who;
+                if then.is_empty() && !self.does.contains(&who) {
+                    self.does.push(who);
+                }
+            }
+            Command::TakeBack { to, .. } | Command::Gone { to } => *to = who,
+            _ => {}
+        }
+    }
+
+    /// What a client was to do is nobody's any more once it has gone.
+    pub fn let_go(&mut self, stays: impl Fn(u64) -> bool) {
+        let gone = |to: &u64| !stays(*to);
+        for to in self.does.extract_if(.., |to| gone(to)) {
+            if let Some(core) = &self.commands {
+                let _ = core.send(Command::Gone { to });
+            }
+        }
+    }
+
     /// The session ended before it came to these.
     pub fn missed(&mut self, all: &[Command]) {
         for c in all {
@@ -165,9 +199,12 @@ impl Live {
         }
     }
 
-    /// Whether the model or a command is at work.
+    /// Whether the model or a command is at work, or something waits for that to be over.
     pub fn working(&self) -> bool {
-        self.busy || self.tasks || self.compacting || !self.own.is_empty() || self.coming
+        let waits = self.state.get("queue").is_some_and(
+            |h| matches!(&h.event, Event::Queue { list, held: false } if !list.is_empty()),
+        );
+        self.busy || self.tasks || self.compacting || !self.own.is_empty() || self.coming || waits
     }
 
     /// Whether something runs on after its turns.
@@ -234,8 +271,8 @@ impl Live {
             self.compacting = match &h.event {
                 Event::Compacting => true,
                 Event::Compacted { .. }
+                | Event::Uncompacted
                 | Event::Pill { .. }
-                | Event::Error { .. }
                 | Event::Idle { .. } => false,
                 _ => self.compacting,
             };
@@ -260,6 +297,15 @@ impl Live {
             _ => {}
         }
         if momentary(&h.event) {
+            return;
+        }
+        if let Event::Unsaid { text } = &h.event {
+            let is = |l: &Happened| {
+                l.agent == h.agent && matches!(&l.event, Event::User { text: t } if t == text)
+            };
+            if let Some(at) = self.log.iter().rposition(is) {
+                self.log.remove(at);
+            }
             return;
         }
         if main && let Some(name) = state_of(&h.event) {

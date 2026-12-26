@@ -2,8 +2,8 @@
 //! messages that wait. And what the lines over and under it say.
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
-use cheaphand_text::{count, duration, first_line, plural};
-use cheaphand_view::{Menu, plain_command};
+use cheaphand_text::{count, duration, plural};
+use cheaphand_view::{Chat, Menu};
 
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of};
 use crate::panel::{mark_more, names, row};
@@ -12,9 +12,10 @@ use crate::select::{Hit, Target};
 use crate::tree::wait_line;
 
 /// The lines of a list that completes what is typed, however many it has, so that nothing moves
-/// with each letter; and most of the messages that wait.
+/// with each letter; and most lines of what waits, and of one message of it.
 const TYPED_ROWS: usize = 8;
-const QUEUE_ROWS: usize = 3;
+const LINE_ROWS: usize = 6;
+const MESSAGE_ROWS: usize = 3;
 
 pub(crate) const ACCENT: Look = Look::of(Ink::Accent);
 pub(crate) const WARN: Look = Look::of(Ink::Warn);
@@ -40,19 +41,9 @@ impl Screen {
         } else if self.shows_keys {
             keys(width)
         } else {
-            let queue = &self.chat.queue;
-            let mut out = Vec::new();
-            for q in queue.iter().take(QUEUE_ROWS) {
-                let text = first_line(&plain_command(&q.text), width);
-                let mut l = Line::of("  next: ", FAINT);
-                l.add(fit(&text, width.saturating_sub(9)), QUIET);
-                out.push(l);
-            }
-            if queue.len() > QUEUE_ROWS {
-                let more = queue.len() - QUEUE_ROWS;
-                out.push(Line::of(format!("  … {more} more"), FAINT));
-            }
-            out
+            let (lines, hits) = waits(&self.chat, width);
+            self.hits.extend(hits);
+            lines
         };
         out.truncate(room);
         self.hits.retain(|h| h.row < room);
@@ -172,7 +163,11 @@ impl Screen {
         } else if self.covers() || self.vim.normal {
             &[]
         } else if c.busy && !empty {
-            &[("Enter", "steers it"), ("Ctrl-Q", "queues it")]
+            &[
+                ("Enter", "next step"),
+                ("Ctrl-Q", "after it"),
+                ("Alt-M", "now"),
+            ]
         } else if self.cursor.is_some() {
             &[("Enter", "opens it"), ("Ctrl-Y", "copies it")]
         } else if c.busy {
@@ -224,11 +219,9 @@ impl Screen {
                 n => format!(", {}", plural(n, "agent")),
             };
             let time = duration(took).replace(".0s", "s");
-            // One that was asked for goes on by itself.
             let esc = match c.busy {
-                true if !self.hint.is_empty() => ", Ctrl-C stops",
-                true => ", Esc stops",
-                false => "",
+                _ if !self.hint.is_empty() => ", Ctrl-C stops",
+                _ => ", Esc stops",
             };
             let text = format!("{} {what} {time}{agents}{esc}", spin());
             return (Some((text, ACCENT)), false);
@@ -299,11 +292,75 @@ impl Screen {
         if wide(&parts) > room && parts.len() > needed + 1 {
             parts.pop();
         }
+        // Where there is no room for both, the one that comes is the news.
+        if waits
+            && wide(&parts) > room
+            && let Some((text, _)) = parts.last_mut()
+            && let Some(at) = text.find("→ ")
+        {
+            text.drain(..at);
+        }
         if wide(&parts) > room {
             parts.truncate(needed);
         }
         parts
     }
+}
+
+/// What waits, each with when it is its turn, and the keys for it.
+fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
+    const PAD: usize = 7;
+    let (mut out, mut hits) = (Vec::new(), Vec::new());
+    let all = c.line();
+    for (i, w) in all.iter().enumerate() {
+        if out.len() + usize::from(i + 1 < all.len()) >= LINE_ROWS {
+            let more = all.len() - i;
+            out.push(Line::of(format!("  … {more} more, /queue"), FAINT));
+            break;
+        }
+        let when = match w.when {
+            _ if c.stays => "held",
+            _ if i == 0 => "waits",
+            _ => "then",
+        };
+        let rows: Vec<_> = w.text.lines().filter(|l| !l.trim().is_empty()).collect();
+        let shown = MESSAGE_ROWS.min(LINE_ROWS - out.len()).min(rows.len());
+        for (n, row) in rows.iter().take(shown).enumerate() {
+            let mut l = Line::of(format!("  {:PAD$}", if n == 0 { when } else { "" }), FAINT);
+            let left = rows.len() - shown;
+            let more = if n + 1 == shown && left > 0 {
+                format!(" … {}", plural(left, "more line"))
+            } else {
+                String::new()
+            };
+            let room = width.saturating_sub(PAD + 3 + width_of(&more));
+            l.add(fit(row, room), QUIET);
+            l.add(more, FAINT);
+            hits.push(Hit::new(out.len(), 0..width, Target::Waits(w.which)));
+            out.push(l);
+        }
+    }
+    if !all.is_empty() {
+        let (why, now) = c.waits_for();
+        let back = if all.len() > 1 { "the last" } else { "it" };
+        let mut keys = vec![why, format!("↑ takes {back} back to edit")];
+        if c.ready {
+            keys.push(format!("Alt-M {now}"));
+        }
+        // What the keys do has to be readable whole.
+        let mut line = String::new();
+        for k in keys {
+            if !line.is_empty() && width_of(&line) + width_of(&k) + 6 > width {
+                out.push(Line::of(format!("  {line}"), FAINT));
+                line.clear();
+            }
+            let dot = if line.is_empty() { "" } else { " · " };
+            line.push_str(dot);
+            line.push_str(&fit(&k, width.saturating_sub(3)));
+        }
+        out.push(Line::of(format!("  {line}"), FAINT));
+    }
+    (out, hits)
 }
 
 fn mode_part(m: AgentMode) -> (String, Look) {
@@ -373,7 +430,7 @@ fn apart(left: &[(String, Look)], right: &[(String, Look)], width: usize) -> Lin
 
 /// The keys at a glance, in as many columns as there is room for.
 fn keys(width: usize) -> Vec<Line> {
-    const KEYS: [(&str, &str); 24] = [
+    const KEYS: [(&str, &str); 25] = [
         ("/", "commands"),
         ("@", "name a file"),
         ("!", "run a command"),
@@ -385,8 +442,9 @@ fn keys(width: usize) -> Vec<Line> {
         ("Ctrl-C twice", "leave"),
         ("Shift-Enter", "new line, or Ctrl-J"),
         ("Ctrl-Q", "send after this turn"),
+        ("Alt-M", "send it now"),
         ("Ctrl-S", "set the message aside"),
-        ("Up, Ctrl-R", "earlier messages"),
+        ("Up, Ctrl-R", "take back, or earlier"),
         ("Ctrl-G", "write in your editor"),
         ("Ctrl-V", "paste a picture"),
         ("Ctrl-O", "open or fold all"),

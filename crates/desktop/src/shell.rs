@@ -14,6 +14,7 @@ mod heads;
 mod inbox;
 mod intents;
 mod kinds;
+mod line;
 mod machines;
 mod pair;
 mod palette;
@@ -70,6 +71,7 @@ actions!(
         AgentAfter,
         Agents,
         SendLater,
+        SendNow,
         NewLine,
         Complete,
         Less,
@@ -143,6 +145,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("]"), AgentAfter, SHELL),
         KeyBinding::new(with!("shift-a"), Agents, SHELL),
         KeyBinding::new(with!("enter"), SendLater, TALK),
+        KeyBinding::new("alt-m", SendNow, TALK),
+        KeyBinding::new("alt-m", SendNow, Some("Beside > Input")),
         KeyBinding::new("shift-enter", NewLine, TALK),
         KeyBinding::new("alt-enter", NewLine, TALK),
         KeyBinding::new("tab", Complete, TALK),
@@ -1145,6 +1149,15 @@ impl Shell {
         self.act(Do::Submit { queue: true }, window, cx);
     }
 
+    fn on_send_now(&mut self, _: &SendNow, window: &mut Window, cx: &mut Context<Self>) {
+        let it = if self.writes_beside(window, cx) {
+            Action::DoBeside(Do::Force)
+        } else {
+            Action::Do(Do::Force)
+        };
+        self.send(it, window, cx);
+    }
+
     fn on_new_line(&mut self, _: &NewLine, window: &mut Window, cx: &mut Context<Self>) {
         self.message.update(cx, |m, cx| m.insert("\n", window, cx));
     }
@@ -1228,6 +1241,14 @@ impl Shell {
             return self.send(Action::DoBeside(Do::StepAnswer { back }), window, cx);
         }
         if self.writes_beside(window, cx) {
+            // What waits there comes back into that box.
+            let waits = |d: &Desk| {
+                let b = d.in_view().beside.as_ref();
+                b.is_some_and(|b| b.chat.draft().is_empty() && !b.chat.line().is_empty())
+            };
+            if back && self.store.with_state(waits) {
+                return self.send(Action::DoBeside(Do::Recall { back }), window, cx);
+            }
             return cx.propagate();
         }
         if self.step_block(back, window, cx) {
@@ -1332,6 +1353,7 @@ impl Render for Shell {
             .line_height(px(22.))
             .on_action(cx.listener(Self::on_send))
             .on_action(cx.listener(Self::on_send_later))
+            .on_action(cx.listener(Self::on_send_now))
             .on_action(cx.listener(|this, _: &CloseBeside, window, cx| {
                 this.on_escape(window, cx);
             }))

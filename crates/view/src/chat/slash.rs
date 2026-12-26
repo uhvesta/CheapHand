@@ -340,15 +340,7 @@ impl Chat {
                 self.menu = Some(Menu::new(first_line(&s.text, 80), items));
             }
             Pick::Unschedule(id) => self.tell(Command::Unschedule { id }),
-            Pick::Unqueue(id) => {
-                let text = self.queue.iter().find(|q| q.id == id);
-                let text = text.map(|q| q.text.clone()).unwrap_or_default();
-                self.queue.retain(|q| q.id != id);
-                self.tell(Command::Unqueue { id });
-                if self.draft.is_empty() {
-                    self.write(&text);
-                }
-            }
+            Pick::Unqueue(which) => self.take_away(which),
             Pick::Plugin(name) => self.offer_plugin(&name),
             Pick::Skill(name) => self.offer_skill(&name),
             Pick::Reload => self.reload(),
@@ -394,13 +386,20 @@ impl Chat {
         }
         // What the user keeps under a name comes before what others call something.
         let kept = self.keeps(name);
-        let Some(command) = known(name).filter(|n| *n == name || !kept) else {
+        let Some(command) = self.command_named(name) else {
             if let Some(key) = setting_of(name).filter(|_| !kept) {
                 self.name_setting(format!("{key} {rest}").trim_end());
                 return true;
             }
             return self.kept(name, rest);
         };
+        let refused = self.is_beside() && OF_A_SESSION.contains(&command);
+        if !refused && self.comes_later(command, line) {
+            return true;
+        }
+        if command == "new" {
+            self.take_along();
+        }
         if self.is_beside() {
             if self.does_beside(command, rest) {
                 return true;
@@ -421,9 +420,9 @@ impl Chat {
                 Ok(m) => self.set_mode(m),
                 Err(e) => self.error(format!("Sorry, {e}.")),
             },
-            "plan" => self.work(AgentMode::Plan, rest),
-            "autopilot" => self.work(AgentMode::Autopilot, rest),
-            "goal" => self.name_goal(rest),
+            "plan" => self.work(line, AgentMode::Plan, rest),
+            "autopilot" => self.work(line, AgentMode::Autopilot, rest),
+            "goal" => self.name_goal(line, rest),
             "retry" if self.busy && self.way.is_none() => self.flash("The model is at work."),
             "retry" if self.way.is_none() => {
                 self.flash("Nothing went wrong. Say how to go on.");
@@ -504,16 +503,10 @@ impl Chat {
             "undo" => self.travel(Trip::Undo),
             "fork" => self.travel(Trip::Fork),
             "diff" => self.show_diff(),
-            "review" => self.send(Command::Prompt {
-                text: review(rest),
-                queue: false,
-            }),
+            "review" => self.asks_for(line, review(rest)),
             "reviews" => self.ask(Ask::Reviews),
             "go" => self.go_to(rest),
-            "init" => self.send(Command::Prompt {
-                text: INIT.to_owned(),
-                queue: false,
-            }),
+            "init" => self.asks_for(line, INIT.to_owned()),
             "compact" => self.compact(rest),
             "uncompact" => self.tell_open(Command::Uncompact { id: String::new() }),
             "context" => self.tell_open(Command::Context),
@@ -599,6 +592,11 @@ impl Chat {
         let b = builtins().iter().find(|b| b.name == name);
         b.is_some_and(|b| !b.takes.is_empty() && !b.takes.starts_with('['))
             && self.draft != format!("/{name} ")
+    }
+
+    /// The command of cheaphand's own that goes by this name here.
+    pub(super) fn command_named(&self, name: &str) -> Option<&'static str> {
+        known(name).filter(|n| *n == name || !self.keeps(name))
     }
 
     fn keeps(&self, name: &str) -> bool {
@@ -688,11 +686,13 @@ impl Chat {
         // Elsewhere what a plugin brings goes by `/PLUGIN:NAME`.
         let own = name.split_once(':').map_or(name, |(_, own)| own);
         let name = if self.keeps(name) { name } else { own };
+        let line = format!("{name} {rest}");
         if self.folder.commands.iter().any(|c| c.name == name) {
-            self.send(Command::Run {
+            let run = Command::Run {
                 name: name.to_owned(),
                 args: rest.to_owned(),
-            });
+            };
+            self.in_turn(line.trim_end(), vec![run]);
             return true;
         }
         if let Some(s) = self.folder.skills.iter().find(|s| s.name == name) {
@@ -701,7 +701,7 @@ impl Chat {
                 text.push(' ');
                 text.push_str(rest);
             }
-            self.send(Command::Prompt { text, queue: false });
+            self.asks_for(line.trim_end(), text);
             return true;
         }
         if name.is_empty() || name.contains('/') {
@@ -721,20 +721,27 @@ impl Chat {
     }
 
     /// Switches to `mode`, and begins with `task` if there is one.
-    fn work(&mut self, mode: AgentMode, task: &str) {
-        if mode == self.mode && task.is_empty() {
-            return self.set_mode(AgentMode::Chat);
-        }
-        self.set_mode(mode);
-        if !task.is_empty() {
-            self.send(Command::Prompt {
-                text: task.to_owned(),
-                queue: false,
+    fn work(&mut self, line: &str, mode: AgentMode, task: &str) {
+        if task.is_empty() {
+            return self.set_mode(if mode == self.mode {
+                AgentMode::Chat
+            } else {
+                mode
             });
         }
+        let task = Command::Prompt {
+            text: task.to_owned(),
+            queue: false,
+        };
+        self.in_turn(line, vec![Command::Mode { mode }, task]);
     }
 
-    fn name_goal(&mut self, rest: &str) {
+    /// Has the model do what a command stands for.
+    fn asks_for(&mut self, line: &str, text: String) {
+        self.in_turn(line, vec![Command::Prompt { text, queue: false }]);
+    }
+
+    fn name_goal(&mut self, line: &str, rest: &str) {
         match (rest, &self.goal) {
             ("", None) => self.note("No goal is set. /goal GOAL sets one: the model works until a check after each turn finds it met."),
             ("", Some(g)) => {
@@ -746,10 +753,11 @@ impl Chat {
             ("intent", _) if self.intent.latest().is_empty() => {
                 self.error("There is no intent to make a goal of. /intent works one out.");
             }
-            ("intent", _) => self.send(Command::Goal {
-                text: self.intent.latest().to_owned(),
-            }),
-            _ => self.send(Command::Goal { text: rest.to_owned() }),
+            ("intent", _) => {
+                let text = self.intent.latest().to_owned();
+                self.after_commands(line, Command::Goal { text });
+            }
+            _ => self.after_commands(line, Command::Goal { text: rest.to_owned() }),
         }
     }
 

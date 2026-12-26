@@ -6,6 +6,7 @@ mod aim;
 mod drive;
 mod events;
 mod intent;
+mod line;
 mod login;
 mod own;
 mod pastes;
@@ -15,13 +16,13 @@ mod replies;
 pub(crate) mod servers;
 mod swap;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_protocol::{
     AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
-    Queued, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
+    Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +32,7 @@ use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model};
 pub(crate) use intent::{Beside, intent_skill};
 pub use intent::{keep_draft, said_path};
+use line::{Line, Say};
 use login::Login;
 pub(crate) use own::{load_own, save_own};
 use permit::Pending;
@@ -49,7 +51,7 @@ use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::spending::{Charge, For, Ledger};
 use crate::store::{no_way_in, room_in, session_dir};
-use crate::text::{count, duration, first_line, images_in, next_paste, without_pastes};
+use crate::text::{count, duration, first_line, next_paste};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
 
@@ -75,11 +77,28 @@ pub(crate) enum Ask {
     Sizes,
     History,
     Send,
+    /// A message for the turn that runs, by its number in the line; what is added to it; and that it
+    /// is taken back.
+    Give {
+        id: u64,
+    },
+    Append {
+        id: u64,
+    },
+    Withdraw {
+        id: u64,
+    },
+    /// What the runtime still has of those, once a turn is over.
+    Pending(u64),
+    /// Stops the summary that is being written.
+    GiveUp,
     Models,
     Quota,
     Model {
         id: String,
         effort: String,
+        /// It had to wait.
+        waited: bool,
     },
     Compact,
     /// How full the context is, to know it before the next message or to show it. The runtime can
@@ -109,7 +128,7 @@ pub(crate) enum Ask {
     /// The whole conversation, to put it aside or to put back what was.
     PillKeep(Want),
     /// A summary of a part, and one that is only to be looked at.
-    PillWords,
+    PillWords(u64),
     PillDraft,
     PillBack {
         id: String,
@@ -243,6 +262,8 @@ pub(crate) struct Outgoing {
 #[derive(Debug, Default)]
 pub(crate) struct Fx {
     pub events: Vec<Event>,
+    /// To be done as if the user gave them now, one after the other.
+    pub commands: Vec<Command>,
     pub calls: Vec<Outgoing>,
     /// Open the session, or resume it.
     pub open: bool,
@@ -264,6 +285,8 @@ pub(crate) struct Fx {
     /// End every command that isn't in the background.
     pub kill: bool,
     pub kill_tasks: Vec<String>,
+    /// With `kill`: the sub-agents go on in the background instead.
+    pub leave: bool,
     /// Commands to go on in the background.
     pub detach: Vec<String>,
     /// Start the runtime anew without these variables; its session isn't open yet.
@@ -430,6 +453,11 @@ pub(crate) struct Core {
     starting: bool,
     /// What a summary is being written of.
     put: Option<Put>,
+    /// The user stopped it, and which one of a part that is asked for now.
+    given_up: bool,
+    pill_no: u64,
+    /// The summary is of a part, which is asked for as a question.
+    wording: bool,
     /// The context file as it was last written.
     written: String,
     edited: Option<Vec<Item>>,
@@ -448,21 +476,28 @@ pub(crate) struct Core {
     ended: Vec<String>,
     pending: Vec<Pending>,
     questions: Vec<String>,
-    /// Messages that wait for the session to open or a summary to be written.
-    waiting: Vec<String>,
-    /// Prompts, as the model gets them, that wait for the summary.
+    /// What the user said that hasn't happened yet.
+    line: Line,
+    /// The turn is over for an agent that goes on by itself, once this is done: another model, or a
+    /// summary.
+    turning: bool,
+    /// The turn is stopped to go on with what waits.
+    forced: bool,
+    /// The model was given a message and hasn't said anything since.
+    unanswered: bool,
+    /// What the harness says, as the model gets it, that waits for the summary.
     parked: Vec<String>,
-    /// Prompts for the running turn that the model hasn't come to. The runtime drops them where the
-    /// turn is stopped.
+    /// What it said to the running turn and the model hasn't come to. The runtime drops that where
+    /// the turn is stopped.
     steered: Vec<String>,
-    /// Those that were dropped, which go along with the next one.
-    unheard: Vec<String>,
-    queue: VecDeque<Queued>,
     timers: Vec<Timer>,
     tasks: Vec<TaskInfo>,
     ids: u64,
     /// For the model, with the next message.
     notices: Vec<String>,
+    /// The same of sub-agents that go on without their turn, which can't wait for a message where
+    /// one went in without it.
+    left: Vec<String>,
     /// The runtime works on a turn, or was given one. The session is also busy between two of them.
     running: bool,
     stopping: bool,
@@ -735,11 +770,14 @@ impl Core {
 
     pub fn command(&mut self, cmd: Command, now: u64, fx: &mut Fx) {
         match cmd {
-            Command::Prompt { text, queue } => self.prompt(text, queue, now, fx),
-            Command::Unqueue { id } => {
-                self.queue.retain(|q| q.id != id);
-                self.push_queue(fx);
-            }
+            Command::Prompt { text, queue: false } => self.say(Say::new(text), now, fx),
+            Command::Prompt { text, .. } => self.say(Say::new(text).later(), now, fx),
+            Command::Unqueue { id } => self.take_back(id, 0, true, now, fx),
+            Command::TakeBack { id, to } => self.take_back(id, to, false, now, fx),
+            Command::Later { line, then, to } => self.do_later(line, then, to, now, fx),
+            Command::Done { id } => self.done(id, now, fx),
+            Command::Gone { to } => self.gone(to, now, fx),
+            Command::Force => self.force(now, fx),
             Command::Shell { command, share } => {
                 let call = format!("own-{}", self.next_id());
                 fx.events.push(Event::ToolStart {
@@ -764,11 +802,16 @@ impl Core {
                 keep,
             } => self.answer(&id, decision, &feedback, &rule, keep, fx),
             Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
-            Command::Abort => self.abort(fx),
+            Command::Abort => {
+                self.force_no_more();
+                self.abort(fx);
+            }
             Command::Model { id, effort } => {
                 self.after_plan = None;
                 self.switch_model(id, effort, fx);
             }
+            Command::Compact { show: false, .. } | Command::Uncompact { .. }
+                if self.put_off(&cmd, now, fx) => {}
             Command::Models => self.list_models(fx),
             // The engine answers it, which knows of other sessions too.
             Command::Usage => {}
@@ -883,56 +926,16 @@ impl Core {
         }
     }
 
-    fn prompt(&mut self, text: String, queue: bool, now: u64, fx: &mut Fx) {
-        if text.trim().is_empty() {
-            return;
-        }
-        if queue && self.busy {
-            let id = self.next_id();
-            self.queue.push_back(Queued { id, text });
-            return self.push_queue(fx);
-        }
-        self.guest = false;
-        self.heard(&text);
-        fx.events.push(Event::User { text: text.clone() });
-        if self.busy {
-            fx.events.push(Event::Waits);
-        }
-        if !self.ready
-            || self.stage != Stage::None
-            || self.login.looking
-            || (self.sizing && !self.busy)
-        {
-            self.waiting.push(text);
-        } else if self.login.signed_out && !self.busy {
-            // `gh auth login` in another shell is enough.
-            self.waiting.push(text);
-            self.login.looking = true;
-            fx.call("auth.getStatus", json!({}), Ask::AuthAgain);
-        } else {
-            self.send(&text, now, fx);
-        }
+    /// A message that is kept under a name, of which the user sees what they typed.
+    pub fn run(&mut self, text: String, shown: String, now: u64, fx: &mut Fx) {
+        self.say(Say::new(text).shown(shown), now, fx);
     }
 
     /// Another session's agent says something. It is no word of the user's, and until they say
     /// something themselves nothing goes on to a further session unasked.
     pub fn told_by(&mut self, session: String, title: String, text: String, now: u64, fx: &mut Fx) {
-        if self.title.is_empty() {
-            self.title = first_line(&text, 60);
-        }
-        self.prompt(from_other(&title, &text), false, now, fx);
-        self.guest = true;
-        if let Some(e) = fx
-            .events
-            .iter_mut()
-            .find(|e| matches!(e, Event::User { .. }))
-        {
-            *e = Event::Told {
-                from: session,
-                title,
-                text,
-            };
-        }
+        let said = Say::new(from_other(&title, &text)).shown(text);
+        self.say(said.from(session, title), now, fx);
     }
 
     /// What came of something that the agent did: it hears of it at its next step, or else with the
@@ -952,12 +955,6 @@ impl Core {
         } else {
             self.hears = format!("{} {text}", self.hears);
         }
-    }
-
-    fn push_queue(&self, fx: &mut Fx) {
-        fx.events.push(Event::Queue {
-            list: self.queue.iter().cloned().collect(),
-        });
     }
 
     /// Whether the session's folder is gone, or the conversation can't be kept, and then says so. A
@@ -993,34 +990,6 @@ impl Core {
         true
     }
 
-    /// Sends a message of the user's, with what the harness has to say.
-    fn send(&mut self, text: &str, now: u64, fx: &mut Fx) {
-        if !self.busy && self.place_gone(fx) {
-            let unsent = self.unsent.take().map(|t| t + "\n\n").unwrap_or_default();
-            self.unsent = Some(unsent + text);
-            return;
-        }
-        self.land_anew();
-        if let Some(g) = &mut self.goal {
-            g.idle_rounds = 0;
-        }
-        let text = &*self.put_down(text);
-        let mut notices = std::mem::take(&mut self.notices);
-        if !self.hears.is_empty() {
-            notices.insert(0, std::mem::take(&mut self.hears));
-        }
-        let prompt = if notices.is_empty() {
-            text.to_owned()
-        } else {
-            format!("{text}\n\n{}", aside(&notices.join("\n\n")))
-        };
-        if self.title.is_empty() {
-            self.title = first_line(text, 60);
-        }
-        self.begin(now, fx);
-        self.deliver(prompt, fx);
-    }
-
     /// Begins a turn, if none runs.
     fn begin(&mut self, now: u64, fx: &mut Fx) {
         if self.busy {
@@ -1032,17 +1001,14 @@ impl Core {
         self.tools_run = 0;
         self.retried = false;
         self.failed = false;
+        self.unanswered = false;
         self.turn_from = now;
         self.ended.clear();
         fx.events.push(Event::Busy);
     }
 
     /// Gives the model a prompt: to the running turn if there is one.
-    fn deliver(&mut self, mut prompt: String, fx: &mut Fx) {
-        if !self.running && !self.unheard.is_empty() {
-            self.unheard.push(prompt);
-            prompt = std::mem::take(&mut self.unheard).join("\n\n");
-        }
+    fn deliver(&mut self, prompt: String, fx: &mut Fx) {
         if self.compacting {
             return self.parked.push(prompt);
         }
@@ -1060,12 +1026,7 @@ impl Core {
         if steer {
             self.steered.push(prompt.clone());
         }
-        let named = images_in(&without_pastes(&said(&prompt)));
-        let files: Vec<_> = named
-            .iter()
-            .filter_map(|n| self.images.get(n))
-            .map(|p| json!({"type": "file", "path": p}))
-            .collect();
+        let files = self.pictures(&prompt);
         let mut params =
             json!({"prompt": prompt, "mode": if steer { "immediate" } else { "enqueue" }});
         if !files.is_empty() {
@@ -1074,20 +1035,19 @@ impl Core {
         fx.call("session.send", self.of(params), Ask::Send);
     }
 
+    /// The session can go on.
     fn flush_waiting(&mut self, now: u64, fx: &mut Fx) {
         // A message is a way on too.
-        if std::mem::take(&mut self.again) && self.waiting.is_empty() {
+        if std::mem::take(&mut self.again) && !self.has_line() {
             return self.retry(now, fx);
         }
-        if std::mem::take(&mut self.unfinished) && self.waiting.is_empty() && !self.opts.child {
+        if std::mem::take(&mut self.unfinished) && !self.has_line() && !self.opts.child {
             fx.failed(
                 "The last turn wasn't finished.\nGo on with /retry.",
                 Way::Retry,
             );
         }
-        for t in std::mem::take(&mut self.waiting) {
-            self.send(&t, now, fx);
-        }
+        self.serve(now, fx);
     }
 
     fn abort(&mut self, fx: &mut Fx) {
@@ -1095,15 +1055,23 @@ impl Core {
         if self.busy {
             self.stopping = true;
         }
-        let parked = std::mem::take(&mut self.parked);
-        self.not_heard(parked, fx);
+        self.parked.clear();
         for id in std::mem::take(&mut self.questions) {
             fx.events.push(Event::Answered {
                 id,
                 text: String::new(),
             });
         }
-        if self.stage != Stage::None || !self.busy {
+        self.give_up_summary(fx);
+        if self.stage != Stage::None {
+            return;
+        }
+        if !self.busy {
+            // Nothing goes on behind a summary that the user stopped.
+            if self.compacting && !self.forced {
+                self.hold();
+                self.tell_line(fx);
+            }
             return;
         }
         if self.running {
@@ -1114,20 +1082,12 @@ impl Core {
         }
     }
 
-    /// Keeps what the user said and the model never got.
-    pub(super) fn not_heard(&mut self, mut prompts: Vec<String>, fx: &mut Fx) {
-        prompts.retain(|p| !said(p).is_empty());
-        if !prompts.is_empty() {
-            fx.note(
-                "The model hadn't read your last message yet. It goes along with the next one.",
-            );
-            self.unheard.append(&mut prompts);
-        }
-    }
-
     pub(super) fn switch_model(&mut self, id: String, effort: String, fx: &mut Fx) {
         if !self.ready {
             return fx.note("The session isn't open yet. Pick the model again in a moment.");
+        }
+        if self.put_off_model(&id, &effort, fx) {
+            return;
         }
         if !self.opts.models.is_empty() && !self.opts.models.contains(&id) {
             fx.note(format!("{id} isn't among your provider's models in the settings. It is tried as you wrote it."));
@@ -1151,7 +1111,11 @@ impl Core {
         fx.call(
             "session.model.switchTo",
             self.of(params),
-            Ask::Model { id, effort },
+            Ask::Model {
+                id,
+                effort,
+                waited: self.does_one(),
+            },
         );
     }
 
@@ -1437,6 +1401,9 @@ impl Core {
         };
         self.tasks.push(info);
         self.push_tasks(fx);
+        if self.stopping {
+            self.sub_stays(&t.command);
+        }
         let d = JobDone {
             text: so_far.to_owned(),
             status: if t.log.is_empty() {
@@ -1451,6 +1418,13 @@ impl Core {
             ..JobDone::default()
         };
         self.job_done(&t.call, Runner::Model, &t.command, d, now, fx);
+    }
+
+    /// The turn is stopped for a message, but not this sub-agent. No result can say so any more.
+    pub fn sub_stays(&mut self, task: &str) {
+        self.left.push(format!(
+            "The sub-agent for `{task}` wasn't stopped. It goes on in the background, and you are told when it is done."
+        ));
     }
 
     pub fn task_ended(&mut self, id: &str, d: &JobDone, now: u64, fx: &mut Fx) {

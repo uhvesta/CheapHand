@@ -204,7 +204,7 @@ impl Core {
     }
 
     fn idle_for_pills(&self, fx: &mut Fx) -> bool {
-        if self.busy {
+        if self.busy && !self.turning {
             fx.note("The model is working; compact once it is done.");
         } else if self.items.is_empty() {
             fx.note("There is nothing to compact yet.");
@@ -234,6 +234,9 @@ impl Core {
 
     /// The conversation is known, and with it the part that is meant.
     pub(super) fn keep_pill(&mut self, r: &Value, want: &Want, now: u64, fx: &mut Fx) {
+        if self.given_up {
+            return self.not_compacted("", now, fx);
+        }
         let Some(mut put) = self.all_of(r) else {
             return self.not_compacted("there is nothing in it", now, fx);
         };
@@ -283,17 +286,23 @@ impl Core {
             );
         } else {
             self.put = Some(put);
+            self.pill_no += 1;
+            self.wording = true;
             let q = question(want, &self.opts.compact_keep, Some((&part.0, &part.1)));
             fx.call(
                 "session.ui.ephemeralQuery",
                 self.of(json!({"question": q})),
-                Ask::PillWords,
+                Ask::PillWords(self.pill_no),
             );
         }
     }
 
     /// The summary of a part is written.
-    pub(super) fn pill_words(&mut self, text: &str, now: u64, fx: &mut Fx) {
+    pub(super) fn pill_words(&mut self, no: u64, text: &str, now: u64, fx: &mut Fx) {
+        if no != self.pill_no {
+            return;
+        }
+        self.wording = false;
         match self.put.take() {
             Some(put) if !text.trim().is_empty() => self.put_aside(put, text, now, fx),
             _ => self.not_compacted("", now, fx),
@@ -390,18 +399,13 @@ impl Core {
             return self.not_compacted(&why, now, fx);
         }
         let count = |l: &[Value]| l.iter().filter(|e| is_message(e)).count();
-        // What waits to be sent shows already.
-        let waits = self.parked.iter().filter(|p| !said(p).is_empty()).count();
         self.placed = vec![Event::Pill {
             id,
             label,
             before: put.before,
             after: if whole { after } else { new },
             text: text.to_owned(),
-            place: Some((
-                count(&put.now[..put.from]),
-                count(&put.now[put.to..]) + waits,
-            )),
+            place: Some((count(&put.now[..put.from]), count(&put.now[put.to..]))),
         }];
         let stands = json!({"type": "user.message", "data": {"content": format!("{line}\n\n{text}").trim(), "attachments": []}});
         let mut all = put.now[..put.from].to_vec();

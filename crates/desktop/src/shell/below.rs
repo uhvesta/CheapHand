@@ -20,14 +20,11 @@ use crate::marks::{Row, Scroll};
 
 /// Most lines of a list in view.
 const LIST: usize = 9;
-/// Messages that wait and show.
-const QUEUE: usize = 3;
 /// Most height of what a question is about.
 const ASKED: f32 = 220.;
 
 impl Shell {
     pub(super) fn below(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let l = self.look;
         let store = self.store.clone();
         store.with_state(|d| {
             let c = &d.in_view().chat;
@@ -44,63 +41,11 @@ impl Shell {
                 let q = c.questions.first().filter(there);
                 q.map(|q| self.question(c, q, &c.covers(), cx))
             };
-            let queue = c.queue.iter().take(QUEUE).map(|q| {
-                div()
-                    .id(("next", q.id))
-                    .h(px(26.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(13.))
-                    .child(div().text_color(l.faint).child("Next"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(l.quiet)
-                            .child(first_line(&plain_command(&q.text), 300)),
-                    )
-                    .child(
-                        div()
-                            .id(("take-back", q.id))
-                            .cursor_pointer()
-                            .rounded(px(5.))
-                            .p_1()
-                            .hover(move |s| s.bg(l.hover))
-                            .on_click(self.does(Do::Unqueue(q.id), cx))
-                            .reach(&l)
-                            .child(icon("x", 12.).text_color(l.faint)),
-                    )
-            });
-            // What was sent before there is anybody to take it.
-            let waits: Vec<_> = c.waiting().take(QUEUE).collect();
-            let waits = waits.into_iter().map(|t| {
-                div()
-                    .h(px(26.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(13.))
-                    .child(div().text_color(l.warn).child("Waits"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(l.quiet)
-                            .child(first_line(&plain_command(t), 300)),
-                    )
-            });
-            let waits: Vec<_> = waits.collect();
+            let line = self.waiting(c, cx);
             let unsent = (!d.picks_beside())
                 .then(|| d.in_view().unsent())
                 .filter(|n| *n > 0);
             let unsent = unsent.map(|n| self.unsent(n, cx));
-            let more = c.queue.len().saturating_sub(QUEUE);
-            let queue: Vec<_> = queue.collect();
             div()
                 .key_context("Composer")
                 .w_full()
@@ -117,17 +62,7 @@ impl Shell {
                         .flex_col()
                         .child(self.state(c))
                         .children(over)
-                        .children(waits)
-                        .children(queue)
-                        .when(more > 0, |e| {
-                            e.child(
-                                div()
-                                    .px_3()
-                                    .text_size(px(12.))
-                                    .text_color(l.faint)
-                                    .child(format!("and {more} more")),
-                            )
-                        })
+                        .children(line)
                         .children(unsent)
                         .child(self.message_box(c, cx)),
                 )
@@ -197,7 +132,7 @@ impl Shell {
 
     fn message_box(&self, c: &Chat, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
-        let stops = c.busy && c.draft().is_empty() && c.questions.is_empty();
+        let stops = (c.busy || c.compacting) && c.draft().is_empty() && c.questions.is_empty();
         let (picture, it, color) = if stops {
             ("stop", Do::Stop, l.text)
         } else {
@@ -829,12 +764,22 @@ pub(super) fn model_of(c: &Chat) -> String {
     if id.is_empty() {
         return "Copilot's choice".to_owned();
     }
-    let mut name = c.short_name(id);
-    if !c.effort.is_empty() {
-        name.push(' ');
-        name.push_str(&c.effort);
+    let named = |id: &str, effort: &str| {
+        let gap = if effort.is_empty() { "" } else { " " };
+        format!("{}{gap}{effort}", c.short_name(id))
+    };
+    let now = named(id, &c.effort);
+    // One that was picked while the model works holds only once that is over.
+    let next = &c.next;
+    if next.model.is_none() && next.effort.is_none() {
+        return now;
     }
-    name
+    let kept = if next.model.is_some() { "" } else { &c.effort };
+    let then = named(
+        next.model.as_deref().unwrap_or(id),
+        next.effort.as_deref().unwrap_or(kept),
+    );
+    format!("{now} → {then}, queued")
 }
 
 /// What goes on, its color and whether it moves.

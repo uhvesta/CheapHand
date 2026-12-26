@@ -346,6 +346,9 @@ impl Hub {
                     return l.missed(commands);
                 }
                 l.remember(&h);
+                if let Event::Due { to, id, .. } | Event::TakenBack { to, id, .. } = &h.event {
+                    return self.tell_one(&session, *to, *id, &h);
+                }
                 // One that is closed for everybody has said its last already.
                 if l.open() || !matches!(h.event, Event::Stopped) {
                     self.publish(&session, &h);
@@ -426,6 +429,21 @@ impl Hub {
                 .any(|w| w == session)
         };
         self.peers.retain(|_, p| !to(p) || p.send(&line));
+    }
+
+    /// Tells the one client that this is for.
+    fn tell_one(&mut self, session: &str, to: u64, id: u64, h: &Happened) {
+        let theirs = |p: &Peer| p.who == to && p.watching.iter().any(|w| w == session);
+        let peer = self.peers.iter().find(|(_, p)| theirs(p)).map(|p| *p.0);
+        match peer {
+            Some(p) => self.send(p, event_line(session, h)),
+            None if matches!(h.event, Event::Due { .. }) => {
+                if let Some(l) = self.live.get_mut(session) {
+                    l.give(0, Command::Done { id });
+                }
+            }
+            None => {}
+        }
     }
 
     /// Tells whoever watches a session something that the server has to say about it, also those that
@@ -548,6 +566,11 @@ impl Hub {
             {
                 let _ = to.send(Command::Pair { on });
             }
+            let peers = &self.peers;
+            l.let_go(|who| {
+                let mut all = peers.values();
+                all.any(|p| p.who == who && p.watching.contains(id))
+            });
             if !l.working() && !watched.contains(&id) && !needed.contains(id) {
                 l.commands = None;
             }
@@ -1084,7 +1107,7 @@ impl Hub {
                 return Ok(());
             }
             _ => {
-                let c = Command::from_params(name, p).map_err(|e| RpcError {
+                let mut c = Command::from_params(name, p).map_err(|e| RpcError {
                     code: match e {
                         BadCommand::Unknown(_) => RpcError::NO_METHOD,
                         BadCommand::Fields(_) => RpcError::BAD_PARAMS,
@@ -1097,11 +1120,18 @@ impl Hub {
                     self.reply(peer, id, Ok(json!({})));
                     return Ok(());
                 }
-                if matches!(c, Command::Prompt { .. } | Command::Run { .. }) {
+                if matches!(
+                    c,
+                    Command::Prompt { .. } | Command::Run { .. } | Command::Later { .. }
+                ) {
                     self.write_said(&session);
                     self.before_message(&session);
                 }
                 let to = self.asker(&session, &c).unwrap_or_else(|| session.clone());
+                let who = self.peers.get(&peer).map_or(0, |p| p.who);
+                if let Some(l) = self.live.get_mut(&to) {
+                    l.sign(&mut c, who);
+                }
                 self.give(peer, &to, c)?;
             }
         }

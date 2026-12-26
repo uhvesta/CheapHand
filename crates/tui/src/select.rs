@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use cheaphand_view::Chat;
+use cheaphand_view::{Chat, Which};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -119,6 +119,8 @@ impl Selection {
 /// Something in the window that can be clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
+    /// Something that waits, which a click takes back.
+    Waits(Which),
     Choice(usize),
     /// What can be set on the chosen line of a list.
     Level(usize),
@@ -471,6 +473,7 @@ impl Screen {
                     m.set_size(m.at, n);
                 }
             }
+            Some(Target::Waits(w)) => self.chat.take_away(w),
             Some(Target::Down) => self.up = 0,
             Some(Target::Head(i)) => self.fold(i),
             Some(Target::PutIn) => self.chat.put_in(),

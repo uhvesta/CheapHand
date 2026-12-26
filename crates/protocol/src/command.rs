@@ -47,15 +47,45 @@ pub enum IntentTo {
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Command {
     /// A message from the user. While the model works it is delivered at its next step, or with
-    /// `queue` once the turn is over.
+    /// `queue` once the turn is over. Until then it waits, and another one joins it.
     Prompt {
         text: String,
         #[serde(default, skip_serializing_if = "is_false")]
         queue: bool,
     },
-    /// Takes back a queued message.
+    /// Takes something away that waits.
     Unqueue {
         id: u64,
+    },
+    /// The same, and [`crate::Event::TakenBack`] has its text. Without an `id` it is what the user
+    /// said last.
+    TakeBack {
+        #[serde(default)]
+        id: u64,
+        /// Who gets the text. The server fills it in.
+        #[serde(default)]
+        to: u64,
+    },
+    /// A slash command that is done once all that was said before it is: the commands in `then`, or
+    /// without any what the front end does when it hears [`crate::Event::Due`].
+    Later {
+        line: String,
+        #[serde(default)]
+        then: Vec<Command>,
+        #[serde(default)]
+        to: u64,
+    },
+    /// The front end has done what was due.
+    Done {
+        id: u64,
+    },
+    /// Goes on with what waits, without waiting for the turn: that is stopped, and so is a summary
+    /// that is being written.
+    Force,
+    /// The front end `to` is gone, and does nothing any more. Only the server says so.
+    Gone {
+        #[serde(default)]
+        to: u64,
     },
     /// Sends the message kept as the slash command `name`.
     Run {
@@ -309,6 +339,7 @@ impl Command {
             {
                 "agent"
             }
+            Self::Later { line, .. } if line.trim().is_empty() => "line",
             Self::Run { name, .. } if name.is_empty() => "name",
             Self::Shell { command, .. } if command.trim().is_empty() => "command",
             Self::Answer { id, .. } | Self::Model { id, .. } if id.is_empty() => "id",

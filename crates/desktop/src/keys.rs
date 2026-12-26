@@ -15,7 +15,14 @@ pub const KEYS: Keys = &[
                 "Esc",
                 "stops the turn, or closes what you opened; twice it goes back to an earlier message",
             ),
-            ("Up, Ctrl-R", "earlier messages, one by one or to search"),
+            (
+                "Up, Ctrl-R",
+                "takes back what waits, then earlier messages, one by one; or searches them",
+            ),
+            (
+                "Alt-M",
+                "sends what is typed and what waits right now, without waiting for the turn",
+            ),
             (
                 "Shift-Tab, Ctrl-Shift-P",
                 "chat, plan or autopilot; what runs without asking",

@@ -88,6 +88,8 @@ pub(crate) struct Peer {
     strange: Arc<AtomicBool>,
     /// The name of a connection that outlives its wire, and how many lines came by it.
     link: Option<String>,
+    /// The number of the client, which stays when it comes back by another wire.
+    pub who: u64,
     pub taken: u64,
     /// When it was heard of last.
     heard: Instant,
@@ -168,6 +170,7 @@ impl Peer {
             reader: Some(AbortOnDrop(reader)),
             strange,
             link: None,
+            who: id,
             taken: 0,
             heard: Instant::now(),
             watching: Vec::new(),
@@ -226,6 +229,7 @@ impl Peer {
             old.cut();
             self.to = std::mem::take(&mut old.to);
             self.taken = old.taken;
+            self.who = old.who;
             self.watching = std::mem::take(&mut old.watching);
             self.lists = old.lists;
             self.intents = old.intents;

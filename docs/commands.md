@@ -57,7 +57,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/every TIME MESSAGE` | Send a message again and again, such as /every 10m |
 | `/after TIME MESSAGE` | Send a message once, later |
 | `/schedules` | Messages that are sent later |
-| `/queue` | Messages that wait for the turn to end |
+| `/queue` | What waits: messages, commands and another model |
 | `/add-dir FOLDER` | Another folder that belongs to the work |
 | `/skills [add SOURCE\|on NAME\|off NAME]` | The skills: run, add, switch, update, remove (/NAME runs one) |
 | `/agents [NAME]` | List the named agents, or start a new session as one |
@@ -77,6 +77,26 @@ In the message box, `@NAME …` opens a chat of that kind beside the session: `@
 In a comment on a change, `@ask WHY` asks about the code. Another chat with a model and a prompt of its own answers in the thread, at once and without a Send, and the session's agent hears nothing of it. The first word of each comment decides: one without a name in front is for the agent that wrote the change, also under an answer, and then the agent gets the questions and answers above it as well. That holds in review-base too: on the pages of `rb web`, and in VS Code with its extension. `@! ask` is the same, and is refused where there is no such kind. What follows the name may be a command, which is about that comment's chat alone: `@ask /clear` begins anew, `@ask /compact` makes what was said a summary, `@ask /rewind` takes back the last question with its answer, `@ask /model NAME` has another model answer from then on, and `@ask /SKILL` runs a skill or a kept message of yours.
 
 Some answer to the names they have elsewhere, which are offered once you type them. A command or skill of your own with such a name comes first: `/exit`, `/q` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session`, `/history` for `/resume`; `/branch` for `/fork`; `/unarchive` for `/archived`; `/child` for `/sub`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats`, `/credits`, `/tokens` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes`, `/jobs` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/kind`, `/prompt`, `/output-style` for `/kinds`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version`, `/env` for `/status`; `/pull`, `/pr-comments` for `/pr`; `/todo`, `/todos` for `/intents`; `/reasoning` for `/effort`; `/approvals`, `/allowed-tools`, `/reset-allowed-tools` for `/permissions`; `/compress` for `/compact`; `/memory`, `/instructions` for `/context`; `/name`, `/title` for `/rename`; `/keys`, `/shortcuts`, `/keybindings`, `/commands` for `/help`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
+
+<a id="while-it-works"></a>
+## While the model works
+
+What you send while the model works, or while it writes a summary, stands over the message box until it is its turn. All of it is done in the order in which you typed it, and nothing overtakes a command.
+
+| | |
+|---|---|
+| A message | Waits for the model's next step. Another one joins it, unless the model has it already or a command stands between them |
+| A message with Ctrl-Q, Ctrl-Enter in the desktop app | Waits for the end of the turn, and another of these joins it |
+| `/compact`, `/uncompact`, `/clear`, `/new`, `/rewind`, `/undo`, `/init`, `/review`, `/plan TASK`, `/autopilot TASK`, a skill or a message that you keep as a command, another model or effort | Waits until the turn is over, or the summary written, and what was said before it is done |
+| `/goal GOAL`, `/goal intent` | Holds at once. A command that waits is done first |
+| Everything else: what only shows something (`/usage`, `/context`, `/diff`, `/help`), what is allowed, the mode, `/btw`, `/side`, `/fork`, and going to another session | Is done at once, and the turn goes on |
+
+- **Up** in the empty box brings the last of it back to edit: a message with all that joined it, a command, or the choice of another model. When the model got it at that moment, it says so.
+- **Alt-M** sends what is typed and what waits right now, without waiting for the turn, which stops where it is. A command that runs is stopped with it. A sub-agent isn't: it goes on in the background, and the model hears of it once it is done. A summary is given up, and the conversation stays as it was. The line under what waits says which of these it is. In the terminal Ctrl-Enter does it too, where the terminal tells it from Enter, and so does Ctrl-X Ctrl-S. A question that waits for your yes counts as not answered, and what it was about isn't done.
+- **Esc** stops the turn and sends nothing: what waits is held, and goes with your next message.
+- **Another model** shows as `old → new, queued` at the bottom until it is there, and a line in the conversation says when it is. Picking the one that is there drops the change, and a third one takes its place.
+
+In the desktop app `/clear` waits for nothing: it opens a new session, and the one before works on.
 
 ## What was tried
 
