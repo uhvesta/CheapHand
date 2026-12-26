@@ -2525,6 +2525,10 @@ impl Desking {
         let c = &mut d.in_view_mut().chat;
         match it {
             Do::Typed { text, caret } => {
+                // Enter is for what is written now, and no more for a list that was open before.
+                if c.draft() != text {
+                    c.menu.take_if(|m| !m.typed);
+                }
                 if typed(c, &text, caret) {
                     d.in_view_mut().refill += 1;
                 }
