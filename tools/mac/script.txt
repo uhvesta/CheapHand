@@ -2,11 +2,11 @@ front
 type fix the coupon
 key enter
 wait 6
-type y
+type 1
 wait 5
-type y
+type 1
 wait 5
-type y
+type 1
 wait 5
 shot pictures/21-answer.png
 click 700 137
