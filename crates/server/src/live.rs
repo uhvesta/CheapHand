@@ -317,6 +317,14 @@ impl Live {
             self.state.insert(name, h.clone());
             return;
         }
+        // What a sub-agent used changes with every step, and only the latest of it is told.
+        if let Event::Agent { call, .. } = &h.event {
+            let same = |l: &Happened| matches!(&l.event, Event::Agent { call: c, .. } if c == call);
+            if let Some(at) = self.log.iter().rposition(same) {
+                self.log[at] = h.clone();
+                return;
+            }
+        }
         // Several may write at the same time.
         let near = self.log.iter_mut().rev().take(NEAR);
         if let Some(last) = { near }.find(|l| l.agent == h.agent) {

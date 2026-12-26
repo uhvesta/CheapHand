@@ -808,9 +808,10 @@ impl Shell {
             CallState::Running => l.accent.opacity(self.pulse()),
             s => color_of(s, &l),
         };
-        let picture = match b.verb {
+        let picture = match b.verb.as_ref() {
             _ if c.session.is_some() => "session",
             _ if sent.is_some() => "pull",
+            _ if c.is_agent() => picture_of(&c.tool),
             "" => picture_of(&c.tool),
             "Read" | "Reading" => "file",
             _ => "pen",
@@ -835,7 +836,7 @@ impl Shell {
             self.line(key, picture, color, open, cx)
         };
         line.when(!b.verb.is_empty(), |e| {
-            let verb = self.marks.words(b.verb).leads();
+            let verb = self.marks.words(b.verb.to_string()).leads();
             e.child(div().flex_none().text_color(l.faint).child(verb))
         })
         .child(
@@ -871,8 +872,6 @@ impl Shell {
                 .map(|d| {
                     if asks {
                         d.child("waits for you")
-                    } else if let (CallState::Running, Some(s)) = (c.state, c.steps.last()) {
-                        d.child(first_line(&plain_command(&s.line()), 200))
                     } else {
                         d.child(self.marks.words(b.note.clone()).leads().beside())
                     }

@@ -93,9 +93,9 @@ impl Screen {
         if !c.host.is_empty() {
             right.push((format!("on {}", c.host), TEXT));
         }
-        if !c.tasks.is_empty() {
-            let n = plural(c.tasks.len(), "command");
-            right.push((format!("{n} in the background, /tasks"), QUIET));
+        let works = c.work_line();
+        if !works.is_empty() && !c.of_agent {
+            right.push((format!("{works} at work, /tasks"), QUIET));
         }
         if !c.schedules.is_empty() {
             right.push((format!("{} scheduled", c.schedules.len()), QUIET));
@@ -123,7 +123,7 @@ impl Screen {
         let c = &self.chat;
         let (state, urgent) = self.state();
         let mut left = Vec::new();
-        if !urgent {
+        if !urgent && !c.of_agent {
             left.push(turns(mode_part(c.mode), c.next.mode.map(mode_part)));
             let part = |p| runs_part(p, c.mode);
             left.push(turns(part(c.permissions), c.next.permissions.map(part)));
@@ -162,6 +162,10 @@ impl Screen {
             &[("Tab", "completes"), ("Esc", "closes")]
         } else if self.covers() || self.vim.normal {
             &[]
+        } else if c.of_agent && empty {
+            &[("Esc", "goes back")]
+        } else if c.of_agent {
+            &[("Enter", "tells it that")]
         } else if c.busy && !empty {
             &[
                 ("Enter", "next step"),
@@ -214,20 +218,23 @@ impl Screen {
             } else {
                 "Working"
             };
-            let agents = match c.agents_at_work() {
-                0 => String::new(),
-                n => format!(", {}", plural(n, "agent")),
-            };
             let time = duration(took).replace(".0s", "s");
             let esc = match c.busy {
+                _ if c.of_agent => "",
                 _ if !self.hint.is_empty() => ", Ctrl-C stops",
                 _ => ", Esc stops",
             };
-            let text = format!("{} {what} {time}{agents}{esc}", spin());
+            let text = format!("{} {what} {time}{esc}", spin());
             return (Some((text, ACCENT)), false);
         }
         if c.runs_own() {
             let text = format!("{} Your command runs, Esc stops it", spin());
+            return (Some((text, ACCENT)), false);
+        }
+        // The turn is over, and they aren't.
+        if c.agents_at_work() > 0 {
+            let agents = plural(c.agents_at_work(), "agent");
+            let text = format!("{} {agents} still at work", spin());
             return (Some((text, ACCENT)), false);
         }
         if !c.session.is_empty() && !c.ready && !c.ended {

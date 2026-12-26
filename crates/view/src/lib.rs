@@ -24,7 +24,7 @@ pub use chat::{
 };
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
-pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step};
+pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step, SubAgent};
 pub use find::Found;
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
@@ -36,3 +36,4 @@ pub use chat::ask::Ask;
 pub use chat::carry::{CarryPick, CarryWish, Target};
 pub use chat::kinds::{KindPick, KindWish, kind_called, kind_where};
 pub use chat::questions::{Asked, Choice, Subject};
+pub use chat::work::of_agent;

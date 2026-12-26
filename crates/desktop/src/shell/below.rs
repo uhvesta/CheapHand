@@ -60,7 +60,13 @@ impl Shell {
                         .pb(px(18.))
                         .flex()
                         .flex_col()
-                        .child(self.state(c))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(div().flex_1().min_w_0().child(self.state(c)))
+                                .children(self.at_work(c, cx)),
+                        )
                         .children(over)
                         .children(line)
                         .children(unsent)
@@ -110,6 +116,26 @@ impl Shell {
                     .on_click(self.sends(|| Action::SendNotes, cx))
                     .reach(&l),
             )
+    }
+
+    /// How much is at work besides the turn itself. A click lists it.
+    fn at_work(&self, c: &Chat, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let l = self.look;
+        let works = c.work_line();
+        (!works.is_empty()).then(|| {
+            div()
+                .id("at-work")
+                .flex_none()
+                .px_1()
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .text_color(l.quiet)
+                .cursor_pointer()
+                .hover(move |s| s.bg(l.hover))
+                .on_click(self.does(Do::Slash("tasks".into()), cx))
+                .child(format!("{works} at work"))
+                .reach(&l)
+        })
     }
 
     /// What goes on, in one line that always is there.
@@ -355,7 +381,7 @@ impl Shell {
                     let shown = m.shown();
                     let items = range.filter_map(|i| Some((i, shown.get(i)?)));
                     items
-                        .map(|(i, item)| this.choice(i, i == m.at, item, cx))
+                        .map(|(i, item)| this.choice(i, (i == m.at, m.works), item, cx))
                         .collect()
                 })
             }),
@@ -385,7 +411,8 @@ impl Shell {
             // One that opens from the message box is no wider than it has to be.
             .when(!m.typed && m.any_levels(), |e| e.max_w(px(640.)))
             .when(!m.typed, |e| {
-                e.key_context("Picker").track_focus(&self.picker)
+                let at_work = if m.works { "Picker AtWork" } else { "Picker" };
+                e.key_context(at_work).track_focus(&self.picker)
             })
             .py_1()
             .children(head)
@@ -421,7 +448,7 @@ impl Shell {
     fn choice(
         &self,
         at: usize,
-        on: bool,
+        (on, works): (bool, bool),
         item: &Item,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -454,6 +481,21 @@ impl Shell {
             sets.push(line.into_any_element());
         }
         sets.extend(sizes);
+        if works && !item.plain {
+            let stop = pill_of(&l, ("stop-one", at), false, "Stop");
+            let stop = stop.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.on_list(Do::StopOne(Some(at)), window, cx);
+            }));
+            sets.push(stop.into_any_element());
+        }
+        let kind = works.then(|| {
+            div()
+                .w(px(76.))
+                .flex_none()
+                .text_color(l.faint)
+                .child(kind_of(item.group))
+        });
         let levels = (!sets.is_empty()).then(|| {
             div()
                 .absolute()
@@ -485,6 +527,7 @@ impl Shell {
             .when(on, |e| e.bg(l.hover))
             .hover(move |s| s.bg(l.hover))
             .on_click(self.does(Do::PickAt(at), cx))
+            .children(kind)
             .child(
                 div()
                     .min_w(px(150.))
@@ -724,7 +767,7 @@ impl Shell {
     }
 
     /// Does something with the list in view, wherever that is.
-    fn on_list(&mut self, it: Do, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_list(&mut self, it: Do, window: &mut Window, cx: &mut Context<Self>) {
         let beside = self.store.with_state(crate::desk::Desk::picks_beside);
         self.send(to(beside, it), window, cx);
     }
@@ -782,6 +825,16 @@ pub(super) fn model_of(c: &Chat) -> String {
     format!("{now} → {then}, queued")
 }
 
+/// What kind of thing is at work, by the heading that it stands under elsewhere.
+fn kind_of(group: &str) -> &'static str {
+    match group {
+        "Agents" => "Agent",
+        "Running now" => "Running",
+        "Scheduled" => "Later",
+        _ => "Command",
+    }
+}
+
 /// What goes on, its color and whether it moves.
 fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
     if c.gone {
@@ -806,19 +859,16 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
         } else {
             "Working"
         };
-        let agents = match c.agents_at_work() {
-            0 => String::new(),
-            n => format!(", {}", plural(n, "agent")),
-        };
         let time = duration(took).replace(".0s", "s");
-        return (format!("{what} {time}{agents}"), l.quiet, true);
+        return (format!("{what} {time}"), l.quiet, true);
+    }
+    // The turn is over, and they aren't.
+    if c.agents_at_work() > 0 {
+        let agents = plural(c.agents_at_work(), "agent");
+        return (format!("{agents} still at work"), l.quiet, true);
     }
     if !c.session.is_empty() && !c.ready && !c.ended {
         return ("Starting the Copilot runtime".to_owned(), l.quiet, true);
-    }
-    if !c.tasks.is_empty() {
-        let text = format!("{} in the background", plural(c.tasks.len(), "command"));
-        return (text, l.faint, false);
     }
     if !c.schedules.is_empty() {
         return (format!("{} scheduled", c.schedules.len()), l.faint, false);

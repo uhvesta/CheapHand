@@ -931,6 +931,7 @@ impl App {
                 | Effect::Pull(_)
                 | Effect::PullChanges
                 | Effect::Review(_)
+                | Effect::Agent { .. }
                 | Effect::Pair => {}
                 Effect::Todo(title) => self.todo.open(&title),
                 Effect::Inbox => self.todo.open_inbox(),

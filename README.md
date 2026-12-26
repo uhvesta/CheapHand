@@ -107,7 +107,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
 | `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
-| Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
+| Click | Open a command or a thought, and fold it with a click on its first line; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part, and `/copy 2` the answer before. While you write, Ctrl-Y puts back what Ctrl-U, Ctrl-K or Ctrl-W cut |
 | Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first. What you were writing comes back after it |

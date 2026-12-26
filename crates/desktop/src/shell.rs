@@ -78,6 +78,7 @@ actions!(
         Less,
         More,
         MarkUnread,
+        StopOne,
         Up,
         Down,
         Escape,
@@ -163,6 +164,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, PICK),
         KeyBinding::new("escape", Escape, PICK),
         KeyBinding::new("enter", Send, Some("Picker > Input")),
+        KeyBinding::new("x", StopOne, Some("AtWork")),
         KeyBinding::new("up", Up, Some("Picker > Input")),
         KeyBinding::new("down", Down, Some("Picker > Input")),
         KeyBinding::new("escape", Escape, Some("Picker > Input")),
@@ -1388,6 +1390,9 @@ impl Render for Shell {
                     Do::Submit { queue: false }
                 };
                 this.send(Action::DoBeside(it), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StopOne, window, cx| {
+                this.on_list(Do::StopOne(None), window, cx);
             }))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_mark_all))

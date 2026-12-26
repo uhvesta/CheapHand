@@ -7,7 +7,9 @@ mod scene;
 
 use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
-use cheaphand_protocol::{Event, Happened, IntentState, IntentTo, ModelInfo, PullOf, SessionEntry};
+use cheaphand_protocol::{
+    Event, Happened, IntentState, IntentTo, ModelInfo, PullOf, SessionEntry, Tally, TaskInfo,
+};
 use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
 /// One with all its lines.
@@ -414,6 +416,60 @@ fn sub_agents() {
     s.press("escape");
     s.press("escape");
     s.check("agents-line");
+}
+
+/// What is at work is listed with a button and a key that stop one, and stays as it is meanwhile.
+#[test]
+fn all_that_is_at_work() {
+    let mut s = scene("Try the shop out");
+    let about = |call: &str, title: &str, name: &str| Event::Agent {
+        call: call.into(),
+        title: title.into(),
+        name: name.into(),
+        model: "quick".into(),
+        used: Tally {
+            requests: 1,
+            nano: 400_000_000,
+            ..Tally::default()
+        },
+    };
+    s.all([
+        user("Try the shop out, with two agents."),
+        Event::Busy,
+        start("dev", "bash", "npm run dev"),
+        Event::Tasks {
+            list: vec![TaskInfo {
+                id: "task-1".into(),
+                call: "dev".into(),
+                command: "npm run dev".into(),
+                status: "running".into(),
+                log: "/tmp/1.log".into(),
+                ..TaskInfo::default()
+            }],
+        },
+        end("dev", true, "running in the background as task-1", 5),
+        start(
+            "a",
+            "agent",
+            "Buy three things with a coupon\nand say what it cost",
+        ),
+        about("a", "Buy with a coupon", "tester"),
+        start("b", "agent", "Read src/cart.rs and say what is odd"),
+        about("b", "Read the cart's code", ""),
+    ]);
+    s.by("a", user("Buy three things with a coupon"));
+    s.by("a", start("a1", "bash", "sh test.sh"));
+    s.wait(22_000);
+    s.write("/tasks");
+    s.press("enter");
+    s.press("down");
+    s.check("tasks");
+    s.press("x");
+    assert_eq!(s.asked("session.halt")[0]["agent"], "b");
+    s.on(end("b", false, "stopped by the user", 22_000));
+    s.check("tasks-stopped");
+    s.press("up enter");
+    s.check("tasks-open");
 }
 
 #[test]

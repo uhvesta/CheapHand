@@ -371,6 +371,7 @@ impl Screen {
             KeyCode::Down => m.step(false),
             KeyCode::Esc => self.chat.escape(),
             KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
+            KeyCode::Char('x' | 'X') if m.works => drop(self.chat.stop_chosen()),
             KeyCode::Tab if m.typed => self.chat.complete(),
             KeyCode::Tab if m.turn_size() => {}
             KeyCode::Tab if m.any_levels() => {

@@ -76,9 +76,15 @@ pub enum Pick {
     ServerLogin(String),
     ServerSwitch(String, bool),
     ServerTools(String),
-    Task(String),
-    TaskOutput(String),
-    Kill(String),
+    /// Opens the conversation of the sub-agent that this call started.
+    Agent(String),
+    /// Goes to a tool call that is at work.
+    Running(String),
+    /// Shows what a command in the background wrote.
+    Task {
+        id: String,
+        call: String,
+    },
     Schedule(Schedule),
     Unschedule(u64),
     /// Takes back what waits.
@@ -213,6 +219,10 @@ pub struct Menu {
     pub writes: String,
     /// It came from the list of the settings, and Escape goes back there.
     pub back: bool,
+    /// It lists what is at work, and changes with that. `x` stops the chosen one.
+    pub works: bool,
+    /// What the user stopped in it.
+    pub(crate) halted: Vec<Pick>,
 }
 
 impl Menu {
@@ -291,6 +301,18 @@ impl Menu {
     pub(crate) fn starting(mut self, fits: impl Fn(&Pick) -> bool) -> Self {
         self.at = self.items.iter().position(|i| fits(&i.pick)).unwrap_or(0);
         self
+    }
+
+    pub(crate) fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    /// Has these lines from now on, and stays at the one that is chosen.
+    pub(crate) fn renew(&mut self, items: Vec<Item>) {
+        let at = self.chosen().map(|i| i.pick.clone());
+        self.items = items;
+        let at = at.and_then(|p| self.items.iter().position(|i| i.pick == p));
+        self.at = at.unwrap_or(0);
     }
 
     /// The lines that go with what was typed.
@@ -427,12 +449,22 @@ impl Menu {
         let setting = |i: &Item| matches!(i.pick, Pick::Setting(_));
         let does = if self.has_sessions() {
             "opens it"
+        } else if self.works {
+            match self.chosen().map(|i| &i.pick) {
+                Some(Pick::Agent(_)) => "opens it, to see and talk to",
+                Some(Pick::Task { .. }) => "shows its output",
+                Some(Pick::Running(_)) => "goes to it",
+                _ => "opens it",
+            }
         } else if self.items.first().is_some_and(setting) {
             "changes it"
         } else {
             "picks"
         };
         out.push(("Enter", does));
+        if self.works && self.chosen().is_some_and(|i| !i.plain) {
+            out.push(("x", "stops it"));
+        }
         if self.has_sessions() {
             out.push(("Ctrl-T", "unread or read"));
         }

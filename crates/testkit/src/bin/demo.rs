@@ -133,6 +133,31 @@ fn script() -> Script {
         talk(bash("git diff origin/main...HEAD")),
         talk(says("Yes. It takes the coupon off once instead of twice, and a coupon worth more than the cart makes it 0.")),
     ])
+    // Sub-agents that go on once the turn is over.
+    .when("spawn a few", [
+        talk(call("agent", json!({"title": "Buy with a coupon", "agent": "tester", "background": true, "task": "Buy three things with a coupon, in /shop."})))
+            .and("agent", json!({"title": "Read the cart's code", "background": true, "task": "Read src/cart.rs and say what is odd."})),
+        talk(says("Two agents are at it now.")),
+        talk(says("Buying works. The cart takes the coupon off twice.")),
+    ])
+    // Two sub-agents and a command at work at once.
+    .when("try the shop out", [
+        talk(call("bash", json!({"command": "echo 'listening on :8080'; while :; do date +%T; sleep 1; done", "background": true})))
+            .and("agent", json!({"title": "Buy with a coupon", "agent": "tester", "model": "quick", "task": "Buy three things with a coupon, in /shop, and say what it cost.\nTry a coupon that is worth more than the cart as well."}))
+            .and("agent", json!({"title": "Read the cart's code", "model": "quick", "task": "Read src/cart.rs and say what is odd."})),
+        talk(says("Buying works, and the coupon was taken off twice.")),
+    ])
+    .when("Buy three things", [
+        helps(bash("sh test.sh | tail -3; sleep 25")).after(Duration::from_secs(3)),
+        helps(says("It cost 10 in place of 15.")).after(Duration::from_secs(20)),
+        helps(says("With no coupon it costs 20.")),
+    ])
+    .when("say what is odd", [
+        helps(call("read", json!({"path": "src/cart.rs"}))).after(Duration::from_secs(6)),
+        helps(bash("sleep 12")),
+        helps(says("The coupon is taken off twice.")).after(Duration::from_secs(4)),
+        helps(says("The second subtraction is one too many.")),
+    ])
     .when("look around", [
         talk(call("agent", json!({"task": "Find every place that uses the cart"}))),
         talk(says("The cart is used in two places.")),
@@ -170,6 +195,10 @@ async fn main() {
     w.write("work/src/coupon.rs", "pub struct Coupon(pub u32);\n");
     w.write("work/test.sh", TESTS);
     w.write("work/README.md", "# Shop\n");
+    let tester = "---\nname: tester\ndescription: Tries a program out the way a customer does\n---\nUse the program, and say what happens.\n";
+    w.write("home/agents/tester.md", tester);
+    let provider = json!({"type": "openai", "base_url": w.model.url, "wire_api": "completions", "api_key_env": "SCRIPTED_KEY", "models": ["scripted", "quick-2"]});
+    w.set("provider", provider);
     let work = w.path("work");
     let git = |args: &[&str]| {
         let mut c = std::process::Command::new("git");

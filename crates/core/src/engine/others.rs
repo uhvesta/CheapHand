@@ -15,6 +15,12 @@ impl Engine {
         let core = &self.core;
         let less =
             |r: &cheaphand_protocol::Rule| r.keep == Keep::Session && r.verdict != Verdict::Allow;
+        // One that is asked for brings the effort that it has by itself.
+        let (model, effort) = if spec.model.is_empty() {
+            (&core.model, core.effort.clone())
+        } else {
+            (&spec.model, String::new())
+        };
         let e = Errand {
             call: spec.call.clone(),
             to: Some(&spec.session)
@@ -23,8 +29,8 @@ impl Engine {
                 .unwrap_or_default(),
             text: spec.task.clone(),
             agent: spec.kind.clone(),
-            model: core.model.clone(),
-            effort: core.effort.clone(),
+            model: model.clone(),
+            effort,
             mode: core.mode,
             permissions: core.permissions,
             rules: core.rules.list().into_iter().filter(less).collect(),

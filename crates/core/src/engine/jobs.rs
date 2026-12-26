@@ -9,7 +9,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::Instant;
 
 use super::{Engine, Inbox};
-use crate::core::{JobDone, JobSpec, Runner, Started, Work};
+use crate::core::{BY_USER, JobDone, JobSpec, Runner, Started, Work};
 use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
 use crate::past::look;
@@ -386,9 +386,11 @@ impl Engine {
         }
     }
 
+    /// Ends one command, by its name in the background or by the call that runs it.
     pub(super) fn kill_task(&self, id: &str) {
-        for j in self.jobs.values().filter(|j| j.task.as_deref() == Some(id)) {
-            let _ = j.control.send(Control::Kill("ended by the user"));
+        let is = |j: &&Running| j.task.as_deref() == Some(id) || j.spec.call == id;
+        for j in self.jobs.values().filter(is) {
+            let _ = j.control.send(Control::Kill(BY_USER));
         }
     }
 
@@ -423,7 +425,7 @@ impl Engine {
     /// The user stopped the turn: everything ends but what is in the background.
     /// With `leave` the user's own commands go on.
     pub(super) async fn stop_all(&mut self, leave: bool) {
-        const WHY: &str = "stopped by the user";
+        const WHY: &str = BY_USER;
         // The sub-agents' turns stop before their commands, so no result starts a new step.
         self.stop_subs(WHY);
         // Those in the background go on, with their commands.
