@@ -104,9 +104,14 @@ fn proposal_of(p: Proposes) -> Result<Proposal, String> {
     Ok(p)
 }
 
-/// Whether every item would meet with it, so that going on with the next is of no use.
-fn stops_all(way: Way) -> bool {
-    !matches!(way, Way::None | Way::Compact)
+/// Whether every item would meet with it, so that going on with the next is of no use. What may be
+/// over by the next one is only taken for that when it comes `again`.
+fn stops_all(way: Way, again: bool) -> bool {
+    match way {
+        Way::Login | Way::Model => true,
+        Way::Retry => again,
+        Way::None | Way::Compact => false,
+    }
 }
 
 impl Hub {
@@ -659,6 +664,7 @@ impl Hub {
                 }
             }
             Event::Answer { text } if main => {
+                self.todo.failing = false;
                 self.todo.wrong.remove(&id);
                 self.todo.last.insert(id, text.clone());
             }
@@ -727,7 +733,8 @@ impl Hub {
 
     fn went_wrong(&mut self, id: u64, text: String, way: Way) {
         self.stand_still(id, WhyKind::Failed, text.clone());
-        if stops_all(way) {
+        let again = std::mem::replace(&mut self.todo.failing, way == Way::Retry);
+        if stops_all(way, again) {
             self.pause_todo(text);
         }
     }
@@ -868,11 +875,8 @@ mod tests {
 
     #[test]
     fn only_what_all_would_meet_stops_all() {
-        assert!(
-            [Way::Login, Way::Model, Way::Retry]
-                .into_iter()
-                .all(stops_all)
-        );
-        assert!(![Way::None, Way::Compact].into_iter().any(stops_all));
+        assert!(stops_all(Way::Login, false) && stops_all(Way::Model, false));
+        assert!(!stops_all(Way::Retry, false) && stops_all(Way::Retry, true));
+        assert!(!stops_all(Way::None, true) && !stops_all(Way::Compact, true));
     }
 }

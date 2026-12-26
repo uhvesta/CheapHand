@@ -31,6 +31,8 @@ pub(crate) struct Keeper {
     /// What went wrong last in the session of an item, and what its agent said last.
     pub wrong: HashMap<u64, (String, Way)>,
     pub last: HashMap<u64, String>,
+    /// The last one that failed may have met with what the next one would too.
+    pub failing: bool,
     /// What to say to items whose sessions are just closing.
     pub later: Vec<(u64, String)>,
     /// The environment of whoever had the agents run.
@@ -91,6 +93,7 @@ impl Keeper {
             nudged: HashSet::new(),
             wrong: HashMap::new(),
             last: HashMap::new(),
+            failing: false,
             later: Vec::new(),
             env,
             news: false,
