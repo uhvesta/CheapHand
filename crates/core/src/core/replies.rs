@@ -20,7 +20,6 @@ impl Core {
         }
     }
 
-    /// The session is open, or can't be opened.
     /// Says so, and where what was said is still to be read.
     fn cant_open(&self, why: &str, fx: &mut Fx) {
         let how = if self.resuming { "resumed" } else { "opened" };
@@ -35,6 +34,7 @@ impl Core {
         fx.error(text);
     }
 
+    /// The session is open, or can't be opened.
     pub fn opened(&mut self, r: Result<(), CantOpen>, fx: &mut Fx) {
         let why = match r {
             Ok(()) => {

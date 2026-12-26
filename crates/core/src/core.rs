@@ -958,8 +958,8 @@ impl Core {
         });
     }
 
-    /// Whether the session's folder is gone, or the conversation can't be kept, and then says so. One that was made for the session
-    /// is made again.
+    /// Whether the session's folder is gone, or the conversation can't be kept, and then says so. A
+    /// folder that was made for the session is made again.
     fn place_gone(&self, fx: &mut Fx) -> bool {
         if let Some((dir, why)) = &self.unkept
             && room_in(dir).is_err()

@@ -689,6 +689,7 @@ mod tests {
         fs::write(root.join("a"), "").unwrap();
         let here = Here {
             cwd: &root,
+            about: &root,
             home: t.path(),
             own: Path::new(""),
             path: "",
@@ -725,6 +726,7 @@ mod tests {
         fs::create_dir(home.join(".config")).unwrap();
         let here = Here {
             cwd: &home,
+            about: &home,
             home: &home,
             own: Path::new("/no"),
             path: "",
@@ -763,6 +765,7 @@ mod tests {
         }
         let here = Here {
             cwd: &root,
+            about: &root,
             home: &top,
             own: &own,
             path: "",

@@ -356,7 +356,7 @@ impl Rules {
             }
             let edits = matches!(permissions, Permissions::Edits | Permissions::Auto);
             let look = Look::default();
-            let inside = || shell::changes_inside(path, ground.here(&look), &ground.roots);
+            let inside = || shell::changes_inside(path, ground.here(&look, path), &ground.roots);
             if edits && mode != AgentMode::Plan && !secret && inside() {
                 return Judgement::Run;
             }
