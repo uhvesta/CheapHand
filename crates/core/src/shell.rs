@@ -601,6 +601,36 @@ pub(crate) fn unwrapped(words: &[Word]) -> &[Word] {
     }
 }
 
+/// What takes a script to another folder.
+const MOVERS: [&str; 3] = ["cd", "popd", "pushd"];
+
+/// Where a command takes the script that it is in, or `None` for one that takes it nowhere. The
+/// place itself is `None` where nobody can tell it: `cd -`, `popd` or `cd "$X"`.
+pub(crate) fn moves(c: &Simple) -> Option<Option<String>> {
+    let words = bared(c);
+    let (first, rest) = words.split_first()?;
+    let name = first.text.as_str();
+    if !MOVERS.contains(&name) {
+        return None;
+    }
+    let is_option = |w: &&Word| w.text.starts_with('-') && w.text != "--";
+    let options = rest.iter().take_while(is_option).count();
+    let known = rest[..options]
+        .iter()
+        .all(|o| ["-L", "-P", "-e"].contains(&o.text.as_str()));
+    let rest = &rest[options..];
+    let rest = match rest.first() {
+        Some(w) if w.text == "--" => &rest[1..],
+        _ => rest,
+    };
+    let to = match rest {
+        // `pushd +1` turns the folders it has.
+        [to] if known && name != "popd" && to.plain() && !to.text.starts_with(['-', '+']) => to,
+        _ => return Some(None),
+    };
+    Some(Some(to.text.clone()))
+}
+
 /// The start of a command that a rule can name, such as `git commit`: enough to say what it does.
 /// `None` where only the whole command would say so.
 pub(crate) fn stem(c: &Simple) -> Option<String> {
@@ -610,7 +640,8 @@ pub(crate) fn stem(c: &Simple) -> Option<String> {
         return None;
     }
     let short = short(name);
-    if RUNS_IF_TOLD.contains(&short) {
+    // What a rule let through is somewhere else after these.
+    if RUNS_IF_TOLD.contains(&short) || MOVERS.contains(&short) {
         return None;
     }
     if !WITH_SUBCOMMANDS.contains(&short) {
