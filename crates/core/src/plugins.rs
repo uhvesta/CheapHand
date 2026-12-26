@@ -23,6 +23,26 @@ pub struct AgentKind {
     pub model: String,
     pub prompt: String,
     pub path: PathBuf,
+    /// The MCP servers that its list of tools names, each with a tool or `*`. `None` without such a
+    /// list, or where all of them are on it.
+    pub servers: Option<Vec<(String, String)>>,
+}
+
+/// The MCP servers among the names of tools, as CheapHand, Copilot CLI and Claude Code write them.
+fn servers_among(tools: &[String]) -> Option<Vec<(String, String)>> {
+    let names = { tools.iter() }.flat_map(|t| t.split([',', ' ', '[', ']', '"', '\'']));
+    let names: Vec<_> = names.filter(|t| !t.is_empty()).collect();
+    if names.is_empty() || names.iter().any(|t| ["*", "mcp"].contains(t)) {
+        return None;
+    }
+    let one = |t: &&str| {
+        let (server, tool) = match t.strip_prefix("mcp__") {
+            Some(t) => t.split_once("__").unwrap_or((t, "*")),
+            None => t.split_once('/')?,
+        };
+        Some((server.to_owned(), tool.to_owned()))
+    };
+    Some(names.iter().filter_map(one).collect())
 }
 
 /// A message the user keeps in a Markdown file and sends as `/name`.
@@ -541,6 +561,7 @@ pub(crate) fn collect_agents(at: &Path, out: &mut Vec<AgentKind>) {
                 model,
                 prompt,
                 path,
+                servers: servers_among(&head.words("tools")),
             });
         }
     }
@@ -618,6 +639,27 @@ mod tests {
     }
 
     #[test]
+    fn the_servers_of_an_agent_are_those_its_tools_name() {
+        let of = |head: &str| {
+            let text = format!("---\n{head}\n---\n");
+            servers_among(&split_front(&text).unwrap().0.words("tools"))
+        };
+        let some = |all: &[(&str, &str)]| {
+            let own = |t: &(&str, &str)| (t.0.to_owned(), t.1.to_owned());
+            Some(all.iter().map(own).collect::<Vec<_>>())
+        };
+        for all in ["", "tools:", "tools: \"*\"", "tools: [read, mcp]"] {
+            assert_eq!(of(all), None, "{all}");
+        }
+        assert_eq!(of("tools: Read, Grep"), some(&[]));
+        assert_eq!(
+            of("tools: Read, mcp__docs__find, mcp__web"),
+            some(&[("docs", "find"), ("web", "*")])
+        );
+        assert_eq!(of("tools: [\"read\", \"docs/*\"]"), some(&[("docs", "*")]));
+    }
+
+    #[test]
     fn every_part_of_a_plugin_is_found() {
         let t = tempfile::tempdir().unwrap();
         put(
@@ -656,7 +698,8 @@ mod tests {
                 description: "reviews".into(),
                 model: String::new(),
                 prompt: "Look hard.".into(),
-                path: t.path().join("agents/review.md")
+                path: t.path().join("agents/review.md"),
+                servers: None,
             }
         );
         let root = t.path().display();

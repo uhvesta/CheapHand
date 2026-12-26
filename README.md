@@ -339,7 +339,7 @@ cheaphand sessions read 1a2b3c4d --all | rg tap           # all of it
 
 That holds for what goes through cheaphand. It doesn't hide anything: conversations are files under `~/.cheaphand/sessions`, which a command that may read your files can read too. The sandbox and a `deny` rule are what keep commands out.
 
-Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, `~/.claude/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
+Sub-agents call the MCP servers that run for your session, by its rules. Named sub-agents are Markdown files with a `name`, a `description`, perhaps a `model`, and their instructions as the text. One whose file has a list of `tools` gets of the servers only what is on it: `mcp` for all, `NAME/*` or `NAME/TOOL`, or `mcp__NAME__TOOL` as in Claude Code. They are found in `~/.cheaphand/agents`, `~/.copilot/agents`, `~/.claude/agents`, and in a project's `.cheaphand/agents`, `.github/agents` and `.claude/agents`. `"agents": false` in the settings takes the `agent` tool away. `cheaphand --agent NAME` or `/agents NAME` has the whole session follow a named agent's instructions.
 
 ## Skills, commands, hooks, MCP and instructions
 

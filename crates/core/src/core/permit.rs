@@ -512,6 +512,7 @@ impl Core {
         self.most.clone_from(&main.most);
         self.ground = main.ground.clone();
         self.locked |= main.locked;
+        self.servers.off.clone_from(&main.servers.off);
         self.judge_again(fx);
     }
 }

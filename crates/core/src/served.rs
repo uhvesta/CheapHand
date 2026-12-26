@@ -131,6 +131,23 @@ impl Served {
         self.runs == Runs::Shared && !self.setup.text("command").is_empty()
     }
 
+    /// The same with only those of its tools that are in `list` too, which names servers with a tool
+    /// or `*` each. `None` if none of it is there.
+    pub fn among(&self, list: &[(String, String)]) -> Option<Self> {
+        let named = list.iter().filter(|(server, _)| *server == self.name);
+        let named: Vec<_> = named.map(|(_, tool)| tool.clone()).collect();
+        let gets = if named.iter().any(|t| t == "*") {
+            self.gets.clone()
+        } else {
+            named.into_iter().filter(|t| self.may(t)).collect()
+        };
+        let gets = Some(gets).filter(|g| !g.is_empty())?;
+        Some(Self {
+            gets,
+            ..self.clone()
+        })
+    }
+
     pub fn may(&self, tool: &str) -> bool {
         self.gets.iter().any(|g| g == "*" || g == tool)
     }

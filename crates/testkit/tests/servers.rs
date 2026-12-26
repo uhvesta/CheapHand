@@ -764,3 +764,128 @@ async fn what_a_server_asks_for_is_filled_in() {
     s.turn("go").await;
     assert!(w.model.last("tool", None).contains("cancel"));
 }
+
+/// What a sub-agent is told before its task.
+const BELOW: &str = "You are a sub-agent.";
+
+/// They call what runs for the session that they are in, by its rules.
+#[tokio::test]
+async fn sub_agents_use_the_servers_of_their_session() {
+    let hand = |task: &str| call("agent", json!({"task": task}));
+    let mut w = world!(
+        Script::new([
+            adds("sums"),
+            hand("one").and("agent", json!({"task": "two"})),
+            says("both"),
+            hand("three"),
+            says("no")
+        ])
+        .when(
+            BELOW,
+            [
+                adds("sums"),
+                adds("sums"),
+                says("5"),
+                says("5"),
+                adds("sums"),
+                says("no")
+            ]
+        )
+    );
+    w.set("permissions", json!("ask"));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut s = w
+        .open_with(Start {
+            allow: vec!["sums/*".to_owned()],
+            ..w.begin()
+        })
+        .await;
+    until_known(&w, &mut s, "ran").await;
+    let before = starts(&w, "ran");
+    s.turn("add").await;
+    let below = || -> Vec<String> {
+        let asked = w.model.asked();
+        let all = asked.iter().map(ToString::to_string);
+        all.filter(|a| a.contains(BELOW)).collect()
+    };
+    let asked = below();
+    let results = asked.iter().filter(|a| a.contains("sum=5")).count();
+    assert_eq!(results, 2, "{}", s.told());
+    assert_eq!(starts(&w, "ran"), before + 1);
+    s.tell(Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "sums/add".to_owned(),
+        keep: Keep::Session,
+        remove: false,
+    });
+    s.turn("again").await;
+    let asked = below();
+    let last = asked.last().unwrap();
+    assert!(last.contains("three") && !last.contains("sum="), "{last}");
+}
+
+/// Two of them are at one server when their user stops all.
+#[tokio::test]
+async fn calls_of_sub_agents_are_called_off_together() {
+    let hangs = || of_server("sums", "add", json!({"a": 14, "b": 1}));
+    let two = call("agent", json!({"task": "one"})).and("agent", json!({"task": "two"}));
+    let mut w = world!(Script::new([two, adds("sums"), says("5")]).when(BELOW, [hangs(), hangs()]));
+    w.set("permissions", json!("all"));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
+    s.say("go");
+    for _ in 0..2 {
+        let calls = |e: &Event| matches!(e, Event::ToolStart { tool, .. } if tool.contains("add"));
+        s.until(calls).await;
+    }
+    // Both are there.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    s.tell(Command::Abort);
+    s.idle().await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    let on = notes(&s).iter().any(|n| n.contains("called off"));
+    assert!(!on, "{:?}", notes(&s));
+}
+
+/// Its file may name its tools, and then only those servers that are among them are there.
+#[tokio::test]
+async fn an_agent_has_the_servers_that_its_file_names() {
+    for (tools, has) in [
+        ("", true),
+        ("tools: Read, Bash", false),
+        ("tools: mcp__sums__add", true),
+    ] {
+        let mut w = world!(
+            Script::new([
+                call("agent", json!({"task": "add them", "agent": "helper"})),
+                says("done")
+            ])
+            .when(BELOW, [says("ok")])
+        );
+        w.write(
+            "home/agents/helper.md",
+            &format!("---\ndescription: helps\n{tools}\n---\nHelp."),
+        );
+        let def = sums(&w, "ran", "4");
+        w.set("mcp_servers", json!({"sums": def}));
+        let mut s = w.open().await;
+        until_known(&w, &mut s, "ran").await;
+        s.turn("go").await;
+        let asked = w.model.asked();
+        let is = |a: &&Value| a["messages"][0].to_string().contains(BELOW);
+        let below = asked
+            .iter()
+            .find(is)
+            .unwrap_or_else(|| panic!("{}", s.told()));
+        assert_eq!(
+            below["tools"].to_string().contains("sums"),
+            has,
+            "{tools}: {below}"
+        );
+    }
+}

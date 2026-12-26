@@ -146,6 +146,7 @@ impl Engine {
         self.keep_sub(s);
         let (client, home) = (self.client(), s.core.opts.home.clone());
         self.rests.forget(&who);
+        self.serving.remove(&who);
         // What its user said to it is theirs.
         let empty = s.failed && !s.said && !load_about(&home, &who).wrote;
         let busy = s.core.busy;

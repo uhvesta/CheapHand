@@ -1630,10 +1630,11 @@ impl Engine {
         };
         let child = core.opts.child;
         let off = core.servers.off.clone();
-        let mut servers = Vec::new();
-        if !child {
-            match core.tools.servers(&self.mcp, &off) {
-                Ok(m) => servers = served(&self.c.home, m, &self.env),
+        let servers = if child {
+            self.servers_below(who)
+        } else {
+            let mut servers = match core.tools.servers(&self.mcp, &off) {
+                Ok(m) => served(&self.c.home, m, &self.env),
                 Err(why) => {
                     let why = format!("The profile {} {why}.", core.profile_name());
                     let _ = self.inbox.send(Inbox::Opened {
@@ -1642,12 +1643,13 @@ impl Engine {
                     });
                     return;
                 }
-            }
+            };
             let own = runtimes_own(&self.c.home);
             if own.is_known() && core.tools.has_all_servers() {
                 servers.push(Arc::new(own));
             }
-        }
+            servers
+        };
         let mut mcp_off: Vec<_> = off.names.clone();
         if off.all {
             mcp_off.push(RUNTIMES_OWN.to_owned());

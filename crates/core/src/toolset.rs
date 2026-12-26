@@ -182,6 +182,11 @@ impl Toolset {
         &self.named
     }
 
+    /// The servers that it gets, each with a tool or `*`, or `None` for all.
+    pub fn served(&self) -> Option<&[(String, String)]> {
+        self.mcp.as_deref()
+    }
+
     /// The servers that it names one by one.
     pub fn named_servers(&self) -> Vec<&str> {
         let mut out: Vec<_> = { self.mcp.iter().flatten() }

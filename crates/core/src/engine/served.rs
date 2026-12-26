@@ -42,6 +42,18 @@ impl Engine {
         if servers.is_empty() || self.serving.contains_key(who) {
             return;
         }
+        let (inbox, to) = (self.inbox.clone(), who.to_owned());
+        let tell = Arc::new(move |news| {
+            let who = to.clone();
+            let _ = inbox.send(Inbox::Server { who, news });
+        });
+        if let Some(above) = self.above(who) {
+            if let Some(all) = self.serving.get(above) {
+                let new = all.below(who, servers, tell);
+                self.serving.insert(who.to_owned(), Arc::new(new));
+            }
+            return;
+        }
         let home = Home {
             runtimes: self.runtimes.clone(),
             needs: self.needs.clone(),
@@ -58,18 +70,42 @@ impl Engine {
                 ..setup.clone()
             },
         };
-        let (inbox, to) = (self.inbox.clone(), who.to_owned());
-        let tell = Arc::new(move |news| {
-            let who = to.clone();
-            let _ = inbox.send(Inbox::Server { who, news });
-        });
         let new = Serving::new(who, servers, home, tell, self.wanted.clone());
         self.serving.insert(who.to_owned(), Arc::new(new));
+    }
+
+    /// The session that a sub-agent was started by.
+    fn above(&self, who: &str) -> Option<&str> {
+        let sub = self.subs.iter().find(|s| s.core.session == who)?;
+        Some(&sub.parent)
+    }
+
+    /// The servers of a sub-agent: those that whoever started it has, as far as its profile and the
+    /// list of tools in its file let it.
+    pub(super) fn servers_below(&self, who: &str) -> Vec<Arc<Served>> {
+        let Some(sub) = self.subs.iter().find(|s| s.core.session == who) else {
+            return Vec::new();
+        };
+        let above = self.serving.get(&sub.parent).map(|all| all.servers());
+        let kind = self.kit.agents.iter().find(|k| k.name == sub.spec.kind);
+        let lists = [
+            sub.core.tools.served(),
+            kind.and_then(|k| k.servers.as_deref()),
+        ];
+        let narrow = |s: Arc<Served>| {
+            let mut lists = lists.iter().flatten();
+            lists.try_fold(s, |s, list| s.among(list).map(Arc::new))
+        };
+        above.into_iter().flatten().filter_map(narrow).collect()
     }
 
     /// The session is open: those begin that run from its beginning on, and one that never ran shows
     /// what it has.
     pub(super) fn begin_servers(&mut self, who: &str) {
+        // Whoever started a sub-agent did that.
+        if self.above(who).is_some() {
+            return;
+        }
         let (Some(all), Some(core)) = (self.serving.get(who).cloned(), self.core_of(who)) else {
             return;
         };
@@ -162,10 +198,13 @@ impl Engine {
     }
 
     pub(super) async fn server_news(&mut self, who: &str, news: News) {
+        // How they are is shown for all of them together.
+        let below = self.above(who).is_some();
+        let main = if below { &self.core.session } else { who }.to_owned();
         match news {
-            News::Is(is) => self.with(who, |c, _, fx| c.server_is(&is, fx)).await,
+            News::Is(is) => self.with(&main, |c, _, fx| c.server_is(&is, fx)).await,
             News::Has(name, tools) => {
-                self.with(who, |c, _, _| c.server_has(&name, tools)).await;
+                self.with(&main, |c, _, _| c.server_has(&name, tools)).await;
             }
             News::Waits(call, mut text) => {
                 if self.serves.get(&call).is_some_and(|s| !s.left) {
@@ -182,6 +221,9 @@ impl Engine {
 
     /// These are off from now on, and no others.
     pub(super) fn servers_are_off(&mut self, off: ServersOff) {
+        for s in &mut self.subs {
+            s.core.turn_off(off.clone());
+        }
         self.core.turn_off(off);
         for all in self.serving.values() {
             let (all, off) = (all.clone(), self.core.servers.off.clone());

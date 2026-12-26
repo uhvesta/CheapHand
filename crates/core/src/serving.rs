@@ -79,6 +79,8 @@ struct Caller {
     wanted: mpsc::UnboundedSender<(String, Wanted)>,
     /// Changes when its session calls off what it does.
     stops: watch::Receiver<u64>,
+    /// Its session waits no longer.
+    left: bool,
 }
 
 /// What a call of a tool gave: how it went, in the runtime's words, the text, and the pictures.
@@ -398,8 +400,8 @@ impl Home {
 struct One {
     /// With its tools as they are known by now.
     server: Mutex<Arc<Served>>,
-    /// Where it runs, once it does.
-    place: Turns<Option<Arc<Place>>>,
+    /// Where it runs, once it does. The sub-agents of a session use what runs for that.
+    place: Arc<Turns<Option<Arc<Place>>>>,
     /// The tools that the model has seen all of.
     seen: Mutex<HashSet<String>>,
 }
@@ -410,9 +412,26 @@ impl One {
     }
 }
 
+/// Calls off the calls of these sessions. That takes all there are, so it waits until nobody waits for
+/// any other.
+async fn call_off_in(p: &Place, theirs: impl Fn(&str) -> bool) {
+    let nobody_waits = {
+        let mut all = held(&p.callers);
+        for c in all.iter_mut().filter(|c| theirs(&c.who)) {
+            c.left = true;
+        }
+        !all.is_empty() && all.iter().all(|c| c.left)
+    };
+    if nobody_waits {
+        let _ = p.ask("abort", json!({})).await;
+    }
+}
+
 /// The servers of a session.
 pub(crate) struct Serving {
     who: String,
+    /// The sessions that use the same: the user's, and those of its sub-agents.
+    family: Arc<Mutex<HashSet<String>>>,
     all: Vec<Arc<One>>,
     home: Home,
     tell: Tell,
@@ -434,16 +453,41 @@ impl Serving {
         let one = |s: &Arc<Served>| {
             Arc::new(One {
                 server: Mutex::new(s.clone()),
-                place: Turns::default(),
+                place: Arc::default(),
                 seen: Mutex::default(),
             })
         };
         Self {
             who: who.to_owned(),
+            family: Arc::new(Mutex::new(HashSet::from([who.to_owned()]))),
             all: servers.iter().map(one).collect(),
             home,
             tell,
             wanted,
+            looks: Turns::default(),
+            over: watch::Sender::default(),
+            stops: watch::Sender::default(),
+        }
+    }
+
+    /// Those of `servers` for a sub-agent, which run where this session has them.
+    pub fn below(&self, who: &str, servers: &[Arc<Served>], tell: Tell) -> Self {
+        held(&self.family).insert(who.to_owned());
+        let place = |s: &Served| self.one(&s.name).map(|o| o.place.clone());
+        let one = |s: &Arc<Served>| {
+            Arc::new(One {
+                server: Mutex::new(s.clone()),
+                place: place(s).unwrap_or_default(),
+                seen: Mutex::default(),
+            })
+        };
+        Self {
+            who: who.to_owned(),
+            family: self.family.clone(),
+            all: servers.iter().map(one).collect(),
+            home: self.home.clone(),
+            tell,
+            wanted: self.wanted.clone(),
             looks: Turns::default(),
             over: watch::Sender::default(),
             stops: watch::Sender::default(),
@@ -619,8 +663,8 @@ impl Serving {
             if let Some(p) = one.place.lock().await.take() {
                 if s.is_shared() {
                     // It ends with the last that has it, which a call would keep it from.
-                    held(&p.callers).retain(|c| c.who != self.who);
-                    self.call_off_in(&p).await;
+                    let family = held(&self.family).clone();
+                    call_off_in(&p, |who| family.contains(who)).await;
                 } else {
                     p.stop(&s.name).await;
                 }
@@ -635,17 +679,9 @@ impl Serving {
         self.stops.send_modify(|n| *n += 1);
         for one in &self.all {
             let place = one.place.lock().await.clone();
-            if let Some(p) = place.filter(|p| !held(&p.callers).is_empty()) {
-                self.call_off_in(&p).await;
+            if let Some(p) = place {
+                call_off_in(&p, |who| who == self.who).await;
             }
-        }
-    }
-
-    async fn call_off_in(&self, p: &Place) {
-        let theirs = |c: &Caller| c.who != self.who;
-        let others = held(&p.callers).iter().any(theirs);
-        if !others {
-            let _ = p.ask("abort", json!({})).await;
         }
     }
 
@@ -732,6 +768,7 @@ impl Serving {
                 tell: self.tell.clone(),
                 wanted: self.wanted.clone(),
                 stops: stops.clone(),
+                left: false,
             };
             let given = match place.call(t.text("call"), args, caller).await {
                 Err(why) if place.is_over() => return Err(broke_off(&why)),
