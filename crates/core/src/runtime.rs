@@ -43,6 +43,8 @@ pub const RUNTIME_VERSION: &str = "2.0.16";
 const HELLO: Duration = Duration::from_secs(30);
 const GOODBYE: Duration = Duration::from_secs(3);
 /// How long after its last word its end may come.
+/// How old a folder has to be to be taken for one that is left over.
+const SETTLED: Duration = Duration::from_secs(60);
 const LAST_BREATH: Duration = Duration::from_secs(1);
 /// With more tools than this the model gets those of MCP servers by their names only, and a tool
 /// to look their schemas up with. Below it the look-up would cost more than it spares.
@@ -134,16 +136,36 @@ pub(crate) struct Runtime {
 
 /// A folder for what the runtime puts into the temporary one: it leaves an empty folder there each
 /// time it starts, and never takes it away. This one goes with it. Programs that the runtime starts
-/// get the user's own, see [`own_temp`].
-struct Temp(PathBuf);
+/// get the user's own, see [`own_temp`]. It is locked for as long as its owner lives.
+struct Temp(PathBuf, #[expect(dead_code)] File);
+
+/// What the names of those begin with.
+const TEMP: &str = "cheaphand-rt-";
 
 impl Temp {
     fn new(env: &Env) -> Option<Self> {
         let name = Uuid::new_v4().simple().to_string();
-        let at = temp_of(env).join(format!("cheaphand-{}", &name[..12]));
+        let at = temp_of(env).join(format!("{TEMP}{}", &name[..12]));
         let mut only_mine = std::fs::DirBuilder::new();
         // It has to be a new one, and nobody else's.
-        only_mine.mode(0o700).create(&at).ok().map(|()| Self(at))
+        only_mine.mode(0o700).create(&at).ok()?;
+        let lock = File::open(&at).ok()?;
+        let _ = lock.try_lock();
+        Some(Self(at, lock))
+    }
+}
+
+/// Takes away those in `dir` that a server or a `cheaphand -p` left when it was killed.
+pub(crate) fn sweep_temp(dir: &Path) {
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for e in all.filter(|e| e.file_name().to_string_lossy().starts_with(TEMP)) {
+        let old = |m: std::fs::Metadata| Some(m.modified().ok()?.elapsed().ok()? > SETTLED);
+        // Between its making and its lock it is nobody's.
+        if e.metadata().ok().and_then(old) == Some(true)
+            && File::open(e.path()).is_ok_and(|f| f.try_lock().is_ok())
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
     }
 }
 
