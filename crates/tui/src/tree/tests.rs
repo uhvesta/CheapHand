@@ -1172,3 +1172,16 @@ fn thousands_of_sessions_are_drawn_and_gone_through_at_once() {
         assert!(took.as_millis() < 5, "{took:?}");
     }
 }
+
+#[test]
+fn one_that_stopped_too_early_goes_on() {
+    let mut t = T::shop();
+    t.turns("Refunds", |i| {
+        i.why.as_mut().unwrap().kind = WhyKind::Stopped;
+    });
+    t.go_to("Refunds");
+    assert!(t.has("s go on") && !t.has("n not yet"));
+    t.press(KeyCode::Enter);
+    t.click("[Go on]");
+    assert_eq!(t.last("intents.start")["session"], "Refunds");
+}

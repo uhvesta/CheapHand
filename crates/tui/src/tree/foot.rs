@@ -169,6 +169,7 @@ impl Planner {
             Stage::Open if i.draft && !i.text.is_empty() => Some((c('r'), "Ready")),
             Stage::Open if self.tree.all.may_start(&i.id) => Some((c('s'), "Start")),
             Stage::Working => Some((c('s'), "Stop")),
+            Stage::NeedsYou if why.is_some_and(broke_off) => Some((c('s'), "Go on")),
             Stage::NeedsYou if why.is_some_and(|w| !is_asked(w)) => {
                 Some((c('y'), "Yes, it's done"))
             }
@@ -298,11 +299,19 @@ pub(super) const fn is_asked(k: WhyKind) -> bool {
     matches!(k, WhyKind::Question | WhyKind::Permission)
 }
 
+/// Whether its agent ended before the work did.
+const fn broke_off(k: WhyKind) -> bool {
+    matches!(k, WhyKind::Stopped | WhyKind::Failed)
+}
+
 /// The keys that say whether an intent is done.
 fn judging_keys(k: WhyKind, out: &mut Vec<Key>) {
+    if broke_off(k) {
+        out.push(key(c('s'), "s", "go on"));
+    }
     if !is_asked(k) {
         out.push(key(c('y'), "y", "yes, it's done"));
-        if k != WhyKind::AllDone {
+        if k != WhyKind::AllDone && !broke_off(k) {
             out.push(key(c('n'), "n", "not yet"));
         }
     }
