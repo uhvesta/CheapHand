@@ -8,7 +8,7 @@ use cheaphand_protocol::{
     SessionList, Stage, Waiting, Why, WhyKind,
 };
 use cheaphand_text::plural;
-use cheaphand_view::intents::{AT_ONCE, IntentAsk, Row, Tree, Wish, title_of};
+use cheaphand_view::intents::{AT_ONCE, IntentAsk, Row, Tree, Wish, run_line, title_of};
 use cheaphand_view::{Ask, Chat, Effect};
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -107,8 +107,9 @@ pub(crate) struct Planner {
     tree: Tree,
     /// The sessions beside those with an intent, as the server listed them last.
     sessions: Vec<SessionEntry>,
-    /// The lines of the tree that show, as they were last laid out.
+    /// The lines of the tree that show, as they were last laid out, and what is said over them.
     rows: Vec<Row>,
+    runs: String,
     /// The chosen line stands for the hand-offs that are done under `tree.at`.
     through: bool,
     view: View,
@@ -169,6 +170,7 @@ impl Planner {
             tree: Tree::default(),
             sessions: Vec::new(),
             rows: Vec::new(),
+            runs: String::new(),
             through: false,
             view: View::Shut,
             of: String::new(),
@@ -642,6 +644,13 @@ impl Planner {
 
     /// Lays the tree out anew after something in it changed.
     fn lay(&mut self) {
+        let t = &self.tree.all;
+        // How many are at work stands in the head already.
+        self.runs = if t.ready() > 0 || !t.paused.is_empty() {
+            run_line(t)
+        } else {
+            String::new()
+        };
         let words = self.sought();
         self.rows = if words.is_empty() {
             self.tree.rows()
@@ -975,6 +984,7 @@ impl Planner {
     fn turn_run(&mut self, on: bool) {
         self.tree.all.run = on;
         self.tree.all.paused.clear();
+        self.lay();
         let env = self.env.clone();
         self.ask(IntentAsk::Run { on, env });
     }

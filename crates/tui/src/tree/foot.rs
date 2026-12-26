@@ -237,7 +237,7 @@ impl Planner {
         };
         // A short one stands beside it.
         if !text.contains('\n') && width_of(&head) + width_of(text) < inner {
-            l.add(format!(" {text}"), TEXT);
+            l.add(format!("  {text}"), TEXT);
             p.lines.push(l);
         } else {
             p.lines.push(l);

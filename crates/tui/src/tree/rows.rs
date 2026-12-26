@@ -1,7 +1,7 @@
 //! The tree as it is drawn.
 
 use cheaphand_protocol::{Intent, SessionEntry, WhyKind};
-use cheaphand_view::intents::{AT_ONCE, Mark, Row, Tree, is_through, run_line};
+use cheaphand_view::intents::{AT_ONCE, Mark, Row, Tree, is_through};
 use crossterm::event::KeyCode;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
@@ -175,16 +175,11 @@ impl Planner {
         press(&mut l, "[−]", '-', if least { FAINT } else { ACCENT });
         l.add(format!(" {} at once ", t.at_once.max(1)), TEXT);
         press(&mut l, "[+]", '+', ACCENT);
-        // How many work stands in the head already.
-        let says = if t.ready() > 0 || !t.paused.is_empty() {
-            run_line(t)
-        } else {
-            String::new()
-        };
+        let says = &self.runs;
         if !says.is_empty() {
             let look = if t.paused.is_empty() { QUIET } else { WARN };
             let room = width.saturating_sub(l.width() + 3);
-            l.add(format!("  {}", fit(&says, room)), look);
+            l.add(format!("  {}", fit(says, room)), look);
         }
         // What the number means stands beside it, or else below it.
         if l.width() + width_of(AT_ONCE) + 4 <= width {

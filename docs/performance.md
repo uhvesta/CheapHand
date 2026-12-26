@@ -33,6 +33,7 @@ In a session of 1,000 turns:
 | Looking for a word | 100 ms | 7 ms |
 | Drawing after a line of a long piece of code, in its colors | 2 ms | 0.2 ms |
 | Opening a file of 100,000 lines, of which the last 2,000 show | 60 ms | 34 ms |
+| A key in the tree of 5,000 sessions | 5 ms | 0.2 ms |
 
 A piece of a long answer costs what a piece of a short one does, which has a test of its own. Only a block that isn't finished is laid out anew with each piece, so one of thousands of lines of code gets fewer pictures a second: drawing takes a fifth of the time at most, and a key still shows at once. Every picture goes to the terminal as one piece, changes only the cells that differ and never empties the window first, so nothing flickers in a terminal that knows synchronized output, and hardly in others.
 
