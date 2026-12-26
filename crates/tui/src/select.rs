@@ -120,8 +120,9 @@ impl Selection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     Choice(usize),
-    /// Whether what is picked is for all new sessions too.
-    Both,
+    /// What can be set on the chosen line of a list.
+    Level(usize),
+    Size(usize),
     Answer(usize),
     Down,
     /// What is done with the pasted text that is open.
@@ -243,7 +244,7 @@ impl Screen {
             what: self.target(col, row),
             question: asked(&self.chat),
         });
-        let (input, first, width) = self.input;
+        let input = self.input;
         if row < self.page && self.total > 0 {
             let p = self.point(col, row);
             let unit = self.unit_of_press(col, row);
@@ -259,9 +260,10 @@ impl Screen {
                 row,
                 col,
             });
-        } else if row >= input && self.target(col, row).is_none() && !self.editor.is_empty() {
+        } else if row >= input.row && self.target(col, row).is_none() && !self.editor.is_empty() {
+            let row = row - input.row + input.first;
             self.editor
-                .click(row - input + first, col.saturating_sub(2), width);
+                .click(row, col.saturating_sub(input.col), input.width);
             let at = self.editor.caret();
             let on = self.chat.pastes().spans(self.editor.text()).into_iter();
             let mut on = on.filter(|(r, _)| r.contains(&at));
@@ -448,9 +450,14 @@ impl Screen {
                     self.chat.choose();
                 }
             }
-            Some(Target::Both) => {
+            Some(Target::Level(n)) => {
                 if let Some(m) = &mut self.chat.menu {
-                    m.turn_both();
+                    m.set_level(m.at, n);
+                }
+            }
+            Some(Target::Size(n)) => {
+                if let Some(m) = &mut self.chat.menu {
+                    m.set_size(m.at, n);
                 }
             }
             Some(Target::Down) => self.up = 0,
@@ -459,9 +466,7 @@ impl Screen {
             Some(Target::Close) => {
                 self.chat.close_paste();
             }
-            Some(Target::Answer(i))
-                if p.question == asked(&self.chat) && self.editor.is_empty() =>
-            {
+            Some(Target::Answer(i)) if p.question == asked(&self.chat) => {
                 self.chat.answer(i);
             }
             _ => {}

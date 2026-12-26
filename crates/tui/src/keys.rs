@@ -122,7 +122,11 @@ impl Screen {
                 return Act::Nothing;
             }
             KeyCode::BackTab => {
-                self.chat.next_mode();
+                if !self.chat.answers_now() {
+                    self.chat.next_mode();
+                } else if !self.chat.allow_edits() {
+                    self.chat.step_answer(true);
+                }
                 return Act::Nothing;
             }
             KeyCode::Home if ctrl => {
@@ -146,13 +150,17 @@ impl Screen {
         if self.chat.menu.is_some() && self.menu_key(k) {
             return Act::Nothing;
         }
+        if self.chat.answers_now() && !alt && self.answer_key(k) {
+            return Act::Nothing;
+        }
         if self.editor.is_empty() && !alt && self.empty_key(k) {
             return Act::Nothing;
         }
         if k.code == KeyCode::Tab && self.chat.open_paste_here() {
             return Act::Nothing;
         }
-        if self.chat.setting("editor_mode") == "vim" && !alt && self.vim_key(k) {
+        let vim = self.chat.setting("editor_mode") == "vim" && !self.chat.answers_now();
+        if vim && !alt && self.vim_key(k) {
             return Act::Nothing;
         }
         self.edit(k, ctrl, alt);
@@ -193,7 +201,7 @@ impl Screen {
     }
 
     fn vim_key(&mut self, k: KeyEvent) -> bool {
-        match self.vim.key(k, &mut self.editor, self.input.2) {
+        match self.vim.key(k, &mut self.editor, self.input.width) {
             Went::Past => return false,
             Went::History { up } => {
                 self.chat.recall(up);
@@ -250,8 +258,21 @@ impl Screen {
             KeyCode::Esc => self.chat.escape(),
             KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
             KeyCode::Tab if m.typed => self.chat.complete(),
-            KeyCode::Tab if m.turn_both() => {}
+            KeyCode::Tab if m.turn_size() => {}
+            KeyCode::Tab if m.any_levels() => {
+                if let Some(i) = m.chosen() {
+                    let text = format!("{} has one size of context.", i.label);
+                    self.chat.flash(text);
+                }
+            }
             KeyCode::Tab => m.step(false),
+            // As a switch, where nothing is looked for yet.
+            KeyCode::Char(' ')
+                if m.sought.as_deref() == Some("")
+                    && matches!(m.chosen().map(|i| &i.pick), Some(Pick::Setting(_))) =>
+            {
+                self.chat.choose();
+            }
             KeyCode::Left if m.turn(true) => {}
             KeyCode::Right if m.turn(false) => {}
             KeyCode::Char(c) if m.seek(Some(c)) => {}
@@ -289,13 +310,30 @@ impl Screen {
             (KeyCode::Char('?'), _) if self.chat.questions.is_empty() && !self.vim.normal => {
                 self.shows_keys = true;
             }
-            _ if self.chat.questions.is_empty() => return false,
-            (KeyCode::Up, None) => self.chat.step_answer(true),
-            (KeyCode::Down, None) => self.chat.step_answer(false),
-            (KeyCode::Enter, None) => {
-                self.chat.answer(self.chat.answer_at);
+            _ => return false,
+        }
+        true
+    }
+
+    /// A key while a question is in view. `false` when it is for what is written with an answer.
+    fn answer_key(&mut self, k: KeyEvent) -> bool {
+        let (writes, empty) = (self.chat.amends(), self.editor.is_empty());
+        self.cursor = None;
+        match k.code {
+            KeyCode::Up | KeyCode::Down => {
+                let up = k.code == KeyCode::Up;
+                if empty || !self.editor.vertical(up, self.input.width) {
+                    self.chat.step_answer(up);
+                }
             }
-            (KeyCode::Char(c), _) => return self.chat.answer_key(c),
+            KeyCode::Tab => self.chat.amend(),
+            KeyCode::Enter if k.modifiers.is_empty() && (empty || !writes) => self.submit(false),
+            KeyCode::Left | KeyCode::Right if !writes => {
+                self.chat.turn_answer(k.code == KeyCode::Left);
+            }
+            KeyCode::Backspace if empty => self.chat.no_words(),
+            // Only a digit and Enter answer.
+            KeyCode::Char(c) if !writes && empty => return self.chat.answer_key(c) || c == ' ',
             _ => return false,
         }
         true
@@ -310,7 +348,7 @@ impl Screen {
 
     /// A key for the message box.
     fn edit(&mut self, k: KeyEvent, ctrl: bool, alt: bool) {
-        let width = self.input.2;
+        let width = self.input.width;
         let e = &mut self.editor;
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         match k.code {

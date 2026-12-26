@@ -27,7 +27,7 @@ fn grow(output: &mut String, text: &str) {
 
 /// Whether what happened did so in a chat of another kind, which answers a comment, and in no
 /// sub-agent.
-fn is_chat(id: &str) -> bool {
+pub(super) fn is_chat(id: &str) -> bool {
     id.starts_with('@')
 }
 
@@ -542,7 +542,7 @@ impl Chat {
                     &text,
                 );
             }
-            Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
+            Event::Answered { id, .. } => drop(self.take_question(&id)),
             Event::Usage {
                 context,
                 limit,
@@ -585,8 +585,10 @@ impl Chat {
             Event::Mode { mode, permissions } => self.mode_is(mode, permissions),
             Event::Rules { list } => {
                 self.rules = list;
-                if self.shows.take_if(|s| *s == Shows::Rules).is_some() {
+                if self.shows.take_if(|s| *s == Shows::Permissions).is_some() {
                     self.offer_permissions();
+                } else if self.shows.take_if(|s| *s == Shows::Rules).is_some() {
+                    self.offer_rules();
                 }
             }
             Event::Goal {
@@ -758,7 +760,7 @@ impl Chat {
                 self.busy = false;
                 self.ready = false;
                 self.compacting = false;
-                self.questions.clear();
+                self.nothing_asked();
                 self.way_changes();
                 // An error may have said what to do.
                 if self.way.is_none() {
@@ -836,9 +838,7 @@ impl Chat {
         }
         self.busy = false;
         self.compacting = false;
-        // A chat that answers a comment goes on by itself.
-        self.questions
-            .retain(|q| q.agent.as_deref().is_some_and(is_chat));
+        self.nothing_asked();
         if !aborted {
             self.over();
         }
@@ -905,11 +905,11 @@ impl Chat {
             });
         }
         if permissions != self.permissions {
-            let was = std::mem::replace(&mut self.permissions, permissions);
+            self.permissions = permissions;
             if permissions == Permissions::All {
-                self.note("Everything runs without asking now, as you. /permissions ask changes that back.");
-            } else if was == Permissions::All {
-                self.note(format!("{}: {}.", permissions.label(), permissions.about()));
+                self.note(
+                    "Everything runs without asking now, as you. /allow off goes back to asking.",
+                );
             } else {
                 self.flash(format!("{}: {}.", permissions.label(), permissions.about()));
             }

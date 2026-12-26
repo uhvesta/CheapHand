@@ -45,7 +45,7 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 
 ## How it works on a task
 
-Shift-Tab or `/mode` switches between three ways of working, and the last line of the window says when it is another than chat:
+Shift-Tab or `/mode` switches between three ways of working, and the last line of the window always says which it is:
 
 - **chat** does what you ask, and stops.
 - **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.
@@ -57,17 +57,19 @@ Meanwhile you can steer: a message sent while it works reaches it at its next st
 
 ## What runs without asking
 
-Ctrl-P switches the mode, `/permissions` lists them, and commands and settings take the short word. The last line of the window says when it is another than the first:
+Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, `/allow edits` or `/allow off` goes to one at once. The last line of the window always says which it is. It is for this session; what new ones begin with is in `/settings`:
 
 | Mode | Word | Runs without asking |
 |---|---|---|
 | Asks first | `ask` | Commands that only read |
 | Edits run | `edits` | Also commands that only change files in the project |
 | Auto-approve | `auto` | What a second look by a model finds to be what you asked for. The rest is asked about |
-| Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/yolo`), and shows for as long as it is on |
+| Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/allow all`, `/yolo`), and shows for as long as it is on |
 | Never asks | `never` | What would need a question is refused, for runs with nobody there |
 
-Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask bash(git push:*)`, `/deny bash(rm:*)`. They hold for the session, or with `project` or `everywhere` before the rule from now on. A question offers the rule that would let the command through, for this session or for good: in a repository or folder of yours that is there, and in a folder that was made for the session it is everywhere, since the next session has another one. One about a change to files offers to let edits run for the rest of the session. What you allow for a session still holds when you come back to it. A chat beside a session starts with the session's mode. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
+A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run.
+
+What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
 
@@ -79,7 +81,9 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this repository or folder from now on, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why; the last line says what Enter will do |
+| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
+| Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
+| Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Ctrl-Q | Send once the turn is over. Up takes it back |
@@ -127,7 +131,8 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Shift-M | The model |
 | Ctrl-F | Finds words in the conversation |
 | Ctrl-Shift-B | Puts the command that runs into the background |
-| Y, A, P, N | Answer a question while nothing is written; so do its numbers, or Up, Down and Enter |
+| 1, 2, 3 | Answer a question, and so do Up, Down and Enter. Tab adds words, Left and Right say for how long it holds |
+| Left, Right, Tab | In the list of models: how hard it thinks, and how much context it gets |
 | **Around** |  |
 | Ctrl-K | Goes to a session, a review, a command or a setting |
 | Ctrl-N, Ctrl-O | A new session, or one in another folder |
@@ -148,7 +153,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-<code>&#96;</code> | A terminal in the session's folder |
 | Ctrl-Shift-U | Marks the session as unread |
 
-On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll. `/help` shows all this in the window.
+On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll; the box at its top looks through all of them. `/help` shows all this in the window.
 
 ## Going back, branching off and summing up
 
@@ -279,7 +284,7 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 
 ## Settings
 
-`/settings` shows them all and changes them, with the keys or the mouse. In the desktop window it is a page with the common ones first and the rest under More settings. When you pick a model with `/model`, Tab makes it the one of all new sessions too, and so it does in `/permissions`; Left and Right set the effort; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
+`/settings` shows them all and changes them, with the keys or the mouse. In the desktop window it is a page with the common ones first and the rest under More settings. The first ones are what new sessions begin with: the model, how hard it thinks, its context, and what runs without asking. `/model`, `/effort` and `/allow` are about the session you are in and change none of that. `/settings KEY VALUE` changes one at once. In a shell:
 
 ```sh
 cheaphand config                 # every setting, its value and what it is for

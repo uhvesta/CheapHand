@@ -44,6 +44,15 @@ fn setting(key: &str, value: &str, about: &str) -> SettingView {
     }
 }
 
+/// One that is as it is by itself.
+fn unset(key: &str, kind: SettingKind, value: &str) -> SettingView {
+    SettingView {
+        kind,
+        set: false,
+        ..setting(key, value, &format!("About {key}."))
+    }
+}
+
 impl T {
     /// A setting as the server gives it.
     fn set(&mut self, key: &str, value: &str) {
@@ -107,7 +116,16 @@ impl T {
                                 settings: vec![
                                     setting("model", "", "The model new sessions use."),
                                     setting("compact_at", "60%", "How full the context may get before it is summarized: a share such as 60%, or tokens such as 400k."),
-                                    setting("theme", "auto", "The colors."),
+                                    unset("theme", SettingKind::Text, "auto"),
+                                    unset("effort", SettingKind::Text, ""),
+                                    setting("permissions", "edits", "What runs without asking."),
+                                    unset("mode", SettingKind::Text, "chat"),
+                                    unset("show_credits", SettingKind::Flag, "false"),
+                                    unset("compact", SettingKind::Flag, "true"),
+                                    unset("sandbox", SettingKind::Flag, "false"),
+                                    unset("side_model", SettingKind::Text, ""),
+                                    unset("goal_turns", SettingKind::Number, "50"),
+                                    unset("skill_dirs", SettingKind::List, ""),
                                 ],
                             })
                             .unwrap()
@@ -384,11 +402,17 @@ fn a_command_that_waits() {
     t.s.chat.now += 1000;
     t.press(KeyCode::Down);
     t.check("a permission, the second answer");
-    // What is typed doesn't answer it once there is a word in the box.
-    t.write("Do not");
+    // Words go along with a yes, too.
+    t.press(KeyCode::Tab);
+    t.check("a permission, with words for a yes");
+    t.press(KeyCode::Esc);
+    // What is typed answers nothing by itself, whatever it begins with.
+    t.write("please don't, build it anew");
     assert_eq!(t.s.chat.questions.len(), 1);
+    t.check("a permission, with words for a no");
     t.press(KeyCode::Enter);
-    assert_eq!(t.asked.last().unwrap().1["feedback"], "Do not");
+    let feedback = "please don't, build it anew";
+    assert_eq!(t.asked.last().unwrap().1["feedback"], feedback);
     t.check("a refusal");
 }
 
@@ -411,7 +435,7 @@ fn every_answer_is_in_view_in_a_small_window() {
     t.size = (40, 16);
     t.check("a long command in a small window");
     t.s.chat.now += 1000;
-    let row = t.row_with("n No");
+    let row = t.row_with("3. No");
     t.click(4, row);
     assert_eq!(t.asked.last().unwrap().1["decision"], "deny");
 }
@@ -436,8 +460,13 @@ fn a_question_of_the_models() {
     ]);
     t.check("a question");
     t.s.chat.now += 1000;
-    t.press(KeyCode::Char('2'));
+    t.press(KeyCode::Char('3'));
+    t.write("2 files");
+    t.check("a question, answered in own words");
+    t.press(KeyCode::Up);
+    t.press(KeyCode::Enter);
     assert_eq!(t.asked.last().unwrap().1["text"], "Postgres");
+    assert_eq!(t.s.editor.text(), "");
 }
 
 #[test]
@@ -633,8 +662,21 @@ fn settings_and_models() {
     t.say("/settings");
     t.press(KeyCode::Down);
     t.check("settings");
-    t.write("the");
+    t.write("side");
     t.check("settings, looked through");
+    t.press(KeyCode::Backspace);
+    for _ in 0..3 {
+        t.press(KeyCode::Backspace);
+    }
+    t.write("goal");
+    t.press(KeyCode::Enter);
+    t.check("a setting that is written");
+    t.write("0");
+    t.press(KeyCode::Enter);
+    let set = json!({"key": "goal_turns", "value": "500"});
+    assert!(t.asked.iter().any(|a| a.1 == set), "{:?}", t.asked);
+    // The list is back, and Escape leaves it.
+    assert!(t.s.chat.menu.is_some());
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: String::new(),
@@ -660,6 +702,7 @@ fn settings_and_models() {
                 name: "Deep".into(),
                 context: 400_000,
                 cost: "3x".into(),
+                long: 2_000_000,
                 efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
                 effort: "medium".into(),
                 ..ModelInfo::default()
@@ -682,7 +725,7 @@ fn settings_and_models() {
     t.write("deep");
     t.press(KeyCode::Right);
     t.press(KeyCode::Tab);
-    t.check("a model with how hard it thinks, for all new sessions");
+    t.check("a model with how hard it thinks and how much it holds");
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: "You're not signed in yet. Sign in with /login.".into(),
@@ -1049,20 +1092,20 @@ fn text_holds_still_while_it_is_selected() {
     let mut t = T::new();
     let mut text = numbered(60);
     t.on(Event::Delta { text: text.clone() });
-    let row = t.row_with("Line 50 ");
+    let row = t.row_with("Line 51 ");
     t.mouse(MouseEventKind::Down(LEFT), 2, row);
     for i in 61..90 {
         let more = format!("\n\nLine {i} of it.");
         text.push_str(&more);
         t.on(Event::Delta { text: more });
-        assert_eq!(t.row_with("Line 50 "), row);
+        assert_eq!(t.row_with("Line 51 "), row);
     }
     t.mouse(MouseEventKind::Drag(LEFT), 71, row + 4);
     t.on(Event::Answer { text });
     t.mouse(MouseEventKind::Up(LEFT), 71, row + 4);
     assert_eq!(
         t.copied.pop().unwrap(),
-        "Line 50 of it.\n\nLine 51 of it.\n\nLine 52 of it."
+        "Line 51 of it.\n\nLine 52 of it.\n\nLine 53 of it."
     );
     // Then it goes along with what is written again.
     t.row_with("Line 89 ");
@@ -1324,7 +1367,7 @@ fn the_message_box_takes_vims_keys_where_they_are_wanted() {
     });
     t.draw();
     t.s.chat.now += 5000;
-    t.press(KeyCode::Char('y'));
+    t.press(KeyCode::Char('1'));
     assert!(
         t.asked.iter().any(|(m, _)| m == "session.answer"),
         "{:?}",
@@ -1462,3 +1505,4 @@ fn a_long_session_stays_quick() {
     });
     assert!(slow.is_empty(), "{slow:?}");
 }
+

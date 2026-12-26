@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
-use cheaphand_view::{Asked, Chat, Item, Menu, Pick, Subject, plain_command};
+use cheaphand_view::{Asked, Chat, Choice, Item, Menu, Pick, Subject, plain_command};
 use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
@@ -319,7 +319,7 @@ impl Shell {
     pub(super) fn how_it_runs(&self, c: &Chat, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
         let open = |fits: fn(&Pick) -> bool| {
-            let m = c.menu.as_ref().filter(|m| m.both.is_some());
+            let m = c.menu.as_ref().filter(|m| !m.typed);
             m.is_some_and(|m| m.chosen().is_some_and(|i| fits(&i.pick)))
         };
         let click = |open: bool, line: &str| {
@@ -330,14 +330,11 @@ impl Shell {
             }
         };
         let runs = click(
-            open(|p| matches!(p, Pick::Permissions(_) | Pick::Rule(_))),
+            open(|p| matches!(p, Pick::Permissions(_) | Pick::Rules | Pick::Rule(_))),
             "permissions",
         );
-        let models = click(
-            open(|p| matches!(p, Pick::Model(_) | Pick::Setting(_))),
-            "model",
-        );
-        let text = crate::settings::runs(c.permissions);
+        let models = click(open(|p| matches!(p, Pick::Model(_))), "model");
+        let text = cheaphand_view::settings::runs(c.permissions);
         let color = match c.permissions {
             Permissions::Ask => l.quiet,
             Permissions::Auto | Permissions::All => l.warn,
@@ -441,59 +438,16 @@ impl Shell {
             .chain(m.about.iter().map(String::as_str))
             .map(|a| plain_command(a).replace('\n', "↵"))
             .collect();
-        let both = m.both.map(|on| {
-            div()
-                .id("for-all")
-                .mt_1()
-                .px_3()
-                .py(px(7.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .border_t_1()
-                .border_color(l.line)
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .hover(move |s| s.bg(l.hover))
-                .on_click(self.does(Do::Both, cx))
-                .child(
-                    div()
-                        .size(px(14.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(if on { l.accent } else { l.faint })
-                        .when(on, |e| {
-                            e.bg(l.accent)
-                                .child(icon("check", 10.).text_color(l.on_accent))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .child(format!("Use for all new {}", m.whom)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(l.faint)
-                        .child(m.others.clone()),
-                )
-        });
         self.card()
             // One that opens from the message box is no wider than it has to be.
-            .when(m.both.is_some(), |e| e.max_w(px(560.)))
+            .when(!m.typed && m.any_levels(), |e| e.max_w(px(640.)))
             .when(!m.typed, |e| {
                 e.key_context("Picker").track_focus(&self.picker)
             })
             .py_1()
             .children(head)
             .child(rows)
-            .when(n == 0, |e| {
+            .when(n == 0 && m.writes.is_empty() && !m.typed, |e| {
                 e.child(
                     div()
                         .px_3()
@@ -503,7 +457,6 @@ impl Shell {
                         .child("Nothing fits."),
                 )
             })
-            .children(both)
             .when(!words.is_empty(), |e| {
                 e.child(
                     div()
@@ -518,6 +471,7 @@ impl Shell {
                         .children(words),
                 )
             })
+            .when(!m.typed, |e| e.child(self.key_line(m.keys())))
             .into_any_element()
     }
 
@@ -529,28 +483,35 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let l = self.look;
-        // How hard a model thinks is set on its line, which shows that once it is looked at.
-        let levels = (item.levels.len() > 1).then(|| {
-            let one = |(n, level): (usize, &String)| {
-                let is = n == item.level;
-                div()
-                    .id(("level", at * 16 + n))
-                    .px(px(6.))
-                    .rounded(px(5.))
-                    .text_size(px(11.5))
-                    .line_height(px(18.))
-                    .text_color(if is { l.accent } else { l.faint })
-                    .when(is, |e| e.bg(l.accent.opacity(0.14)))
-                    .hover(move |s| s.text_color(l.text).bg(l.line))
-                    .on_click({
-                        let it = Do::PickLevel { at, level: n };
-                        cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.send(Action::Do(it.clone()), window, cx);
-                        })
-                    })
-                    .child(level.clone())
+        // How hard a model thinks and how much it holds is set on its line, which shows that once it
+        // is looked at.
+        let set = |all: &[String], is: usize, id: &'static str, it: fn(usize, usize) -> Do| {
+            if all.len() < 2 {
+                return Vec::new();
+            }
+            let one = |(n, name): (usize, &String)| {
+                pill_of(&l, (id, at * 16 + n), n == is, name)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.on_list(it(at, n), window, cx);
+                    }))
+                    .into_any_element()
             };
+            all.iter().enumerate().map(one).collect()
+        };
+        let mut sets = set(&item.levels, item.level, "level", |at, level| {
+            Do::SetLevel { at, level }
+        });
+        let sizes = set(&item.sizes, item.size, "size", |at, size| Do::SetSize {
+            at,
+            size,
+        });
+        if !sets.is_empty() && !sizes.is_empty() {
+            let line = div().w(px(1.)).h(px(12.)).mx_1().my(px(3.)).bg(l.line);
+            sets.push(line.into_any_element());
+        }
+        sets.extend(sizes);
+        let levels = (!sets.is_empty()).then(|| {
             div()
                 .absolute()
                 .right(px(6.))
@@ -562,7 +523,7 @@ impl Shell {
                 .when(!on, |e| {
                     e.invisible().group_hover("choice", |s| s.visible())
                 })
-                .children(item.levels.iter().enumerate().map(one))
+                .children(sets)
         });
         let (label, hint) = (&item.label, &item.hint);
         div()
@@ -615,22 +576,14 @@ impl Shell {
         let on = if c.host.is_empty() {
             String::new()
         } else {
-            format!(" on {}", short(&c.host))
+            short(&c.host).to_owned()
         };
-        let (head, body, why, code) = match &q.subject {
-            Subject::Permission {
-                tool, detail, why, ..
-            } => {
-                let head = if tool == "sign-in" {
-                    "Allow this?".to_owned()
-                } else {
-                    format!("Run {tool}{on}?")
-                };
-                (head, plain_command(detail).into_owned(), why.as_str(), true)
+        let head = q.title(&on);
+        let (body, why, code) = match &q.subject {
+            Subject::Permission { detail, why, .. } => {
+                (plain_command(detail).into_owned(), why.as_str(), true)
             }
-            Subject::Question { text, .. } => {
-                (format!("A question for you{on}"), text.clone(), "", false)
-            }
+            Subject::Question { text, .. } => (text.clone(), "", false),
         };
         let area = ("asked", u64::from(self.at_beside));
         self.marks.row(area, Row::default());
@@ -651,7 +604,8 @@ impl Shell {
                     .line_height(px(19.))
             })
             .child(body);
-        let marked = c.enter_does().0;
+        let marked = Some(c.answer_at);
+        let scope = c.answers().iter().map(|a| a.scope).max().unwrap_or(0);
         let choices = q
             .choices(covers)
             .into_iter()
@@ -684,7 +638,7 @@ impl Shell {
                             .border_color(l.line)
                             .text_size(px(11.))
                             .text_color(l.faint)
-                            .child(choice.key.to_string()),
+                            .children(choice.key.map(|k| k.to_string())),
                     )
                     .child(
                         // Where it is narrow, what an answer holds for goes on a line of its own.
@@ -698,8 +652,22 @@ impl Shell {
                                 div()
                                     .max_w_full()
                                     .text_color(if on { l.warn } else { l.text })
-                                    .child(plain_command(&choice.label).into_owned()),
+                                    .child(if on && c.amends() && !choice.is_own() {
+                                        let words = format!(
+                                            "{}{}",
+                                            choice.with_words(),
+                                            if c.draft().is_empty() {
+                                                choice.asks_for()
+                                            } else {
+                                                "what you write"
+                                            }
+                                        );
+                                        plain_command(&words).into_owned()
+                                    } else {
+                                        plain_command(&choice.label).into_owned()
+                                    }),
                             )
+                            .children(self.scopes(i, &choice, scope, cx))
                             .when(!choice.about.is_empty(), |e| {
                                 e.child(
                                     div()
@@ -752,8 +720,95 @@ impl Shell {
             })
             .child(body)
             .child(div().flex().flex_col().children(choices))
+            .child(self.key_line(c.answer_keys()))
             .into_any_element()
     }
+
+    /// How long an answer can hold, each to click on.
+    fn scopes(
+        &self,
+        at: usize,
+        a: &Choice,
+        scope: usize,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let l = self.look;
+        if a.scopes.len() < 2 {
+            let one = a.scopes.first()?.clone();
+            return Some(div().text_color(l.faint).child(one).into_any_element());
+        }
+        let beside = self.at_beside;
+        let all = a.scopes.iter().enumerate().map(|(n, name)| {
+            pill_of(&l, ("scope", at * 16 + n), n == scope, name).on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let it = Do::SetScope { at, scope: n };
+                    this.send(to(beside, it), window, cx);
+                },
+            ))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(2.))
+                .children(all)
+                .into_any_element(),
+        )
+    }
+
+    /// What the keys do in a list or a question.
+    fn key_line(&self, keys: Vec<(&'static str, &'static str)>) -> impl IntoElement + use<> {
+        let l = self.look;
+        let one = |(key, does): (&'static str, &'static str)| {
+            div()
+                .flex()
+                .gap_1()
+                .child(div().text_color(l.quiet).child(key))
+                .child(does)
+        };
+        div()
+            .px_3()
+            .pt(px(4.))
+            .pb(px(5.))
+            .flex()
+            .flex_wrap()
+            .gap_x_4()
+            .text_size(px(11.5))
+            .text_color(l.faint)
+            .children(keys.into_iter().map(one))
+    }
+
+    /// Does something with the list in view, wherever that is.
+    fn on_list(&mut self, it: Do, window: &mut Window, cx: &mut Context<Self>) {
+        let beside = self.store.with_state(crate::desk::Desk::picks_beside);
+        self.send(to(beside, it), window, cx);
+    }
+}
+
+fn to(beside: bool, it: Do) -> Action {
+    if beside {
+        Action::DoBeside(it)
+    } else {
+        Action::Do(it)
+    }
+}
+
+/// One of a few that stand in a line, which is the chosen one or not.
+fn pill_of(l: &Look, id: (&'static str, usize), is: bool, name: &str) -> gpui::Stateful<gpui::Div> {
+    let l = *l;
+    div()
+        .id(id)
+        .px(px(6.))
+        .rounded(px(5.))
+        .text_size(px(11.5))
+        .line_height(px(18.))
+        .cursor_pointer()
+        .text_color(if is { l.accent } else { l.faint })
+        .when(is, |e| e.bg(l.accent.opacity(0.14)))
+        .hover(move |s| s.text_color(l.text).bg(l.line))
+        .child(name.to_owned())
 }
 
 /// The model of a session and how hard it thinks, as short as people know it.
@@ -789,11 +844,7 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
         return (text, l.quiet, false);
     }
     if !c.questions.is_empty() {
-        let does = match c.enter_does().1 {
-            s if s.is_empty() => "Waiting for you".to_owned(),
-            s => s,
-        };
-        return (does, l.warn, false);
+        return ("Waiting for you".to_owned(), l.warn, false);
     }
     if c.busy || c.compacting {
         let took = c.now.saturating_sub(c.since) / 1000 * 1000;

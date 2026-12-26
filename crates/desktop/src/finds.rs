@@ -7,7 +7,7 @@ use crate::aside::{Offer, Purpose};
 use crate::desk::{Action, Desk};
 use crate::keys::named;
 use crate::pair::Pairing;
-use crate::settings::{How, Line, parts};
+use cheaphand_view::settings::{How, Line, parts};
 
 /// Things to do, by words that people look for them with, and the keys that do them as well.
 fn deeds() -> Vec<(&'static str, &'static str, &'static str, Action)> {

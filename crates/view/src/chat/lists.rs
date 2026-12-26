@@ -4,6 +4,7 @@ use cheaphand_protocol::{AgentMode, Command, Keep, Permissions, Rule, Verdict};
 use cheaphand_text::{duration, first_line, plural, span, tilde};
 
 use super::Chat;
+use super::questions::plain_rule;
 use crate::menu::{Item, Menu, Pick};
 
 fn verdict(v: Verdict) -> &'static str {
@@ -12,6 +13,47 @@ fn verdict(v: Verdict) -> &'static str {
         Verdict::Ask => "ask",
         Verdict::Deny => "deny",
     }
+}
+
+/// What a rule does, before what it is about.
+fn said(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Allow => "Always run",
+        Verdict::Ask => "Always ask about",
+        Verdict::Deny => "Never run",
+    }
+}
+
+/// The tools that a word alone means.
+const TOOLS: &[&str] = &[
+    "bash",
+    "shell",
+    "edit",
+    "write",
+    "read",
+    "web_fetch",
+    "web_search",
+];
+
+/// The rule in what the user wrote, which mostly is how a command begins.
+fn rule_of(text: &str, is_server: impl Fn(&str) -> bool) -> String {
+    if let Some(tool) = text.strip_prefix("tool ") {
+        return tool.trim().to_owned();
+    }
+    // What is wrong with one is told by who reads it.
+    let is_rule = text.split_once('(').is_some_and(|(tool, _)| is_name(tool));
+    let of_server = text
+        .split_once('/')
+        .is_some_and(|(s, t)| is_server(s) && (t == "*" || is_name(t)));
+    if is_rule || of_server || TOOLS.contains(&text) {
+        return text.to_owned();
+    }
+    format!("bash({}:*)", text.trim_end_matches([' ', '*', ':']))
+}
+
+fn is_name(s: &str) -> bool {
+    let good = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
+    !s.is_empty() && s.chars().all(good)
 }
 
 fn now(is: bool, about: &str) -> String {
@@ -62,37 +104,43 @@ impl Chat {
         self.menu = Some(Menu::new("How it works", items).starting(|p| *p == Pick::Mode(mode)));
     }
 
-    /// The permission modes and the rules.
+    /// The permission modes, and the way to the rules.
     pub(super) fn offer_permissions(&mut self) {
         let mode = self.permissions;
         let mut items: Vec<_> = Permissions::ALL
             .map(|p| Item::new(p.label(), now(p == mode, p.about()), Pick::Permissions(p)))
             .into();
-        for r in &self.rules {
-            let label = format!("{} {}", verdict(r.verdict), r.rule);
-            items.push(Item::new(
-                label,
-                self.kept_in(r.keep),
-                Pick::Rule(r.clone()),
-            ));
-        }
-        let about = vec![format!(
-            "Rules come before the mode: /allow RULE, /ask RULE and /deny RULE add one, such as /allow bash(npm test:*). With project before the rule it is kept {}, with everywhere for all.",
-            self.covers()
-        )];
+        let rules = match self.rules.len() {
+            0 => "none yet".to_owned(),
+            n => plural(n, "rule"),
+        };
+        items.push(Item::new("Exceptions", rules, Pick::Rules));
         self.menu = Some(
-            Menu::new("What runs without asking", items)
-                .about(about)
-                .for_all(self.permissions_of_others())
+            Menu::new("What runs without asking in this session", items)
                 .starting(|p| *p == Pick::Permissions(mode)),
         );
+    }
+
+    /// What always runs, is always asked about or never runs, whatever the mode is.
+    pub(super) fn offer_rules(&mut self) {
+        let rules = self.rules.iter().map(|r| {
+            let label = format!("{} {}", said(r.verdict), plain_rule(&r.rule));
+            Item::new(label, self.kept_in(r.keep), Pick::Rule(r.clone()))
+        });
+        let items: Vec<_> = rules.collect();
+        if items.is_empty() {
+            return self.note("There are no exceptions. Answer \"don't ask again\" to a question to make one, or write what is to run, such as /allow npm test. /ask and /deny work the same way.");
+        }
+        let about = "/allow npm test adds one, and so do /ask and /deny. With project or everywhere before the command it is kept.";
+        self.menu =
+            Some(Menu::new("Exceptions to what is asked", items).about(vec![about.to_owned()]));
     }
 
     pub(super) fn offer_rule(&mut self, r: Rule) {
         let title = format!(
             "{} {}, {}",
-            verdict(r.verdict),
-            r.rule,
+            said(r.verdict),
+            plain_rule(&r.rule),
             self.kept_in(r.keep)
         );
         let items = vec![
@@ -111,18 +159,26 @@ impl Chat {
             _ => (Keep::Session, rest),
         };
         if rule.is_empty() {
+            let v = verdict(v);
             return self.error(format!(
-                "Give it a rule: /{} [project|everywhere] RULE, such as bash(npm test:*) or server/tool.",
-                verdict(v)
+                "Write the command behind it, such as /{v} npm test, or a tool, such as /{v} edit."
             ));
         }
-        self.tell(Command::Rule {
+        let known = |s: &str| {
+            self.servers.iter().any(|v| v.name == s)
+                || self.folder.mcp_servers.iter().any(|v| v == s)
+        };
+        let rule = rule_of(rule, known);
+        let text = format!("{} {}, {}.", said(v), plain_rule(&rule), self.kept_in(keep));
+        self.tell_open(Command::Rule {
             verdict: v,
-            rule: rule.to_owned(),
+            rule,
             keep,
             remove: false,
         });
-        self.show_when_told(super::Shows::Rules, Command::Rules);
+        if self.ready {
+            self.flash(text);
+        }
     }
 
     // ------------------------------------------------------------ MCP servers

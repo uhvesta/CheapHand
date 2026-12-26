@@ -12,6 +12,7 @@ mod machines;
 mod markdown;
 mod notify;
 mod pair;
+mod panel;
 mod peek;
 mod screen;
 mod select;

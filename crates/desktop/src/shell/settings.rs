@@ -17,7 +17,7 @@ use super::{Shell, icon};
 use crate::aside::Purpose;
 use crate::desk::{Action, Do};
 use crate::look::ring;
-use crate::settings::{How, Line, parts, toggled};
+use cheaphand_view::settings::{How, Line, MODELS, Part, parts, toggled};
 
 /// What the page keeps from one drawing to the next, so that the keys find their way on it.
 #[derive(Default)]
@@ -97,6 +97,32 @@ impl Stops {
     }
 }
 
+/// The settings with these words in what they are called, here or in the file, or in what is said of
+/// them.
+fn found(all: Vec<Part>, sought: &str) -> Vec<Part> {
+    let words = sought.trim().to_lowercase();
+    if words.is_empty() {
+        return all;
+    }
+    let has = |t: &str| t.to_lowercase().contains(&words);
+    let mut seen: Vec<String> = Vec::new();
+    let mut all = all;
+    for p in &mut all {
+        let whole = has(p.name);
+        p.lines.retain(|l| {
+            let fits = whole || has(&l.name) || has(&l.key) || has(&l.about);
+            // One that is there twice, to pick and to write, shows once.
+            let first = fits && !seen.contains(&l.key);
+            if first {
+                seen.push(l.key.clone());
+            }
+            first
+        });
+    }
+    all.retain(|p| !p.lines.is_empty());
+    all
+}
+
 impl Shell {
     /// A key on the page that no box there has a use for.
     pub(super) fn settings_key(
@@ -164,7 +190,11 @@ impl Shell {
     }
 
     /// The page was left, and begins at its top the next time.
-    pub(super) fn settings_left(&mut self) {
+    pub(super) fn settings_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.seek_settings.read(cx).value().is_empty() {
+            self.seek_settings
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
         if self.stops.at.is_some() || !self.stops.handles.borrow().is_empty() {
             self.stops = Stops::default();
         }
@@ -181,10 +211,9 @@ impl Shell {
             let file = c.settings.path.clone();
             let here = c.host.is_empty();
             self.stops.lines.borrow_mut().clear();
-            for p in parts(c, &d.own)
-                .into_iter()
-                .filter(|p| open.more || !p.more)
-            {
+            let seeks = !open.sought.trim().is_empty();
+            let all = found(parts(c, &d.own), &open.sought);
+            for p in all.into_iter().filter(|p| seeks || open.more || !p.more) {
                 let first = self.stops.lines.borrow().len();
                 let spots = self.stops.spots.clone();
                 let lines = p.lines.into_iter();
@@ -255,10 +284,12 @@ impl Shell {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .child(
-                    link("more-settings", more.into())
-                        .on_click(self.sends(|| Action::MoreSettings, cx)),
-                )
+                .when(!seeks, |e| {
+                    e.child(
+                        link("more-settings", more.into())
+                            .on_click(self.sends(|| Action::MoreSettings, cx)),
+                    )
+                })
                 .child(div().flex_1())
                 .when(here && !file.is_empty(), |e| {
                     e.child(
@@ -287,6 +318,33 @@ impl Shell {
                                     .w_full()
                                     .max_w(px(WIDE))
                                     .p(px(24.))
+                                    .child(
+                                        div()
+                                            .h(px(36.))
+                                            .mb(px(18.))
+                                            .px_3()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .rounded(px(9.))
+                                            .bg(l.field)
+                                            .child(icon("search", 15.).text_color(l.faint))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(Input::new(&self.seek_settings)),
+                                            ),
+                                    )
+                                    .when(seeks && body.is_empty(), |e| {
+                                        e.child(
+                                            div()
+                                                .px_3()
+                                                .pb_3()
+                                                .text_color(l.faint)
+                                                .child("No setting has these words."),
+                                        )
+                                    })
                                     .children(body)
                                     .child(foot),
                             ),
@@ -326,12 +384,14 @@ impl Shell {
         cx: &Context<Self>,
     ) -> AnyElement {
         let l = self.look;
+        let shown = line.shown();
         let Line {
             key,
             name,
             about,
             value,
             how,
+            set: _,
         } = line;
         let id = |what: &str| SharedString::from(format!("{what}-{part}-{key}"));
         let set = |to: String| {
@@ -361,11 +421,6 @@ impl Shell {
                 .when(on, |e| e.bg(l.accent.opacity(0.14)).text_color(l.accent))
                 .when(!on, |e| e.text_color(l.quiet).hover(move |s| s.bg(l.hover)))
                 .child(name.to_owned())
-        };
-        let shown = if value.is_empty() {
-            "Not set".to_owned()
-        } else {
-            value.clone()
         };
         let button = |text: String| {
             div()
@@ -453,20 +508,16 @@ impl Shell {
                     .into_any_element()
             }
             How::Open => {
-                let text = match key.as_str() {
-                    "model" if value.is_empty() => "Copilot's choice".to_owned(),
-                    _ => shown,
-                };
                 let line = match key.as_str() {
-                    "model" => "settings model",
-                    "plugins_off" => "plugins",
-                    "skills_off" => "skills",
-                    _ => "",
+                    k if MODELS.contains(&k) => format!("settings {k}"),
+                    "plugins_off" => "plugins".to_owned(),
+                    "skills_off" => "skills".to_owned(),
+                    _ => String::new(),
                 };
-                button(text)
+                button(shown)
                     .child(icon("chevron-down", 12.).text_color(l.faint))
                     .on_click(self.sends(
-                        move || match line {
+                        move || match line.as_str() {
                             "" => Action::Palette(Some(Purpose::Machines)),
                             line => Action::Do(Do::Slash(line.to_owned())),
                         },

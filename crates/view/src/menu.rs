@@ -9,6 +9,8 @@ use crate::Ask;
 pub enum Pick {
     /// The slash command of this name.
     Command(String),
+    /// The slash command with these words behind it.
+    Line(String),
     /// A file for the `@word` that is being typed.
     File(String),
     /// An earlier message, to send again.
@@ -37,6 +39,8 @@ pub enum Pick {
     AllSessions,
     Copy(String),
     Setting(String),
+    /// Writes this setting, though it has values to pick from.
+    Write(String),
     Value {
         key: String,
         value: String,
@@ -59,6 +63,8 @@ pub enum Pick {
     },
     Mode(AgentMode),
     Permissions(Permissions),
+    /// The rules, which come before that.
+    Rules,
     Rule(Rule),
     /// Takes the rule away.
     Forget(Rule),
@@ -115,6 +121,17 @@ pub struct Item {
     /// What can be set on the line itself, such as how hard a model thinks, and which of it is.
     pub levels: Vec<String>,
     pub level: usize,
+    /// A second thing that can be set on it, which is how much context a model is given.
+    pub sizes: Vec<String>,
+    pub size: usize,
+    /// The heading it stands under.
+    pub group: &'static str,
+    /// Another word that finds it, such as what a setting is called in the file.
+    pub also: String,
+    /// What it does, in a sentence that shows while it is chosen.
+    pub about: String,
+    /// It is as it is by itself, so that what was changed stands out.
+    pub plain: bool,
     /// Something in it is unread.
     pub unread: bool,
 }
@@ -127,12 +144,22 @@ impl Item {
             pick,
             levels: Vec::new(),
             level: 0,
+            sizes: Vec::new(),
+            size: 0,
+            group: "",
+            also: String::new(),
+            about: String::new(),
+            plain: false,
             unread: false,
         }
     }
 
     pub fn level(&self) -> &str {
         self.levels.get(self.level).map_or("", String::as_str)
+    }
+
+    pub fn size(&self) -> &str {
+        self.sizes.get(self.size).map_or("", String::as_str)
     }
 }
 
@@ -152,12 +179,10 @@ pub struct Menu {
     /// A pull request can be named too, by its link.
     links: bool,
     linked: bool,
-    /// Whether what is picked holds for all new sessions too, where that can be said, and what
-    /// those have now.
-    pub both: Option<bool>,
-    /// What those are called.
-    pub whom: &'static str,
-    pub others: String,
+    /// What is typed is the new value of this setting, and there is nothing to pick.
+    pub writes: String,
+    /// It came from the list of the settings, and Escape goes back there.
+    pub back: bool,
 }
 
 impl Menu {
@@ -222,18 +247,14 @@ impl Menu {
         self
     }
 
-    /// One whose choice can be for all new sessions too.
-    pub(crate) fn for_all(mut self, others: impl Into<String>) -> Self {
-        self.both = Some(false);
-        self.whom = "sessions";
-        self.others = others.into();
-        self
-    }
-
-    /// Not for all new sessions, but for all new side chats.
-    pub(crate) fn of_side_chats(mut self) -> Self {
-        self.whom = "side chats";
-        self
+    /// One in which a setting is written.
+    pub(crate) fn writing(title: impl Into<String>, key: &str, value: &str) -> Self {
+        Self {
+            title: title.into(),
+            writes: key.to_owned(),
+            sought: Some(value.to_owned()),
+            ..Self::default()
+        }
     }
 
     /// Starts at the first line that fits.
@@ -246,12 +267,15 @@ impl Menu {
     pub fn shown(&self) -> Vec<&Item> {
         let want = self.sought.as_deref().unwrap_or_default();
         let want = want.trim().to_lowercase();
+        let found = |t: &str| t.to_lowercase().contains(&want);
         self.items
             .iter()
             .filter(|i| {
                 want.is_empty()
-                    || i.label.to_lowercase().contains(&want)
-                    || i.hint.to_lowercase().contains(&want)
+                    || found(&i.label)
+                    || found(&i.hint)
+                    || found(&i.also)
+                    || found(i.group)
             })
             .collect()
     }
@@ -267,14 +291,14 @@ impl Menu {
     /// Goes on where `old`, which had the same choices, was left.
     pub(crate) fn like(&mut self, old: &Self) {
         self.sought.clone_from(&old.sought);
-        self.both = self.both.and(old.both);
         for i in &mut self.items {
-            if let Some(o) = old
-                .items
-                .iter()
-                .find(|o| o.pick == i.pick && o.levels == i.levels)
-            {
-                i.level = o.level;
+            if let Some(o) = old.items.iter().find(|o| o.pick == i.pick) {
+                if o.levels == i.levels {
+                    i.level = o.level;
+                }
+                if o.sizes == i.sizes {
+                    i.size = o.size;
+                }
             }
         }
         let at = old.chosen().map(|o| &o.pick);
@@ -286,8 +310,9 @@ impl Menu {
     }
 
     /// Whether a line has something to set on itself.
-    pub fn has_levels(&self) -> bool {
-        self.items.iter().any(|i| i.levels.len() > 1)
+    pub fn any_levels(&self) -> bool {
+        let sets = |i: &Item| i.levels.len() > 1 || i.sizes.len() > 1;
+        self.items.iter().any(sets)
     }
 
     /// The next level of the chosen line, or the one before. `false` where it has none.
@@ -332,13 +357,57 @@ impl Menu {
         Some((id.clone(), i.unread))
     }
 
-    /// Turns whether the choice is for all new sessions too. `false` where that can't be said.
-    pub fn turn_both(&mut self) -> bool {
-        let Some(b) = &mut self.both else {
+    /// The next size of the chosen line, and after the last the first. `false` where it has none.
+    pub fn turn_size(&mut self) -> bool {
+        let Some(i) = self.chosen().filter(|i| i.sizes.len() > 1) else {
             return false;
         };
-        *b = !*b;
+        let (pick, to) = (i.pick.clone(), (i.size + 1) % i.sizes.len());
+        if let Some(i) = self.items.iter_mut().find(|i| i.pick == pick) {
+            i.size = to;
+        }
         true
+    }
+
+    /// Sets the size of a line in view, which is the chosen one from now on.
+    pub fn set_size(&mut self, at: usize, size: usize) {
+        self.at = at;
+        while self.chosen().is_some_and(|i| i.size != size) && size < 2 && self.turn_size() {}
+    }
+
+    /// The keys that do something in it, each with what that is, in the order in which they are
+    /// told.
+    pub fn keys(&self) -> Vec<(&'static str, &'static str)> {
+        if !self.writes.is_empty() {
+            return vec![("Enter", "saves it"), ("Esc", "goes back")];
+        }
+        let mut out = Vec::new();
+        if self.any_levels() {
+            out.push(("\u{2191} \u{2193}", "model"));
+        }
+        // Only what the chosen one has.
+        if let Some(i) = self.chosen() {
+            if i.levels.len() > 1 {
+                out.push(("\u{2190} \u{2192}", "effort"));
+            }
+            if i.sizes.len() > 1 {
+                out.push(("Tab", "context"));
+            }
+        }
+        let setting = |i: &Item| matches!(i.pick, Pick::Setting(_));
+        let does = if self.has_sessions() {
+            "opens it"
+        } else if self.items.first().is_some_and(setting) {
+            "changes it"
+        } else {
+            "picks"
+        };
+        out.push(("Enter", does));
+        if self.has_sessions() {
+            out.push(("Ctrl-T", "unread or read"));
+        }
+        out.push(("Esc", if self.back { "goes back" } else { "closes" }));
+        out
     }
 
     /// Moves the choice, around the ends.

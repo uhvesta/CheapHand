@@ -1,6 +1,6 @@
 use cheaphand_protocol::{
     Choice as Offer, Decision, Event, FileChange, Keep, Kept, Point, SettingKind, SettingView,
-    Tally,
+    Tally, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -214,9 +214,12 @@ fn a_command_waits_for_a_yes() {
     let state = |t: &T| t.0.entries.last().unwrap().call().unwrap().state;
     assert_eq!(state(&t), CallState::Asking);
     // A key that was meant for the message doesn't answer it.
-    assert!(!t.0.answer_key('y'));
+    assert!(!t.0.answer_key('1'));
     t.0.now += 1000;
-    assert!(!t.0.answer_key('x') && t.0.answer_key('p'));
+    // No letter answers, and what holds for good is never what a digit gives by itself.
+    assert!(!t.0.answer_key('p') && !t.0.answer_key('Y'));
+    t.0.step_answer(false);
+    assert!(t.0.turn_answer(false) && t.0.answer_key('2'));
     assert_eq!(state(&t), CallState::Running);
     let a = t.asks();
     assert_eq!(a[0].0, "session.answer");
@@ -230,54 +233,47 @@ fn a_command_waits_for_a_yes() {
 fn words_refuse_a_command_and_answer_a_question() {
     let mut t = T::new();
     t.permission("q1");
-    let a = t.say("use ninja");
+    t.0.now += 1000;
+    // Whatever letter it begins with, a sentence approves nothing.
+    let a = t.say("please use ninja");
     assert_eq!(a[0].1["decision"], json!(Decision::Deny));
-    assert_eq!(a[0].1["feedback"], "use ninja");
+    assert_eq!(a[0].1["feedback"], "please use ninja");
     let c = t.0.entries.last().unwrap().call().unwrap();
-    assert_eq!(c.result().1, "not run: use ninja");
-    // The words of the keys are those answers, and nothing else is.
+    assert_eq!(c.result().1, "not run: please use ninja");
+    // The plain words for it are those answers, and nothing else is.
     for (word, decision) in [
         ("yes", "once"),
         ("Y", "once"),
-        ("a", "always"),
         ("no", "deny"),
+        ("a", "deny"),
     ] {
         t.permission(word);
-        assert!(t.say(word).is_empty(), "it was only just asked");
-        assert_eq!(t.0.draft(), word);
         t.0.now += 1000;
-        assert!(t.0.enter_does().1.starts_with("Enter answers: "));
         let a = t.say(word);
-        assert_eq!(
-            (&a[0].1["decision"], &a[0].1["feedback"]),
-            (&json!(decision), &json!(""))
-        );
+        assert_eq!(a[0].1["decision"], *decision, "{word}");
         assert_eq!(t.0.draft(), "");
     }
+    // With words behind a yes it runs, and they go along.
     t.permission("q3");
     t.0.now += 1000;
-    assert_eq!(t.say("yes, but in /tmp")[0].1["decision"], "deny");
-    // What Enter will do is told before it does it.
+    t.0.amend();
+    assert!(t.0.amends());
+    let a = t.say("then the tests");
+    assert_eq!(method(&a), ["session.answer", "session.prompt"]);
+    assert_eq!(a[0].1["decision"], "once");
+    assert_eq!(a[1].1["text"], "then the tests");
+    // Escape takes the words back, and then stops the turn.
+    t.on(Event::Busy);
     t.permission("q4");
-    let does = |t: &mut T, typed: &str| {
-        t.0.write(typed);
-        let (at, says) = t.0.enter_does();
-        let key = at.map(|at| t.0.questions[0].choices("")[at].key);
-        (key, says)
-    };
-    let refuses = "Enter refuses, and sends what you wrote";
-    for (typed, key, says) in [
-        ("", Some('y'), ""),
-        ("yes please", Some('y'), "Enter answers: Yes"),
-        ("No, thanks.", Some('n'), "Enter answers: No"),
-        ("yes please, but in /tmp", Some('n'), refuses),
-        ("use ninja", Some('n'), refuses),
-        ("/status", None, ""),
-    ] {
-        assert_eq!(does(&mut t, typed), (key, says.to_owned()), "{typed}");
-    }
     t.0.now += 1000;
-    assert_eq!(t.say("yes please")[0].1["decision"], "once");
+    t.0.typed("maybe", 5);
+    assert_eq!(t.0.answer_at, 2);
+    t.0.escape();
+    assert!(!t.0.amends() && t.0.draft().is_empty() && t.asks().is_empty());
+    t.0.escape();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+    t.0.answer_key('3');
+    t.asks();
     let offers = ["red", "blue"].map(|l| Offer {
         label: l.into(),
         about: String::new(),
@@ -288,12 +284,36 @@ fn words_refuse_a_command_and_answer_a_question() {
         choices: offers.to_vec(),
     };
     t.on(ask.clone());
-    assert_eq!(t.say("green")[0].1["text"], "green");
-    t.on(ask);
+    t.0.now += 1000;
+    assert_eq!(t.say("2 greens")[0].1["text"], "2 greens");
+    t.on(ask.clone());
     t.0.now += 1000;
     t.0.step_answer(false);
     assert!(t.0.answer(t.0.answer_at));
     assert_eq!(t.asks()[0].1["text"], "blue");
+    t.on(ask);
+    t.0.now += 1000;
+    // The last line is for words, and digits are some there.
+    assert!(t.0.answer_key('3') && t.0.amends() && t.asks().is_empty());
+    assert!(!t.0.answer_key('1'));
+}
+
+#[test]
+fn what_was_being_written_waits_for_the_question() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.0.write("then look at the");
+    t.permission("q1");
+    assert_eq!(t.0.draft(), "");
+    // Fingers don't stop at once.
+    t.0.now += 100;
+    t.0.typed(" l", 2);
+    t.0.now += 500;
+    t.0.typed("ogs", 3);
+    assert!(!t.0.amends() && t.0.draft().is_empty());
+    t.0.now += 1000;
+    assert!(t.0.answer_key('1'));
+    assert_eq!(t.0.draft(), "then look at the logs");
 }
 
 #[test]
@@ -353,7 +373,7 @@ fn what_a_sub_agent_does_stays_under_its_call() {
     let step = |t: &T| t.0.entries.last().unwrap().call().unwrap().steps[0].clone();
     assert_eq!(step(&t).state, CallState::Asking);
     t.0.now += 1000;
-    assert!(t.0.answer_key('y'));
+    assert!(t.0.answer_key('1'));
     t.by(
         "a",
         Event::ToolEnd {
@@ -413,7 +433,7 @@ fn a_sub_agent_of_a_sub_agent_shows_and_asks() {
         ]
     );
     t.0.now += 1000;
-    assert!(t.0.answer_key('y'));
+    assert!(t.0.answer_key('1'));
     assert_eq!(steps(&t)[1].2, Running);
     let end = |id: &str, ok| Event::ToolEnd {
         id: id.into(),
@@ -648,7 +668,8 @@ fn a_model_is_picked_with_its_effort() {
                 id: "m2".into(),
                 name: "Two".into(),
                 efforts: vec!["low".into(), "high".into()],
-                context: 1_000_000,
+                context: 200_000,
+                long: 1_000_000,
                 ..ModelInfo::default()
             },
             ModelInfo {
@@ -659,30 +680,49 @@ fn a_model_is_picked_with_its_effort() {
         ],
         failed: String::new(),
     });
-    assert_eq!(
-        t.labels(),
-        ["m1", "Two", "m3", "Context size", "Prompt style"]
-    );
+    assert_eq!(t.labels(), ["m1", "Two", "m3"], "models and nothing else");
     let m = t.0.menu.as_mut().unwrap();
-    assert!(!m.turn(false), "m1 has no levels");
+    assert!(!m.turn(false) && !m.turn_size(), "m1 has no levels");
     m.step(false);
     assert_eq!(m.chosen().unwrap().levels, ["own", "low", "high"]);
-    assert!(m.turn(false) && m.turn(false) && m.turn(false) && m.turn_both());
+    assert_eq!(m.chosen().unwrap().sizes, ["200k", "1M"]);
+    let keys: Vec<_> = m.keys().iter().map(|k| k.0).collect();
+    assert_eq!(
+        keys,
+        [
+            "\u{2191} \u{2193}",
+            "\u{2190} \u{2192}",
+            "Tab",
+            "Enter",
+            "Esc"
+        ]
+    );
+    assert!(m.turn(false) && m.turn(false) && m.turn(false));
+    assert!(m.turn_size());
     t.0.choose();
     let a = t.asks();
+    assert_eq!(method(&a), ["session.model"], "no setting is changed");
     assert_eq!(
         (&a[0].1["id"], &a[0].1["effort"]),
-        (&json!("m2"), &json!("high"))
+        (&json!("m2:long"), &json!("high"))
     );
     t.on(Event::ModelChanged {
-        id: "m2".into(),
+        id: "m2:long".into(),
         effort: "high".into(),
     });
-    let a = t.asks();
-    assert_eq!(method(&a), ["settings.set", "settings.set"]);
+    assert!(t.asks().is_empty());
+    // It is one line still, and stands on what is in use.
+    let list = t.0.models.clone();
+    t.0.command("model");
+    t.on(Event::Models {
+        list,
+        failed: String::new(),
+    });
+    let m = t.0.menu.as_ref().unwrap();
+    let i = m.chosen().unwrap();
     assert_eq!(
-        (&a[1].1["key"], &a[1].1["value"]),
-        (&json!("effort"), &json!("high"))
+        (i.label.as_str(), i.level(), i.size()),
+        ("Two", "high", "1M")
     );
     t.0.pick(Pick::Model("m3".into()));
     assert!(t.noted().contains("turned off"));
@@ -960,26 +1000,6 @@ fn leaving_takes_two_breaks() {
 }
 
 #[test]
-fn a_rule_is_added_and_shown() {
-    let mut t = T::new();
-    let a = t.say("/allow project bash(npm test:*)");
-    assert_eq!(method(&a), ["session.rule", "session.rules"]);
-    assert_eq!(
-        (&a[0].1["rule"], &a[0].1["keep"]),
-        (&json!("bash(npm test:*)"), &json!("project"))
-    );
-    let list = vec![Rule {
-        verdict: cheaphand_protocol::Verdict::Allow,
-        rule: "bash(npm test:*)".into(),
-        keep: Keep::Project,
-    }];
-    // The first list may be the one that the change itself brings.
-    t.on(Event::Rules { list });
-    assert_eq!(t.labels().last().unwrap(), "allow bash(npm test:*)");
-    assert!(t.say("/allow").is_empty());
-}
-
-#[test]
 fn numbers_answer_as_in_other_programs_but_never_for_good() {
     let suggest = [vec!["bash(make:*)".to_owned()], Vec::new()];
     for (suggest, keys) in suggest.into_iter().zip([
@@ -1014,7 +1034,7 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
 #[test]
 fn one_answer_lets_the_edits_of_a_session_run() {
     let exact = "bash(sed -i s/a/b/ x)";
-    for (tool, suggest, keys) in [("bash", exact, "yan"), ("edit", "edit", "yapn")] {
+    for (tool, suggest, scopes) in [("bash", exact, 1), ("edit", "edit", 2)] {
         let mut t = T::new();
         t.on(Event::Permission {
             id: "q".into(),
@@ -1027,8 +1047,8 @@ fn one_answer_lets_the_edits_of_a_session_run() {
         });
         t.0.now += 5000;
         let choices = t.0.questions[0].choices("in ~/shop");
-        assert_eq!(choices.iter().map(|c| c.key).collect::<String>(), keys);
-        assert!(choices[1].label.contains("allow edits in this session"));
+        assert_eq!((choices.len(), choices[1].scopes.len()), (3, scopes));
+        assert_eq!(choices[1].label, "Yes, and allow all edits");
         assert!(t.0.answer_key('2'));
         let a = t.asks();
         assert_eq!(method(&a), ["session.answer", "session.permissions"]);
@@ -1245,4 +1265,90 @@ fn what_a_turn_took_is_at_its_end() {
     t.0.answered(Ask::Settings { show: false }, Ok(v));
     let line = "2.00 AI credits \u{b7} 1k tokens in, 20 out";
     assert_eq!(shown(&t).as_deref(), Some(line));
+}
+
+#[test]
+fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
+    let mut t = T::new();
+    for (word, mode) in [
+        ("/allow all", "all"),
+        ("/allow auto", "auto"),
+        ("/allow edits", "edits"),
+        ("/allow off", "ask"),
+        ("/permissions never", "never"),
+        ("/yolo", "all"),
+        ("/allow-all", "all"),
+        ("/yolo off", "ask"),
+    ] {
+        t.0.permissions = if mode == "ask" {
+            Permissions::All
+        } else {
+            Permissions::Ask
+        };
+        let a = t.say(word);
+        assert_eq!(method(&a), ["session.permissions"], "{word}");
+        assert_eq!(a[0].1["mode"], mode, "{word}");
+        assert!(t.0.menu.is_none());
+    }
+    for (line, rule, keep) in [
+        ("/allow npm test", "bash(npm test:*)", "session"),
+        ("/allow make", "bash(make:*)", "session"),
+        ("/allow bash(npm test)", "bash(npm test)", "session"),
+        ("/allow project git push *", "bash(git push:*)", "project"),
+        ("/allow edit", "edit", "session"),
+        ("/allow tool deploy", "deploy", "session"),
+        ("/allow scripts/test", "bash(scripts/test:*)", "session"),
+    ] {
+        let a = t.say(line);
+        assert_eq!(method(&a), ["session.rule"], "{line}: no list comes up");
+        assert_eq!(
+            (&a[0].1["rule"], &a[0].1["keep"]),
+            (&json!(rule), &json!(keep))
+        );
+    }
+    t.say("/allow");
+    t.on(Event::Rules {
+        list: vec![Rule {
+            verdict: Verdict::Allow,
+            rule: "bash(git push:*)".into(),
+            keep: Keep::Session,
+        }],
+    });
+    assert_eq!(t.labels().len(), 6);
+    assert_eq!(t.labels()[5], "Exceptions");
+    t.0.pick(Pick::Rules);
+    assert_eq!(t.labels(), ["Always run git push \u{2026}"]);
+}
+
+#[test]
+fn the_list_of_commands_begins_at_the_best() {
+    let mut t = T::new();
+    let typed = |t: &mut T, text: &str| {
+        t.0.typed(text, text.len());
+        t.0.menu.clone()
+    };
+    typed(&mut t, "/");
+    for _ in 0..3 {
+        t.0.menu.as_mut().unwrap().step(false);
+    }
+    let m = typed(&mut t, "/mo").unwrap();
+    assert_eq!(m.chosen().unwrap().label, "/model");
+    let m = typed(&mut t, "/clear").unwrap();
+    assert_eq!(m.at, 0);
+    let m = typed(&mut t, "/zzz").unwrap();
+    assert_eq!((m.shown().len(), m.about.len()), (0, 1));
+    assert!(typed(&mut t, "/usr/bin/env is where?").is_none());
+    // What can follow is offered in turn.
+    typed(&mut t, "/allow");
+    t.0.complete();
+    assert_eq!(t.0.draft(), "/allow ");
+    assert!(t.0.takes().starts_with("[all|"));
+    let m = typed(&mut t, "/allow al").unwrap();
+    assert_eq!(m.shown().len(), 1);
+    t.asks();
+    t.0.choose();
+    assert_eq!(t.asks()[0].1["mode"], "all");
+    // One that needs words is written out.
+    t.0.pick(Pick::Command("rename".into()));
+    assert_eq!(t.0.draft(), "/rename ");
 }

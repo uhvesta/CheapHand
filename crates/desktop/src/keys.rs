@@ -29,8 +29,12 @@ pub const KEYS: &[(&str, &[Key])] = &[
                 "puts the command that runs into the background",
             ),
             (
-                "Y, A, P, N",
-                "answer a question while nothing is written; so do its numbers, or Up, Down and Enter",
+                "1, 2, 3",
+                "answer a question, and so do Up, Down and Enter; Tab adds words, Left and Right say for how long",
+            ),
+            (
+                "Left, Right, Tab",
+                "in the list of models: how hard it thinks, and how much context it gets",
             ),
         ],
     ),

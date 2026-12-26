@@ -334,7 +334,7 @@ impl Chat {
             Ask::Folder { says, .. } => {
                 self.folder = read(v)?;
                 match says {
-                    None if self.menu.as_ref().is_some_and(|m| m.typed) => self.offer(),
+                    None if self.menu.as_ref().is_some_and(|m| m.typed) => self.offer(false),
                     None => {}
                     Some(Says::Agents) => self.tell_agents(),
                     Some(Says::Profiles) => self.tell_profiles(),
@@ -347,7 +347,7 @@ impl Chat {
             Ask::Files { .. } => {
                 self.files = read::<FolderFiles>(v)?.files;
                 if self.menu.as_ref().is_none_or(|m| m.typed) {
-                    self.offer();
+                    self.offer(false);
                 }
             }
             Ask::Sessions { cwd } => {
@@ -404,7 +404,11 @@ impl Chat {
                     self.flash(format!("{key} is {value} from now on."));
                 }
             }
-            Ask::Settings { show } | Ask::Set { show, .. } => {
+            Ask::Set { .. } => {
+                self.settings_are(read(v)?);
+                self.setting_changed();
+            }
+            Ask::Settings { show } => {
                 self.settings_are(read(v)?);
                 if show {
                     self.offer_settings();

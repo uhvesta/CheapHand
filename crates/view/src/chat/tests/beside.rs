@@ -54,24 +54,30 @@ fn a_side_chat_has_a_model_of_its_own() {
         ..ModelInfo::default()
     }];
     t.0.command("model");
-    let m = t.0.menu.clone().unwrap();
-    assert_eq!(
-        (m.title.as_str(), m.whom, m.others.as_str()),
-        ("Model of this chat", "side chats", "now the session's")
-    );
+    let title = |t: &T| t.0.menu.clone().unwrap().title;
+    assert_eq!(title(&t), "Model of this chat");
     assert_eq!(t.labels(), ["m2"], "nothing about sessions");
-    // For all new ones it goes into a setting of its own.
-    t.asks();
-    t.0.menu.as_mut().unwrap().turn_both();
     t.0.choose();
-    t.on(Event::ModelChanged {
-        id: "m2".into(),
-        effort: "high".into(),
-    });
-    let set = json!({"key": "side_model", "value": "m2 high"});
     let asks = t.asks();
-    assert!(asks.contains(&("settings.set".to_owned(), set)), "{asks:?}");
-    assert!(!asks.iter().any(|a| a.1["key"] == "model"));
+    assert!(!asks.iter().any(|a| a.0 == "settings.set"), "{asks:?}");
+    // What all new ones begin with is a setting.
+    let mut main = T::new();
+    main.0.models = vec![ModelInfo {
+        id: "m2".into(),
+        efforts: vec!["low".into(), "high".into()],
+        ..ModelInfo::default()
+    }];
+    main.0.settings.settings.push(setting("side_model", ""));
+    main.0.command("settings side_model");
+    assert_eq!(title(&main), "Model of new side chats");
+    assert_eq!(main.labels(), ["The session's own", "m2"]);
+    let m = main.0.menu.as_mut().unwrap();
+    m.step(false);
+    assert!(m.turn(false) && m.turn(false));
+    main.asks();
+    main.0.choose();
+    let set = json!({"key": "side_model", "value": "m2 high"});
+    assert_eq!(main.asks(), [("settings.set".to_owned(), set)]);
     // The next one has it from there.
     let mut main = T::new();
     main.0

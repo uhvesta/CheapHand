@@ -5,18 +5,18 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | | |
 |---|---|
 | `/help` | Keys and commands |
-| `/model [NAME [EFFORT]] [default]` | Pick or name a model |
-| `/effort [LEVEL] [default]` | How hard the model thinks |
+| `/model [NAME [EFFORT] [long]]` | Pick or name a model for this session. In the list Left and Right set the effort and Tab the context |
+| `/effort [LEVEL]` | How hard the model thinks |
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
 | `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Work out what you want in a chat beside this one, and pin it to the session |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
-| `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the rules |
-| `/allow [project\|everywhere] RULE` | Let this run without asking |
-| `/ask [project\|everywhere] RULE` | Always ask about this |
-| `/deny [project\|everywhere] RULE` | Never run this |
-| `/yolo` | Run everything without asking, or stop doing so |
+| `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the exceptions to that |
+| `/allow [all\|auto\|edits\|ask\|COMMAND]` | Let everything run, some of it, or commands that begin like this, such as `/allow npm test`. `/allow project COMMAND` keeps that for this project and `/allow everywhere COMMAND` for all. A tool goes by its name, one of a server as `SERVER/TOOL`, and one of your own as `/allow tool NAME`. `/allow off` asks again |
+| `/ask COMMAND` | Always ask about commands that begin like this, written as for `/allow` |
+| `/deny COMMAND` | Never run them |
+| `/yolo [off]` | Run everything without asking; `off` asks again |
 | `/settings [KEY VALUE]` | See and change the settings |
 | `/new [MESSAGE]` | Start a new session |
 | `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |

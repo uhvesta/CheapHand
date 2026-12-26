@@ -97,19 +97,23 @@ impl Shell {
             return;
         };
         self.panes.entry(b.id).or_default().keep_step(&b.chat);
-        if self.beside == (b.id, b.refill) {
-            return;
-        }
-        let new = self.beside.0 != b.id;
-        self.beside = (b.id, b.refill);
         let hint = match b.what {
             What::Side => "Ask about this session",
             What::Intent => "Say what you want",
             What::Kind(_) => "Ask here",
             What::Agent(_) => "Message this sub-agent",
         };
-        self.words
-            .update(cx, |m, cx| m.set_placeholder(hint, window, cx));
+        let hint = b.chat.box_is_for().unwrap_or_else(|| hint.to_owned());
+        if self.words_are_for != hint {
+            self.words_are_for.clone_from(&hint);
+            self.words
+                .update(cx, |m, cx| m.set_placeholder(hint, window, cx));
+        }
+        if self.beside == (b.id, b.refill) {
+            return;
+        }
+        let new = self.beside.0 != b.id;
+        self.beside = (b.id, b.refill);
         self.fill_box(true, &b.chat, window, cx);
         let text = b.intent.clone();
         self.intent
@@ -403,7 +407,7 @@ impl Shell {
         };
         let card = self.paste_card(&b.chat, true, cx);
         let empty = b.chat.draft().trim().is_empty();
-        let stops = b.chat.busy && empty;
+        let stops = b.chat.busy && empty && b.chat.questions.is_empty();
         let (picture, it) = if stops {
             ("stop", Do::Stop)
         } else {

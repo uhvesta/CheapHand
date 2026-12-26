@@ -23,11 +23,11 @@ use crate::drafts::{Drafts, Place};
 use crate::machines::{Fleet, read_list, short};
 use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
-use crate::settings::LOOKS;
 use crate::shells::Typing;
 use crate::subs::{Of, Where};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
+use cheaphand_view::settings::LOOKS;
 
 /// How many sessions stay open that nobody looks at and that have nothing to do.
 const WARM: usize = 6;
@@ -170,6 +170,8 @@ pub struct SettingsPage {
     pub more: bool,
     /// The one that is being written, by its part of the page and its key.
     pub writes: Option<(String, String)>,
+    /// What is looked for among all of them.
+    pub sought: String,
 }
 
 /// Something done to the session in view.
@@ -197,17 +199,22 @@ pub enum Do {
     Complete,
     Choose,
     PickAt(usize),
-    /// Takes a line of the list with this of its levels.
-    PickLevel {
+    /// Sets this level of a line of the list, which stays.
+    SetLevel {
         at: usize,
         level: usize,
+    },
+    /// The same for how much context a model gets.
+    SetSize {
+        at: usize,
+        size: usize,
     },
     /// The next level of the chosen line, or the one before.
     Turn {
         back: bool,
     },
-    /// Whether what is picked is for all new sessions too.
-    Both,
+    /// The next size of the chosen line.
+    TurnSize,
     Step {
         back: bool,
     },
@@ -226,6 +233,16 @@ pub enum Do {
     Answer(usize),
     StepAnswer {
         back: bool,
+    },
+    /// Writes something to go with the chosen answer.
+    Amend,
+    /// The other times that an answer can hold for: the next one, or this of the answer `at`.
+    TurnAnswer {
+        back: bool,
+    },
+    SetScope {
+        at: usize,
+        scope: usize,
     },
     /// Opens or folds the entry with this key.
     Fold(u64),
@@ -255,9 +272,10 @@ impl Do {
             Self::Choose
                 | Self::Complete
                 | Self::PickAt(_)
-                | Self::PickLevel { .. }
+                | Self::SetLevel { .. }
+                | Self::SetSize { .. }
                 | Self::Turn { .. }
-                | Self::Both
+                | Self::TurnSize
                 | Self::Step { .. }
                 | Self::Seek(_)
                 | Self::Escape
@@ -346,6 +364,7 @@ pub enum Action {
     /// Shows the archived sessions in place of the conversation, or closes them.
     Archive,
     SeekArchive(String),
+    SeekSettings(String),
     Only(Group),
     /// The other machines, and how they can be reached.
     Machines(Vec<Machine>),
@@ -583,6 +602,7 @@ impl Desk {
             chat.cut = Some(m.why.clone());
         }
         chat.keys_help = crate::keys::help();
+        chat.has_page = true;
         self.talks.push(Talk {
             id: self.last,
             chat,
@@ -1685,6 +1705,11 @@ impl Desking {
                 c.menu = None;
                 c.ask_about(Ask::Settings { show: false });
             }
+            Action::SeekSettings(text) => {
+                if let Some(s) = &mut d.settings {
+                    s.sought = text;
+                }
+            }
             Action::MoreSettings => {
                 if let Some(s) = &mut d.settings {
                     s.more = !s.more;
@@ -2186,12 +2211,17 @@ impl Desking {
             ("/agents" | "/subagents" | "/tasks", "") if !d.in_view().kids.is_empty() => {
                 Action::Palette(Some(Purpose::Agents))
             }
-            ("/settings" | "/config", "") => Action::Settings,
             ("/go", "-") => Action::WayBack,
             ("/go", _) => {
                 let go = self.act(d, Action::Palette(Some(Purpose::Go)));
                 drop(go);
                 Action::Words(rest.to_owned())
+            }
+            // One that is a switch is on the page, and the others open a list for themselves.
+            ("/settings" | "/config", key)
+                if matches!(d.in_view().chat.setting(key), "true" | "false") || key.is_empty() =>
+            {
+                Action::Settings
             }
             ("/diff", "") => {
                 let mut all = d.in_view().chat.entries.iter().rev();
@@ -2301,12 +2331,8 @@ impl Desking {
                 c.submit(queue);
             }
             Do::Complete => c.complete(),
-            Do::Turn { .. } | Do::Both => at_menu(c, it),
-            Do::PickLevel { at, level } => {
-                if let Some(m) = &mut c.menu {
-                    m.set_level(at, level);
-                }
-                self.choose(d);
+            Do::Turn { .. } | Do::TurnSize | Do::SetLevel { .. } | Do::SetSize { .. } => {
+                at_menu(c, it);
             }
             Do::Choose => self.choose(d),
             Do::PickAt(at) => {
@@ -2330,12 +2356,19 @@ impl Desking {
             Do::Answer(at) => {
                 c.answer(at);
             }
-            Do::StepAnswer { back } => c.step_answer(back),
+            Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
+                at_question(c, &it);
+            }
             Do::Fold(key) => {
                 if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                     c.fold(at, false);
                 } else {
                     c.fold_inside(key);
+                }
+            }
+            Do::NextMode if c.answers_now() => {
+                if !c.allow_edits() {
+                    c.step_answer(true);
                 }
             }
             Do::NextMode => c.next_mode(),
@@ -2390,11 +2423,23 @@ fn at_menu(c: &mut Chat, it: Do) {
     match it {
         Do::Step { back } => m.step(back),
         Do::Turn { back } => drop(m.turn(back)),
-        Do::Both => drop(m.turn_both()),
-        Do::PickLevel { at, level } => m.set_level(at, level),
+        Do::TurnSize => drop(m.turn_size()),
+        Do::SetLevel { at, level } => m.set_level(at, level),
+        Do::SetSize { at, size } => m.set_size(at, size),
         Do::PickAt(at) => m.at = at,
         Do::Seek(text) => m.look_for(text),
         Do::CloseMenu | Do::Escape => c.menu = None,
+        _ => {}
+    }
+}
+
+/// Does something with the question in view, which waits on.
+fn at_question(c: &mut Chat, it: &Do) {
+    match *it {
+        Do::StepAnswer { back } => c.step_answer(back),
+        Do::Amend => c.amend(),
+        Do::TurnAnswer { back } => drop(c.turn_answer(back)),
+        Do::SetScope { at, scope } => c.set_scope(at, scope),
         _ => {}
     }
 }
@@ -2457,7 +2502,10 @@ fn do_beside(t: &mut Talk, it: Do) {
             c.complete();
             b.refill += 1;
         }
-        Do::PickAt(_) | Do::PickLevel { .. } => {
+        Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
+            at_question(c, &it);
+        }
+        Do::PickAt(_) => {
             at_menu(c, it);
             c.choose();
             b.refill += 1;

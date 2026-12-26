@@ -13,6 +13,7 @@ mod history;
 mod intent;
 mod menu;
 pub mod pair;
+pub mod settings;
 mod show;
 mod spending;
 

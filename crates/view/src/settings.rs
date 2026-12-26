@@ -1,10 +1,19 @@
-//! The settings as this window shows them: the ones that people change first, in its own words, and
-//! under that all others as the server tells of them.
+//! The settings as people see them: the ones that they change first, in plain words, and under that
+//! all others as the server tells of them.
 
-use cheaphand_protocol::{Permissions, SettingKind, SettingView};
-use cheaphand_view::Chat;
+use cheaphand_protocol::{LONG, ModelInfo, Permissions, SettingKind, SettingView};
+use cheaphand_text::count;
 
-/// How a setting is changed here.
+use crate::Chat;
+
+/// What isn't a setting by itself, but part of the one for the model: how much context new sessions
+/// get.
+pub const CONTEXT: &str = "context";
+
+/// The settings that name a model, which is picked from the list of them.
+pub const MODELS: [&str; 4] = ["model", "side_model", "plan_model", "judge_model"];
+
+/// How a setting is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum How {
     /// A switch.
@@ -28,6 +37,37 @@ pub struct Line {
     pub about: String,
     pub value: String,
     pub how: How,
+    /// It was changed from what it is by itself.
+    pub set: bool,
+}
+
+impl Line {
+    /// Its value for a person to read.
+    pub fn shown(&self) -> String {
+        let said = |v: &str| match &self.how {
+            How::Pick(all) | How::Some(all) => all.iter().find(|c| c.0 == v).map(|c| c.1.clone()),
+            _ => None,
+        };
+        match &self.how {
+            How::Flag(on) => if *on { "On" } else { "Off" }.to_owned(),
+            How::Some(_) if !self.value.is_empty() => {
+                let all = self.value.split(',').map(str::trim);
+                let all: Vec<_> = all
+                    .map(|v| said(v).unwrap_or_else(|| v.to_owned()))
+                    .collect();
+                all.join(", ")
+            }
+            _ => match said(&self.value) {
+                Some(t) => t,
+                None if self.value.is_empty() && self.key == "model" => "Copilot's choice".into(),
+                None if self.value.is_empty() && MODELS.contains(&&*self.key) => {
+                    "The session's own".into()
+                }
+                None if self.value.is_empty() => "Not set".into(),
+                None => self.value.clone(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,10 +78,10 @@ pub struct Part {
     pub lines: Vec<Line>,
 }
 
-/// The settings that are this window's, and not those of the machine that a session is on.
+/// The settings that are a window's, and not those of the machine that a session is on.
 pub const LOOKS: [&str; 2] = ["theme", "colorblind"];
 
-/// What runs without asking, in the words that are used for it everywhere in the window.
+/// What runs without asking, in the words that are used for it everywhere.
 pub const fn runs(p: Permissions) -> &'static str {
     match p {
         Permissions::Ask => "Asks first",
@@ -63,14 +103,20 @@ const FEW: &[(&str, &[Said])] = &[
             ("model", "Model", "", &[]),
             (
                 "effort",
-                "How hard the model thinks",
+                "How hard it thinks",
                 "For models that let you choose.",
                 &[
-                    ("", "As it is made"),
+                    ("", "Its own"),
                     ("low", "Low"),
                     ("medium", "Medium"),
                     ("high", "High"),
                 ],
+            ),
+            (
+                CONTEXT,
+                "Context",
+                "A long one holds more and costs more.",
+                &[("", "Normal"), ("long", "Long")],
             ),
             (
                 "permissions",
@@ -344,7 +390,8 @@ fn pairs(c: Choices) -> Vec<(String, String)> {
 
 fn how(s: &SettingView) -> How {
     match (s.key.as_str(), s.kind) {
-        ("model" | "machines" | "plugins_off" | "skills_off", _) => How::Open,
+        ("machines" | "plugins_off" | "skills_off", _) => How::Open,
+        (key, _) if MODELS.contains(&key) => How::Open,
         ("trusted", _) | (_, SettingKind::Object) => How::File,
         (_, SettingKind::Flag) => How::Flag(s.value == "true"),
         _ => How::Write,
@@ -364,9 +411,20 @@ pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
     for (name, lines) in FEW {
         let mut into = Vec::new();
         for (key, says, about, choices) in *lines {
+            if *key == CONTEXT {
+                into.extend(find("model").and_then(|s| context_of(c, s, says, about)));
+                continue;
+            }
             let Some(s) = find(key) else { continue };
             named.push(key);
             let mut choices = pairs(choices);
+            if *key == "effort"
+                && let Some(m) = model_of(c, find("model"))
+                && !m.efforts.is_empty()
+            {
+                choices.truncate(1);
+                choices.extend(m.efforts.iter().map(|e| (e.clone(), capital(e))));
+            }
             let how = if *key == "notify_on" {
                 How::Some(choices)
             } else if choices.is_empty() {
@@ -379,7 +437,7 @@ pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
                 How::Pick(choices)
             };
             let value = if *key == "model" && !s.value.is_empty() {
-                c.short_name(&s.value)
+                c.short_name(s.value.trim_end_matches(LONG))
             } else {
                 s.value.clone()
             };
@@ -389,6 +447,7 @@ pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
                 about: (*about).to_owned(),
                 value,
                 how,
+                set: s.set,
             });
         }
         out.push(Part {
@@ -403,6 +462,7 @@ pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
         about: s.about.clone(),
         value: s.value.clone(),
         how: how(s),
+        set: s.set,
     };
     for (name, lines) in MORE {
         let there = lines.iter().filter_map(|(key, says, about)| {
@@ -427,6 +487,51 @@ pub fn parts(c: &Chat, own: &[SettingView]) -> Vec<Part> {
     });
     out.retain(|p| !p.lines.is_empty());
     out
+}
+
+/// The model that new sessions begin with, where the account's are known.
+fn model_of<'a>(c: &'a Chat, s: Option<&SettingView>) -> Option<&'a ModelInfo> {
+    let id = s?.value.trim_end_matches(LONG);
+    c.known_models().iter().find(|m| m.id == id)
+}
+
+/// How much context new sessions get, where their model has a choice of that.
+fn context_of(c: &Chat, s: &SettingView, name: &str, about: &str) -> Option<Line> {
+    let long = s.value.ends_with(LONG);
+    let sizes = match model_of(c, Some(s)) {
+        Some(m) if m.long > 0 => [count(m.context), count(m.long)],
+        // Where the models aren't known yet, a long one can only be taken back.
+        _ if !long => return None,
+        _ => [String::new(), String::new()],
+    };
+    let [normal, more] = sizes.map(|n| if n.is_empty() { n } else { format!(", {n}") });
+    Some(Line {
+        key: CONTEXT.to_owned(),
+        name: name.to_owned(),
+        about: about.to_owned(),
+        value: if long { "long" } else { "" }.to_owned(),
+        how: How::Pick(vec![
+            (String::new(), format!("Normal{normal}")),
+            ("long".to_owned(), format!("Long{more}")),
+        ]),
+        set: long,
+    })
+}
+
+fn capital(t: &str) -> String {
+    let mut c = t.chars();
+    let first = c.next().map(char::to_uppercase);
+    first.into_iter().flatten().chain(c).collect()
+}
+
+/// The setting to change for a line and its new value, which are the same but for [`CONTEXT`].
+pub fn real(c: &Chat, key: &str, value: &str) -> (String, String) {
+    if key != CONTEXT {
+        return (key.to_owned(), value.to_owned());
+    }
+    let id = c.setting("model").trim_end_matches(LONG);
+    let long = if value.is_empty() { "" } else { LONG };
+    ("model".to_owned(), format!("{id}{long}"))
 }
 
 /// The list in `value` with `one` in it, or without it.

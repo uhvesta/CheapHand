@@ -202,6 +202,12 @@ pub struct Chat {
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
     asked_since: u64,
+    /// How long that holds, where it is a choice.
+    answer_scope: usize,
+    /// What is typed goes with that answer.
+    amends: bool,
+    /// What was being written when the question came. It comes back after it.
+    held: String,
 
     pub menu: Option<Menu>,
     pub folder: FolderInfo,
@@ -278,6 +284,8 @@ pub struct Chat {
     pub reveal: Option<usize>,
     /// What the help says of this front end's keys.
     pub keys_help: &'static str,
+    /// It has a page for the settings, so that no list of them has to come up.
+    pub has_page: bool,
 
     effects: Vec<Effect>,
     keys: u64,
@@ -286,6 +294,7 @@ pub struct Chat {
 /// A list that the server's answer is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shows {
+    Permissions,
     Rules,
     Servers,
 }
@@ -337,6 +346,9 @@ impl Chat {
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
+            answer_scope: 0,
+            amends: false,
+            held: String::new(),
             menu: None,
             folder: FolderInfo {
                 trusted: true,
@@ -402,6 +414,7 @@ impl Chat {
             way: None,
             reveal: None,
             keys_help: "",
+            has_page: false,
             effects: Vec::new(),
             keys: 0,
         }
@@ -586,6 +599,7 @@ impl Chat {
         c.folder = self.folder.clone();
         c.settings = self.settings.clone();
         c.host = self.host.clone();
+        c.has_page = self.has_page;
         (c.model, c.effort) = (self.model.clone(), self.effort.clone());
         c
     }
@@ -626,6 +640,8 @@ impl Chat {
     fn clear(&mut self) {
         self.entries.clear();
         self.questions.clear();
+        self.held.clear();
+        self.amends = false;
         self.menu = None;
         self.session.clear();
         self.title.clear();
@@ -746,13 +762,16 @@ impl Chat {
         let at = self.pastes.beside(text, self.caret, went);
         let other = mended.is_some() || at != caret;
         let other = other.then(|| (text.to_owned(), at));
-        if self.draft != text {
-            self.calm();
-            text.clone_into(&mut self.draft);
-            self.history.rest();
-        }
+        let (text, was_empty) = (text.to_owned(), self.draft.is_empty());
+        let changed = self.draft != text;
         self.caret = at;
-        self.offer();
+        if changed {
+            self.calm();
+            self.draft = text;
+            self.history.rest();
+            self.words_come(was_empty);
+        }
+        self.offer(changed);
         other
     }
 
@@ -796,16 +815,10 @@ impl Chat {
     /// the end of the turn.
     pub fn submit(&mut self, queue: bool) {
         let t = self.draft.trim().to_owned();
-        if t.is_empty() {
-            return;
+        if !queue && self.answers_now() {
+            return self.answer_written();
         }
-        if !queue && let Some((at, _)) = self.typed_answer() {
-            if self.answer(at) {
-                self.emptied();
-                self.menu = None;
-            } else {
-                self.flash("That was only just asked. Enter again answers it.");
-            }
+        if t.is_empty() {
             return;
         }
         let shell = t.starts_with('!');
@@ -845,8 +858,6 @@ impl Chat {
                 command: command.trim().to_owned(),
                 share: true,
             }
-        } else if !queue && !self.questions.is_empty() {
-            return self.say_instead(&t);
         } else {
             Command::Prompt { text: t, queue }
         };
@@ -907,11 +918,20 @@ impl Chat {
     /// Leaves the list, else stops the turn. Twice with nothing else to leave offers the earlier
     /// messages to go back to.
     pub fn escape(&mut self) {
-        if self.menu.take().is_some() || self.close_paste() {
+        if let Some(m) = self.menu.take() {
+            if m.back {
+                self.offer_settings();
+            }
+            return;
+        }
+        if self.close_paste() {
             return;
         }
         if self.finds() {
             return self.emptied();
+        }
+        if self.unamend() {
+            return;
         }
         if self.busy {
             return self.tell(Command::Abort);
