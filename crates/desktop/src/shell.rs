@@ -29,7 +29,7 @@ mod talk;
 mod terminal;
 mod todo;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

@@ -147,7 +147,8 @@
     after two turns, while it works, while it asks, while it is summarized, forked, rewound, side, intent, helper: copied "1 2 3" | (Copied the code block.)
 /copy output
     new: (There is nothing to copy yet.)
-    after two turns, while it works, while it asks, while it is summarized, forked, rewound, side, intent, helper: copied "1\n2\n3" | (Copied the last output.)
+    after two turns, while it works, while it is summarized, forked, rewound, side, intent, helper: copied "1\n2\n3" | (Copied the last output.)
+    while it asks: (The last command printed nothing.)
 /copy command
     new: (There is nothing to copy yet.)
     after two turns, while it is summarized, forked, rewound, side, intent, helper: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)

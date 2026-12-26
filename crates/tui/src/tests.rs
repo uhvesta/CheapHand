@@ -541,11 +541,7 @@ fn the_chosen_answer_is_in_view_in_a_low_window() {
     t.s.chat.now += 1000;
     for n in 1..=12 {
         let row = t.row_with(&format!("choice {n}."));
-        assert!(
-            t.rows()[usize::from(row)].contains("› "),
-            "{:?}",
-            t.rows()
-        );
+        assert!(t.rows()[usize::from(row)].contains("› "), "{:?}", t.rows());
         t.press(KeyCode::Down);
     }
     t.press(KeyCode::Up);

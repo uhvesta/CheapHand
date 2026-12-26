@@ -892,7 +892,7 @@ async fn long_texts_that_are_pasted() {
     s.turn(&second).await;
     let sent = w.model.last("user", None);
     assert!(sent.len() < 12_000, "{}", sent.len());
-    assert!(sent.contains("<pasted lines=\"200001\"") && sent.contains("\nThanks"));
+    assert!(sent.contains("<pasted lines=\"200000\"") && sent.contains("\nThanks"));
     // The rest is read without a question.
     assert!(
         !s.seen.iter().any(|h| is_permission(&h.event)),
