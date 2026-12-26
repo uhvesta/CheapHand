@@ -1,7 +1,7 @@
 //! The todo tree as a front end shows it: its lines with what they say, what is folded and chosen,
 //! and what is asked of the server.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cheaphand_protocol::{
     Decision, Item, ItemChange, NewItem, Stage, StepState, Todo, Waiting, Why, WhyKind,
@@ -262,9 +262,29 @@ impl Tree {
     /// The lines that show.
     pub fn rows(&self) -> Vec<Row> {
         let next = self.todo.next().map(|i| i.id);
+        let all = self.todo.rows();
+        // Looked up in one go, since there may be thousands.
+        let above: HashSet<u64> = all.iter().map(|(i, _)| i.parent).collect();
+        let mut done: HashMap<u64, (usize, usize)> = HashMap::new();
+        for (i, _) in all.iter().rev() {
+            let own = match i.stage {
+                _ if above.contains(&i.id) => done.get(&i.id).copied().unwrap_or_default(),
+                Stage::Dropped => (0, 0),
+                stage => (usize::from(stage == Stage::Done), 1),
+            };
+            let sum = done.entry(i.parent).or_default();
+            *sum = (sum.0 + own.0, sum.1 + own.1);
+        }
+        let mut held: HashMap<u64, &Item> = HashMap::new();
+        for (i, _) in &all {
+            let holds = i.draft || i.stage.is_over();
+            if let Some(h) = held.get(&i.parent).copied().or(holds.then_some(*i)) {
+                held.insert(i.id, h);
+            }
+        }
         let mut out = Vec::new();
         let mut hidden = usize::MAX;
-        for (i, deep) in self.todo.rows() {
+        for (i, deep) in all {
             if deep > hidden {
                 continue;
             }
@@ -273,7 +293,8 @@ impl Tree {
             } else {
                 usize::MAX
             };
-            let holds = self.todo.under(i.id).next().is_some();
+            let holds = above.contains(&i.id);
+            let count = done.get(&i.id).filter(|_| holds).copied();
             out.push(Row {
                 id: i.id,
                 deep,
@@ -281,26 +302,25 @@ impl Tree {
                 mark: Mark::of(i),
                 open: holds.then(|| !self.is_folded(i.id)),
                 next: next == Some(i.id),
-                says: self.says(i, holds),
+                says: self.says(i, count, held.get(&i.parent).copied()),
             });
         }
         out
     }
 
-    fn says(&self, i: &Item, holds: bool) -> String {
+    /// What a line says beside its title: `count` are those in it that are done, and all of them, and
+    /// `held` what keeps it from starting.
+    fn says(&self, i: &Item, count: Option<(usize, usize)>, held: Option<&Item>) -> String {
         match i.stage {
             Stage::Working => step_line(i),
             Stage::NeedsYou => i.why.as_ref().map(why_line).unwrap_or_default(),
             Stage::Done | Stage::Dropped => String::new(),
-            Stage::Open if holds => {
-                let (done, all) = self.todo.count(i.id);
-                format!("{done} of {all} done")
-            }
+            Stage::Open if let Some((done, all)) = count => format!("{done} of {all} done"),
             Stage::Open if i.draft => match self.todo.item(i.from) {
                 Some(f) => format!("from {}", title_of(f)),
                 None => String::new(),
             },
-            Stage::Open => match self.todo.held_by(i.id) {
+            Stage::Open => match held {
                 Some(h) => format!("Waits for {}", title_of(h)),
                 None => String::new(),
             },

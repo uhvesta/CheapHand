@@ -337,7 +337,8 @@ impl Shell {
                     .truncate()
                     .text_size(px(12.5))
                     .text_color(l.faint)
-                    .child(a.about.clone()),
+                    // That of a review has its own form behind it.
+                    .when(review.is_none(), |e| e.child(a.about.clone())),
             )
             .children(review.map(|r| plus_minus(r.add, r.del, &l)))
             // A review stays as long as its session has it.

@@ -1,6 +1,7 @@
 //! The todo tree and the inbox: what of them is in view, and what is done with them. An item shows
 //! beside its chat, so one is in view whenever the conversation in view is that of an item.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use cheaphand_protocol::{
@@ -320,6 +321,9 @@ pub fn is_asked(i: &Item) -> bool {
         )
 }
 
+/// The tree and the item in view, with what belongs to that.
+pub(crate) type LinesOf = (u64, u64, Vec<Sub>);
+
 /// A line of the todo tree at the left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
@@ -354,20 +358,31 @@ impl Line {
 }
 
 impl Desk {
-    /// The lines of the tree at the left, with what belongs to the items under them.
-    pub fn todo_lines(&self) -> Vec<Line> {
+    /// What the lines at the left are made of, but for the rows: they are made again once it is
+    /// different.
+    pub(crate) fn lines_of(&self) -> LinesOf {
         let away = self.plan.sheet.is_some() || self.archive.is_some() || self.settings.is_some();
         let here = if away { 0 } else { self.item_in_view() };
-        let mut out = Vec::new();
-        for row in self.plan.tree.rows() {
-            let front = row.id == here;
-            let subs = match self.plan.item(row.id) {
-                Some(i) if row.open != Some(false) || front => self.subs_of(i, front),
+        let subs = self.plan.item(here).map(|i| self.subs_of(i, true));
+        (self.plan.rev, here, subs.unwrap_or_default())
+    }
+
+    /// The lines of the tree at the left, with what belongs to the items under them.
+    pub(crate) fn todo_lines(&self, rows: &[Row], of: &LinesOf) -> Vec<Line> {
+        let items = &self.plan.tree.todo.items;
+        let worked = items.iter().filter(|i| !i.session.is_empty());
+        let worked: HashMap<u64, &Item> = worked.map(|i| (i.id, i)).collect();
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let front = row.id == of.1;
+            let subs = match worked.get(&row.id) {
+                _ if front => of.2.clone(),
+                Some(i) if row.open != Some(false) => self.subs_of(i, false),
                 _ => Vec::new(),
             };
             let deep = row.deep;
             out.push(Line::Item {
-                row,
+                row: row.clone(),
                 front,
                 inside: subs.iter().any(|s| s.front),
             });

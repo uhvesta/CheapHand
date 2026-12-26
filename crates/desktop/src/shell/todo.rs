@@ -19,7 +19,7 @@ use super::side::{ROW, SIDE};
 use super::{Shell, icon};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
-use crate::todo::{Deed, Key, Line, Sheet, Shift, Wants};
+use crate::todo::{Deed, Key, Line, LinesOf, Sheet, Shift, Wants};
 use crate::tree::Row as TreeRow;
 
 /// How high a line of the page is, and how far in each one stands under its own.
@@ -49,6 +49,7 @@ pub(super) struct Boxes {
     rows_of: u64,
     /// Those at the left, with what belongs to the items under them.
     lines: Rc<Vec<Line>>,
+    lines_of: Option<LinesOf>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -152,6 +153,7 @@ impl Boxes {
             rows: Rc::default(),
             rows_of: 0,
             lines: Rc::default(),
+            lines_of: None,
             _subscriptions: subscriptions,
         }
     }
@@ -369,13 +371,11 @@ impl Shell {
             self.plan.rows_of = p.rev;
             self.plan.rows = Rc::new(p.tree.rows());
         }
-        let lines = if d.drafts.tree && p.tree.is_used() {
-            d.todo_lines()
-        } else {
-            Vec::new()
-        };
-        if *self.plan.lines != lines {
-            self.plan.lines = Rc::new(lines);
+        let of = (d.drafts.tree && p.tree.is_used()).then(|| d.lines_of());
+        if self.plan.lines_of != of {
+            let lines = of.as_ref().map(|of| d.todo_lines(&self.plan.rows, of));
+            self.plan.lines = Rc::new(lines.unwrap_or_default());
+            self.plan.lines_of = of;
         }
         let t = d.in_view();
         let hint = match (t.item, t.planned, p.wants.is_some()) {

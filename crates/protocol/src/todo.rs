@@ -1,6 +1,8 @@
 //! The todo tree: what its user wants done, item by item, and what agents work through. The rules
 //! that say what may start stand here, so that the server and every front end go by the same ones.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Attachment, Choice};
@@ -324,14 +326,17 @@ impl Todo {
 
     /// All items as they stand below each other, with how deep each is.
     pub fn rows(&self) -> Vec<(&Item, usize)> {
+        let mut under: HashMap<u64, Vec<&Item>> = HashMap::new();
+        for i in self.items.iter().rev() {
+            under.entry(i.parent).or_default().push(i);
+        }
         let mut out = Vec::with_capacity(self.items.len());
-        let mut left: Vec<(&Item, usize)> = self.under(0).map(|i| (i, 0)).collect();
-        left.reverse();
+        let top = under.remove(&0).unwrap_or_default();
+        let mut left: Vec<(&Item, usize)> = top.into_iter().map(|i| (i, 0)).collect();
         while let Some((i, deep)) = left.pop() {
             out.push((i, deep));
-            let from = left.len();
-            left.extend(self.under(i.id).map(|c| (c, deep + 1)));
-            left[from..].reverse();
+            let kids = under.remove(&i.id).unwrap_or_default();
+            left.extend(kids.into_iter().map(|c| (c, deep + 1)));
         }
         out
     }
