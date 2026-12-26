@@ -17,6 +17,7 @@ use crate::elsewhere::kept_in;
 use crate::json::Json;
 use crate::runtime::{CantOpen, RuntimeError};
 use crate::runtimes::Lease;
+use crate::store::room_in;
 
 /// How much longer one stays whose MCP servers run: they end with it, and take a while to start.
 const WITH_SERVERS: u32 = 10;
@@ -32,6 +33,8 @@ pub(super) struct Rests {
     away: HashSet<String>,
     waking: HashSet<String>,
     placing: bool,
+    /// Those that were opened again, and were given no message since.
+    unproven: HashSet<String>,
     /// What waits for that.
     calls: Vec<(String, Outgoing)>,
     /// How many calls have no answer yet.
@@ -49,6 +52,7 @@ impl Rests {
             away: HashSet::new(),
             waking: HashSet::new(),
             placing: false,
+            unproven: HashSet::new(),
             calls: Vec::new(),
             asked: 0,
             holds: false,
@@ -71,6 +75,13 @@ impl Rests {
     pub fn forget(&mut self, who: &str) {
         self.away.remove(who);
         self.waking.remove(who);
+    }
+
+    pub fn opens(&mut self, who: &str, again: bool) {
+        self.unproven.remove(who);
+        if again {
+            self.unproven.insert(who.to_owned());
+        }
     }
 
     /// Whether the core is to hear of this. Of what the runtime tells as it opens a session again,
@@ -150,6 +161,25 @@ impl Engine {
         }
         drop(open);
         lease.leave().await;
+    }
+
+    /// Why the runtime would lose this. Where it can't write down the first message to a session that it
+    /// opened again, it says nothing, and never answers.
+    pub(super) fn would_lose(&mut self, who: &str, c: &Outgoing) -> Option<String> {
+        if c.method != "session.send" || !self.rests.unproven.contains(who) {
+            return None;
+        }
+        let dir = kept_in(&self.needs.env).join(who);
+        let Err(e) = room_in(&dir) else {
+            self.rests.unproven.remove(who);
+            return None;
+        };
+        // As the runtime says it where it says something.
+        let at = dir.join("events.jsonl");
+        Some(format!(
+            "Failed to persist session events: Failed to append to JSONL file {}: {e}",
+            at.display()
+        ))
     }
 
     /// Opens the session `who` again, if it isn't open. What it is needed for can come later.

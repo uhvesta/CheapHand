@@ -1494,8 +1494,18 @@ impl Engine {
         self.call_now(client, who, c).await;
     }
 
-    async fn call_now(&self, client: Client, who: &str, c: Outgoing) {
+    async fn call_now(&mut self, client: Client, who: &str, c: Outgoing) {
+        let lost = self.would_lose(who, &c);
         let (inbox, who) = (self.inbox.clone(), who.to_owned());
+        if let Some(why) = lost {
+            let _ = inbox.send(Inbox::Reply {
+                who,
+                ask: c.ask,
+                result: Err(why),
+                whole: false,
+            });
+            return;
+        }
         let mut work = Box::pin(async move {
             let whole = c.method == "session.getMessages";
             let asked = ask(&client, c.method, c.params);

@@ -394,3 +394,27 @@ async fn a_session_whose_conversation_is_gone_says_so_after_a_rest() {
     );
     assert_eq!(w.model.asked().len(), 1);
 }
+
+/// The runtime takes the first message after a rest where it can't write it down, and never answers.
+#[tokio::test]
+async fn a_message_that_cannot_be_written_down_after_a_rest_waits() {
+    let w = world!(Script::new([says("Noted."), says("Plum.")]));
+    let mut s = w.open_with(resting(&w)).await;
+    s.turn("the word is plum").await;
+    rested(&w).await;
+    let kept = w.path("copilot/session-state").join(&s.agent.id);
+    let mode = |m| std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    if std::fs::create_dir(kept.join("root-may")).is_ok() {
+        return;
+    }
+    s.turn("which word?").await;
+    let told = s.told();
+    assert!(told.contains("The conversation can't be kept"), "{told}");
+    assert_eq!(w.model.asked().len(), 1);
+    mode(0o700);
+    s.tell(Command::Retry);
+    s.idle().await;
+    let said = asked(&w)["messages"].to_string();
+    assert_eq!(said.matches("which word?").count(), 1, "{said}");
+}
