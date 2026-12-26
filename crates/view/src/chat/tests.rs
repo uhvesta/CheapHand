@@ -1356,3 +1356,29 @@ fn the_list_of_commands_begins_at_the_best() {
     t.0.pick(Pick::Command("rename".into()));
     assert_eq!(t.0.draft(), "/rename ");
 }
+
+#[test]
+fn a_command_of_the_users_own_can_be_stopped() {
+    let begin = || Event::ToolStart {
+        id: "own-1".into(),
+        tool: "!".into(),
+        args: "make watch".into(),
+    };
+    let end = || Event::ToolEnd {
+        id: "own-1".into(),
+        ok: false,
+        output: "stopped by the user".into(),
+        ms: 9,
+    };
+    let mut t = T::new();
+    t.on(begin());
+    t.0.escape();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+    t.on(end());
+    t.0.escape();
+    assert!(t.asks().is_empty());
+    let mut t = T::new();
+    t.on(begin());
+    t.0.interrupt();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+}

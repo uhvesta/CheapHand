@@ -947,7 +947,7 @@ impl Chat {
         if self.unamend() {
             return;
         }
-        if self.busy {
+        if self.busy || self.runs_own() {
             return self.tell(Command::Abort);
         }
         let typed = !self.draft.is_empty();
@@ -999,7 +999,7 @@ impl Chat {
         } else if self.close_paste() {
         } else if !self.draft.is_empty() {
             self.put_away();
-        } else if self.busy && !self.warned() {
+        } else if (self.busy || self.runs_own()) && !self.warned() {
             self.last_break = Some(self.now);
             self.tell(Command::Abort);
         } else if self.warned() {
@@ -1007,6 +1007,12 @@ impl Chat {
         } else {
             self.last_break = Some(self.now);
         }
+    }
+
+    /// A command that the user started with `!` is running.
+    pub fn runs_own(&self) -> bool {
+        let mut calls = self.entries.iter().rev().filter_map(Entry::call);
+        calls.any(|c| c.tool == "!" && c.state == CallState::Running)
     }
 
     /// A first Ctrl-C was pressed, and a second one leaves.

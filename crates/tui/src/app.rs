@@ -613,7 +613,7 @@ impl App {
             return Some(Duration::from_millis(60));
         }
         let starts = !c.ready && !c.ended && !c.session.is_empty();
-        let moves = self.both.is_moving() || c.busy || starts || c.compacting;
+        let moves = self.both.is_moving() || c.busy || starts || c.compacting || c.runs_own();
         (moves || c.flashed().is_some() || c.warned()).then_some(TICK)
     }
 
