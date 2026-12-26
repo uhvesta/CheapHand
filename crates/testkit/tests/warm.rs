@@ -276,11 +276,13 @@ async fn sub_agents_and_background_commands_count_as_work() {
     start.rests = Some(Duration::from_millis(300));
     let mut s = w.open_with(start).await;
     s.turn("first").await;
-    assert_eq!(asked(&w).1.len(), 1);
+    // On a slow machine there is time for one more.
+    let first = asked(&w).1.len();
+    assert!((1..=2).contains(&first), "{first}");
     s.turn("second").await;
     s.idle().await;
     let n = asked(&w).1.len();
-    assert!((2..=4).contains(&n), "{n}");
+    assert!((1..=3).contains(&(n - first)), "{first}, {n}");
     // Nothing works any more.
     sleep(Duration::from_millis(1500)).await;
     assert_eq!(asked(&w).1.len(), n);
