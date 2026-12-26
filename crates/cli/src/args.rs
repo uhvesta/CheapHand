@@ -228,6 +228,12 @@ pub(crate) enum Verb {
         key: Option<String>,
         value: Vec<String>,
     },
+    /// The todo tree, with how far each item is
+    Todo {
+        /// All that is known of it, as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// The models your account can use
     Models,
     /// The system prompt of a session here

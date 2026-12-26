@@ -8,6 +8,7 @@ DEPS = all_crate_deps(normal = True) + [
     "//crates/protocol",
     "//crates/server",
     "//crates/tui",
+    "//crates/view",
 ]
 
 rust_binary(

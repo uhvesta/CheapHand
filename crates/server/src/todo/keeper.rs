@@ -155,7 +155,9 @@ impl Keeper {
             0 => None,
             a => Some(self.folder(home, a)?),
         };
-        let at = make_item_space(home, above.as_deref(), &title)?;
+        let at = make_item_space(home, above.as_deref(), &title, |at| {
+            self.kept.folders.values().any(|f| f == at)
+        })?;
         self.kept.folders.insert(id, at.clone());
         let _ = self.save();
         Ok(at)
@@ -179,6 +181,11 @@ impl Keeper {
             let _ = self.save();
         }
         told
+    }
+
+    /// Its agent has to be told of the item anew.
+    pub fn untold(&mut self, id: u64) {
+        self.kept.told.remove(&id);
     }
 
     /// The item that a session works on, or that is planned in it.
@@ -338,6 +345,11 @@ mod tests {
             )
         })
         .unwrap();
+        assert_eq!(k.folder(d.path(), b).unwrap(), at);
+        // One that was taken away while it was empty isn't given to another.
+        fs::remove_dir(&at).unwrap();
+        let d2 = add(&mut k, "Übung pay go", 1);
+        assert!(k.folder(d.path(), d2).unwrap().ends_with("übung-pay-go-3"));
         assert_eq!(k.folder(d.path(), b).unwrap(), at);
         let shop = k.folder(d.path(), a).unwrap();
         assert_eq!(cheaphand_core::space_of(d.path(), &at), Some(shop.clone()));
