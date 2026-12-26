@@ -1,7 +1,7 @@
 //! What a list's lines and the slash commands do.
 
 use cheaphand_protocol::{AgentMode, Command, IntentTo, Kept, Permissions, Quota, Verdict};
-use cheaphand_text::{count, first_line, image_word, match_files};
+use cheaphand_text::{first_line, image_word, match_files};
 
 use super::ask::Says;
 use super::beside::OF_A_SESSION;
@@ -743,10 +743,7 @@ impl Chat {
             format!("{} ({})", self.permissions.label(), self.permissions.name()),
         ));
         let u = self.usage;
-        rows.push((
-            "Context",
-            format!("{} of {} tokens", count(u.context), count(u.limit)),
-        ));
+        rows.push(("Context", super::in_use(u.context, u.limit, u.compact_at)));
         if !self.servers.is_empty() {
             let names: Vec<_> = self.servers.iter().map(|s| s.name.as_str()).collect();
             rows.push(("MCP servers", names.join(", ")));

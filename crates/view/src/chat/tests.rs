@@ -2405,6 +2405,27 @@ fn a_session_that_is_left_goes_on() {
     assert_eq!(t.asks()[0].0, "session.close");
 }
 
+#[test]
+fn the_page_of_a_kind_says_what_its_tokens_are_for() {
+    let mut t = T::new();
+    let sizes = json!([
+        ["the prompt of profile \"ask\"", 361],
+        ["12 skills", 700],
+        ["AGENTS.md", 200],
+        ["the tool read", 60],
+        ["the tool bash", 240]
+    ]);
+    let kinds = json!({"kinds": [{"name": "ask", "kind": "ask", "given": true,
+        "tools": ["mcp"], "sizes": sizes}], "tools": [{"name": "kb/*"}]});
+    let wish = crate::chat::kinds::KindWish::See;
+    let show = Some("ask".into());
+    let cwd = String::new();
+    t.0.answered(Ask::Kinds { cwd, wish, show }, Ok(kinds));
+    let about = t.0.menu.as_ref().unwrap().about.join(" ");
+    let want = "Tokens: 12 skills ~700, prompt ~361, tools ~300, AGENTS.md ~200. The tools of";
+    assert!(about.contains(want), "{about}");
+}
+
 /// Each list that led to another is there again, at the line that was chosen in it.
 #[test]
 fn escape_goes_back_one_list_and_closes_the_first() {

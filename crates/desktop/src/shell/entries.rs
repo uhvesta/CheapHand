@@ -9,8 +9,8 @@ use std::rc::Rc;
 use cheaphand_protocol::{ContextPart, FileChange, Way};
 use cheaphand_text::{count, first_line, plural, without_pastes};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, DiffPainter, Entry, Pill, Shown, Summed, Table, clean, lang_of,
-    plain_command, tail_lines, turn_line,
+    Body, Brief, Call, CallState, DiffPainter, Entry, Pill, Shown, Summed, Table, clean, in_use,
+    lang_of, plain_command, tail_lines, turn_line,
 };
 use gpui::base::text::TextView;
 use gpui::prelude::*;
@@ -963,15 +963,7 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let l = self.look;
         let used: u64 = parts.iter().map(|p| p.tokens).sum();
-        let share = (used * 100).checked_div(limit).unwrap_or(0);
-        let mut head = format!(
-            "{} of {} tokens in use, {share}%.",
-            count(used),
-            count(limit)
-        );
-        if compact_at > 0 && compact_at < limit {
-            head.push_str(&format!(" It is summarized at {}.", count(compact_at)));
-        }
+        let head = in_use(used, limit, compact_at);
         // All of a row is all that there is room for.
         let most = limit.max(used).max(1);
         div()

@@ -816,7 +816,7 @@ $ cargo test  4.2s · 30 lines
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-· 12.3k of 200k tokens in use, 6%. It is summarized at 160k.
+· 12.3k of 200k tokens in use, 6%. It compacts at 160k, 80% of that.
   System prompt     900  █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
   Tools            1.2k  █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
   Messages        10.2k  ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░

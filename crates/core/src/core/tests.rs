@@ -1747,7 +1747,7 @@ fn list() -> Value {
 }
 
 /// The runtime names the size of the longest in the capabilities. What a model has by itself is
-/// with its prices.
+/// with its prices. Both are what a conversation has, as in the bottom line and in /context.
 #[test]
 fn a_model_with_two_sizes_has_both_as_they_are() {
     // Every field is one that the runtime's own types know.
@@ -1766,19 +1766,19 @@ fn a_model_with_two_sizes_has_both_as_they_are() {
     };
     let of = |m: &ModelInfo| (m.context, m.long);
     let all = models(list());
-    assert_eq!(of(&all[0]), (400_000, 1_050_000));
+    assert_eq!(of(&all[0]), (272_000, 922_000));
     assert_eq!(
         (all[0].long_in.as_str(), all[0].long_out.as_str()),
         ("2x", "1.5x")
     );
-    assert_eq!(of(&all[1]), (400_000, 0));
-    assert_eq!(of(&all[2]), (128_000, 0), "without a word on its size");
+    assert_eq!(of(&all[1]), (272_000, 0));
+    assert_eq!(of(&all[2]), (111_616, 0), "without a word on its size");
     assert!(all[1].long_in.is_empty() && all[3].off);
     // Where the size it has by itself isn't told, or isn't smaller, there is no choice.
     for normal in [Value::Null, json!(922_000)] {
         let mut l = list();
         l["models"][0]["billing"]["tokenPrices"]["maxPromptTokens"] = normal;
-        assert_eq!(of(&models(l)[0]), (1_050_000, 0));
+        assert_eq!(of(&models(l)[0]), (922_000, 0));
     }
 }
 

@@ -6,7 +6,7 @@ use cheaphand_text::{
 };
 use cheaphand_view::{
     Body, Brief, Call, CallState, DiffPainter, Entry, Painter, Shown, Step, Table, Token, clean,
-    guess, lang_of, plain_command, steps_of, tail_lines,
+    guess, in_use, lang_of, plain_command, steps_of, tail_lines,
 };
 
 use crate::line::{
@@ -914,16 +914,7 @@ fn usage(t: &Table, w: usize) -> Vec<Line> {
 
 fn context(parts: &[ContextPart], limit: u64, compact_at: u64, w: usize) -> Vec<Line> {
     let used: u64 = parts.iter().map(|p| p.tokens).sum();
-    let share = |n: u64| (n * 100).checked_div(limit).unwrap_or(0);
-    let mut head = format!(
-        "{} of {} tokens in use, {}%.",
-        count(used),
-        count(limit),
-        share(used)
-    );
-    if compact_at > 0 && compact_at < limit {
-        head.push_str(&format!(" It is summarized at {}.", count(compact_at)));
-    }
+    let head = in_use(used, limit, compact_at);
     let mut out = wrap(&head, w, QUIET);
     let name = parts.iter().map(|p| width_of(&p.name)).max().unwrap_or(0);
     let bar = w.saturating_sub(name + 12).min(40) as u64;

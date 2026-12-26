@@ -42,6 +42,22 @@ pub enum KindPick {
     Do(KindWish),
 }
 
+/// What makes up its tokens, the most of it first: what comes with it, and what of the user's goes
+/// along.
+pub fn kind_sizes(k: &KindView) -> String {
+    let tool = |n: &str| n.starts_with("the tool ");
+    let (tools, rest): (Vec<_>, Vec<_>) = k.sizes.iter().partition(|(n, _)| tool(n));
+    let mut parts: Vec<(&str, u64)> = rest.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+    parts.push(("tools", tools.iter().map(|t| t.1).sum()));
+    if let Some(prompt) = parts.first_mut() {
+        prompt.0 = "prompt";
+    }
+    parts.retain(|p| p.1 > 0);
+    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+    let parts = parts.iter().map(|(n, s)| format!("{n} ~{}", count(*s)));
+    parts.collect::<Vec<_>>().join(", ")
+}
+
 /// What people call a kind of chat.
 pub fn kind_called(k: &KindView) -> String {
     let what = match k.kind.as_str() {
@@ -231,6 +247,14 @@ impl Chat {
         }
         if !k.path.is_empty() {
             about.push(format!("Its file is {}", tilde(&k.path, &self.home)));
+        }
+        if k.wrong.is_empty() {
+            let mut sizes = format!("Tokens: {}", kind_sizes(&k));
+            let servers = |t: &cheaphand_protocol::ToolView| t.name.ends_with("/*");
+            if k.tools.iter().any(|t| t == "mcp") && self.kinds.tools.iter().any(servers) {
+                sizes.push_str(". The tools of your MCP servers come on top");
+            }
+            about.push(sizes);
         }
         about.retain(|a| !a.is_empty());
         self.menu = Some(Menu::new(kind_called(&k), items).about(about));

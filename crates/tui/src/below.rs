@@ -2,7 +2,7 @@
 //! messages that wait. And what the lines over and under it say.
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
-use cheaphand_text::{count, duration, plural};
+use cheaphand_text::{duration, plural};
 use cheaphand_view::{Chat, Menu};
 
 use crate::keys::named;
@@ -17,6 +17,8 @@ use crate::tree::wait_line;
 const TYPED_ROWS: usize = 8;
 const LINE_ROWS: usize = 6;
 const MESSAGE_ROWS: usize = 3;
+/// What the keys at the bottom are left of the line when there is more to say beside them.
+const FOR_KEYS: usize = 30;
 
 pub(crate) const ACCENT: Look = Look::of(Ink::Accent);
 pub(crate) const WARN: Look = Look::of(Ink::Warn);
@@ -289,18 +291,9 @@ impl Screen {
         let spent = parts.len() - needed;
         let u = c.usage;
         if u.limit > 0 {
-            let full = if u.compact_at > 0 {
-                u.compact_at
-            } else {
-                u.limit
-            };
             // It is worth knowing when a summary is near.
-            let look = if u.context * 10 >= full * 9 {
-                WARN
-            } else {
-                QUIET
-            };
-            parts.push((format!("{}/{}", count(u.context), count(full)), look));
+            let look = if u.near() { WARN } else { QUIET };
+            parts.push((u.brief(), look));
         }
         let mut waits = false;
         if !c.model.is_empty() {
@@ -320,6 +313,13 @@ impl Screen {
                 )
             });
             parts.push(turns(name(&c.model, &c.effort), then));
+        }
+        // Where there is room for it, the second number says what it is.
+        if let Some(at) = parts.iter().position(|p| p.0 == u.brief()) {
+            let more = u.told().len().saturating_sub(parts[at].0.len());
+            if wide(&parts) + more + FOR_KEYS <= room {
+                parts[at].0 = u.told();
+            }
         }
         if spent > 0 && wide(&parts) > room {
             parts.remove(needed);

@@ -2356,3 +2356,19 @@ fn marked(t: &mut T, row: u16) -> String {
     let all = (0..t.size.0).filter(|x| cell(*x).modifier.contains(Modifier::REVERSED));
     all.map(|x| cell(x).symbol().to_owned()).collect()
 }
+
+/// The bottom line counts to where the conversation is compacted, which the list of models doesn't
+/// have. It says so where there is room, and never in the place of the keys.
+#[test]
+fn the_bottom_line_says_what_the_context_counts_to() {
+    let mut t = T::new();
+    let last = |t: &mut T, width: u16| {
+        t.size.0 = width;
+        t.rows().pop().unwrap()
+    };
+    let wide = last(&mut t, 130);
+    assert!(wide.contains("12.3k/160k until it compacts"), "{wide}");
+    assert!(wide.contains("/ commands"), "{wide}");
+    let slim = last(&mut t, 80);
+    assert!(slim.contains("12.3k/160k"), "{slim}");
+}

@@ -34,7 +34,7 @@ use cheaphand_protocol::{
     ModelInfo, OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
     SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
 };
-use cheaphand_text::{Pastes, first_line, plural, tilde};
+use cheaphand_text::{Pastes, count, first_line, plural, tilde};
 
 use self::ask::Ask;
 use self::carry::CarryWish;
@@ -159,6 +159,54 @@ pub struct Usage {
     pub millicredits: Option<u64>,
     /// There were requests whose cost wasn't told, so that it is more than that.
     pub more: bool,
+}
+
+impl Usage {
+    /// What there is to fill until something happens: a summary, or else the end.
+    fn full(&self) -> u64 {
+        if self.compact_at > 0 {
+            self.compact_at
+        } else {
+            self.limit
+        }
+    }
+
+    /// How full the context is, in as few characters as there can be.
+    pub fn brief(&self) -> String {
+        format!("{}/{}", count(self.context), count(self.full()))
+    }
+
+    /// The same with what the second number is.
+    pub fn told(&self) -> String {
+        if self.compact_at > 0 {
+            format!("{} until it compacts", self.brief())
+        } else {
+            format!("{} of {}", count(self.context), count(self.limit))
+        }
+    }
+
+    /// Whether it is worth knowing how full it is.
+    pub fn near(&self) -> bool {
+        self.full() > 0 && self.context * 10 >= self.full() * 9
+    }
+}
+
+/// What `/context` begins with.
+pub fn in_use(used: u64, limit: u64, compact_at: u64) -> String {
+    let share = (used * 100).checked_div(limit).unwrap_or(0);
+    let head = format!(
+        "{} of {} tokens in use, {share}%.",
+        count(used),
+        count(limit)
+    );
+    if compact_at > 0 && compact_at < limit {
+        let of = compact_at * 100 / limit;
+        return format!(
+            "{head} It compacts at {}, {of}% of that.",
+            count(compact_at)
+        );
+    }
+    head
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

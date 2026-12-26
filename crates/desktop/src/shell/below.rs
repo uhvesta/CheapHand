@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
-use cheaphand_text::{count, duration, first_line, plural};
+use cheaphand_text::{duration, first_line, plural};
 use cheaphand_view::{Asked, Chat, Choice, Form, Item, Menu, Pick, Subject, plain_command};
 use gpui::TestSupportExt as _;
 use gpui::base::Input;
@@ -209,15 +209,10 @@ impl Shell {
         };
         let empty = c.draft().trim().is_empty() && !stops;
         let u = c.usage;
-        let full = if u.compact_at > 0 {
-            u.compact_at
-        } else {
-            u.limit
-        };
-        let near = full > 0 && u.context * 10 >= full * 9;
+        let near = u.near();
         let context = (u.limit > 0).then(|| {
             let color = if near { l.warn } else { l.faint };
-            let text = format!("{} of {}", count(u.context), count(full));
+            let text = u.told();
             self.pill(
                 "context",
                 text.into(),

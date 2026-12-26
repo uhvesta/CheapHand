@@ -528,22 +528,23 @@ fn model_info(m: &Value) -> ModelInfo {
     }
 }
 
-/// What the model holds, output included: by itself, and with long context, or 0 where that isn't
-/// more. The limit in its capabilities is that of the longest.
+/// The most tokens that a conversation has with the model: by itself, and with long context, or 0
+/// where that isn't more. What the model writes has room of its own beside that, so it isn't
+/// counted, as the runtime doesn't in what it says of a session. The limits in the capabilities are
+/// those of the longest.
 fn windows(m: &Value) -> (u64, u64) {
     let limits = m.at("capabilities").at("limits");
-    let whole = limits.num("max_context_window_tokens");
-    let of = |v: &Value| match v.num("maxPromptTokens") {
-        0 => 0,
-        n => n + limits.num("max_output_tokens"),
+    let whole = match limits.num("max_prompt_tokens") {
+        0 => limits.num("max_context_window_tokens"),
+        n => n,
     };
     let prices = m.at("billing").at("tokenPrices");
-    let normal = match of(prices) {
+    let normal = match prices.num("maxPromptTokens") {
         0 => whole,
         n if whole > 0 => n.min(whole),
         n => n,
     };
-    let long = of(prices.at("longContext"));
+    let long = prices.at("longContext").num("maxPromptTokens");
     (normal, if long > normal && normal > 0 { long } else { 0 })
 }
 
