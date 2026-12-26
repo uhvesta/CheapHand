@@ -61,7 +61,7 @@ use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
     CantOpen, Runtime, RuntimeError, SessionSetup, Wanted, compaction, find_runtime, form_result,
-    permission_result, plain, provider_of, tool_result,
+    permission_result, plain, provider_of, setup_line, tool_result,
 };
 use crate::runtimes::{Lease, Needs, Runtimes};
 use crate::sandbox;
@@ -370,7 +370,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let config = c.path();
     let config = config.display();
     let program = find_runtime(&c, &s.env).ok_or_else(|| {
-        CantStart(format!("The Copilot runtime isn't installed. Run `cheaphand setup` to fetch it, or set \"runtime\" in {config} to its path."))
+        let setup = setup_line(&s.env, std::env::current_exe().ok().as_deref());
+        CantStart(format!("The Copilot runtime isn't installed. Run `{setup}` in a terminal to fetch it, or set \"runtime\" in {config} to its path."))
     })?;
     let key = c
         .provider_key(&s.env)

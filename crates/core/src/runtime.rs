@@ -104,6 +104,19 @@ pub fn find_runtime(c: &Config, env: &Env) -> Option<PathBuf> {
     named.or_else(ours).or_else(on_path)
 }
 
+/// The line that installs the runtime. The program that came with the desktop app isn't on the
+/// `PATH`, so there it is written out.
+pub(crate) fn setup_line(env: &Env, program: Option<&Path>) -> String {
+    let path = env.get("PATH").map(String::as_str).unwrap_or_default();
+    let there = std::env::split_paths(path).any(|d| d.join("cheaphand").is_file());
+    let own = program.filter(|p| !there && p.file_name().is_some_and(|n| n == "cheaphand"));
+    match own.map(|p| p.display().to_string()) {
+        Some(p) if p.contains([' ', '\'']) => format!("'{}' setup", p.replace('\'', r"'\''")),
+        Some(p) => format!("{p} setup"),
+        None => "cheaphand setup".to_owned(),
+    }
+}
+
 /// What the runtime says, and word of it when that ends: whoever reads it doesn't tell.
 struct Voice {
     out: ChildStdout,
@@ -675,5 +688,29 @@ impl SessionSetup {
         let events = prepared.subscribe();
         let session = prepared.start().await.map_err(CantOpen::of)?;
         Ok((session, events))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_of_the_desktop_app_is_written_out() {
+        let dir = std::env::temp_dir().join(format!("setup-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = Env::from([("PATH".to_owned(), dir.display().to_string())]);
+        let app = Path::new("/Applications/cheaphand.app/Contents/MacOS/cheaphand");
+        let line = |app: &str| setup_line(&env, Some(Path::new(app)));
+        assert_eq!(
+            setup_line(&env, Some(app)),
+            format!("{} setup", app.display())
+        );
+        assert_eq!(line("/my apps/cheaphand"), "'/my apps/cheaphand' setup");
+        assert_eq!(line("/target/some-test"), "cheaphand setup");
+        // Who has it on the PATH types what it is called.
+        std::fs::write(dir.join("cheaphand"), "").unwrap();
+        assert_eq!(setup_line(&env, Some(app)), "cheaphand setup");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
