@@ -613,8 +613,20 @@ async fn commands_that_begin_a_turn_or_leave() {
     assert_eq!(f.types("/detach").await, "left: Detach");
     assert_eq!(f.types("/exit").await, "left: Close");
     let s = f.chat.session.clone();
-    assert!(f.types("/new").await.contains("another session"));
+    // A fresh start works as the session did, whatever the settings say.
+    f.types("/mode plan").await;
+    f.types("/permissions edits").await;
+    f.types("/model other high").await;
+    let how = |c: &Chat| {
+        let (model, effort) = (c.model.clone(), c.effort.clone());
+        (model, effort, c.mode, c.permissions, c.cwd.clone())
+    };
+    let was = how(&f.chat);
+    assert_eq!((was.0.as_str(), was.1.as_str()), ("other", "high"));
+    assert!(f.types("/clear").await.contains("another session"));
     assert_ne!(f.chat.session, s);
+    assert_eq!(how(&f.chat), was);
+    assert!(!f.chat.has_talk());
     // The one before is there to go back to.
     f.submit("/resume");
     f.until(|c| c.menu.is_some()).await;

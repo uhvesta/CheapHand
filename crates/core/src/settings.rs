@@ -100,7 +100,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("details", Text, "folded", &["folded", "some", "all"], "How much shows of what a tool did: folded (one line, and a click opens it), some (also a few lines of the output or the change), all."),
     setting("editor_mode", Text, "plain", &["plain", "vim"], "The keys of the message box: plain, or vim with its insert and normal mode."),
     setting("paste_pill", Number, "10", &["0", "10", "50"], "How many lines a pasted text may have before it shows as one pill that opens on a click; a hundred characters count as a line. 0 never makes one."),
-    setting("show_credits", Flag, "false", &[], "Show under each turn what it took, in AI credits where Copilot tells them, and in tokens. /usage has it for the whole session."),
+    setting("show_credits", Flag, "true", &[], "Show what the session and each turn took, in AI credits, or in tokens where Copilot tells no credits. /usage has all of it either way."),
     setting("pair", Flag, "false", &[], "Show what the agent writes beside the conversation, as it writes it. /pair opens and closes that for now."),
     setting("status_command", Text, "", &[], "A shell command whose first line shows at the bottom left while nothing goes on. It gets the state of the session as JSON on its standard input, and runs when that changes."),
     setting("sandbox", Flag, "false", &[], "Keep the model's commands from writing outside the project and the temporary folder. Needs bubblewrap on Linux."),

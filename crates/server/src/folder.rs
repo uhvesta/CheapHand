@@ -10,8 +10,9 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
-    Config, Env, Kit, SessionInfo, checkouts, describe_settings, list_sessions, load_about,
-    markdown_of, now_ms, open_worktree, project_files, review, sessions_beside, set_setting,
+    Config, Env, Kit, SessionInfo, checkouts, describe_settings, list_foreign, list_sessions,
+    load_about, markdown_of, now_ms, open_worktree, project_files, review, sessions_beside,
+    set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
@@ -30,6 +31,8 @@ pub(crate) enum Task {
     /// The saved sessions, with those that are open here and whether each is at work.
     List {
         cwd: String,
+        /// Those that other programs keep too.
+        elsewhere: bool,
         open: Vec<Here>,
     },
     /// The chats beside a session.
@@ -154,10 +157,35 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
 
 pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     Ok(match t {
-        Task::List { cwd, open } => {
-            let fits =
-                |s: &SessionInfo| cwd.is_empty() || s.cwd == Path::new(&cwd) || s.damaged.is_some();
-            json_of(list(home, list_sessions(home), fits, &open))
+        Task::List {
+            cwd,
+            elsewhere,
+            open,
+        } => {
+            let within = |at: &Path| cwd.is_empty() || at == Path::new(&cwd);
+            let fits = |s: &SessionInfo| within(&s.cwd) || s.damaged.is_some();
+            let known = list_sessions(home);
+            let (others, unreadable) = if elsewhere {
+                list_foreign(env, home, &known)
+            } else {
+                Default::default()
+            };
+            let mut l = list(home, known, fits, &open);
+            let now = now_ms();
+            let others = others.into_iter().filter(|f| within(&f.cwd));
+            l.sessions.extend(others.map(|f| SessionEntry {
+                id: f.id,
+                cwd: f.cwd.display().to_string(),
+                title: f.title,
+                used: f.used,
+                ago: now.saturating_sub(f.used),
+                created: f.created,
+                kept_by: "Copilot CLI".to_owned(),
+                ..SessionEntry::default()
+            }));
+            l.sessions.sort_by_key(|s| std::cmp::Reverse(s.used));
+            l.unreadable = unreadable;
+            json_of(l)
         }
         Task::Beside { main, open } => {
             let fits = |s: &SessionInfo| s.origin.from == main;
@@ -293,6 +321,7 @@ fn list(
     };
     SessionList {
         sessions: all.into_iter().filter(fits).map(entry).collect(),
+        ..SessionList::default()
     }
 }
 

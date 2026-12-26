@@ -34,6 +34,53 @@ fn of_file(args: &Value) -> String {
     }
 }
 
+/// A call of a tool that Copilot CLI has, as one of cheaphand's that does the same.
+fn of_the_cli(tool: &str, args: &Value) -> Option<(&'static str, String)> {
+    let path = args.text("path");
+    Some(match tool {
+        "view" if !path.is_empty() => {
+            let line = |n: usize| args.list("view_range").get(n).and_then(Value::as_i64);
+            let shown = match (line(0), line(1)) {
+                (Some(a), Some(b)) if b >= a => format!("{path}, lines {a} to {b}"),
+                (Some(a), _) => format!("{path}, from line {a}"),
+                _ => path.to_owned(),
+            };
+            ("read", shown)
+        }
+        "create" if !path.is_empty() => ("write", path.to_owned()),
+        "str_replace_editor" if !path.is_empty() => match args.text("command") {
+            "view" => ("read", path.to_owned()),
+            "create" => ("write", path.to_owned()),
+            _ => ("edit", path.to_owned()),
+        },
+        "apply_patch" => {
+            let patch = [
+                args.as_str().unwrap_or_default(),
+                args.text("input"),
+                args.text("patch"),
+            ];
+            let patch = patch.into_iter().find(|p| !p.is_empty())?;
+            let file = |l: &str| {
+                let (_, name) = l.strip_prefix("*** ")?.split_once(" File: ")?;
+                Some(name.trim().to_owned())
+            };
+            let files: Vec<_> = patch.lines().filter_map(file).collect();
+            if files.is_empty() {
+                return None;
+            }
+            ("edit", files.join(", "))
+        }
+        "task" if !args.text("description").is_empty() => {
+            ("agent", args.text("description").to_owned())
+        }
+        "ask_user" => {
+            let asked = [args.text("question"), args.text("message")].concat();
+            ("ask", Some(asked).filter(|a| !a.is_empty())?)
+        }
+        _ => return None,
+    })
+}
+
 fn tool_start(data: &Value) -> Event {
     let tool = data.text("toolName");
     let args = data.at("arguments");
@@ -375,6 +422,17 @@ impl Core {
             {
                 self.is_titled(data.text("title"));
             }
+            "tool.execution_start" => {
+                let of = of_the_cli(data.text("toolName"), data.at("arguments"));
+                fx.events.push(match of {
+                    Some((tool, args)) => Event::ToolStart {
+                        id: data.text("toolCallId").to_owned(),
+                        tool: tool.to_owned(),
+                        args,
+                    },
+                    None => tool_start(data),
+                });
+            }
             _ => show(kind, data, fx),
         }
     }
@@ -545,6 +603,41 @@ pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_cli_did_looks_like_what_is_done_here() {
+        let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** Add File: b.rs\n+z\n*** End Patch";
+        for (tool, args, want) in [
+            ("view", json!({"path": "/w/a"}), "read /w/a"),
+            (
+                "view",
+                json!({"path": "/w/a", "view_range": [3, 9]}),
+                "read /w/a, lines 3 to 9",
+            ),
+            (
+                "view",
+                json!({"path": "/w/a", "view_range": [3, -1]}),
+                "read /w/a, from line 3",
+            ),
+            (
+                "create",
+                json!({"path": "/w/a", "file_text": "x"}),
+                "write /w/a",
+            ),
+            ("apply_patch", json!(patch), "edit a.rs, b.rs"),
+            (
+                "task",
+                json!({"description": "Look", "prompt": "x"}),
+                "agent Look",
+            ),
+            ("ask_user", json!({"message": "Which?"}), "ask Which?"),
+        ] {
+            let got = of_the_cli(tool, &args).map(|(t, a)| format!("{t} {a}"));
+            assert_eq!(got.as_deref(), Some(want));
+        }
+        assert_eq!(of_the_cli("view", &json!({})), None);
+        assert_eq!(of_the_cli("bash", &json!({"command": "ls"})), None);
+    }
 
     #[test]
     fn what_the_runtime_says_of_its_calls_is_told_in_plain_words() {

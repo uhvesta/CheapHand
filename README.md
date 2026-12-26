@@ -157,6 +157,8 @@ On the page with the settings the arrows go from one to the next, Left and Right
 
 ## Going back, branching off and summing up
 
+- **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
+- **`/resume`** has the sessions that you held in Copilot CLI too, marked as such. Picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. They are looked for in `~/.copilot`, or in `COPILOT_HOME`.
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
@@ -185,7 +187,7 @@ A rewind doesn't cover files Git ignores, repositories inside the project, files
 
 Credits are only what Copilot told with each answer. Where it tells nothing, the line says `untold`, a sum with such a part has a `+` behind it, and nothing is guessed. A provider of your own has tokens and no credits.
 
-The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. `"show_credits": true` also writes under each turn what it took. Without it, the desktop app shows that when you point at the end of a turn. `cheaphand -p --output json` has all of it in `spending`.
+The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. The bottom line has the sum of the session, such as `1.84 credits`, and each turn ends with its own; where Copilot tells no cost they show the tokens in and out instead, and `1.84+ credits` means that some requests had none told. `"show_credits": false` hides both. The desktop app then shows a turn's when you point at its end. `cheaphand -p --output json` has all of it in `spending`.
 
 ## Notifications
 
@@ -312,7 +314,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
-- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` puts [what each turn took](#what-it-used) under it, and `status_command` shows a line of your own at the bottom.
+- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.

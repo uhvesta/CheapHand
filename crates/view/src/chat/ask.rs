@@ -187,7 +187,7 @@ impl Ask {
             Self::Folder { cwd, .. } => ("folder.info", json!({"cwd": cwd})),
             Self::Trust { cwd } => ("folder.trust", json!({"cwd": cwd})),
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
-            Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
+            Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd, "elsewhere": true})),
             Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
             Self::Archived | Self::Links | Self::Places | Self::Reviews => {
                 ("session.list", json!({"cwd": ""}))
@@ -352,7 +352,7 @@ impl Chat {
             }
             Ask::Sessions { cwd } => {
                 let list: SessionList = read(v)?;
-                self.offer_sessions(&list.sessions, &cwd);
+                self.offer_sessions(&list, &cwd);
             }
             Ask::Beside { show, .. } => {
                 let list: SessionList = read(v)?;
@@ -527,7 +527,8 @@ impl Chat {
         }
     }
 
-    fn offer_sessions(&mut self, all: &[SessionEntry], cwd: &str) {
+    fn offer_sessions(&mut self, list: &SessionList, cwd: &str) {
+        let all = &list.sessions;
         let here = !cwd.is_empty();
         let mut items: Vec<_> = all
             .iter()
@@ -540,11 +541,18 @@ impl Chat {
         } else if items.is_empty() {
             return self.note("There are no other sessions.");
         }
-        let title = match (here, count) {
+        let mut title = match (here, count) {
             (true, 0) => "This folder has no other sessions".to_owned(),
             (true, n) => format!("{} in this folder", plural(n, "other session")),
             (false, n) => plural(n, "other session"),
         };
+        // They may be of any folder.
+        if !here && list.unreadable > 0 {
+            title.push_str(&format!(
+                "; {} of Copilot CLI's can't be read",
+                list.unreadable
+            ));
+        }
         let mut menu = Menu::new(title, items).searched();
         for c in std::mem::take(&mut self.seeks).chars() {
             menu.seek(Some(c));
@@ -562,6 +570,8 @@ pub(super) fn origin_of(s: &SessionEntry) -> String {
         format!(", before: {}", s.at)
     };
     match s.how.as_str() {
+        _ if !s.kept_by.is_empty() => format!("{}, {ago}", s.kept_by),
+        "copilot" => format!("from Copilot CLI, {ago}"),
         _ if s.left => format!("before a rewind, {ago}"),
         "" => ago,
         "rewind" => format!("rewound, {ago}{before}"),

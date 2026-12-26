@@ -177,6 +177,7 @@ impl Screen {
         if !c.schedules.is_empty() {
             parts.push((format!("{} scheduled", c.schedules.len()), FAINT));
         }
+        parts.extend(c.spend().map(|s| (s, FAINT)));
         if !c.model.is_empty() {
             let effort = if c.effort.is_empty() {
                 String::new()

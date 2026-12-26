@@ -881,7 +881,7 @@ fn what_was_used() {
 }
 
 #[test]
-fn what_a_turn_took_shows_only_where_it_is_wanted() {
+fn what_the_session_and_a_turn_took_shows_unless_it_is_not_wanted() {
     let mut t = T::new();
     let used = spending().turn.talk;
     let turn = "m1".to_owned();
@@ -892,14 +892,31 @@ fn what_a_turn_took_shows_only_where_it_is_wanted() {
         },
         Event::Spent { turn, used },
     ]);
-    assert!(!t.rows().join("\n").contains("credits"));
-    t.set("show_credits", "true");
+    assert!(t.rows().iter().any(|r| r.trim() == "1.84 credits"));
+    // There is none in the bottom line before anything was spent, and no zero.
+    assert!(!t.rows().last().unwrap().contains("credits"));
+    t.on(Event::Usage {
+        millicredits: 0,
+        requests: 5,
+        untold: 5,
+        context: 12_300,
+        limit: 200_000,
+        compact_at: 160_000,
+        input: 61_000,
+        output: 2_100,
+        cached: 0,
+    });
+    let last = |t: &mut T| t.rows().join("\n");
     assert!(
-        t.rows()
-            .join("\n")
-            .contains("1.84 AI credits \u{b7} 61k tokens in, 2.1k out"),
+        last(&mut t).contains("61k in, 2.1k out"),
         "{}",
-        t.rows().join("\n")
+        last(&mut t)
+    );
+    t.set("show_credits", "false");
+    let rows = last(&mut t);
+    assert!(
+        !rows.contains("credits") && !rows.contains("61k in"),
+        "{rows}"
     );
 }
 

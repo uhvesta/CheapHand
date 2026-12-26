@@ -102,7 +102,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 
 | Method | Parameters | Result |
 |---|---|---|
-| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has) | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left |
+| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has). With `elsewhere` true it has the sessions of Copilot CLI too | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left. One of Copilot CLI's has `kept_by`, and a copy of one has `how` `copilot`. `unreadable` is how many of Copilot CLI's couldn't be read |
 | `session.delete` | `sessions`, a list of ids and optionally `force` | Deletes them with all that was said in them, and with the folder that was made for them once nobody else works there. Without `force` it says no, and what would be lost, if something in that folder is nowhere else. One that is at work or that somebody else has open can't be |
 | `session.losses` | `sessions` | `folders`: those that would go with them, and `losses`: what is in them and nowhere else |
 | `session.archive` | `session`, `on` (default true), `force` | `sessions`: all that were put away with it, or came back. Nothing is done, and `busy` has their titles, if some are at work or wait for an answer and there is no `force` |
@@ -125,7 +125,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 | `session.leave` | `session` | Stops this client's events. A session nobody watches finishes its turn and is then closed |
 | `session.close` | `session` | Stops its work and closes it. While another client watches it, that is the same as `session.leave` |
 
-- `resume` takes up a saved session, with its earlier messages as events before `ready`. If it is open already the client joins it (`joined` is `true`) and gets everything that happened there so far, a question that waits included; `past` says how many events that is. `turns` says how many turns are over that nobody has seen.
+- `resume` takes up a saved session, with its earlier messages as events before `ready`. For a session of Copilot CLI it makes a copy and opens that; `session` in the answer is the id of the copy, and nothing is changed in the original. If it is open already the client joins it (`joined` is `true`) and gets everything that happened there so far, a question that waits included; `past` says how many events that is. `turns` says how many turns are over that nobody has seen.
 - `env` is an object of environment variables for the session: its commands get it, and the sign-in is looked for in it (a token, or `gh` on its `PATH`). Without it the server's own is used, which is seldom what a user expects.
 - Closing the connection leaves every session it watched.
 

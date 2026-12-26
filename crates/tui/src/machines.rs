@@ -194,7 +194,8 @@ impl Machines {
                 continue;
             }
             let up = name.is_empty() || self.all.iter().any(|m| m.name == name && m.up);
-            let asked = up.then(|| f.call(name, "session.list", json!({"cwd": ""})));
+            let asked =
+                up.then(|| f.call(name, "session.list", json!({"cwd": "", "elsewhere": true})));
             let known = self.known.get(name).cloned().unwrap_or_default();
             let asked = asked.map(|a| tokio::spawn(timeout(PATIENCE, a)));
             others.push((name.to_owned(), asked, known));
@@ -205,7 +206,8 @@ impl Machines {
                 return Ok(v);
             }
             let list = |v: Value| serde_json::from_value::<SessionList>(v).ok();
-            let mut all = list(v).unwrap_or_default().sessions;
+            let mut l = list(v).unwrap_or_default();
+            let mut all = std::mem::take(&mut l.sessions);
             for (name, asked, known) in others {
                 let answer = match asked {
                     Some(a) => a.await.ok().and_then(Result::ok).and_then(Result::ok),
@@ -220,7 +222,8 @@ impl Machines {
                 }
             }
             all.sort_by_key(|s| s.ago);
-            serde_json::to_value(SessionList { sessions: all }).map_err(|e| e.to_string())
+            l.sessions = all;
+            serde_json::to_value(l).map_err(|e| e.to_string())
         }
     }
 

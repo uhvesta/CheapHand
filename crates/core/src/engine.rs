@@ -34,6 +34,7 @@ use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, load_own, rules_of, tier_of,
 };
+use crate::elsewhere::{FROM_CLI, TOLD};
 use crate::job::News;
 use crate::json::Json;
 use crate::judge::judge;
@@ -567,7 +568,11 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         .map(|t| (t.event.clone(), t.files.clone()))
         .collect();
     let files = Files::new(&c, &root, turns);
-    core.recall_usage(match (Ledger::load(&c.home, &s.resume), &known) {
+    let ledger = Ledger::load(&c.home, &s.resume);
+    if ledger.is_none() && old.origin.how == FROM_CLI {
+        core.learn(TOLD.to_owned());
+    }
+    core.recall_usage(match (ledger, &known) {
         (Some(l), _) => l,
         (None, known) => Ledger {
             partly: known.is_some(),

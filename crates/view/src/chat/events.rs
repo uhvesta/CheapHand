@@ -562,6 +562,7 @@ impl Chat {
                     output,
                     cached,
                     millicredits: (requests > untold).then_some(millicredits),
+                    more: untold > 0,
                 }
             }
             Event::Spent { turn, used } => self.spent(turn, used),

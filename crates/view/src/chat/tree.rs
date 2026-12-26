@@ -1,7 +1,7 @@
 //! A session among the others: starting one under it, putting it away, deleting it, and what its
 //! owner keeps about it.
 
-use cheaphand_protocol::{Archived, Losses, SessionEntry, Standing};
+use cheaphand_protocol::{Archived, Losses, OpenSession, SessionEntry, Standing};
 use cheaphand_text::{duration, plural};
 
 use super::Chat;
@@ -22,15 +22,39 @@ impl Chat {
         parent.clone_into(&mut self.under);
     }
 
-    /// A new session at the top: in this folder, or in one of its own where this one has one.
+    /// What a session begins with that takes over from this one: how this one works by now,
+    /// whatever the settings say.
+    pub fn as_here(&self) -> OpenSession {
+        let mut o = self.opening.clone();
+        if self.ready && !self.is_beside() {
+            o.model.clone_from(&self.model);
+            o.effort.clone_from(&self.effort);
+            o.mode = Some(self.mode);
+            o.permissions = Some(self.permissions);
+        }
+        o
+    }
+
+    /// Begins a session, the first one here, that works as another one does.
+    pub fn open_as(&mut self, o: OpenSession) {
+        self.first = Some(o);
+        self.open("");
+    }
+
+    /// A new session at the top: in this folder, or in one of its own where this one has one. It
+    /// works as this one does, which stays among the earlier ones.
     pub(super) fn open_new(&mut self) {
+        let (as_here, talked) = (self.as_here(), self.has_talk());
         self.under.clear();
         if self.folder.space {
             self.cwd.clear();
             self.folder = Default::default();
             self.files_since = None;
         }
-        self.open("");
+        self.open_as(as_here);
+        if talked {
+            self.flash("A fresh start. /resume has the session before it.");
+        }
     }
 
     /// Asks for something about a session, this one or another; what comes of it shows here.

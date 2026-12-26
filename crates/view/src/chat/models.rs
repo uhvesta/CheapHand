@@ -277,7 +277,8 @@ impl Chat {
         }
     }
 
-    /// The session has another model.
+    /// The session has another model. The bottom line shows it, so it only says
+    /// it for a moment.
     pub(super) fn model_is(&mut self, id: String, effort: String) {
         let name = with_effort(&self.short_name(&id), &effort);
         self.model = id;

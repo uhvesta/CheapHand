@@ -466,7 +466,12 @@ fn commands_are_offered_while_one_is_typed() {
     );
     assert!(l.contains(&"/release".into()));
     t.0.typed("/clear", 6);
-    assert_eq!(t.labels(), ["/new"]);
+    assert_eq!(t.labels(), ["/clear"]);
+    t.0.typed("/cl", 3);
+    assert_eq!(t.labels(), ["/clear"]);
+    // Names from elsewhere aren't in the whole list.
+    t.0.typed("/", 1);
+    assert!(!t.labels().contains(&"/clear".into()));
     t.0.typed("/release now", 12);
     assert!(t.0.menu.is_none());
     t.0.submit(false);
@@ -1255,16 +1260,14 @@ fn what_a_turn_took_is_at_its_end() {
     t.on(spent("b", 1, 2_000_000_000));
     let want = [("Done.".to_owned(), 9), ("More.".to_owned(), 2_000_000_000)];
     assert_eq!(costs(&t), want);
-    // Nobody sees it unasked.
     let shown = |t: &T| {
         let last = t.0.entries.last().expect("an entry");
         t.0.cost(last)
     };
-    assert_eq!(shown(&t), None);
-    let v = json!({"path": "/c", "settings": [setting("show_credits", "true")]});
+    assert_eq!(shown(&t).as_deref(), Some("2.00 credits"));
+    let v = json!({"path": "/c", "settings": [setting("show_credits", "false")]});
     t.0.answered(Ask::Settings { show: false }, Ok(v));
-    let line = "2.00 AI credits \u{b7} 1k tokens in, 20 out";
-    assert_eq!(shown(&t).as_deref(), Some(line));
+    assert_eq!(shown(&t), None);
 }
 
 #[test]

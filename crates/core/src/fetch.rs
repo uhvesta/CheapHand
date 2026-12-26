@@ -11,6 +11,11 @@ use tokio::process::Command;
 
 use crate::runtime::{RUNTIME_VERSION, platform};
 
+/// The version that `SUMS` are for. A test holds it against `RUNTIME_VERSION`; change it only
+/// together with the sums.
+#[cfg(test)]
+const SUMS_ARE_FOR: &str = "2.0.16";
+
 /// What npm's registry gives as the SHA-512 of each package of `RUNTIME_VERSION`.
 const SUMS: [(&str, &str); 4] = [
     (
@@ -94,6 +99,16 @@ async fn download(dir: &Path, part: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sums_are_those_of_the_version_that_is_fetched() {
+        assert_eq!(
+            SUMS_ARE_FOR, RUNTIME_VERSION,
+            "RUNTIME_VERSION is another one now. Put the new sums in SUMS, from \
+             `npm view @microsoft/copilot-sdk-PLATFORM@{RUNTIME_VERSION} dist.integrity` for each \
+             platform there, and then the version in SUMS_ARE_FOR."
+        );
+    }
 
     #[test]
     fn this_machine_has_a_sum() {

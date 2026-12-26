@@ -2072,12 +2072,39 @@ impl Desking {
         self.let_go(d);
     }
 
+    /// Begins a session that works where and as the one in view does, and shows it. The one there
+    /// was stays in the tree, and goes on if it is at work.
+    fn start_afresh(&self, d: &mut Desk, says: &str) {
+        let c = &d.in_view().chat;
+        let (as_here, host) = (c.as_here(), c.host.clone());
+        // One that has a folder of its own gets another one.
+        let cwd = if c.folder.space { "" } else { &c.cwd }.to_owned();
+        if c.has_talk() || c.busy {
+            let id = d.make(&cwd, &host);
+            if let Some(t) = d.talk_mut(id) {
+                t.chat.history = History::new(self.world.desktop.said(&cwd));
+                t.chat.open_as(as_here);
+            }
+            d.show(id);
+            self.let_go(d);
+        }
+        if !says.is_empty() {
+            let c = &mut d.in_view_mut().chat;
+            c.typed(says, says.len());
+            c.submit(false);
+        }
+    }
+
     fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
         let open = |t: &&Talk| t.chat.session == session;
         if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
             return d.show(id);
         }
-        let id = d.make(cwd, &d.host_of(session));
+        self.go_at(d, session, cwd, &d.host_of(session));
+    }
+
+    fn go_at(&self, d: &mut Desk, session: &str, cwd: &str, host: &str) {
+        let id = d.make(cwd, host);
         self.begin(d, id, session);
         d.show(id);
         self.let_go(d);
@@ -2322,11 +2349,11 @@ impl Desking {
                     return;
                 }
                 let c = &mut d.in_view_mut().chat;
-                if matches!(c.draft().trim(), "/new" | "/clear") {
+                let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+                if matches!(first, "/new" | "/clear" | "/reset") && !c.is_beside() {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
-                    let host = d.host_in_view().to_owned();
-                    return self.new_talk(d, None, "", &host);
+                    return self.start_afresh(d, rest.trim());
                 }
                 c.submit(queue);
             }
@@ -2404,6 +2431,12 @@ impl Desking {
             // Another session doesn't take the place of this one.
             let (id, cwd) = (id.clone(), cwd.clone());
             c.menu = None;
+            // The list is of the machine in view, and one of Copilot CLI's is in no other list.
+            let host = c.host.clone();
+            let open = d.talks.iter().any(|t| t.chat.session == id);
+            if d.host_of(&id).is_empty() && !host.is_empty() && !open {
+                return self.go_at(d, &id, &cwd, &host);
+            }
             return self.go(d, &id, &cwd);
         }
         if let Some(Pick::Command(name)) = picked {

@@ -28,7 +28,7 @@ const BUILTINS: &[Builtin] = &[
     c("deny", "COMMAND", "never run this command"),
     c("yolo", "[off]", "run everything without asking"),
     c("settings", "[KEY VALUE]", "see and change the settings"),
-    c("new", "[MESSAGE]", "start a new session"),
+    c("new", "[MESSAGE]", "start afresh in this folder, as /clear does; /resume has this session"),
     c("sub", "[MESSAGE]", "start a new session under this one, with an empty conversation"),
     c("cd", "[FOLDER]", "start a new session in another folder"),
     c("resume", "[WORDS]", "go on with an earlier session"),
@@ -114,6 +114,25 @@ const ALIASES: &[(&str, &str)] = &[
     ("version", "status"),
     ("pull", "pr"),
     ("pr-comments", "pr"),
+    ("reasoning", "effort"),
+    ("approvals", "permissions"),
+    ("allowed-tools", "permissions"),
+    ("reset-allowed-tools", "permissions"),
+    ("compress", "compact"),
+    ("credits", "usage"),
+    ("tokens", "usage"),
+    ("history", "resume"),
+    ("memory", "context"),
+    ("instructions", "context"),
+    ("env", "status"),
+    ("name", "rename"),
+    ("title", "rename"),
+    ("keys", "help"),
+    ("shortcuts", "help"),
+    ("keybindings", "help"),
+    ("commands", "help"),
+    ("jobs", "tasks"),
+    ("q", "quit"),
 ];
 
 /// Commands from elsewhere that are a setting here, with its name.
@@ -135,6 +154,17 @@ pub(crate) fn setting_of(name: &str) -> Option<&'static str> {
 /// Every built-in command, in the order of the help.
 pub fn builtins() -> &'static [Builtin] {
     BUILTINS
+}
+
+/// The other names that begin with `start`, each with what it stands for.
+pub(crate) fn others(start: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let mut found: Vec<_> = ALIASES
+        .iter()
+        .filter(|a| a.0.starts_with(start))
+        .copied()
+        .collect();
+    found.sort_unstable_by_key(|a| a.0.len());
+    found.into_iter()
 }
 
 /// The command that `name` stands for.

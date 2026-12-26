@@ -285,6 +285,14 @@ impl Shell {
                         let c = c.into_any_element();
                         if near { c } else { waits(c).into_any_element() }
                     }))
+                    .children(c.spend().map(|s| {
+                        let usage = Do::Slash("usage".into());
+                        div()
+                            .flex_shrink(500.)
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(self.pill("spend", s.into(), l.faint, usage, cx).reach(&l))
+                    }))
                     .child(
                         div()
                             .id("send")

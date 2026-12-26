@@ -243,6 +243,14 @@ fn remarks(s: &Spending, total: &Tally, free: bool) -> Vec<String> {
     out
 }
 
+/// What something took in a few letters: the credits, or the tokens where none were told.
+pub(crate) fn figure(nano: Option<u64>, more: bool, input: u64, output: u64) -> String {
+    match nano {
+        None => format!("{} in, {} out", count(input), count(output)),
+        Some(n) => format!("{}{} credits", cost(n), if more { "+" } else { "" }),
+    }
+}
+
 /// What a turn took, in a line.
 pub fn turn_line(t: &Tally) -> String {
     let tokens = format!("{} tokens in, {} out", count(t.input), count(t.output));
@@ -372,6 +380,9 @@ Copilot told nothing of what 1 of 6 requests cost, so a sum with a + is less tha
                 .contains("Copilot told nothing of what this cost.")
         );
         assert_eq!(turn_line(&untold()), "1.2k tokens in, 30 out");
+        assert_eq!(figure(None, true, 1200, 30), "1.2k in, 30 out");
+        assert_eq!(figure(Some(1_500_000_000), true, 1, 1), "1.50+ credits");
+        assert_eq!(figure(Some(1), false, 1, 1), "<0.01 credits");
         assert_eq!(
             turn_line(&told(1500)),
             "1.50 AI credits \u{b7} 1.2k tokens in, 30 out"

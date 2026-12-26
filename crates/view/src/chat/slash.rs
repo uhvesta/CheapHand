@@ -7,7 +7,7 @@ use super::ask::Says;
 use super::beside::OF_A_SESSION;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
-use crate::commands::{INIT, builtins, known, review, setting_of};
+use crate::commands::{INIT, builtins, known, others, review, setting_of};
 use crate::entry::Body;
 use crate::intent::{Wanted, side_wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
@@ -142,12 +142,11 @@ impl Chat {
             all.len()
         };
         all.splice(at..at, kept);
-        // `/clear` is what some look for, and finds what it is called here.
-        let same = known(word);
         let lower = word.to_lowercase();
         let mut found = Vec::new();
         for (name, about, own) in all {
-            let rank = if name == word || same == Some(own) {
+            // `/new` is called something else in a chat beside.
+            let rank = if name == word || own == word {
                 0
             } else if name.starts_with(&lower) {
                 1
@@ -159,6 +158,19 @@ impl Chat {
                 continue;
             };
             found.push((rank, item(name, about)));
+        }
+        // What it is called elsewhere is offered to who types that, once it is plain.
+        let first = found.iter().any(|f| f.0 < 2);
+        let plain = word.len() > 2 || word.len() == 2 && !first;
+        for (name, to) in others(word).filter(|a| plain && !self.keeps(a.0)) {
+            let Some(b) = builtins().iter().find(|b| b.name == to) else {
+                continue;
+            };
+            let here = self.name_command(b);
+            if let Some(about) = self.about_command(b).filter(|_| here != name) {
+                let rank = usize::from(name != word);
+                found.push((rank, item(name, &format!("/{here}: {about}"))));
+            }
         }
         found.sort_by_key(|f| f.0);
         found.into_iter().map(|f| f.1).collect()
@@ -373,9 +385,10 @@ impl Chat {
             self.reload();
             return true;
         }
-        let Some(command) = known(name) else {
-            // What the user keeps under a name comes before what others call something.
-            if let Some(key) = setting_of(name).filter(|_| !self.keeps(name)) {
+        // What the user keeps under a name comes before what others call something.
+        let kept = self.keeps(name);
+        let Some(command) = known(name).filter(|n| *n == name || !kept) else {
+            if let Some(key) = setting_of(name).filter(|_| !kept) {
                 self.name_setting(format!("{key} {rest}").trim_end());
                 return true;
             }

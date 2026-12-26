@@ -35,7 +35,7 @@ use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Side, Wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
-use crate::spending::turn_line;
+use crate::spending::figure;
 
 /// What a front end has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +122,8 @@ pub struct Usage {
     pub cached: u64,
     /// Thousandths of an AI credit, or `None` where no request had its cost told.
     pub millicredits: Option<u64>,
+    /// There were requests whose cost wasn't told, so that it is more than that.
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1029,10 +1031,29 @@ impl Chat {
         }
     }
 
+    fn shows_cost(&self) -> bool {
+        self.setting("show_credits") != "false"
+    }
+
     /// What the turn took that ends with this entry, where that is to show.
     pub fn cost(&self, e: &Entry) -> Option<String> {
-        let shows = self.setting("show_credits") == "true";
-        shows.then(|| e.cost.as_ref().map(turn_line)).flatten()
+        let used = e.cost.as_ref().filter(|_| self.shows_cost())?;
+        Some(figure(
+            used.credits(),
+            used.untold > 0,
+            used.input,
+            used.output,
+        ))
+    }
+
+    /// What the session took so far, in a few letters for the edge of the window.
+    pub fn spend(&self) -> Option<String> {
+        let u = self.usage;
+        if !self.shows_cost() || u.input + u.output == 0 {
+            return None;
+        }
+        let nano = u.millicredits.map(|m| m.saturating_mul(1_000_000));
+        Some(figure(nano, u.more, u.input, u.output))
     }
 
     /// Puts what a turn took at its end, which moves as long as work of it goes on.

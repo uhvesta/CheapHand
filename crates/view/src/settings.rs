@@ -183,8 +183,8 @@ const FEW: &[(&str, &[Said])] = &[
             ),
             (
                 "show_credits",
-                "What each turn took, under it",
-                "In AI credits and tokens. Otherwise it shows when you point at the end of a turn, and /usage has it all.",
+                "Show what the session and each turn took",
+                "In AI credits, or in tokens where Copilot tells none. Otherwise it shows when you point at the end of a turn. /usage has it all.",
                 &[],
             ),
             (
