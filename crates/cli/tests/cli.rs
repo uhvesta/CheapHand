@@ -288,6 +288,17 @@ async fn settings_and_servers_are_changed() {
     );
     let o = cheaphand(&w, &["mcp", "remove", "files"]).await;
     assert!(o.status.success() && !w.read("home/config.json").contains("npx"));
+    // Without its file it would do nothing, and nobody would hear of it.
+    std::fs::write(w.path("prompt"), "Be brief.").unwrap();
+    let there = w.path("prompt").display().to_string();
+    for (path, fits) in [
+        ("/nowhere/prompt", false),
+        (&there, true),
+        ("default", true),
+    ] {
+        let o = cheaphand(&w, &["config", "prompt_file", path]).await;
+        assert_eq!(o.status.success(), fits, "{path}: {}", text(&o.stderr));
+    }
 }
 
 /// What is off stays off when it is set up again, and an agent can't turn it on.
