@@ -6,7 +6,8 @@ use std::rc::Rc;
 use gpui::base::{Input, Scrollbar};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, SharedString, Window, div, px, uniform_list,
+    AnyElement, ClickEvent, Context, FontWeight, Hsla, Pixels, Point, SharedString, Window, div,
+    px, uniform_list,
 };
 
 use super::reach::Reach as _;
@@ -43,11 +44,12 @@ struct Dragged {
 }
 
 /// What shows under the mouse meanwhile.
-struct Carried(String, Look);
+struct Carried(String, Look, Point<Pixels>);
 
 impl Render for Carried {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        // Beside the pointer, so that what it would land on can be read.
+        let name = div()
             .px_2()
             .py_1()
             .max_w(px(SIDE))
@@ -58,7 +60,11 @@ impl Render for Carried {
             .border_color(self.1.line)
             .text_size(px(13.))
             .text_color(self.1.text)
-            .child(self.0.clone())
+            .child(self.0.clone());
+        div()
+            .pl(self.2.x + px(14.))
+            .pt(self.2.y + px(10.))
+            .child(name)
     }
 }
 
@@ -819,9 +825,9 @@ impl Shell {
             )
             .when(!n.session.is_empty(), |e| {
                 let (drags, more) = (self.drags.clone(), self.has_machines());
-                e.on_drag(taken, move |d, _, _, cx| {
+                e.on_drag(taken, move |d, at, _, cx| {
                     drags.set(more);
-                    cx.new(|_| Carried(d.title.clone(), l))
+                    cx.new(|_| Carried(d.title.clone(), l, at))
                 })
             })
             .drag_over::<Dragged>(move |s, _, _, _| s.bg(l.accent.opacity(0.18)))
