@@ -436,17 +436,23 @@ impl Chat {
     }
 
     pub(super) fn offer_queue(&mut self) {
-        if self.queue.is_empty() {
+        let line = self.line();
+        if line.is_empty() {
             return self.note(
-                "No message waits. While the model works, Ctrl-Q sends one once the turn is over.",
+                "Nothing waits. While the model works, what you send waits for its next step, and with Ctrl-Q for the end of the turn.",
             );
         }
-        let items = self
-            .queue
+        let items = line
             .iter()
-            .map(|q| Item::new(first_line(&q.text, 100), "", Pick::Unqueue(q.id)))
+            .map(|w| {
+                Item::new(
+                    first_line(&w.text, 100),
+                    w.when.name(),
+                    Pick::Unqueue(w.which),
+                )
+            })
             .collect();
-        self.menu = Some(Menu::new("Pick a message to take it back", items));
+        self.menu = Some(Menu::new("Pick one to take it back", items));
     }
 }
 

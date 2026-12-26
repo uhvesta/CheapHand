@@ -6,6 +6,7 @@ mod beside;
 mod events;
 mod extras;
 pub(crate) mod kinds;
+mod line;
 mod lists;
 pub(crate) mod models;
 mod pasting;
@@ -28,6 +29,8 @@ use cheaphand_protocol::{
 use cheaphand_text::{Pastes, first_line, plural, tilde};
 
 use self::ask::Ask;
+use self::line::Own;
+pub use self::line::{Waiting, When, Which};
 use self::models::Choosing;
 use self::questions::Asked;
 use self::travel::Trip;
@@ -211,7 +214,18 @@ pub struct Chat {
     before: Option<String>,
     /// The entry that says that it is on its way.
     getting: u64,
+    /// What waits in the session. [`Self::line`] has all that waits.
     pub queue: Vec<Queued>,
+    /// It waits for the user to say something, since the turn was stopped or failed.
+    pub stays: bool,
+    /// The user said something that the session hasn't shown to know of yet.
+    said: bool,
+    /// A command that is done here once what was said before it is, and what was typed after it,
+    /// with whether it is for the end of the turn.
+    does: Option<Own>,
+    behind: Vec<(String, bool)>,
+    /// Something was asked of the session for that, and isn't there yet.
+    plans: bool,
     pub next: Next,
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
@@ -379,6 +393,11 @@ impl Chat {
             before: None,
             getting: 0,
             queue: Vec::new(),
+            stays: false,
+            said: false,
+            does: None,
+            behind: Vec::new(),
+            plans: false,
             next: Next::default(),
             tasks: Vec::new(),
             schedules: Vec::new(),
@@ -479,6 +498,7 @@ impl Chat {
 
     /// What there is to do since the last time, in order.
     pub fn effects(&mut self) -> Vec<Effect> {
+        self.is_it_done();
         std::mem::take(&mut self.effects)
     }
 
@@ -519,6 +539,10 @@ impl Chat {
 
     /// Gives the open session a command.
     pub fn tell(&mut self, command: Command) {
+        self.said |= matches!(
+            command,
+            Command::Prompt { .. } | Command::Run { .. } | Command::Later { .. }
+        );
         let session = self.session.clone();
         self.ask(Ask::Command { session, command });
     }
@@ -719,6 +743,9 @@ impl Chat {
         self.intent = Intent::default();
         self.pull = None;
         self.queue.clear();
+        self.next = Next::default();
+        (self.stays, self.said, self.plans) = (false, false, false);
+        self.does = None;
         self.tasks.clear();
         self.schedules.clear();
         self.servers.clear();
@@ -810,7 +837,7 @@ impl Chat {
     /// Keeps what the server has only in its memory of a turn that is going on.
     fn keep_cut_off(&mut self) {
         let mut cut = CutOff {
-            waited: self.queue.iter().map(|q| q.text.clone()).collect(),
+            waited: self.unheard(),
             ..CutOff::default()
         };
         let mut now = self.entries.iter().skip_while(|e| e.key < self.turn_from);
@@ -930,15 +957,11 @@ impl Chat {
         other
     }
 
-    /// Brings back an earlier message, or a later one. `false` where there is none.
+    /// Takes back what waits, else brings back an earlier message, or a later one. `false` where
+    /// there is none.
     pub fn recall(&mut self, back: bool) -> bool {
-        // What waits in the queue is the last that was said.
-        if back
-            && self.draft.is_empty()
-            && let Some(q) = self.queue.pop()
-        {
-            self.tell(Command::Unqueue { id: q.id });
-            self.write(&q.text);
+        // What waits is the last that was said.
+        if back && self.draft.is_empty() && self.take_back() {
             return true;
         }
         let Some(text) = self.history.step(back, &self.pastes.whole(&self.draft)) else {
@@ -969,8 +992,13 @@ impl Chat {
     /// Sends what is in the message box, or does what it says. With `queue` a message waits for
     /// the end of the turn.
     pub fn submit(&mut self, queue: bool) {
+        self.send_box(queue, false);
+    }
+
+    /// The same. With `now` it is no answer to a question.
+    fn send_box(&mut self, queue: bool, now: bool) {
         let t = self.draft.trim().to_owned();
-        if !queue && self.answers_now() {
+        if !queue && !now && self.answers_now() {
             return self.answer_written();
         }
         if t.is_empty() {
@@ -986,6 +1014,12 @@ impl Chat {
         if self.history.add(&t) {
             self.effects.push(Effect::Remember(t.clone()));
         }
+        if !self.stands_behind(&t, queue) {
+            self.do_typed(t, queue);
+        }
+    }
+
+    fn do_typed(&mut self, t: String, queue: bool) {
         if let Some(line) = t.strip_prefix('/')
             && self.slash(line)
         {
@@ -1022,15 +1056,6 @@ impl Chat {
         self.send(c);
     }
 
-    /// The messages that go once the session is open.
-    pub fn waiting(&self) -> impl Iterator<Item = &str> {
-        self.after.iter().filter_map(|c| match c {
-            Command::Prompt { text, .. } => Some(text.as_str()),
-            Command::Shell { command, .. } => Some(command.as_str()),
-            _ => None,
-        })
-    }
-
     /// Gives the session a command that is worth opening one for.
     fn send(&mut self, c: Command) {
         if !self.session.is_empty() && !self.ended && !self.catches_up {
@@ -1055,7 +1080,11 @@ impl Chat {
     fn came_late(&mut self, session: &str, c: &Command) -> bool {
         let says = matches!(
             c,
-            Command::Prompt { .. } | Command::Run { .. } | Command::Shell { .. } | Command::Retry
+            Command::Prompt { .. }
+                | Command::Run { .. }
+                | Command::Later { .. }
+                | Command::Shell { .. }
+                | Command::Retry
         );
         let ran_out = match self.ended {
             true => session == self.session,
@@ -1088,7 +1117,7 @@ impl Chat {
         if self.unamend() {
             return;
         }
-        if self.busy || self.runs_own() {
+        if self.busy || self.compacting || self.runs_own() {
             return self.tell(Command::Abort);
         }
         let typed = !self.draft.is_empty();
@@ -1142,7 +1171,7 @@ impl Chat {
         } else if self.close_paste() {
         } else if !self.draft.is_empty() {
             self.put_away();
-        } else if (self.busy || self.runs_own()) && !self.warned() {
+        } else if (self.busy || self.compacting || self.runs_own()) && !self.warned() {
             self.last_break = Some(self.now);
             self.tell(Command::Abort);
         } else if self.warned() {

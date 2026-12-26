@@ -879,15 +879,10 @@ impl Engine {
                     let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
                     intent_skill(file, &args, self.core.item())
                 } else {
-                    let prompts = &self.kit.prompts;
-                    if let Some(p) = prompts.iter().find(|p| p.name == name) {
-                        p.fill(&args)
-                    } else if let Some(s) = self.kit.skills.iter().find(|s| s.name == name) {
-                        let text = format!("Use the {name} skill ({}). {args}", s.path.display());
-                        text.trim_end().to_owned()
-                    } else {
+                    let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));
-                    }
+                    };
+                    p.fill(&args)
                 };
                 self.know_images(&text);
                 let shown = format!("/{name} {args}").trim_end().to_owned();

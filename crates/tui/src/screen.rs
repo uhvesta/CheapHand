@@ -65,6 +65,8 @@ pub(crate) struct Screen {
     pub tapped: Tap,
 
     pub input: Field,
+    /// The keyboard is a Mac's, as far as that can be known.
+    pub mac: bool,
     /// The question in view when this was drawn last.
     asked: String,
     /// The last time everything was laid out for another width than before.
@@ -100,6 +102,15 @@ pub(crate) struct Spot {
     of: usize,
 }
 
+/// Whether the terminal is one of a Mac, also where this runs elsewhere and iTerm says so.
+fn on_a_mac() -> bool {
+    let is = |name, value| std::env::var(name).is_ok_and(|v| v == value);
+    cfg!(target_os = "macos")
+        || is("LC_TERMINAL", "iTerm2")
+        || is("TERM_PROGRAM", "Apple_Terminal")
+        || is("TERM_PROGRAM", "iTerm.app")
+}
+
 impl Screen {
     pub fn new(chat: Chat, theme: Theme) -> Self {
         Self {
@@ -130,6 +141,7 @@ impl Screen {
             crept: 0,
             tapped: Tap::default(),
             input: Field::default(),
+            mac: on_a_mac(),
             asked: String::new(),
             reflowed: false,
         }

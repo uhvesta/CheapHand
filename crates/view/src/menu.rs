@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
-use crate::{Ask, KindPick};
+use crate::{Ask, KindPick, Which};
 
 /// What picking a line does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +79,8 @@ pub enum Pick {
     Kill(String),
     Schedule(Schedule),
     Unschedule(u64),
-    Unqueue(u64),
+    /// Takes back what waits.
+    Unqueue(Which),
     /// What can be done with a plugin or a skill.
     Plugin(String),
     Skill(String),

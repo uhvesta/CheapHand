@@ -330,6 +330,7 @@ impl Chat {
 
     /// What couldn't be sent goes back to where it was typed.
     pub(super) fn give_back(&mut self) {
+        let behind = std::mem::take(&mut self.behind);
         let texts: Vec<_> = std::mem::take(&mut self.after)
             .into_iter()
             .filter_map(|c| match c {
@@ -339,6 +340,7 @@ impl Chat {
                 }
                 _ => None,
             })
+            .chain(behind.into_iter().map(|b| b.0))
             .collect();
         if !texts.is_empty() {
             self.write_before(&texts.join("\n"));

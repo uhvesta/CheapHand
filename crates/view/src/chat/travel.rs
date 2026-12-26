@@ -213,6 +213,7 @@ impl Chat {
     pub(super) fn look_back(&mut self, at: &str, text: &str) {
         at.clone_into(&mut self.back_to);
         self.back_text = titled(text);
+        self.plans = true;
         self.tell(Command::Plan { at: at.to_owned() });
     }
 
@@ -227,6 +228,7 @@ impl Chat {
         if at != self.back_to {
             return;
         }
+        self.plans = false;
         // A rewind of files alone left the conversation where it is.
         let undoing = std::mem::take(&mut self.undoing) || (at == BACK && self.can_back == "files");
         let (mine, safe): (Vec<_>, Vec<_>) = files.iter().partition(|f| f.mine);
@@ -273,7 +275,8 @@ impl Chat {
     }
 
     pub(super) fn go_back(&mut self, talk: bool, files: bool, mine: bool) {
-        self.moving = true;
+        // Files alone are put back in this session, which says so.
+        (self.moving, self.plans) = (talk, !talk);
         self.tell(Command::Rewind {
             at: self.back_to.clone(),
             talk,

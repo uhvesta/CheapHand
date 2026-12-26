@@ -103,8 +103,14 @@ fn two_texts_and_one_with_the_end_of_a_block_in_it() {
     t.0.queue.push(Queued {
         id: 7,
         text: whole.clone(),
+        ..Queued::default()
     });
     t.0.recall(true);
+    t.on(Event::TakenBack {
+        to: 1,
+        id: 7,
+        text: whole.clone(),
+    });
     assert_eq!(t.0.message(), whole);
 }
 

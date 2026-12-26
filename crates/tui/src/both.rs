@@ -715,6 +715,7 @@ mod tests {
         // It shows that it goes on, though no turn does.
         b.happened("side", Event::Compacting.into());
         assert!(b.is_moving() && window(&mut b, 120).contains("Summarizing 0"));
+        b.happened("side", Event::Uncompacted.into());
         write(&mut b, "/clear");
         let asks = b.effects();
         let mut opens = 0;
