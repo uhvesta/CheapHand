@@ -13,6 +13,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Questions with choices | Yes | The `ask` tool; `questions: false` takes it away |
 | Side question | Yes | `/btw`, and `/side` for a chat that is kept beside the session. It gets the end of the conversation and the path of the whole of it. Another model for one or, with `side_model`, for all; `/clear` and `/compact` by itself; the earlier ones are kept and found again |
 | Intent | Yes | `/intent`: worked out in a chat beside the session, then pinned: said once, put back word for word after a summary, given to sub-agents |
+| A list of work for agents | Yes | `/todo`, `cheaphand todo`: items in items, run one after the other, each in a chat and a folder of its own; questions wait for you, and only you add, order and close |
 | Loops and later messages | Yes | `/every`, `/after`, `/schedules`. A model that paces its own loop is `/goal` |
 | Review, init | Yes | `/review`, `/init` are messages like any other. More of them are skills to add |
 | Task list tool, thinking keywords, prompt suggestions, recaps | No | Each costs tokens in every request or a model call that nobody asked for. A plan or a file does it when it is needed |

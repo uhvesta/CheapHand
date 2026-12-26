@@ -112,6 +112,18 @@ A key or a click answers a question only once it has been there for a moment, so
 
 **Copying** works over SSH and in tmux. Inside tmux the text goes to tmux's buffer and from there to your terminal. Otherwise it goes to `pbcopy`, `wl-copy`, `xclip` or `xsel` on this machine, or else through the terminal (OSC 52), which some terminals allow only after a change in their settings (iTerm2 does) and Apple's Terminal doesn't know. The terminal's own selection still works with Shift held (Option on macOS).
 
+## A list of work
+
+Optional: write down what is to be done with `/todo add TITLE`, and `/todo` (or Ctrl-X T) shows the list. Each item can have others in it. `r` lets agents work on it: each ready item gets a chat and a folder of its own, from top to bottom, one at a time unless you say otherwise. `p` pauses them.
+
+- An item says when it is done, or no agent begins it. Mark it as a draft to keep it back, or as an incomplete spec while you still think about it: agents then add nothing to it, and what is ready in it can be worked on
+- Agents keep their steps, attach links, ask you, and say that they are done; you agree. What they come across for later is put down as a draft. They can't mark, order or close anything
+- What wants you says so on the last line of the window, and holds up nobody else. Commands run as your permissions say: with nobody there, what has to be asked about waits for you
+- Enter opens an item's chat. Work out there what it is about; the agent proposes items, and you look them through before you add them. `/todo items` asks any chat for that, and `/todo this` puts the chat itself on the list
+- `cheaphand todo` prints the list, and `add`, `run` and `pause` do the same without a window
+
+It is kept in `~/.cheaphand/todo/tree.json`, and goes on after a restart.
+
 ## In the desktop app
 
 What it shows and does is the same as in the terminal, with the sessions as a tree at the left and, in a panel that Ctrl-Shift-I opens, what you keep about a session at the right. Under the title stands the folder that the session works in: a click copies its path, opens it or picks another. On a Mac it is Cmd in place of Ctrl, but for Ctrl-Tab and the terminal.

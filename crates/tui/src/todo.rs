@@ -172,12 +172,21 @@ const FIRST: usize = 11;
 fn key_line(keys: &[(&str, &str)], width: usize) -> Line {
     let mut l = Line::default();
     for (key, does) in keys {
-        if l.width() + key.chars().count() + does.len() + 5 > width {
+        if l.width() + key.chars().count() + does.len() + 1 > width {
             break;
         }
         l.add(*key, ACCENT);
         l.add(format!(" {does}   "), QUIET);
     }
+    l
+}
+
+/// Those that there is room for, and always how to see them all and to leave.
+fn first_keys(width: usize) -> Line {
+    let (most, last) = KEYS[..FIRST].split_at(FIRST - 2);
+    let mut end = key_line(last, width);
+    let mut l = key_line(most, width.saturating_sub(end.width()));
+    l.spans.append(&mut end.spans);
     l
 }
 
@@ -699,7 +708,7 @@ impl List {
                 ];
                 key_line(&keys, width)
             } else {
-                key_line(&KEYS[..FIRST], width)
+                first_keys(width)
             };
             put(buf, y, &l.after("  ", TEXT));
             return None;
@@ -894,7 +903,7 @@ mod tests {
   Refunds asks: How long?
   1 14 days   2 30 days   3 write something else
 
-  enter chat   space its words   a add   e edit   d define   r run
+  enter chat   space its words   a add   ? all keys   esc back
 "
         );
         press(&mut l, "2");

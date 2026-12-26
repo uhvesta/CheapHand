@@ -96,6 +96,22 @@ A wire between machines can be cut at any time, so a connection can be made to o
 - The server keeps a client that is away for 30 minutes, with its sessions. If it answers a name that it should know with `known: false`, it has ended or given the client up: begin anew, and open the session with `resume`.
 - **The token** is in `~/.cheaphand/token` (mode `0600`), made by the first `serve --port`. Whoever comes by the port has 10 seconds to say `link.begin` with it, and is let go for saying anything else first. The socket wants none.
 
+## The todo tree
+
+A list of work that agents go through, one item after the other. It is optional: before there is an item, nobody is told of any of it. Its types are in `crates/protocol/src/todo.rs`, and who may do what is in `todo/rules.rs`.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `todo.read` | | The whole tree: `rev`, `running`, `pausing`, `why` it stopped by itself, `at_once`, `next` and the `items`, each before those in it. From then on this client gets the event `todo` (without a session) when something changed, and reads it again |
+| `todo.change` | `change` | What the person does: `{"do": "add", "parent", "before", "items"}`, `adopt` a `session`, `edit`, `mark` (`ready`, `draft`, `incomplete`), `move`, `attach`, `detach`, `block`, `unblock`, `agree`, `drop`, `reopen`, `remove`, `accept` or `dismiss` a suggestion, `show` its chat in the list of sessions. Answers with the tree, or says why not |
+| `todo.run` | `on`, `item`?, `now`?, `at_once`?, `env`? | Lets agents work until it is paused, or on this item alone. With `on: false` each stops after the step it is at, with `now` or a second time at once. `at_once` is how many work at the same time, 1 at first |
+| `todo.say` | `id`, `text` | Answers the question of an item, or tells its agent something, which goes on with it |
+| `todo.propose` | `session` | Asks the agent of a chat to write what was worked out as items |
+
+`session.open` with `todo: ID` opens the chat of an item, a session as any other. `session.list` leaves those chats out, unless `todo` is true or they are shown; `todo` in an entry is the item. A permission that an item waits for is answered with `session.answer`, with the `session` and the `ask.id` of the item.
+
+A chat that proposes items gets the event `proposed`, with the `items` and the `parent` they are meant for. They are in the tree only once the person adds them, with `add` and the `session` that proposed them; without items that lets go of the proposal.
+
 ## Sessions
 
 Any number of sessions can be open, each with its own runtime process. A client may have several, and several clients may watch one.

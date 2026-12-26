@@ -66,6 +66,32 @@ fn script() -> Script {
         talk(bash(tests)),
         talk(says(FIXED)),
     ])
+    // The items of the todo tree, each known by the title that its message begins with.
+    .when("todo list:\\n\\nCoupon codes", [
+        talk(call("todo", json!({"steps": ["Find where a coupon comes off", "Take it off once", "Test it"]}))),
+        talk(bash("sleep 6; echo looked")),
+        talk(call("todo", json!({"steps": [{"text": "Find where a coupon comes off", "done": true}, "Take it off once", "Test it"], "link": "https://github.com/acme/shop/pull/142"}))),
+        talk(bash("sleep 8; echo 'one coupon, taken off once' > notes.txt")),
+        talk(call("todo", json!({"follow_up": {"title": "Coupons that end on a day", "done_when": "One that is over isn't taken", "notes": "The table has a column for it that nothing reads."}}))),
+        talk(call("todo", json!({"done": "A coupon comes off once, and one worth more than the cart makes it free. The tests for both pass."}))),
+        talk(says("That is done.")),
+    ])
+    .when("todo list:\\n\\nRefunds", [
+        talk(bash("sleep 1; echo looked")),
+        talk(call("ask", json!({"question": "How long can someone send things back? The terms say 14 days, the help page says 30.", "choices": ["14 days", "30 days"]}))),
+        talk(call("todo", json!({"done": "Refunds go back to the card for as long as you said."}))),
+        talk(says("Refunds work.")),
+    ])
+    .when("todo list:\\n\\nReceipts", [
+        talk(call("todo", json!({"steps": ["Write the mail", "Send it once a cart is paid"]}))),
+        talk(bash("sleep 20; echo sent")),
+        talk(call("todo", json!({"done": "A receipt is sent for each cart that is paid."}))),
+        talk(says("Receipts go out.")),
+    ])
+    .when("chat of an item in the user's todo list", [
+        talk(says("What should a customer be able to do with an account that they can't do now?")),
+        talk(says("Then these are the parts:\n\n```todo\n- Sign in with e-mail\n  Done when: a link in a mail signs you in, and works once\n- Orders of the past\n  Done when: the last ten orders show, each with its receipt\n  - Order one again (draft)\n    Done when: the cart has what that order had\n```")),
+    ])
     // The chats beside a session.
     .when("they really want of that session", [
         talk(bash("grep -rn coupon src | head -5")),
