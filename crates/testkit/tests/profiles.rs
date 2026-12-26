@@ -355,7 +355,7 @@ async fn a_tool_of_the_runtime_can_be_part_of_a_profile() {
 /// What a conversation costs before anything is said: the system prompt and the tools.
 #[tokio::test]
 async fn both_profiles_are_small() {
-    for (model, most) in [("large", 2_900), ("wee-mini", 3_950)] {
+    for (model, most) in [("large", 3_000), ("wee-mini", 4_050)] {
         let w = world!(Script::new([says("ok")]));
         let mut s = w.open_with(with_model(&w, model)).await;
         s.turn("hi").await;

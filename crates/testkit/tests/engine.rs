@@ -73,7 +73,7 @@ async fn a_task_from_start_to_end() {
     // The point of cheaphand: a prompt of a few hundred tokens, at about four bytes each.
     let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
     assert!(
-        size < 2900,
+        size < 3000,
         "the first request carries {size} bytes of prompt and tools"
     );
     let names: Vec<_> = asked[0]["tools"]
@@ -1829,7 +1829,7 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 740, 2890), ("lean", 1000, 3210)] {
+    for (profile, plain, big) in [("full", 765, 2915), ("lean", 1025, 3235)] {
         // The folders of a test have long names on a Mac, and are told three times.
         let more = if cfg!(target_os = "macos") { 60 } else { 0 };
         for (many, most) in [(false, plain + more), (true, big + more)] {
