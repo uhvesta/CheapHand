@@ -266,10 +266,9 @@ fn branch_of(n: u64) -> String {
 fn git<S: AsRef<OsStr>>(env: &Env, at: &Path, args: &[S]) -> Result<String, String> {
     let mut c = Command::new("git");
     // What the agent's commands wrote into the checkout's own settings may name programs, which
-    // would run outside of its sandbox.
+    // would run outside of its sandbox, and others for the user's sign-in to go to.
     let mut env = env.clone();
-    let had = env.get("GIT_CONFIG_COUNT").cloned();
-    env.extend(quiet_git(at, had.as_deref()));
+    env.extend(quiet_git(at, &env));
     // One that nothing comes over any more is given up after a minute.
     c.args(["-c", "http.lowSpeedLimit=1"])
         .args(["-c", "http.lowSpeedTime=60"])
@@ -323,7 +322,18 @@ fn fetch(env: &Env, at: &Path, n: u64, base: &str) -> Result<(), RpcError> {
     let from = format!("+refs/heads/{base}:refs/remotes/origin/{base}");
     // Of the settings for this program the first counts, so that only an option is before them.
     let by = "--upload-pack=git-upload-pack";
-    let args = ["fetch", "--quiet", "--no-tags", by, "origin", &to, &from];
+    // A repository within has settings of its own, which nobody turns off.
+    let alone = "--no-recurse-submodules";
+    let args = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        alone,
+        by,
+        "origin",
+        &to,
+        &from,
+    ];
     git(env, at, &args).map(drop).map_err(|e| git_failed(&e))
 }
 
@@ -437,7 +447,8 @@ pub(crate) fn update(env: &Env, at: &Path, p: &PullOf) -> Result<PullOf, RpcErro
     }
     let (_, n) = pull_of(&p.name).ok_or_else(|| failed("It isn't a pull request."))?;
     let own = |args: &[&str]| git(env, at, args).map_err(|e| git_failed(&e));
-    if !own(&["status", "--porcelain"])?.is_empty() {
+    // Of a repository within it is only asked which commit it is at, which is all that is touched.
+    if !own(&["status", "--porcelain", "--ignore-submodules=dirty"])?.is_empty() {
         return Err(failed(
             "There are changes in the checkout that aren't committed. Commit them or put them away first, then update.",
         ));

@@ -224,6 +224,62 @@ async fn a_session_about_a_pull_request() {
 }
 
 #[tokio::test]
+async fn an_update_runs_nothing_of_a_repository_within() {
+    let Some(w) = World::new(Script::new([])).await else {
+        return;
+    };
+    let hub = Forge::new(&w);
+    let mut f = front(&w, &hub).await;
+    let s = f.open(about()).await.unwrap();
+    let Event::Ready { cwd, .. } = f.until(|e| matches!(e, Event::Ready { .. })).await else {
+        unreachable!()
+    };
+    let ran = w.path("ran");
+    let names = |line: &str| format!("touch {}; {line}", ran.display());
+    let sub = Path::new(&cwd).join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let git = |at: &Path, args: &[&str]| {
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+        let mut c = std::process::Command::new("git");
+        c.arg("-C").arg(at).args(who).args(args);
+        c.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&sub, &["init", "-q"]);
+    std::fs::write(sub.join("a"), "one").unwrap();
+    git(&sub, &["add", "a"]);
+    git(&sub, &["commit", "-q", "-m", "x"]);
+    git(&sub, &["remote", "add", "origin", "."]);
+    git(
+        &sub,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &names("git-upload-pack"),
+        ],
+    );
+    git(&sub, &["config", "filter.x.clean", &names("cat")]);
+    std::fs::write(sub.join(".git/info/attributes"), "a filter=x\n").unwrap();
+    std::fs::write(sub.join("a"), "two").unwrap();
+    let at = git(&sub, &["rev-parse", "HEAD"]);
+    assert!(!ran.exists());
+    let entry = format!("160000,{at},sub");
+    let here = Path::new(&cwd);
+    git(here, &["update-index", "--add", "--cacheinfo", &entry]);
+    git(here, &["commit", "-q", "-m", "Mine"]);
+    git(here, &["config", "fetch.recurseSubmodules", "true"]);
+    git(here, &["config", "submodule.recurse", "true"]);
+    hub.commit("src/cart.rs", "// new\n", "More");
+    hub.push();
+    let why = f.call("pull.update", json!({"session": s})).await;
+    let why = why.unwrap_err();
+    assert!(why.contains("aren't in the pull request"), "{why}");
+    assert!(!ran.exists());
+}
+
+#[tokio::test]
 async fn it_goes_on_though_nothing_was_said_in_it() {
     let Some(w) = World::new(Script::new([says("Yes.")])).await else {
         return;
