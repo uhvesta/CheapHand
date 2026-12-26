@@ -16,10 +16,11 @@ pub mod machines;
 pub mod marks;
 pub mod parts;
 pub mod screen;
-pub mod settings;
+
 pub mod shell;
 pub mod shells;
 pub mod start;
+pub mod subs;
 pub mod todo;
 pub mod tree;
 pub mod world;

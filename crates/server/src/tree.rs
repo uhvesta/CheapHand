@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
+    SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -161,6 +161,42 @@ pub(crate) fn in_review_base(home: &Path, session: &str) -> Vec<(String, u64)> {
     all
 }
 
+/// Its user is through with the reviews that were closed in review-base since they were sent, each
+/// with its number and when that was. Whether something is different now.
+pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)>) -> bool {
+    let all: Vec<_> = all.collect();
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let is = |r: &Review| {
+        let rb = r.rb.as_ref().map(|rb| rb.number);
+        !r.done && { all.iter() }.any(|(n, at)| rb == Some(*n) && *at >= r.sent)
+    };
+    let over = a
+        .attachments
+        .iter()
+        .filter(|a| a.review.as_deref().is_some_and(is));
+    let over: Vec<u64> = over.map(|a| a.id).collect();
+    for id in &over {
+        let dealt = AboutChange::Dealt { id: *id, on: true };
+        let _ = a.apply(dealt, now_ms(), |_| String::new());
+    }
+    !over.is_empty() && save(home, id, &a).is_ok()
+}
+
+/// The agent answered comments on this review, so that there is something to look at again. Whether
+/// that is news.
+pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let mut all = a.attachments.iter_mut().filter(|a| a.id == which);
+    let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| (!r.new || r.told) && !r.done))
+    else {
+        return false;
+    };
+    (r.new, r.told) = (true, false);
+    save(home, id, &a).is_ok()
+}
+
 /// Whether no other session sent the review with that number later: comments go to the one that did
 /// last.
 pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
@@ -195,14 +231,34 @@ pub(crate) fn says(home: &Path, id: &str, why: Why) {
     let _ = save_about(home, id, &a);
 }
 
+/// Its agent gets what its user says of what it sent for review from these checkouts. A comment
+/// without one is on that of the session.
+pub(crate) fn told(home: &Path, id: &str, roots: &[String]) {
+    let own = load_session(home, id).filter(|_| roots.iter().any(String::is_empty));
+    let is = |at: &str| {
+        roots.iter().any(|r| r == at) || own.as_ref().is_some_and(|s| s.cwd.starts_with(at))
+    };
+    mark(home, id, |at, r| {
+        if is(at) {
+            (r.new, r.told) = (false, true);
+        }
+    });
+}
+
 /// Its user is through with all that it sent for review.
-pub(crate) fn deal(home: &Path, id: &str) {
+pub(crate) fn through(home: &Path, id: &str) {
+    mark(home, id, |_, r| (r.new, r.done) = (false, true));
+}
+
+fn mark(home: &Path, id: &str, how: impl Fn(&str, &mut Review)) {
     let _held = hold();
     let mut a = load_about(home, id);
     let mut new = false;
-    for r in a.attachments.iter_mut().filter_map(|a| a.review.as_mut()) {
-        new |= r.dealt < r.sent;
-        r.dealt = r.dealt.max(r.sent);
+    let reviews = a.attachments.iter_mut();
+    for (at, r) in reviews.filter_map(|a| Some((a.target.as_str(), a.review.as_mut()?))) {
+        let was = r.clone();
+        how(at, r);
+        new |= was != *r;
     }
     if new {
         let _ = save_about(home, id, &a);

@@ -32,6 +32,7 @@ pub(super) enum At {
     /// A box that finds something, and whether there is something in it.
     Sessions(bool),
     Archive(bool),
+    Options(bool),
     /// The boxes of the pane beside the conversation.
     Beside,
     /// The boxes with what an item says, and with an answer in the inbox.
@@ -85,7 +86,7 @@ pub(super) const fn nearest(o: Open) -> Leave {
         Open { ssh: true, .. } => Leave::Ssh,
         Open { palette: true, .. } => Leave::Palette,
         Open {
-            at: At::Sessions(true) | At::Archive(true),
+            at: At::Sessions(true) | At::Archive(true) | At::Options(true),
             ..
         } => Leave::Words,
         Open { menu: true, .. } => Leave::Menu,
@@ -166,6 +167,9 @@ impl Shell {
         if let Some(some) = words(&self.seek_archive) {
             return At::Archive(some);
         }
+        if let Some(some) = words(&self.seek_settings) {
+            return At::Options(some);
+        }
         let boxes = [&self.words, &self.intent];
         if boxes.iter().any(|b| on(b.read(cx).focus_handle(cx))) {
             return At::Beside;
@@ -218,18 +222,18 @@ impl Shell {
             Leave::Palette => self.send(Action::Palette(None), window, cx),
             Leave::Drawer => self.close_drawer(window, cx),
             Leave::Words => {
-                let words = if at == At::Sessions(true) {
-                    &self.search
-                } else {
-                    &self.seek_archive
+                let words = match at {
+                    At::Sessions(_) => &self.search,
+                    At::Options(_) => &self.seek_settings,
+                    _ => &self.seek_archive,
                 };
                 words
                     .clone()
                     .update(cx, |s, cx| s.set_value("", window, cx));
-                let a = if at == At::Sessions(true) {
-                    Action::Search(String::new())
-                } else {
-                    Action::SeekArchive(String::new())
+                let a = match at {
+                    At::Sessions(_) => Action::Search(String::new()),
+                    At::Options(_) => Action::SeekSettings(String::new()),
+                    _ => Action::SeekArchive(String::new()),
                 };
                 self.send(a, window, cx);
             }

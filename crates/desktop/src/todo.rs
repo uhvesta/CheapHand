@@ -7,12 +7,13 @@ use cheaphand_protocol::{
     Attachment, Item, ItemChange, NewItem, Proposal, Proposed, Stage, Todo, Waiting, WhyKind,
 };
 use cheaphand_view::History;
-use cheaphand_view::todo::{Mark, TodoAsk, Tree, title_of};
+use cheaphand_view::todo::{Mark, Row, TodoAsk, Tree, title_of};
 use serde_json::Value;
 use tca::Effect;
 
 use crate::aside::{Offer, PageOf, Palette, Purpose};
 use crate::desk::{Action, Desk, Desking, Talk};
+use crate::subs::{Of, Sub, Turn};
 
 /// How long after the last key the words of an item go to the server.
 const WRITES: Duration = Duration::from_millis(400);
@@ -317,7 +318,93 @@ pub fn is_asked(i: &Item) -> bool {
         )
 }
 
+/// A line of the todo tree at the left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    Item {
+        row: Row,
+        /// It is in view.
+        front: bool,
+        /// What shows of it has a line of its own.
+        inside: bool,
+    },
+    /// Something that belongs to the item over it.
+    Sub(Sub),
+}
+
+impl Line {
+    pub const fn is_front(&self) -> bool {
+        match self {
+            Self::Item { front, inside, .. } => *front && !*inside,
+            Self::Sub(s) => s.front,
+        }
+    }
+
+    /// What goes there.
+    pub fn go(&self) -> Action {
+        match self {
+            // Its chat is in view already, under what shows of it.
+            Self::Item { inside: true, .. } => Action::Alone,
+            Self::Item { row, .. } => Action::Todo(Deed::Open(row.id)),
+            Self::Sub(s) => s.go(),
+        }
+    }
+}
+
 impl Desk {
+    /// The lines of the tree at the left, with what belongs to the items under them.
+    pub fn todo_lines(&self) -> Vec<Line> {
+        let away = self.plan.sheet.is_some() || self.archive.is_some() || self.settings.is_some();
+        let here = if away { 0 } else { self.item_in_view() };
+        let mut out = Vec::new();
+        for row in self.plan.tree.rows() {
+            let front = row.id == here;
+            let subs = match self.plan.item(row.id) {
+                Some(i) if row.open != Some(false) || front => self.subs_of(i, front),
+                _ => Vec::new(),
+            };
+            let deep = row.deep;
+            out.push(Line::Item {
+                row,
+                front,
+                inside: subs.iter().any(|s| s.front),
+            });
+            out.extend(subs.into_iter().map(|s| {
+                let depth = deep + s.depth;
+                Line::Sub(Sub { depth, ..s })
+            }));
+        }
+        out
+    }
+
+    /// What belongs to an item: all of it if that is in view, and else what is new to its user.
+    fn subs_of(&self, i: &Item, front: bool) -> Vec<Sub> {
+        if i.session.is_empty() {
+            return Vec::new();
+        }
+        let c = &self.in_view().chat;
+        if front && c.session == i.session {
+            return self.subs(&i.session, &c.cwd, &[]);
+        }
+        let over = i.stage.is_over();
+        let all = i
+            .links
+            .iter()
+            .filter_map(|a| Some((a, a.review.as_deref()?)));
+        all.filter(|(_, r)| !r.done && !over && (front || r.new))
+            .map(|(a, r)| Sub {
+                session: i.session.clone(),
+                cwd: String::new(),
+                of: Of::Review(a.id),
+                title: a.name.clone(),
+                turn: if r.told { Turn::Agent } else { Turn::You },
+                new: r.new,
+                depth: 1,
+                front: false,
+            })
+            .collect()
+    }
+
     /// The item whose chat is in view, or 0.
     pub fn item_in_view(&self) -> u64 {
         self.in_view().item
@@ -770,7 +857,7 @@ impl Desking {
                 },
             },
             _ => {
-                d.page = None;
+                d.turn_to(None);
                 let c = &mut d.in_view_mut().chat;
                 c.flash("Say what is missing.");
                 return Effect::none();
@@ -782,7 +869,7 @@ impl Desking {
 
     /// Closes the page, and shows again what it was opened from.
     pub(crate) fn close_page(&self, d: &mut Desk) {
-        d.page = None;
+        d.turn_to(None);
         d.plan.leaves = false;
         if d.plan.reviews.take().is_some() {
             d.lay(Sheet::Inbox);
@@ -800,7 +887,8 @@ impl Desking {
 impl Desk {
     /// Shows one of the two in place of the conversation.
     fn lay(&mut self, sheet: Sheet) {
-        (self.page, self.archive, self.settings) = (None, None, None);
+        self.turn_to(None);
+        (self.archive, self.settings) = (None, None);
         self.plan.reviews = None;
         self.plan.sheet = Some(sheet);
         if sheet == Sheet::Inbox {

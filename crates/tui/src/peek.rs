@@ -1,7 +1,7 @@
 //! A pasted text that is looked at before it is sent.
 
 use cheaphand_text::{Paste, paste_label, plural};
-use cheaphand_view::clean;
+use cheaphand_view::{Painted, Token, clean, guess};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::line::{FAINT, Ink, Line, Look, PILL, QUIET, TEXT, width_of};
@@ -16,6 +16,7 @@ pub(crate) struct Peek {
     word: String,
     width: usize,
     rows: Vec<(usize, usize)>,
+    colors: Painted,
     from: usize,
     pub room: usize,
 }
@@ -57,11 +58,25 @@ impl Peek {
         };
     }
 
+    /// What is from `a` to `b`, in its colors.
+    fn row(&self, text: &str, a: usize, b: usize) -> Line {
+        let mut l = Line::default();
+        for (token, at) in self.colors.within(a..b) {
+            let look = match token {
+                Token::Plain => QUIET,
+                t => Look::of(Ink::Code(t)),
+            };
+            l.add(clean(&text[at]), look);
+        }
+        l
+    }
+
     pub fn draw(&mut self, p: &Paste, width: usize, room: usize) -> (Vec<Line>, Vec<Hit>) {
         let inner = width.saturating_sub(4).max(1);
         if self.word != p.word || self.width != inner {
             if self.word != p.word {
                 self.from = 0;
+                self.colors = Painted::new(guess(&p.text), &p.text);
             }
             self.rows = rows(&p.text, inner);
             self.width = inner;
@@ -80,8 +95,7 @@ impl Peek {
         }
         let mut out = vec![head.after("  ", TEXT)];
         for (a, b) in &self.rows[self.from..self.from + self.room] {
-            let text = clean(&p.text[*a..*b]);
-            out.push(Line::of(text, QUIET).after("  │ ", FAINT));
+            out.push(self.row(&p.text, *a, *b).after("  │ ", FAINT));
         }
         let mut keys = Line::default().after("  ", TEXT);
         let mut hits = Vec::new();

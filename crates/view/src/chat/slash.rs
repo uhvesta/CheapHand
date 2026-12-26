@@ -7,7 +7,7 @@ use super::ask::Says;
 use super::beside::OF_A_SESSION;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
-use crate::commands::{INIT, builtins, known, review, setting_of};
+use crate::commands::{INIT, builtins, known, others, review, setting_of};
 use crate::entry::Body;
 use crate::intent::{Wanted, side_wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
@@ -16,15 +16,27 @@ use crate::show::code_blocks;
 /// How long the list of files is good for, in milliseconds.
 const FILES: u64 = 10_000;
 
+/// The permission mode that a word names, as here or as elsewhere.
+fn mode_of(word: &str) -> Option<Permissions> {
+    match word.to_lowercase().as_str() {
+        "off" | "default" => Some(Permissions::Ask),
+        "everything" | "yolo" | "on" => Some(Permissions::All),
+        "accept-edits" => Some(Permissions::Edits),
+        w => w.parse().ok(),
+    }
+}
+
 impl Chat {
     // ------------------------------------------------------------ completing what is typed
 
-    /// Offers what goes with what is being typed: files for an `@word`, commands for a `/word`.
-    pub(super) fn offer(&mut self) {
+    /// Offers what goes with what is being typed: files for an `@word`, commands for a `/word`. A
+    /// list for other words than before begins at its best again.
+    pub(super) fn offer(&mut self, anew: bool) {
         if self.menu.as_ref().is_some_and(|m| !m.typed) {
             return;
         }
         let at = self.menu.take().map_or(0, |m| m.at);
+        let at = if anew { 0 } else { at };
         let items = match self.at_word() {
             Some((_, word)) => {
                 let word = word.to_owned();
@@ -34,7 +46,20 @@ impl Chat {
         };
         if !items.is_empty() {
             self.menu = Some(Menu::completing(items, at));
+        } else if self.names_none() {
+            let text = format!("No command matches \"{}\"", self.draft);
+            self.menu = Some(Menu::completing(items, 0).about(vec![text]));
         }
+    }
+
+    /// Whether a command is typed that there isn't. A path is no command.
+    fn names_none(&self) -> bool {
+        let word = self.draft.strip_prefix('/');
+        word.is_some_and(|w| {
+            !w.contains(|c: char| c == '/' || c.is_whitespace())
+                && known(w).is_none()
+                && setting_of(w).is_none()
+        })
     }
 
     /// The `@word` that the caret is at the end of: where it begins, and what follows the `@`.
@@ -84,6 +109,9 @@ impl Chat {
         let Some(word) = self.draft.strip_prefix('/') else {
             return Vec::new();
         };
+        if let Some((name, words)) = word.split_once(' ') {
+            return self.words_for(name, words);
+        }
         if word.contains(char::is_whitespace) {
             return Vec::new();
         }
@@ -102,11 +130,9 @@ impl Chat {
             )
         };
         let own = builtins().iter();
-        let own = own.filter_map(|b| Some((self.name_command(b), self.about_command(b)?)));
+        let own = own.filter_map(|b| Some((self.name_command(b), self.about_command(b)?, b.name)));
         let kept = self.folder.commands.iter().chain(&self.folder.skills);
-        let kept = kept.map(|k| (k.name.as_str(), k.description.as_str()));
-        let mut first = Vec::new();
-        let mut rest = Vec::new();
+        let kept = kept.map(|k| (k.name.as_str(), k.description.as_str(), k.name.as_str()));
         let mut all: Vec<_> = own.collect();
         // Before anything is written, what the user has added stands where it is seen, after the one
         // that Enter would take. A list of all commands is long.
@@ -116,23 +142,75 @@ impl Chat {
             all.len()
         };
         all.splice(at..at, kept);
-        for (name, about) in all {
-            if name.starts_with(word) {
-                first.push(item(name, about));
-            } else if word.len() > 1 && name.contains(word) {
-                rest.push(item(name, about));
+        let lower = word.to_lowercase();
+        let mut found = Vec::new();
+        for (name, about, own) in all {
+            // What it is called elsewhere stands for it below.
+            if own != word && name != word && known(word) == Some(own) {
+                continue;
+            }
+            // `/new` is called something else in a chat beside.
+            let rank = if name == word || own == word {
+                0
+            } else if name.starts_with(&lower) {
+                1
+            } else if word.len() > 1 && name.contains(&lower) {
+                2
+            } else if word.len() > 2 && about.to_lowercase().contains(&lower) {
+                3
+            } else {
+                continue;
+            };
+            found.push((rank, item(name, about)));
+        }
+        // What it is called elsewhere is offered to who types that, once it is plain.
+        let first = found.iter().any(|f| f.0 < 2);
+        let plain = word.len() > 2 || word.len() == 2 && !first;
+        for (name, to) in others(word).filter(|a| plain && !self.keeps(a.0)) {
+            let Some(b) = builtins().iter().find(|b| b.name == to) else {
+                continue;
+            };
+            let here = self.name_command(b);
+            if let Some(about) = self.about_command(b).filter(|_| here != name) {
+                let rank = usize::from(name != word);
+                found.push((rank, item(name, &format!("/{here}: {about}"))));
             }
         }
-        // `/clear` is what some look for, and finds what it is called here.
-        let named = known(word).and_then(|n| builtins().iter().find(|b| b.name == n));
-        let named = named.map(|b| (self.name_command(b), self.about_command(b)));
-        if let Some((name, Some(about))) = named
-            && !name.starts_with(word)
-        {
-            first.insert(0, item(name, about));
+        found.sort_by_key(|f| f.0);
+        found.into_iter().map(|f| f.1).collect()
+    }
+
+    /// What can stand behind a command, where that is one of a few words.
+    fn words_for(&self, name: &str, words: &str) -> Vec<Item> {
+        if words.contains(char::is_whitespace) {
+            return Vec::new();
         }
-        first.extend(rest);
-        first
+        let about = |s: &str| (s.to_owned(), String::new());
+        let all: Vec<(String, String)> = match known(name) {
+            Some("permissions" | "allow") => Permissions::ALL
+                .map(|p| (p.name().to_owned(), format!("{} {}", p.label(), p.about())))
+                .to_vec(),
+            Some("mode") => AgentMode::ALL.map(|m| about(m.name())).to_vec(),
+            Some("effort") => self.efforts().iter().map(|e| about(e)).collect(),
+            _ => return Vec::new(),
+        };
+        let all = all.into_iter().filter(|a| a.0.starts_with(words));
+        all.map(|(word, about)| {
+            let line = format!("{name} {word}");
+            Item::new(word, about, Pick::Line(line))
+        })
+        .collect()
+    }
+
+    /// What the command that was just written out takes, for behind the caret.
+    pub fn takes(&self) -> &'static str {
+        let name = self
+            .draft
+            .strip_prefix('/')
+            .and_then(|d| d.strip_suffix(' '));
+        let own = name.and_then(known);
+        let b = own.and_then(|n| builtins().iter().find(|b| b.name == n));
+        b.map_or("", |b| b.takes)
     }
 
     /// Writes out the chosen line of a list that completes what is typed.
@@ -146,6 +224,10 @@ impl Chat {
                 self.menu = None;
                 self.write(&format!("/{name} "));
             }
+            Pick::Line(line) => {
+                self.menu = None;
+                self.write(&format!("/{line}"));
+            }
             pick => self.pick(pick),
         }
     }
@@ -155,23 +237,43 @@ impl Chat {
     /// Does what the chosen line of the list means.
     pub fn choose(&mut self) {
         let Some(m) = &self.menu else { return };
-        let both = m.both == Some(true);
-        if let Some(i) = m.chosen().cloned() {
-            self.chosen_with(both, &i);
-            self.pick(i.pick);
+        if !m.writes.is_empty() {
+            let (key, value) = (m.writes.clone(), m.sought.clone().unwrap_or_default());
+            self.menu = None;
+            return self.change_setting(&key, value.trim());
+        }
+        let Some(i) = m.chosen().cloned() else {
+            // Nothing goes with what is typed, which is for the message box then.
+            if m.typed {
+                self.menu = None;
+                self.submit(false);
+            }
+            return;
+        };
+        self.chosen_with(&i);
+        match i.pick {
+            Pick::Model(id) => {
+                self.menu = None;
+                self.pick_model(id, i.size > 0);
+            }
+            pick => self.pick(pick),
         }
     }
 
     pub fn pick(&mut self, pick: Pick) {
         self.menu = None;
         match pick {
-            Pick::Command(name) => {
-                self.write(&format!("/{name}"));
+            Pick::Command(name) if self.wants_words(&name) => {
+                self.write(&format!("/{name} "));
+                self.offer(true);
+            }
+            Pick::Command(line) | Pick::Line(line) => {
+                self.write(&format!("/{line}"));
                 self.submit(false);
             }
             Pick::File(path) => self.take_file(&path),
             Pick::Say(text) => self.write(&text),
-            Pick::Model(id) => self.pick_model(id),
+            Pick::Model(id) => self.pick_model(id, false),
             Pick::Effort(e) => self.pick_effort(e),
             Pick::Models => self.ask_models(),
             Pick::Session { id, cwd, host } if !host.is_empty() => {
@@ -185,16 +287,19 @@ impl Chat {
             Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
             Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
             Pick::Review(id) => self.effects.push(Effect::Review(id)),
+            Pick::ReviewIn(session, a) => self.go_to_review(&session, *a),
             Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
             Pick::Copy(text) => self.copy(text, "the code block"),
             Pick::Setting(key) => self.pick_setting(&key),
+            Pick::Write(key) => self.write_setting(&key),
             Pick::Value { key, value } => self.change_setting(&key, &value),
             Pick::Point { id, text } => self.look_back(&id, &text),
             Pick::Fork(at) => self.fork(at),
             Pick::Part { from, to } => self.pick_part(from, to),
             Pick::Rewind { talk, files, mine } => self.go_back(talk, files, mine),
             Pick::Mode(mode) => self.set_mode(mode),
-            Pick::Permissions(mode) => self.pick_permissions(mode),
+            Pick::Permissions(mode) => self.send(Command::Permissions { mode }),
+            Pick::Rules => self.offer_rules(),
             Pick::Rule(r) => self.offer_rule(r),
             Pick::Forget(r) => {
                 self.tell(Command::Rule {
@@ -284,9 +389,10 @@ impl Chat {
             self.reload();
             return true;
         }
-        let Some(command) = known(name) else {
-            // What the user keeps under a name comes before what others call something.
-            if let Some(key) = setting_of(name).filter(|_| !self.keeps(name)) {
+        // What the user keeps under a name comes before what others call something.
+        let kept = self.keeps(name);
+        let Some(command) = known(name).filter(|n| *n == name || !kept) else {
+            if let Some(key) = setting_of(name).filter(|_| !kept) {
                 self.name_setting(format!("{key} {rest}").trim_end());
                 return true;
             }
@@ -325,21 +431,32 @@ impl Chat {
                 let w = self.wants_side(&format!("/{line}"));
                 self.effects.extend(w.map(Effect::Beside));
             }
-            "permissions" if rest.is_empty() => self.show_when_told(Shows::Rules, Command::Rules),
-            "permissions" => match rest.parse::<Permissions>() {
-                Ok(mode) => self.send(Command::Permissions { mode }),
-                Err(e) => self.error(format!("Sorry, {e}.")),
+            "permissions" | "allow" if rest.is_empty() => {
+                self.show_when_told(Shows::Permissions, Command::Rules);
+            }
+            "permissions" => match mode_of(rest) {
+                Some(mode) => self.send(Command::Permissions { mode }),
+                None => self.error(
+                    "/permissions takes ask, edits, auto, all or never. Without any it lists them.",
+                ),
             },
-            "allow" => self.name_rule(Verdict::Allow, rest),
+            "allow" => match mode_of(rest) {
+                Some(mode) => self.send(Command::Permissions { mode }),
+                None => self.name_rule(Verdict::Allow, rest),
+            },
             "ask" => self.name_rule(Verdict::Ask, rest),
             "deny" => self.name_rule(Verdict::Deny, rest),
             "yolo" => {
-                let mode = if self.permissions == Permissions::All {
+                let mode = if matches!(rest, "off" | "stop") {
                     Permissions::Ask
                 } else {
                     Permissions::All
                 };
-                self.send(Command::Permissions { mode });
+                if mode == self.permissions {
+                    self.flash(format!("{} already.", mode.label()));
+                } else {
+                    self.send(Command::Permissions { mode });
+                }
             }
             "settings" => self.name_setting(rest),
             "new" | "sub" => {
@@ -386,6 +503,7 @@ impl Chat {
                 queue: false,
             }),
             "reviews" => self.ask(Ask::Reviews),
+            "go" => self.go_to(rest),
             "init" => self.send(Command::Prompt {
                 text: INIT.to_owned(),
                 queue: false,
@@ -468,6 +586,13 @@ impl Chat {
             _ => return false,
         }
         true
+    }
+
+    /// Whether a command does nothing without words behind it.
+    fn wants_words(&self, name: &str) -> bool {
+        let b = builtins().iter().find(|b| b.name == name);
+        b.is_some_and(|b| !b.takes.is_empty() && !b.takes.starts_with('['))
+            && self.draft != format!("/{name} ")
     }
 
     fn keeps(&self, name: &str) -> bool {

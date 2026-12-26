@@ -8,6 +8,7 @@ mod extras;
 mod lists;
 mod models;
 mod pasting;
+mod places;
 mod pulls;
 pub(crate) mod questions;
 mod slash;
@@ -34,7 +35,7 @@ use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Side, Wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
-use crate::spending::turn_line;
+use crate::spending::figure;
 
 /// What a front end has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,6 +126,8 @@ pub struct Usage {
     pub cached: u64,
     /// Thousandths of an AI credit, or `None` where no request had its cost told.
     pub millicredits: Option<u64>,
+    /// There were requests whose cost wasn't told, so that it is more than that.
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +183,10 @@ pub struct Chat {
     pub pull: Option<PullOf>,
     /// What the agent sent for review, once it was asked for.
     reviews: Vec<Attachment>,
+    /// The one to show once the session is there that it is of.
+    then: Option<Attachment>,
+    /// The session that was here before this one.
+    before: Option<String>,
     /// The entry that says that it is on its way.
     getting: u64,
     pub queue: Vec<Queued>,
@@ -201,6 +208,12 @@ pub struct Chat {
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
     asked_since: u64,
+    /// How long that holds, where it is a choice.
+    answer_scope: usize,
+    /// What is typed goes with that answer.
+    amends: bool,
+    /// What was being written when the question came. It comes back after it.
+    held: String,
 
     pub menu: Option<Menu>,
     pub folder: FolderInfo,
@@ -277,6 +290,8 @@ pub struct Chat {
     pub reveal: Option<usize>,
     /// What the help says of this front end's keys.
     pub keys_help: &'static str,
+    /// It has a page for the settings, so that no list of them has to come up.
+    pub has_page: bool,
 
     effects: Vec<Effect>,
     keys: u64,
@@ -285,6 +300,7 @@ pub struct Chat {
 /// A list that the server's answer is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shows {
+    Permissions,
     Rules,
     Servers,
 }
@@ -319,6 +335,8 @@ impl Chat {
             intent: Intent::default(),
             pull: None,
             reviews: Vec::new(),
+            then: None,
+            before: None,
             getting: 0,
             queue: Vec::new(),
             tasks: Vec::new(),
@@ -334,6 +352,9 @@ impl Chat {
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
+            answer_scope: 0,
+            amends: false,
+            held: String::new(),
             menu: None,
             folder: FolderInfo {
                 trusted: true,
@@ -400,6 +421,7 @@ impl Chat {
             way: None,
             reveal: None,
             keys_help: "",
+            has_page: false,
             effects: Vec::new(),
             keys: 0,
         }
@@ -584,12 +606,17 @@ impl Chat {
         c.folder = self.folder.clone();
         c.settings = self.settings.clone();
         c.host = self.host.clone();
+        c.has_page = self.has_page;
         (c.model, c.effort) = (self.model.clone(), self.effort.clone());
         c
     }
 
     /// Opens a session, new or `resume`, in place of the one there is.
     pub fn open(&mut self, resume: &str) {
+        if !self.session.is_empty() && self.session != resume && self.has_talk() {
+            self.before = Some(self.session.clone());
+        }
+        self.then = None;
         self.close();
         self.clear();
         self.opens = true;
@@ -621,6 +648,8 @@ impl Chat {
     fn clear(&mut self) {
         self.entries.clear();
         self.questions.clear();
+        self.held.clear();
+        self.amends = false;
         self.menu = None;
         self.session.clear();
         self.title.clear();
@@ -741,13 +770,16 @@ impl Chat {
         let at = self.pastes.beside(text, self.caret, went);
         let other = mended.is_some() || at != caret;
         let other = other.then(|| (text.to_owned(), at));
-        if self.draft != text {
-            self.calm();
-            text.clone_into(&mut self.draft);
-            self.history.rest();
-        }
+        let (text, was_empty) = (text.to_owned(), self.draft.is_empty());
+        let changed = self.draft != text;
         self.caret = at;
-        self.offer();
+        if changed {
+            self.calm();
+            self.draft = text;
+            self.history.rest();
+            self.words_come(was_empty);
+        }
+        self.offer(changed);
         other
     }
 
@@ -791,16 +823,10 @@ impl Chat {
     /// the end of the turn.
     pub fn submit(&mut self, queue: bool) {
         let t = self.draft.trim().to_owned();
-        if t.is_empty() {
-            return;
+        if !queue && self.answers_now() {
+            return self.answer_written();
         }
-        if !queue && let Some((at, _)) = self.typed_answer() {
-            if self.answer(at) {
-                self.emptied();
-                self.menu = None;
-            } else {
-                self.flash("That was only just asked. Enter again answers it.");
-            }
+        if t.is_empty() {
             return;
         }
         let shell = t.starts_with('!');
@@ -840,8 +866,6 @@ impl Chat {
                 command: command.trim().to_owned(),
                 share: true,
             }
-        } else if !queue && !self.questions.is_empty() {
-            return self.say_instead(&t);
         } else {
             Command::Prompt { text: t, queue }
         };
@@ -902,11 +926,20 @@ impl Chat {
     /// Leaves the list, else stops the turn. Twice with nothing else to leave offers the earlier
     /// messages to go back to.
     pub fn escape(&mut self) {
-        if self.menu.take().is_some() || self.close_paste() {
+        if let Some(m) = self.menu.take() {
+            if m.back {
+                self.offer_settings();
+            }
+            return;
+        }
+        if self.close_paste() {
             return;
         }
         if self.finds() {
             return self.emptied();
+        }
+        if self.unamend() {
+            return;
         }
         if self.busy {
             return self.tell(Command::Abort);
@@ -1004,10 +1037,29 @@ impl Chat {
         }
     }
 
+    fn shows_cost(&self) -> bool {
+        self.setting("show_credits") != "false"
+    }
+
     /// What the turn took that ends with this entry, where that is to show.
     pub fn cost(&self, e: &Entry) -> Option<String> {
-        let shows = self.setting("show_credits") == "true";
-        shows.then(|| e.cost.as_ref().map(turn_line)).flatten()
+        let used = e.cost.as_ref().filter(|_| self.shows_cost())?;
+        Some(figure(
+            used.credits(),
+            used.untold > 0,
+            used.input,
+            used.output,
+        ))
+    }
+
+    /// What the session took so far, in a few letters for the edge of the window.
+    pub fn spend(&self) -> Option<String> {
+        let u = self.usage;
+        if !self.shows_cost() || u.input + u.output == 0 {
+            return None;
+        }
+        let nano = u.millicredits.map(|m| m.saturating_mul(1_000_000));
+        Some(figure(nano, u.more, u.input, u.output))
     }
 
     /// Puts what a turn took at its end, which moves as long as work of it goes on.

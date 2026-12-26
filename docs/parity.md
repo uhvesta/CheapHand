@@ -38,7 +38,8 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 
 | | Here | How, or why not |
 |---|---|---|
-| Resume, continue, name, search | Yes | `/resume`, `-c`, `-r`, `/rename`; those of every folder too |
+| Resume, continue, name, search | Yes | `/resume`, `-c`, `-r`, `/rename`; those of every folder too. Sessions of Copilot CLI are in the list and go on in a copy |
+| A fresh start | Yes | `/clear` or `/new`: the same folder, model and mode; the session before stays |
 | Fork, rewind, undo, diff | Yes | The conversation, the files or both, and a rewind can be taken back |
 | Delete, clean up | Yes | `cheaphand sessions remove ID`, `--older DAYS` |
 | Export | Yes | `/export` to Markdown. A page, a gist or a link is for you to make from it |
@@ -65,7 +66,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Long context | Yes | `NAME:long`, for models that have it |
 | A provider of your own | Yes | `provider`: what speaks like OpenAI, Azure or Anthropic, through the runtime |
 | Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, and `model` of a named agent |
-| Credits and quota | Yes | `/usage`, by turn, model, sub-agent and side chat; `show_credits` puts them under each turn; `most_credits` limits what goes on by itself |
+| Credits and quota | Yes | The session's in the bottom line and each turn's at its end, which `show_credits` turns off; `/usage`, by turn, model, sub-agent and side chat; `most_credits` limits what goes on by itself |
 | Changing the model when one is overloaded, second opinions, fused models | No | The runtime tries again. `/model` is a word away |
 
 ## What you can add

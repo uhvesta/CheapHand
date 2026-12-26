@@ -15,8 +15,8 @@ const fn c(name: &'static str, takes: &'static str, about: &'static str) -> Buil
 #[rustfmt::skip]
 const BUILTINS: &[Builtin] = &[
     c("help", "", "keys and commands"),
-    c("model", "[NAME [EFFORT]] [default]", "pick or name a model"),
-    c("effort", "[LEVEL] [default]", "how hard the model thinks"),
+    c("model", "[NAME [EFFORT] [long]]", "pick or name a model for this session"),
+    c("effort", "[LEVEL]", "how hard the model thinks"),
     c("mode", "[chat|plan|autopilot]", "how it works; Shift-Tab goes through them"),
     c("plan", "[TASK]", "look around and write a plan first"),
     c("autopilot", "[TASK]", "go on until the task is done"),
@@ -24,16 +24,17 @@ const BUILTINS: &[Builtin] = &[
     c("todo", "[TITLE]", "the tree of what you want done, which agents work through; with a title, a new item"),
     c("inbox", "", "what waits for you, from the todo tree and every session"),
     c("goal", "[GOAL|intent|resume|off]", "work until a check finds this met"),
-    c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the rules"),
-    c("allow", "[project|everywhere] RULE", "let this run without asking"),
-    c("ask", "[project|everywhere] RULE", "always ask about this"),
-    c("deny", "[project|everywhere] RULE", "never run this"),
-    c("yolo", "", "run everything without asking, or stop doing so"),
+    c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the exceptions"),
+    c("allow", "[all|auto|edits|ask|COMMAND]", "let all of it run, some of it, or one command"),
+    c("ask", "COMMAND", "always ask about this command"),
+    c("deny", "COMMAND", "never run this command"),
+    c("yolo", "[off]", "run everything without asking"),
     c("settings", "[KEY VALUE]", "see and change the settings"),
-    c("new", "[MESSAGE]", "start a new session"),
+    c("new", "[MESSAGE]", "start afresh in this folder, as /clear does; /resume has this session"),
     c("sub", "[MESSAGE]", "start a new session under this one, with an empty conversation"),
     c("cd", "[FOLDER]", "start a new session in another folder"),
     c("resume", "[WORDS]", "go on with an earlier session"),
+    c("go", "[WORDS|-]", "go to a review or a session, or with - back to the one before"),
     c("machine", "[USER@BOX]", "sessions on other computers, over ssh"),
     c("rewind", "", "go back to an earlier message, with or without the files"),
     c("retry", "", "go on from where the model failed"),
@@ -116,6 +117,25 @@ const ALIASES: &[(&str, &str)] = &[
     ("pull", "pr"),
     ("pr-comments", "pr"),
     ("todos", "todo"),
+    ("reasoning", "effort"),
+    ("approvals", "permissions"),
+    ("allowed-tools", "permissions"),
+    ("reset-allowed-tools", "permissions"),
+    ("compress", "compact"),
+    ("credits", "usage"),
+    ("tokens", "usage"),
+    ("history", "resume"),
+    ("memory", "context"),
+    ("instructions", "context"),
+    ("env", "status"),
+    ("name", "rename"),
+    ("title", "rename"),
+    ("keys", "help"),
+    ("shortcuts", "help"),
+    ("keybindings", "help"),
+    ("commands", "help"),
+    ("jobs", "tasks"),
+    ("q", "quit"),
 ];
 
 /// Commands from elsewhere that are a setting here, with its name.
@@ -137,6 +157,17 @@ pub(crate) fn setting_of(name: &str) -> Option<&'static str> {
 /// Every built-in command, in the order of the help.
 pub fn builtins() -> &'static [Builtin] {
     BUILTINS
+}
+
+/// The other names that begin with `start`, each with what it stands for.
+pub(crate) fn others(start: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let mut found: Vec<_> = ALIASES
+        .iter()
+        .filter(|a| a.0.starts_with(start))
+        .copied()
+        .collect();
+    found.sort_unstable_by_key(|a| a.0.len());
+    found.into_iter()
 }
 
 /// The command that `name` stands for.

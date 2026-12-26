@@ -39,6 +39,15 @@ fn setting(key: &str, value: &str, about: &str) -> SettingView {
     }
 }
 
+/// One that is as it is by itself.
+fn unset(key: &str, kind: SettingKind, value: &str) -> SettingView {
+    SettingView {
+        kind,
+        set: false,
+        ..setting(key, value, &format!("About {key}."))
+    }
+}
+
 impl T {
     /// A setting as the server gives it.
     fn set(&mut self, key: &str, value: &str) {
@@ -102,7 +111,16 @@ impl T {
                                 settings: vec![
                                     setting("model", "", "The model new sessions use."),
                                     setting("compact_at", "60%", "How full the context may get before it is summarized: a share such as 60%, or tokens such as 400k."),
-                                    setting("theme", "auto", "The colors."),
+                                    unset("theme", SettingKind::Text, "auto"),
+                                    unset("effort", SettingKind::Text, ""),
+                                    setting("permissions", "edits", "What runs without asking."),
+                                    unset("mode", SettingKind::Text, "chat"),
+                                    unset("show_credits", SettingKind::Flag, "true"),
+                                    unset("compact", SettingKind::Flag, "true"),
+                                    unset("sandbox", SettingKind::Flag, "false"),
+                                    unset("side_model", SettingKind::Text, ""),
+                                    unset("goal_turns", SettingKind::Number, "50"),
+                                    unset("skill_dirs", SettingKind::List, ""),
                                 ],
                             })
                             .unwrap()
@@ -333,11 +351,17 @@ fn a_command_that_waits() {
     t.s.chat.now += 1000;
     t.press(KeyCode::Down);
     t.check("a permission, the second answer");
-    // What is typed doesn't answer it once there is a word in the box.
-    t.write("Do not");
+    // Words go along with a yes, too.
+    t.press(KeyCode::Tab);
+    t.check("a permission, with words for a yes");
+    t.press(KeyCode::Esc);
+    // What is typed answers nothing by itself, whatever it begins with.
+    t.write("please don't, build it anew");
     assert_eq!(t.s.chat.questions.len(), 1);
+    t.check("a permission, with words for a no");
     t.press(KeyCode::Enter);
-    assert_eq!(t.asked.last().unwrap().1["feedback"], "Do not");
+    let feedback = "please don't, build it anew";
+    assert_eq!(t.asked.last().unwrap().1["feedback"], feedback);
     t.check("a refusal");
 }
 
@@ -360,7 +384,7 @@ fn every_answer_is_in_view_in_a_small_window() {
     t.size = (40, 16);
     t.check("a long command in a small window");
     t.s.chat.now += 1000;
-    let row = t.row_with("n No");
+    let row = t.row_with("3. No");
     t.click(4, row);
     assert_eq!(t.asked.last().unwrap().1["decision"], "deny");
 }
@@ -385,8 +409,13 @@ fn a_question_of_the_models() {
     ]);
     t.check("a question");
     t.s.chat.now += 1000;
-    t.press(KeyCode::Char('2'));
+    t.press(KeyCode::Char('3'));
+    t.write("2 files");
+    t.check("a question, answered in own words");
+    t.press(KeyCode::Up);
+    t.press(KeyCode::Enter);
     assert_eq!(t.asked.last().unwrap().1["text"], "Postgres");
+    assert_eq!(t.s.editor.text(), "");
 }
 
 #[test]
@@ -582,8 +611,21 @@ fn settings_and_models() {
     t.say("/settings");
     t.press(KeyCode::Down);
     t.check("settings");
-    t.write("the");
+    t.write("side");
     t.check("settings, looked through");
+    t.press(KeyCode::Backspace);
+    for _ in 0..3 {
+        t.press(KeyCode::Backspace);
+    }
+    t.write("goal");
+    t.press(KeyCode::Enter);
+    t.check("a setting that is written");
+    t.write("0");
+    t.press(KeyCode::Enter);
+    let set = json!({"key": "goal_turns", "value": "500"});
+    assert!(t.asked.iter().any(|a| a.1 == set), "{:?}", t.asked);
+    // The list is back, and Escape leaves it.
+    assert!(t.s.chat.menu.is_some());
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: String::new(),
@@ -609,6 +651,7 @@ fn settings_and_models() {
                 name: "Deep".into(),
                 context: 400_000,
                 cost: "3x".into(),
+                long: 2_000_000,
                 efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
                 effort: "medium".into(),
                 ..ModelInfo::default()
@@ -631,7 +674,7 @@ fn settings_and_models() {
     t.write("deep");
     t.press(KeyCode::Right);
     t.press(KeyCode::Tab);
-    t.check("a model with how hard it thinks, for all new sessions");
+    t.check("a model with how hard it thinks and how much it holds");
     t.press(KeyCode::Esc);
     t.on(Event::Models {
         failed: "You're not signed in yet. Sign in with /login.".into(),
@@ -787,7 +830,7 @@ fn what_was_used() {
 }
 
 #[test]
-fn what_a_turn_took_shows_only_where_it_is_wanted() {
+fn what_the_session_and_a_turn_took_shows_unless_it_is_not_wanted() {
     let mut t = T::new();
     let used = spending().turn.talk;
     let turn = "m1".to_owned();
@@ -798,14 +841,35 @@ fn what_a_turn_took_shows_only_where_it_is_wanted() {
         },
         Event::Spent { turn, used },
     ]);
-    assert!(!t.rows().join("\n").contains("credits"));
-    t.set("show_credits", "true");
     assert!(
+        t.rows().iter().any(|r| r.trim() == "1.84 credits"),
+        "{:#?}",
         t.rows()
-            .join("\n")
-            .contains("1.84 AI credits \u{b7} 61k tokens in, 2.1k out"),
+    );
+    // There is none in the bottom line before anything was spent, and no zero.
+    assert!(!t.rows().last().unwrap().contains("credits"));
+    t.on(Event::Usage {
+        millicredits: 0,
+        requests: 5,
+        untold: 5,
+        context: 12_300,
+        limit: 200_000,
+        compact_at: 160_000,
+        input: 61_000,
+        output: 2_100,
+        cached: 0,
+    });
+    let last = |t: &mut T| t.rows().join("\n");
+    assert!(
+        last(&mut t).contains("61k in, 2.1k out"),
         "{}",
-        t.rows().join("\n")
+        last(&mut t)
+    );
+    t.set("show_credits", "false");
+    let rows = last(&mut t);
+    assert!(
+        !rows.contains("credits") && !rows.contains("61k in"),
+        "{rows}"
     );
 }
 
@@ -998,20 +1062,20 @@ fn text_holds_still_while_it_is_selected() {
     let mut t = T::new();
     let mut text = numbered(60);
     t.on(Event::Delta { text: text.clone() });
-    let row = t.row_with("Line 50 ");
+    let row = t.row_with("Line 51 ");
     t.mouse(MouseEventKind::Down(LEFT), 2, row);
     for i in 61..90 {
         let more = format!("\n\nLine {i} of it.");
         text.push_str(&more);
         t.on(Event::Delta { text: more });
-        assert_eq!(t.row_with("Line 50 "), row);
+        assert_eq!(t.row_with("Line 51 "), row);
     }
     t.mouse(MouseEventKind::Drag(LEFT), 71, row + 4);
     t.on(Event::Answer { text });
     t.mouse(MouseEventKind::Up(LEFT), 71, row + 4);
     assert_eq!(
         t.copied.pop().unwrap(),
-        "Line 50 of it.\n\nLine 51 of it.\n\nLine 52 of it."
+        "Line 51 of it.\n\nLine 52 of it.\n\nLine 53 of it."
     );
     // Then it goes along with what is written again.
     t.row_with("Line 89 ");
@@ -1273,7 +1337,7 @@ fn the_message_box_takes_vims_keys_where_they_are_wanted() {
     });
     t.draw();
     t.s.chat.now += 5000;
-    t.press(KeyCode::Char('y'));
+    t.press(KeyCode::Char('1'));
     assert!(
         t.asked.iter().any(|(m, _)| m == "session.answer"),
         "{:?}",
@@ -1373,6 +1437,16 @@ fn a_long_session_stays_quick() {
         });
         t.draw();
     });
+    let line = |i: u32| format!("    let total{i}: u32 = Cart::sum(\"{i}\"); // {i}\n");
+    timed("a line of a long piece of code", 2., 1000, &mut |i| {
+        let text = if i == 0 {
+            "\n\n```rust\n".into()
+        } else {
+            line(i)
+        };
+        t.on(Event::Delta { text });
+        t.draw();
+    });
     timed("a line of output", 2., 500, &mut |i| {
         if i == 0 {
             t.on(bash("long", "make"));
@@ -1407,6 +1481,24 @@ fn a_long_session_stays_quick() {
     });
     timed("looking for a word", 100., 2, &mut |_| {
         t.say("/find cart.rs");
+        t.draw();
+    });
+    let file: String = (0..100_000).map(line).collect();
+    let mut t = T::new();
+    t.size = (120, 50);
+    timed("opening a file of 100,000 lines", 60., 3, &mut |i| {
+        let id = format!("read{i}");
+        t.on(Event::ToolStart {
+            id: id.clone(),
+            tool: "read".into(),
+            args: "src/cart.rs".into(),
+        });
+        t.on(end(&id, true, &file, 9));
+        t.ctrl('o');
+        t.ctrl('o');
+    });
+    timed("a step of the wheel in it", 1.5, 100, &mut |_| {
+        t.mouse(MouseEventKind::ScrollUp, 3, 3);
         t.draw();
     });
     assert!(slow.is_empty(), "{slow:?}");

@@ -276,16 +276,33 @@ fn what_a_turn_took_shows_when_you_point_at_its_end() {
         used: took(5, 1_840, 61_000, 2_100),
     });
     s.settle();
+    // It is at the end of the turn, and the sum of the session in the line below.
+    s.point(20., 700.);
+    s.on(Event::Usage {
+        context: 61_000,
+        limit: 200_000,
+        compact_at: 160_000,
+        input: 140_000,
+        output: 6_200,
+        cached: 90_000,
+        millicredits: 4_310,
+        requests: 9,
+        untold: 0,
+    });
+    s.check("turn-cost-always");
+    let shown = s.image();
+    // A click on the sum asks for all of it.
+    s.click(1015., 718.);
+    assert_eq!(s.asked("session.usage").len(), 1);
+    s.point(20., 700.);
+    // Without it, it shows to who points there.
+    s.set("show_credits", "false");
+    s.happened("", Event::Settings.into());
     let quiet = s.image();
+    assert!(quiet != shown, "the setting does nothing");
     s.point(600., 500.);
     s.check("turn-cost");
     assert!(s.image() != quiet, "nothing showed");
-    // With the setting it is always there.
-    s.point(20., 700.);
-    s.set("show_credits", "true");
-    s.happened("", Event::Settings.into());
-    s.check("turn-cost-always");
-    assert!(s.image() != quiet, "the setting does nothing");
 }
 
 #[test]

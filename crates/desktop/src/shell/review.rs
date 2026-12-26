@@ -7,6 +7,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div, px};
 
 use super::reach::Reach as _;
+use super::side::dealt;
 use super::{Shell, icon};
 use crate::aside::{PageOf, Reading};
 use crate::desk::Action;
@@ -25,6 +26,8 @@ struct Said {
     /// The agent waits for an answer.
     asks: Option<String>,
     again: Option<Action>,
+    /// To be through with a review, or not after all.
+    dealt: Option<(&'static str, Action)>,
     /// A checkout without changes, whose files can be looked at.
     clean: Option<String>,
 }
@@ -75,6 +78,21 @@ impl Shell {
                     _ => None,
                 },
                 again,
+                dealt: match p.of {
+                    // The bar over it asks for more where it is about an item.
+                    PageOf::Review(id) if d.judged().is_none() => {
+                        let session = &t.chat.session;
+                        d.review_of(session, id).map(|(_, r)| {
+                            let word = if r.done {
+                                "Not done yet"
+                            } else {
+                                "Done with it"
+                            };
+                            (word, dealt(session, id, !r.done))
+                        })
+                    }
+                    _ => None,
+                },
             })
         })?;
         let bar = self.review_bar(&said, narrow, cx);
@@ -183,6 +201,11 @@ impl Shell {
             .children(again.map(|a| {
                 word("read-again", "Read again").on_click(self.sends(move || a.clone(), cx))
             }))
+            .children(
+                said.dealt.clone().map(|(text, a)| {
+                    word("dealt", text).on_click(self.sends(move || a.clone(), cx))
+                }),
+            )
             .when(!url.is_empty() && !narrow, |e| {
                 e.child(
                     word("open-page", "Open on GitHub").on_click(move |_, _, cx| cx.open_url(&url)),

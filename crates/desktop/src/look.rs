@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
-use cheaphand_view::{Token, highlight};
+use cheaphand_view::{Token, guess, highlight};
 use gpui::base::input::CursorBlink;
 use gpui::base::text::{CodeBlock, TextViewDefaults, TextViewStyle};
 use gpui::base::{ColorTokens, Theme, ThemeAppearance};
@@ -56,6 +56,9 @@ pub struct Look {
     pub keyword: Hsla,
     pub string: Hsla,
     pub number: Hsla,
+    /// Names of types and of what is called, in code.
+    pub kind: Hsla,
+    pub call: Hsla,
 }
 
 /// The ring around what the keys are at.
@@ -97,6 +100,8 @@ impl Look {
             keyword: rgb(0x00d8_9bf0).into(),
             string: rgb(0x008f_d19e).into(),
             number: rgb(0x00f0_b777).into(),
+            kind: rgb(0x007f_d1d1).into(),
+            call: rgb(0x0082_b1ff).into(),
         }
     }
 
@@ -129,6 +134,8 @@ impl Look {
             keyword: rgb(0x009b_2393).into(),
             string: rgb(0x001f_7a3a).into(),
             number: rgb(0x009a_5b00).into(),
+            kind: rgb(0x000b_7a7a).into(),
+            call: rgb(0x0024_59c4).into(),
         }
     }
 
@@ -220,25 +227,38 @@ impl Look {
     }
 
     fn paint(&self, b: &CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> {
-        self.paint_code(&b.lang().unwrap_or_default(), &b.code())
+        let (lang, code) = (b.lang().unwrap_or_default(), b.code());
+        let lang = if lang.is_empty() { guess(&code) } else { &lang };
+        self.paint_code(lang, &code)
     }
 
     /// The colors of a piece of code.
     pub fn paint_code(&self, lang: &str, code: &str) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.paint_pieces(highlight(lang, code))
+    }
+
+    /// The colors of pieces of code that follow each other.
+    pub fn paint_pieces(&self, pieces: Vec<(Token, &str)>) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut at = 0;
-        let pieces = highlight(lang, code).into_iter().filter_map(|(token, t)| {
+        let looks = pieces.into_iter().filter_map(|(token, t)| {
             let from = at;
             at += t.len();
-            let color = match token {
-                Token::Plain => return None,
-                Token::Word => self.keyword,
-                Token::Text => self.string,
-                Token::Number => self.number,
-                Token::Comment => self.faint,
-            };
-            Some((from..at, HighlightStyle::color(color)))
+            Some((from..at, HighlightStyle::color(self.of_token(token)?)))
         });
-        pieces.collect()
+        looks.collect()
+    }
+
+    /// The color of a piece of code, where it has one of its own.
+    pub const fn of_token(&self, token: Token) -> Option<Hsla> {
+        Some(match token {
+            Token::Plain => return None,
+            Token::Word => self.keyword,
+            Token::Text => self.string,
+            Token::Number => self.number,
+            Token::Comment => self.faint,
+            Token::Type => self.kind,
+            Token::Call => self.call,
+        })
     }
 }
 

@@ -17,6 +17,8 @@ pub(crate) struct Theme {
     word: Color,
     string: Color,
     number: Color,
+    kind: Color,
+    call: Color,
     said: Color,
     pill: Color,
     added: Color,
@@ -38,6 +40,8 @@ impl Theme {
             word: Color::Indexed(176),
             string: Color::Indexed(150),
             number: Color::Indexed(180),
+            kind: Color::Indexed(116),
+            call: Color::Indexed(111),
             said: Color::Indexed(236),
             pill: Color::Indexed(239),
             added: tint(exact, 0x12, 0x29, 0x1d),
@@ -57,6 +61,8 @@ impl Theme {
             word: Color::Indexed(90),
             string: Color::Indexed(28),
             number: Color::Indexed(130),
+            kind: Color::Indexed(30),
+            call: Color::Indexed(26),
             said: Color::Indexed(254),
             pill: Color::Indexed(251),
             added: tint(exact, 0xdd, 0xf4, 0xe4),
@@ -104,18 +110,31 @@ impl Theme {
                 s = s.add_modifier(m);
             }
         }
-        let color = match l.ink {
+        // Code that came or went is told by what is behind its line, or else by its color.
+        let ink = match l.ink {
+            Ink::Came(_) if self.added == Color::Reset => Ink::Ok,
+            Ink::Went(_) if self.removed == Color::Reset => Ink::Danger,
+            Ink::Came(t) | Ink::Went(t) => Ink::Code(t),
+            ink => ink,
+        };
+        let color = match ink {
             _ if self.plain => return s,
-            Ink::Text | Ink::Code(Token::Plain) => return s,
+            Ink::Text | Ink::Came(_) | Ink::Went(_) => return s,
             Ink::Quiet => self.quiet,
-            Ink::Faint | Ink::Code(Token::Comment) => self.faint,
+            Ink::Faint => self.faint,
             Ink::Accent => self.accent,
             Ink::Ok => self.ok,
             Ink::Warn => self.warn,
             Ink::Danger => self.danger,
-            Ink::Code(Token::Word) => self.word,
-            Ink::Code(Token::Text) => self.string,
-            Ink::Code(Token::Number) => self.number,
+            Ink::Code(t) => match t {
+                Token::Plain => return s,
+                Token::Comment => self.faint,
+                Token::Word => self.word,
+                Token::Text => self.string,
+                Token::Number => self.number,
+                Token::Type => self.kind,
+                Token::Call => self.call,
+            },
         };
         let s = s.fg(color);
         if l.pill { s.bg(self.pill) } else { s }

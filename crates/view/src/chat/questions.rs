@@ -1,8 +1,9 @@
 //! What waits for the user's word.
 
 use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep, Permissions};
-use cheaphand_text::without_pastes;
+use cheaphand_text::{first_line, without_pastes};
 
+use super::events::is_chat;
 use super::lists::OWN_FOLDER;
 use super::{Chat, NoticeKind};
 use crate::entry::CallState;
@@ -45,15 +46,92 @@ pub(crate) enum Answer {
     Edits,
     Deny,
     Offer(usize),
+    /// What is written, in place of what was offered.
+    Own,
 }
 
-/// An answer the user can give with one key.
+/// One of the answers to a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
-    pub key: char,
+    /// The digit that gives it.
+    pub key: Option<char>,
     pub label: String,
     pub about: String,
-    pub(crate) answer: Answer,
+    /// What the user writes can go with it.
+    pub writes: bool,
+    /// How long it can hold, where that is a choice, and which of them it is.
+    pub scopes: Vec<String>,
+    pub scope: usize,
+    answers: Vec<Answer>,
+}
+
+impl Choice {
+    fn new(label: impl Into<String>, answer: Answer) -> Self {
+        Self {
+            key: None,
+            label: label.into(),
+            about: String::new(),
+            writes: !matches!(answer, Answer::Offer(_)),
+            scopes: Vec::new(),
+            scope: 0,
+            answers: vec![answer],
+        }
+    }
+
+    /// The same for another time.
+    fn or(mut self, scope: &str, answer: Answer) -> Self {
+        self.scopes.push(scope.to_owned());
+        if self.scopes.len() > 1 {
+            self.answers.push(answer);
+        }
+        self
+    }
+
+    fn answer(&self) -> Answer {
+        self.answers[self.scope.min(self.answers.len() - 1)]
+    }
+
+    /// Whether it is words and nothing else.
+    pub fn is_own(&self) -> bool {
+        self.answers == [Answer::Own]
+    }
+
+    /// Its label with words behind it.
+    pub fn with_words(&self) -> String {
+        match self.answer() {
+            Answer::Own => String::new(),
+            _ => format!("{}, ", self.label),
+        }
+    }
+
+    /// What can be written there.
+    pub fn asks_for(&self) -> &'static str {
+        match self.answer() {
+            Answer::Own => "Write your answer",
+            Answer::Deny => "say what to do instead",
+            _ => "and say what else to do",
+        }
+    }
+}
+
+/// What a rule lets through, as people write it.
+pub(super) fn plain_rule(rule: &str) -> String {
+    if let Some((tool, of)) = rule.split_once('(').filter(|r| r.1.ends_with(')')) {
+        let of = &of[..of.len() - 1];
+        let of = match of.strip_suffix(":*") {
+            Some(begins) => format!("{begins} \u{2026}"),
+            None => first_line(of, 200),
+        };
+        return if tool == "bash" {
+            of
+        } else {
+            format!("{tool} {of}")
+        };
+    }
+    match rule.split_once('/') {
+        Some((server, tool)) => format!("{tool} of {server}"),
+        None => rule.to_owned(),
+    }
 }
 
 /// Where a rule holds that is kept for good. A folder that was made for one session is no place to keep
@@ -67,22 +145,30 @@ fn kept_in(covers: &str) -> &str {
 }
 
 impl Asked {
-    /// The rules that "don't ask again" would add, as one line.
-    fn rules(&self) -> String {
-        match &self.subject {
-            Subject::Permission { suggest, .. } => suggest.join(" and "),
-            Subject::Question { .. } => String::new(),
+    /// What is asked, in a few words. `on` is the machine, where that is another one.
+    pub fn title(&self, on: &str) -> String {
+        let on = if on.is_empty() {
+            String::new()
+        } else {
+            format!(" on {on}")
+        };
+        let Subject::Permission { tool, edits, .. } = &self.subject else {
+            return format!("A question for you{on}");
+        };
+        match tool.as_str() {
+            "sign-in" => "Allow this?".to_owned(),
+            "bash" if *edits => format!("Change files with this command{on}?"),
+            "bash" => format!("Run this command{on}?"),
+            "edit" => format!("Change this file{on}?"),
+            "write" => format!("Write this file{on}?"),
+            "read" => format!("Read this file{on}?"),
+            t => format!("Use {}{on}?", plain_rule(t)),
         }
     }
 
     /// `covers` says where a rule holds that is kept, as [`Chat::covers`] does.
     pub fn choices(&self, covers: &str) -> Vec<Choice> {
-        let choice = |key, label: String, about: &str, answer| Choice {
-            key,
-            label,
-            about: about.to_owned(),
-            answer,
-        };
+        let mut out = Vec::new();
         match &self.subject {
             Subject::Permission {
                 suggest,
@@ -90,75 +176,63 @@ impl Asked {
                 edits,
                 ..
             } => {
-                let mut out = vec![choice('y', "Yes".to_owned(), "", Answer::Once)];
-                let r = self.rules();
-                let never = || {
-                    choice(
-                        'p',
-                        if covers == OWN_FOLDER {
-                            format!("Yes, and never ask again for {r}")
-                        } else {
-                            format!("Yes, and never ask here for {r}")
-                        },
-                        &format!("{}, from now on", kept_in(covers)),
-                        Answer::Always(Keep::Project),
-                    )
-                };
+                let always = format!("always {}", kept_in(covers));
+                let kept = Answer::Always(Keep::Project);
+                let allow = tool == "sign-in";
+                out.push(Choice::new(
+                    if allow { "Allow" } else { "Yes" },
+                    Answer::Once,
+                ));
                 if *edits {
-                    out.push(choice(
-                        'a',
-                        "Yes, and allow edits in this session".to_owned(),
-                        covers,
-                        Answer::Edits,
-                    ));
+                    let mut c = Choice::new("Yes, and allow all edits", Answer::Edits)
+                        .or("in this session", Answer::Edits);
                     // A rule for this one command alone won't fit the next edit.
                     let alone = |r: &String| r.ends_with(')') && !r.ends_with(":*)");
                     if !suggest.is_empty() && !suggest.iter().any(alone) {
-                        out.push(never());
+                        c = c.or(&always, kept);
                     }
+                    out.push(c);
                 } else if !suggest.is_empty() {
-                    out.push(choice(
-                        'a',
-                        format!("Yes, and don't ask again for {r}"),
-                        "in this session",
-                        Answer::Always(Keep::Session),
-                    ));
-                    out.push(never());
-                } else if tool == "sign-in" {
-                    out.clear();
-                    out.push(choice('y', "Allow".to_owned(), "", Answer::Once));
+                    let rules: Vec<_> = suggest.iter().map(|r| plain_rule(r)).collect();
+                    let label = format!("Yes, and don't ask again for {}", rules.join(" and "));
+                    let now = Answer::Always(Keep::Session);
+                    out.push(
+                        Choice::new(label, now)
+                            .or("in this session", now)
+                            .or(&always, kept),
+                    );
                 }
-                out.push(choice(
-                    'n',
-                    "No".to_owned(),
-                    "or type what to do instead",
-                    Answer::Deny,
-                ));
-                out
+                let mut no = Choice::new("No", Answer::Deny);
+                "or say what to do instead".clone_into(&mut no.about);
+                out.push(no);
             }
-            Subject::Question { choices, .. } => choices
-                .iter()
-                .take(9)
-                .enumerate()
-                .map(|(i, c)| {
-                    let key = char::from_digit(i as u32 + 1, 10).unwrap_or('9');
-                    choice(key, c.label.clone(), &c.about, Answer::Offer(i))
-                })
-                .collect(),
+            Subject::Question { choices, .. } => {
+                for (i, c) in choices.iter().enumerate() {
+                    let mut c2 = Choice::new(&c.label, Answer::Offer(i));
+                    c2.about.clone_from(&c.about);
+                    out.push(c2);
+                }
+                let mut own = Choice::new("Something else", Answer::Own);
+                "in your own words".clone_into(&mut own.about);
+                out.push(own);
+            }
         }
+        for (i, c) in out.iter_mut().enumerate().take(9) {
+            c.key = char::from_digit(i as u32 + 1, 10);
+        }
+        out
+    }
+
+    /// The answer that words go to by themselves.
+    fn words_at(&self) -> usize {
+        self.choices("").len() - 1
     }
 }
 
 impl Chat {
     /// Something waits for the user, who is told so in the words of `said`.
     pub(super) fn asked(&mut self, q: Asked, said: &str) {
-        if self.questions.is_empty() {
-            self.notify(NoticeKind::Question, said);
-            self.asked_since = self.now;
-            self.answer_at = 0;
-            // What would cover the question goes away.
-            self.menu = self.menu.take().filter(|m| m.typed);
-        }
+        let first = self.questions.is_empty();
         if let Subject::Permission { call, .. } = &q.subject {
             let call = call.clone();
             self.mark(
@@ -169,11 +243,95 @@ impl Chat {
             );
         }
         self.questions.push(q);
+        if first {
+            self.notify(NoticeKind::Question, said);
+            // What would cover the question goes away, and what was being written waits.
+            self.menu = None;
+            if !self.draft.is_empty() {
+                self.held = std::mem::take(&mut self.draft);
+                self.write("");
+            }
+            self.now_asks();
+        }
+    }
+
+    /// Another question is in view, or none.
+    fn now_asks(&mut self) {
+        self.asked_since = self.now;
+        self.answer_at = 0;
+        self.answer_scope = 0;
+        self.amends = false;
+        match self.questions.first() {
+            Some(q) => self.amends = q.words_at() == 0,
+            None if self.held.is_empty() => {}
+            None => {
+                let held = std::mem::take(&mut self.held);
+                if self.draft.is_empty() {
+                    self.write(&held);
+                }
+            }
+        }
     }
 
     /// Whether the question in view has been there long enough for a key to mean it.
     pub fn takes_answers(&self) -> bool {
         !self.questions.is_empty() && self.now >= self.asked_since + SETTLED
+    }
+
+    /// The answers to the question in view, as they are now.
+    pub fn answers(&self) -> Vec<Choice> {
+        let q = self.questions.first();
+        let mut all = q.map(|q| q.choices(&self.covers())).unwrap_or_default();
+        for c in &mut all {
+            c.scope = self.answer_scope.min(c.scopes.len().saturating_sub(1));
+        }
+        all
+    }
+
+    /// What is in the message box goes with the chosen answer.
+    pub fn amends(&self) -> bool {
+        self.amends && !self.questions.is_empty() && !self.commands()
+    }
+
+    /// What is typed is a command and nothing for the question.
+    fn commands(&self) -> bool {
+        self.draft.starts_with(['/', '!'])
+    }
+
+    /// Whether the question is what the keys are for: it is in view, and no command is typed.
+    pub fn answers_now(&self) -> bool {
+        !self.questions.is_empty() && !self.commands() && self.menu.is_none()
+    }
+
+    /// The message box holds something else while a question is in view.
+    pub(super) fn words_come(&mut self, was_empty: bool) {
+        let Some(q) = self.questions.first() else {
+            return;
+        };
+        if self.now < self.asked_since + SETTLED && !self.commands() {
+            // Fingers that were at the message when the question came are still at it. A digit was
+            // for something else.
+            let more = std::mem::take(&mut self.draft);
+            if !more.chars().all(|c| c.is_ascii_digit()) {
+                self.held.push_str(&more);
+            }
+            self.asked_since = self.now;
+            return self.write("");
+        }
+        if was_empty && !self.amends && !self.commands() {
+            self.answer_at = q.words_at();
+            self.amends = true;
+        }
+    }
+
+    /// Writes something to go with the chosen answer, or goes on to the next where nothing can.
+    pub fn amend(&mut self) {
+        let writes = self.answers().get(self.answer_at).is_some_and(|c| c.writes);
+        if writes && !self.amends {
+            self.amends = true;
+        } else {
+            self.step_answer(false);
+        }
     }
 
     /// A question is answered, here or elsewhere.
@@ -191,20 +349,74 @@ impl Chat {
         }
     }
 
-    fn take_question(&mut self, id: &str) -> Option<Asked> {
-        let at = self.questions.iter().position(|q| q.id == id)?;
-        if at == 0 {
-            self.asked_since = self.now;
-            self.answer_at = 0;
+    /// Nothing that was asked waits any more, but for a chat that answers a comment, which goes on
+    /// by itself.
+    pub(super) fn nothing_asked(&mut self) {
+        let goes_on = |q: &Asked| q.agent.as_deref().is_some_and(is_chat);
+        let first = self.questions.first().filter(|q| !goes_on(q));
+        let first = first.map(|q| q.id.clone());
+        self.questions
+            .retain(|q| goes_on(q) || Some(&q.id) == first.as_ref());
+        if let Some(id) = first {
+            self.take_question(&id);
         }
-        Some(self.questions.remove(at))
+    }
+
+    pub(super) fn take_question(&mut self, id: &str) -> Option<Asked> {
+        let at = self.questions.iter().position(|q| q.id == id)?;
+        let q = self.questions.remove(at);
+        if at == 0 {
+            self.no_draft();
+            self.now_asks();
+        }
+        Some(q)
+    }
+
+    /// What was written was for the question that is answered now.
+    fn no_draft(&mut self) {
+        if !self.draft.is_empty() && !self.commands() {
+            self.emptied();
+        }
+        self.amends = false;
     }
 
     /// Moves between the answers to the question in view.
     pub fn step_answer(&mut self, back: bool) {
-        let n = self.questions.first().map_or(0, |q| q.choices("").len());
-        if n > 0 {
-            self.answer_at = (self.answer_at + if back { n - 1 } else { 1 }) % n;
+        let all = self.answers();
+        if all.is_empty() {
+            return;
+        }
+        let n = all.len();
+        self.stand_at((self.answer_at + if back { n - 1 } else { 1 }) % n, &all);
+    }
+
+    fn stand_at(&mut self, at: usize, all: &[Choice]) {
+        self.answer_at = at;
+        // What is written goes along, where it can.
+        self.amends = all[at].is_own() || (all[at].writes && !self.draft.is_empty());
+    }
+
+    /// The other times that the chosen answer can hold for. `false` where that is no choice.
+    pub fn turn_answer(&mut self, back: bool) -> bool {
+        let all = self.answers();
+        let Some(c) = all.get(self.answer_at).filter(|c| c.scopes.len() > 1) else {
+            return false;
+        };
+        let to = if back {
+            c.scope.saturating_sub(1)
+        } else {
+            c.scope + 1
+        };
+        self.answer_scope = to.min(c.scopes.len() - 1);
+        true
+    }
+
+    /// Sets how long an answer holds, which is the chosen one from now on.
+    pub fn set_scope(&mut self, at: usize, scope: usize) {
+        let all = self.answers();
+        if at < all.len() {
+            self.stand_at(at, &all);
+            self.answer_scope = scope;
         }
     }
 
@@ -215,62 +427,93 @@ impl Chat {
 
     /// Which answer to the question in view `key` stands for.
     pub fn answer_of(&self, key: char) -> Option<usize> {
-        let q = self.questions.first();
-        let choices = q.map(|q| q.choices("")).unwrap_or_default();
-        match (q.map(|q| &q.subject), key.to_digit(10)) {
-            // Fingers that know other programs of this kind count: yes, yes for the session, no.
-            // The answer that holds for good has to be picked by its own key.
-            (Some(Subject::Permission { .. }), Some(n)) => choices
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.answer != Answer::Always(Keep::Project))
-                .nth((n as usize).wrapping_sub(1))
-                .map(|(i, _)| i),
-            _ => choices.iter().position(|c| c.key == key),
+        if self.amends || !self.answers_now() {
+            return None;
         }
+        self.answers().iter().position(|c| c.key == Some(key))
     }
 
-    /// The answer to whether a tool may run that the message box holds as a word, by where it is and
-    /// what it says: `y` or `yes` and the other keys, where they are typed like a message.
-    pub(super) fn typed_answer(&self) -> Option<(usize, String)> {
+    /// The answer that is written as a word, where whether a tool may run is asked.
+    fn typed_answer(&self) -> Option<usize> {
         let q = self.questions.first()?;
-        if !matches!(q.subject, Subject::Permission { .. }) {
+        let at = q.words_at();
+        if !matches!(q.subject, Subject::Permission { .. }) || self.answer_at != at {
             return None;
         }
         let word = self.draft.trim().trim_end_matches(['.', '!']);
-        let key = match word.to_lowercase().replace(',', "").as_str() {
-            "yes" | "yes please" | "ok" | "okay" | "sure" => 'y',
-            "no" | "no thanks" => 'n',
-            w if w.len() == 1 => w.chars().next()?,
-            _ => return None,
-        };
-        let choices = q.choices("");
-        let at = choices.iter().position(|c| c.key == key)?;
-        Some((at, choices[at].label.clone()))
+        match word.to_lowercase().replace(',', "").as_str() {
+            "y" | "yes" | "yes please" | "ok" | "okay" | "sure" => Some(0),
+            "n" | "no" | "no thanks" => Some(at),
+            _ => None,
+        }
     }
 
-    /// Which answer Enter gives, and what it does with what is typed, in words. Nothing is said of
-    /// an empty box, and what isn't for the question picks no answer.
-    pub fn enter_does(&self) -> (Option<usize>, String) {
-        let typed = self.draft.trim();
-        let Some(q) = self.questions.first() else {
-            return (None, String::new());
+    /// What the message box is for while a question is in view.
+    pub fn box_is_for(&self) -> Option<String> {
+        let q = self.questions.first()?;
+        let all = self.answers();
+        let c = if self.amends {
+            all.get(self.answer_at)?
+        } else {
+            &all[q.words_at()]
         };
-        if typed.is_empty() {
-            return (Some(self.answer_at), String::new());
+        Some(format!("{}{}", c.with_words(), c.asks_for()))
+    }
+
+    /// The keys that do something now, each with what that is.
+    pub fn answer_keys(&self) -> Vec<(&'static str, &'static str)> {
+        let all = self.answers();
+        let Some(c) = all.get(self.answer_at) else {
+            return Vec::new();
+        };
+        let mut out = vec![("Enter", "answers")];
+        if self.amends() && !c.is_own() {
+            out.push(("Esc", "takes the words back"));
+            return out;
         }
-        if typed.starts_with(['/', '!']) {
-            return (None, String::new());
+        if c.scopes.len() > 1 {
+            out.push(("\u{2190} \u{2192}", "for how long"));
         }
-        if let Some((at, label)) = self.typed_answer() {
-            return (Some(at), format!("Enter answers: {label}"));
+        if c.writes && !c.is_own() {
+            out.push(("Tab", "adds words"));
         }
-        match q.subject {
-            Subject::Permission { .. } => {
-                let no = q.choices("").iter().position(|c| c.answer == Answer::Deny);
-                (no, "Enter refuses, and sends what you wrote".to_owned())
-            }
-            Subject::Question { .. } => (None, "Enter answers with what you wrote".to_owned()),
+        out.push(("Esc", "stops"));
+        out
+    }
+
+    /// Escape while something is written for an answer. `false` where there is nothing.
+    pub(super) fn unamend(&mut self) -> bool {
+        if !self.amends() {
+            return false;
+        }
+        let own = self
+            .answers()
+            .get(self.answer_at)
+            .is_some_and(Choice::is_own);
+        if own && self.draft.is_empty() {
+            return false;
+        }
+        self.write("");
+        self.amends = own;
+        true
+    }
+
+    /// Nothing is to be written for the chosen answer after all.
+    pub fn no_words(&mut self) {
+        self.unamend();
+    }
+
+    /// Enter: gives the chosen answer, with what is written.
+    pub(super) fn answer_written(&mut self) {
+        let at = self.typed_answer();
+        if !self.takes_answers() {
+            return self.flash("That was only just asked. Enter again answers it.");
+        }
+        if let Some(at) = at {
+            self.write("");
+            self.answer(at);
+        } else {
+            self.answer(self.answer_at);
         }
     }
 
@@ -279,14 +522,22 @@ impl Chat {
         if !self.takes_answers() {
             return false;
         }
-        let Some(c) = self
-            .questions
-            .first()
-            .and_then(|q| q.choices("").into_iter().nth(at))
-        else {
+        let all = self.answers();
+        let Some(c) = all.get(at) else {
             return false;
         };
-        match c.answer {
+        let words = if self.amends() && c.writes {
+            self.pastes.whole(self.draft.trim())
+        } else {
+            String::new()
+        };
+        if c.is_own() && words.is_empty() {
+            self.stand_at(at, &all);
+            return true;
+        }
+        self.no_draft();
+        match c.answer() {
+            Answer::Deny => return self.refuse(&words),
             Answer::Once => self.decide(Decision::Once, "", Keep::Session),
             Answer::Always(keep) => self.decide(Decision::Always, "", keep),
             Answer::Edits => {
@@ -295,19 +546,33 @@ impl Chat {
                     mode: Permissions::Edits,
                 });
             }
-            Answer::Deny => self.decide(Decision::Deny, "", Keep::Session),
             Answer::Offer(_) => self.reply(&c.label),
+            Answer::Own => self.reply(&words),
+        }
+        if c.writes && !c.is_own() && !words.is_empty() {
+            // It reaches the model with what the call gives.
+            self.tell(Command::Prompt {
+                text: words,
+                queue: false,
+            });
         }
         true
     }
 
-    /// Words in place of one of the answers: the reason to refuse a call, or the answer itself.
-    pub(super) fn say_instead(&mut self, text: &str) {
-        match self.questions.first().map(|q| &q.subject) {
-            Some(Subject::Permission { .. }) => self.decide(Decision::Deny, text, Keep::Session),
-            Some(Subject::Question { .. }) => self.reply(text),
-            None => {}
-        }
+    /// Lets the edits of this session run, where one is asked about. `false` where none is.
+    pub fn allow_edits(&mut self) -> bool {
+        let all = self.answers();
+        let is = |c: &Choice| c.answers.first() == Some(&Answer::Edits);
+        let Some(at) = all.iter().position(is) else {
+            return false;
+        };
+        self.answer_scope = 0;
+        self.answer(at)
+    }
+
+    fn refuse(&mut self, why: &str) -> bool {
+        self.decide(Decision::Deny, why, Keep::Session);
+        true
     }
 
     fn decide(&mut self, decision: Decision, feedback: &str, keep: Keep) {
@@ -334,6 +599,7 @@ impl Chat {
                 Keep::User => "in any session".to_owned(),
                 Keep::Session => "in this session".to_owned(),
             };
+            let rules: Vec<_> = rules.iter().map(|r| plain_rule(r)).collect();
             self.flash(format!(
                 "Won't ask again for {} {whose}.",
                 rules.join(" and ")

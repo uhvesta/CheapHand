@@ -1,9 +1,11 @@
 //! Markdown in lines.
 
-use cheaphand_view::{clean, highlight};
+use cheaphand_view::{clean, guess};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use crate::line::{FAINT, Ink, Join, Line, Look, QUIET, Span, TEXT, flow, width_of};
+use crate::line::{
+    FAINT, Ground, Ink, Join, Line, Look, QUIET, Span, TEXT, flow, width_of, wrap, wrap_code,
+};
 
 /// Lays Markdown out in lines of `width` columns.
 pub(crate) fn markdown(text: &str, width: usize) -> Vec<Line> {
@@ -377,26 +379,33 @@ impl Writer {
         let Some((lang, code)) = self.code.take() else {
             return;
         };
-        let mut row: Vec<Span> = Vec::new();
-        let mut rows = Vec::new();
-        for (token, text) in highlight(&lang, code.trim_end_matches('\n')) {
-            for (i, part) in text.split('\n').enumerate() {
-                if i > 0 {
-                    rows.push(std::mem::take(&mut row));
-                }
-                if !part.is_empty() {
-                    row.push(Span {
-                        text: part.to_owned(),
-                        look: Look::of(Ink::Code(token)),
-                    });
-                }
+        let code = code.trim_end_matches('\n');
+        let lang = match lang.as_str() {
+            "" => guess(code),
+            l => l,
+        };
+        let room = self.room() - 2;
+        let rows = if matches!(lang, "diff" | "patch") {
+            let mut out = Vec::new();
+            for l in code.split('\n') {
+                let (look, ground) = match l.as_bytes().first() {
+                    Some(b'+') => (Look::of(Ink::Ok), Ground::Added),
+                    Some(b'-') => (Look::of(Ink::Danger), Ground::Removed),
+                    Some(b'@') => (Look::of(Ink::Accent), Ground::None),
+                    _ => (TEXT, Ground::None),
+                };
+                out.extend(
+                    wrap(l, room, look)
+                        .into_iter()
+                        .map(|x| Line { ground, ..x }),
+                );
             }
-        }
-        rows.push(row);
-        for r in rows {
-            for l in flow(&r, self.room() - 2) {
-                self.put(l.after("  ", TEXT));
-            }
+            out
+        } else {
+            wrap_code(code, lang, room, TEXT)
+        };
+        for l in rows {
+            self.put(l.after("  ", TEXT));
         }
     }
 

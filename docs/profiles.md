@@ -132,7 +132,7 @@ Put a JSON file into `~/.cheaphand/tools`, or a project's `.cheaphand/tools`. It
 
 The built-in profiles offer it right away. One with the name of a built-in tool takes its place: `bash.json` whose command is `docker exec -i box bash -c "$arg_command"` has the model work in a container, and rules such as `bash(git push:*)` hold for it as before.
 
-A tool of your own goes through the same as any other: CheapHand asks before it runs unless a rule (`/allow deploy`) or the mode lets it, hooks see it, and it runs in the sandbox if that is on.
+A tool of your own goes through the same as any other: CheapHand asks before it runs unless a rule (`/allow tool deploy`) or the mode lets it, hooks see it, and it runs in the sandbox if that is on.
 
 ## In a plugin
 

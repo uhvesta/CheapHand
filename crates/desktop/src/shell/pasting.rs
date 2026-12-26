@@ -6,16 +6,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cheaphand_text::{LONG_PASTE, lines_of, paste_label, plural};
-use cheaphand_view::{Chat, Entry, clean};
+use cheaphand_view::{Chat, Entry, Painted, clean, guess};
 use gpui::base::Textarea;
 use gpui::base::input::{Copy, Cut, InlineToken, InputContent, Paste, TextareaState};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, SharedString,
-    UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, HighlightStyle,
+    SharedString, StyledText, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 
-use super::entries::{mono, text};
+use super::entries::text;
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Put};
@@ -37,6 +37,7 @@ pub(super) struct Peek {
     word: String,
     wide: usize,
     rows: Rc<Vec<Range<usize>>>,
+    colors: Rc<Painted>,
     list: UniformListScrollHandle,
 }
 
@@ -282,19 +283,27 @@ impl Shell {
                 word: p.word.clone(),
                 wide,
                 rows: Rc::new(rows(&p.text, wide)),
+                colors: Rc::new(Painted::new(guess(&p.text), &p.text)),
                 list: UniformListScrollHandle::new(),
             };
         }
-        let (at, all) = (peek.rows.clone(), p.text.clone());
+        let (at, all, colors) = (peek.rows.clone(), p.text.clone(), peek.colors.clone());
         let n = at.len();
         let body = uniform_list("pasted", n, move |range, _, _| {
             range
                 .map(|i| {
-                    let row = clean(&all[at[i].clone()]).into_owned();
+                    let mut row = String::new();
+                    let mut looks = Vec::new();
+                    for (token, r) in colors.within(at[i].clone()) {
+                        let from = row.len();
+                        row.push_str(&clean(&all[r]));
+                        let color = l.of_token(token);
+                        looks.extend(color.map(|c| (from..row.len(), HighlightStyle::color(c))));
+                    }
                     div()
                         .h(px(ROW))
                         .whitespace_nowrap()
-                        .child(SharedString::from(row))
+                        .child(StyledText::new(SharedString::from(row)).with_highlights(looks))
                 })
                 .collect()
         })
@@ -460,7 +469,7 @@ impl Shell {
                     );
                     if open {
                         ends(&mut line, &mut out);
-                        out.push(self.pasted_text(t));
+                        out.push(self.pasted_text(key * 1000 + n, t));
                     }
                 }
             }
@@ -474,7 +483,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn pasted_text(&self, t: &str) -> AnyElement {
+    fn pasted_text(&self, id: u64, t: &str) -> AnyElement {
         let l = self.look;
         let t = t.trim_end_matches('\n');
         let some = t.match_indices('\n').nth(MOST - 1);
@@ -492,7 +501,7 @@ impl Shell {
             .pl(px(12.))
             .border_l_2()
             .border_color(l.accent.opacity(0.25))
-            .child(mono(&self.marks, clean(some).into_owned(), l.quiet))
+            .child(self.in_colors((id, 2), guess(some), clean(some).into_owned()))
             .children(more)
             .into_any_element()
     }

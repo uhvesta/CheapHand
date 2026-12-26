@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use cheaphand_core::{
-    Env, RbBy, RbComment, RbFor, ReviewBase, now_ms, rb_comments, rb_file, rb_user,
+    Env, RbBy, RbComment, RbFor, RbStands, ReviewBase, now_ms, rb_file, rb_stands, rb_user,
 };
 use cheaphand_protocol::{Event, RbThread, Said, Side, Spot, Stands, Thread, addressed};
 
@@ -42,6 +42,8 @@ pub(crate) struct There {
     root: String,
     number: u64,
     comments: Vec<RbComment>,
+    /// When it was closed there.
+    closed: Option<u64>,
     /// Who the user is there.
     user: String,
 }
@@ -391,13 +393,15 @@ impl Notes {
 /// Reads how the reviews stand, unless comments to them go to another session now.
 fn read(home: &Path, env: &Env, session: &str, reviews: &[(String, u64)]) -> Option<Vec<There>> {
     let numbers: Vec<u64> = reviews.iter().map(|r| r.1).collect();
-    let mut all: HashMap<u64, Vec<RbComment>> = rb_comments(env, &numbers)?.into_iter().collect();
+    let all = rb_stands(env, &numbers)?.into_iter();
+    let mut all: HashMap<u64, RbStands> = all.map(|r| (r.number, r)).collect();
     let there = reviews.iter().filter_map(|(root, number)| {
-        let comments = all.remove(number)?;
+        let r = all.remove(number)?;
         tree::sent_last(home, session, *number).then(|| There {
             root: root.clone(),
             number: *number,
-            comments,
+            comments: r.comments,
+            closed: r.closed,
             user: rb_user(env, Path::new(root)),
         })
     });
@@ -456,6 +460,11 @@ impl Hub {
                 let Some(there) = there else { return };
                 // Those of which another session is told are none of this one's business.
                 r.reviews = there.iter().map(|t| (t.root.clone(), t.number)).collect();
+                let closed = there.iter().filter_map(|t| Some((t.number, t.closed?)));
+                if tree::closed(&self.s.home, &session, closed) {
+                    self.todo.news = true;
+                    self.announce();
+                }
                 let Ok(n) = self.notes_of(&session) else {
                     return;
                 };
@@ -595,6 +604,7 @@ mod tests {
     fn there(comments: Value) -> There {
         There {
             root: "/w".into(),
+            closed: None,
             number: 7,
             comments: serde_json::from_value(comments).unwrap(),
             user: "Jeff".into(),

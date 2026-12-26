@@ -17,15 +17,14 @@ Change this file?
   -    let total = sum - coupon;
   +    let total = sum - coupon;
    }
-› y Yes
-  a Yes, and allow edits in this session  in ~/shop
-  p Yes, and never ask here for edit  in ~/shop, from now on
-  n No  or type what to do instead
-› Or say what to do instead
-Waiting for you                                  gpt-x high · 12.3k/160k
+
+› 1. Yes
+  2. Yes, and allow all edits  in this session
+  3. No  or say what to do instead
+
+Enter answers · Tab adds words · Esc stops
 
 === a diff
-  @          name a file
   !          run a command yourself
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
@@ -56,10 +55,10 @@ $ cargo test  4.2s · 30 lines
   +    let total = sum - coupon;
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-Fix the cart total                               gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · Fix the cart total           gpt-x high · 12.3k/160k
 
 === a diff in a narrow window
-  The coupon was taken off twice. It is
   fixed in src/cart.rs:
 
     // Once is enough.
@@ -78,7 +77,8 @@ Fix the cart total                               gpt-x high · 12.3k/160k
   +    let total = sum - coupon;
 ────────────────────────────────────────────
 › Ask for something, or / for commands
-Fix the cart total   gpt-x high · 12.3k/160k
+────────────────────────────────────────────
+Chat · Asks first · Fix the car…  12.3k/160k
 
 === a file that was read, opened
 cheaphand 0.2.0
@@ -101,28 +101,28 @@ $ cat src/none.rs  exit 1 · cat: src/none.rs: No such file or directo…
 $ cargo test -q 2>&1 | tail -30  1m 01s · 3 lines
 $ git rev-parse --short HEAD  0139b5f
 $ npm run build  running
-
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
 
 === a long command in a small window
+  Ctrl-P     what runs without asking
+
 $ echo 0 …  asks
 ────────────────────────────────────────
-Run bash?
+Run this command?
   echo 0
   echo 1
   … 36 more lines: Ctrl-O shows them ab…
   echo 38
   echo 39
-› y Yes
-  a Yes, and don't ask again for
-    bash(echo:*)
-  p Yes, and never ask here for
-    bash(echo:*)
-  n No  or type what to do instead
-› Or say what to do instead
-Waiting for you  gpt-x high · 12.3k/160k
+
+› 1. Yes
+  2. Yes, and don't ask again for echo
+     …  in this session
+  3. No  or say what to do instead
+Enter answers · Tab adds words
 
 === a long message
 cheaphand 0.2.0
@@ -141,14 +141,14 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › one
   two
   three
   four five six seven eight nine ten eleven twelve thirteen fourteen
   fifteen
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === a long paste in the message box
 cheaphand 0.2.0
@@ -171,9 +171,9 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Why is the last one slow? [Pasted 60 lines] Only look.
+────────────────────────────────────────────────────────────────────────
 Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
 
 === a message with a paste
@@ -197,12 +197,12 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
+────────────────────────────────────────────────────────────────────────
 Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
 
-=== a model with how hard it thinks, for all new sessions
+=== a model with how hard it thinks and how much it holds
 cheaphand 0.2.0
 ~/shop
 
@@ -218,23 +218,21 @@ cheaphand 0.2.0
 
 
 
-
-
 ────────────────────────────────────────────────────────────────────────
-Model  deep
-› Deep          low medium [high]  deep  400k tokens  3x
-  [x] Use for all new sessions  now Copilot's own choice  Tab
-  Enter picks, Left and Right set the effort, Esc leaves it as it is
-› Ask for something, or / for commands
-~/shop                                           GPT X high · 12.3k/160k
+Model of this session  deep
+› Deep          400k or 2M  3x
+
+  Effort  low  medium [high] ← →     Context  400k [2M] Tab
+
+  With more context it costs more.
+
+↑ ↓ model · ← → effort · Tab context · Enter picks · Esc closes
 
 === a paste that is looked at
-  /          commands, and /help for all of them and the keys
   @          name a file
   !          run a command yourself
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
-────────────────────────────────────────────────────────────────────────
   [Pasted 60 lines]  15 to 28 of 60 rows, Up and Down scroll
   │ 12:00:15 GET /cart/15 200
   │ 12:00:16 GET /cart/16 200
@@ -251,7 +249,9 @@ Model  deep
   │ 12:00:27 GET /cart/27 200
   │ 12:00:28 GET /cart/28 200
   Enter puts it in the message   Delete takes it out   Esc closes it
+────────────────────────────────────────────────────────────────────────
 › Why is the last one slow? [Pasted 60 lines] Only look.
+────────────────────────────────────────────────────────────────────────
 Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
 
 === a paste that is opened in the conversation
@@ -275,9 +275,9 @@ cheaphand 0.2.0
   12:00:08 GET /cart/8 200
   12:00:09 GET /cart/9 200
   12:00:10 GET /cart/10 200
-  12:00:11 GET /cart/11 200
-── ↓ 52 lines below, End goes there ────────────────────────────────────
+── ↓ 53 lines below, End goes there ────────────────────────────────────
 › Ask for something, or / for commands
+────────────────────────────────────────────────────────────────────────
 Tab opens it, Backspace takes it out.            gpt-x high · 12.3k/160k
 
 === a permission
@@ -296,15 +296,15 @@ $ rm -rf build && git push origin main  asks
 
 
 ────────────────────────────────────────────────────────────────────────
-Run bash?
+Run this command?
   It pushes to a remote.
   rm -rf build && git push origin main
-› y Yes
-  a Yes, and don't ask again for bash(rm:*) and bash(git push:*)
-  p Yes, and never ask here for bash(rm:*) and bash(git push:*)
-  n No  or type what to do instead
-› Or say what to do instead
-Waiting for you                                  gpt-x high · 12.3k/160k
+
+› 1. Yes
+  2. Yes, and don't ask again for rm … and git push …  in this session
+  3. No  or say what to do instead
+
+Enter answers · Tab adds words · Esc stops
 
 === a permission, the second answer
 cheaphand 0.2.0
@@ -320,17 +320,69 @@ cheaphand 0.2.0
 
 $ rm -rf build && git push origin main  asks
 
-
 ────────────────────────────────────────────────────────────────────────
-Run bash?
+Run this command?
   It pushes to a remote.
   rm -rf build && git push origin main
-  y Yes
-› a Yes, and don't ask again for bash(rm:*) and bash(git push:*)
-  p Yes, and never ask here for bash(rm:*) and bash(git push:*)
-  n No  or type what to do instead
-› Or say what to do instead
-Waiting for you                                  gpt-x high · 12.3k/160k
+
+  1. Yes
+› 2. Yes, and don't ask again for rm … and git push …
+     [in this session]   always in ~/shop
+  3. No  or say what to do instead
+
+Enter answers · ← → for how long · Tab adds words · Esc stops
+
+=== a permission, with words for a no
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+$ rm -rf build && git push origin main  asks
+
+
+────────────────────────────────────────────────────────────────────────
+Run this command?
+  It pushes to a remote.
+  rm -rf build && git push origin main
+
+  1. Yes
+  2. Yes, and don't ask again for rm … and git push …  in this session
+› 3. No, please don't, build it anew
+
+Enter answers · Esc takes the words back
+
+=== a permission, with words for a yes
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+› Clean up
+
+$ rm -rf build && git push origin main  asks
+
+────────────────────────────────────────────────────────────────────────
+Run this command?
+  It pushes to a remote.
+  rm -rf build && git push origin main
+
+  1. Yes
+› 2. Yes, and don't ask again for rm … and git push …,
+     and say what else to do
+  3. No  or say what to do instead
+
+Enter answers · Esc takes the words back
 
 === a question
 cheaphand 0.2.0
@@ -349,14 +401,40 @@ cheaphand 0.2.0
 
 
 
+────────────────────────────────────────────────────────────────────────
+  Which database should the shop use?
+
+› 1. SQLite          one file, nothing to run
+  2. Postgres        for more than one server
+  3. Something else  in your own words
+
+Enter answers · Esc stops
+
+=== a question, answered in own words
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
 
 ────────────────────────────────────────────────────────────────────────
-The model asks
   Which database should the shop use?
-› 1 SQLite  one file, nothing to run
-  2 Postgres  for more than one server
-› Or answer in your own words
-Waiting for you                                  gpt-x high · 12.3k/160k
+
+  1. SQLite          one file, nothing to run
+  2. Postgres        for more than one server
+› 3. 2 files
+
+Enter answers · Esc stops
 
 === a refusal
 cheaphand 0.2.0
@@ -370,8 +448,7 @@ cheaphand 0.2.0
 
 › Clean up
 
-$ rm -rf build && git push origin main  not run: Do not
-
+$ rm -rf build && git push origin ma…  not run: please don't, build it …
 
 
 
@@ -382,7 +459,8 @@ $ rm -rf build && git push origin main  not run: Do not
 
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠙ Working 1s, Esc stops                          gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠙ Working 1s, Esc stops      gpt-x high · 12.3k/160k
 
 === a selection
 cheaphand 0.2.0
@@ -401,10 +479,36 @@ cheaphand 0.2.0
 
     code  here
 
-
 ──────────────────────────────
 › Ask for something, or / for
-~/shop              12.3k/160k
+──────────────────────────────
+Chat · Asks first · ~/shop
+
+=== a setting that is written
+cheaphand 0.2.0
+~/shop
+
+  /          commands, and /help for all of them and the keys
+  @          name a file
+  !          run a command yourself
+  Shift-Tab  chat, plan or autopilot
+  Ctrl-P     what runs without asking
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────
+Turns for a goal at most
+› 50
+  Then it pauses. 0 is no limit.
+Enter saves it · Esc goes back
 
 === a sub-agent
 cheaphand 0.2.0
@@ -427,10 +531,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠸ Working 0s, 1 agent, Esc stops                 gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops          12.3k/160k
 
 === a sub-agent of a sub-agent asks
 cheaphand 0.2.0
@@ -449,14 +553,14 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
-Run bash?  for the sub-agent: Check the prices in src/cart.rs
+Run this command?  for the sub-agent: Check the prices in src/cart.rs
   sed -i s/1/2/ src/cart.rs
-› y Yes
-  n No  or type what to do instead
-› Or say what to do instead
-Waiting for you                                  gpt-x high · 12.3k/160k
+
+› 1. Yes
+  2. No  or say what to do instead
+
+Enter answers · Tab adds words · Esc stops
 
 === a sub-agent that is done
 cheaphand 0.2.0
@@ -479,10 +583,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
 
 === a task
 cheaphand 0.2.0
@@ -513,10 +617,10 @@ $ cargo test  4.2s · 30 lines
 ± 1 file changed +1 −2  src/cart.rs
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-Fix the cart total                               gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · Fix the cart total           gpt-x high · 12.3k/160k
 
 === an error
 cheaphand 0.2.0
@@ -539,10 +643,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === autopilot with a goal
 cheaphand 0.2.0
@@ -554,8 +658,8 @@ cheaphand 0.2.0
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
 
-· Everything runs without asking now, as you. /permissions ask changes
-  that back.
+· Everything runs without asking now, as you. /allow off goes back to
+  asking.
 
 · Working toward this goal, checked after each turn: all tests pass
 
@@ -564,11 +668,11 @@ cheaphand 0.2.0
 
 
 
-
-────────────────────────────────────────────────────────────────────────
   next: then write the changelog
+────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠴ Working 1m 05s, Esc stops   autopilot · goal, turn 3 · EVERYTHING RUNS
+────────────────────────────────────────────────────────────────────────
+Autopilot · EVERYTHING RUNS · ⠴ Working 1m 05s, Esc stops   goal, turn 3
 
 === commands
 cheaphand 0.2.0
@@ -587,14 +691,14 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
-› /compact      put the conversation aside, with a summary or your own…
+› /compact      put the conversation aside, with a summary or your ow…
   /context      what fills the context
   /copy         copy the last answer, part of it, or an earlier one
   /uncompact    put back what the last /compact put aside
-  Enter takes it, Tab writes it out, Esc closes the list
+────────────────────────────────────────────────────────────────────────
 › /co
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === context
 cheaphand 0.2.0
@@ -617,10 +721,10 @@ cheaphand 0.2.0
   folder, system and date           40
   AGENTS.md                        250
   the tool bash                   1.2k
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === files
 cheaphand 0.2.0
@@ -641,12 +745,12 @@ cheaphand 0.2.0
 
 
 
-────────────────────────────────────────────────────────────────────────
 › src/cart.rs
   src/card.rs
-  Enter takes it, Tab writes it out, Esc closes the list
+────────────────────────────────────────────────────────────────────────
 › look at @ca
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === files that were read and changed
 cheaphand 0.2.0
@@ -669,10 +773,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
 
 === models
 cheaphand 0.2.0
@@ -687,18 +791,18 @@ cheaphand 0.2.0
 
 
 
+
 ────────────────────────────────────────────────────────────────────────
-Model  type to search
-› GPT X                in use  gpt-x  200k tokens  1x
-  GPT X, long context  gpt-x:long  1M tokens  costs more
-  Tiny                 off in your Copilot settings  tiny  64k tokens …
-  Deep                 deep  400k tokens  3x
-  Context size         60%, for new sessions
-  Prompt style         for new sessions
-  [ ] Use for all new sessions  now Copilot's own choice  Tab
-  Enter picks, Left and Right set the effort, Esc leaves it as it is
-› Ask for something, or / for commands
-~/shop                                           GPT X high · 12.3k/160k
+Model of this session  type to search
+› GPT X         200k or 1M  1x  in use
+  Tiny          64k         0.33x  off in your Copilot settings
+  Deep          400k or 2M  3x
+
+  Context [200k] 1M  Tab
+
+  With more context it costs more.
+
+↑ ↓ model · Tab context · Enter picks · Esc closes
 
 === models that can't be had
 cheaphand 0.2.0
@@ -717,14 +821,14 @@ cheaphand 0.2.0
 
 
 
+
 ────────────────────────────────────────────────────────────────────────
 The models can't be had right now
 › Sign in       to GitHub Copilot
   Try again
+
   You're not signed in yet. Sign in with /login.
-  Enter or a click picks, Esc leaves it as it is
-› Ask for something, or / for commands
-~/shop                                           GPT X high · 12.3k/160k
+Enter picks · Esc closes
 
 === new session
 cheaphand 0.2.0
@@ -747,10 +851,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === nothing is new any more
 cheaphand 0.2.0
@@ -773,36 +877,36 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === settings
-cheaphand 0.2.0
-~/shop
-
-  /          commands, and /help for all of them and the keys
-  @          name a file
   !          run a command yourself
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
-
-
-
-
-
-
 ────────────────────────────────────────────────────────────────────────
 Settings  type to search
-  model         (empty)  (default)
-› compact_at    60%
-  theme         auto
-  How full the context may get before it is summarized: a share such
-  as 60%, or tokens such as 400k.
-  Enter or a click picks, Esc leaves it as it is
-› Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+  New sessions
+  Model                                     Copilot's choice
+› How hard it thinks                        Its own
+  What runs without asking                  Edits run
+  How a session begins                      Chat
+  Look
+  Colors                                    As the system
+  Show what the session and each turn took  On
+  Long conversations
+  Summarize long conversations              On
+  Summarize once the context is this full   60%
+  Safety
+  Keep commands in a sandbox                Off
+  Agent
+  Model for side chats                      The session's own
+  Turns for a goal at most                  50                        ↓
+
+  For models that let you choose. In the file: effort.
+Enter changes it · Esc closes
 
 === settings, looked through
 cheaphand 0.2.0
@@ -821,14 +925,14 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
-Settings  the
-› theme         auto
-  The colors.
-  Enter or a click picks, Esc leaves it as it is
-› Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+Settings  side
+  Agent
+› Model for side chats  The session's own
+
+  Left empty, the session's own. In the file: side_model.
+
+Enter changes it · Esc closes
 
 === the keys
 cheaphand 0.2.0
@@ -839,8 +943,6 @@ cheaphand 0.2.0
   !          run a command yourself
   Shift-Tab  chat, plan or autopilot
   Ctrl-P     what runs without asking
-
-────────────────────────────────────────────────────────────────────────
   /            commands               Up, Ctrl-R   earlier messages
   @            name a file            Ctrl-G       write in your editor
   !            run a command          Ctrl-V       paste a picture
@@ -853,8 +955,10 @@ cheaphand 0.2.0
   Shift-Enter  new line, or Ctrl-J    PgUp, PgDn   scroll
   Ctrl-Q       send after this turn   Ctrl-L       draw anew
   Ctrl-S       set the message aside  Ctrl-Z       put cheaphand aside
+────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === usage
 cheaphand 0.2.0
@@ -893,10 +997,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                               gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                           gpt-x high · 12.3k/160k
 
 === usage in a narrow window
 cheaphand 0.2.0
@@ -935,10 +1039,10 @@ cheaphand 0.2.0
   requests cost, so a sum with a + is
   less than it took.
 
-
 ────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop           gpt-x high · 12.3k/160k
+────────────────────────────────────────
+Chat · Asks first · ~/shop    12.3k/160k
 
 === vim's normal mode, and a status line of the user's own
 cheaphand 0.2.0
@@ -961,10 +1065,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › one two
-on main, 2 changed                      NORMAL · gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · on main, 2 changed  NORMAL · gpt-x high · 12.3k/160k
 
 === what is new
 cheaphand 0.2.0
@@ -987,10 +1091,10 @@ cheaphand 0.2.0
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Ask for something, or / for commands
-~/shop                                           gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
 === what was done, folded
 cheaphand 0.2.0
@@ -1013,8 +1117,8 @@ $ npm run build  running
 
 
 
-
 ────────────────────────────────────────────────────────────────────────
 › Steer it, Ctrl-Q to queue, or Esc to stop
-⠸ Working 0s, Esc stops                          gpt-x high · 12.3k/160k
+────────────────────────────────────────────────────────────────────────
+Chat · Asks first · ⠸ Working 0s, Esc stops      gpt-x high · 12.3k/160k
 

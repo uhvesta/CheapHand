@@ -87,3 +87,50 @@ fn lines_stay_where_they_are_while_others_work() {
     let open = s.asked("session.open").last().cloned().unwrap();
     assert_eq!(open["resume"], "b");
 }
+
+#[test]
+fn a_fresh_start_works_as_the_session_did() {
+    let mut s = scene::Scene::ready();
+    let opens = |s: &scene::Scene| s.asked("session.open");
+    let before = opens(&s).len();
+    // Nothing was said, so there is nothing to begin afresh from.
+    s.write("/clear");
+    s.press("enter");
+    assert_eq!(opens(&s).len(), before);
+    scene::done(&mut s);
+    s.write("/clear");
+    s.press("enter");
+    let open = opens(&s).last().cloned().unwrap();
+    assert_eq!(opens(&s).len(), before + 1, "{open}");
+    for (key, of) in [("mode", "chat"), ("permissions", "ask")] {
+        assert_eq!(open[key], of, "{open}");
+    }
+    assert!(
+        !open["model"].as_str().unwrap_or_default().is_empty(),
+        "{open}"
+    );
+    assert!(
+        open["cwd"].is_string() && open["parent"].is_null(),
+        "{open}"
+    );
+    // The one before goes on for itself.
+    assert!(s.asked("session.close").is_empty());
+}
+
+#[test]
+fn a_session_of_another_program_is_picked() {
+    let mut s = wide();
+    let mut one = scene::session("theirs", "/home/me/shop", "The coupon", scene::HOUR);
+    one.kept_by = "Copilot CLI".into();
+    let mut own = scene::session("mine", "/home/me/shop", "The cart", 2 * scene::HOUR);
+    own.about = Default::default();
+    s.set_sessions(vec![one, own]);
+    s.write("/resume");
+    s.press("enter");
+    s.check("resume-elsewhere");
+    let list = s.asked("session.list").last().cloned().unwrap();
+    assert_eq!(list["elsewhere"], true, "{list}");
+    s.press("enter");
+    let open = s.asked("session.open").last().cloned().unwrap();
+    assert_eq!(open["resume"], "theirs", "{open}");
+}

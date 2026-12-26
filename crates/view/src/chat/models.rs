@@ -4,23 +4,14 @@ use cheaphand_protocol::{Command, LONG, ModelInfo, Permissions, SettingKind, Set
 use cheaphand_text::count;
 
 use super::{Ask, Chat};
-use crate::intent::SIDE_MODEL;
 use crate::menu::{Item, Menu, Pick};
+use crate::settings::{CONTEXT, How, Line, MODELS, parts, real, toggled};
 
-/// What a model that is being picked is for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Aim {
-    #[default]
-    Session,
-    /// This session and new ones.
-    Both,
-    /// New sessions alone, as picked in the settings.
-    Default,
-}
-
+/// A model that is being picked.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Choosing {
-    aim: Aim,
+    /// The setting that it is for, or nothing for this session.
+    key: String,
     model: String,
     effort: String,
     /// The list shows from what was known before, and the answer only corrects it.
@@ -29,6 +20,11 @@ pub(super) struct Choosing {
 
 /// What a model does by itself, where it doesn't say what that is.
 const OWN: &str = "own";
+
+/// Whether a word stands for what the model does by itself.
+fn is_own(effort: &str) -> bool {
+    matches!(effort, "none" | "default" | OWN)
+}
 
 fn with_effort(id: &str, effort: &str) -> String {
     if effort.is_empty() {
@@ -73,14 +69,11 @@ impl Chat {
         }
         if !failed.is_empty() && !self.setting("provider").is_empty() {
             // A provider of one's own has no list, so asking again wouldn't help.
-            let mut items = vec![Item::new(
+            let items = vec![Item::new(
                 "Name one",
                 "/model NAME",
                 Pick::Say("/model ".into()),
             )];
-            if !self.is_beside() {
-                items.extend(self.beside_models());
-            }
             self.menu = Some(Menu::new("Model", items).about(vec![failed.to_owned()]));
             return;
         }
@@ -113,123 +106,83 @@ impl Chat {
             );
             return;
         }
-        let (default, own_effort) = self.default_model();
-        let mut items: Vec<_> = list
-            .iter()
-            .flat_map(|m| {
-                let long = ModelInfo {
-                    id: format!("{}{LONG}", m.id),
-                    name: format!(
-                        "{}, long context",
-                        if m.name.is_empty() { &m.id } else { &m.name }
-                    ),
-                    context: m.long,
-                    cost: "costs more".to_owned(),
-                    ..m.clone()
-                };
-                [Some(m.clone()), Some(long).filter(|m| m.long > 0)]
-            })
-            .flatten()
-            .map(|m| self.model_line(&m, &default))
-            .collect();
-        self.models = list;
-        let now = Pick::Model(self.model.clone());
-        let gone = !self.model.is_empty() && !items.iter().any(|i| i.pick == now);
-        let mut menu = if self.choosing.aim == Aim::Default {
-            Menu::new("The model of new sessions", items)
-        } else {
-            let others = match default.as_str() {
-                "" if self.is_side_chat() => "now the session's".to_owned(),
-                "" => "now Copilot's own choice".to_owned(),
-                m => format!("now {}", with_effort(&self.short_name(m), &own_effort)),
-            };
-            let others = others + &self.whose();
-            if self.is_side_chat() {
-                Menu::new("Model of this chat", items)
-                    .for_all(others)
-                    .of_side_chats()
-            } else if self.is_beside() {
-                Menu::new("Model of this chat", items)
+        let key = self.choosing.key.clone();
+        let (now, effort) = self.model_for(&key);
+        let base = now.strip_suffix(LONG).unwrap_or(&now).to_owned();
+        let sizes: Vec<_> = list.iter().map(size_of).collect();
+        let wide = sizes.iter().map(String::len).max().unwrap_or(0);
+        let mut items = Vec::new();
+        if !key.is_empty() {
+            let (label, about) = if key == "model" {
+                ("Copilot's choice", "Whichever Copilot takes by itself.")
             } else {
-                items.extend(self.beside_models());
-                Menu::new("Model", items).for_all(others)
+                ("The session's own", "The same as in the session it is for.")
+            };
+            let none = Pick::Value {
+                key: key.clone(),
+                value: String::new(),
+            };
+            let mut item = Item::new(label, "", none);
+            about.clone_into(&mut item.about);
+            items.push(item);
+        }
+        for (m, size) in list.iter().zip(sizes) {
+            let mut i = model_line(m, format!("{size:wide$}"), m.id == base);
+            if matches!(key.as_str(), "plan_model" | "judge_model") {
+                i.levels.clear();
             }
+            if m.id == base {
+                i.size = usize::from(now.ends_with(LONG) && !i.sizes.is_empty());
+                if !effort.is_empty() {
+                    i.level = i.levels.iter().position(|l| *l == effort).unwrap_or(0);
+                }
+            }
+            items.push(i);
+        }
+        self.models = list;
+        let gone = !base.is_empty() && !self.models.iter().any(|m| m.id == base);
+        let title = match key.as_str() {
+            "" if self.is_beside() => "Model of this chat",
+            "" => "Model of this session",
+            "side_model" => "Model of new side chats",
+            "plan_model" => "Model for plans",
+            "judge_model" => "Model that checks commands",
+            _ => "Model of new sessions",
         };
+        let mut menu = Menu::new(title, items);
         if gone {
-            menu.about.push(format!(
-                "{} isn't among them any more. Pick another to go on.",
-                self.model
-            ));
+            let text = format!("{now} isn't among them any more. Pick another to go on.");
+            menu.about.push(text);
         }
-        if self.has_talk() && self.choosing.aim != Aim::Default {
+        if self.has_talk() && key.is_empty() {
             // The runtime sends all of it to the other model, whose cache has none of it.
-            menu.about.push("Another model reads the whole conversation anew once, which costs more. The prompt style stays as it is.".to_owned());
+            menu.about.push(
+                "Another model reads the whole conversation anew once, which costs more.".into(),
+            );
         }
+        menu.back = !key.is_empty();
+        let now = Pick::Model(base);
         self.menu = Some(menu.searched().starting(|p| *p == now));
     }
 
-    /// What new ones of its kind begin with, and how hard that thinks.
-    fn default_model(&self) -> (String, String) {
-        if self.is_side_chat() {
-            let set = self.setting(SIDE_MODEL).trim();
-            let (model, effort) = set.split_once(' ').unwrap_or((set, ""));
-            return (model.to_owned(), effort.trim().to_owned());
-        }
-        let of = |key| self.setting(key).to_owned();
-        (of("model"), of("effort"))
+    /// The models that are known by now.
+    pub fn known_models(&self) -> &[ModelInfo] {
+        &self.models
     }
 
-    /// What else decides how a model works, which the settings hold.
-    fn beside_models(&self) -> [Item; 2] {
-        [("Context size", "compact_at"), ("Prompt style", "profile")].map(|(label, key)| {
-            let hint = match self.setting(key) {
-                "" => "for new sessions".to_owned(),
-                v => format!("{v}, for new sessions"),
-            };
-            Item::new(label, hint, Pick::Setting(key.to_owned()))
-        })
-    }
-
-    fn model_line(&self, m: &ModelInfo, default: &str) -> Item {
-        let mut facts = Vec::new();
-        if m.id == self.model {
-            facts.push("in use".to_owned());
-        }
-        if m.id == default {
-            facts.push("default".to_owned());
-        }
-        if m.off {
-            facts.push("off in your Copilot settings".to_owned());
-        }
-        if !m.name.is_empty() {
-            facts.push(m.id.clone());
-        }
-        if m.context > 0 {
-            facts.push(format!("{} tokens", count(m.context)));
-        }
-        if !m.cost.is_empty() {
-            facts.push(m.cost.clone());
-        }
-        let label = if m.name.is_empty() { &m.id } else { &m.name };
-        let mut item = Item::new(label, facts.join("  "), Pick::Model(m.id.clone()));
-        if !m.off && !m.efforts.is_empty() {
-            item.levels = levels_of(m);
-            let now = if m.id == self.model && !self.effort.is_empty() {
-                &self.effort
-            } else {
-                &m.effort
-            };
-            item.level = item.levels.iter().position(|l| l == now).unwrap_or(0);
-        }
-        item
-    }
-
-    /// The other machine that the settings are kept on, if this session is on one.
-    fn whose(&self) -> String {
-        if self.host.is_empty() {
-            String::new()
-        } else {
-            format!(", on {}", self.host)
+    /// The model of this session, or in a setting, and how hard it thinks.
+    fn model_for(&self, key: &str) -> (String, String) {
+        match key {
+            "" => (self.model.clone(), self.effort.clone()),
+            "model" => {
+                let of = |key| self.setting(key).to_owned();
+                (of("model"), of("effort"))
+            }
+            key => {
+                let set = self.setting(key).trim();
+                let (model, effort) = set.split_once(' ').unwrap_or((set, ""));
+                (model.to_owned(), effort.trim().to_owned())
+            }
         }
     }
 
@@ -245,14 +198,10 @@ impl Chat {
     }
 
     /// The line of a list that is chosen now, with what is set on it.
-    pub(super) fn chosen_with(&mut self, both: bool, i: &Item) {
-        if self.choosing.aim != Aim::Default {
-            self.choosing.aim = if both { Aim::Both } else { Aim::Session };
-        }
+    pub(super) fn chosen_with(&mut self, i: &Item) {
         let level = i.level();
         self.choosing.effort = if let Pick::Model(id) = &i.pick {
-            let name = id.strip_suffix(LONG).unwrap_or(id);
-            let own = self.models.iter().find(|m| m.id == name);
+            let own = self.models.iter().find(|m| m.id == *id);
             // What it does by itself needs no word.
             if level == OWN || own.is_some_and(|m| m.effort == level) {
                 String::new()
@@ -264,13 +213,12 @@ impl Chat {
         };
     }
 
-    pub(super) fn pick_model(&mut self, id: String) {
-        let name = id.strip_suffix(LONG).unwrap_or(&id);
-        if self.models.iter().any(|m| m.id == name && m.off) {
+    pub(super) fn pick_model(&mut self, id: String, long: bool) {
+        if self.models.iter().any(|m| m.id == id && m.off) {
             self.choosing = Choosing::default();
             return self.error(format!("{id} is turned off for your account. It can be turned on in your Copilot settings on github.com."));
         }
-        self.choosing.model = id;
+        self.choosing.model = if long { id + LONG } else { id };
         self.use_model();
     }
 
@@ -281,43 +229,21 @@ impl Chat {
         } else {
             format!("{}, {own}", m.effort)
         };
-        let mut items = vec![Item::new("default", hint, Pick::Effort(String::new()))];
+        let mut items = vec![Item::new(OWN, hint, Pick::Effort(String::new()))];
         for e in &m.efforts {
             let now = *e == self.effort && m.id == self.model;
             let hint = if now { "in use" } else { "" };
             items.push(Item::new(e, hint, Pick::Effort(e.clone())));
         }
         let now = Pick::Effort(self.effort.clone());
-        let mut others = match self.setting("effort") {
-            "" => "now what each model does by itself".to_owned(),
-            e => format!("now {e}"),
-        };
-        others += &self.whose();
-        self.menu = Some(
-            Menu::new(format!("How hard {} thinks", self.short_name(&m.id)), items)
-                .for_all(others)
-                .starting(|p| *p == now),
-        );
+        let title = format!("How hard {} thinks", self.short_name(&m.id));
+        self.menu = Some(Menu::new(title, items).starting(|p| *p == now));
     }
 
     pub(super) fn pick_effort(&mut self, effort: String) {
         self.choosing.effort = effort;
         self.choosing.model.clone_from(&self.model);
         self.use_model();
-    }
-
-    /// What runs without asking, picked from its list.
-    pub(super) fn pick_permissions(&mut self, mode: Permissions) {
-        let both = std::mem::take(&mut self.choosing).aim == Aim::Both;
-        self.send(Command::Permissions { mode });
-        if both {
-            self.change("permissions", mode.name(), false);
-            self.note(format!(
-                "New sessions start with \"{}\" too{}.",
-                mode.label(),
-                self.whose()
-            ));
-        }
     }
 
     /// The settings were read. A session in which nothing was said yet is a new one, so what they say
@@ -333,116 +259,97 @@ impl Chat {
         }
     }
 
-    /// The end of the list of permission modes: what new sessions have now.
-    pub(super) fn permissions_of_others(&self) -> String {
-        let now: Permissions = self.setting("permissions").parse().unwrap_or_default();
-        format!("now {}{}", now.label(), self.whose())
-    }
-
     /// Does what was picked, once all of it is known.
     fn use_model(&mut self) {
         let Choosing {
-            aim, model, effort, ..
-        } = self.choosing.clone();
-        if aim == Aim::Default {
-            self.choosing = Choosing::default();
-            self.save_model(&model, &effort);
-            let now = self.model.clone();
-            return self.note(format!(
-                "New sessions use {}. This one keeps {now}.",
-                with_effort(&model, &effort)
-            ));
+            key, model, effort, ..
+        } = std::mem::take(&mut self.choosing);
+        match key.as_str() {
+            "" => self.send(Command::Model { id: model, effort }),
+            "model" => {
+                self.change("effort", &effort, false);
+                self.change_setting("model", &model);
+            }
+            key => {
+                let both = format!("{model} {effort}");
+                self.change_setting(key, both.trim());
+            }
         }
-        self.send(Command::Model { id: model, effort });
     }
 
-    fn save_model(&mut self, id: &str, effort: &str) {
-        if self.is_side_chat() {
-            let both = format!("{id} {effort}");
-            return self.change(SIDE_MODEL, both.trim(), false);
-        }
-        self.change("model", id, false);
-        self.change("effort", effort, false);
-    }
-
-    /// The session has another model.
+    /// The session has another model. The bottom line shows it, so it only says
+    /// it for a moment.
     pub(super) fn model_is(&mut self, id: String, effort: String) {
-        let name = with_effort(&id, &effort);
+        let name = with_effort(&self.short_name(&id), &effort);
         self.model = id;
         self.effort = effort;
-        if std::mem::take(&mut self.choosing).aim == Aim::Both {
-            let (id, effort) = (self.model.clone(), self.effort.clone());
-            self.save_model(&id, &effort);
-            let whom = if self.is_side_chat() {
-                "side chats"
-            } else {
-                "sessions"
-            };
-            self.note(format!("The model is now {name}, here and in new {whom}."));
-        } else {
-            let whom = if self.is_beside() { "chat" } else { "session" };
-            self.note(format!("The model is now {name}, in this {whom}."));
-        }
+        self.choosing = Choosing::default();
+        self.flash(format!("The model is {name} now."));
     }
 
-    /// `/model NAME EFFORT default`, each but the name left out at will.
+    /// `/model NAME EFFORT`, with `long` for more context, each but the name left out at will.
     pub(super) fn name_model(&mut self, rest: &str) {
         self.choosing = Choosing::default();
         let mut words: Vec<_> = rest.split_whitespace().collect();
         if words.is_empty() {
             return self.ask_models();
         }
-        if words.len() > 1 && words.last() == Some(&"default") {
-            self.choosing.aim = Aim::Both;
-            words.pop();
-        }
-        if words.len() > 2 {
-            return self.error("/model takes a name, an effort, and default to use it in new sessions too. Without any it lists the models.");
+        let n = words.len();
+        words.retain(|w| *w != "long");
+        let long = words.len() < n;
+        if words.is_empty() || words.len() > 2 {
+            return self.error("/model takes a name, an effort, and long for more context. Without any it lists the models. What new sessions begin with is in /settings.");
         }
         words[0].clone_into(&mut self.choosing.model);
-        if let Some(e) = words.get(1) {
+        if long && !words[0].ends_with(LONG) {
+            self.choosing.model.push_str(LONG);
+        }
+        if let Some(e) = words.get(1).filter(|e| !is_own(e)) {
             (*e).clone_into(&mut self.choosing.effort);
         }
         self.use_model();
     }
 
-    /// `/effort LEVEL default`.
+    /// `/effort LEVEL`.
     pub(super) fn name_effort(&mut self, rest: &str) {
         self.choosing = Choosing::default();
         self.choosing.model.clone_from(&self.model);
-        let mut words = rest.split_whitespace();
-        let level = words.next();
-        if words.next() == Some("default") {
-            self.choosing.aim = Aim::Both;
-        }
-        if let Some(l) = level {
-            // `none` stands for what the model does by itself.
-            if l != "none" {
-                l.clone_into(&mut self.choosing.effort);
+        if !rest.is_empty() {
+            if !is_own(rest) {
+                rest.clone_into(&mut self.choosing.effort);
             }
             return self.use_model();
         }
-        let known = self.models.iter().find(|m| m.id == self.model).cloned();
-        let m = known.unwrap_or_else(|| ModelInfo {
-            id: self.model.clone(),
-            efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
-            ..ModelInfo::default()
-        });
+        let m = self.model_now();
         if m.efforts.is_empty() {
             return self.note(format!("{} has no levels of effort.", m.id));
         }
         self.offer_efforts(&m);
     }
 
+    /// The model of this session, with what is known of it.
+    fn model_now(&self) -> ModelInfo {
+        let base = self.model.strip_suffix(LONG).unwrap_or(&self.model);
+        let known = self.models.iter().find(|m| m.id == base).cloned();
+        known.unwrap_or_else(|| ModelInfo {
+            id: self.model.clone(),
+            efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(),
+            ..ModelInfo::default()
+        })
+    }
+
+    /// How hard the model of this session can be made to think.
+    pub(super) fn efforts(&self) -> Vec<String> {
+        let own = [OWN.to_owned()].into_iter();
+        own.chain(self.model_now().efforts).collect()
+    }
+
     // ------------------------------------------------------------ settings
 
     /// Asks the server to change a setting. With `show` the list comes back afterwards.
     fn change(&mut self, key: &str, value: &str, show: bool) {
-        self.ask(Ask::Set {
-            key: key.to_owned(),
-            value: value.to_owned(),
-            show,
-        });
+        let (key, value) = real(self, key, value);
+        self.ask(Ask::Set { key, value, show });
     }
 
     /// Changes a setting on a page that shows it, where nothing more has to be said of it.
@@ -456,116 +363,137 @@ impl Chat {
         self.change(key, value, true);
     }
 
-    pub(super) fn offer_settings(&mut self) {
-        let items = self
-            .settings
-            .settings
-            .iter()
-            .map(|s| {
-                let value = if s.value.is_empty() {
-                    "(empty)"
-                } else {
-                    &s.value
-                };
-                let hint = if s.set {
-                    value.to_owned()
-                } else {
-                    format!("{value}  (default)")
-                };
-                Item::new(&s.key, hint, Pick::Setting(s.key.clone()))
-            })
-            .collect();
-        let at = Pick::Setting(self.setting.clone());
-        self.menu = Some(
-            Menu::new("Settings", items)
-                .searched()
-                .starting(|p| *p == at),
-        );
+    /// The settings, each once, with the ones that people change first.
+    fn setting_lines(&self) -> Vec<(&'static str, Line)> {
+        let mut out: Vec<(&'static str, Line)> = Vec::new();
+        for p in parts(self, &self.settings.settings) {
+            for l in p.lines {
+                if !out.iter().any(|o| o.1.key == l.key) {
+                    out.push((p.name, l));
+                }
+            }
+        }
+        out
     }
 
-    /// What the chosen line of the settings is, for the lines under the list.
+    pub(super) fn offer_settings(&mut self) {
+        if self.has_page {
+            return;
+        }
+        let items = self.setting_lines().into_iter().map(|(group, l)| {
+            let mut i = Item::new(&l.name, l.shown(), Pick::Setting(l.key.clone()));
+            i.group = group;
+            i.plain = !l.set;
+            i.about = format!("{} In the file: {}.", l.about, l.key)
+                .trim()
+                .to_owned();
+            i.also = l.key;
+            i
+        });
+        let at = Pick::Setting(self.setting.clone());
+        let menu = Menu::new("Settings", items.collect()).searched();
+        self.menu = Some(menu.starting(|p| *p == at));
+    }
+
+    /// What the server says of the settings after one was changed in their list.
+    pub(super) fn setting_changed(&mut self) {
+        let lines = self.setting_lines();
+        let some = |l: &&(&str, Line)| l.1.key == self.setting && matches!(l.1.how, How::Some(_));
+        // Of one that takes several more may follow.
+        match lines.iter().find(some) {
+            Some((_, l)) if !self.has_page => {
+                let key = l.key.clone();
+                self.pick_setting(&key);
+            }
+            _ => self.offer_settings(),
+        }
+    }
+
+    /// What the chosen line of the list does, for the lines under it.
     pub fn about_chosen(&self) -> Option<&str> {
-        let Pick::Setting(key) = &self.menu.as_ref()?.chosen()?.pick else {
-            return None;
-        };
-        let all = &self.settings.settings;
-        all.iter().find(|s| s.key == *key).map(|s| s.about.as_str())
+        let about = &self.menu.as_ref()?.chosen()?.about;
+        Some(about.as_str()).filter(|a| !a.is_empty())
     }
 
     /// A line of the settings was chosen: changes it, or asks what to.
     pub(super) fn pick_setting(&mut self, key: &str) {
-        let Some(s) = self.settings.settings.iter().find(|s| s.key == key) else {
+        let Some((_, l)) = self.setting_lines().into_iter().find(|l| l.1.key == key) else {
             return self.error(format!(
                 "There is no setting {key:?}. /settings lists them."
             ));
         };
-        let s = s.clone();
         key.clone_into(&mut self.setting);
-        let value = |label: &str, hint: &str, value: &str| {
-            Item::new(
-                label,
-                hint,
-                Pick::Value {
-                    key: key.to_owned(),
-                    value: value.to_owned(),
-                },
-            )
+        let value = |label: &str, hint: &str, value: String| {
+            let key = key.to_owned();
+            Item::new(label, hint, Pick::Value { key, value })
         };
-        match key {
-            "model" => {
+        let mut menu = match l.how {
+            How::Flag(on) => return self.change(key, if on { "false" } else { "true" }, true),
+            How::Pick(all) => {
+                let mode = |v: &str| v.parse().map_or("", Permissions::about);
+                let items = all.iter().map(|(v, says)| {
+                    let hint = if key == "permissions" { mode(v) } else { "" };
+                    value(says, hint, v.clone())
+                });
+                let mut items: Vec<_> = items.collect();
+                if matches!(key, "compact_at" | "paste_pill") {
+                    let own = Pick::Write(key.to_owned());
+                    items.push(Item::new("Something else", "to write", own));
+                }
+                Menu::new(l.name, items)
+                    .starting(|p| matches!(p, Pick::Value { value, .. } if *value == l.value))
+            }
+            How::Some(all) => {
+                let has: Vec<_> = l.value.split(',').map(str::trim).collect();
+                let items = all.iter().map(|(v, says)| {
+                    let on = has.contains(&v.as_str());
+                    value(says, if on { "On" } else { "Off" }, toggled(&l.value, v))
+                });
+                Menu::new(l.name, items.collect())
+            }
+            How::Open if MODELS.contains(&key) => {
                 self.choosing = Choosing {
-                    aim: Aim::Default,
+                    key: key.to_owned(),
                     ..Choosing::default()
                 };
                 return self.ask_models();
             }
-            "permissions" => {
-                let items = Permissions::ALL
-                    .map(|p| value(p.label(), p.about(), p.name()))
-                    .to_vec();
-                let title = "What new sessions run without asking";
-                self.menu = Some(
-                    Menu::new(title, items)
-                        .starting(|p| matches!(p, Pick::Value { value, .. } if *value == s.value)),
-                );
-                return;
+            How::Open => {
+                return self.command(match key {
+                    "machines" => "machine",
+                    "skills_off" => "skills",
+                    _ => "plugins",
+                });
             }
-            "trusted" => {
-                let list = if s.value.is_empty() { "none" } else { &s.value };
-                let path = self.settings.path.clone();
-                return self.note(format!(
-                    "Trusted folders: {list}. /trust adds this one; take one out in {path}."
-                ));
+            How::File => {
+                let has = if l.value.is_empty() { "none" } else { &l.value };
+                let path = &self.settings.path;
+                let how = if key == "trusted" {
+                    "/trust adds this folder; take one out in"
+                } else {
+                    "It has several values inside, so it is changed in"
+                };
+                return self.note(format!("{}: {has}. {how} {path}.", l.name));
             }
-            _ => {}
+            How::Write => Menu::writing(l.name, key, &l.value),
+        };
+        if !l.about.is_empty() {
+            menu.about = vec![l.about];
         }
-        if s.kind == SettingKind::Flag {
-            let turned = if s.value == "true" { "false" } else { "true" };
-            self.change(key, turned, true);
-        } else if s.kind == SettingKind::Object {
-            let has = if s.value.is_empty() { "none" } else { &s.value };
-            let path = &self.settings.path;
-            self.note(format!(
-                "{key}: {has}. It has several values inside, so edit it in {path}."
-            ));
-        } else if s.choices.is_empty() {
-            self.write(&format!("/settings {key} {}", s.value));
-            self.flash("Change it and press Enter; default takes it back.");
-        } else {
-            let mut items: Vec<_> = s
-                .choices
-                .iter()
-                .map(|c| value(c, if *c == s.value { "now" } else { "" }, c))
-                .collect();
-            if s.default.is_empty() {
-                items.push(value("none", "the default", ""));
-            }
-            let about = vec![
-                s.about.clone(),
-                format!("For another value: /settings {key} VALUE"),
-            ];
-            self.menu = Some(Menu::new(key, items).about(about));
-        }
+        menu.back = true;
+        self.menu = Some(menu);
+    }
+
+    /// Writes a setting that also has a few values to pick from.
+    pub(super) fn write_setting(&mut self, key: &str) {
+        let Some((_, l)) = self.setting_lines().into_iter().find(|l| l.1.key == key) else {
+            return;
+        };
+        let mut menu = Menu::writing(l.name, key, &l.value);
+        let known = self.settings.settings.iter().find(|s| s.key == key);
+        menu.about = known.map(|s| s.about.clone()).into_iter().collect();
+        menu.back = true;
+        self.menu = Some(menu);
     }
 
     /// `/settings KEY VALUE`, or the list.
@@ -575,10 +503,16 @@ impl Chat {
         }
         let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
         let known = self.settings.settings.iter().find(|s| s.key == key);
-        if known.is_some() && !value.trim().is_empty() {
+        let flag = known.is_some_and(|s| s.kind == SettingKind::Flag);
+        let value = match value.trim() {
+            "on" if flag => "true",
+            "off" if flag => "false",
+            v => v,
+        };
+        if (known.is_some() || key == CONTEXT) && !value.is_empty() {
             key.clone_into(&mut self.setting);
-            self.change(key, value.trim(), false);
-        } else if known.is_some_and(|s| s.kind == SettingKind::Flag) {
+            self.change(key, value, false);
+        } else if flag {
             // Naming one shows it; only a key or a click on it turns it.
             key.clone_into(&mut self.setting);
             self.ask(Ask::Settings { show: true });
@@ -586,4 +520,49 @@ impl Chat {
             self.pick_setting(key);
         }
     }
+}
+
+/// What a model holds, and where it can hold more, both.
+fn size_of(m: &ModelInfo) -> String {
+    match (m.context, m.long) {
+        (0, _) => String::new(),
+        (n, 0) => count(n),
+        (n, long) => format!("{} or {}", count(n), count(long)),
+    }
+}
+
+fn model_line(m: &ModelInfo, size: String, is: bool) -> Item {
+    let mut facts = vec![size, m.cost.clone()];
+    if is {
+        facts.push("in use".to_owned());
+    }
+    if m.off {
+        facts.push("off in your Copilot settings".to_owned());
+    }
+    facts.retain(|f| !f.is_empty());
+    let label = if m.name.is_empty() { &m.id } else { &m.name };
+    let mut item = Item::new(
+        label,
+        facts.join("  ").trim_end(),
+        Pick::Model(m.id.clone()),
+    );
+    if !m.name.is_empty() {
+        item.also.clone_from(&m.id);
+    }
+    if m.off {
+        return item;
+    }
+    if !m.efforts.is_empty() {
+        item.levels = levels_of(m);
+        item.level = item.levels.iter().position(|l| *l == m.effort).unwrap_or(0);
+    }
+    if m.long > 0 {
+        item.sizes = if m.context > 0 {
+            vec![count(m.context), count(m.long)]
+        } else {
+            vec!["normal".to_owned(), "long".to_owned()]
+        };
+        "With more context it costs more.".clone_into(&mut item.about);
+    }
+    item
 }

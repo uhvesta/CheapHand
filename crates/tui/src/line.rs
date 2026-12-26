@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use cheaphand_view::Token;
+use cheaphand_view::{MOST_CODE, Painter, Token};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -18,6 +18,10 @@ pub(crate) enum Ink {
     Warn,
     Danger,
     Code(Token),
+    /// Code on a line that came or went, which has the color of that where nothing shows it behind
+    /// the line.
+    Came(Token),
+    Went(Token),
 }
 
 /// What is behind a line.
@@ -308,6 +312,30 @@ pub(crate) fn wrap(text: &str, width: usize, look: Look) -> Vec<Line> {
         }
     }
     out
+}
+
+/// Lays code out in lines of `width` columns, in the colors of its language. Without one that is
+/// known it looks like `plain`.
+pub(crate) fn wrap_code(text: &str, lang: &str, width: usize, plain: Look) -> Vec<Line> {
+    let text = cheaphand_view::clean(text);
+    let mut painter = Painter::new(lang);
+    if !painter.knows() || text.len() > MOST_CODE {
+        return wrap(&text, width, plain);
+    }
+    let mut out = Vec::new();
+    for l in text.split('\n') {
+        out.extend(flow(&code_spans(painter.paint(l), Ink::Code), width));
+    }
+    out
+}
+
+/// The pieces of a line of code.
+pub(crate) fn code_spans(pieces: Vec<(Token, &str)>, ink: fn(Token) -> Ink) -> Vec<Span> {
+    let one = |(token, text): (Token, &str)| Span {
+        text: text.to_owned(),
+        look: Look::of(ink(token)),
+    };
+    pieces.into_iter().map(one).collect()
 }
 
 /// Puts `mark` in front of the first line and blanks in front of the others.

@@ -1700,3 +1700,134 @@ async fn a_damaged_record_is_not_a_lost_session() {
     assert!(r.w.read(&record).starts_with('{'));
     assert_eq!(r.w.read(&format!("{record}.damaged")), "rubbish");
 }
+
+/// Every file under a folder with what is in it.
+fn files_in(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() {
+            out.extend(files_in(&e.path()));
+        } else {
+            out.push((e.path(), std::fs::read(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
+    let script = Script::new([says("Twice, as I said."), says("Still twice.")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let id = "e7ed0988-3ade-4331-9ef7-1fd34f9749e7";
+    let work = std::fs::canonicalize(r.w.path("work")).unwrap();
+    let event = |kind: &str, n: u32, data: Value| {
+        let of = (n > 0).then(|| format!("00000000-0000-4000-8000-{:012}", n - 1));
+        let e = json!({"type": kind, "data": data, "id": format!("00000000-0000-4000-8000-{n:012}"), "timestamp": "2026-12-25T10:00:00.000Z", "parentId": of});
+        format!("{e}\n")
+    };
+    let path = work.join("cart.rs");
+    let events = [
+        event(
+            "session.start",
+            0,
+            json!({"sessionId": id, "version": 1, "producer": "copilot-agent", "copilotVersion": "1.0.129", "startTime": "2026-12-25T10:00:00.000Z", "selectedModel": "scripted", "context": {"cwd": work}}),
+        ),
+        event(
+            "user.message",
+            1,
+            json!({"content": "What is wrong in the cart?", "messageId": "m1", "delivery": "idle"}),
+        ),
+        event(
+            "system.message",
+            2,
+            json!({"role": "system", "content": "You are another program."}),
+        ),
+        event("assistant.turn_start", 3, json!({"turnId": "0"})),
+        event(
+            "assistant.message",
+            4,
+            json!({"messageId": "a1", "content": "I look.", "model": "scripted", "toolRequests": [{"toolCallId": "c1", "name": "view", "arguments": {"path": path}, "type": "function"}]}),
+        ),
+        event(
+            "tool.execution_start",
+            5,
+            json!({"toolCallId": "c1", "toolName": "view", "arguments": {"path": path}, "turnId": "0"}),
+        ),
+        event(
+            "tool.execution_complete",
+            6,
+            json!({"toolCallId": "c1", "success": true, "turnId": "0", "result": {"content": "sum - coupon"}}),
+        ),
+        event("assistant.turn_end", 7, json!({"turnId": "0"})),
+        event("assistant.turn_start", 8, json!({"turnId": "1"})),
+        event(
+            "assistant.message",
+            9,
+            json!({"messageId": "a2", "content": "The coupon comes off twice.", "model": "scripted", "toolRequests": []}),
+        ),
+        event("assistant.turn_end", 10, json!({"turnId": "1"})),
+        // The CLI is writing at this moment.
+        "{\"type\":\"session.shut".to_owned(),
+    ];
+    let at = format!("copilot/session-state/{id}");
+    r.w.write(&format!("{at}/events.jsonl"), &events.concat());
+    r.w.write(&format!("{at}/workspace.yaml"), &format!("id: {id}\ncwd: {}\nclient_name: github/cli\nname: What is wrong in the cart?\ncreated_at: 2026-12-25T10:00:00.000Z\n", work.display()));
+    r.w.write(&format!("{at}/inuse.1.lock"), "1");
+    r.w.write("copilot/session-state/broken/events.jsonl", "?\n");
+    let before = files_in(&r.w.path(&at));
+
+    let mut f = r.front().await;
+    let list = async |f: &Front, more: Value| {
+        let mut p = json!({"cwd": work});
+        p.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().cloned().unwrap());
+        let v = f.client.call("session.list", p).await.unwrap();
+        serde_json::from_value::<cheaphand_protocol::SessionList>(v).unwrap()
+    };
+    // Nobody hears of them who doesn't ask.
+    assert_eq!(list(&f, json!({})).await.sessions, []);
+    let l = list(&f, json!({"elsewhere": true})).await;
+    assert_eq!((l.sessions.len(), l.unreadable), (1, 1));
+    let s = &l.sessions[0];
+    assert_eq!(
+        (&*s.id, &*s.kept_by, &*s.title),
+        (id, "Copilot CLI", "What is wrong in the cart?")
+    );
+
+    let new = f.client.open(&r.again(id)).await.unwrap().session;
+    assert_ne!(new, id);
+    f.ready().await;
+    f.say(&new, "How often?").await;
+    f.idle().await;
+    let told: Vec<_> = f.seen.iter().map(|(_, h)| &h.event).collect();
+    assert!(told.iter().any(|e| matches!(e, Event::ToolStart { tool, args, .. } if tool == "read" && *args == path.display().to_string())), "{told:#?}");
+    assert!(
+        told.iter()
+            .any(|e| matches!(e, Event::Answer { text } if text == "The coupon comes off twice."))
+    );
+    let sent = r.w.model.asked().pop().unwrap().to_string();
+    assert!(
+        sent.contains("The coupon comes off twice.")
+            && sent.contains("held in Copilot CLI until here")
+    );
+    assert!(!sent.contains("You are another program."), "{sent}");
+    f.say(&new, "And now?").await;
+    f.idle().await;
+
+    // It is in no list twice, and what the CLI has is as it was.
+    let l = list(&f, json!({"elsewhere": true})).await;
+    let all: Vec<_> = l
+        .sessions
+        .iter()
+        .map(|s| (&*s.id, &*s.how, &*s.from))
+        .collect();
+    assert_eq!(all, [(&*new, "copilot", id)]);
+    assert_eq!(files_in(&r.w.path(&at)), before);
+    let gone = f.client.open(&r.again("no-such")).await.unwrap_err();
+    assert!(gone.message.contains("There is no session no-such"));
+    r.end(&f).await;
+}

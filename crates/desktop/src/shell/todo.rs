@@ -19,7 +19,8 @@ use super::side::{ROW, SIDE};
 use super::{Shell, icon};
 use crate::desk::{Action, Desk};
 use crate::look::Look;
-use crate::todo::{Deed, Key, Sheet, Shift, Wants};
+use crate::todo::{Deed, Key, Line, Sheet, Shift, Wants};
+use crate::tree::Row as TreeRow;
 
 /// How high a line of the page is, and how far in each one stands under its own.
 const LINE: f32 = 34.;
@@ -46,6 +47,8 @@ pub(super) struct Boxes {
     pub scroll: gpui::ScrollHandle,
     rows: Rc<Vec<Row>>,
     rows_of: u64,
+    /// Those at the left, with what belongs to the items under them.
+    lines: Rc<Vec<Line>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -148,6 +151,7 @@ impl Boxes {
             scroll: gpui::ScrollHandle::new(),
             rows: Rc::default(),
             rows_of: 0,
+            lines: Rc::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -365,6 +369,14 @@ impl Shell {
             self.plan.rows_of = p.rev;
             self.plan.rows = Rc::new(p.tree.rows());
         }
+        let lines = if d.drafts.tree && p.tree.is_used() {
+            d.todo_lines()
+        } else {
+            Vec::new()
+        };
+        if *self.plan.lines != lines {
+            self.plan.lines = Rc::new(lines);
+        }
         let t = d.in_view();
         let hint = match (t.item, t.planned, p.wants.is_some()) {
             (0, ..) => "Ask for something, or / for commands",
@@ -467,13 +479,12 @@ impl Shell {
             let t = &d.plan.tree;
             let shows = |s| d.plan.sheet == Some(s) && d.settings.is_none();
             let item = d.item_in_view();
-            let from = d.plan.reviews.is_some();
             let item = d.plan.sheet.is_none() && d.archive.is_none() && item != 0;
             (
                 t.todo.inbox.len(),
                 t.is_used(),
-                (shows(Sheet::Tree), shows(Sheet::Inbox) || from),
-                item && !from,
+                (shows(Sheet::Tree), shows(Sheet::Inbox)),
+                item,
                 d.drafts.tree,
             )
         });
@@ -544,14 +555,24 @@ impl Shell {
     }
 
     fn left_tree(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let n = self.plan.rows.len();
+        let n = self.plan.lines.len();
         let rows = uniform_list(
             "todo-lines",
             n,
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                let rows = this.plan.rows.clone();
+                let lines = this.plan.lines.clone();
                 range
-                    .map(|i| this.left_line(&rows[i], cx))
+                    .map(|i| match &lines[i] {
+                        Line::Item { row, front, inside } => {
+                            this.left_line(row, *front, *inside, cx)
+                        }
+                        Line::Sub(s) => {
+                            // It stands where an item in this one does.
+                            let line = this.side_line("todo-sub", i);
+                            let line = line.pl(px(26. + 14. * s.depth as f32));
+                            this.sub(line, i, &TreeRow::Sub(s.clone()), s, cx)
+                        }
+                    })
                     .collect::<Vec<_>>()
             }),
         )
@@ -564,13 +585,15 @@ impl Shell {
             .child(Scrollbar::vertical(&self.plan.left).id("todo-lines-bar"))
     }
 
-    fn left_line(&self, r: &Row, cx: &Context<Self>) -> AnyElement {
+    /// The lines at the left, each with whether it is in view and what goes there.
+    pub(super) fn left_stops(&self) -> impl Iterator<Item = (bool, Action)> {
+        self.plan.lines.iter().map(|l| (l.is_front(), l.go()))
+    }
+
+    fn left_line(&self, r: &Row, front: bool, inside: bool, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
-        let on = self.store.with_state(|d| {
-            let page = d.plan.sheet.is_some() || d.archive.is_some() || d.settings.is_some();
-            // A review from the inbox belongs to the line of that.
-            !page && d.plan.reviews.is_none() && d.item_in_view() == r.id
-        });
+        // While something of it shows, that has the color.
+        let on = front && !inside;
         let (id, open) = (r.id, r.open);
         let color = if on {
             l.on_accent
@@ -593,9 +616,15 @@ impl Shell {
             .text_color(color)
             .cursor_pointer()
             .when(on, |e| e.bg(l.picked))
+            .when(inside, |e| e.bg(l.line))
             .when(!on, |e| e.hover(move |s| s.bg(l.hover)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.deed(Deed::Open(id), window, cx);
+                let go = if inside {
+                    Action::Alone
+                } else {
+                    Action::Todo(Deed::Open(id))
+                };
+                this.send(go, window, cx);
                 this.write_on(window, cx);
             }))
             .on_mouse_down(gpui::MouseButton::Right, self.item_menu(id, cx))

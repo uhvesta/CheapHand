@@ -51,14 +51,25 @@ pub struct SessionEntry {
     /// The item of the todo tree that it works on, or 0.
     #[serde(skip_serializing_if = "crate::about::is_none")]
     pub item: u64,
+    /// The program that keeps it, such as `Copilot CLI`, or empty for one of cheaphand's. Opening
+    /// it makes a copy to go on in.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kept_by: String,
     #[serde(skip_serializing_if = "About::is_empty")]
     pub about: About,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionList {
     pub sessions: Vec<SessionEntry>,
+    /// How many sessions of other programs there are that can't be read.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unreadable: usize,
 }
 
 /// A file as `file.read` gives it, and what came of `file.write`.

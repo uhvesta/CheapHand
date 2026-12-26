@@ -53,8 +53,11 @@ use crate::look::{Look, SANS};
 use crate::marks::Marks;
 use crate::pair::Pairing;
 use crate::todo::{Deed, Sheet};
-use crate::tree::Row;
+use crate::tree::{At, Row};
 use crate::world::World;
+
+/// What the message box says while it is empty and nothing is asked.
+const MESSAGE: &str = "Ask for something, or / for commands";
 
 actions!(
     cheaphand,
@@ -96,6 +99,9 @@ actions!(
         Earlier,
         NextSession,
         LastSession,
+        NextLine,
+        LineBefore,
+        WayBack,
         ToBackground,
         ToDefinition,
         PeekAtDefinition,
@@ -128,6 +134,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", SendBeside, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Beside > Input")),
         KeyBinding::new("up", Up, Some("Beside > Input")),
+        KeyBinding::new("left", Less, Some("Beside > Input")),
+        KeyBinding::new("right", More, Some("Beside > Input")),
         KeyBinding::new("down", Down, Some("Beside > Input")),
         KeyBinding::new(with!("["), AgentBefore, Some("Beside > Input")),
         KeyBinding::new(with!("]"), AgentAfter, Some("Beside > Input")),
@@ -141,6 +149,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", NextMode, TALK),
         KeyBinding::new("up", Up, TALK),
         KeyBinding::new("down", Down, TALK),
+        KeyBinding::new("left", Less, TALK),
+        KeyBinding::new("right", More, TALK),
         KeyBinding::new("escape", Escape, TALK),
         KeyBinding::new("enter", Send, PICK),
         KeyBinding::new("up", Up, PICK),
@@ -209,8 +219,9 @@ pub fn bind_keys(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-p", Models, SHELL),
         KeyBinding::new(with!("shift-b"), ToBackground, SHELL),
-        KeyBinding::new(with!("alt-down"), NextSession, SHELL),
-        KeyBinding::new(with!("alt-up"), LastSession, SHELL),
+        KeyBinding::new(with!("alt-down"), NextLine, SHELL),
+        KeyBinding::new(with!("alt-up"), LineBefore, SHELL),
+        KeyBinding::new(with!("alt-left"), WayBack, SHELL),
         KeyBinding::new("ctrl-tab", NextSession, SHELL),
         KeyBinding::new("ctrl-shift-tab", LastSession, SHELL),
         KeyBinding::new("f12", ToDefinition, SHELL),
@@ -240,8 +251,9 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new(with!("shift-e"), TogglePair, at),
             KeyBinding::new(with!("shift-r"), AllChanges, at),
             KeyBinding::new(with!("shift-t"), TodoTree, at),
-            KeyBinding::new(with!("alt-down"), NextSession, at),
-            KeyBinding::new(with!("alt-up"), LastSession, at),
+            KeyBinding::new(with!("alt-down"), NextLine, at),
+            KeyBinding::new(with!("alt-up"), LineBefore, at),
+            KeyBinding::new(with!("alt-left"), WayBack, at),
         ]);
     }
 }
@@ -256,6 +268,7 @@ pub struct Shell {
     seek: Entity<InputState>,
     search: Entity<InputState>,
     seek_archive: Entity<InputState>,
+    seek_settings: Entity<InputState>,
     /// A setting that is being written, and which one that is.
     setting_box: Entity<InputState>,
     sets: Option<(String, String)>,
@@ -268,6 +281,9 @@ pub struct Shell {
     asked: Option<Purpose>,
     focus: FocusHandle,
     picker: FocusHandle,
+    /// What the message box says while it is empty.
+    box_is_for: String,
+    words_are_for: String,
     list: UniformListScrollHandle,
     /// The list that was in view when everything was last put in step.
     menu: Option<(String, bool)>,
@@ -285,11 +301,11 @@ pub struct Shell {
     rows_of: u64,
     /// The order that the sessions had when the mouse came over them, which they keep while it is
     /// there: a line that moves away under the hand is hit by mistake.
-    held: Vec<String>,
+    held: Vec<At>,
     side_list: UniformListScrollHandle,
     /// The keys are on the tree, and at which session.
     tree: gpui::FocusHandle,
-    tree_at: Option<String>,
+    tree_at: Option<At>,
     /// The sub-agent that is open beside the conversation.
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
@@ -304,6 +320,8 @@ pub struct Shell {
     scrolls: bool,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
+    /// The colors of the code that shows, kept until it or they change.
+    colored: entries::Colored,
     /// The keys came to where they are by Tab.
     by_tab: bool,
     /// What lies over the conversation for want of room, and what was in view with it.
@@ -321,6 +339,8 @@ pub struct Shell {
     stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
+    /// Those of pages that were left.
+    shelf: Vec<parts::Parts>,
     /// The files that were looked at on the pages that were open, by page and session.
     seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
     server: Arc<dyn crate::world::Server>,
@@ -382,7 +402,7 @@ impl Shell {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 12)
-                .placeholder("Ask for something, or / for commands")
+                .placeholder(MESSAGE)
         });
         let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
@@ -391,7 +411,19 @@ impl Shell {
         let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let seek_archive =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search the archive"));
+        let seek_settings =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search the settings"));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &seek_settings,
+                window,
+                |this, s, e: &InputEvent, window, cx| {
+                    if matches!(e, InputEvent::Change) {
+                        let text = s.read(cx).value().to_string();
+                        this.send(Action::SeekSettings(text), window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&words, window, |this, m, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::Change) {
                     let m = m.read(cx);
@@ -474,6 +506,7 @@ impl Shell {
             search,
             ask,
             seek_archive,
+            seek_settings,
             setting_box,
             sets: None,
             secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
@@ -482,6 +515,8 @@ impl Shell {
             asked: None,
             focus: cx.focus_handle(),
             picker: cx.focus_handle(),
+            box_is_for: MESSAGE.to_owned(),
+            words_are_for: String::new(),
             list: UniformListScrollHandle::new(),
             menu: None,
             menu_beside: false,
@@ -503,6 +538,7 @@ impl Shell {
             marks: Marks::default(),
             scrolls: false,
             drawn: RefCell::new(None),
+            colored: entries::Colored::default(),
             by_tab: false,
             drawer: None,
             drawn_at: (0, false, None),
@@ -515,6 +551,7 @@ impl Shell {
             plan: todo::Boxes::new(window, cx),
             stops: settings::Stops::default(),
             parts: None,
+            shelf: Vec::new(),
             seen: HashMap::new(),
             server,
             tickets: 0,
@@ -691,6 +728,7 @@ impl Shell {
     pub fn row_of(&self, title: &str) -> Option<usize> {
         self.rows.iter().position(|r| match r {
             Row::Session(n) => n.title == title,
+            Row::Sub(s) => s.title == title,
             Row::Machine { name, .. } => name == title,
             Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
             _ => false,
@@ -724,12 +762,18 @@ impl Shell {
                 self.menu_beside = true;
             }
             self.mind_menu(d.picking().menu.as_ref(), window, cx);
+            let hint = c.box_is_for().unwrap_or_else(|| MESSAGE.to_owned());
+            if self.box_is_for != hint {
+                self.box_is_for.clone_from(&hint);
+                self.message
+                    .update(cx, |m, cx| m.set_placeholder(hint, window, cx));
+            }
             self.mind_ask(d.palette.as_ref().map(|p| p.purpose), window, cx);
             let writes = d.settings.as_ref().and_then(|s| s.writes.as_ref());
             let value = writes.map_or("", |w| c.setting(&w.1)).to_owned();
             self.mind_setting(writes, &value, window, cx);
             if d.settings.is_none() {
-                self.settings_left();
+                self.settings_left(window, cx);
             }
             self.mind_ssh(d.asked().map(|a| &a.1), window, cx);
             let look = (
@@ -749,6 +793,7 @@ impl Shell {
                 }
                 if l != self.look {
                     self.look = l;
+                    self.colored.forget();
                     l.install(cx);
                 }
                 self.looked = look;
@@ -970,11 +1015,11 @@ impl Shell {
 
     // ------------------------------------------------------------ keys
 
-    /// Whether nothing is written yet, so that keys may answer the question in view.
+    /// Whether the keys are for the question in view.
     fn is_answering(&self) -> bool {
         self.store.with_state(|d| {
             let c = &d.in_view().chat;
-            !c.questions.is_empty() && c.draft().is_empty()
+            c.answers_now() && c.draft().is_empty() && d.settings.is_none()
         })
     }
 
@@ -1016,7 +1061,7 @@ impl Shell {
             if there || c.menu.is_some() || !c.draft().is_empty() || !c.takes_answers() {
                 return None;
             }
-            let it = Do::Answer(c.answer_of(key.to_ascii_lowercase())?);
+            let it = Do::Answer(c.answer_of(key)?);
             Some(if beside {
                 Action::DoBeside(it)
             } else {
@@ -1030,6 +1075,15 @@ impl Shell {
         self.words.read(cx).focus_handle(cx).is_focused(window)
     }
 
+    /// Whether the keys there are for a question, while nothing is written.
+    fn asks_beside(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let asks = |d: &Desk| {
+            let b = d.in_view().beside.as_ref();
+            b.is_some_and(|b| b.chat.answers_now() && b.chat.draft().is_empty())
+        };
+        self.writes_beside(window, cx) && self.store.with_state(asks)
+    }
+
     fn has_menu(&self) -> bool {
         self.menu.is_some()
     }
@@ -1040,8 +1094,6 @@ impl Shell {
         }
         let it = if self.has_menu() {
             Do::Choose
-        } else if self.is_answering() {
-            Do::Answer(self.store.with_state(|d| d.in_view().chat.answer_at))
         } else {
             Do::Submit { queue: false }
         };
@@ -1058,21 +1110,22 @@ impl Shell {
 
     fn on_complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_menu() {
-            let both = |d: &Desk| d.picking().menu.as_ref().is_some_and(|m| m.both.is_some());
-            let it = if self.store.with_state(both) {
-                Do::Both
+            let sizes = |d: &Desk| d.picking().menu.as_ref().is_some_and(Menu::any_levels);
+            let it = if self.store.with_state(sizes) {
+                Do::TurnSize
             } else {
                 Do::Complete
             };
             self.act(it, window, cx);
         } else if self.is_answering() {
-            self.act(Do::StepAnswer { back: false }, window, cx);
+            self.act(Do::Amend, window, cx);
         } else if !self.open_paste_here(window, cx) {
             self.on_tab(false, window, cx);
         }
     }
 
-    /// Left and right change how hard the chosen model thinks, and move in the text elsewhere.
+    /// Left and right change how hard the chosen model thinks and how long an answer holds, and
+    /// move in the text elsewhere.
     fn on_turn(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let turns = |d: &Desk| {
             let m = d.picking().menu.as_ref();
@@ -1080,6 +1133,10 @@ impl Shell {
         };
         if self.store.with_state(turns) {
             self.act(Do::Turn { back }, window, cx);
+        } else if self.asks_beside(window, cx) {
+            self.send(Action::DoBeside(Do::TurnAnswer { back }), window, cx);
+        } else if self.is_answering() && !self.writes_beside(window, cx) {
+            self.act(Do::TurnAnswer { back }, window, cx);
         } else {
             cx.propagate();
         }
@@ -1089,7 +1146,8 @@ impl Shell {
     fn on_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.tree.is_focused(window).then(|| self.tree_at.clone());
         let marked = self.store.with_state(|d| {
-            let session = at.flatten().unwrap_or(d.in_view().chat.session.clone());
+            let at = at.flatten().map(|at| at.session);
+            let session = at.unwrap_or(d.in_view().chat.session.clone());
             let unread = d.entry_of(&session).is_some_and(|s| s.about.unread > 0);
             (session, !unread)
         });
@@ -1125,14 +1183,14 @@ impl Shell {
         if self.has_menu() {
             return self.act(Do::Step { back }, window, cx);
         }
+        if self.asks_beside(window, cx) {
+            return self.send(Action::DoBeside(Do::StepAnswer { back }), window, cx);
+        }
         if self.writes_beside(window, cx) {
             return cx.propagate();
         }
         if self.step_block(back, window, cx) {
             return;
-        }
-        if self.is_answering() {
-            return self.act(Do::StepAnswer { back }, window, cx);
         }
         let m = self.message.read(cx);
         let (text, caret) = (m.value(), m.cursor());
@@ -1141,7 +1199,10 @@ impl Shell {
         } else {
             !text[caret..].contains('\n')
         };
-        if edge {
+        let answers = self.store.with_state(|d| d.in_view().chat.answers_now());
+        if edge && answers {
+            self.act(Do::StepAnswer { back }, window, cx);
+        } else if edge {
             self.act(Do::Recall { back }, window, cx);
         } else {
             cx.propagate();
@@ -1234,6 +1295,9 @@ impl Render for Shell {
                 if this.writes_beside(window, cx) && this.store.with_state(Desk::picks_beside) {
                     return this.send(Action::DoBeside(Do::Complete), window, cx);
                 }
+                if this.asks_beside(window, cx) {
+                    return this.send(Action::DoBeside(Do::Amend), window, cx);
+                }
                 if !this.open_paste_here(window, cx) {
                     this.on_tab(false, window, cx);
                 }
@@ -1295,6 +1359,15 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &GoTo, window, cx| {
                 this.send(Action::Palette(Some(Purpose::Go)), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextLine, window, cx| {
+                this.step_line(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LineBefore, window, cx| {
+                this.step_line(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &WayBack, window, cx| {
+                this.send(Action::WayBack, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| {
                 this.on_session(false, window, cx);

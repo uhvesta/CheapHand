@@ -61,13 +61,32 @@ pub(crate) struct Screen {
     pub crept: u64,
     pub tapped: Tap,
 
-    /// Where the message box is: its first row on screen, the first of its rows in view, and how
-    /// wide it is.
-    pub input: (usize, usize, usize),
+    pub input: Field,
     /// The question in view when this was drawn last.
     asked: String,
     /// The last time everything was laid out for another width than before.
     reflowed: bool,
+}
+
+/// Where the message box is: its first row on screen, the first of its rows in view, how wide it is
+/// and where it begins.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Field {
+    pub row: usize,
+    pub first: usize,
+    pub width: usize,
+    pub col: usize,
+}
+
+impl Default for Field {
+    fn default() -> Self {
+        Self {
+            row: 0,
+            first: 0,
+            width: 1,
+            col: 2,
+        }
+    }
 }
 
 /// A line of an entry, by the entry's key, and how many lines the entry had.
@@ -107,7 +126,7 @@ impl Screen {
             hits: Vec::new(),
             crept: 0,
             tapped: Tap::default(),
-            input: (0, 0, 1),
+            input: Field::default(),
             asked: String::new(),
             reflowed: false,
         }
@@ -429,18 +448,25 @@ impl Screen {
                 self.up = 0;
             }
         }
-        let box_width = width - 3;
-        let pills = self.chat.pastes().spans(self.editor.text());
-        let pills: Vec<_> = pills.into_iter().map(|p| p.0).collect();
-        let (rows, caret_row, caret_col) = self.editor.view(box_width, &pills);
+        // The rule over it and the last line are always there.
+        let panel = self.panel(width, height - 2);
+        let field = Field {
+            width: width - 3,
+            ..Field::default()
+        };
+        let (rows, caret_row, caret_col) = self.written(field.width);
         let shown = rows.len().clamp(1, INPUT_ROWS.min(height / 3).max(1));
         // The row with the caret stays in view.
         let first = (caret_row + 1).saturating_sub(shown);
-        let fixed = shown + 2;
-        let below = self.below(width, height - fixed - 1);
+        let (above, box_rows) = match &panel {
+            Some(p) => (Vec::new(), p.lines.len()),
+            // A low window has no room for the rule under it.
+            None if height < 10 => (self.above(width, height - shown - 3), shown),
+            None => (self.above(width, height - shown - 4), shown + 1),
+        };
         self.creep();
         let hold = self.hold();
-        self.page = height - fixed - below.len();
+        self.page = height - 2 - box_rows.min(height - 3) - above.len();
         self.lay_out(width, hold);
         self.go_there();
         self.up = self.up.min(self.total.saturating_sub(self.page));
@@ -453,30 +479,79 @@ impl Screen {
 
         self.draw_transcript(buf, end);
         let mut y = self.page;
-        self.put(buf, y, &self.rule(width));
+        // The rows of what stands there are known only now.
+        for h in &mut self.hits {
+            h.row += y;
+        }
+        for l in &above {
+            self.put(buf, y, l);
+            y += 1;
+        }
+        let look = panel.as_ref().map_or(crate::line::FAINT, |p| p.rule);
+        self.put(buf, y, &self.rule(width, look));
         if self.up > 0 {
             self.hits.push(Hit::new(y, 0..width, Target::Down));
         }
         y += 1;
-        // The rows of a list or a question are known only now.
-        for h in &mut self.hits {
-            if h.what != Target::Down {
-                h.row += y;
+        let caret = if let Some(p) = panel {
+            for (i, l) in p.lines.iter().take(height - y - 1).enumerate() {
+                self.put(buf, y + i, l);
             }
-        }
-        for l in &below {
-            self.put(buf, y, l);
-            y += 1;
-        }
-        self.input = (y, first, box_width);
-        self.draw_box(buf, y, &rows[first..first + shown], first == 0);
-        let caret = Position {
-            x: (2 + caret_col).min(width - 1) as u16,
-            y: (y + caret_row - first) as u16,
+            let hits = p.hits.into_iter().map(|mut h| {
+                h.row += y;
+                h
+            });
+            self.hits.extend(hits.filter(|h| h.row + 1 < height));
+            self.input = p.field.map_or(field, |f| Field {
+                row: f.row + y,
+                ..f
+            });
+            self.put(buf, height - 1, &self.hint(&p.keys, width));
+            p.caret.map(|(row, col)| (y + row, col))
+        } else {
+            self.input = Field {
+                row: y,
+                first,
+                ..field
+            };
+            self.draw_box(buf, y, &rows[first..first + shown], first == 0);
+            if box_rows > shown {
+                let l = Line::of("─".repeat(width), crate::line::FAINT);
+                self.put(buf, y + shown, &l);
+            }
+            self.draw_footer(buf, height - 1, width);
+            Some((y + caret_row - first, 2 + caret_col))
         };
-        self.draw_footer(buf, height - 1, width);
         self.chat.sees(self.up == 0);
-        Some(caret)
+        caret.map(|(row, col)| Position {
+            x: col.min(width - 1) as u16,
+            y: row.min(height - 1) as u16,
+        })
+    }
+
+    /// What is in the message box, laid out, and where the caret is in it.
+    pub(crate) fn written(&self, width: usize) -> (Vec<Line>, usize, usize) {
+        let pills = self.chat.pastes().spans(self.editor.text());
+        let pills: Vec<_> = pills.into_iter().map(|p| p.0).collect();
+        self.editor.view(width, &pills)
+    }
+
+    /// The keys of a list or a question, or what there is to say right now.
+    fn hint(&self, keys: &[(&'static str, &'static str)], width: usize) -> Line {
+        if let Some(t) = self.chat.flashed() {
+            return Line::of(fit(t, width), Look::of(crate::line::Ink::Accent));
+        }
+        let mut l = Line::default();
+        for (key, does) in keys {
+            let gap = if l.spans.is_empty() { "" } else { " · " };
+            if l.width() + width_of(key) + width_of(does) + 4 > width {
+                break;
+            }
+            l.add(gap, crate::line::FAINT);
+            l.add(*key, QUIET);
+            l.add(format!(" {does}"), crate::line::FAINT);
+        }
+        l
     }
 
     fn draw_transcript(&self, buf: &mut Buffer, end: usize) {
@@ -518,19 +593,21 @@ impl Screen {
             for s in &r.spans {
                 l.add(s.text.as_str(), s.look);
             }
+            if i + 1 == rows.len() && self.chat.menu.as_ref().is_none_or(|m| m.typed) {
+                // What a command takes that was just written out.
+                l.add(self.chat.takes(), crate::line::FAINT);
+            }
             self.put(buf, y + i, &l);
         }
     }
 
     fn placeholder(&self) -> &'static str {
-        let c = &self.chat;
-        match c.questions.first().map(|q| &q.subject) {
-            Some(cheaphand_view::Subject::Permission { .. }) => "Or say what to do instead",
-            Some(cheaphand_view::Subject::Question { .. }) => "Or answer in your own words",
-            None if !self.hint.is_empty() && !c.busy => self.hint,
-            None if !self.hint.is_empty() => "Steer it, Ctrl-Q to queue, or Ctrl-C to stop",
-            None if c.busy => "Steer it, Ctrl-Q to queue, or Esc to stop",
-            None => "Ask for something, or / for commands",
+        match self.chat.busy {
+            _ if !self.chat.questions.is_empty() => "Ask for something, or / for commands",
+            false if !self.hint.is_empty() => self.hint,
+            true if !self.hint.is_empty() => "Steer it, Ctrl-Q to queue, or Ctrl-C to stop",
+            true => "Steer it, Ctrl-Q to queue, or Esc to stop",
+            false => "Ask for something, or / for commands",
         }
     }
 
@@ -559,8 +636,7 @@ impl Screen {
     }
 
     /// The line above the message box. It says so while there is more below what is in view.
-    fn rule(&self, width: usize) -> Line {
-        let faint = crate::line::FAINT;
+    fn rule(&self, width: usize, faint: Look) -> Line {
         let mut l = Line::default();
         if self.up > 0 {
             l.add("──", faint);
@@ -579,14 +655,22 @@ impl Screen {
     }
 
     fn draw_footer(&self, buf: &mut Buffer, y: usize, width: usize) {
-        let left = self.state();
-        // What goes on keeps at least a third of the line.
-        let right = self.facts(width.saturating_sub(left.width().min(width / 3) + 2));
+        let left = self.left();
+        // What goes on keeps most of the line.
+        let right = self.facts(width.saturating_sub(left.width().min(width * 2 / 3) + 2));
         let from = width.saturating_sub(right.width());
         self.put_at(buf, from, y, &right);
-        if let Some(s) = left.spans.first() {
-            let text = fit(&s.text, from.saturating_sub(2));
-            self.put(buf, y, &Line::of(text, s.look));
+        let mut room = from.saturating_sub(2);
+        let mut l = Line::default();
+        for s in &left.spans {
+            let text = fit(&s.text, room);
+            room -= width_of(&text);
+            let cut = text.len() < s.text.len();
+            l.add(text, s.look);
+            if cut {
+                break;
+            }
         }
+        self.put(buf, y, &l);
     }
 }

@@ -20,6 +20,7 @@ use crate::aside::{PageOf, Reading};
 use crate::desk::{Action, Desk};
 use crate::drafts::Place;
 use crate::parts::{Around, Checkout, Feed, NAME, Post, Posted};
+use crate::subs::KEPT;
 
 /// The pieces that are open.
 pub(super) struct Parts {
@@ -71,8 +72,19 @@ impl Shell {
             Reading::There(c) => Some((p, c)),
             _ => None,
         });
+        let done = |ticket: u64| d.noted.iter().find(|n| n.0 == ticket);
+        for parts in self.parts.iter_mut().chain(&mut self.shelf) {
+            for (ticket, tell) in std::mem::take(&mut parts.wait) {
+                match done(ticket) {
+                    Some((_, r)) => drop(tell.send(r.clone())),
+                    None => parts.wait.push((ticket, tell)),
+                }
+            }
+        }
+        self.shelf
+            .retain(|p| d.talks.iter().any(|t| t.chat.session == p.of.1));
         let Some((p, c)) = there else {
-            self.parts = None;
+            self.shelve();
             return;
         };
         let chat = &d.in_view().chat;
@@ -103,7 +115,18 @@ impl Shell {
             posts: chat.pull.as_ref().is_some_and(|i| i.url() == p.url),
             folder: cheaphand_text::tilde(&dir, &chat.home),
         };
-        if self.parts.as_ref().is_none_or(|p| p.of != of) {
+        if self.parts.as_ref().is_some_and(|p| p.of != of) {
+            self.shelve();
+        }
+        if self.parts.is_none()
+            && let Some(at) = self.shelf.iter().position(|p| p.of == of)
+        {
+            let mut had = self.shelf.remove(at);
+            // Whatever is different by now is read anew.
+            had.read = u64::MAX;
+            self.parts = Some(had);
+        }
+        if self.parts.is_none() {
             let checkout = (!dir.is_empty()).then(|| {
                 let (server, host) = (self.server.clone(), chat.host.clone());
                 let names = {
@@ -210,13 +233,14 @@ impl Shell {
                 w.send(model::Action::Changed(NAME.to_owned()), cx);
             });
         }
-        let done = |ticket: u64| d.noted.iter().find(|n| n.0 == ticket);
-        for (ticket, tell) in std::mem::take(&mut parts.wait) {
-            match done(ticket) {
-                Some((_, r)) => drop(tell.send(r.clone())),
-                None => parts.wait.push((ticket, tell)),
-            }
-        }
+    }
+
+    /// Puts the pieces away as they are: what is open in them, how far down, and a comment that is
+    /// being written.
+    fn shelve(&mut self) {
+        self.shelf.extend(self.parts.take());
+        let old = self.shelf.len().saturating_sub(KEPT);
+        self.shelf.drain(..old);
     }
 
     /// Has the code read once somebody waits for where a name is defined, and goes to the name that

@@ -5,8 +5,8 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | | |
 |---|---|
 | `/help` | Keys and commands |
-| `/model [NAME [EFFORT]] [default]` | Pick or name a model |
-| `/effort [LEVEL] [default]` | How hard the model thinks |
+| `/model [NAME [EFFORT] [long]]` | Pick or name a model for this session. In the list Left and Right set the effort and Tab the context |
+| `/effort [LEVEL]` | How hard the model thinks |
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
@@ -14,16 +14,17 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/todo [TITLE]` | The tree of what you want done, which agents work through; with a title, a new item |
 | `/inbox` | What waits for you, from the todo tree and every session |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
-| `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the rules |
-| `/allow [project\|everywhere] RULE` | Let this run without asking |
-| `/ask [project\|everywhere] RULE` | Always ask about this |
-| `/deny [project\|everywhere] RULE` | Never run this |
-| `/yolo` | Run everything without asking, or stop doing so |
+| `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the exceptions to that |
+| `/allow [all\|auto\|edits\|ask\|COMMAND]` | Let everything run, some of it, or commands that begin like this, such as `/allow npm test`. `/allow project COMMAND` keeps that for this project and `/allow everywhere COMMAND` for all. A tool goes by its name, one of a server as `SERVER/TOOL`, and one of your own as `/allow tool NAME`. `/allow off` asks again |
+| `/ask COMMAND` | Always ask about commands that begin like this, written as for `/allow` |
+| `/deny COMMAND` | Never run them |
+| `/yolo [off]` | Run everything without asking; `off` asks again |
 | `/settings [KEY VALUE]` | See and change the settings |
-| `/new [MESSAGE]` | Start a new session |
+| `/new [MESSAGE]` | Start afresh in this folder, as `/clear` does; `/resume` has this session |
 | `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |
 | `/cd [FOLDER]` | Start a new session in another folder |
-| `/resume [WORDS]` | Go on with an earlier session |
+| `/resume [WORDS]` | Go on with an earlier session, also with one of Copilot CLI, in a copy |
+| `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |
 | `/machine [USER@BOX]` | Sessions on other computers, over ssh: see, add, sign in, remove |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/retry` | Go on from where the model failed |
@@ -74,7 +75,7 @@ In the message box, `@NAME …` opens a chat of that kind beside the session: `@
 
 In a comment on a change, `@ask WHY` asks about the code. Another chat with a model and a prompt of its own answers in the thread, at once and without a Send, and the session's agent hears nothing of it. The first word of each comment decides: one without a name in front is for the agent that wrote the change, also under an answer, and then the agent gets the questions and answers above it as well. That holds in review-base too. `@! ask` is the same, and is refused where there is no such kind.
 
-Some answer to the names they have elsewhere: `/exit` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session` for `/resume`; `/branch` for `/fork`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version` for `/status`; `/unarchive` for `/archived`; `/child` for `/sub`; `/pull`, `/pr-comments` for `/pr`; `/todos` for `/todo`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
+Some answer to the names they have elsewhere, which are offered once you type them. A command or skill of your own with such a name comes first: `/exit`, `/q` for `/quit`; `/clear`, `/reset` for `/new`; `/continue`, `/sessions`, `/session`, `/history` for `/resume`; `/branch` for `/fork`; `/unarchive` for `/archived`; `/child` for `/sub`; `/config` for `/settings`; `/models` for `/model`; `/allow-all` for `/yolo`; `/cost`, `/stats`, `/credits`, `/tokens` for `/usage`; `/loop` for `/every`; `/search` for `/find`; `/bashes`, `/jobs` for `/tasks`; `/agent`, `/subagents` for `/agents`; `/profiles` for `/profile`; `/signin` for `/login`; `/checkpoint` for `/rewind`; `/cwd` for `/cd`; `/machines`, `/remote` for `/machine`; `/share` for `/export`; `/plugin` for `/plugins`; `/schedule` for `/schedules`; `/background`, `/bg` for `/detach`; `/diagnose` for `/doctor`; `/version`, `/env` for `/status`; `/pull`, `/pr-comments` for `/pr`; `/todos` for `/todo`; `/reasoning` for `/effort`; `/approvals`, `/allowed-tools`, `/reset-allowed-tools` for `/permissions`; `/compress` for `/compact`; `/memory`, `/instructions` for `/context`; `/name`, `/title` for `/rename`; `/keys`, `/shortcuts`, `/keybindings`, `/commands` for `/help`. And some of those are a setting here: `/theme` for `theme`, `/sandbox` for `sandbox`, `/autocompact` for `compact_at`, `/statusline` for `status_command`, `/footer` for `status_command`, `/notifications` for `notify`, `/vim` for `editor_mode`.
 
 ## What was tried
 

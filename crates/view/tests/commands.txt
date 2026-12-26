@@ -1,22 +1,22 @@
 /help
     always: · (keys)
 /model
-    always: [Model: 3 lines, Name one]
+    always: [Model: 1 lines, Name one]
 /model other high
-    new, after two turns, forked, rewound: · The model is now other with high effort, in this session.
+    new, after two turns, forked, rewound: (The model is other with high effort now.)
     while it works, while it asks: · The model changes to other once this turn is over.
 /model scripted default
-    new, after two turns, forked, rewound: · The model is now scripted, here and in new sessions.
+    new, after two turns, forked, rewound: (The model is scripted now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /model a b c
-    always: ! /model takes a name, an effort, and default to use it in new sessions too. Without any it lists the models.
+    always: ! /model takes a name, an effort, and long for more context. Without any it lists the models. What new sessions begin with is in /settings.
 /effort
-    always: [How hard scripted thinks: 4 lines, default]
+    always: [How hard scripted thinks: 4 lines, own]
 /effort high
-    new, after two turns, forked, rewound: · The model is now scripted with high effort, in this session.
+    new, after two turns, forked, rewound: (The model is scripted with high effort now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /effort none
-    new, after two turns, forked, rewound: · The model is now scripted, in this session.
+    new, after two turns, forked, rewound: (The model is scripted now.)
     while it works, while it asks: · The model changes to scripted once this turn is over.
 /mode
     always: [How it works: 3 lines, chat]
@@ -33,25 +33,29 @@
 /goal resume
     always: · There is no goal to go on with. Set one with /goal.
 /permissions
-    new, after two turns, while it works, forked, rewound: [What runs without asking: 5 lines, Everything runs]
-    while it asks: [What runs without asking: 5 lines, Asks first]
+    new, after two turns, while it works, forked, rewound: [What runs without asking in this session: 6 lines, Everything runs]
+    while it asks: [What runs without asking in this session: 6 lines, Asks first]
 /permissions edits
-    new, after two turns, while it works, forked, rewound: · Edits run: files in the folder it works in are changed without asking.
-    while it asks: · The model is now other, in this session. | · The model is now scripted, in this session. | (Edits run: files in the folder it works in are changed without asking.)
+    new, after two turns, while it works, forked, rewound: (Edits run: files in the folder it works in are changed without asking.)
+    while it asks: (The model is scripted now.)
 /permissions x
-    always: ! Sorry, there is no mode "x"; it can be ask, edits, auto, all or never.
+    always: ! /permissions takes ask, edits, auto, all or never. Without any it lists them.
+/allow all
+    always: · Everything runs without asking now, as you. /allow off goes back to asking.
 /yolo
-    always: · Everything runs without asking now, as you. /permissions ask changes that back.
-/yolo
-    always: · Asks first: before anything that may change something.
-/allow bash(npm test:*)
-    always: [What runs without asking: 6 lines, Asks first]
+    always: (Everything runs already.)
+/yolo off
+    always: (Asks first: before anything that may change something.)
+/allow
+    always: [What runs without asking in this session: 6 lines, Asks first]
+/allow npm test
+    always: (Always run npm test …, in this session.)
 /deny
-    always: ! Give it a rule: /deny [project|everywhere] RULE, such as bash(npm test:*) or server/tool.
+    always: ! Write the command behind it, such as /deny npm test, or a tool, such as /deny edit.
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 49 lines, model]
+    always: [Settings: 49 lines, Model]
 /settings compact_at 60%
     always: (compact_at is 60% from now on.)
 /settings compact_at much
@@ -59,9 +63,9 @@
 /settings nothing 1
     always: ! There is no setting "nothing". /settings lists them.
 /settings theme
-    always: [theme: 3 lines, auto]
+    always: [Colors: 3 lines, As the system]
 /settings sandbox
-    always: [Settings: 49 lines, sandbox]
+    always: [Settings: 49 lines, Keep commands in a sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked: [Go back to before which message?: 2 lines, and now?]
@@ -204,6 +208,14 @@
     always: · Status: Open
 /reviews
     always: · The agent of this session has sent you nothing to review. /send-review asks it to.
+/go
+    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 1 lines, write numbers]
+/go zebra
+    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 0 lines, ]
+/go -
+    always: (There is no session to go back to yet.)
 /archived
     always: · There is nothing in the archive.
 /machine

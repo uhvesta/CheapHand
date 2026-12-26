@@ -3,6 +3,7 @@ mod between;
 mod checkout;
 mod config;
 mod core;
+mod elsewhere;
 mod engine;
 mod export;
 mod fetch;
@@ -49,6 +50,7 @@ pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{
     Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
 };
+pub use elsewhere::{CantCopy, FROM_CLI, Foreign, copy_foreign, is_foreign, list_foreign};
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
 pub use export::{markdown_of, told_in};
 pub use fetch::download_runtime;
@@ -65,7 +67,8 @@ pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};
 pub use prompt::system_prompt;
 pub use review_base::{
-    RbBy, RbComment, RbFor, ReviewBase, is_rb_submit, rb_comments, rb_file, rb_reviews, rb_user,
+    RbBy, RbComment, RbFor, RbStands, ReviewBase, is_rb_submit, rb_file, rb_reviews, rb_stands,
+    rb_user,
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;

@@ -13,6 +13,17 @@ The agent runs in a small local server. The terminal window talks to it over RPC
 
 **Commands run as you.** CheapHand asks before each one that may change something, unless you choose otherwise. `"sandbox": true` keeps them from writing outside the project.
 
+## Install
+
+With [Homebrew](https://brew.sh), on macOS and Linux:
+
+```sh
+brew install uhvesta/tap/cheaphand                  # the program for the terminal
+brew install --cask uhvesta/tap/cheaphand-desktop   # the desktop app, on macOS
+```
+
+The first start offers to fetch the Copilot runtime (about 250 MB) into `~/.cheaphand`. The desktop app brings a `cheaphand` program of its own, so it works without the first. Apple knows no developer of it, so its signature says nothing; the cask takes off the mark that would make macOS refuse it. For Linux the [releases](https://github.com/uhvesta/CheapHand/releases) have the desktop app as an archive. `brew upgrade` brings the next version, and `cheaphand setup` the runtime that goes with it.
+
 ## Build and run
 
 You need Linux or macOS, and [Bazelisk](https://github.com/bazelbuild/bazelisk). Bazel brings the compilers.
@@ -45,7 +56,7 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 
 ## How it works on a task
 
-Shift-Tab or `/mode` switches between three ways of working, and the last line of the window says when it is another than chat:
+Shift-Tab or `/mode` switches between three ways of working, and the last line of the window always says which it is:
 
 - **chat** does what you ask, and stops.
 - **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.
@@ -59,17 +70,19 @@ Meanwhile you can steer: a message sent while it works reaches it at its next st
 
 ## What runs without asking
 
-Ctrl-P switches the mode, `/permissions` lists them, and commands and settings take the short word. The last line of the window says when it is another than the first:
+Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, `/allow edits` or `/allow off` goes to one at once. The last line of the window always says which it is. It is for this session; what new ones begin with is in `/settings`:
 
 | Mode | Word | Runs without asking |
 |---|---|---|
 | Asks first | `ask` | Commands that only read |
 | Edits run | `edits` | Also commands that only change files in the project |
 | Auto-approve | `auto` | What a second look by a model finds to be what you asked for. The rest is asked about |
-| Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/yolo`), and shows for as long as it is on |
+| Everything runs | `all` | Everything. It has to be picked by name (`--yolo`, `/allow all`, `/yolo`), and shows for as long as it is on |
 | Never asks | `never` | What would need a question is refused, for runs with nobody there |
 
-Rules come first in every mode, `all` included: `/allow bash(npm test:*)`, `/ask bash(git push:*)`, `/deny bash(rm:*)`. They hold for the session, or with `project` or `everywhere` before the rule from now on. A question offers the rule that would let the command through, for this session or for good: in a repository or folder of yours that is there, and in a folder that was made for the session it is everywhere, since the next session has another one. One about a change to files offers to let edits run for the rest of the session. What you allow for a session still holds when you come back to it. A chat beside a session starts with the session's mode. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
+A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run.
+
+What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
 
@@ -81,7 +94,9 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `y`, `a`, `p`, `n` | Run a command, also don't ask again in this session, or in this repository or folder from now on, refuse. `1`, `2` and `3` are yes, yes for this session, and no. Words instead refuse it and say why; the last line says what Enter will do |
+| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
+| Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
+| Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Ctrl-Q | Send once the turn is over. Up takes it back |
@@ -97,6 +112,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | Ctrl-X P, `/pair` | See what the agent writes beside the conversation, letter by letter, in a window that is 110 columns wide or more. A click on a file shows that one, the wheel leaves the agent, and Ctrl-X F goes along with it again. The setting `pair` opens it from the start |
+| Ctrl-X G, `/go` | Go to a review or another session, from one list. Ctrl-X L, or `/go -`, goes back to the session before, and there again |
 | Paste | A text of more than 10 lines or 1,000 characters shows as one pill, `[Pasted 60 lines]`, and the model gets all of it. Tab or a click opens it: there Enter puts it in the message as text, Delete takes it out and Esc closes it. Once it is sent, a click on it in the conversation opens it too. [How long is long](#long-pastes) is a setting |
 | Ctrl-S | Set the message aside for another one, and bring it back |
 | Alt-P | Pick the model |
@@ -128,11 +144,14 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Shift-M | The model |
 | Ctrl-F | Finds words in the conversation |
 | Ctrl-Shift-B | Puts the command that runs into the background |
-| Y, A, P, N | Answer a question while nothing is written; so do its numbers, or Up, Down and Enter |
+| 1, 2, 3 | Answer a question, and so do Up, Down and Enter. Tab adds words, Left and Right say for how long it holds |
+| Left, Right, Tab | In the list of models: how hard it thinks, and how much context it gets |
 | **Around** |  |
-| Ctrl-K | Goes to a session, a command or a setting |
+| Ctrl-K | Goes to a session, a review, a command or a setting |
 | Ctrl-N, Ctrl-O | A new session, or one in another folder |
-| Ctrl-Tab, Ctrl-Shift-Tab | The next session and the one before; so do Ctrl-Alt-Down and Ctrl-Alt-Up |
+| Ctrl-Tab, Ctrl-Shift-Tab | The next session and the one before |
+| Ctrl-Alt-Down, Ctrl-Alt-Up | The next line at the left and the one before: sessions, and the reviews, sub-agents and chats under them |
+| Ctrl-Alt-Left | Back to where you were, and there again |
 | Tab | Goes to what can be opened or pressed, Up and Down from block to block, Enter opens, Esc goes back |
 | Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
@@ -148,10 +167,12 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-<code>&#96;</code> | A terminal in the session's folder |
 | Ctrl-Shift-U | Marks the session as unread |
 
-On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll. `/help` shows all this in the window.
+On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll; the box at its top looks through all of them. `/help` shows all this in the window.
 
 ## Going back, branching off and summing up
 
+- **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
+- **`/resume`** has the sessions that you held in Copilot CLI too, marked as such. Picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. They are looked for in `~/.copilot`, or in `COPILOT_HOME`.
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, so the one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
@@ -180,7 +201,7 @@ A rewind doesn't cover files Git ignores, repositories inside the project, files
 
 Credits are only what Copilot told with each answer. Where it tells nothing, the line says `untold`, a sum with such a part has a `+` behind it, and nothing is guessed. A provider of your own has tokens and no credits.
 
-The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. `"show_credits": true` also writes under each turn what it took. Without it, the desktop app shows that when you point at the end of a turn. `cheaphand -p --output json` has all of it in `spending`.
+The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. The bottom line has the sum of the session, such as `1.84 credits`, and each turn ends with its own; where Copilot tells no cost they show the tokens in and out instead, and `1.84+ credits` means that some requests had none told. `"show_credits": false` hides both. The desktop app then shows a turn's when you point at its end. `cheaphand -p --output json` has all of it in `spending`.
 
 ## Notifications
 
@@ -223,11 +244,11 @@ A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in t
 
 ### Reviews
 
-When the agent has code for you to review, or you run `/send-review`, it opens a pull request for you that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. The description always says What, Why, Approach and Tested, and When it fails, Tradeoffs and Gotchas where there is something to say. `/reviews` lists what was sent, and shows one with its title, description, commits and changes.
+When the agent has code for you to review, or you run `/send-review`, it opens a pull request for you that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. The description always says What, Why, Approach and Tested, and When it fails, Tradeoffs and Gotchas where there is something to say. `/reviews` lists what was sent, and shows one with its title, description, commits and changes. `/go` has the reviews and the sessions in one list, what waits for you marked.
 
 The pull request is in [review-base](https://github.com/uhvesta/knowledge-base) (`brew install uhvesta/tap/rb`), so you can read and comment on it in cheaphand, in your browser with `rb web`, or in VS Code and Neovim. Your comments go to the agent that opened it once you have written nothing for half a minute, and it answers each in its thread, wherever you look at it. If it changes something for them, the same pull request is brought up to date. Comments wait while the session is closed. A comment that begins with `@ask` is a question, for review-base as for cheaphand: another chat answers it at once, with a [cheaper model](docs/profiles.md#other-kinds-of-chats) if you set one, and the agent hears nothing of it. Only your comments count: what another agent writes there isn't passed on unless you accept or answer it. Nothing is pushed or posted on GitHub. Without review-base, cheaphand says so once, and the pull request is on its own page only.
 
-In the desktop app it stands in the panel on the right, with a dot until you have looked, and in the conversation. A click opens it as review-base shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments that you make on this page wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
+In the desktop app it stands under its session at the left, beside its sub-agents and side chats, so a click goes from any of these to any other, and each is as you left it: the place, the open file and a comment you were writing. A full amber dot is a review you haven't looked at, a ring one you aren't done with, and a blue dot says that the agent is answering. The session in view shows all of its own, and another one only what is new. **Done with it** on the page, or the tick on its line, takes a review off the list, and so does closing it in review-base; the panel on the right still has it, and it is back once the agent sends it again. A click opens it as review-base shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments that you make on this page wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
 
 A press on a name with Ctrl (Cmd on a Mac), or F12 after a press, goes to where it is defined, in the changes, in any file of the checkout, and in the pane that follows the agent; on a definition it lists the uses. In a line that is gone it leads to what the name meant before. Rust, Go, Python, TypeScript and JavaScript are read name by name, with review-base's own reader. Java, C, C++, Swift, Zig, Protobuf and Starlark are as exact where review-base's `rb` is installed, since [uh](https://github.com/uhvesta/uh) is part of it, and go by the name alone otherwise, as other languages do. Nothing is read before you first go somewhere, and it is read again once a file has changed. For a session on another machine, that machine reads it.
 
@@ -279,7 +300,7 @@ They live in `~/.cheaphand/plugins`. `plugins` in the settings names more folder
 
 ## Settings
 
-`/settings` shows them all and changes them, with the keys or the mouse. In the desktop window it is a page with the common ones first and the rest under More settings. When you pick a model with `/model`, Tab makes it the one of all new sessions too, and so it does in `/permissions`; Left and Right set the effort; `/model NAME default` says so at once, and `/effort` works the same way. In a shell:
+`/settings` shows them all and changes them, with the keys or the mouse. In the desktop window it is a page with the common ones first and the rest under More settings. The first ones are what new sessions begin with: the model, how hard it thinks, its context, and what runs without asking. `/model`, `/effort` and `/allow` are about the session you are in and change none of that. `/settings KEY VALUE` changes one at once. In a shell:
 
 ```sh
 cheaphand config                 # every setting, its value and what it is for
@@ -307,7 +328,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
-- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` puts [what each turn took](#what-it-used) under it, and `status_command` shows a line of your own at the bottom.
+- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.
@@ -339,7 +360,7 @@ There are `macos_arm64`, `macos_x86_64`, `linux_arm64` and `linux_x86_64`; the L
 
 Every push to `main` that passes the checks and changes what ships is released, on GitHub and in the Homebrew tap, once its files install and start on Linux. The rules are in `release.toml` and `tools/release-version.sh`.
 
-A desktop window is on its way in `crates/desktop`, and not finished: some of what it shows does nothing yet. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/actions/cargo/action.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
+The desktop window is in `crates/desktop`. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/actions/cargo/action.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
 
 ## License
 

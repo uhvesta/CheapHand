@@ -253,7 +253,7 @@ fn earlier_side_chats() {
     assert_eq!(s.left().message(S), "half a thought");
 }
 
-/// A model that is picked in a side chat is that chat's, or that of all new ones.
+/// A model that is picked in a side chat is that chat's.
 #[test]
 fn a_side_chat_has_its_own_model() {
     let mut s = scene("Rework the payment API");
@@ -266,6 +266,7 @@ fn a_side_chat_has_its_own_model() {
         id: id.into(),
         name: name.into(),
         context: 400_000,
+        long: 1_000_000,
         efforts: vec!["low".into(), "high".into()],
         effort: "low".into(),
         ..ModelInfo::default()
@@ -279,20 +280,20 @@ fn a_side_chat_has_its_own_model() {
     let set = s.asked("session.model").pop().unwrap();
     assert_eq!(
         (&set["session"], &set["id"]),
-        (&SIDE.into(), &"quick".into())
+        (&SIDE.into(), &"quick:long".into())
     );
     s.happened(
         SIDE,
         Event::ModelChanged {
-            id: "quick".into(),
+            id: "quick:long".into(),
             effort: "high".into(),
         }
         .into(),
     );
-    let set = s.asked("settings.set");
-    assert_eq!(set.len(), 1);
-    assert_eq!(set[0]["key"], "side_model");
-    assert_eq!(set[0]["value"], "quick high");
+    assert!(
+        s.asked("settings.set").is_empty(),
+        "new ones have a setting"
+    );
     // One that is refused leaves the chat as it was, and says so in it.
     let refused =
         Event::error("There is no model nope for your account. This session stays with quick.");
@@ -381,11 +382,10 @@ fn sub_agents() {
     s.press("ctrl-]");
     s.check("agents-asks");
     // What is said, stopped and answered here goes through the session that it works for.
+    s.wait(1_000);
     s.write("Take the page of last year too");
     s.press("enter");
-    s.wait(1_000);
     s.send(Action::DoBeside(Do::Stop));
-    s.send(Action::DoBeside(Do::Answer(0)));
     let said = s.asked("session.say");
     assert_eq!(said.len(), 0, "words while it asks are the answer");
     assert_eq!(s.asked("session.halt")[0]["agent"], "b");

@@ -36,10 +36,14 @@ fn asks(s: &mut Scene, call: &str) {
 #[test]
 fn a_word_answers_a_question() {
     let mut s = Scene::ready();
-    for (n, says) in ["yes", "p", "No"].into_iter().enumerate() {
-        // It was written before the question came.
-        s.write(says);
+    for (n, says) in ["yes", "please don't", "No"].into_iter().enumerate() {
+        // What was being written waits, and comes back.
+        if n == 0 {
+            s.write("later");
+        }
         asks(&mut s, &n.to_string());
+        assert_eq!(s.drafts().0, "");
+        s.write(says);
         let before = s.asked("session.answer").len();
         if n == 0 {
             s.check("answer-by-word");
@@ -47,17 +51,19 @@ fn a_word_answers_a_question() {
         s.press("enter");
         let all = s.asked("session.answer");
         assert_eq!(all.len(), before + 1, "{says}: {all:?}");
-        assert_eq!(s.drafts().0, "");
+        let decision = if n == 0 { "once" } else { "deny" };
+        assert_eq!(all[before]["decision"], decision, "{says}");
+        assert_eq!(s.drafts().0, "later");
         s.on(Event::Idle { aborted: false });
     }
     assert!(s.asked("session.prompt").is_empty());
 }
 
 #[test]
-fn one_key_answers_while_nothing_is_written() {
+fn a_digit_answers_and_no_letter_does() {
     let mut s = Scene::ready();
     let answers = |s: &Scene| s.asked("session.answer").len();
-    for (n, key) in ["y", "a", "n", "2"].into_iter().enumerate() {
+    for (n, key) in ["1", "2", "3", "2"].into_iter().enumerate() {
         asks(&mut s, &n.to_string());
         s.write(key);
         assert_eq!(answers(&s), n + 1, "{key}: {:?}", s.asked("session.answer"));
@@ -66,13 +72,26 @@ fn one_key_answers_while_nothing_is_written() {
     }
     let decisions: Vec<_> = s.asked("session.answer");
     assert_ne!(decisions[0], decisions[1]);
-    // Any other letter is the beginning of words, and so is one of those after it.
+    // Any letter is the beginning of words, and so is a digit after it.
     asks(&mut s, "9");
-    s.write("don't, my friend");
+    s.write("you may, 2 times");
     assert_eq!(answers(&s), 4);
-    assert_eq!(s.drafts().0, "don't, my friend");
+    assert_eq!(s.drafts().0, "you may, 2 times");
     s.press("enter");
     assert_eq!(answers(&s), 5);
+    assert_eq!(last(&s, "session.answer")["feedback"], "you may, 2 times");
+    // Tab has words go along with a yes, and the arrows say for how long it holds.
+    asks(&mut s, "10");
+    s.press("down right tab");
+    s.write("then push");
+    s.check("answer-with-words");
+    s.press("enter");
+    let a = last(&s, "session.answer");
+    assert_eq!(
+        (&a["decision"], &a["keep"]),
+        (&json!("always"), &json!("project"))
+    );
+    assert_eq!(last(&s, "session.prompt")["text"], "then push");
 }
 
 #[test]
@@ -84,9 +103,10 @@ fn one_that_just_came_takes_no_key_yet() {
         start("1", "bash", "cargo test"),
         permission("1", "cargo test", &[]),
     ]);
-    s.write("y");
+    s.write("1");
+    s.press("enter");
     assert!(s.asked("session.answer").is_empty());
-    assert_eq!(s.drafts().0, "y");
+    assert_eq!(s.drafts().0, "");
 }
 
 /// A side chat asks in the same words, and names the folder that its answer holds for.
@@ -106,7 +126,7 @@ fn a_side_chat_names_the_folder_it_asks_about() {
     );
     s.wait(1_000);
     s.check("side-asks");
-    s.write("y");
+    s.write("1");
     assert_eq!(last(&s, "session.answer")["session"], "s2");
 }
 
@@ -322,7 +342,7 @@ fn settings_are_changed_with_a_click() {
     s.press("enter");
     s.calm();
     s.check("settings");
-    s.click(1053., 335.);
+    s.click(1053., 389.);
     let want = json!({"key": "colorblind", "value": "true"});
     assert_eq!(last(&s, "settings.set"), want);
     // Text is written in its line, and Escape leaves it as it was.
@@ -363,7 +383,7 @@ fn the_model_of_new_sessions_has_its_list() {
         }),
     );
     s.check("settings-model");
-    s.press("down enter");
+    s.press("down down enter");
     let set = s.asked("settings.set");
     let model = set.iter().find(|p| p["key"] == "model").unwrap();
     assert_eq!(model["value"], "quick");

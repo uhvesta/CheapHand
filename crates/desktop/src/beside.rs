@@ -9,7 +9,7 @@ use cheaphand_view::{Ask, Chat, Effect as Wish, Side};
 use crate::desk::{Put, Talk};
 
 /// What the second conversation is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum What {
     /// A chat that the main one learns nothing of.
     Side,

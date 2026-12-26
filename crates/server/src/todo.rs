@@ -429,7 +429,7 @@ impl Hub {
             self.announce();
         }
         if let Some(s) = sessions.first().filter(|_| agreed) {
-            tree::deal(&self.s.home, s);
+            tree::through(&self.s.home, s);
         }
         if words && let Some((_, session)) = after.iter().find(|a| a.0 == id).cloned() {
             let t = self.todo.todo();
@@ -761,9 +761,9 @@ impl Hub {
         }
     }
 
-    /// The user sent comments on what this session's agent did.
-    pub(crate) fn dealt(&mut self, session: &str) {
-        tree::deal(&self.s.home, session);
+    /// The user sent comments on what this session's agent did in these checkouts.
+    pub(crate) fn told(&mut self, session: &str, roots: &[String]) {
+        tree::told(&self.s.home, session, roots);
         self.todo.news = true;
     }
 
@@ -818,7 +818,7 @@ pub(crate) fn whole(home: &Path, mut t: Todo, mut inbox: Vec<Waiting>) -> Todo {
                 at: r.sent,
                 ..Why::default()
             };
-            if r.sent > r.dealt && !over {
+            if !r.done && !r.told && !over {
                 let review = Some(a.clone());
                 inbox.push(Waiting {
                     review,

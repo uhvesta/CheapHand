@@ -18,7 +18,8 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
 use cheaphand_core::{
-    Config, Env, SENDS, delete_sessions, list_sessions, now_ms, open_worktree, own_env, send_review,
+    Config, Env, SENDS, copy_foreign, delete_sessions, list_foreign, list_sessions, now_ms,
+    open_worktree, own_env, send_review,
 };
 use clap::{CommandFactory, Parser};
 
@@ -210,7 +211,19 @@ fn review(
 pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop> {
     let all = list_sessions(&h.config.home);
     if let Some(start) = &t.resume {
-        let id = one_of(all.iter().map(|s| s.id.as_str()), start)?;
+        let known = all.iter().map(|s| s.id.as_str());
+        if known.clone().all(|id| !id.starts_with(start.as_str())) {
+            // Copilot CLI may have it, and then this goes on in a copy.
+            let (theirs, _) = list_foreign(&h.env, &h.config.home, &all);
+            let of = theirs.iter().filter(|f| f.id.starts_with(start.as_str()));
+            if of.clone().count() > 0 {
+                let id = one_of(of.map(|f| f.id.as_str()), start)?;
+                let copy = copy_foreign(&h.env, &h.config.home, &id)?;
+                let cwd = theirs.into_iter().find(|f| f.id == id).map(|f| f.cwd);
+                return Ok((copy, cwd.unwrap_or_else(|| h.cwd.clone())));
+            }
+        }
+        let id = one_of(known, start)?;
         let cwd = all.iter().find(|s| s.id == id).map(|s| s.cwd.clone());
         // Nobody knows where one with a damaged record was.
         let cwd = cwd.filter(|c| !c.as_os_str().is_empty());

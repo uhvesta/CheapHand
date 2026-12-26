@@ -16,6 +16,7 @@ fn models(failed: &str) -> Event {
         id: id.into(),
         name: name.into(),
         context: 400_000,
+        long: if id == "tiny" { 0 } else { 1_000_000 },
         efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
         effort: if efforts.is_empty() { "" } else { "medium" }.into(),
         cost: cost.into(),
@@ -49,21 +50,13 @@ fn a_model_is_picked_from_the_message_box() {
     let last = s.asked("session.model").last().cloned().unwrap();
     assert_eq!(
         (&last["id"], &last["effort"]),
-        (&json!("quick"), &json!("high"))
+        (&json!("quick:long"), &json!("high"))
     );
     s.on(Event::ModelChanged {
-        id: "quick".into(),
+        id: "quick:long".into(),
         effort: "high".into(),
     });
-    let set = s.asked("settings.set");
-    let set: Vec<_> = set.iter().map(|p| (&p["key"], &p["value"])).collect();
-    assert_eq!(
-        set,
-        [
-            (&json!("model"), &json!("quick")),
-            (&json!("effort"), &json!("high"))
-        ]
-    );
+    assert!(s.asked("settings.set").is_empty(), "it is for this session");
     // The keys are back in the message box.
     s.write("go on");
     s.press("enter");
@@ -85,19 +78,23 @@ fn models_that_cant_be_had_leave_a_way_on() {
 }
 
 #[test]
-fn permissions_are_for_new_sessions_too() {
+fn what_runs_without_asking_is_picked_for_this_session() {
     let mut s = Scene::ready();
     s.send(Action::Do(Do::Slash("permissions".into())));
     s.on(Event::Rules { list: Vec::new() });
-    s.press("down tab");
+    s.press("down");
     s.check("permissions");
     s.press("enter");
     assert_eq!(
         s.asked("session.permissions").last().unwrap()["mode"],
         "edits"
     );
-    let set = s.asked("settings.set").last().cloned();
-    assert_eq!(set, Some(json!({"key": "permissions", "value": "edits"})));
+    assert!(s.asked("settings.set").is_empty());
+    // By name it goes at once.
+    s.write("/allow all");
+    s.press("enter");
+    let last = s.asked("session.permissions").last().cloned().unwrap();
+    assert_eq!(last["mode"], "all");
 }
 
 /// A side chat has its own, and picking there leaves the session as it is.

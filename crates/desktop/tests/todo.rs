@@ -8,7 +8,7 @@ use cheaphand_protocol::{
     Attachment, AttachmentKind, Choice, Event, Item, Proposal, Proposed, Review, Stage, Step,
     StepState, Todo, Waiting, Why, WhyKind,
 };
-use scene::{Scene, answer, clock, end, start, user};
+use scene::{Scene, answer, clock, end, session, start, user};
 use serde_json::{Value, json};
 
 const MINUTE: u64 = 60_000;
@@ -282,6 +282,59 @@ fn the_tree_unfolds_over_the_sessions() {
     assert!(s.left().tree, "and it is so the next time");
     s.click(120., 278.);
     assert_eq!(last(&s, "session.open")["item"], 5);
+}
+
+/// The coupons with two reviews, one of them new, over a session with one of its own.
+fn with_reviews(theme: &str) -> Scene {
+    let mut s = Scene::sized(1280., 800., theme).readied();
+    let named = |id: u64, name: &str, new: bool| {
+        let mut a = review();
+        (a.id, a.name) = (id, name.into());
+        if let Some(r) = &mut a.review {
+            (r.number, r.new, r.first) = (id, new, clock());
+        }
+        a
+    };
+    let reviews = vec![
+        named(9, "Take coupon codes at checkout", true),
+        named(8, "Tidy up the cart first", false),
+    ];
+    let mut todo = shop();
+    todo.items[4].links = reviews.clone();
+    let mut work = session("work-5", "shop", "Coupon codes", 0);
+    work.item = 5;
+    work.about.attachments = reviews;
+    let mut blog = session("blog", "work", "Release notes", MINUTE);
+    blog.about.attachments = vec![named(1, "Notes for 2.0", true)];
+    s.set_sessions(vec![work, blog]);
+    s.set_todo(todo);
+    click(&mut s, UNFOLD);
+    s
+}
+
+#[test]
+fn the_reviews_of_an_item_stand_under_it_at_the_left() {
+    let mut s = with_reviews("light");
+    let shows = |s: &Scene| last(s, "review.read");
+    s.check("todo-left-new");
+    // What is new is one press away, also from elsewhere.
+    s.click(120., 306.);
+    assert_eq!(last(&s, "session.open")["item"], 5);
+    s.on_all("work-5", [scene::ready()]);
+    s.calm();
+    assert_eq!(shows(&s), json!({"session": "work-5", "id": 9}));
+    assert!(s.has_page());
+    s.check("todo-left-review");
+    // All of them have a line once the item is in view, and the keys go through both trees.
+    s.press("ctrl-alt-down");
+    assert_eq!(shows(&s), json!({"session": "work-5", "id": 8}));
+    s.press("ctrl-alt-left");
+    assert_eq!(shows(&s), json!({"session": "work-5", "id": 9}));
+    s.press("ctrl-alt-up");
+    assert!(!s.has_page(), "the item is over its first review");
+    s.check("todo-left-talk");
+    s.press("ctrl-alt-up");
+    assert_eq!(s.item_at(), 4);
 }
 
 /// What the agent of the coupons did so far.

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, Start, delete_sessions, drop_empty_space, find_runtime,
-    list_sessions, load_about, load_session, losses, make_space, now_ms, remove_space, save_about,
-    space_of,
+    Agent, CantStart, Config, Env, Errand, Start, copy_foreign, delete_sessions, drop_empty_space,
+    find_runtime, is_foreign, list_sessions, load_about, load_session, losses, make_space, now_ms,
+    remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -619,6 +619,7 @@ impl Hub {
                 let open = self.live.iter().filter(|(_, l)| l.open());
                 Task::List {
                     cwd: text("cwd"),
+                    elsewhere: p["elsewhere"] == true,
                     open: open.map(|(i, l)| self.here(i, l)).collect(),
                     items: self.item_sessions(),
                 }
@@ -1047,7 +1048,21 @@ impl Hub {
         if !o.pull.is_empty() && o.resume.is_empty() {
             return self.open_pull(peer, id, o);
         }
+        let o = match self.taken_over(o) {
+            Ok(o) => o,
+            Err(e) => return self.reply(peer, &id, Err(e)),
+        };
         self.begin_with(peer, id, o, None);
+    }
+
+    /// Goes on in a copy where the session is one that Copilot CLI keeps.
+    fn taken_over(&self, mut o: OpenSession) -> Result<OpenSession, RpcError> {
+        let env = if o.env.is_empty() { &self.env } else { &o.env };
+        if !o.resume.is_empty() && is_foreign(env, &self.s.home, &o.resume) {
+            let copy = copy_foreign(env, &self.s.home, &o.resume);
+            o.resume = copy.map_err(|e| RpcError::failed(e.to_string()))?;
+        }
+        Ok(o)
     }
 
     /// Opens a session that isn't open. A new one may be about a pull request, which is checked out.
