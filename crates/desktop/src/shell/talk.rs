@@ -94,6 +94,8 @@ pub(super) struct Pane {
     pub blocks: HashMap<u64, (u64, FocusHandle)>,
     /// Something was opened or folded at the end, which the list was at until then.
     held: bool,
+    /// Where what is open goes from and to.
+    pub spans: super::heads::Spans,
     /// A command was given: the last entry there was then, and when.
     given: Option<(u64, u64)>,
 }
@@ -112,6 +114,7 @@ impl Default for Pane {
             news: None,
             blocks: HashMap::new(),
             held: false,
+            spans: super::heads::Spans::default(),
             given: None,
         }
     }
@@ -458,6 +461,7 @@ impl Shell {
         let following = state.is_following_tail();
         self.mind_end(&state, window, cx);
         let entries = list(state.clone(), cx.processor(Self::entry)).size_full();
+        let head = store.with_state(|d| self.head(front, &d.in_view().chat, false, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -511,6 +515,7 @@ impl Shell {
                         entries,
                         cx,
                     ))
+                    .children(head)
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
                     .when(bare, |e| match item {
                         (0, _) => e.child(self.hello(&place, own, cx)),

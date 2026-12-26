@@ -1658,3 +1658,61 @@ fn a_long_session_stays_quick() {
     });
     assert!(slow.is_empty(), "{slow:?}");
 }
+
+#[test]
+fn what_is_open_closes_from_anywhere_in_it() {
+    let mut t = T::new();
+    t.on(bash("a", "cat long.txt"));
+    let long: String = (0..80).map(|n| format!("row {n}\n")).collect();
+    t.on(end("a", true, &long, 9));
+    t.on(Event::Answer {
+        text: "It is long.".into(),
+    });
+    let first = |t: &mut T| {
+        t.rows()
+            .join("\n")
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let open = |t: &mut T| {
+        t.s.fold(t.s.chat.entries.len() - 2);
+        t.s.up = 20;
+        t.rows().join("\n");
+    };
+    // Its first line stands over the rest, and a press on it folds that.
+    open(&mut t);
+    let head = first(&mut t);
+    assert!(
+        head.contains("$ cat long.txt") && head.contains("Esc closes"),
+        "{head}"
+    );
+    t.mouse(MouseEventKind::Down(LEFT), 5, 0);
+    t.mouse(MouseEventKind::Up(LEFT), 5, 0);
+    let seen = t.rows().join("\n");
+    assert!(
+        seen.contains("* Read long.txt  row 79") && !seen.contains("row 50"),
+        "{seen}"
+    );
+    // Escape does the same, with words in the message box too, and only then what it always does.
+    t.s.paste("and");
+    open(&mut t);
+    t.press(KeyCode::Esc);
+    assert!(!t.rows().join("\n").contains("row 50"));
+    assert_eq!((t.s.editor.text(), t.s.chat.hints()), ("and", false));
+    t.press(KeyCode::Esc);
+    assert!(t.s.chat.hints());
+    // While a turn runs it is that which Escape stops.
+    open(&mut t);
+    t.on(Event::Busy);
+    assert!(first(&mut t).contains("click closes"));
+    t.press(KeyCode::Esc);
+    assert!(t.rows().join("\n").contains("row 50"));
+    // Marking words in it folds nothing.
+    t.on(Event::Idle { aborted: false });
+    t.mouse(MouseEventKind::Down(LEFT), 3, 4);
+    t.mouse(MouseEventKind::Drag(LEFT), 9, 6);
+    t.mouse(MouseEventKind::Up(LEFT), 9, 6);
+    assert!(t.rows().join("\n").contains("row 50"));
+}

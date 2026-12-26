@@ -197,6 +197,7 @@ impl Shell {
                     list(state, entries).size_full(),
                     cx,
                 ))
+                .children(self.head(b.id, &b.chat, true, cx))
                 .child(bar);
             // What it has to say for a moment, or while it can't be asked anything.
             let says = b.chat.flashed().is_some() || b.chat.compacting;

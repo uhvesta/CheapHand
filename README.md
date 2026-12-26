@@ -93,6 +93,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
+| Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. A message that the model hadn't read yet goes along with your next one. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
@@ -138,7 +139,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | --- | --- |
 | **In the message box** |  |
 | Enter | Sends; Shift-Enter starts a line, Ctrl-Enter sends once the turn is over |
-| Esc | Stops the turn; twice it goes back to an earlier message |
+| Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it, and a click on it closes that too |
 | Up, Ctrl-R | Earlier messages, one by one or to search |
 | Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |
 | Ctrl-Shift-M | The model |

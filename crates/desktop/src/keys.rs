@@ -13,7 +13,7 @@ pub const KEYS: Keys = &[
             ),
             (
                 "Esc",
-                "stops the turn; twice it goes back to an earlier message",
+                "stops the turn, or closes what you opened; twice it goes back to an earlier message",
             ),
             ("Up, Ctrl-R", "earlier messages, one by one or to search"),
             (

@@ -125,6 +125,8 @@ pub(crate) enum Target {
     Size(usize),
     Answer(usize),
     Down,
+    /// The first line of an opened entry, which stays at the top while the rest is scrolled.
+    Head(usize),
     /// What is done with the pasted text that is open.
     PutIn,
     TakeOut,
@@ -245,6 +247,9 @@ impl Screen {
             question: asked(&self.chat),
         });
         let input = self.input;
+        if matches!(self.target(col, row), Some(Target::Head(_))) {
+            return;
+        }
         if row < self.page && self.total > 0 {
             let p = self.point(col, row);
             let unit = self.unit_of_press(col, row);
@@ -461,6 +466,7 @@ impl Screen {
                 }
             }
             Some(Target::Down) => self.up = 0,
+            Some(Target::Head(i)) => self.fold(i),
             Some(Target::PutIn) => self.chat.put_in(),
             Some(Target::TakeOut) => self.chat.take_out(),
             Some(Target::Close) => {

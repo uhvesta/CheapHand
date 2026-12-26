@@ -95,7 +95,7 @@ fn color_of(s: CallState, l: &Look) -> Hsla {
     }
 }
 
-fn picture_of(tool: &str) -> &'static str {
+pub(super) fn picture_of(tool: &str) -> &'static str {
     match tool {
         "read" => "file",
         "edit" | "write" => "pen",
@@ -213,12 +213,16 @@ impl Shell {
                 _ if near => 2.,
                 _ => 14.,
             };
+            let open = block && c.shown(at, false) == Shown::All;
+            let span = open.then(|| self.span(front, e.key)).flatten();
             let sought = self.panes.get(&front).and_then(|p| p.sought) == Some((e.key, part));
             let l = self.look;
             div()
                 .w_full()
                 .flex()
                 .justify_center()
+                .relative()
+                .children(span)
                 .child(
                     div()
                         .w_full()
@@ -503,13 +507,15 @@ impl Shell {
             let mut rows = Vec::new();
             for e in inner {
                 let open = e.open == Some(true);
-                rows.push(match &e.body {
+                let row = match &e.body {
                     Body::Pill(p) => self.pill_entry(talk, e, p, open, false, cx),
                     _ => {
                         let shown = if open { Shown::All } else { Shown::Line };
                         self.body(talk, e, shown, cx)
                     }
-                });
+                };
+                let span = open.then(|| self.span(talk, e.key)).flatten();
+                rows.push(div().relative().children(span).child(row));
             }
             body.children(rows)
         });

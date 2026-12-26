@@ -350,6 +350,15 @@ impl Entry {
         matches!(self.body, Body::Changed { .. })
     }
 
+    /// Whether it is the entry `key`, or a pill that holds that.
+    pub(crate) fn has(&self, key: u64) -> bool {
+        let held = match &self.body {
+            Body::Pill(p) => p.inner.as_deref().unwrap_or_default(),
+            _ => &[],
+        };
+        self.key == key || held.iter().any(|e| e.has(key))
+    }
+
     pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Self> {
         if self.key == key {
             return Some(self);

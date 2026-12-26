@@ -18,6 +18,7 @@ mod tree;
 mod unread;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use cheaphand_protocol::{
     AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, KindsView, McpServer,
@@ -320,6 +321,8 @@ pub struct Chat {
     pub(crate) sought: Option<(String, usize)>,
     /// A place or an entry that the front end is to bring into view. It takes them.
     pub found: Option<Found>,
+    /// What the user opened and didn't fold again, in that order.
+    unfolded: Vec<u64>,
     /// The error that the last turn ended with, and what helps.
     way: Option<(u64, Way)>,
     pub reveal: Option<usize>,
@@ -464,6 +467,7 @@ impl Chat {
             way: None,
             reveal: None,
             keys_help: Vec::new(),
+            unfolded: Vec::new(),
             has_page: false,
             effects: Vec::new(),
             keys: 0,
@@ -1356,10 +1360,56 @@ impl Chat {
         let open = self.shown(at, turned) != Shown::All;
         let e = &mut self.entries[at];
         e.open = Some(open);
+        let key = e.key;
+        self.opens(key, open);
         if open {
             self.want_diff(at);
             self.want_pill(at);
         }
+    }
+
+    fn opens(&mut self, key: u64, open: bool) {
+        self.unfolded.retain(|k| *k != key);
+        if open {
+            self.unfolded.push(key);
+        }
+    }
+
+    /// Whether Escape closes what the user opened, as there is nothing nearer that it is for.
+    pub fn escape_folds(&self) -> bool {
+        !(self.unfolded.is_empty()
+            || self.menu.is_some()
+            || self.opened_paste().is_some()
+            || self.finds()
+            || !self.questions.is_empty()
+            || self.busy
+            || self.compacting
+            || self.runs_own())
+    }
+
+    /// Whether the user opened the entry `at` itself.
+    pub fn user_opened(&self, at: usize) -> bool {
+        let e = self.entries.get(at);
+        e.is_some_and(|e| self.unfolded.contains(&e.key))
+    }
+
+    /// What Escape closes among the entries `seen`, which are in view: what is open in the one
+    /// whose first line is out of it, `within`, and else what was opened last. Answers with its
+    /// key and the entry that it is in.
+    pub fn to_fold(&self, seen: Range<usize>, within: Option<usize>) -> Option<(u64, usize)> {
+        if !self.escape_folds() {
+            return None;
+        }
+        let find = |among: Range<usize>| {
+            self.unfolded.iter().rev().find_map(|k| {
+                let mut among = among.clone();
+                let at = among.find(|at| self.entries.get(*at).is_some_and(|e| e.has(*k)))?;
+                Some((*k, at))
+            })
+        };
+        within
+            .and_then(|at| find(at..at + 1))
+            .or_else(|| find(seen))
     }
 
     /// Asks for what the pill at `at` holds, unless that is known.
@@ -1375,6 +1425,7 @@ impl Chat {
     /// Opens or folds something in a pill, which goes by its key alone.
     pub fn fold_inside(&mut self, key: u64) {
         let mut wants = None;
+        let mut opens = None;
         for e in &mut self.entries {
             if !matches!(e.body, Body::Pill(_)) || e.key == key {
                 continue;
@@ -1382,6 +1433,7 @@ impl Chat {
             if let Some(inner) = e.find_mut(key) {
                 let open = inner.open != Some(true);
                 inner.open = Some(open);
+                opens = Some(open);
                 if let Body::Pill(p) = &inner.body
                     && open
                     && p.inner.is_none()
@@ -1391,6 +1443,9 @@ impl Chat {
                 e.rev += 1;
                 break;
             }
+        }
+        if let Some(open) = opens {
+            self.opens(key, open);
         }
         if let Some(id) = wants {
             self.tell(Command::ReadPill { id });
@@ -1440,6 +1495,7 @@ impl Chat {
     /// The entries go with the rest again.
     pub fn unfold_all(&mut self) {
         self.thoughts = None;
+        self.unfolded.clear();
         for e in &mut self.entries {
             (e.open, e.apart) = (None, false);
         }

@@ -292,6 +292,9 @@ impl Both {
             let s = &p.screen;
             let idle = !s.chat.busy && s.chat.menu.is_none() && s.chat.questions.is_empty();
             if k.code == KeyCode::Esc && idle && s.editor.is_empty() && s.cursor.is_none() {
+                if self.front().close_opened() {
+                    return Act::Nothing;
+                }
                 self.close();
                 return Act::Nothing;
             }

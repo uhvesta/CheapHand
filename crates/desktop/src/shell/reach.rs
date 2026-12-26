@@ -217,7 +217,27 @@ impl Shell {
             sheet: self.store.with_state(|d| d.plan.sheet.is_some()),
             page,
         };
-        match nearest(open) {
+        let leave = nearest(open);
+        // What was opened in the conversation is nearer than all that Escape does to it.
+        let near = match leave {
+            Leave::Turn => true,
+            Leave::Place => at == At::Thing && !self.has_marked(window),
+            Leave::Beside => true,
+            _ => false,
+        };
+        if near {
+            let second = self
+                .store
+                .with_state(|d| d.in_view().beside.as_ref().map(|b| b.id));
+            let there = match self.block(window) {
+                Some((pane, _)) => second == Some(pane),
+                None => at == At::Beside,
+            };
+            if self.close_opened(there, window, cx) {
+                return;
+            }
+        }
+        match leave {
             Leave::Page if self.unmark_review(cx) => {}
             Leave::Ssh => self.answer_ssh(false, window, cx),
             Leave::Palette => self.send(Action::Palette(None), window, cx),

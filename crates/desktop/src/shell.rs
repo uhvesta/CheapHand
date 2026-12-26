@@ -9,6 +9,7 @@ mod copying;
 mod cut;
 mod editor;
 mod entries;
+mod heads;
 mod inbox;
 mod item;
 mod kinds;

@@ -4,7 +4,7 @@
 use cheaphand_view::{Body, Chat, Effect, Shown};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
-use ratatui_core::style::Color;
+use ratatui_core::style::{Color, Style};
 
 use crate::below::WARN;
 use crate::blocks::Drawn;
@@ -345,6 +345,34 @@ impl Screen {
         let moved = self.first_line_of(entry);
         self.up = (up + self.total + first).saturating_sub(total + moved);
         self.fresh = fresh;
+        // One that began further up was folded by the line that stood for its first one.
+        if first < self.top {
+            self.bring(moved, 0);
+        }
+    }
+
+    /// The entry that is open and begins above what is in view, and goes on in it.
+    fn within(&self) -> Option<usize> {
+        let (i, line) = self.entry_at(self.top)?;
+        let folds = self.chat.entries.get(i).is_some_and(|e| e.folds());
+        (line > 0 && folds && self.is_open(i)).then_some(i)
+    }
+
+    /// Folds what Escape closes, if there is something of that in view.
+    pub fn close_opened(&mut self) -> bool {
+        let end = (self.top + self.page).min(self.total).saturating_sub(1);
+        // An empty line is between two entries, and the one after it is the next one's.
+        let at = |n: usize| (n..=end).find_map(|n| self.entry_at(n)).map(|e| e.0);
+        let Some(first) = at(self.top) else {
+            return false;
+        };
+        let last = (self.top..=end).rev().find_map(|n| self.entry_at(n));
+        let last = last.map_or(first, |e| e.0);
+        let Some((_, at)) = self.chat.to_fold(first..last + 1, self.within()) else {
+            return false;
+        };
+        self.fold(at);
+        true
     }
 
     /// Whether all of an entry shows.
@@ -505,6 +533,7 @@ impl Screen {
             }
             y += 1;
         }
+        self.draw_head(buf);
         for l in &above {
             self.put(buf, y, l);
             y += 1;
@@ -611,6 +640,38 @@ impl Screen {
             }
             self.put(buf, y, changed.as_ref().unwrap_or(l));
         }
+    }
+
+    /// The first line of what is open stays at the top while the rest of it is read, so that it can
+    /// be closed from anywhere in it.
+    fn draw_head(&mut self, buf: &mut Buffer) {
+        let Some(i) = self.within().filter(|_| self.page > 2) else {
+            return;
+        };
+        let Some(head) = self.drawn[i].lines.first() else {
+            return;
+        };
+        let how = if self.chat.user_opened(i) && self.chat.escape_folds() {
+            "Esc closes"
+        } else {
+            "click closes"
+        };
+        let room = self.width.saturating_sub(how.len() + 3);
+        let [_, mut l, _] = head.cut(0, room);
+        l.add(
+            " ".repeat(self.width.saturating_sub(l.width() + how.len() + 1)),
+            QUIET,
+        );
+        l.add(how, QUIET);
+        l.add(" ", QUIET);
+        l.ground = Ground::Said;
+        buf.set_style(
+            Rect::new(buf.area.x, buf.area.y, buf.area.width, 1),
+            Style::reset(),
+        );
+        self.put(buf, 0, &l);
+        let hit = Hit::new(0, 0..self.width, Target::Head(i));
+        self.hits.push(hit);
     }
 
     /// The rows of the message box, with a line at their left in the color of how the session works.

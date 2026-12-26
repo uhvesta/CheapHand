@@ -41,7 +41,7 @@ const HELP: Keys = &[
         &[
             (
                 "Esc",
-                "stops the model, and twice goes back to an earlier message",
+                "stops the model, or closes what you opened; twice it goes back to an earlier message",
             ),
             (
                 "Shift-Tab",
@@ -195,6 +195,13 @@ impl Screen {
             return Act::Nothing;
         }
         match k.code {
+            // In vim's way it leaves the message first.
+            KeyCode::Esc
+                if (self.editor.is_empty() || self.chat.setting("editor_mode") != "vim")
+                    && self.close_opened() =>
+            {
+                return Act::Nothing;
+            }
             KeyCode::PageUp | KeyCode::PageDown => {
                 let page = self.page.saturating_sub(2).max(1);
                 self.scroll(page, k.code == KeyCode::PageUp);
