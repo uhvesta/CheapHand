@@ -865,3 +865,20 @@ fn files_changed_are_as_the_files_are() {
     s.click(1100., 97.);
     assert!(s.has_page());
 }
+
+#[test]
+fn how_to_begin_stays_under_a_word_about_the_folder() {
+    let mut s = Scene::ready();
+    let picks = |s: &mut Scene| {
+        s.click(720., 277.);
+        let is = s.has_palette();
+        s.press("escape");
+        is
+    };
+    assert!(picks(&mut s));
+    s.on(Event::Note {
+        text: "This folder's instructions and skills are not loaded, because it isn't trusted. Use /trust.".into(),
+    });
+    s.check("hello-untrusted");
+    assert!(picks(&mut s));
+}

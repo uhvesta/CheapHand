@@ -487,6 +487,20 @@ fn broken_file(why: &str) -> Option<String> {
     Some(why[from..at].to_owned() + "config.json")
 }
 
+/// Whether nothing was said yet, so that how to begin stands there. A short word about the folder
+/// goes over that where there is `room`.
+fn is_bare(c: &Chat, room: bool) -> bool {
+    let notes = c.entries.iter().filter(|e| !matches!(e.body, Body::Hello));
+    let mut long = 0;
+    for e in notes {
+        let Body::Note(t) = &e.body else {
+            return false;
+        };
+        long += t.chars().count() + 80 * t.matches('\n').count();
+    }
+    long == 0 || (long < 300 && room)
+}
+
 impl Shell {
     /// Scrolling up to the line that stands for what was said before a summary brings that.
     pub(super) fn reads_on(
@@ -515,12 +529,14 @@ impl Shell {
         let store = self.store.clone();
         let (front, place, own, bare, wrong, away, intent) = store.with_state(|d| {
             let c = &d.in_view().chat;
-            let bare = c.entries.iter().all(|e| matches!(e.body, Body::Hello));
             let own = c.own_folder();
             let place = own.clone().unwrap_or_else(|| c.place());
             let away = self.out_of_reach(d, cx);
             let wrong = trouble(&d.linked, &l);
             let intent = d.intent_in_view().cloned();
+            let begins = c.ready || c.session.is_empty();
+            let room = begins && intent.is_none() && self.high >= 640.;
+            let bare = is_bare(c, room);
             (d.front, place, own.is_some(), bare, wrong, away, intent)
         });
         let pane = self.panes.entry(front).or_default();
