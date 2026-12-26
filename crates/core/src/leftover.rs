@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
+use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::store::now_ms;
 
@@ -38,12 +38,8 @@ pub fn end_leftovers(home: &Path) {
         let text = fs::read_to_string(note.path()).unwrap_or_default();
         let (owner, since) = text.split_once(' ').unwrap_or_default();
         // `cheaphand -p` has no server, and its commands are its own.
-        if owner
-            .parse()
-            .ok()
-            .and_then(Pid::from_raw)
-            .is_some_and(|p| test_kill_process(p).is_ok())
-        {
+        let owner = owner.parse().ok().and_then(Pid::from_raw);
+        if owner.is_some_and(|p| age(p).is_some()) {
             continue;
         }
         if let (Some(group), Ok(since)) = (group.and_then(Pid::from_raw), since.parse::<u64>())
@@ -57,11 +53,15 @@ pub fn end_leftovers(home: &Path) {
     }
 }
 
+/// How long a process runs already. One that ended has no age, though nobody asked how it did.
 #[cfg(target_os = "linux")]
 fn age(pid: Pid) -> Option<Duration> {
     let stat = fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).ok()?;
     // Its name is in brackets and may hold anything.
     let (_, fields) = stat.rsplit_once(')')?;
+    if fields.trim_start().starts_with('Z') {
+        return None;
+    }
     let ticks: f64 = fields.split_whitespace().nth(19)?.parse().ok()?;
     let up = fs::read_to_string("/proc/uptime").ok()?;
     let up: f64 = up.split_whitespace().next()?.parse().ok()?;
@@ -72,15 +72,24 @@ fn age(pid: Pid) -> Option<Duration> {
 #[cfg(not(target_os = "linux"))]
 fn age(pid: Pid) -> Option<Duration> {
     let mut ps = std::process::Command::new("ps");
-    ps.args(["-o", "etime=", "-p", &pid.as_raw_nonzero().to_string()]);
+    ps.args([
+        "-o",
+        "stat=,etime=",
+        "-p",
+        &pid.as_raw_nonzero().to_string(),
+    ]);
     let told = ps.output().ok().filter(|o| o.status.success())?;
     age_of(&String::from_utf8_lossy(&told.stdout))
 }
 
-/// How `ps` writes an age: `[[days-]hours:]minutes:seconds`.
+/// Reads what `ps` says: a state, and an age as `[[days-]hours:]minutes:seconds`.
 #[cfg(any(test, not(target_os = "linux")))]
 fn age_of(told: &str) -> Option<Duration> {
-    let (days, rest) = told.trim().split_once('-').unwrap_or(("0", told.trim()));
+    let (state, age) = told.trim().split_once(' ')?;
+    if state.starts_with('Z') {
+        return None;
+    }
+    let (days, rest) = age.trim().split_once('-').unwrap_or(("0", age.trim()));
     let days = days.parse::<u64>().ok()?;
     let secs = rest
         .split(':')
@@ -106,8 +115,12 @@ mod tests {
         end_leftovers(t.path());
         assert!(left.try_wait().unwrap().is_none(), "its owner is there");
         let note = t.path().join("running").join(left.id().to_string());
-        // No process has this number.
-        fs::write(&note, format!("{} {}", i32::MAX, now_ms())).unwrap();
+        // Its owner ended, though nobody asked how.
+        let mut owner = std::process::Command::new("true").spawn().unwrap();
+        while age(Pid::from_child(&owner)).is_some() {
+            std::thread::yield_now();
+        }
+        fs::write(&note, format!("{} {}", owner.id(), now_ms())).unwrap();
         drop(AtWork::new(t.path(), done.id()));
         // One with the number of a command from long ago.
         let old = t.path().join("running").join(other.id().to_string());
@@ -115,6 +128,7 @@ mod tests {
         fs::write(t.path().join("running/x"), "").unwrap();
         end_leftovers(t.path());
         assert!(!left.wait().unwrap().success());
+        owner.wait().unwrap();
         for c in [&mut other, &mut done] {
             assert!(c.try_wait().unwrap().is_none());
             c.kill().unwrap();
@@ -126,12 +140,12 @@ mod tests {
     #[test]
     fn the_age_of_a_process_is_read() {
         for (told, secs) in [
-            ("00:05\n", 5),
-            ("  01:02:03", 3723),
-            ("2-00:00:01", 172_801),
+            ("Ss 00:05\n", 5),
+            ("S  01:02:03", 3723),
+            ("R+ 2-00:00:01", 172_801),
         ] {
             assert_eq!(age_of(told), Some(Duration::from_secs(secs)));
         }
-        assert_eq!(age_of(""), None);
+        assert_eq!((age_of(""), age_of("Z 00:05")), (None, None));
     }
 }
