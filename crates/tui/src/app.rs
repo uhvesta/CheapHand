@@ -65,6 +65,8 @@ pub struct Start {
     pub resume: String,
     /// The first message, or empty. It may be a slash command.
     pub message: String,
+    /// How a time, in milliseconds of Unix time, is written on this machine.
+    pub clock: fn(u64) -> String,
     /// `dark` or `light`; anything else goes by the terminal's background.
     pub theme: String,
     /// It has a background of its own, and not the terminal's.
@@ -316,6 +318,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     give(theme.backdrop())?;
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
+    chat.clock = Some(st.clock);
     let said = history_of(&st.home, &mut chat);
     chat.keys_help = help();
     chat.open(&st.resume);
@@ -652,6 +655,7 @@ impl App {
         chat.host = short(to);
         chat.now = old.now;
         chat.settings = old.settings.clone();
+        chat.clock = Some(self.st.clock);
         chat.keys_help = help();
         self.said = history_of(&self.st.home, &mut chat);
         chat.go_on_telling(old);

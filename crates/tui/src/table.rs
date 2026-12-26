@@ -157,6 +157,7 @@ pub(crate) fn table(
         caret: None,
         field: None,
         keys: m.keys(),
+        framed: None,
     };
     let items = m.shown();
     let mut l = Line::of(m.title.as_str(), TEXT.bold());

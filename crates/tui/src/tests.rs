@@ -2,9 +2,9 @@
 //! [`crate::kept`] writes anew after a change that is meant.
 
 use cheaphand_protocol::{
-    AgentMode, AgentUse, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo,
-    ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse, SettingKind, SettingView,
-    SettingsView, Spending, Tally, Waits, Way,
+    AgentMode, AgentUse, Choice, ContextPart, Event, Field, FieldKind, FileChange, GoalState,
+    Happened, ModelInfo, ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse,
+    SettingKind, SettingView, SettingsView, Spending, Tally, Waits, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect, Next};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -447,21 +447,12 @@ fn what_cant_be_seen_takes_no_answer() {
 #[test]
 fn a_question_of_the_models() {
     let mut t = T::new();
-    let choice = |label: &str, about: &str| Choice {
-        label: label.into(),
-        about: about.into(),
-    };
-    t.all([
-        Event::Busy,
-        Event::Question {
-            id: "q".into(),
-            text: "Which database should the shop use?".into(),
-            choices: vec![
-                choice("SQLite", "one file, nothing to run"),
-                choice("Postgres", "for more than one server"),
-            ],
-        },
-    ]);
+    let choices = [
+        Choice::new("SQLite", "one file, nothing to run"),
+        Choice::new("Postgres", "for more than one server"),
+    ];
+    let text = "Which database should the shop use?";
+    t.all([Event::Busy, Event::question("q", text, choices)]);
     t.check("a question");
     t.s.chat.now += 1000;
     t.press(KeyCode::Char('3'));
@@ -471,6 +462,94 @@ fn a_question_of_the_models() {
     t.press(KeyCode::Enter);
     assert_eq!(t.asked.last().unwrap().1["text"], "Postgres");
     assert_eq!(t.s.editor.text(), "");
+}
+
+/// Three at once, with a tab for each; and a form of an MCP server, which has other fields too.
+#[test]
+fn several_questions_at_once() {
+    let mut t = T::new();
+    let field = |title: &str, about: &str, choices: &[&str]| Field {
+        key: title.into(),
+        title: title.into(),
+        about: about.into(),
+        choices: choices.iter().map(|c| Choice::new(*c, "")).collect(),
+        own: true,
+        ..Field::default()
+    };
+    let ask = |text: &str, server: &str, fields: Vec<Field>| Event::Question {
+        id: "q".into(),
+        text: text.into(),
+        choices: Vec::new(),
+        fields,
+        server: server.into(),
+    };
+    let pay = Field {
+        kind: FieldKind::Several,
+        ..field("Payments", "Which does it take?", &["Card", "Cash"])
+    };
+    let three = vec![
+        field(
+            "Database",
+            "Where are orders kept?",
+            &["SQLite", "Postgres"],
+        ),
+        pay,
+        field("Name", "What do customers call it?", &[]),
+    ];
+    let start = Event::ToolStart {
+        id: "q".into(),
+        tool: "ask".into(),
+        args: "Three things before I begin.".into(),
+    };
+    t.all([
+        Event::Busy,
+        start,
+        ask("Three things before I begin.", "", three),
+    ]);
+    t.s.chat.now += 4000;
+    t.check("several questions, the first");
+    t.press(KeyCode::Down);
+    t.press(KeyCode::Enter);
+    t.press(KeyCode::Char(' '));
+    t.write("Vouchers");
+    t.check("several questions, more than one picked");
+    t.press(KeyCode::Tab);
+    t.write("Corner shop");
+    // Back to the first by a click on its tab, where the pick still is.
+    let row = t.row_with("Payments");
+    t.click(3, row);
+    t.check("several questions, back at the first");
+    t.press(KeyCode::BackTab);
+    t.press(KeyCode::Enter);
+    let want = json!({"Database": ["Postgres"], "Payments": ["Card", "Vouchers"], "Name": ["Corner shop"]});
+    assert_eq!(t.asked.last().unwrap().1["filled"], want);
+    t.on(Event::ToolEnd {
+        id: "q".into(),
+        ok: true,
+        output:
+            "The user answered:\nDatabase: Postgres\nPayments: Card, Vouchers\nName: Corner shop"
+                .into(),
+        ms: 0,
+    });
+    t.check("several questions, answered");
+
+    let count = Field {
+        kind: FieldKind::Whole,
+        own: false,
+        must: true,
+        least: Some(1.into()),
+        most: Some(5.into()),
+        ..field("Tills", "", &[])
+    };
+    t.on(ask("How big is it?", "shop", vec![count]));
+    t.s.chat.now += 1000;
+    t.write("9");
+    t.press(KeyCode::Enter);
+    t.check("a form of a server, with a number that doesn't fit");
+    // Ctrl-D declines, and doesn't leave.
+    t.ctrl('d');
+    assert_eq!(t.asked.last().unwrap().1["how"], "decline");
+    assert!(t.s.chat.questions.is_empty());
 }
 
 #[test]

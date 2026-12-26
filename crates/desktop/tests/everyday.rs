@@ -8,7 +8,7 @@ mod scene;
 use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_desktop::world::Link;
-use cheaphand_protocol::{Event, Happened, ModelInfo};
+use cheaphand_protocol::{Choice, Event, Field, FieldKind, Happened, ModelInfo};
 use scene::{HOUR, S, Scene, answer, delta, done, file, permission, session, start, user, wide};
 use serde_json::{Value, json};
 
@@ -98,6 +98,110 @@ fn a_digit_answers_and_no_letter_does() {
         (&json!("always"), &json!("project"))
     );
     assert_eq!(last(&s, "session.prompt")["text"], "then push");
+}
+
+/// Three things that the agent asks at once.
+fn asks_three(s: &mut Scene, id: &str) {
+    let of = |all: &[(&str, &str)]| all.iter().map(|(l, a)| Choice::new(*l, *a)).collect();
+    let fields = vec![
+        Field {
+            key: "1".into(),
+            title: "Database".into(),
+            about: "Where should the orders be kept?".into(),
+            choices: of(&[
+                ("SQLite", "one file, nothing to run"),
+                ("PostgreSQL", "for more than one server"),
+            ]),
+            own: true,
+            ..Field::default()
+        },
+        Field {
+            key: "2".into(),
+            title: "Payments".into(),
+            about: "Which ways to pay does it take?".into(),
+            kind: FieldKind::Several,
+            choices: of(&[("Card", ""), ("Invoice", ""), ("Cash", "")]),
+            own: true,
+            ..Field::default()
+        },
+        Field {
+            key: "3".into(),
+            title: "Name".into(),
+            about: "What is the shop called?".into(),
+            ..Field::default()
+        },
+    ];
+    s.all([
+        user("Set up the shop"),
+        Event::Busy,
+        Event::Question {
+            id: id.into(),
+            text: "Three things about the shop before I begin.".into(),
+            choices: Vec::new(),
+            fields,
+            server: String::new(),
+        },
+    ]);
+    s.pass(1_000);
+}
+
+#[test]
+fn several_questions_at_once() {
+    let mut s = Scene::ready();
+    asks_three(&mut s, "q1");
+    s.check("asked-three");
+    // Enter goes on to the next, and Shift-Tab back to what was picked.
+    s.press("down enter");
+    s.press("shift-tab");
+    s.press("tab");
+    s.press("space down down space down");
+    s.write("Vouchers");
+    s.check("asked-several");
+    // A click on a tab goes there, and what is written stays on its page.
+    press(&mut s, "page-0");
+    assert_eq!(s.drafts().0, "");
+    press(&mut s, "page-1");
+    assert_eq!(s.drafts().0, "Vouchers");
+    s.press("enter");
+    s.write("Corner shop");
+    assert!(s.asked("session.reply").is_empty());
+    s.press("enter");
+    let a = last(&s, "session.reply");
+    assert_eq!(
+        a["filled"],
+        json!({"1": ["PostgreSQL"], "2": ["Card", "Cash", "Vouchers"], "3": ["Corner shop"]})
+    );
+    assert_eq!(s.drafts().0, "");
+    s.on(Event::Idle { aborted: false });
+
+    // To decline and to cancel are two things, and the turn goes on after either.
+    for (n, (key, how)) in [("ctrl-d", "decline"), ("escape", "cancel")]
+        .into_iter()
+        .enumerate()
+    {
+        asks_three(&mut s, &format!("no{n}"));
+        s.press(key);
+        assert_eq!(last(&s, "session.reply")["how"], how);
+        s.on(Event::Idle { aborted: false });
+    }
+    assert!(s.asked("session.abort").is_empty());
+}
+
+#[test]
+fn one_question_is_a_list() {
+    let mut s = Scene::sized(1180., 760., "light").readied();
+    let all = ["1", "2", "3", "4", "5"].map(|n| Choice::new(n, ""));
+    s.all([
+        user("Ask me for a number"),
+        Event::Busy,
+        Event::question("q", "Pick a number from 1 to 5.", all),
+    ]);
+    s.pass(1_000);
+    s.press("down down");
+    s.check("asked-one");
+    s.press("enter");
+    let a = last(&s, "session.reply");
+    assert_eq!((&a["text"], &a["how"]), (&json!("3"), &Value::Null));
 }
 
 #[test]

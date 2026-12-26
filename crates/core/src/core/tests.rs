@@ -1,6 +1,6 @@
 //! The core driven with plain data, as the runtime and a user would.
 
-use cheaphand_protocol::{Decision, GoalState, Way};
+use cheaphand_protocol::{Decision, Field, FieldKind, Filled, GoalState, Way};
 
 use super::*;
 use crate::between::conversation_path;
@@ -905,10 +905,7 @@ fn the_model_can_ask_the_user_but_not_on_autopilot() {
     assert!(
         matches!(p.last(|e| matches!(e, Event::Question { .. })), Event::Question { choices, .. } if choices.len() == 2 && choices[1].about == "better")
     );
-    p.tell(Command::Reply {
-        id: "1".into(),
-        text: "a".into(),
-    });
+    p.tell(Command::reply("1", "a"));
     assert_eq!(
         p.fx.results,
         [("1".into(), "The user answered: a".into(), true)]
@@ -918,6 +915,173 @@ fn the_model_can_ask_the_user_but_not_on_autopilot() {
     });
     ask(&mut p, "2");
     assert!(p.fx.results[0].1.starts_with("Nobody is there"));
+}
+
+fn fill(all: &[(&str, &[&str])]) -> Filled {
+    let one = |(key, values): &(&str, &[&str])| {
+        let values = values.iter().map(|v| (*v).to_owned()).collect();
+        ((*key).to_owned(), values)
+    };
+    all.iter().map(one).collect()
+}
+
+fn fields(p: &Play) -> Vec<Field> {
+    match p.last(|e| matches!(e, Event::Question { .. })) {
+        Event::Question { fields, .. } => fields.clone(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn the_model_can_ask_several_things_at_once() {
+    let mut p = Play::new(|_| {});
+    let ask = |p: &mut Play, call: &str, args: Value| {
+        p.event(
+            "external_tool.requested",
+            json!({"toolCallId": call, "toolName": "ask", "arguments": args}),
+        )
+    };
+    let reply = |p: &mut Play, id: &str, filled: Filled, how: Reaction| {
+        p.tell(Command::Reply {
+            id: id.into(),
+            text: String::new(),
+            filled,
+            how,
+        });
+        p.fx.results.pop().unwrap().1
+    };
+    p.say("go");
+    p.turn("go");
+    let three = json!({"question": "Three things", "questions": [
+        {"title": "Database", "question": "Which one?", "choices": ["SQLite", "Postgres"]},
+        {"question": "Which ways to pay?", "choices": ["Card", "Cash"], "pickMany": true},
+        {"title": "Name", "question": "What is it called?"},
+    ]});
+    ask(&mut p, "1", three.clone());
+    let all = fields(&p);
+    let titles: Vec<_> = all.iter().map(|f| f.title.as_str()).collect();
+    assert_eq!(titles, ["Database", "Question 2", "Name"]);
+    assert_eq!(all[1].kind, FieldKind::Several);
+    assert!(all.iter().all(|f| f.own && !f.must));
+    let filled = fill(&[("1", &["Postgres"]), ("2", &["Card", "Cash", "Barter"])]);
+    assert_eq!(
+        reply(&mut p, "1", filled, Reaction::Answer),
+        "The user answered:\nDatabase: Postgres\nQuestion 2: Card, Cash, Barter\nName: no answer"
+    );
+    // The two ways to give none are not the same.
+    ask(&mut p, "2", three.clone());
+    let declined = reply(&mut p, "2", Filled::new(), Reaction::Decline);
+    ask(&mut p, "3", three.clone());
+    let cancelled = reply(&mut p, "3", Filled::new(), Reaction::Cancel);
+    assert!(declined.contains("doesn't want to answer") && cancelled.contains("cancelled"));
+    // Words alone, from where the fields don't show.
+    ask(&mut p, "4", three);
+    p.tell(Command::reply("4", "All as you like"));
+    assert_eq!(p.fx.results[0].1, "The user answered: All as you like");
+    // One in a list is a question like any other.
+    ask(
+        &mut p,
+        "5",
+        json!({"questions": [{"title": "Pay", "question": "Which ways?", "choices": ["Card", "Cash"], "pickMany": true}]}),
+    );
+    assert!(
+        matches!(p.last(|e| matches!(e, Event::Question { .. })), Event::Question { text, .. } if text == "Which ways?")
+    );
+    assert_eq!(fields(&p).len(), 1);
+    let filled = fill(&[("1", &["Card", "Cash"])]);
+    assert_eq!(
+        reply(&mut p, "5", filled, Reaction::Answer),
+        "The user answered: Card, Cash"
+    );
+    // Without a word on all of them, each stands for itself. With no question at all it is told so.
+    ask(
+        &mut p,
+        "6",
+        json!({"questions": ["Which one?", {"title": "Name", "question": "And its name?"}]}),
+    );
+    assert_eq!(fields(&p)[0].about, "Which one?");
+    reply(&mut p, "6", Filled::new(), Reaction::Cancel);
+    ask(&mut p, "7", json!({"questions": []}));
+    assert!(!p.fx.results.pop().unwrap().2);
+}
+
+#[test]
+fn a_server_gets_what_its_form_asks_for() {
+    let mut p = Play::new(|_| {});
+    let schema = json!({"type": "object", "required": ["db", "count"], "properties": {
+        "db": {"type": "string", "title": "Database", "oneOf": [{"const": "pg", "title": "Postgres"}, {"const": "lite", "title": "SQLite"}]},
+        "pay": {"type": "array", "items": {"type": "string", "enum": ["card", "cash"]}, "maxItems": 1, "default": ["card"]},
+        "live": {"type": "boolean", "description": "Is it?", "default": true},
+        "count": {"type": "integer", "minimum": 1, "maximum": 5},
+        "vat": {"type": "number"},
+        "size": {"type": "string", "enum": ["s", "l"], "enumNames": ["Small", "Large"]},
+        "mail": {"type": "string", "format": "email"},
+    }});
+    let ask = |p: &mut Play, id: &str| {
+        p.event("elicitation.requested", json!({"requestId": id, "elicitationSource": "shop", "message": "About it", "requestedSchema": schema}))
+    };
+    let reply = |id: &str, filled, how| Command::Reply {
+        id: id.into(),
+        text: String::new(),
+        filled,
+        how,
+    };
+    p.say("go");
+    p.turn("go");
+    ask(&mut p, "1");
+    let all = fields(&p);
+    let keys: Vec<_> = all.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["db", "pay", "live", "count", "vat", "size", "mail"]);
+    assert_eq!(all[0].choices[0].given(), "pg");
+    assert_eq!(
+        (all[2].preset[0].as_str(), all[2].kind),
+        ("true", FieldKind::YesNo)
+    );
+    assert_eq!(all[5].choices[1].label, "Large");
+    assert!(all[0].must && !all[1].must && !all[0].own);
+
+    // What doesn't fit doesn't go out, and the question stays.
+    let wrong = fill(&[("db", &["pg"]), ("count", &["9"])]);
+    p.tell(reply("1", wrong, Reaction::Answer));
+    assert!(p.fx.filled.is_empty() && p.core.asks_user("1"));
+    let right = fill(&[
+        ("db", &["pg"]),
+        ("pay", &["cash"]),
+        ("live", &["false"]),
+        ("count", &["3"]),
+        ("vat", &["7.5"]),
+        ("size", &["l"]),
+    ]);
+    p.tell(reply("1", right, Reaction::Answer));
+    let content =
+        json!({"db": "pg", "pay": ["cash"], "live": false, "count": 3, "vat": 7.5, "size": "l"});
+    assert_eq!(p.fx.filled, [("1".into(), Reaction::Answer, Some(content))]);
+    for how in [Reaction::Decline, Reaction::Cancel] {
+        ask(&mut p, "2");
+        p.tell(reply("2", Filled::new(), how));
+        assert_eq!(p.fx.filled, [("2".into(), how, None)]);
+    }
+    // One that the server gave up goes away, and nobody is asked on autopilot.
+    ask(&mut p, "3");
+    p.event("elicitation.completed", json!({"requestId": "3"}));
+    assert!(!p.core.asks_user("3"));
+    p.tell(Command::Mode {
+        mode: AgentMode::Autopilot,
+    });
+    ask(&mut p, "4");
+    assert_eq!(p.fx.filled, [("4".into(), Reaction::Cancel, None)]);
+}
+
+#[test]
+fn a_server_can_ask_to_open_a_page_or_for_a_yes() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.turn("go");
+    p.event("elicitation.requested", json!({"requestId": "1", "elicitationSource": "shop", "message": "Sign in", "mode": "url", "url": "https://shop.test/in"}));
+    assert_eq!(fields(&p)[0].about, "https://shop.test/in");
+    let label = fields(&p)[0].choices[0].label.clone();
+    p.tell(Command::reply("1", label));
+    assert_eq!(p.fx.filled, [("1".into(), Reaction::Answer, None)]);
 }
 
 #[test]

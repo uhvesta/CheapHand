@@ -10,7 +10,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Autopilot | Yes | `/autopilot`, `--autopilot`, Shift-Tab: goes on until it is done, blocked, at its limit or out of credits. The model says so in a word; it needs no tool for it |
 | Plan mode | Yes | `/plan`, `--plan`: what may change something is asked about; the plan is carried out in chat or autopilot, or changed by words. `plan_model` plans with another model |
 | Steering, queueing, interrupting | Yes | A message reaches the model at its next step, Ctrl-Q keeps it for the end, Esc stops |
-| Questions with choices | Yes | The `ask` tool; `questions: false` takes it away |
+| Questions with choices | Yes | The `ask` tool, for one or several at once, with one answer or a few to pick; `questions: false` takes it away. MCP servers ask with a form of their own (elicitation), whose fields can be words, numbers, yes or no and choices. To decline and to cancel are two answers |
 | Side question | Yes | `/btw`, and `/side` for a chat that is kept beside the session. It gets the end of the conversation and the path of the whole of it. Another model for one or, with `side_model`, for all; `/clear` and `/compact` by itself; the earlier ones are kept and found again |
 | Intent | Yes | `/intent`: found out in a chat beside the session, made a spec by a skill when the user says so, then pinned: said once, put back word for word after a summary, given to sub-agents |
 | Questions on a change | Yes | `@ask WHY` in a comment on a line, in the review of the desktop app or in review-base: another chat with its own model answers in the thread. Prompt, tools and model of each kind of chat, for each model, in the settings, and [kinds of your own](profiles.md#other-kinds-of-chats) |

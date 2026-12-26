@@ -1,5 +1,6 @@
 //! An MCP server over standard streams with one tool, `add`, and with as many more as its first
-//! argument says. It dies of 13, and never answers to 14.
+//! argument says. It dies of 13, never answers to 14, and to 15 it asks the user for a few things
+//! and tells what it got.
 
 use std::env::args;
 use std::io::{BufRead, Write, stdin, stdout};
@@ -42,12 +43,57 @@ fn answer(m: &Value) -> Value {
     }
 }
 
+/// What is asked of the user, with a field of each kind.
+fn form() -> Value {
+    json!({
+        "message": "How are the sums to be made?",
+        "requestedSchema": {
+            "type": "object",
+            "required": ["way", "digits"],
+            "properties": {
+                "way": {"type": "string", "title": "Way", "description": "How halves are rounded", "oneOf": [{"const": "up", "title": "Up"}, {"const": "even", "title": "To the even digit"}]},
+                "of": {"type": "array", "title": "Numbers", "items": {"type": "string", "enum": ["Whole", "Broken", "Negative"]}, "default": ["Whole"]},
+                "exact": {"type": "boolean", "title": "Exact", "default": true},
+                "digits": {"type": "integer", "title": "Digits", "minimum": 0, "maximum": 9},
+                "name": {"type": "string", "title": "Name", "description": "What the sums are called"},
+            },
+        },
+    })
+}
+
 fn main() {
-    for line in stdin().lock().lines().map_while(Result::ok) {
+    let mut lines = stdin().lock().lines().map_while(Result::ok);
+    while let Some(line) = lines.next() {
         let m: Value = serde_json::from_str(&line).unwrap_or_default();
         match m["params"]["arguments"]["a"].as_i64() {
             Some(13) => return,
             Some(14) => continue,
+            Some(15) => {
+                println!(
+                    "{}",
+                    json!({"jsonrpc": "2.0", "id": "form", "method": "elicitation/create", "params": form()})
+                );
+                let _ = stdout().flush();
+                let parsed = |l: String| serde_json::from_str::<Value>(&l).unwrap_or_default();
+                let Some(got) = lines.by_ref().map(parsed).find(|m| m["id"] == "form") else {
+                    return;
+                };
+                let text = format!(
+                    "got {}",
+                    if got["error"].is_null() {
+                        &got["result"]
+                    } else {
+                        &got["error"]
+                    }
+                );
+                let result = json!({"content": [{"type": "text", "text": text}]});
+                println!(
+                    "{}",
+                    json!({"jsonrpc": "2.0", "id": m["id"], "result": result})
+                );
+                let _ = stdout().flush();
+                continue;
+            }
             _ => {}
         }
         if !m["id"].is_null() {

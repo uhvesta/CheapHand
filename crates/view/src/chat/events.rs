@@ -5,6 +5,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_text::{count, first_line, plural};
 
+use super::form::Form;
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
 use crate::brief::short;
@@ -291,6 +292,7 @@ impl Chat {
                     Asked {
                         id: question,
                         agent: Some(id.to_owned()),
+                        since: 0,
                         subject: Subject::Permission {
                             call,
                             tool: tool.clone(),
@@ -312,19 +314,24 @@ impl Chat {
                 id: q,
                 text,
                 choices,
+                fields,
+                server,
             } => {
                 let subject = Subject::Question {
-                    text: text.clone(),
-                    choices,
+                    text,
+                    server,
+                    form: Form::of(choices, fields),
                 };
+                let said = subject.in_a_line();
                 let agent = Some(id.to_owned());
                 self.asked(
                     Asked {
                         id: q,
                         agent,
                         subject,
+                        since: 0,
                     },
-                    &text,
+                    &said,
                 );
             }
             Event::Answered { id, .. } => self.questions.retain(|q| q.id != id),
@@ -497,6 +504,14 @@ impl Chat {
                     self.add(Body::User(text));
                 }
             }
+            Event::Sent { at } => {
+                let mut back = self.entries.iter_mut().rev();
+                let said = back.find(|e| matches!(e.body, Body::User(_)));
+                if let (Some(e), Some(clock)) = (said, self.clock) {
+                    e.sent = clock(at);
+                    e.rev += 1;
+                }
+            }
             Event::Waits => {
                 let mut back = self.entries.iter_mut().rev();
                 if let Some(e) = back.find(|e| matches!(e.body, Body::User(_))) {
@@ -577,7 +592,10 @@ impl Chat {
                         };
                         c.output = output;
                     }
-                    c.ms = ms;
+                    // How long the user took is known already.
+                    if c.tool != "ask" || ms > 0 {
+                        c.ms = ms;
+                    }
                 });
             }
             Event::Permission {
@@ -603,23 +621,33 @@ impl Chat {
                         id,
                         agent: None,
                         subject,
+                        since: 0,
                     },
                     &said,
                 );
             }
             Event::Settled { id, allowed } => self.settled(&id, allowed),
-            Event::Question { id, text, choices } => {
+            Event::Question {
+                id,
+                text,
+                choices,
+                fields,
+                server,
+            } => {
                 let subject = Subject::Question {
-                    text: text.clone(),
-                    choices,
+                    text,
+                    server,
+                    form: Form::of(choices, fields),
                 };
+                let said = subject.in_a_line();
                 self.asked(
                     Asked {
                         id,
                         agent: None,
                         subject,
+                        since: 0,
                     },
-                    &text,
+                    &said,
                 );
             }
             Event::Answered { id, .. } => drop(self.take_question(&id)),

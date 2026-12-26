@@ -263,6 +263,15 @@ pub enum Do {
         at: usize,
         scope: usize,
     },
+    /// The next of several questions that are asked at once, or the one before.
+    TurnPage {
+        back: bool,
+    },
+    GoToPage(usize),
+    /// Ticks the chosen answer, where several can be.
+    Tick,
+    /// Gives no answer, and says so.
+    Decline,
     /// Opens or folds the entry with this key.
     Fold(u64),
     NextMode,
@@ -2646,9 +2655,14 @@ impl Desking {
             Do::Answer(at) => {
                 c.answer(at);
             }
-            Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
-                at_question(c, &it);
-            }
+            Do::StepAnswer { .. }
+            | Do::Amend
+            | Do::TurnAnswer { .. }
+            | Do::SetScope { .. }
+            | Do::TurnPage { .. }
+            | Do::GoToPage(_)
+            | Do::Tick
+            | Do::Decline => at_question(c, &it),
             Do::Fold(key) => {
                 if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                     c.fold(at, false);
@@ -2657,7 +2671,7 @@ impl Desking {
                 }
             }
             Do::NextMode if c.answers_now() => {
-                if !c.allow_edits() {
+                if !c.turn_page(true) && !c.allow_edits() {
                     c.step_answer(true);
                 }
             }
@@ -2734,13 +2748,19 @@ fn at_menu(c: &mut Chat, it: Do) {
     }
 }
 
-/// Does something with the question in view, which waits on.
+/// Does something with the question in view.
 fn at_question(c: &mut Chat, it: &Do) {
     match *it {
         Do::StepAnswer { back } => c.step_answer(back),
+        // Tab and the arrows go from one question to the next, where several are asked at once.
+        Do::Amend if c.turn_page(false) => {}
         Do::Amend => c.amend(),
-        Do::TurnAnswer { back } => drop(c.turn_answer(back)),
+        Do::TurnAnswer { back } => drop(c.turn_page(back) || c.turn_answer(back)),
         Do::SetScope { at, scope } => c.set_scope(at, scope),
+        Do::TurnPage { back } => drop(c.turn_page(back)),
+        Do::GoToPage(at) => c.go_to_page(at),
+        Do::Tick => drop(c.tick_answer()),
+        Do::Decline => drop(c.decline()),
         _ => {}
     }
 }
@@ -2811,9 +2831,14 @@ fn do_beside(t: &mut Talk, it: Do) {
             c.complete();
             b.refill += 1;
         }
-        Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
-            at_question(c, &it);
-        }
+        Do::StepAnswer { .. }
+        | Do::Amend
+        | Do::TurnAnswer { .. }
+        | Do::SetScope { .. }
+        | Do::TurnPage { .. }
+        | Do::GoToPage(_)
+        | Do::Tick
+        | Do::Decline => at_question(c, &it),
         Do::PickAt(_) => {
             at_menu(c, it);
             c.choose();

@@ -229,10 +229,12 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             }),
             &["task"],
         ),
+        // What a question has stands in words, since a schema of it costs three times as much with
+        // every request. One that is given without the list is understood as well.
         (_, Doer::Ask) => (
             prompt::ASK,
-            json!({"question": text(), "choices": {"type": "array", "items": text()}}),
-            &["question"],
+            json!({"questions": {"type": "array", "items": {"type": "object"}, "description": "each {title, question, choices, pickMany}"}}),
+            &[],
         ),
         (_, Doer::Sessions) => {
             let said = |what| json!({"type": "string", "description": what});

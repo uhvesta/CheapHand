@@ -94,7 +94,7 @@ pub use spaces::{
     drop_empty_space, losses, make_named_space, make_space, remove_space, space_of, spaces_left,
 };
 pub use store::{
-    HANDED, Origin, SessionInfo, drop_session, edit_session, list_sessions, load_about,
+    HANDED, Origin, SessionInfo, clock, drop_session, edit_session, list_sessions, load_about,
     load_session, log_path, notes_path, now_ms, open_log, put_beside, save_about, session_dir,
     sessions_beside, sweep_output, time_of, write_session,
 };

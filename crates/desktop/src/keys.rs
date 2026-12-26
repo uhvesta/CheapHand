@@ -38,6 +38,10 @@ pub const KEYS: Keys = &[
                 "answer a question, and so do Up, Down and Enter; Tab adds words, Left and Right say for how long",
             ),
             (
+                "Tab, Space, Ctrl-D",
+                "where the agent asks you something: the next question, ticks an answer, and declines; Escape cancels",
+            ),
+            (
                 "Left, Right, Tab",
                 "in the list of models: how hard it thinks, and how much context it gets",
             ),

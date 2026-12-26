@@ -16,8 +16,9 @@ use cheaphand_core::{
     write_session,
 };
 use cheaphand_protocol::{
-    About, AboutChange, Command, Event, GoalState, Happened, IntentChange, IntentTo, Intents, Laid,
-    NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why, WhyKind, parts_of,
+    About, AboutChange, Command, Event, FieldKind, GoalState, Happened, IntentChange, IntentTo,
+    Intents, Laid, NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why, WhyKind,
+    parts_of,
 };
 
 use serde::Deserialize;
@@ -753,9 +754,28 @@ impl Hub {
             Event::Permission { id, detail, .. } => {
                 Some(wait(WhyKind::Permission, detail, id, &[]))
             }
-            Event::Question { id, text, choices } => {
-                Some(wait(WhyKind::Question, text, id, choices))
-            }
+            Event::Question {
+                id,
+                text,
+                choices,
+                fields,
+                ..
+            } => match &fields[..] {
+                [] => Some(wait(WhyKind::Question, text, id, choices)),
+                [f] if f.kind != FieldKind::Several => {
+                    Some(wait(WhyKind::Question, text, id, &f.choices))
+                }
+                // It is answered part by part where the session shows.
+                all => {
+                    let parts = all.iter().filter(|_| all.len() > 1);
+                    let parts = parts.map(|f| format!("- {}: {}", f.title, f.about));
+                    let parts: Vec<_> = parts
+                        .map(|p| p.trim_end_matches([':', ' ']).to_owned())
+                        .collect();
+                    let text = format!("{text}\n\n{}", parts.join("\n"));
+                    Some(wait(WhyKind::Question, text.trim(), id, &[]))
+                }
+            },
             Event::Settled { id, .. } | Event::Answered { id, .. } => {
                 self.settled(|w| w.why.id == *id);
                 None

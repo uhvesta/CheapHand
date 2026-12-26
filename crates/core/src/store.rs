@@ -165,6 +165,22 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// The time of day here, and the day too where that isn't today.
+pub fn clock(ms: u64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let Ok(t) = jiff::Timestamp::from_millisecond(ms as i64) else {
+        return String::new();
+    };
+    let t = t.to_zoned(zone.clone());
+    let today = jiff::Timestamp::now().to_zoned(zone);
+    let how = match (t.date() == today.date(), t.year() == today.year()) {
+        (true, _) => "%H:%M",
+        (_, true) => "%b %-d %H:%M",
+        _ => "%Y-%m-%d %H:%M",
+    };
+    t.strftime(how).to_string()
+}
+
 /// A time as the web writes it, in milliseconds of Unix time, or 0 for anything else.
 pub fn time_of(text: &str) -> u64 {
     let t = text.parse::<jiff::Timestamp>();

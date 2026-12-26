@@ -2,7 +2,8 @@
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, first_line, plural};
-use cheaphand_view::{Asked, Chat, Choice, Item, Menu, Pick, Subject, plain_command};
+use cheaphand_view::{Asked, Chat, Choice, Form, Item, Menu, Pick, Subject, plain_command};
+use gpui::TestSupportExt as _;
 use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
@@ -25,6 +26,8 @@ const LIST: usize = 9;
 const TABLE: usize = 12;
 /// Most height of what a question is about.
 const ASKED: f32 = 220.;
+/// Most height of the answers to it.
+const OFFERS: f32 = 330.;
 
 impl Shell {
     pub(super) fn below(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -592,6 +595,7 @@ impl Shell {
             }
             Subject::Question { text, .. } => (text.clone(), "", false),
         };
+        let says = !body.is_empty();
         let area = ("asked", u64::from(self.at_beside));
         self.marks.row(area, Row::default());
         let body = self.markable(area, Scroll::Nothing, self.marks.words(body), cx);
@@ -611,82 +615,102 @@ impl Shell {
                     .line_height(px(19.))
             })
             .child(body);
+        let form = match &q.subject {
+            Subject::Question { form, .. } => Some(form),
+            Subject::Permission { .. } => None,
+        };
+        // What the agent wants to know is no warning.
+        let tint = if form.is_some() { l.accent } else { l.warn };
         let marked = Some(c.answer_at);
         let scope = c.answers().iter().map(|a| a.scope).max().unwrap_or(0);
-        let choices = q
-            .choices(covers)
-            .into_iter()
-            .enumerate()
-            .map(|(i, choice)| {
-                let on = marked == Some(i);
-                div()
-                    .id(("answer", i))
-                    .min_h(px(ROW))
-                    .px_2()
-                    .py(px(4.))
-                    .flex()
-                    .gap_2()
-                    .rounded(px(7.))
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .when(on, |e| e.bg(l.hover))
-                    .hover(move |s| s.bg(l.hover))
-                    .on_click(self.does(Do::Answer(i), cx))
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .size(px(18.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(l.line)
-                            .text_size(px(11.))
-                            .text_color(l.faint)
-                            .children(choice.key.map(|k| k.to_string())),
-                    )
-                    .child(
-                        // Where it is narrow, what an answer holds for goes on a line of its own.
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x_3()
-                            .child(
-                                div()
-                                    .max_w_full()
-                                    .text_color(if on { l.warn } else { l.text })
-                                    .child(if on && c.amends() && !choice.is_own() {
-                                        let words = format!(
-                                            "{}{}",
-                                            choice.with_words(),
-                                            if c.draft().is_empty() {
-                                                choice.asks_for()
-                                            } else {
-                                                "what you write"
-                                            }
-                                        );
-                                        plain_command(&words).into_owned()
-                                    } else {
-                                        plain_command(&choice.label).into_owned()
-                                    }),
-                            )
-                            .children(self.scopes(i, &choice, scope, cx))
-                            .when(!choice.about.is_empty(), |e| {
-                                e.child(
-                                    div()
-                                        .max_w_full()
-                                        .text_color(l.faint)
-                                        .child(choice.about.clone()),
-                                )
-                            }),
-                    )
-            });
+        let mut choices = q.choices(covers);
+        // Where there is nothing to choose from, the message box is all it takes.
+        if form.is_some() && choices.len() == 1 && choices[0].is_own() {
+            choices.clear();
+        }
+        let (offers, at) = &self.offers[usize::from(self.at_beside)];
+        if at.replace(c.answer_at) != c.answer_at {
+            offers.scroll_to_item(c.answer_at);
+        }
+        let choices = choices.into_iter().enumerate().map(|(i, choice)| {
+            let on = marked == Some(i);
+            div()
+                .id(("answer", i))
+                .min_h(px(ROW))
+                .px_2()
+                .py(px(4.))
+                .flex()
+                .gap_2()
+                .rounded(px(7.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(on, |e| e.bg(l.hover))
+                .hover(move |s| s.bg(l.hover))
+                .on_click(self.does(Do::Answer(i), cx))
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .size(px(18.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .border_1()
+                        .text_size(px(11.))
+                        .map(|e| match (choice.ticked, choice.key) {
+                            (true, _) => e
+                                .border_color(l.accent)
+                                .bg(l.accent)
+                                .text_color(l.on_accent)
+                                .child("✓"),
+                            (false, key) => e
+                                .border_color(l.line)
+                                .text_color(l.faint)
+                                .children(key.map(|k| k.to_string())),
+                        }),
+                )
+                .child(
+                    // Where it is narrow, what an answer holds for goes on a line of its own.
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .child(
+                            div()
+                                .max_w_full()
+                                .text_color(if on { tint } else { l.text })
+                                .child(if on && c.amends() && !choice.is_own() {
+                                    let words = format!(
+                                        "{}{}",
+                                        choice.with_words(),
+                                        if c.draft().is_empty() {
+                                            choice.asks_for()
+                                        } else {
+                                            "what you write"
+                                        }
+                                    );
+                                    plain_command(&words).into_owned()
+                                } else {
+                                    plain_command(&choice.label).into_owned()
+                                }),
+                        )
+                        .children(self.scopes(i, &choice, scope, cx))
+                        .when(!choice.about.is_empty(), |e| {
+                            e.child(div().max_w_full().text_color(l.faint).child(
+                                if on && form.is_some() && choice.is_own() {
+                                    "type it below".to_owned()
+                                } else {
+                                    choice.about.clone()
+                                },
+                            ))
+                        }),
+                )
+        });
         self.card()
-            .border_color(l.warn.opacity(0.55))
+            .border_color(tint.opacity(0.55))
             .p_3()
             .flex()
             .flex_col()
@@ -699,7 +723,7 @@ impl Shell {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(l.warn)
+                            .text_color(tint)
                             .child(head),
                     )
                     .children(who.map(|w| {
@@ -725,10 +749,102 @@ impl Shell {
                         .child(why.to_owned()),
                 )
             })
-            .child(body)
-            .child(div().flex().flex_col().children(choices))
+            .when(says, |e| e.child(body))
+            .children(
+                form.filter(|f| !(f.field().title.is_empty() && f.field().about.is_empty()))
+                    .map(|f| self.asks(f, cx)),
+            )
+            .child(
+                div()
+                    .id("offers")
+                    .max_h(px(OFFERS))
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(offers)
+                    .children(choices),
+            )
+            .children(form.filter(|f| !f.wrong.is_empty()).map(|f| {
+                div()
+                    .px_2()
+                    .text_size(px(13.))
+                    .text_color(l.warn)
+                    .child(f.wrong.clone())
+            }))
             .child(self.key_line(c.answer_keys()))
             .into_any_element()
+    }
+
+    /// The names of several questions, each to click on, and what the one in view asks.
+    fn asks(&self, form: &Form, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let l = self.look;
+        let tabs = form.pages().enumerate().map(|(i, (name, answered))| {
+            let on = i == form.at;
+            div()
+                .id(SharedString::from(format!("page-{i}")))
+                .test_support()
+                .max_w(px(220.))
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .rounded(px(7.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .map(|e| match on {
+                    true => e
+                        .bg(l.accent)
+                        .text_color(l.on_accent)
+                        .font_weight(FontWeight::MEDIUM),
+                    false => e
+                        .bg(l.hover)
+                        .text_color(l.quiet)
+                        .hover(move |s| s.text_color(l.text)),
+                })
+                .on_click(self.does(Do::GoToPage(i), cx))
+                .when(answered, |e| {
+                    let color = if on { l.on_accent } else { l.good };
+                    e.child(div().flex_none().text_color(color).child("✓"))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(plain_command(name).into_owned()),
+                )
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let f = form.field();
+        let takes = f.takes();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(form.has_pages(), |e| {
+                e.child(div().pb_1().flex().flex_wrap().gap(px(6.)).children(tabs))
+            })
+            .when(!f.title.is_empty(), |e| {
+                e.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(plain_command(&f.title).into_owned()),
+                        )
+                        .child(div().text_color(l.faint).child(takes)),
+                )
+            })
+            .when(!f.about.is_empty(), |e| {
+                e.child(
+                    div()
+                        .text_color(l.quiet)
+                        .child(plain_command(&f.about).into_owned()),
+                )
+            })
     }
 
     /// How long an answer can hold, each to click on.

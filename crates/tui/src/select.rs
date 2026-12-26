@@ -136,6 +136,8 @@ pub(crate) enum Target {
     /// Where the sessions of a table are from.
     Source(usize),
     Answer(usize),
+    /// One of several questions that are asked at once.
+    Page(usize),
     Down,
     /// The first line of an opened entry, which stays at the top while the rest is scrolled.
     Head(usize),
@@ -355,7 +357,7 @@ impl Screen {
         unit
     }
 
-    fn line(&self, n: usize) -> Option<&Line> {
+    pub(crate) fn line(&self, n: usize) -> Option<&Line> {
         self.lines(n, n + 1).into_iter().next().and_then(|l| l.1)
     }
 
@@ -536,6 +538,9 @@ impl Screen {
             }
             Some(Target::Answer(i)) if p.question == asked(&self.chat) => {
                 self.chat.answer(i);
+            }
+            Some(Target::Page(i)) if p.question == asked(&self.chat) => {
+                self.chat.go_to_page(i);
             }
             _ => {}
         }

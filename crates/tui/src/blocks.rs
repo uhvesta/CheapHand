@@ -1,7 +1,9 @@
 //! What each entry of the conversation looks like.
 
 use cheaphand_protocol::{ContextPart, FileChange, VERSION};
-use cheaphand_text::{Passage, count, first_line, has_pastes, lines_of, passages, plural};
+use cheaphand_text::{
+    Passage, count, duration, first_line, has_pastes, lines_of, passages, plural,
+};
 use cheaphand_view::{
     Body, Brief, Call, CallState, DiffPainter, Entry, Painter, Shown, Step, Table, Token, clean,
     guess, lang_of, plain_command, tail_lines,
@@ -218,6 +220,13 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
         Body::Hello => greeting(place, width),
         Body::User(t) => {
             let mut ls = marked("› ", ACCENT.bold(), said(t, w, TEXT, whole));
+            let room = width.saturating_sub(width_of(&e.sent) + 1);
+            if let Some(l) = ls.first_mut().filter(|l| l.width() + 2 <= room)
+                && !e.sent.is_empty()
+            {
+                l.add(" ".repeat(room - l.width()), TEXT);
+                l.add(e.sent.as_str(), QUIET);
+            }
             if e.waits {
                 ls.push(Line::of("  read at the next step", FAINT));
             }
@@ -431,7 +440,6 @@ fn mark_of(c: &Call) -> &'static str {
     match c.tool.as_str() {
         "!" => "! ",
         "bash" => "$ ",
-        "ask" => "? ",
         "edit" | "write" => "± ",
         _ => "* ",
     }
@@ -486,7 +494,66 @@ fn brief(b: &Brief, state: CallState, w: usize) -> Line {
     l
 }
 
+/// A question to the user, and under it what came of it.
+fn asked(c: &Call, w: usize, whole: bool) -> Vec<Line> {
+    let running = c.state == CallState::Running;
+    let took = if running || c.ms < 1000 {
+        String::new()
+    } else {
+        duration(c.ms).replace(".0s", "s")
+    };
+    let verb = c.brief().verb;
+    let head = vec![
+        Span {
+            text: format!("{verb} "),
+            look: TEXT.bold(),
+        },
+        Span {
+            text: plain_command(&c.args).into_owned(),
+            look: QUIET,
+        },
+    ];
+    let room = w.saturating_sub(width_of(&took) + 3).max(8);
+    let mut ls = flow(&head, room);
+    if !whole && ls.len() > 1 {
+        let l = fit(
+            &first_line(&c.args, w),
+            room.saturating_sub(width_of(&verb) + 1),
+        );
+        ls = vec![Line::of(format!("{verb} "), TEXT.bold())];
+        ls[0].add(l, QUIET);
+    }
+    if !took.is_empty() {
+        let pad = w.saturating_sub(ls[0].width() + width_of(&took) + 1);
+        ls[0].add(" ".repeat(pad), TEXT);
+        ls[0].add(took, FAINT);
+    }
+    let (said, _) = c.result();
+    let said = clean(said.trim()).into_owned();
+    let mut under: Vec<_> = said
+        .lines()
+        .flat_map(|l| wrap(l, w.saturating_sub(2).max(1), QUIET))
+        .collect();
+    if !whole && under.len() > FEW_ARGS + 1 {
+        let more = under.len() - FEW_ARGS;
+        under.truncate(FEW_ARGS);
+        under.push(Line::of(format!("… {}", plural(more, "more line")), FAINT));
+    }
+    let n = under.len();
+    for (i, l) in under.into_iter().enumerate() {
+        ls.push(l.after(if i + 1 < n { "│ " } else { "└ " }, FAINT));
+    }
+    let (mark, look) = match c.state {
+        CallState::Running => ("○ ", QUIET),
+        s => ("● ", Look::of(ink_of(s))),
+    };
+    marked(mark, look, ls)
+}
+
 fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
+    if c.tool == "ask" {
+        return asked(c, w, shown == Shown::All);
+    }
     let look = Look::of(ink_of(c.state)).bold();
     let whole = shown == Shown::All;
     if shown == Shown::Line {

@@ -185,6 +185,9 @@ impl Screen {
             }
             match c {
                 'c' => self.chat.interrupt(),
+                'd' if self.chat.form().is_some() && self.chat.answers_now() => {
+                    self.chat.decline();
+                }
                 'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
                 'f' => self.chat.find(""),
                 'o' => self.show_all(),
@@ -223,7 +226,7 @@ impl Screen {
             KeyCode::BackTab => {
                 if !self.chat.answers_now() {
                     self.chat.next_mode();
-                } else if !self.chat.allow_edits() {
+                } else if !self.chat.turn_page(true) && !self.chat.allow_edits() {
                     self.chat.step_answer(true);
                 }
                 return Act::Nothing;
@@ -451,11 +454,16 @@ impl Screen {
                     self.chat.step_answer(up);
                 }
             }
+            KeyCode::Tab if self.chat.turn_page(false) => {}
             KeyCode::Tab => self.chat.amend(),
             KeyCode::Enter if k.modifiers.is_empty() && (empty || !writes) => self.submit(false),
             KeyCode::Left | KeyCode::Right if !writes => {
-                self.chat.turn_answer(k.code == KeyCode::Left);
+                let back = k.code == KeyCode::Left;
+                if !self.chat.turn_page(back) {
+                    self.chat.turn_answer(back);
+                }
             }
+            KeyCode::Char(' ') if !writes && self.chat.tick_answer() => {}
             KeyCode::Backspace if empty => self.chat.no_words(),
             // Only a digit and Enter answer.
             KeyCode::Char(c) if !writes && empty => return self.chat.answer_key(c) || c == ' ',

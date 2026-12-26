@@ -131,6 +131,23 @@ impl Call {
                 ..Brief::default()
             };
         }
+        if self.tool == "ask" {
+            return Brief {
+                verb: match self.state {
+                    CallState::Running => "Asking you".into(),
+                    _ => "Asked you".into(),
+                },
+                what: first_line(&plain_command(&self.args), LONG),
+                // All that was said, where there is room for it.
+                note: match self.result().0.trim() {
+                    said if self.state == CallState::Done && said.contains('\n') => {
+                        clean(&said.replace('\n', " · ")).into_owned()
+                    }
+                    _ => self.ending(false),
+                },
+                ..Brief::default()
+            };
+        }
         if self.is_agent() {
             return Brief {
                 verb: self.sub.says().into(),
@@ -226,7 +243,7 @@ impl Call {
         };
         match self.state {
             CallState::Asking => "asks".to_owned(),
-            CallState::Running if self.tool == "ask" => "waits for you".to_owned(),
+            CallState::Running if self.tool == "ask" => String::new(),
             CallState::Running => "running".to_owned(),
             CallState::Denied => status,
             CallState::Failed => {
@@ -765,6 +782,23 @@ mod tests {
 
     fn of(command: &str) -> String {
         did("bash", command, CallState::Done)
+    }
+
+    #[test]
+    fn what_the_user_answered_shows_in_the_line() {
+        let note = |output: &str| {
+            let c = Call {
+                tool: "ask".into(),
+                args: "About the shop".into(),
+                state: CallState::Done,
+                output: output.into(),
+                ..Call::default()
+            };
+            c.brief().note
+        };
+        let several = "The user answered:\nDatabase: Postgres\nPayments: Card, Cash";
+        assert_eq!(note(several), "Database: Postgres · Payments: Card, Cash");
+        assert_eq!(note("The user answered: 3"), "3");
     }
 
     #[test]

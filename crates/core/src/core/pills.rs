@@ -515,6 +515,7 @@ impl Core {
                     super::events::show(e.text("type"), e.at("data"), &mut then);
                     if let Some(Event::User { text }) = then.events.last_mut() {
                         *text = self.picked_up(text);
+                        super::events::sent_at(e, &mut then);
                     }
                 }
             }

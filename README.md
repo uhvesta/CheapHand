@@ -82,6 +82,8 @@ Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, 
 
 A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run.
 
+Where the agent has something to ask you, it can ask one thing or several at once, each with a tab of its own, and let you pick one answer or tick a few. An MCP server that needs something from you asks the same way: words, a number, yes or no, or choices. You can always write an answer of your own where one makes sense. To decline tells the agent to go on without it; to cancel only puts the question away. Neither ends the turn.
+
 What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder, nor a program that an option names, as in `git push --receive-pack=…`.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
@@ -97,6 +99,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
+| Tab, Space and Ctrl-D where the agent asks you something | The next question, with Shift-Tab back; tick an answer; decline. Escape cancels |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
@@ -149,6 +152,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-F | Finds words in the conversation |
 | Ctrl-Shift-B | Puts the command that runs into the background |
 | 1, 2, 3 | Answer a question, and so do Up, Down and Enter. Tab adds words, Left and Right say for how long it holds |
+| Tab, Space, Ctrl-D | Where the agent asks you something: the next question, with Shift-Tab back; ticks an answer; declines. Escape cancels |
 | Left, Right, Tab | In the list of models: how hard it thinks, and how much context it gets |
 | **Around** |  |
 | Ctrl-K | Goes to a session, a review, a command or a setting |

@@ -7,6 +7,7 @@ mod beside;
 pub(crate) mod carry;
 mod events;
 mod extras;
+pub(crate) mod form;
 pub(crate) mod kinds;
 mod line;
 mod lists;
@@ -371,6 +372,8 @@ pub struct Chat {
     pub keys_help: Vec<Item>,
     /// It is the conversation of a sub-agent, and what is said goes to that alone.
     pub of_agent: bool,
+    /// How a time is written here, where the front end can tell.
+    pub clock: Option<fn(u64) -> String>,
     /// It has a page for the settings, so that no list of them has to come up.
     pub has_page: bool,
 
@@ -524,6 +527,7 @@ impl Chat {
             reveal: None,
             keys_help: Vec::new(),
             unfolded: Vec::new(),
+            clock: None,
             has_page: false,
             haul: None,
             trek: None,
@@ -555,6 +559,7 @@ impl Chat {
             apart: false,
             parts: Part::all(&body),
             waits: false,
+            sent: String::new(),
             cost: None,
             body,
         });
@@ -722,6 +727,7 @@ impl Chat {
         c.settings = self.settings.clone();
         c.host = self.host.clone();
         c.has_page = self.has_page;
+        c.clock = self.clock;
         c.keys_help = self.keys_help.clone();
         (c.model, c.effort) = (self.model.clone(), self.effort.clone());
         c
@@ -1158,7 +1164,7 @@ impl Chat {
         if self.finds() {
             return self.emptied();
         }
-        if self.unamend() {
+        if self.unamend() || self.cancel_question() {
             return;
         }
         // A sub-agent works on while its user goes back.

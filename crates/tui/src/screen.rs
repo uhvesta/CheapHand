@@ -1,7 +1,8 @@
 //! The state behind the window: the chat, where the transcript is scrolled to, what is selected,
 //! and the message box.
 
-use cheaphand_view::{Body, Chat, Effect, Shown};
+use cheaphand_text::duration;
+use cheaphand_view::{Body, CallState, Chat, Effect, Entry, Shown};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 use ratatui_core::style::Style;
@@ -9,7 +10,7 @@ use ratatui_core::style::Style;
 use crate::below::WARN;
 use crate::blocks::Drawn;
 use crate::editor::Editor;
-use crate::line::{Ground, Line, Look, QUIET, RULE, TEXT, fit, width_of};
+use crate::line::{FAINT, Ground, Line, Look, QUIET, RULE, TEXT, fit, width_of};
 use crate::peek::Peek;
 use crate::select::{Folded, Hit, Press, Selection, Tap, Target};
 use crate::sheet::{self, EDGE};
@@ -515,11 +516,15 @@ impl Screen {
             Some(_) => Vec::new(),
             None => self.above(width, height - shown - 3 * edge - 3),
         };
-        let box_rows = panel.as_ref().map_or(shown, |p| p.lines.len()) + 2 * edge;
+        // A question stands between two lines, with its keys over the last. In a low window that
+        // one is left out, and they are the last.
+        let framed = panel.as_ref().is_some_and(|p| p.framed.is_some());
+        let (over, under) = if framed { (1, 2 * edge) } else { (edge, edge) };
+        let box_rows = panel.as_ref().map_or(shown, |p| p.lines.len()) + over + under;
         // What stands over the box to be picked or read takes the place of the line over it, unless
         // that says that there is more to see.
         let covers = panel.is_none() && self.covers();
-        let head = usize::from(!covers || self.up > 0);
+        let head = usize::from(!(covers || framed) || self.up > 0);
         // It stands apart from the conversation.
         let gap = edge * head;
         self.creep();
@@ -536,6 +541,7 @@ impl Screen {
         self.stretch();
 
         self.draw_transcript(buf, end);
+        self.draw_waiting(buf, end);
         let mut y = self.page + gap;
         // The rows of what stands there are known only now.
         for h in &mut self.hits {
@@ -560,19 +566,29 @@ impl Screen {
             buf.area.width,
             (height - 1 - y) as u16,
         );
-        sheet::draw(buf, sheet, &self.theme, side, edge > 0);
-        y += edge;
+        if framed {
+            self.frame(buf, y, height - 1, edge > 0);
+        } else {
+            sheet::draw(buf, sheet, &self.theme, side, edge > 0);
+        }
+        y += over;
         // The first row under what stands in it.
-        let end = height - 1 - edge;
+        let end = height - 1 - under;
         let first_answer = panel.as_ref().and_then(|p| {
             let answers = |h: &&Hit| matches!(h.what, Target::Answer(_));
             p.hits.iter().find(answers).map(|h| h.row)
         });
         let caret = if let Some(p) = panel {
             for (i, l) in p.lines.iter().take(end - y).enumerate() {
-                let row = sheet.y + (edge + i) as u16;
-                sheet::behind(buf, sheet, row, &self.theme, l.ground);
+                if !framed {
+                    let row = sheet.y + (edge + i) as u16;
+                    sheet::behind(buf, sheet, row, &self.theme, l.ground);
+                }
                 self.put_at(buf, EDGE, y + i, l);
+            }
+            if let Some(bar) = p.framed.filter(|b| !b.is_empty() && y + b.end <= end) {
+                let area = Rect::new(EDGE as u16, 0, (width - EDGE - 1) as u16, 0);
+                sheet::shade(buf, area, y + bar.start..y + bar.end, &self.theme, edge > 0);
             }
             let hits = p.hits.into_iter().map(|h| h.moved(y, EDGE));
             self.hits.extend(hits.filter(|h| h.row < end));
@@ -590,7 +606,7 @@ impl Screen {
             } else {
                 self.hint(&p.keys, width)
             };
-            self.put(buf, height - 1, &hint);
+            self.put(buf, height - 1 - edge * usize::from(framed), &hint);
             p.caret.map(|(row, col)| (y + row, col + EDGE))
         } else {
             self.chat.shows_question(false);
@@ -680,6 +696,30 @@ impl Screen {
         }
     }
 
+    /// How long the model's question waits by now, at the right of its line.
+    fn draw_waiting(&self, buf: &mut Buffer, end: usize) {
+        let Some(q) = self.chat.questions.iter().find(|q| q.agent.is_none()) else {
+            return;
+        };
+        let asks = |e: &Entry| {
+            e.call()
+                .is_some_and(|c| c.id == q.id && c.state == CallState::Running)
+        };
+        let Some(i) = self.chat.entries.iter().rposition(asks) else {
+            return;
+        };
+        let n = self.first_line_of(i);
+        let waits = self.chat.now.saturating_sub(q.since) / 1000 * 1000;
+        if waits == 0 || !(self.top..end).contains(&n) {
+            return;
+        }
+        let text = duration(waits).replace(".0s", "s");
+        let col = self.width.saturating_sub(width_of(&text) + 1);
+        if self.line(n).is_some_and(|l| l.width() + 1 < col) {
+            self.put_at(buf, col, n - self.top, &Line::of(text, FAINT));
+        }
+    }
+
     /// The first line of what is open stays at the top while the rest of it is read, so that it can
     /// be closed from anywhere in it.
     fn draw_head(&mut self, buf: &mut Buffer) {
@@ -741,6 +781,18 @@ impl Screen {
             buf[(x, area.y + y as u16)]
                 .set_symbol(half)
                 .set_style(style);
+        }
+    }
+
+    /// The lines over and under a question, of which the second is on row `last`.
+    fn frame(&self, buf: &mut Buffer, first: usize, last: usize, both: bool) {
+        let rule = Line::of("─".repeat(self.width), FAINT);
+        for y in first..=last {
+            self.put(buf, y, &Line::default());
+        }
+        self.put(buf, first, &rule);
+        if both {
+            self.put(buf, last, &rule);
         }
     }
 

@@ -453,6 +453,7 @@ impl Engine {
         self.held.retain(|h| h.0 != session);
         self.tools.clear(session);
         self.permits.clear(session);
+        self.forms.clear(session);
     }
 
     fn let_go_of(&mut self, session: &str) {
