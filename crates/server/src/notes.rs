@@ -607,6 +607,10 @@ impl Hub {
         self.notes_of(session)?.sent(&ids);
         self.save_notes(session)?;
         self.tell_notes(session);
+        let threads = &self.notes_of(session)?.threads;
+        let about = threads.iter().filter(|t| ids.contains(&t.id));
+        let roots: Vec<String> = about.map(|t| t.root.clone()).collect();
+        self.told(session, &roots);
         Ok(())
     }
 

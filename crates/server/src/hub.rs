@@ -13,7 +13,8 @@ use cheaphand_core::{
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL,
-    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of, read_frame, reply_line,
+    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, item_named, pull_of, read_frame,
+    reply_line,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -33,6 +34,7 @@ use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
 use crate::questions::Question;
 use crate::shells::Shells;
+use crate::todo::{Keeper, Wait};
 use crate::tree::{self, lost_with};
 
 /// How long a server that may leave waits for a client.
@@ -118,6 +120,9 @@ pub(crate) struct Hub {
     pub(crate) held: Vec<(String, Errand)>,
     /// Questions that wait, each with the session that asks.
     pub(crate) asks: HashMap<String, String>,
+    /// The todo tree, and all that is asked in any session.
+    pub(crate) todo: Keeper,
+    pub(crate) waits: Vec<Wait>,
     pub(crate) shells: Shells,
     pub(crate) pulls: Pulls,
     pub(crate) names: Arc<Names>,
@@ -173,6 +178,8 @@ pub(crate) async fn run(
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
     let mut h = Hub {
+        todo: Keeper::load(&s.home, env.clone()),
+        waits: Vec::new(),
         env,
         s,
         peers: HashMap::new(),
@@ -197,6 +204,7 @@ pub(crate) async fn run(
     let port = port.map(|p| p.listener);
     let mut rounds = interval(ROUNDS);
     let mut alone = Instant::now();
+    h.mind_tree();
     while !h.stopping {
         if !h.peers.is_empty() || !h.live.is_empty() {
             alone = Instant::now();
@@ -231,10 +239,12 @@ pub(crate) async fn run(
             () = any(&mut signals) => break,
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
         }
+        h.mind_tree();
     }
     // From here on nobody is taken in. One that knocks meanwhile, such as a client that was just let
     // go of, would wait for an answer, and not every system tells it when the door is taken away.
     drop((listener, port));
+    h.stopping = true;
     h.live.values_mut().for_each(|l| l.commands = None);
     let until = Instant::now() + GOODBYE;
     while !h.live.is_empty() {
@@ -279,7 +289,10 @@ impl Hub {
                     self.peers.remove(&peer);
                 }
             }
-            Note::Changed => self.announce(),
+            Note::Changed => {
+                self.todo.news = true;
+                self.announce();
+            }
             Note::Took { session, any, says } => self.took(&session, any, says),
             Note::Rb(r) => self.heard_rb(r),
             Note::Set => self.tell_all(Event::Settings),
@@ -330,6 +343,7 @@ impl Hub {
                 self.mind_notes(&session, &h);
                 self.mind_questions(&session, &h);
                 self.mind_reviews(&session, &h);
+                self.mind_todo(&session, &h);
                 if shows {
                     self.announce();
                 }
@@ -344,6 +358,7 @@ impl Hub {
                     }
                 }
                 self.asks.retain(|_, s| *s != session);
+                self.take_up_later();
                 self.in_rb.remove(&session);
                 self.answered(&session);
                 for (main, id) in std::mem::take(&mut self.questions_later) {
@@ -392,8 +407,35 @@ impl Hub {
 
     /// A turn is over. Unless somebody has its end before their eyes there is something unread now.
     fn over(&self, session: &str) {
-        if !self.peers.values().any(|p| p.looks == session) {
+        if !self.is_looked_at(session) {
             tree::unread(&self.s.home, session);
+        }
+    }
+
+    pub(crate) fn is_looked_at(&self, session: &str) -> bool {
+        self.peers.values().any(|p| p.looks == session)
+    }
+
+    /// Goes on with the todo tree, and tells those who show it when it isn't what it was.
+    fn mind_tree(&mut self) {
+        if self.stopping {
+            return;
+        }
+        self.drive_todo();
+        if std::mem::take(&mut self.todo.news) {
+            let line: Arc<str> = event_line("", &Event::Todo.into()).into();
+            self.peers.retain(|_, p| !p.todos || p.send(&line));
+        }
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping
+    }
+
+    /// Whoever asked for the todo tree hears when it is different.
+    pub(crate) fn tell_of_todo(&mut self, peer: u64) {
+        if let Some(p) = self.peers.get_mut(&peer) {
+            p.todos = true;
         }
     }
 
@@ -409,7 +451,11 @@ impl Hub {
             }
         } else if !on && p.looks == session {
             p.looks.clear();
+        } else {
+            return;
         }
+        // What it waits for is only in the inbox of those who don't see it.
+        self.todo.news = true;
     }
 
     /// Tells those who show the list of sessions that it isn't what it was.
@@ -575,6 +621,7 @@ impl Hub {
                     cwd: text("cwd"),
                     elsewhere: p["elsewhere"] == true,
                     open: open.map(|(i, l)| self.here(i, l)).collect(),
+                    items: self.item_sessions(),
                 }
             }
             "session.delete" => {
@@ -716,6 +763,9 @@ impl Hub {
                 let r = self.note(peer, &method["notes.".len()..], p)?;
                 self.reply(peer, id, Ok(r));
                 return Ok(());
+            }
+            _ if method.starts_with("todo.") => {
+                return self.in_todo(peer, id, &method["todo.".len()..], p);
             }
             _ if method.starts_with("shell.") => {
                 return self.in_shell(peer, id, &method["shell.".len()..], &p);
@@ -864,7 +914,7 @@ impl Hub {
     }
 
     /// Does work that reads files elsewhere, and answers when it is done.
-    fn away(&self, peer: u64, id: &Value, t: Task) {
+    pub(crate) fn away(&self, peer: u64, id: &Value, t: Task) {
         let Some(p) = self.peers.get(&peer) else {
             return;
         };
@@ -968,6 +1018,7 @@ impl Hub {
                 })?;
                 if matches!(c, Command::Prompt { .. } | Command::Run { .. }) {
                     self.write_said(&session);
+                    self.before_message(&session);
                 }
                 let to = self.asker(&session, &c).unwrap_or_else(|| session.clone());
                 let l = self.live.get_mut(&to).ok_or_else(closed)?;
@@ -994,7 +1045,13 @@ impl Hub {
         if !o.beside.is_empty() {
             self.take_along(&o.beside);
         }
-        let o = match self.beside(o) {
+        let wanted = self
+            .item_session(o)
+            .and_then(|o| match item_named(&o.beside) {
+                Some(item) => self.plan_of(item, o),
+                None => self.beside(o),
+            });
+        let o = match wanted {
             Ok(o) => o,
             Err(e) => return self.reply(peer, &id, Err(e)),
         };
@@ -1039,6 +1096,9 @@ impl Hub {
     ) {
         let made = pull.is_some();
         let started = self.start(&o).and_then(|mut s| {
+            if o.item != 0 && o.resume.is_empty() {
+                self.begin_item(o.item, &mut s);
+            }
             if let Some(p) = &pull {
                 s.title.clone_from(&p.title);
                 s.hears = pulls::line_of(p);
@@ -1052,6 +1112,9 @@ impl Hub {
         });
         match started {
             Ok(session) => {
+                if o.item != 0 && o.resume.is_empty() {
+                    self.works_on(o.item, &session);
+                }
                 if o.resume.is_empty() && (pull.is_some() || !o.parent.is_empty()) {
                     let mut about = About {
                         parent: o.parent.clone(),
@@ -1082,7 +1145,8 @@ impl Hub {
     }
 
     /// Starts a session and passes on what comes from it.
-    pub(crate) fn launch(&mut self, s: Start) -> Result<String, RpcError> {
+    pub(crate) fn launch(&mut self, mut s: Start) -> Result<String, RpcError> {
+        s.item |= self.is_of_item(&s.resume);
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
         let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
@@ -1180,7 +1244,7 @@ impl Hub {
         folder_of(&known.cwd.display().to_string())
     }
 
-    fn start(&self, o: &OpenSession) -> Result<Start, RpcError> {
+    pub(crate) fn start(&self, o: &OpenSession) -> Result<Start, RpcError> {
         let cwd = if o.resume.is_empty() {
             self.folder_for(o)?
         } else {
@@ -1236,6 +1300,7 @@ impl Hub {
             most_credits: o.most_credits,
             unattended: o.unattended,
             copilot: false,
+            item: false,
         })
     }
 }

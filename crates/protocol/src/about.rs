@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Why;
+
 /// Where a session stands, as its owner says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,6 +87,9 @@ pub struct Review {
     /// Its user is through with it. It is open again once it is sent again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+    /// Its agent has what its user says of it, and hasn't come back with it yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
     /// The pull request that it is in review-base, where that is installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rb: Option<RbReview>,
@@ -284,13 +289,16 @@ pub struct About {
     pub unread: u64,
     #[serde(skip_serializing_if = "is_none")]
     pub turns: u64,
+    /// What its agent came to when it worked by itself, until its user has seen it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<Box<Why>>,
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
-fn is_none(n: &u64) -> bool {
+pub(crate) fn is_none(n: &u64) -> bool {
     *n == 0
 }
 
@@ -350,7 +358,8 @@ impl About {
         }
         (r.branch, r.base) = (s.branch, s.base);
         (r.files, r.add, r.del) = (s.files, s.add, s.del);
-        (r.sent, r.times, r.new, r.done) = (now, r.times + 1, true, false);
+        (r.sent, r.times, r.new) = (now, r.times + 1, true);
+        (r.done, r.told) = (false, false);
         r.rb = s.rb.or(r.rb);
         a.about = format!("+{} \u{2212}{}", r.add, r.del);
         if let Some(rb) = &r.rb {
@@ -400,7 +409,7 @@ impl About {
             }
             AboutChange::Unread { on } => {
                 if !on {
-                    (self.unread, self.turns) = (0, 0);
+                    (self.unread, self.turns, self.says) = (0, 0, None);
                 } else if self.unread == 0 {
                     self.unread = now;
                 }

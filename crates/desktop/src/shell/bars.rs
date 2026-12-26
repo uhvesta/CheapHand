@@ -9,8 +9,9 @@ use super::room::Drawer;
 use super::side::SIDE;
 use super::{Shell, icon};
 use crate::aside::Purpose;
-use crate::desk::Action;
+use crate::desk::{Action, Desk};
 use crate::machines::short;
+use crate::todo::{Deed, Sheet};
 
 const TOP: f32 = 50.;
 /// Room for the buttons of a window on a Mac.
@@ -23,6 +24,9 @@ impl Shell {
         // Its button stands over the sessions, if they stand there.
         let (sidebar, panel, _) = self.split(window);
         let panel = panel || self.drawer == Some(Drawer::Panel);
+        if let Some(own) = self.todo_top(sidebar, window, cx) {
+            return own;
+        }
         let (title, under, color, folder, session, page) = store.with_state(|d| {
             let c = &d.in_view().chat;
             let title = if c.session.is_empty() {
@@ -68,29 +72,7 @@ impl Shell {
             };
             (title, under, color, folder, c.session.clone(), page)
         });
-        div()
-            .h(px(TOP))
-            .w_full()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .pr_3()
-            .bg(l.bar)
-            .border_b_1()
-            .border_color(l.line)
-            .window_control_area(WindowControlArea::Drag)
-            .child(
-                div()
-                    .when(sidebar, |e| e.w(px(SIDE)))
-                    .when(!sidebar && cfg!(target_os = "macos"), |e| e.pl(px(LIGHTS)))
-                    .when(!sidebar && !cfg!(target_os = "macos"), |e| e.pl_3())
-                    .pr_2()
-                    .flex()
-                    .flex_none()
-                    .justify_end()
-                    .child(self.button("sidebar", "panel", false, cx, || Action::Sidebar)),
-            )
+        self.bar(sidebar, cx)
             .child(
                 div()
                     .flex_1()
@@ -129,6 +111,137 @@ impl Shell {
                 e.child(self.button("panel", "panel-right", panel, cx, || Action::Panel))
             })
             .into_any_element()
+    }
+
+    /// The bar itself, with the button for the sessions.
+    fn bar(&self, sidebar: bool, cx: &Context<Self>) -> gpui::Div {
+        let l = self.look;
+        div()
+            .h(px(TOP))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pr_3()
+            .bg(l.bar)
+            .border_b_1()
+            .border_color(l.line)
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .when(sidebar, |e| e.w(px(SIDE)))
+                    .when(!sidebar && cfg!(target_os = "macos"), |e| e.pl(px(LIGHTS)))
+                    .when(!sidebar && !cfg!(target_os = "macos"), |e| e.pl_3())
+                    .pr_2()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .child(self.button("sidebar", "panel", false, cx, || Action::Sidebar)),
+            )
+    }
+
+    /// The bar while the todo tree, one of its items or the inbox is in view.
+    fn todo_top(&self, sidebar: bool, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let l = self.look;
+        let narrow = self.alone(window);
+        let (title, under, buttons) = self.store.with_state(|d| {
+            if d.settings.is_some() || d.archive.is_some() {
+                return None;
+            }
+            let id = d.item_in_view();
+            let says = |t: String, color| vec![div().truncate().text_color(color).child(t)];
+            let flash = d
+                .in_view()
+                .chat
+                .flashed()
+                .map(|t| says(t.to_owned(), l.warn));
+            let plain = |t: String| {
+                let all = flash.unwrap_or_else(|| says(t, l.faint));
+                all.into_iter().map(IntoElement::into_any_element).collect()
+            };
+            Some(match (d.plan.sheet, d.judged()) {
+                (Some(Sheet::Tree), _) => {
+                    let about = "Your plan. Agents work through what is ready.";
+                    ("Todo".to_owned(), plain(about.to_owned()), Vec::new())
+                }
+                (Some(Sheet::Inbox), _) => {
+                    let about = match d.plan.tree.todo.inbox.len() {
+                        0 => "Nothing waits for you.".to_owned(),
+                        1 => "1 waits for you".to_owned(),
+                        n => format!("{n} wait for you"),
+                    };
+                    ("Inbox".to_owned(), plain(about), Vec::new())
+                }
+                (None, Some(of_item)) => {
+                    let p = d.page.as_ref()?;
+                    let mut from = if d.plan.reviews.is_some() {
+                        let inbox = self.deed_link("to-inbox", "Inbox", Deed::Inbox, cx);
+                        vec![inbox.text_color(l.faint).into_any_element()]
+                    } else {
+                        Vec::new()
+                    };
+                    if from.is_empty() {
+                        from = self.crumbs(d, id, cx);
+                    }
+                    (p.title.clone(), from, self.judge_buttons(d, of_item, cx))
+                }
+                (None, None) if id != 0 => {
+                    let i = d.plan.item(id);
+                    let title = i.map_or("", cheaphand_view::todo::title_of);
+                    let buttons = self.item_buttons(d, narrow, cx);
+                    (title.to_owned(), self.crumbs(d, id, cx), buttons)
+                }
+                _ => return None,
+            })
+        })?;
+        Some(
+            self.bar(sidebar, cx)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.5))
+                                .line_height(px(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .overflow_hidden()
+                                .text_size(px(11.5))
+                                .line_height(px(15.))
+                                .children(under),
+                        ),
+                )
+                .children(buttons)
+                .into_any_element(),
+        )
+    }
+
+    /// What its user says to a review: of an item whether that is done, and otherwise that it is
+    /// dealt with.
+    fn judge_buttons(&self, d: &Desk, of_item: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+        let written = d.in_view().unsent() > 0;
+        let (no, yes) = match (of_item, written) {
+            (true, true) => (Some("Not yet, see comments"), "Yes, it's done"),
+            (true, false) => (Some("Not yet"), "Yes, it's done"),
+            (false, true) => (Some("Send comments"), "Done with it"),
+            (false, false) => (None, "Done with it"),
+        };
+        let no =
+            no.map(|no| self.deed_button("judge-no", no, false, Deed::Judge { done: false }, cx));
+        let yes = self.deed_button("judge-yes", yes, true, Deed::Judge { done: true }, cx);
+        no.into_iter()
+            .chain([yes])
+            .map(IntoElement::into_any_element)
+            .collect()
     }
 
     /// Where the session works, which a click tells more of.

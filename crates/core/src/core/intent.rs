@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Core, Fx, aside};
+use crate::between::ForItem;
 use crate::config::write_whole;
 use crate::skills::{INTENT_TEXT, split_front};
 use crate::store::session_dir;
@@ -20,7 +21,7 @@ use crate::transcript::Item;
 const BEGIN: &str = "<intent>";
 const END: &str = "</intent>";
 const CLEARED: &str = "The user cleared their intent for this session: it no longer holds. What they asked for in messages does.";
-const ORIENTED: &str = "This is a chat beside";
+pub(super) const ORIENTED: &str = "This is a chat beside";
 
 /// What a chat is for that works out an intent.
 const FIND_OUT: &str = " Here the user finds out with you what there is to know, before that session's agent builds anything. Once they think that it is enough, they start the skill intent, which makes a spec of it. Until then write none.";
@@ -28,6 +29,8 @@ const FIND_OUT: &str = " Here the user finds out with you what there is to know,
 const STARTED: &str = "The user started the skill intent.";
 /// Where its spec goes. It isn't in the skill, so that no change to that can keep it from being found.
 const SHOW: &str = "Put the spec at the end of your answer, in a block that begins with ```intent and ends with ```. The user can change it there and pin it to the session, whose agent then goes by it.";
+/// The same in a chat that plans an item of the todo tree.
+const SHOW_ITEM: &str = "This chat plans an item of the todo tree, so don't write the spec in your answer: show it with the tool propose, all of it each time. What becomes the title, in a few words. The outcome is what stands under Done when, without that name, and after it the lines Why, Leave alone, Found and Open that have something to say. The smaller items go in items, each with what its own agent has to know. The user changes it there and takes from it what they want.";
 
 /// How much of the end of the other conversation a chat beside it begins with, in bytes.
 const TAIL: usize = 2_000;
@@ -149,13 +152,19 @@ fn says_something(text: &str) -> bool {
 }
 
 /// What the agent hears when the user starts the skill intent, with the words behind it. `file` is
-/// read anew each time, since the user may have changed it.
-pub(crate) fn intent_skill(file: Option<&Path>, words: &str) -> String {
+/// read anew each time, since the user may have changed it. `item` is what the chat is for in the
+/// todo tree.
+pub(crate) fn intent_skill(file: Option<&Path>, words: &str, item: ForItem) -> String {
     let text = file.and_then(|f| fs::read_to_string(f).ok());
     let text = text.unwrap_or_else(|| INTENT_TEXT.to_owned());
     let body = split_front(&text).map_or(text, |(_, body)| body);
     let from = file.map_or(String::new(), |f| format!(" It is in {}.", f.display()));
-    let told = aside(&format!("{STARTED}{from}\n\n{}\n\n{SHOW}", body.trim()));
+    let show = if item == ForItem::Plan {
+        SHOW_ITEM
+    } else {
+        SHOW
+    };
+    let told = aside(&format!("{STARTED}{from}\n\n{}\n\n{show}", body.trim()));
     format!("/intent {words}").trim_end().to_owned() + "\n\n" + &told
 }
 
@@ -324,7 +333,8 @@ impl Core {
     }
 
     fn works_out(&self) -> bool {
-        self.beside.as_ref().is_some_and(|b| b.intent)
+        // What an item is to say comes by a tool.
+        self.opts.item != ForItem::Plan && self.beside.as_ref().is_some_and(|b| b.intent)
     }
 
     /// The conversation isn't what it was: what the agent knows is read off it again.
@@ -370,6 +380,9 @@ impl Core {
     }
 
     fn word_beside(&mut self, b: &Beside) -> Option<String> {
+        if self.opts.item == ForItem::Plan {
+            return self.word_of_item();
+        }
         let mut out = Vec::new();
         let at = said_path(&self.opts.home, &self.session);
         let said = fs::read_to_string(&at).unwrap_or_default();

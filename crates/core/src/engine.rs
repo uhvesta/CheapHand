@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Tally, Verdict, Way,
+    item_named,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -29,7 +30,7 @@ use self::files::Files;
 use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
-use crate::between::{Errand, Word};
+use crate::between::{Errand, ForItem, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
@@ -112,13 +113,15 @@ pub struct Start {
     pub title: String,
     pub hears: String,
     /// The kind of a chat beside the session `maker`, such as `side` or `intent`. One that is resumed
-    /// knows.
+    /// knows. An item of the todo tree is planned in one beside `item-5`.
     pub side: String,
     /// It is asked about one thing, which its first message says, so it hears less of that session.
     pub brief: bool,
     /// The folder with what it is about, where it doesn't work in that itself. One that is resumed
     /// knows.
     pub about: PathBuf,
+    /// It works on an item of the todo tree.
+    pub item: bool,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -473,6 +476,11 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         agents: c.agents,
         sessions: s.sessions,
         questions: c.questions && !s.unattended,
+        item: match item_named(&s.maker) {
+            Some(_) if beside => ForItem::Plan,
+            _ if s.item => ForItem::Work,
+            _ => ForItem::Nothing,
+        },
         child: false,
         own_provider: provider.is_some(),
         vision: c.provider.at("vision") != &Value::Bool(false),
@@ -487,6 +495,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     };
     // One in which nothing was said yet has nothing to be resumed.
     let begun = known.is_none() || old.hears.is_empty();
+    let planning = opts.item == ForItem::Plan;
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);
     core.hears = [s.hears, old.hears.clone()].concat();
     core.model = model;
@@ -519,7 +528,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         core.beside = Some(Beside {
             main: s.maker.clone(),
             title: main.title,
-            intent: s.side == "intent",
+            intent: s.side == "intent" && !planning,
             brief: s.brief,
         });
     } else if known.is_some() {
@@ -852,7 +861,7 @@ impl Engine {
                     // One that is switched off is started by nobody but its user, as here.
                     let mut all = self.kit.skills.iter().chain(&self.kit.skills_off);
                     let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
-                    intent_skill(file, &args)
+                    intent_skill(file, &args, self.core.item())
                 } else {
                     let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));
@@ -1139,6 +1148,9 @@ impl Engine {
             } else {
                 Box::pin(self.start_job(who, spec)).await;
             }
+        }
+        for (call, said) in fx.items {
+            self.say_of_item(call, said);
         }
         for spec in fx.agents {
             Box::pin(self.start_sub(who, spec)).await;

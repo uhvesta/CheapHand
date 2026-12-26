@@ -24,6 +24,11 @@ pub(crate) struct Screen {
     pub vim: Vim,
     /// What the user's own command says of the session.
     pub status: Option<String>,
+    /// How many things wait for the user in the inbox.
+    pub waiting: usize,
+    /// What a message there is for, of a chat in the todo tree. From such a one Esc goes back, also
+    /// while the model is at work.
+    pub hint: &'static str,
     drawn: Vec<Drawn>,
 
     /// Lines between the end of the transcript and the bottom of the window.
@@ -101,6 +106,8 @@ impl Screen {
             theme,
             vim: Vim::default(),
             status: None,
+            waiting: 0,
+            hint: "",
             drawn: Vec::new(),
             up: 0,
             top: 0,
@@ -612,10 +619,12 @@ impl Screen {
     }
 
     fn placeholder(&self) -> &'static str {
-        if self.chat.busy {
-            "Steer it, Ctrl-Q to queue, or Esc to stop"
-        } else {
-            "Ask for something, or / for commands"
+        match self.chat.busy {
+            _ if !self.chat.questions.is_empty() => "Ask for something, or / for commands",
+            false if !self.hint.is_empty() => self.hint,
+            true if !self.hint.is_empty() => "Steer it, Ctrl-Q to queue, or Ctrl-C to stop",
+            true => "Steer it, Ctrl-Q to queue, or Esc to stop",
+            false => "Ask for something, or / for commands",
         }
     }
 

@@ -87,3 +87,16 @@ rust_test(
         "//crates/testkit",
     ],
 )
+
+rust_test(
+    name = "todo",
+    srcs = ["tests/todo.rs"],
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":server",
+        "//crates/client",
+        "//crates/protocol",
+        "//crates/testkit",
+    ],
+)

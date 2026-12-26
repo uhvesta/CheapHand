@@ -8,7 +8,7 @@ use cheaphand_core::{
     Start, conversation_path, keep_draft, load_session, put_beside, said_path, sessions_beside,
     told_in,
 };
-use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
+use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError, item_named};
 
 use crate::hub::Hub;
 
@@ -88,32 +88,15 @@ impl Hub {
                 "This is a chat beside a session already, and there is none beside it.",
             ));
         }
-        if !o.anew {
-            let fits = |b: &(String, String)| b.0 == o.beside && b.1 == o.side;
-            // The others belong to a comment on a change.
-            let mut known = sessions_beside(home);
-            known.retain(|k| k.about.as_os_str().is_empty());
-            // One in which nothing was said yet is known only here.
-            let new = self.live.iter().find(|(id, l)| {
-                l.open()
-                    && !self.questions.contains_key(*id)
-                    && l.beside.as_ref().is_some_and(fits)
-                    && !known.iter().any(|k| k.id == **id)
-            });
-            let last = || {
-                let mut of = known
-                    .iter()
-                    .filter(|k| k.origin.from == o.beside && k.origin.how == o.side);
-                of.next().map(|k| k.id.clone())
-            };
-            if let Some(id) = new.map(|n| n.0.clone()).or_else(last) {
-                // It keeps the model that it had, and what may run there.
-                o.model.clear();
-                o.effort.clear();
-                o.permissions = None;
-                o.resume = id;
-                return Ok(o);
-            }
+        if !o.anew
+            && let Some(id) = self.chat_beside(&o)
+        {
+            // It keeps the model that it had, and what may run there.
+            o.model.clear();
+            o.effort.clear();
+            o.permissions = None;
+            o.resume = id;
+            return Ok(o);
         }
         if let Some(s) = saved {
             // As much runs without asking as in the session, unless something else is wanted.
@@ -134,6 +117,28 @@ impl Hub {
             o.env.clone_from(&l.env);
         }
         Ok(o)
+    }
+
+    /// The chat of that kind that was used last there.
+    pub(crate) fn chat_beside(&self, o: &OpenSession) -> Option<String> {
+        let fits = |b: &(String, String)| b.0 == o.beside && b.1 == o.side;
+        // The others belong to a comment on a change.
+        let mut known = sessions_beside(&self.s.home);
+        known.retain(|k| k.about.as_os_str().is_empty());
+        // One in which nothing was said yet is known only here.
+        let new = self.live.iter().find(|(id, l)| {
+            l.open()
+                && !self.questions.contains_key(*id)
+                && l.beside.as_ref().is_some_and(fits)
+                && !known.iter().any(|k| k.id == **id)
+        });
+        let last = || {
+            let mut of = known
+                .iter()
+                .filter(|k| k.origin.from == o.beside && k.origin.how == o.side);
+            of.next().map(|k| k.id.clone())
+        };
+        new.map(|n| n.0.clone()).or_else(last)
     }
 
     fn is_side(&self, id: &str) -> bool {
@@ -165,6 +170,11 @@ impl Hub {
         let Some((main, _)) = self.live.get(id).and_then(|l| l.beside.as_ref()) else {
             return;
         };
+        let from = item_named(main).map(|item| self.write_item(id, item));
+        let main = from.as_ref().unwrap_or(main);
+        if main.is_empty() {
+            return;
+        }
         let at = said_path(&self.s.home, id);
         if let Some(dir) = at.parent() {
             let _ = fs::create_dir_all(dir);

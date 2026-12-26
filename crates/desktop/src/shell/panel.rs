@@ -22,7 +22,7 @@ pub(super) const WIDE: f32 = 272.;
 const FEW: usize = 8;
 
 /// The ground of an attachment's label.
-fn label_color(a: &Attachment, l: &Look) -> Hsla {
+pub(super) fn label_color(a: &Attachment, l: &Look) -> Hsla {
     match a.label().as_str() {
         "PR" => gpui::rgb(0x001f_8b3d).into(),
         "REVIEW" => gpui::rgb(0x0082_50df).into(),

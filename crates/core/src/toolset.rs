@@ -5,10 +5,15 @@ use std::sync::Arc;
 use copilot_sdk::types::{DeferMode, Tool};
 use serde_json::{Map, Value, json};
 
+use crate::between::ForItem;
 use crate::json::Json;
 use crate::profile::{CustomTool, Profile};
 use crate::prompt;
 use crate::text::cut;
+
+/// The tools of a session that works on an item of the todo tree, and of one that plans it.
+const WORK: &str = "todo";
+const PLAN: &str = "propose";
 
 /// Who does what the model asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +22,8 @@ pub(crate) enum Doer {
     Agent,
     Ask,
     File,
+    /// Whoever keeps the todo tree.
+    Item,
     Custom(Arc<CustomTool>),
 }
 
@@ -85,6 +92,18 @@ impl Toolset {
         }
     }
 
+    /// Adds the tool that goes with what the session is for. It has to be there, so none of the
+    /// user's own takes its place.
+    pub fn serve(&mut self, item: ForItem) {
+        let name = match item {
+            ForItem::Nothing => return,
+            ForItem::Work => WORK,
+            ForItem::Plan => PLAN,
+        };
+        self.own.retain(|(n, _)| n != name);
+        self.own.push((name.to_owned(), Doer::Item));
+    }
+
     pub fn doer(&self, name: &str) -> Option<&Doer> {
         self.own.iter().find(|(n, _)| n == name).map(|(_, d)| d)
     }
@@ -139,6 +158,8 @@ impl Toolset {
                 (_, Doer::Bash) => "run commands, such as ls, rg, git and the tests".to_owned(),
                 (_, Doer::Agent) => "hand a separate task to a sub-agent".to_owned(),
                 (_, Doer::Ask) => "ask the user something that is theirs to decide".to_owned(),
+                (WORK, Doer::Item) => "say how far the item is, and that it is done".to_owned(),
+                (_, Doer::Item) => "show the user what the item should say".to_owned(),
                 ("read", _) => "see what is in a file, or look at a picture".to_owned(),
                 ("edit", _) => "replace exact text in a file".to_owned(),
                 _ => "make a new file, or replace all of one".to_owned(),
@@ -188,6 +209,22 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             json!({"question": text(), "choices": {"type": "array", "items": text()}}),
             &["question"],
         ),
+        (WORK, Doer::Item) => {
+            let step = json!({"type": "object", "properties": {"text": text(), "state": {"type": "string", "enum": ["open", "doing", "done"]}}, "required": ["text", "state"]});
+            (
+                prompt::TODO,
+                json!({"steps": {"type": "array", "items": step}, "link": text(), "later": piece(&[]), "done": text()}),
+                &[],
+            )
+        }
+        (_, Doer::Item) => {
+            let under = json!({"type": "string", "description": "title of an earlier one that it is a part of"});
+            (
+                prompt::PROPOSE,
+                json!({"title": text(), "outcome": text(), "items": {"type": "array", "items": piece(&[("under", under)])}}),
+                &[],
+            )
+        }
         ("read", _) => (
             prompt::READ,
             json!({"path": text(), "offset": number("the first line, from 1"), "limit": number("how many lines")}),
@@ -214,6 +251,15 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
         about,
         json!({"type": "object", "properties": properties, "required": required}),
     )
+}
+
+/// An item as a model writes it.
+fn piece(more: &[(&str, Value)]) -> Value {
+    let mut p = json!({"title": {"type": "string"}, "outcome": {"type": "string"}});
+    for (name, v) in more {
+        p[name] = v.clone();
+    }
+    json!({"type": "object", "properties": p, "required": ["title", "outcome"]})
 }
 
 fn tool(name: &str, description: &str, parameters: Value) -> Tool {
@@ -276,6 +322,24 @@ mod tests {
             s.lines()
         );
         assert!(!s.has_agent());
+    }
+
+    #[test]
+    fn a_session_of_the_todo_tree_has_its_one_small_tool() {
+        let own = [custom("todo")];
+        for (item, name) in [(ForItem::Work, "todo"), (ForItem::Plan, "propose")] {
+            let mut s = of(&["bash", "custom"], &own, true);
+            s.serve(item);
+            assert_eq!(s.doer(name), Some(&Doer::Item));
+            let t = s.declared(9).pop().unwrap();
+            assert_eq!(t.name, name);
+            let schema = serde_json::to_string(&t.parameters).unwrap();
+            let size = prompt::tokens_of(&(t.name + &t.description + &schema));
+            assert!(size < 250, "{name} takes {size} tokens");
+        }
+        let mut s = of(&["bash"], &[], true);
+        s.serve(ForItem::Nothing);
+        assert_eq!(names(&s), ["bash"]);
     }
 
     #[test]

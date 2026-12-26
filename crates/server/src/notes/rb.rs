@@ -462,6 +462,7 @@ impl Hub {
                 r.reviews = there.iter().map(|t| (t.root.clone(), t.number)).collect();
                 let closed = there.iter().filter_map(|t| Some((t.number, t.closed?)));
                 if tree::closed(&self.s.home, &session, closed) {
+                    self.todo.news = true;
                     self.announce();
                 }
                 let Ok(n) = self.notes_of(&session) else {

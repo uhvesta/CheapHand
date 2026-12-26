@@ -249,6 +249,21 @@ fn a_side_chat_offers_only_what_it_can_do() {
     assert!(offers(&mut main, "/").contains(&"/sub".to_owned()));
 }
 
+#[test]
+fn a_chat_that_plans_an_item_leads_to_the_tree() {
+    let mut t = side(&T::new());
+    let after = |t: &mut T, line: &str| {
+        t.0.typed(line, line.len());
+        t.0.submit(false);
+        t.0.effects()
+    };
+    assert!(!after(&mut t, "/inbox").contains(&Effect::Inbox));
+    t.0.opening.beside = "item-3".into();
+    let to = after(&mut t, "/todo Gift cards");
+    assert!(to.contains(&Effect::Todo("Gift cards".into())), "{to:?}");
+    assert!(after(&mut t, "/inbox").contains(&Effect::Inbox));
+}
+
 /// All of it may be put aside, and it is still the conversation that is taken up again.
 #[test]
 fn a_conversation_that_is_only_a_pill_is_one() {

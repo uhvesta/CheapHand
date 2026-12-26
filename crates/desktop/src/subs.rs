@@ -100,7 +100,7 @@ impl Desk {
     /// The lines under a session. Of the one in view that is all that isn't done with; of another
     /// what is new to its user. Those among `held` stay in any case.
     pub fn subs(&self, session: &str, cwd: &str, held: &[At]) -> Vec<Sub> {
-        let shows = self.archive.is_none() && self.settings.is_none();
+        let shows = self.archive.is_none() && self.settings.is_none() && self.plan.sheet.is_none();
         let t = self.talks.iter().find(|t| t.chat.session == session);
         let here = t.filter(|t| t.id == self.front && shows);
         let page = self.page.as_ref().filter(|_| here.is_some()).map(|p| &p.of);
@@ -221,7 +221,7 @@ impl Desk {
 
     /// What goes back to where the user was before, or out of a page that is about no session.
     pub(crate) fn way_back(&self) -> Vec<Action> {
-        let away = self.archive.is_some() || self.settings.is_some();
+        let away = self.archive.is_some() || self.settings.is_some() || self.plan.sheet.is_some();
         let p = if away { &self.here } else { &self.was };
         let Some(t) = self.talk(p.talk) else {
             let of = match (&p.page, &p.beside) {

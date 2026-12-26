@@ -1,5 +1,5 @@
 /help
-    new, after two turns, while it works, while it asks, forked, rewound: [Keys and commands: 63 lines, /help]
+    new, after two turns, while it works, while it asks, forked, rewound: [Keys and commands: 65 lines, /help]
     side, intent: [Keys and commands: 46 lines, /help]
     helper: [Keys and commands: 45 lines, /help]
 /model
@@ -102,6 +102,15 @@
 /pair
     new, after two turns, while it works, while it asks, forked, rewound: 
     side, intent, helper: (/pair is for a session, and this is a chat beside one.)
+/todo
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side, intent, helper: (/todo is for a session, and this is a chat beside one.)
+/todo Take coupon codes
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side, intent, helper: (/todo is for a session, and this is a chat beside one.)
+/inbox
+    new, after two turns, while it works, while it asks, forked, rewound: 
+    side, intent, helper: (/inbox is for a session, and this is a chat beside one.)
 /intent
     new, after two turns, while it works, while it asks, forked, rewound: 
     side, helper: (/intent is for a session, and this is a chat beside one.)

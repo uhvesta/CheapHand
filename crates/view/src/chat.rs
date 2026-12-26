@@ -77,6 +77,10 @@ pub enum Effect {
     KindPrompt(String),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
+    /// Show the todo tree, with a new item of this title if there is one.
+    Todo(String),
+    /// Show what waits for the user.
+    Inbox,
 }
 
 /// How the user leaves.
@@ -414,6 +418,7 @@ impl Chat {
                 OpenSession {
                     env: opening.env,
                     dirs: opening.dirs,
+                    item: opening.item,
                     ..OpenSession::default()
                 }
             } else {
@@ -663,6 +668,7 @@ impl Chat {
             o.parent.clone_from(&self.under);
         } else {
             resume.clone_into(&mut o.resume);
+            o.item = 0;
             // For one that nobody knows the folder of.
             o.cwd.clone_from(&self.cwd);
             if self.is_beside() {

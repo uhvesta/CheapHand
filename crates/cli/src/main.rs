@@ -17,6 +17,7 @@ mod secrets;
 mod server;
 mod setup;
 mod show;
+mod todo;
 mod window;
 
 use std::borrow::Cow;
@@ -206,6 +207,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Skills { change }) => plugin::change(&h, change, true)?,
         Some(Verb::Plugin { change }) => plugin::change(&h, change, false)?,
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,
+        Some(Verb::Todo { json }) => todo::print(&h, json).await?,
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
         Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,

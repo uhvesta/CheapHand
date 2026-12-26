@@ -300,6 +300,27 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The button that makes a spec of what was said.
+    pub(super) fn make_button(&self, name: &'static str) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        div()
+            .id("make-intent")
+            .h(px(26.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(7.))
+            .border_1()
+            .border_color(l.line)
+            .text_size(px(12.))
+            .text_color(l.quiet)
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.hover).text_color(l.text))
+            .reach(&l)
+            .child(name)
+    }
+
     /// The intent as it stands, which can be written in. While there is none, only the ways to one
     /// show, and the room is for the conversation.
     fn draft_of_intent(&self, b: &Beside, cx: &Context<Self>) -> AnyElement {
@@ -308,23 +329,8 @@ impl Shell {
         // It is made of what was said, and one at a time.
         let make = |name: &'static str| {
             (b.chat.has_talk() && !b.chat.busy).then(|| {
-                div()
-                    .id("make-intent")
-                    .h(px(26.))
-                    .px(px(10.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(l.line)
-                    .text_size(px(12.))
-                    .text_color(l.quiet)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(l.hover).text_color(l.text))
+                self.make_button(name)
                     .on_click(self.sends(|| Action::MakeIntent, cx))
-                    .reach(&l)
-                    .child(name)
             })
         };
         if empty && !b.by_hand {

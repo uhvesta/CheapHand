@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use cheaphand_protocol::{IntentState, OpenSession, addressed};
+use cheaphand_protocol::{IntentState, OpenSession, addressed, item_name};
 
 use crate::chat::Chat;
 
@@ -268,6 +268,35 @@ impl Chat {
             (c.model, c.effort) = (model, effort);
         }
         c.open("");
+        c
+    }
+
+    /// The chat of an item of the todo tree: the session that works on it, or the one in which it is
+    /// `planned`.
+    pub fn of_item(&self, item: u64, planned: bool) -> Self {
+        let mut o = OpenSession {
+            env: self.env().clone(),
+            ..OpenSession::default()
+        };
+        if planned {
+            o.beside = item_name(item);
+            Side::Intent.name().clone_into(&mut o.side);
+        } else {
+            o.item = item;
+        }
+        let mut c = self.like(o);
+        c.open("");
+        c
+    }
+
+    /// The chat of another session, to look into it without leaving this one.
+    pub fn of_session(&self, session: &str) -> Self {
+        let env = self.env().clone();
+        let mut c = self.like(OpenSession {
+            env,
+            ..OpenSession::default()
+        });
+        c.open(session);
         c
     }
 }

@@ -17,6 +17,9 @@ const MOST: usize = 200;
 pub struct Drafts {
     pub messages: Vec<Message>,
     pub comments: Vec<Comment>,
+    /// The todo tree is unfolded over the sessions.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tree: bool,
 }
 
 /// What stands in a message box. No session is one that nothing was said in yet.

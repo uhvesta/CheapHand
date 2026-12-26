@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    SessionInfo, list_sessions, load_about, losses, now_ms, save_about, spaces_left,
+    SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
-    pull_of,
+    Why, pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -189,10 +189,11 @@ pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
     let _held = hold();
     let mut a = load_about(home, id);
     let mut all = a.attachments.iter_mut().filter(|a| a.id == which);
-    let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| !r.new && !r.done)) else {
+    let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| (!r.new || r.told) && !r.done))
+    else {
         return false;
     };
-    r.new = true;
+    (r.new, r.told) = (true, false);
     save(home, id, &a).is_ok()
 }
 
@@ -214,11 +215,54 @@ pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
 pub(crate) fn read(home: &Path, id: &str) -> bool {
     let _held = hold();
     let mut a = load_about(home, id);
-    if a.unread == 0 {
+    if a.unread == 0 && a.says.is_none() {
         return false;
     }
-    (a.unread, a.turns) = (0, 0);
+    (a.unread, a.turns, a.says) = (0, 0, None);
     save_about(home, id, &a).is_ok()
+}
+
+/// An agent that worked by itself came to an end there, and nobody saw it.
+pub(crate) fn says(home: &Path, id: &str, why: Why) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    a.says = Some(Box::new(why));
+    // Without it the session only shows as unread.
+    let _ = save_about(home, id, &a);
+}
+
+/// Its agent gets what its user says of what it sent for review from these checkouts. A comment
+/// without one is on that of the session.
+pub(crate) fn told(home: &Path, id: &str, roots: &[String]) {
+    let own = load_session(home, id).filter(|_| roots.iter().any(String::is_empty));
+    let is = |at: &str| {
+        roots.iter().any(|r| r == at) || own.as_ref().is_some_and(|s| s.cwd.starts_with(at))
+    };
+    mark(home, id, |at, r| {
+        if is(at) {
+            (r.new, r.told) = (false, true);
+        }
+    });
+}
+
+/// Its user is through with all that it sent for review.
+pub(crate) fn through(home: &Path, id: &str) {
+    mark(home, id, |_, r| (r.new, r.done) = (false, true));
+}
+
+fn mark(home: &Path, id: &str, how: impl Fn(&str, &mut Review)) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let mut new = false;
+    let reviews = a.attachments.iter_mut();
+    for (at, r) in reviews.filter_map(|a| Some((a.target.as_str(), a.review.as_mut()?))) {
+        let was = r.clone();
+        how(at, r);
+        new |= was != *r;
+    }
+    if new {
+        let _ = save_about(home, id, &a);
+    }
 }
 
 /// Puts a session away with all under it, or brings them back. `busy` are those at work or

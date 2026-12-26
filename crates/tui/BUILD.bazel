@@ -18,7 +18,10 @@ rust_library(
 rust_test(
     name = "unit",
     # The windows that the tests compare with.
-    compile_data = ["src/screens.txt"],
+    compile_data = [
+        "src/screens.txt",
+        "src/todo/screens.txt",
+    ],
     crate = ":tui",
     deps = all_crate_deps(normal_dev = True),
 )

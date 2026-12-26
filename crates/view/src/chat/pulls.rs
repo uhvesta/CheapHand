@@ -307,11 +307,16 @@ impl Chat {
     /// Asks for a change that was sent for review, to show it in the conversation.
     pub fn read_review(&mut self, id: u64) {
         if let Some(of) = self.reviews.iter().find(|a| a.id == id) {
-            self.ask(Ask::ReviewRead {
-                session: self.session.clone(),
-                of: Box::new(of.clone()),
-            });
+            self.read_sent(of.clone());
         }
+    }
+
+    /// The same for one that is known from elsewhere, such as the inbox.
+    pub fn read_sent(&mut self, of: Attachment) {
+        self.ask(Ask::ReviewRead {
+            session: self.session.clone(),
+            of: Box::new(of),
+        });
     }
 
     pub(super) fn show_review(&mut self, of: &Attachment, now: Reviewed) {

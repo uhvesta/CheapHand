@@ -1,17 +1,18 @@
 //! What the app is at, and what changes it: a reducer over the saved sessions and those that are
 //! open, each of which is a [`Chat`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_client::{News, Question};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Command, Event, IntentTo, NewItem,
     NoteChange, OpenSession, Permissions, Pulled, Review, SessionEntry, SettingView, SettingsView,
     Spot, Stands, pull_of,
 };
+use cheaphand_view::todo::TodoAsk;
 use cheaphand_view::{
     Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
 };
@@ -27,6 +28,7 @@ use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::shells::Typing;
 use crate::subs::{Of, Where};
+use crate::todo::{Deed, Plan};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 use cheaphand_view::settings::LOOKS;
@@ -58,6 +60,10 @@ pub struct Talk {
     pub puts: u64,
     /// The session that this one is to stand under, until the server knows.
     pub parent: String,
+    /// The item of the todo tree whose chat this is, or 0, and whether that is the one it is planned
+    /// in.
+    pub item: u64,
+    pub planned: bool,
     /// The second conversation, while there is one.
     /// The session whose draft is in the box.
     drafts: String,
@@ -125,6 +131,8 @@ pub struct Desk {
     /// The page with the settings is in view.
     pub settings: Option<SettingsPage>,
     pub page: Option<Page>,
+    /// The todo tree and the inbox.
+    pub plan: Plan,
     /// The pages that were left, each with its conversation, the last one at the end.
     pub(crate) pages: Vec<(u64, Page)>,
     /// Where the user is, and where they were before.
@@ -157,7 +165,7 @@ pub struct Desk {
     /// What isn't sent yet, for the next time, and whether that is about to be written down.
     pub drafts: Drafts,
     jots: bool,
-    jotted: bool,
+    pub(crate) jotted: bool,
     /// The sessions whose message box was looked after already.
     refilled: HashSet<String>,
     /// The user wants to pick a folder with the system's own dialog.
@@ -558,6 +566,8 @@ pub enum Action {
     },
     /// What the settings of this computer are now, for a session that is on another.
     OwnSettings(Result<Value, String>),
+    /// Something about the todo tree or the inbox.
+    Todo(Deed),
 }
 
 impl Desk {
@@ -586,6 +596,7 @@ impl Desk {
             own: Vec::new(),
             settings: None,
             page: None,
+            plan: Plan::default(),
             pages: Vec::new(),
             here: Where::default(),
             was: Where::default(),
@@ -619,7 +630,7 @@ impl Desk {
     }
 
     /// Adds a talk that has no session yet.
-    fn make(&mut self, cwd: &str, host: &str) -> u64 {
+    pub(crate) fn make(&mut self, cwd: &str, host: &str) -> u64 {
         self.last += 1;
         self.shows += 1;
         let mut chat = Chat::new(cwd, &self.home_on(host), self.opening.clone());
@@ -636,6 +647,8 @@ impl Desk {
             put: None,
             puts: 0,
             parent: String::new(),
+            item: 0,
+            planned: false,
             drafts: String::new(),
             beside: None,
             kept: Vec::new(),
@@ -667,7 +680,7 @@ impl Desk {
         Some(&mut b.chat)
     }
 
-    fn talk_mut(&mut self, id: u64) -> Option<&mut Talk> {
+    pub(crate) fn talk_mut(&mut self, id: u64) -> Option<&mut Talk> {
         self.talks.iter_mut().find(|t| t.id == id)
     }
 
@@ -682,6 +695,18 @@ impl Desk {
     /// The session in view.
     pub fn in_view(&self) -> &Talk {
         self.talk(self.front).unwrap_or(&self.talks[0])
+    }
+
+    /// Its id, which is known while it is still being opened for a review.
+    fn session_in_view(&self) -> &str {
+        let open = &self.in_view().chat.session;
+        let item = self.plan.item(self.in_view().item);
+        match (&self.plan.reviews, item) {
+            _ if !open.is_empty() => open,
+            (Some(w), _) => &w.session,
+            (_, Some(i)) => &i.session,
+            _ => open,
+        }
     }
 
     pub(crate) fn in_view_mut(&mut self) -> &mut Talk {
@@ -704,8 +729,13 @@ impl Desk {
         }
     }
 
+    /// What sessions are to have in their environment.
+    pub(crate) fn env(&self) -> &BTreeMap<String, String> {
+        &self.opening.env
+    }
+
     /// The user looks at `id`.
-    fn show(&mut self, id: u64) {
+    pub(crate) fn show(&mut self, id: u64) {
         if self.front != id {
             self.at_end = false;
         }
@@ -714,6 +744,8 @@ impl Desk {
         self.palette = None;
         self.archive = None;
         self.settings = None;
+        self.plan.sheet = None;
+        self.plan.reviews = None;
         self.shows += 1;
         let shows = self.shows;
         if let Some(t) = self.talk_mut(id) {
@@ -723,8 +755,9 @@ impl Desk {
     }
 
     /// Tells each chat whether it is looked at.
-    fn look(&mut self) {
-        let (front, active) = (self.front, self.active);
+    pub(crate) fn look(&mut self) {
+        // What waits in a chat that a page lies over stands in the inbox.
+        let (front, active) = (self.front, self.active && self.plan.sheet.is_none());
         for t in &mut self.talks {
             let looked = active && t.id == front;
             t.chat.look(looked);
@@ -812,7 +845,7 @@ impl Desk {
     /// more. Gives the checkout to read.
     fn mind_page(&mut self) -> Option<PageOf> {
         let front = self.front;
-        let session = self.in_view().chat.session.clone();
+        let session = self.session_in_view().to_owned();
         let sent = self.page.as_ref().and_then(|p| match p.of {
             PageOf::Review(id) => Some(self.review_of(&session, id)?.1.sent),
             _ => None,
@@ -928,6 +961,7 @@ impl Reducer for Desking {
         for t in &mut d.talks {
             // Beside the changes only the answers to comments on them show.
             let shows = d.archive.is_none()
+                && d.plan.sheet.is_none()
                 && match d.page {
                     None => d.at_end && d.settings.is_none(),
                     Some(_) => t.chat.answers_comments(),
@@ -977,7 +1011,7 @@ impl Desking {
         Effect::none()
     }
 
-    fn act(&self, d: &mut Desk, action: Action) -> Effect<Action> {
+    pub(crate) fn act(&self, d: &mut Desk, action: Action) -> Effect<Action> {
         match action {
             Action::Start => {
                 d.look();
@@ -989,6 +1023,7 @@ impl Desking {
             Action::Link(l) => return self.link(d, "", l),
             Action::Far(machine, news) => return self.news(d, &machine, news),
             Action::Fleet(it) => return self.with_fleet(d, it),
+            Action::Todo(it) => return self.with_todo(d, it),
             Action::Places { last, names } => (d.last_on, d.ssh_names) = (last, names),
             Action::Answered {
                 talk,
@@ -1164,6 +1199,7 @@ impl Desking {
             Action::Search(text) => d.sought = text,
             Action::Archive => {
                 d.settings = None;
+                d.plan.sheet = None;
                 d.archive = if d.archive.is_none() {
                     Some(String::new())
                 } else {
@@ -1425,30 +1461,13 @@ impl Desking {
             }
             Action::Review(id) => {
                 let session = d.in_view().chat.session.clone();
-                let Some((a, r)) = d.review_of(&session, id) else {
+                let Some(a) = d.review_of(&session, id).map(|r| r.0.clone()) else {
                     d.in_view_mut()
                         .chat
                         .flash("There is no review in this session.");
                     return Effect::none();
                 };
-                let of = PageOf::Review(a.id);
-                let page = Page {
-                    root: a.target.clone(),
-                    head: Head {
-                        number: r.number,
-                        status: "open".to_owned(),
-                        by: "cheaphand".to_owned(),
-                        at: r.first,
-                        body: r.body.clone(),
-                        branch: r.branch.clone(),
-                        base: r.base.clone(),
-                        ..Head::default()
-                    },
-                    ..Page::new(of.clone(), &a.name, "")
-                };
-                d.turn_to(Some(page));
-                let _ = d.mind_page();
-                return self.read_page(d, &of);
+                return self.show_review(d, &a);
             }
             Action::ReviewNamed(title) => {
                 let all = &d.about(&d.in_view().chat.session).attachments;
@@ -1461,7 +1480,7 @@ impl Desking {
                 id,
                 answer,
             } => {
-                if d.in_view().chat.session != session {
+                if d.session_in_view() != session {
                     return Effect::none();
                 }
                 let now = d
@@ -1503,7 +1522,7 @@ impl Desking {
                     }
                 }
             }
-            Action::ClosePage => d.turn_to(None),
+            Action::ClosePage => self.close_page(d),
             Action::Into { session, cwd, of } => {
                 self.go(d, &session, &cwd);
                 d.in_view_mut().wants = Some(of);
@@ -1583,6 +1602,9 @@ impl Desking {
                         t.chat.notes_are(all);
                     }
                     t.unsent_why = unsent.unwrap_or_default();
+                }
+                if ticket == 0 {
+                    self.comments_went(d, !d.in_view().unsent_why.is_empty());
                 }
                 d.noted.push((ticket, answer.map(|_| ())));
                 // They are taken note of at once.
@@ -1758,6 +1780,7 @@ impl Desking {
                     None => Some(SettingsPage::default()),
                 };
                 d.archive = None;
+                d.plan.sheet = None;
                 let c = &mut d.in_view_mut().chat;
                 c.menu = None;
                 c.ask_about(Ask::Settings { show: false });
@@ -1866,12 +1889,37 @@ impl Desking {
         Effect::none()
     }
 
+    /// Opens the page of a review that the session in view has.
+    pub(crate) fn show_review(&self, d: &mut Desk, a: &Attachment) -> Effect<Action> {
+        let Some(r) = a.review.as_deref() else {
+            return Effect::none();
+        };
+        let of = PageOf::Review(a.id);
+        let page = Page {
+            root: a.target.clone(),
+            head: Head {
+                number: r.number,
+                status: "open".to_owned(),
+                by: "cheaphand".to_owned(),
+                at: r.first,
+                body: r.body.clone(),
+                branch: r.branch.clone(),
+                base: r.base.clone(),
+                ..Head::default()
+            },
+            ..Page::new(of.clone(), &a.name, "")
+        };
+        d.turn_to(Some(page));
+        let _ = d.mind_page();
+        self.read_page(d, &of)
+    }
+
     fn read_page(&self, d: &Desk, of: &PageOf) -> Effect<Action> {
         match of {
             PageOf::Checkout(root) => self.read_checkout(d, root.clone()),
             PageOf::Review(id) => {
                 let id = *id;
-                let session = d.in_view().chat.session.clone();
+                let session = d.session_in_view().to_owned();
                 let params = json!({"session": session, "id": id});
                 let answer = self.call(d.host_in_view(), "review.read", params);
                 Effect::future(async move {
@@ -1891,7 +1939,7 @@ impl Desking {
         let Some(PageOf::Review(id)) = d.page.as_ref().map(|p| p.of.clone()) else {
             return Effect::none();
         };
-        let session = d.in_view().chat.session.clone();
+        let session = d.session_in_view().to_owned();
         let mut about = d.about(&session).clone();
         let all = about.attachments.iter_mut().filter(|a| a.id == id);
         let Some(r) = { all }.find_map(|a| a.review.as_mut().filter(|r| r.new)) else {
@@ -1930,11 +1978,23 @@ impl Desking {
                 d.held = later;
                 let asked = now.into_iter().map(|(talk, h, a)| self.send(talk, h, a));
                 let asked = Effect::merge(asked.collect::<Vec<_>>());
-                return Effect::merge([asked, self.list(d, host)]);
+                let todo = if host.is_empty() {
+                    self.get_todo()
+                } else {
+                    Effect::none()
+                };
+                return Effect::merge([asked, self.list(d, host), todo]);
             }
             Link::Happened(session, h) => {
                 if matches!(h.event, Event::Sessions) {
                     return self.list(d, host);
+                }
+                if matches!(h.event, Event::Todo) {
+                    return if host.is_empty() {
+                        self.get_todo()
+                    } else {
+                        Effect::none()
+                    };
                 }
                 if matches!(h.event, Event::Settings) {
                     // One asks for all of them.
@@ -2053,6 +2113,16 @@ impl Desking {
                     Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::KindPrompt(name) => pulls.push(Action::Kind(Some(name))),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
+                    Wish::Todo(title) => pulls.push(Action::Todo(if title.is_empty() {
+                        Deed::Tree
+                    } else {
+                        Deed::Ask(TodoAsk::Add(NewItem {
+                            title,
+                            chat: t.chat.session.clone(),
+                            ..NewItem::default()
+                        }))
+                    })),
+                    Wish::Inbox => pulls.push(Action::Todo(Deed::Inbox)),
                 }
             }
         }
@@ -2168,7 +2238,7 @@ impl Desking {
         let unused = |t: &&Talk| {
             let c = &t.chat;
             let there = c.cwd == cwd || cwd.is_empty() && c.folder.space;
-            there && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
+            there && t.item == 0 && c.host == host && t.parent == parent && !c.has_talk() && !c.busy
         };
         if let Some(id) = d.talks.iter().find(unused).map(|t| t.id) {
             return d.show(id);
@@ -2206,7 +2276,10 @@ impl Desking {
         }
     }
 
-    fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
+    pub(crate) fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
+        if let Some(id) = d.entry_of(session).map(|s| s.item).filter(|i| *i != 0) {
+            return self.open_item(d, id, Some(false));
+        }
         let open = |t: &&Talk| t.chat.session == session;
         if let Some(id) = d.talks.iter().find(open).map(|t| t.id) {
             return d.show(id);
@@ -2222,7 +2295,7 @@ impl Desking {
     }
 
     /// Leaves sessions that are open for nothing, those first that weren't looked at for longest.
-    fn let_go(&self, d: &mut Desk) {
+    pub(crate) fn let_go(&self, d: &mut Desk) {
         let front = d.front;
         let idle = |t: &&Talk| {
             let c = &t.chat;

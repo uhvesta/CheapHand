@@ -66,6 +66,8 @@ Shift-Tab or `/mode` switches between three ways of working, and the last line o
 
 Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something in a chat beside the session, which the conversation never sees and `/side` opens again. That chat has a model of its own (`/model` there, or `side_model` for all of them), and `/clear` and `/compact` there leave the session alone; each one is kept, and `/resume` there finds the earlier ones. `/intent` opens one to find out what to build, before anything is built: it looks things up, tries them and talks them through with you. Once you both know enough, `/intent` there, or its button, makes a short spec of the whole conversation. Change it, talk on and run it again to bring it up to date, or pin it: then the session goes by it, and it holds through every summary until you change it. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
 
+**The [todo tree](docs/todo.md)** holds what you want done. `/todo` opens it, or adds an item, `/inbox` shows all that waits for you, and `cheaphand todo` prints the tree. An item says what done means, and agents work through those you marked as ready, each in a session of its own.
+
 ## What runs without asking
 
 Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, `/allow edits` or `/allow off` goes to one at once. The last line of the window always says which it is. It is for this session; what new ones begin with is in `/settings`:
@@ -154,6 +156,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
 | Ctrl-Shift-X, Ctrl-, | The archive, and the settings |
+| Ctrl-Shift-T | To the todo tree, once there is one: arrows move and fold, with Alt they move the item, Enter opens it, R is ready, D draft, N adds one in it, A one after it, X drops it, Space shows all that can be done |
 | Ctrl-W, Ctrl-Q | Close the window, and leave |
 | **Beside the conversation** |  |
 | Ctrl-Shift-R | All changes of the checkout |

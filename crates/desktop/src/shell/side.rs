@@ -12,6 +12,7 @@ use gpui::{
 use super::reach::Reach as _;
 use super::room::Drawer;
 use super::{Shell, icon};
+use crate::aside::Purpose;
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
@@ -72,6 +73,7 @@ impl Shell {
             d.only,
             d.folds,
             d.archive.is_some(),
+            d.plan.sheet.is_some(),
             &self.held,
         )
             .hash(&mut h);
@@ -174,8 +176,21 @@ impl Shell {
                                 },
                             )),
                     )
-                    .child(self.button("new-session", "plus", false, cx, || Action::Add)),
+                    .child(
+                        div()
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(|this, _, window, cx| {
+                                    // Or the button would have the keys, and not the box.
+                                    window.prevent_default();
+                                    let new = Action::Palette(Some(Purpose::New));
+                                    this.send(new, window, cx);
+                                }),
+                            )
+                            .child(self.button("new-session", "plus", false, cx, || Action::Add)),
+                    ),
             )
+            .children(self.todo_lines(cx))
             .child(
                 div()
                     .id("sessions-area")
@@ -265,10 +280,10 @@ impl Shell {
         icon(name, 12.).text_color(self.look.faint)
     }
 
-    fn row(&self, at: usize, row: &Row, cx: &Context<Self>) -> AnyElement {
-        let l = self.look;
-        let line = div()
-            .id(("row", at))
+    /// A line at the left with nothing in it.
+    pub(super) fn side_line(&self, name: &'static str, at: usize) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id((name, at))
             .relative()
             .group("row")
             .h(px(ROW))
@@ -278,7 +293,12 @@ impl Shell {
             .items_center()
             .gap_2()
             .rounded(px(6.))
-            .text_size(px(13.));
+            .text_size(px(13.))
+    }
+
+    fn row(&self, at: usize, row: &Row, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let line = self.side_line("row", at);
         let count = |n: usize| {
             div()
                 .flex_none()
@@ -357,7 +377,10 @@ impl Shell {
                     .into_any_element()
             }
             Row::Session(n) => self.session(line, at, row, n, cx),
-            Row::Sub(s) => self.sub(line, at, row, s, cx),
+            Row::Sub(s) => {
+                let line = line.pl(px(4. + 16. * s.depth as f32));
+                self.sub(line, at, row, s, cx)
+            }
         }
     }
 
@@ -434,13 +457,22 @@ impl Shell {
 
     /// Goes to the next line, or the one before.
     pub(super) fn step_line(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let n = self.rows.len();
-        let Some(at) = self.front_row() else { return };
-        let on = |i: usize| (at + if back { n - i } else { i }) % n;
-        let to = (1..n).map(on).find_map(|i| self.rows[i].go());
-        if let Some(go) = to {
-            self.send(go, window, cx);
-        }
+        let front = self.front_row();
+        let rows = self.rows.iter().enumerate();
+        let rows = rows.filter_map(|(i, r)| Some((front == Some(i), r.go()?)));
+        // The todo tree stands over the sessions.
+        let mut all: Vec<_> = self.left_stops().chain(rows).collect();
+        let n = all.len();
+        let at = all.iter().position(|(front, _)| *front);
+        let to = match (at, back) {
+            _ if n == 0 => return,
+            (Some(_), _) if n == 1 => return,
+            (Some(at), false) => (at + 1) % n,
+            (Some(at), true) => (at + n - 1) % n,
+            (None, false) => 0,
+            (None, true) => n - 1,
+        };
+        self.send(all.swap_remove(to).1, window, cx);
     }
 
     /// Puts the keys on the tree, at the session in view.
@@ -585,7 +617,7 @@ impl Shell {
     }
 
     /// Something that belongs to the session over it: what it is, and whose turn it is.
-    fn sub(
+    pub(super) fn sub(
         &self,
         line: gpui::Stateful<gpui::Div>,
         at: usize,
@@ -603,7 +635,6 @@ impl Shell {
         };
         let session = s.session.clone();
         self.shown(line, row, s.front, false)
-            .pl(px(4. + 16. * s.depth as f32))
             .when(done && !s.front, |e| e.text_color(l.faint))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.pick(&go, window, cx);

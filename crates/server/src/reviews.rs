@@ -233,6 +233,7 @@ impl Hub {
         }
         if any {
             self.know_reviews(session);
+            self.todo.news = true;
             self.announce();
         }
     }

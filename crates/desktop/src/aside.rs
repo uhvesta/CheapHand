@@ -2,10 +2,11 @@
 //! more of it, and the page with a diff.
 
 use cheaphand_protocol::{
-    About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, Review, Reviewed,
-    SessionEntry, Standing, pull_of,
+    About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, ItemChange, NewItem,
+    Review, Reviewed, SessionEntry, Standing, item_named, pull_of,
 };
 use cheaphand_text::{first_line, one_line};
+use cheaphand_view::todo::TodoAsk;
 use cheaphand_view::{Body, Chat, Entry};
 use serde_json::Value;
 
@@ -14,6 +15,7 @@ use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::machines::short;
 use crate::subs::Of;
+use crate::todo::Deed;
 use crate::tree::{Group, name_of, parents};
 
 /// What the box over the window is for.
@@ -42,6 +44,8 @@ pub enum Purpose {
     /// What to do with a session of the tree.
     Row,
     Rename,
+    /// What to do with an item of the todo tree.
+    Item,
 }
 
 impl Purpose {
@@ -62,6 +66,7 @@ impl Purpose {
             Self::Link => ("Link to", "A session", "Pick the session to link to"),
             Self::Tag => ("Tag", "A word", "Pick a tag, or write a new one"),
             Self::Row => ("Session", "What to do", "Do something with this session"),
+            Self::Item => ("Todo item", "What to do", "Do something with this item"),
             Self::Checkout => (
                 "All changes of",
                 "A checkout",
@@ -307,7 +312,7 @@ impl Desk {
         let up = parents(&self.sessions);
         let away = |id: &str| {
             let s = self.entry_of(id);
-            s.is_some_and(|s| s.about.standing == Standing::Archived)
+            s.is_some_and(|s| s.item == 0 && s.about.standing == Standing::Archived)
         };
         let along = |s: &str| {
             let mut n = 0;
@@ -494,6 +499,7 @@ impl Desk {
         let sessions = |go: &dyn Fn(&SessionEntry) -> Vec<Action>, but: &[&str]| -> Vec<Offer> {
             let fits = |s: &&SessionEntry| {
                 !but.contains(&s.id.as_str())
+                    && s.item == 0
                     && s.about.standing != Standing::Archived
                     // What is kept about a session can only name others on its own machine.
                     && (p.purpose == Purpose::Go || s.host == *on)
@@ -578,6 +584,9 @@ impl Desk {
                         None,
                         vec![Action::Do(Do::Slash("pr list".to_owned()))],
                     ));
+                }
+                if !want.is_empty() {
+                    out.extend(self.item_finds(&want));
                 }
                 out.extend(self.finds(&want));
                 out
@@ -788,6 +797,15 @@ impl Desk {
             }
             Purpose::New | Purpose::Machines | Purpose::Machine | Purpose::OfMachine => {
                 let mut out = self.machine_offers(p.purpose, &p.text);
+                if p.purpose == Purpose::New && "new todo item".contains(&want) {
+                    out.push(Offer {
+                        label: "New todo item".to_owned(),
+                        hint: "something for an agent to work through".to_owned(),
+                        icon: "todo",
+                        group: None,
+                        go: vec![Action::Todo(Deed::Ask(TodoAsk::Add(NewItem::default())))],
+                    });
+                }
                 if p.purpose == Purpose::New && "a pull request".contains(&want) {
                     out.push(Offer {
                         label: "A pull request".to_owned(),
@@ -798,6 +816,14 @@ impl Desk {
                     });
                 }
                 out
+            }
+            Purpose::Item => {
+                let id = item_named(here).unwrap_or_default();
+                let all = self.item_offers(id);
+                let all = all
+                    .iter()
+                    .map(|(name, hint, go)| (*name, &**hint, go.clone()));
+                listed(all.collect(), &want)
             }
             Purpose::Folder => self.folder_offers(p.text.trim()),
             Purpose::Place => self.place_offers(&want),
@@ -814,7 +840,13 @@ impl Desk {
                         },
                         icon: "",
                         group: None,
-                        go: vec![self.change(AboutChange::Attach { target: a.target })],
+                        go: vec![match item_named(here) {
+                            Some(id) => Action::Todo(Deed::Ask(TodoAsk::Change {
+                                id,
+                                change: ItemChange::Attach { target: a.target },
+                            })),
+                            None => self.change(AboutChange::Attach { target: a.target }),
+                        }],
                     })
                     .collect()
             }

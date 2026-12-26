@@ -1,11 +1,11 @@
 //! What a chat beside a session does by itself: the earlier ones, another one, and the commands
 //! that mean something else there.
 
-use cheaphand_protocol::{Command, SessionEntry};
+use cheaphand_protocol::{Command, SessionEntry, item_named};
 use cheaphand_text::plural;
 
 use super::ask::origin_of;
-use super::{Ask, Chat};
+use super::{Ask, Chat, Effect};
 use crate::commands::Builtin;
 use crate::intent::Side;
 use crate::menu::{Item, Menu, Pick};
@@ -13,7 +13,7 @@ use crate::menu::{Item, Menu, Pick};
 /// Commands that a chat beside a session has no use for.
 pub(super) const OF_A_SESSION: &[&str] = &[
     "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "intent",
-    "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair",
+    "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "todo", "inbox",
 ];
 
 impl Chat {
@@ -101,9 +101,16 @@ impl Chat {
                 Some(w) if w.anew => self.begin_anew(&w.text),
                 _ => self.write_intent(rest),
             },
+            "todo" if self.plans_item() => self.effects.push(Effect::Todo(rest.to_owned())),
+            "inbox" if self.plans_item() => self.effects.push(Effect::Inbox),
             _ => return false,
         }
         true
+    }
+
+    /// A chat beside an item of the todo tree leads on to the rest of that.
+    pub fn plans_item(&self) -> bool {
+        item_named(&self.opening.beside).is_some()
     }
 
     /// Whether this is the chat in which an intent is worked out.
@@ -138,9 +145,13 @@ impl Chat {
             "side" if self.is_side_chat() => Some("the earlier side chats"),
             "delete" => Some("delete this chat for good"),
             "model" => Some("pick or name a model for this chat"),
+            "intent" if self.plans_item() => {
+                Some("fill in the item from what the two of you found out")
+            }
             "intent" if self.finds_out() => {
                 Some("make a spec of what the two of you found out, or bring it up to date")
             }
+            "todo" | "inbox" if self.plans_item() => Some(b.about),
             n if OF_A_SESSION.contains(&n) => None,
             _ => Some(b.about),
         }

@@ -101,7 +101,7 @@ impl Desk {
         };
         let mut out = Vec::new();
         if slash.is_none() {
-            for (name, also, key, go) in deeds() {
+            for (name, also, key, go) in deeds().into_iter().chain(self.todo_deeds()) {
                 if begins(name, word) || begins(also, word) {
                     out.push(offer(name.to_owned(), named(key), "", vec![go]));
                 }
