@@ -20,7 +20,7 @@ if ! [[ $series =~ ^[0-9]+\.[0-9]+$ ]]; then
 fi
 
 # The paths that don't change what ships.
-not_shipped='(\.md$|^docs/|^\.github/|/tests/|^release\.toml$|^tools/(release-version|set-version|ci)\.sh$|^tools/tap\.py$|^rustfmt\.toml$|^\.gitignore$)'
+not_shipped='(\.md$|^docs/|^\.github/|/tests/|^release\.toml$|^tools/(release-version|set-version|ci)\.sh$|^tools/(tap|opens)\.py$|^tools/try-release\.sh$|^rustfmt\.toml$|^\.gitignore$)'
 
 output() {
   echo "version=$1"

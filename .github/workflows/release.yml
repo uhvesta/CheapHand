@@ -1,6 +1,7 @@
 # Every push to main that passes the checks and changes what ships goes out as a release: it is
 # packed, published on GitHub, and put into uhvesta/homebrew-tap, and then installed from there as
-# a check. release.toml has the series, and tools/release-version.sh the rules. Started by hand, it
+# a check. Before it is published, the packed files are installed with Homebrew on Linux and started.
+# release.toml has the series, and tools/release-version.sh the rules. Started by hand, it
 # packs the same files and tries them with Homebrew, and publishes only if it is told to.
 name: Release
 on:
@@ -19,9 +20,13 @@ on:
         default: ""
 permissions:
   contents: read
-# One at a time. One that waits gives way to a newer one, which has its changes too.
+# One at a time. One that waits gives way to a newer one, which has its changes too. The run for
+# checks that failed does nothing, so it stays out of the line: it would take the place of a release
+# that waits.
 concurrency:
-  group: ${{ github.event_name == 'workflow_run' && 'release' || format('release-{0}', github.run_id) }}
+  group: >-
+    ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    && 'release' || format('release-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -162,6 +167,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      version: ${{ steps.gather.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -174,34 +181,30 @@ jobs:
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Checksums, and the files for the tap
+        id: gather
         run: |
+          # The files of an earlier run have the version of that one.
+          version=$(ls release | sed -n 's/^cheaphand-\([0-9.]*\)-linux_x86_64\.tar\.gz$/\1/p')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-          tools/tap.py "${{ needs.version.outputs.version }}" release/SHA256SUMS tap
+          tools/tap.py "$version" release/SHA256SUMS tap
           cat tap/*/*.rb
       - uses: actions/upload-artifact@v4
         with:
           name: release
           path: release
+          overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: tap
           path: tap
-  # As a person would install it, but from the files above. Macs are often short here, and a
-  # release doesn't wait for one.
+  # As a person would install it, but from the files above. Nothing is published unless this
+  # passes.
   try:
-    needs: [version, gather]
-    if: ${{ !failure() && !cancelled() && github.event_name == 'workflow_dispatch' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      HOMEBREW_NO_ENV_HINTS: "1"
-      VERSION: ${{ needs.version.outputs.version }}
+    needs: gather
+    if: ${{ needs.gather.result == 'success' && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -210,30 +213,36 @@ jobs:
         with:
           name: release
           path: release
-      - name: Put Homebrew on the path
-        if: runner.os == 'Linux'
-        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
-      - name: Make a tap of the files
+      - name: Install it with Homebrew and start it, with nobody signed in
         run: |
-          brew tap-new --no-git cheaphand/try
-          python3 tools/tap.py "$VERSION" release "$(brew --repository cheaphand/try)" "file://$PWD/release"
-          brew trust cheaphand/try 2>/dev/null || true
-      - name: Install the program
-        run: |
-          brew install cheaphand/try/cheaphand
-          brew test cheaphand/try/cheaphand
-          cheaphand --version | grep -F "$VERSION"
-      - name: Set it up, with nobody signed in
-        env:
-          GH_TOKEN: ""
-        run: |
-          # Without npm first.
-          mkdir "$RUNNER_TEMP/bare"
-          CHEAPHAND_HOME="$RUNNER_TEMP/bare" PATH=/usr/bin:/bin "$(command -v cheaphand)" setup
-          cheaphand setup
-          cheaphand doctor || true
+          export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          tools/try-release.sh release "${{ needs.gather.outputs.version }}"
+  # The same on Macs, and their app. They are often short here, so a release doesn't wait for one:
+  # this is only for a run that is started by hand.
+  try-mac:
+    needs: gather
+    if: ${{ needs.gather.result == 'success' && !cancelled() && github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: Install the program and start it, with nobody signed in
+        run: tools/try-release.sh release "${{ needs.gather.outputs.version }}"
       - name: Install the app
-        if: runner.os == 'macOS'
         run: |
           brew install --cask --verbose cheaphand/try/cheaphand-desktop
           app=/Applications/cheaphand.app
@@ -243,7 +252,6 @@ jobs:
           if xattr -p com.apple.quarantine "$app" 2>/dev/null; then echo "It is still marked as a download." >&2; exit 1; fi
           spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper knows no developer of it."
       - name: Open the app
-        if: runner.os == 'macOS'
         run: |
           mkdir pictures
           open /Applications/cheaphand.app
@@ -254,24 +262,21 @@ jobs:
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i cheaphand && exit 1
           cat ~/.cheaphand/*.log | tail -20 || true
       - name: Show the pictures here too
-        if: always() && runner.os == 'macOS'
+        if: always()
         run: |
           for f in pictures/*.png; do
             sips -s format jpeg -s formatOptions 60 --resampleWidth 1200 "$f" --out "$f.jpg" >/dev/null
             echo "::group::$f"; base64 -b 60000 -i "$f.jpg" | sed "s|^|PICTURE $(basename "$f") |"; echo "::endgroup::"
           done
-      - name: Check how they are written
-        if: ${{ !cancelled() }}
-        run: brew style cheaphand/try
       - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'macOS'
+        if: always()
         with:
           name: pictures-${{ matrix.os }}
           path: pictures/*.png
           if-no-files-found: ignore
   publish:
-    if: ${{ needs.version.outputs.publish == 'true' && !failure() && !cancelled() }}
-    needs: [version, gather]
+    if: ${{ needs.version.outputs.publish == 'true' && needs.try.result == 'success' && !cancelled() }}
+    needs: [version, gather, try]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
