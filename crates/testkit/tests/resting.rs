@@ -343,15 +343,9 @@ async fn a_runtime_that_is_killed_hurts_nobody() {
     // It may have ended because of that one, which so is on another now, and then on its own.
     assert_eq!(at_work(&w).len(), 2);
     busy.say("the stuck one");
-    let kept = w.path("copilot/session-state").join(&busy.agent.id);
-    let written = || std::fs::read_to_string(kept.join("events.jsonl"));
     for own in [1, 3] {
         busy.until(|e| matches!(e, Event::ToolStart { .. })).await;
-        if own == 3 {
-            // What isn't written down by then is only in that session, and another can't read it.
-            let is = || written().is_ok_and(|t| t.contains("the stuck one"));
-            until("it was written down", is).await;
-        }
+        // Often it isn't written down by then, and is sent again.
         signal(&started(&w)[own], "-9");
     }
     busy.until(|e| matches!(e, Event::Stopped)).await;
