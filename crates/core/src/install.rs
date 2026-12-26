@@ -202,7 +202,8 @@ pub fn switch_skill(c: &Config, name: &str, on: bool) -> Result<(), ConfigError>
     switch(c, "skills_off", name, on)
 }
 
-fn switch(c: &Config, key: &str, name: &str, on: bool) -> Result<(), ConfigError> {
+/// Takes `name` out of the list `key` of what is off, or puts it there.
+pub(crate) fn switch(c: &Config, key: &str, name: &str, on: bool) -> Result<(), ConfigError> {
     c.change_key(key, |now| {
         let mut off = now.as_array().cloned().unwrap_or_default();
         off.retain(|n| n != name);

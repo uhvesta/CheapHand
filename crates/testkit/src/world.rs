@@ -59,8 +59,11 @@ impl World {
         Some(w)
     }
 
-    /// Changes a setting for the sessions that start from now on.
+    /// Changes a setting for the sessions that start from now on. What a session wrote stays.
     pub fn set(&mut self, key: &str, value: Value) {
+        if let Ok(now) = serde_json::from_str(&self.read("home/config.json")) {
+            self.config = now;
+        }
         self.config[key] = value;
         self.write("home/config.json", &self.config.to_string());
     }

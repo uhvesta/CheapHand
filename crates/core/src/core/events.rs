@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{Event, McpServer, Point, Way};
+use cheaphand_protocol::{Event, Point, Way};
 use serde_json::{Value, json};
 
 use super::swap::Stage;
@@ -14,9 +14,6 @@ use crate::transcript::fold;
 
 /// The name that a provider of the user's own is given in the runtime.
 pub(crate) const PROVIDER_NAME: &str = "byok";
-
-/// How often an MCP server that ended is started again.
-const MOST_FALLS: u32 = 3;
 
 /// `byok/gpt-x` is `gpt-x` to the user.
 pub(crate) fn plain_model(id: &str) -> String {
@@ -293,72 +290,7 @@ pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
     (format!("{text}\n{hint}"), way)
 }
 
-pub(super) fn mcp_server(s: &Value) -> McpServer {
-    let name = if s.text("name").is_empty() {
-        s.text("serverName")
-    } else {
-        s.text("name")
-    };
-    McpServer {
-        name: name.to_owned(),
-        status: s.text("status").to_owned(),
-        error: s.text("error").to_owned(),
-        tools: Vec::new(),
-    }
-}
-
 impl Core {
-    /// Tells of a server that isn't there, once and not each time it is said.
-    pub(super) fn mcp_note(&mut self, s: &Value, fx: &mut Fx) {
-        let McpServer {
-            name,
-            status,
-            error,
-            ..
-        } = mcp_server(s);
-        let text = match status.as_str() {
-            "failed" if error.is_empty() => format!("The MCP server {name} failed to start."),
-            "failed" => format!("The MCP server {name} failed: {error}"),
-            "needs-auth" => format!("The MCP server {name} needs a sign-in: /mcp login {name}"),
-            "connected" => return drop(self.servers.remove(&name)),
-            _ => return,
-        };
-        if self.servers.insert(name, text.clone()).as_ref() != Some(&text) {
-            fx.note(text);
-        }
-    }
-
-    /// Starts an MCP server again that ended in the middle of a call. The call isn't made again,
-    /// since nobody knows how far it came: that is up to the model.
-    fn mind_server(&mut self, data: &Value, fx: &mut Fx) {
-        let why = data.at("error").text("message");
-        let name = why
-            .strip_prefix("MCP server '")
-            .filter(|w| w.to_lowercase().contains("transport closed"))
-            .and_then(|w| w.split_once('\''));
-        let Some((name, _)) = name else {
-            return;
-        };
-        let times = self.fallen.entry(name.to_owned()).or_default();
-        *times += 1;
-        if *times > MOST_FALLS {
-            return fx.note(format!(
-                "The MCP server {name} ended again. /mcp turns it off and on."
-            ));
-        }
-        let off = Ask::McpOff {
-            name: name.to_owned(),
-        };
-        fx.call(
-            "session.mcp.disable",
-            self.of(json!({"serverName": name})),
-            off,
-        );
-        fx.note(format!(
-            "The MCP server {name} ended by itself. It starts again."
-        ));
-    }
-
     /// The runtime names the session by the beginning of the first message. One that ends within
     /// what was pasted says less than the name it has.
     fn is_titled(&mut self, title: &str) {

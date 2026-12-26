@@ -121,6 +121,8 @@ pub static SETTINGS: &[Setting] = &[
     setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile for sessions. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program. Empty takes the one that cheaphand setup has put in."),
     setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
+    setting("mcp", Flag, "true", &[], "Use MCP servers. While this is off none starts, whatever brings it, also those that are added later. /mcp does the same."),
+    setting("mcp_off", List, "", &[], "MCP servers that are switched off, by name, wherever they come from. /mcp does the same."),
     setting("mcp_servers", Object, "", &[], "Programs that give the model more tools: a name for each, and what starts it. cheaphand mcp add writes one."),
 ];
 

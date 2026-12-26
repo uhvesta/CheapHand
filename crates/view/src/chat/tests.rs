@@ -1,6 +1,6 @@
 use cheaphand_protocol::{
-    Choice as Offer, Decision, Event, FileChange, Keep, Kept, Point, SettingKind, SettingView,
-    Tally, Verdict,
+    Choice as Offer, Decision, Event, FileChange, Keep, Kept, McpServer, Point, SettingKind,
+    SettingView, Tally, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -1513,4 +1513,56 @@ fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
     assert_eq!(left.body, Body::User("and careful".into()));
     t.on(Event::Idle { aborted: true });
     assert_eq!(waits(&t), 0);
+}
+
+#[test]
+fn servers_are_turned_off_one_by_one_and_all_at_once() {
+    let mut t = T::new();
+    let server = |name: &str, status: &str, off| McpServer {
+        name: name.into(),
+        status: status.into(),
+        off,
+        ..McpServer::default()
+    };
+    let shows = |t: &mut T, list: Vec<McpServer>, off| {
+        assert_eq!(method(&t.say("/mcp")), ["session.mcp"]);
+        t.on(Event::Mcp { list, off });
+    };
+    let hints = |t: &T| -> Vec<String> {
+        let m = t.0.menu.as_ref().unwrap();
+        m.shown().iter().map(|i| i.hint.clone()).collect()
+    };
+    let list = vec![
+        server("db", "connected", false),
+        server("kb", "disabled", true),
+    ];
+    shows(&mut t, list, false);
+    assert_eq!(t.labels(), ["db", "kb", "Turn all of them off"]);
+    assert_eq!(hints(&t)[..2], ["on", "off"]);
+    t.0.pick(Pick::Server("db".into()));
+    assert_eq!(t.labels(), ["Turn it off"]);
+    assert_eq!(hints(&t), ["in every session, until you turn it on"]);
+    let switch = |name: &str, on: bool| {
+        let to = json!({"name": name, "on": on, "session": S});
+        vec![("session.mcp_switch".to_owned(), to)]
+    };
+    t.0.pick(Pick::ServerSwitch("db".into(), false));
+    assert_eq!(t.asks(), switch("db", false));
+
+    let list = vec![
+        server("db", "disabled", false),
+        server("kb", "disabled", true),
+    ];
+    shows(&mut t, list, true);
+    assert_eq!(t.labels(), ["db", "kb", "Turn MCP servers on"]);
+    assert!(hints(&t)[1].contains("stays off") && hints(&t)[2].contains("one by one"));
+    t.0.pick(Pick::Server("db".into()));
+    assert_eq!(t.labels(), ["Keep it off when the others come back"]);
+    // The switch for all is there though nothing is set up here.
+    shows(&mut t, Vec::new(), true);
+    assert_eq!(t.labels(), ["Turn MCP servers on"]);
+
+    assert_eq!(t.say("/mcp off all"), switch("", false));
+    assert_eq!(t.say("/mcp on kb"), switch("kb", true));
+    assert_eq!(method(&t.say("/mcp login kb")), ["session.mcp_login"]);
 }

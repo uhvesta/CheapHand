@@ -250,6 +250,7 @@ pub enum Command {
     McpLogin {
         name: String,
     },
+    /// Turns a server on or off for good, in every session, or with an empty name all of them.
     McpSwitch {
         name: String,
         on: bool,

@@ -78,6 +78,13 @@ impl Core {
         }
         let r = data.at("permissionRequest");
         let kind = r.text("kind");
+        // It was turned off while the model wrote the call.
+        if kind == "mcp" && self.servers.off.has(r.text("serverName")) {
+            let why = "The user turned this MCP server off.".to_owned();
+            fx.permits
+                .push((data.text("requestId").to_owned(), false, why));
+            return;
+        }
         let tool = if kind == "shell" {
             "shell".to_owned()
         } else {

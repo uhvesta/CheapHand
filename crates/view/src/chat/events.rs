@@ -617,8 +617,9 @@ impl Chat {
             Event::Aside { question, answer } => self.got_aside(question, answer),
             Event::Schedules { list } => self.schedules = list,
             Event::Tasks { list } => self.tasks = list,
-            Event::Mcp { list } => {
+            Event::Mcp { list, off } => {
                 self.servers = list;
+                self.servers_off = off;
                 if self.shows.take_if(|s| *s == Shows::Servers).is_some() {
                     self.offer_servers();
                 }

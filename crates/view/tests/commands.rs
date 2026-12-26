@@ -325,6 +325,8 @@ const TYPED: &[&str] = &[
     "/plugins add /nowhere",
     "/plugins frobnicate it",
     "/mcp",
+    "/mcp off",
+    "/mcp frobnicate it",
     "/trust",
     "/resume",
     "/resume zebra",

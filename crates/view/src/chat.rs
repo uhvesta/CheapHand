@@ -217,6 +217,8 @@ pub struct Chat {
     pub tasks: Vec<TaskInfo>,
     pub schedules: Vec<Schedule>,
     pub servers: Vec<McpServer>,
+    /// All of them are off, whatever each is by itself.
+    pub servers_off: bool,
     pub rules: Vec<Rule>,
 
     pub entries: Vec<Entry>,
@@ -384,6 +386,7 @@ impl Chat {
             tasks: Vec::new(),
             schedules: Vec::new(),
             servers: Vec::new(),
+            servers_off: false,
             rules: Vec::new(),
             entries: Vec::new(),
             notes: Vec::new(),
