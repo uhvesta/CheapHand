@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cheaphand_core::{BEGUN, DRAFT, above_path, aim_path, load_session, write_whole};
+use cheaphand_core::{BEGUN, DRAFT, WRITTEN, above_path, aim_path, load_session, write_whole};
 use cheaphand_protocol::{Intent, Intents, Stage};
 
 fn title(i: &Intent) -> &str {
@@ -17,7 +17,8 @@ fn title(i: &Intent) -> &str {
 /// and `said` the file with what was said there.
 fn words_of(t: &Intents, i: &Intent, works: &str, said: &str) -> String {
     let state = match i.stage {
-        _ if i.draft => DRAFT,
+        _ if i.needs_intent() => DRAFT,
+        _ if i.draft => WRITTEN,
         Stage::Done => "State: done",
         _ => BEGUN,
     };

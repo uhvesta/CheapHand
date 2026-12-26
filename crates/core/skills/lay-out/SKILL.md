@@ -2,23 +2,28 @@
 name: lay-out
 description: Lay out a goal as sessions under this one, when the user asks.
 ---
-Only do this when the user asks for it. Each piece becomes a session under this one, which is a draft. Nothing starts in a draft. An agent works through a piece in its own session, in a folder of its own, once the user marks it as ready.
+Only do this when the user asks for it. The goal of this session becomes a tree of sessions under it, each with an intent of its own. It grows with the user step by step from the top, never at once. Nothing starts in it before they mark it as ready, and you build nothing here.
 
-Look into the code first where that decides how it falls into pieces. Break the goal up until each piece is something that one agent can do at once. Go as deep as it takes, and no deeper. Put them in the order in which they have to be done.
+1. **The goal.** Settle with the user what this session is for. Look into the code first where that answers something. Then ask what only they can decide, what matters most first, a question or two at a time. Once it holds what will be there, why, and how anybody can check that it is done, and nothing that matters is open, show it to them in a few lines. When they agree, write it down:
 
-There are two sorts, and you say which each one is:
+        cheaphand intents lay - <<'EOF'
+        {"id": "this", "title": "...", "intent": "What: ...\nWhy: ...\nDone when: ..."}
+        EOF
 
-- It is clear what done means. Give it an `intent`: what will be there, how anybody can check that it is done, and what its agent would otherwise have to find out again, with path:line. A line `Done when:` says how to check it.
-- It isn't clear yet, so the user finds that out first, in the session's own chat. Give it `open` and no `intent`: what you know so far in a sentence or two, and what has to be settled. Don't guess an intent to be done with it. Don't break up what depends on the answer.
+   If one agent can do all of it at once, say so. Then there is nothing to lay out.
+2. **One level.** Say what it falls into, in the order in which it has to be done: a title and a line for each. Only what stands right under it, however much you know of the rest. When they agree, make them drafts:
 
-    cheaphand intents lay - <<'EOF'
-    [
-      {"title": "A clear piece", "intent": "What: ...\nDone when: ..."},
-      {"title": "One that isn't clear", "open": "What is known. What has to be settled?"},
-      {"title": "One that falls into others", "intent": "Done when: ...", "under": [{"title": "...", "intent": "..."}]}
-    ]
-    EOF
+        [{"title": "...", "open": "What it is about. What has to be settled?"}, {"title": "...", "open": "..."}]
 
-What came of it is told to you right after, with an id for each. To go on with that tree later, name one by its id: {"id": "1a2b3c4d", "under": [...]} adds to it, and a title, an intent or an open beside the id changes it. What isn't named stays. What the user had to do with is theirs: say what you would change there and wait for their yes. You take nothing out; name what isn't needed any more, and leave it to them.
+3. **Each of them in turn.** What you are told after a call says which one is next. Settle it as you did the goal, and write it down when they agree, with path:line for what its agent would otherwise have to find out again:
 
-Then say in a sentence or two what the pieces are and which of them have to be found out first. Don't repeat the tree.
+        {"id": "1a2b3c4d", "intent": "What: ...\nDone when: ..."}
+
+   They may do that with you here, or in its own session, where this skill does the same. All of a level come before what falls under any of them.
+4. **What falls under one**, once its intent holds, and only if it is more than one agent should do at once. Propose one level again, and when they agree: {"id": "1a2b3c4d", "under": [{"title": "...", "open": "..."}]}
+
+After each step say in a line where things stand and what comes next. Then stop and wait for the user. Don't repeat the tree, which they see.
+
+Only when they tell you to go on by yourself, for one level or for all, go through these steps without stopping, and add "by_yourself": true to the pieces that they said it for. What only they can decide stays open even then: give it as `open`, and guess nothing.
+
+If you learn something in one that changes the goal or another one, say so and what you would change there. Change it once they agree. That holds for all that they had to do with: give it again with "agreed": true then. What isn't named in a call stays as it is, and you take nothing out; name what isn't needed any more, and leave it to them.

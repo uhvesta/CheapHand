@@ -10,7 +10,7 @@ use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
-    Word, above_path, drop_empty_space, drop_session, edit_session, left_for, list_sessions,
+    Word, above_path, aim_path, drop_empty_space, drop_session, edit_session, left_for, list_sessions,
     load_about, load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of,
     take_trees,
     text::{first_line, plural},
@@ -159,6 +159,13 @@ impl Hub {
             "stop" => {
                 self.known_intent(&session)?;
                 self.stop_intent(&session);
+            }
+            "laid" => {
+                let mut told = Vec::new();
+                for list in take_trees(&sends_of(&self.s.home, &session)) {
+                    told.push(self.lay(&session, &list).map_err(RpcError::failed)?);
+                }
+                done = json!({"told": told.join("\n\n")});
             }
             "undo" => {
                 let said = self.undo_lot(&session)?;
@@ -486,7 +493,8 @@ impl Hub {
         }
     }
 
-    /// Takes in what the agent of a session laid out under it.
+    /// Takes in what the agent of a session laid out under it, where its command didn't have that done
+    /// itself.
     pub(crate) fn mind_laid(&mut self, session: &str) {
         let from = sends_of(&self.s.home, session);
         if !from.exists() {
@@ -542,14 +550,28 @@ impl Hub {
             }
         }
         lot.added = ids.into_iter().map(|n| n.1).collect();
-        for (was, i) in &lot.changed {
-            if was.title != i.title {
+        let named = load_session(&home, by).is_some_and(|s| s.named);
+        for (was, i) in &mut lot.changed {
+            if i.id == by && named {
+                // The user gave it its title.
+                i.title.clone_from(&was.title);
+                if let Some(own) = t.get_mut(by) {
+                    own.title.clone_from(&was.title);
+                }
+            } else if was.title != i.title {
                 self.rename(&i.id, &i.title);
             }
         }
-        let (new, changed) = (lot.added.len(), lot.changed.len());
-        let needs = lot.added.iter().filter_map(|id| t.get(id));
-        let needs = needs.filter(|i| i.needs_intent()).count();
+        let new = lot.added.len();
+        let goal = lot.changed.iter().any(|(was, i)| i.id == by && was.text != i.text);
+        let changed = lot.changed.iter().filter(|(_, i)| i.id != by).count();
+        let titles = |ids: Vec<&str>| -> Vec<String> {
+            let all = ids.into_iter().filter_map(|id| t.get(id));
+            all.map(|i| i.title.clone()).collect()
+        };
+        let family = t.family(by);
+        let next = t.to_settle().into_iter();
+        let next = titles(next.filter(|n| family.iter().any(|f| f == n)).collect());
         let done = self.intents.change(|all| {
             *all = t;
             Ok(())
@@ -557,28 +579,42 @@ impl Hub {
         self.or_drop(&lot.added, done)?;
         self.intents.laid(by, lot);
         let mut said = Vec::new();
+        if goal {
+            said.push("Wrote down the goal of this session".to_owned());
+        }
         if new > 0 {
             said.push(format!(
-                "Laid out {} under this session",
-                plural(new, "draft")
-            ));
-        }
-        if needs > 0 {
-            said.push(format!(
-                "{needs} {} an intent first",
-                if needs == 1 { "needs" } else { "need" }
+                "{} under {}",
+                if goal {
+                    format!("with {}", plural(new, "draft"))
+                } else {
+                    format!("Laid out {}", plural(new, "draft"))
+                },
+                if goal { "it" } else { "this session" },
             ));
         }
         if changed > 0 {
             said.push(format!("{changed} changed"));
         }
-        let text = format!("{}. /intents undo takes that back.", said.join(", "));
+        let mut text = format!("{}.", said.join(", "));
+        if let [next] = next.as_slice() {
+            text.push_str(&format!(" Next to settle: {next}."));
+        }
+        text.push_str(" /intents undo takes that back.");
         self.say(by, Event::Note { text });
         self.announce();
-        Ok(format!(
-            "It is laid out. What stands under this session now:\n\n{}",
-            self.intents.all().words_under(by)
-        ))
+        let under = self.intents.all().words_under(by);
+        let mut told = if goal {
+            "The goal of this session is written down. ".to_owned()
+        } else {
+            String::new()
+        };
+        told.push_str(&if under.is_empty() {
+            "Nothing stands under it yet.".to_owned()
+        } else {
+            format!("What stands under this session now:\n\n{under}")
+        });
+        Ok(told)
     }
 
     /// Takes back what the agent of a session laid out last. Gives what there is to say of that.
@@ -613,6 +649,9 @@ impl Hub {
         let (gone, back, stay) = done;
         for i in &back {
             self.rename(&i.id, &i.title);
+            if i.plain {
+                let _ = std::fs::remove_file(aim_path(&self.s.home, &i.id));
+            }
         }
         for id in &gone {
             if let Some(s) = load_session(&self.s.home, id) {
@@ -961,7 +1000,8 @@ impl Hub {
             self.intents.set(id, Stage::Open, None);
             return self.settle_intents();
         }
-        if self.intents.nudged.insert(id.to_owned()) {
+        let reports = self.live.get(id).is_none_or(|l| l.reports);
+        if reports && self.intents.nudged.insert(id.to_owned()) {
             self.intents.set(id, Stage::Working, None);
             return self.say_in(id, NUDGE.to_owned());
         }
@@ -976,7 +1016,12 @@ impl Hub {
             // Its turn is still to come.
             return self.intents.set(id, Stage::Open, None);
         }
-        self.stand_still(id, WhyKind::Stopped, last);
+        let kind = if reports {
+            WhyKind::Stopped
+        } else {
+            WhyKind::SaysDone
+        };
+        self.stand_still(id, kind, last);
     }
 
     fn went_wrong(&mut self, id: &str, text: String, way: Way) {

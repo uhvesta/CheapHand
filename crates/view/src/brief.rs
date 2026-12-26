@@ -27,6 +27,8 @@ pub struct Brief {
 /// One of the sessions that an agent laid out with an intent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
+    /// The beginning of its id where it was there already, or `this` for the session itself.
+    pub id: String,
     pub deep: usize,
     pub title: String,
     /// What done means, or what is to be found out first.
@@ -43,9 +45,11 @@ fn pieces(list: &[Laid], deep: usize, out: &mut Vec<Piece>) {
             ..Intent::default()
         };
         out.push(Piece {
+            id: l.id.clone(),
             deep,
             title: match l.title.as_str() {
-                "" => format!("({})", l.id),
+                "" if l.id == "this" => "The goal".to_owned(),
+                "" => l.id.clone(),
                 t => first_line(t, LONG),
             },
             says: i.in_a_line(),
@@ -120,9 +124,16 @@ impl Call {
             };
         }
         if let Some(all) = self.laid() {
+            let new = all.iter().filter(|p| p.id.is_empty()).count();
+            let (verb, what) = match all.as_slice() {
+                _ if new > 0 => ("Laid out", format!("{} under this one", plural(new, "chat"))),
+                [p] if p.id == "this" => ("Wrote down", "the goal of this session".to_owned()),
+                [p] => ("Wrote down", format!("the intent of \u{201c}{}\u{201d}", p.title)),
+                _ => ("Wrote down", format!("the intents of {}", plural(all.len(), "chat"))),
+            };
             return Brief {
-                verb: "Laid out".into(),
-                what: format!("{} under this one", plural(all.len(), "chat")),
+                verb: verb.into(),
+                what,
                 note: match all.iter().filter(|p| p.needs).count() {
                     0 => String::new(),
                     1 => "1 needs an intent first".to_owned(),
@@ -984,6 +995,19 @@ mod tests {
         assert_eq!(
             (c.brief().verb, c.brief().what),
             ("Laid out".into(), "2 chats under this one".into())
+        );
+        let mut of = |list: &str| {
+            c.args = format!("cheaphand intents lay - <<'EOF'\n{list}\nEOF");
+            let b = c.brief();
+            format!("{} {}", b.verb, b.what)
+        };
+        assert_eq!(
+            of(r#"{"id": "this", "intent": "It sells"}"#),
+            "Wrote down the goal of this session"
+        );
+        assert_eq!(
+            of(r#"{"id": "1a2b", "title": "Pay", "intent": "Cards work"}"#),
+            "Wrote down the intent of \u{201c}Pay\u{201d}"
         );
         c.output = "It can't be read".into();
         assert_eq!(c.laid(), None);

@@ -27,7 +27,7 @@ use cheaphand_protocol::{
 };
 use serde_json::{Value, json};
 
-pub use aim::{BEGUN, DRAFT, above_path, aim_path};
+pub use aim::{BEGUN, DRAFT, WRITTEN, above_path, aim_path};
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model, tool_line};

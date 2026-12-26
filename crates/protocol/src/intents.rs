@@ -138,6 +138,21 @@ impl Intent {
         self.draft && self.text.is_empty() && !self.is_over()
     }
 
+    /// What keeps it from being settled, if anything does.
+    pub fn unsettled(&self) -> Option<Unsettled> {
+        let parts = parts_of(&self.text);
+        let part = |name: &str| parts.iter().find(|p| p.0 == name).map(|p| title_line(&p.1));
+        let none = |t: &String| {
+            let t = t.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            !matches!(t.as_str(), "" | "none" | "nothing" | "n/a")
+        };
+        match part("Open").filter(none) {
+            _ if part("Done when").is_none() => Some(Unsettled::Done),
+            Some(open) => Some(Unsettled::Open(open)),
+            None => None,
+        }
+    }
+
     /// What there is to say of it in a line: what done means, or else what is to be found out.
     pub fn in_a_line(&self) -> String {
         let parts = parts_of(&self.text);
@@ -148,6 +163,15 @@ impl Intent {
             .or_else(open)
             .unwrap_or_default()
     }
+}
+
+/// Why nothing is laid out under an intent yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsettled {
+    /// It doesn't say what done means.
+    Done,
+    /// This is still open.
+    Open(String),
 }
 
 /// The lines that an intent may have, in their order.
@@ -402,6 +426,29 @@ impl Intents {
             .map(|r| r.0)
             .filter(|i| i.stage == Stage::Open && !i.draft && !i.plain && !i.archived);
         open.find(|i| self.may_start(&i.id))
+    }
+
+    /// The drafts that are to be settled next with their user: in each tree the first of those nearest
+    /// to its top. What stands alone has no next one.
+    pub fn to_settle(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut best, mut many): (Option<(usize, &str)>, usize) = (None, 0);
+        for (i, deep) in self.rows() {
+            if deep == 0 {
+                out.extend(best.take().filter(|_| many > 1).map(|b| b.1));
+                many = 0;
+            }
+            if i.plain || i.archived {
+                continue;
+            }
+            many += 1;
+            let open = i.draft && !i.is_over() && i.unsettled().is_some();
+            if open && best.is_none_or(|b| deep < b.0) {
+                best = Some((deep, &i.id));
+            }
+        }
+        out.extend(best.filter(|_| many > 1).map(|b| b.1));
+        out
     }
 
     /// How many may start.

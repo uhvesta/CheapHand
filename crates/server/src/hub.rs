@@ -1298,6 +1298,7 @@ impl Hub {
             return Err(e);
         }
         s.intent = self.has_intent(&s.resume);
+        let reports = s.intent;
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
         let how = load_session(&self.s.home, &s.resume).map(|s| s.origin.how);
@@ -1316,6 +1317,7 @@ impl Hub {
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
         l.made = made;
+        l.reports = reports;
         l.bounds = bounds;
         self.live.insert(session.clone(), l);
         self.hold_beside(&session);

@@ -474,11 +474,17 @@ impl Shell {
             let undo = last == Some(key) && all.can_undo(&c.session);
             let mut rows = Vec::new();
             for (n, p) in pieces.iter().enumerate() {
-                let at = { family.iter() }.skip(1).position(|id| {
-                    all.of(id)
-                        .is_some_and(|i| i.title == p.title && !i.archived)
-                });
-                let i = at.and_then(|at| all.of(&family.remove(at + 1)));
+                let i = if p.id == "this" {
+                    all.of(&c.session)
+                } else {
+                    let at = { family.iter() }.skip(1).position(|id| {
+                        let known = !p.id.is_empty() && id.starts_with(&p.id);
+                        let i = all.of(id).filter(|i| !i.archived);
+                        let title = if p.id.is_empty() { &p.title } else { &p.id };
+                        i.is_some_and(|i| known || i.title == *title)
+                    });
+                    at.and_then(|at| all.of(&family.remove(at + 1)))
+                };
                 let gone = i.is_none();
                 let says = i
                     .map_or_else(|| p.says.clone(), Intent::in_a_line)
@@ -517,7 +523,10 @@ impl Shell {
                                 .w(px(180. - 18. * p.deep as f32))
                                 .flex_none()
                                 .truncate()
-                                .child(p.title.clone()),
+                                .child(match i {
+                                    Some(i) if p.id != "this" => title_of(i).to_owned(),
+                                    _ => p.title.clone(),
+                                }),
                         )
                         .child(
                             div()

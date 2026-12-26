@@ -183,6 +183,8 @@ pub struct Node {
     /// How its intent stands, if it has one, and whether that has to be found out first.
     pub mark: Option<Mark>,
     pub needs: bool,
+    /// It is the draft that is to be settled next in its tree.
+    pub settle: bool,
     /// Some have an intent, whose signs need more room than those of the others.
     pub wide: bool,
     /// It was handed something by the session above it, and is through with that.
@@ -404,10 +406,12 @@ fn with_intents(d: &Desk, nodes: &mut [(Node, usize)]) {
         Some((n, _)) => (1, *n),
         None => (2, 0),
     });
+    let settle = d.plan.all.to_settle();
     for (n, _) in nodes {
         let own = of(n).map(|i| i.1).filter(|i| !i.plain);
         n.wide = true;
         (n.mark, n.needs) = (own.map(Mark::of), own.is_some_and(Intent::needs_intent));
+        n.settle = own.is_some_and(|i| settle.contains(&i.id.as_str()));
     }
 }
 
@@ -476,6 +480,7 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         group,
         mark: None,
         needs: false,
+        settle: false,
         wide: false,
         through: s.is_some_and(is_through),
         depth: 0,
