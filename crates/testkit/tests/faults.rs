@@ -306,7 +306,8 @@ const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q
 
 #[tokio::test]
 async fn a_runtime_that_dies_in_a_turn() {
-    let w = world!(Script::new([bash(KILL), says("back")]));
+    // The turn goes on once, in a runtime of its own. If that dies too, the turn may be why.
+    let w = world!(Script::new([bash(KILL), bash(KILL), says("back")]));
     let mut s = w.open().await;
     s.say("Break it");
     s.until(|e| matches!(e, Event::Stopped)).await;
@@ -356,16 +357,10 @@ async fn a_runtime_that_dies_is_noticed_whoever_holds_its_pipe() {
         through(&mut w, &script);
         let mut s = w.open().await;
         let since = Instant::now();
-        s.say("Break it");
-        s.until(|e| matches!(e, Event::Stopped)).await;
+        s.turn("Break it").await;
         assert!(since.elapsed().as_secs() < 15, "{script}");
-        assert!(
-            errors(&s)
-                .pop()
-                .unwrap()
-                .0
-                .contains("What was said is kept")
-        );
+        assert_eq!(answers(&s), ["back"]);
+        assert!(errors(&s).is_empty());
     }
 }
 

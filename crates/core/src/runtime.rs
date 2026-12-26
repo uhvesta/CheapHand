@@ -37,6 +37,7 @@ use crate::config::{Config, Env};
 use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
 use crate::picture::read_picture;
+use crate::runtimes::of_terminal;
 use crate::text::is_image;
 use crate::toolset::Toolset;
 
@@ -139,7 +140,7 @@ pub(crate) struct Runtime {
 
 /// A folder for what the runtime puts into the temporary one: it leaves an empty folder there each
 /// time it starts, and never takes it away. This one goes with it. Programs that the runtime starts
-/// get the user's own, see [`own_temp`]. It is locked for as long as its owner lives.
+/// get the user's own, see [`with_own`]. It is locked for as long as its owner lives.
 struct Temp(PathBuf, #[expect(dead_code)] File);
 
 /// What the names of those begin with.
@@ -184,9 +185,9 @@ fn temp_of(env: &Env) -> PathBuf {
     named.map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
 }
 
-/// An MCP server is started by the runtime, and is to find the temporary folder that it would
-/// without it.
-pub(crate) fn own_temp(server: &mut Value, env: &Env) {
+/// An MCP server is started by the runtime, and is to find what it would without it: the temporary
+/// folder, and what the runtime doesn't have of the session's terminal.
+pub(crate) fn with_own(server: &mut Value, env: &Env) {
     if server.text("command").is_empty() {
         return;
     }
@@ -197,6 +198,11 @@ pub(crate) fn own_temp(server: &mut Value, env: &Env) {
     if let Some(o) = own.as_object_mut() {
         o.entry("TMPDIR")
             .or_insert_with(|| json!(temp_of(env).display().to_string()));
+        // Not where it is or what ran last, which changes with it.
+        let passes = |k: &&String| of_terminal(k) && !["PWD", "OLDPWD", "_"].contains(&k.as_str());
+        for k in env.keys().filter(passes) {
+            o.entry(k).or_insert_with(|| json!(env[k]));
+        }
     }
 }
 

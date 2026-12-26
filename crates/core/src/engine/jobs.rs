@@ -394,9 +394,12 @@ impl Engine {
     /// The user stopped the turn: everything ends but what is in the background.
     /// With `leave` the user's own commands go on.
     pub(super) async fn stop_all(&mut self, leave: bool) {
-        const WHY: &str = BY_USER;
+        self.stop_all_for(BY_USER, leave).await;
+    }
+
+    pub(super) async fn stop_all_for(&mut self, why: &'static str, leave: bool) {
         // The sub-agents' turns stop before their commands, so no result starts a new step.
-        self.stop_subs(WHY);
+        self.stop_subs(why);
         // Those in the background go on, with their commands.
         let subs: Vec<_> = self.subs.iter().map(|s| s.core.session.clone()).collect();
         let goes_on = |who: &String| subs.contains(who);
@@ -407,7 +410,7 @@ impl Engine {
                 self.tell(Event::ToolEnd {
                     id: spec.call,
                     ok: false,
-                    output: WHY.to_owned(),
+                    output: why.to_owned(),
                     ms: 0,
                 });
             }
@@ -416,7 +419,7 @@ impl Engine {
             let own = leave && j.spec.runner != Runner::Model;
             j.task.is_none() && !goes_on(&j.who) && !own
         };
-        self.stop_jobs(WHY, stops).await;
+        self.stop_jobs(why, stops).await;
     }
 
     /// Ends the commands that the turn of `who` waits for.

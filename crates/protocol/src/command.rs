@@ -278,6 +278,8 @@ pub enum Command {
         agent: String,
         command: Box<Command>,
     },
+    /// The user is about to say something. A session that rests gets ready for it.
+    Stir,
     /// Whether anybody wants [`crate::Event::Writing`] and [`crate::Event::Wrote`]. A client says it
     /// for itself with `session.pair`.
     Pair {

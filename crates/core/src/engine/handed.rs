@@ -132,7 +132,8 @@ impl Engine {
         self.parting.insert(who.clone());
         self.rest(&who);
         self.keep_sub(s);
-        let (client, home) = (self.runtime.client.clone(), s.core.opts.home.clone());
+        let (client, home) = (self.client(), s.core.opts.home.clone());
+        self.rests.forget(&who);
         // What its user said to it is theirs.
         let empty = s.failed && !s.said && !load_about(&home, &who).wrote;
         let busy = s.core.busy;
@@ -147,7 +148,9 @@ impl Engine {
             }
             drop(open);
             if empty {
-                let _ = timeout(SLOW, client.delete_session(&who.as_str().into())).await;
+                if let Some(client) = client {
+                    let _ = timeout(SLOW, client.delete_session(&who.as_str().into())).await;
+                }
                 let _ = forget_session(&home, &who);
             }
             let _ = wants.send(Want::Gone { session: who });

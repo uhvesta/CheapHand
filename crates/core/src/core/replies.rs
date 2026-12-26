@@ -1,6 +1,6 @@
 //! The runtime's answers to what was asked of it.
 
-use cheaphand_protocol::{Event, LONG, ModelInfo, Quota};
+use cheaphand_protocol::{Event, LONG, ModelInfo, Quota, Way};
 use serde_json::{Value, json};
 
 use super::events::{explain, plain_model};
@@ -157,11 +157,16 @@ impl Core {
     }
 
     fn opened_again(&mut self, now: u64, fx: &mut Fx) {
-        if self.named {
+        self.name_again(fx);
+        self.flush_waiting(now, fx);
+    }
+
+    /// One in which nothing was said has its name from nobody else.
+    pub fn name_again(&self, fx: &mut Fx) {
+        if self.named && self.is_new() {
             let name = self.of(json!({"name": self.title}));
             fx.call("session.name.set", name, Ask::Other);
         }
-        self.flush_waiting(now, fx);
     }
 
     pub(super) fn ask_room(&mut self, show: bool, fx: &mut Fx) {
@@ -378,6 +383,7 @@ impl Core {
             Ask::SwapImport => fx.call("session.getMessages", self.of(json!({})), Ask::SwapPoints),
             Ask::SwapPoints => self.swap_placed(r, now, fx),
             Ask::SwapCheck => self.swap_checked(r, now, fx),
+            Ask::Caught => self.caught_up(r, now, fx),
             Ask::GoalCheck => self.goal_checked(Ok(r.text("answer")), now, fx),
             Ask::Aside { question } => fx.events.push(Event::Aside {
                 question,
@@ -466,6 +472,14 @@ impl Core {
             | Ask::SwapPoints
             | Ask::SwapCheck
             | Ask::SwapGo => self.swap_failed(&ask, why, now, fx),
+            Ask::Caught => {
+                self.again = false;
+                fx.failed(
+                    format!("The conversation can't be read: {why}\nGo on with /retry."),
+                    Way::Retry,
+                );
+                self.turn_over(false, now, fx);
+            }
             Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
             Ask::Model { id, .. } => {
                 self.model_asked = self.model_asked.saturating_sub(1);

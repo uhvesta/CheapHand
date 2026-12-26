@@ -35,6 +35,14 @@ impl Servers {
         self.there = names.map(|n| (n.clone(), !self.off.has(&n))).collect();
         self.moving.clear();
     }
+
+    pub fn is_moving(&self) -> bool {
+        !self.moving.is_empty()
+    }
+
+    pub fn any_on(&self) -> bool {
+        self.there.iter().any(|t| t.1)
+    }
 }
 
 fn mcp_server(s: &Value) -> McpServer {

@@ -56,7 +56,7 @@ use crate::spending::{Charge, For, Ledger};
 use crate::store::{Owed, no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, next_paste, one_line};
 use crate::toolset::{Doer, Toolset};
-use crate::transcript::{Item, encode};
+use crate::transcript::{Item, encode, fold};
 
 /// What a call to the runtime was for, so that its reply finds its way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +160,8 @@ pub(crate) enum Ask {
         name: String,
         told: bool,
     },
+    /// The conversation as it was written down, for a turn that goes on in another runtime.
+    Caught,
     /// Nothing depends on the reply.
     Other,
 }
@@ -818,6 +820,84 @@ impl Core {
         !self.tasks.is_empty()
     }
 
+    /// The runtime has nothing to do for it, and nothing is on its way to or from it.
+    pub fn is_idle(&self) -> bool {
+        self.ready
+            && !self.busy
+            && !self.running
+            && !self.compacting
+            && !self.sizing
+            && self.stage == Stage::None
+            && self.sending == 0
+            && self.model_asked == 0
+            && self.moving.is_none()
+            && self.pending.is_empty()
+            && self.questions.is_empty()
+            && self.unkept.is_none()
+            && !self.login.is_open()
+            && !self.servers.is_moving()
+    }
+
+    /// Nothing was said in it yet.
+    pub fn is_new(&self) -> bool {
+        !self.resuming && self.seen.is_empty()
+    }
+
+    /// Whether it can go on where the runtime ended in the middle of it: not while that had the
+    /// conversation in parts, was asked for something that can't be asked twice, or the user stops
+    /// the turn.
+    pub fn can_go_on(&self) -> bool {
+        self.ready
+            && self.stage == Stage::None
+            && !self.compacting
+            && !self.stopping
+            && self.moving.is_none()
+            && self.unkept.is_none()
+            && !self.login.is_open()
+            && !self.servers.is_moving()
+    }
+
+    /// The runtime ended in the middle of a turn, and the next one has what was written down.
+    pub fn goes_on_elsewhere(&mut self, fx: &mut Fx) {
+        self.sending = 0;
+        self.model_asked = 0;
+        self.sizing = false;
+        if !self.busy {
+            return;
+        }
+        fx.note("The Copilot runtime stopped by itself and is started again. The turn goes on.");
+        self.running = false;
+        self.failed = true;
+        self.again = true;
+        if std::mem::take(&mut self.writing) {
+            fx.events.push(Event::Again);
+        }
+        self.never_began(&mut Fx::default());
+        fx.call("session.getMessages", self.of(json!({})), Ask::Caught);
+    }
+
+    /// Goes on with the turn, once what it lacks of the conversation is there.
+    fn caught_up(&mut self, r: &Value, now: u64, fx: &mut Fx) {
+        for e in r.list("events") {
+            let (kind, data) = (e.text("type"), e.at("data"));
+            if data.text("parentToolCallId").is_empty() && self.known(kind, e.text("id"), data) {
+                fold(&mut self.items, kind, data);
+            }
+        }
+        // Or the user stopped it meanwhile.
+        if !self.busy || !self.again {
+            return;
+        }
+        let ended = self.ended.clone();
+        self.turn_over(false, now, fx);
+        if self.busy {
+            // It is the same turn to all others.
+            self.ended = ended;
+            let ends = |e: &Event| matches!(e, Event::Idle { .. } | Event::Busy);
+            fx.events.retain(|e| !ends(e));
+        }
+    }
+
     fn next_id(&mut self) -> u64 {
         self.ids += 1;
         self.ids
@@ -967,7 +1047,8 @@ impl Core {
             | Command::Report { .. }
             | Command::Halt { .. }
             | Command::Within { .. }
-            | Command::Pair { .. } => {}
+            | Command::Pair { .. }
+            | Command::Stir => {}
             Command::AddDir { path } => self.add_dir(&path, fx),
             Command::Mcp => self.tell_servers(fx),
             Command::McpLogin { name } if self.ready => {
@@ -1689,6 +1770,7 @@ impl Core {
 
 /// How something ended that the user stopped, while the turn that it is of goes on.
 pub(crate) const BY_USER: &str = "stopped by the user";
+pub(crate) const BY_RUNTIME: &str = "stopped, because the Copilot runtime ended by itself";
 
 /// What the model is told besides, where the user stopped what it had started.
 fn not_again(status: &str) -> &'static str {

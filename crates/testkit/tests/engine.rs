@@ -1075,17 +1075,11 @@ const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q
 
 #[tokio::test]
 async fn a_runtime_that_dies_is_told_of_and_the_session_goes_on() {
-    let w = world!(Script::new([bash(KILL), says("back")]));
+    let w = world!(Script::new([bash(KILL), says("back"), says("still here")]));
     let mut s = w.open().await;
-    s.say("break it");
-    s.until(|e| matches!(e, Event::Stopped)).await;
-    let id = s.agent.id.clone();
-    let mut s = w
-        .open_with(Start {
-            resume: id,
-            ..w.begin()
-        })
-        .await;
+    s.turn("break it").await;
+    let told = |e: &Event| matches!(e, Event::Note { text } if text.contains("stopped by itself"));
+    assert!(s.seen.iter().any(|h| told(&h.event)), "{}", s.told());
     s.turn("go on").await;
     assert!(
         w.model

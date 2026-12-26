@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, HANDED, ServersOff, Start, Want, copy_foreign,
+    Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Want, copy_foreign,
     delete_sessions, drop_empty_space, find_runtime, is_foreign, list_sessions, load_about,
     load_session, losses, make_space, now_ms, remove_space, save_about, space_of,
 };
@@ -42,6 +42,19 @@ use crate::tree::{self, lost_with};
 const LINGER: Duration = Duration::from_secs(5);
 /// How long sessions may take to end when the server does.
 const GOODBYE: Duration = Duration::from_secs(10);
+
+/// How long a session has nothing to do before it leaves its Copilot runtime, and how many times as
+/// long a runtime stays without one. The first is `$CHEAPHAND_RESTS_AFTER` if that is set, in seconds.
+const RESTS: Duration = Duration::from_secs(60);
+const STAYS: u32 = 5;
+
+fn rests_after(env: &Env) -> Duration {
+    let set = env
+        .get("CHEAPHAND_RESTS_AFTER")
+        .and_then(|s| s.parse().ok());
+    set.and_then(|s| Duration::try_from_secs_f64(s).ok())
+        .unwrap_or(RESTS)
+}
 
 /// How often those are let go of who never came back.
 const ROUNDS: Duration = Duration::from_secs(5);
@@ -118,6 +131,9 @@ pub(crate) enum Note {
 pub(crate) struct Hub {
     pub(crate) s: Serving,
     pub(crate) env: Env,
+    /// What the open sessions run on, and how long one does nothing before it leaves that.
+    runtimes: Runtimes,
+    rests: Duration,
     /// The MCP servers that were off when that was last looked up.
     servers_off: Option<ServersOff>,
     pub(crate) peers: HashMap<u64, Peer>,
@@ -191,7 +207,10 @@ pub(crate) async fn run(
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
     let servers_off = Config::load(&env).ok().map(|c| c.servers_off);
+    let rests = rests_after(&env);
     let mut h = Hub {
+        runtimes: Runtimes::staying(rests * STAYS),
+        rests,
         intents: Keeper::load(&s.home, env.clone()),
         waits: Vec::new(),
         servers_off,
@@ -276,6 +295,7 @@ pub(crate) async fn run(
             h.take(n);
         }
     }
+    h.runtimes.end().await;
     let until = Instant::now() + LAST_WORDS;
     for (_, p) in h.peers {
         let _ = timeout_at(until, p.close()).await;
@@ -450,7 +470,6 @@ impl Hub {
     }
 
     pub(crate) fn publish(&mut self, session: &str, h: &Happened) {
-        let line: Arc<str> = event_line(session, h).into();
         // What only matters to those who look on goes to nobody else.
         let on = matches!(h.event, Event::Writing { .. } | Event::Wrote { .. });
         let to = |p: &Peer| {
@@ -458,6 +477,10 @@ impl Hub {
                 .iter()
                 .any(|w| w == session)
         };
+        if !self.peers.values().any(to) {
+            return;
+        }
+        let line: Arc<str> = event_line(session, h).into();
         self.peers.retain(|_, p| !to(p) || p.send(&line));
     }
 
@@ -1299,6 +1322,7 @@ impl Hub {
         }
         s.intent = self.has_intent(&s.resume);
         let reports = s.intent;
+        (s.runtimes, s.rests) = (self.runtimes.clone(), Some(self.rests));
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
         let how = load_session(&self.s.home, &s.resume).map(|s| s.origin.how);
@@ -1465,6 +1489,7 @@ impl Hub {
             intent: false,
             bounds: None,
             prompt: OwnPrompt::default(),
+            ..Start::default()
         })
     }
 }

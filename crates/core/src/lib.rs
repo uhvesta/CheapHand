@@ -31,6 +31,7 @@ mod prompt;
 mod review_base;
 mod rules;
 mod runtime;
+mod runtimes;
 mod sandbox;
 mod sending;
 mod settings;
@@ -86,6 +87,7 @@ pub use review_base::{
     rb_user,
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
+pub use runtimes::Runtimes;
 pub use sandbox::TOKEN;
 pub use sending::{
     SENDS, name_program, read_sends, send_review, send_tree, sends_of, take_trees, took_send,

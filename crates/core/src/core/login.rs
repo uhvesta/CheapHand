@@ -26,6 +26,13 @@ pub(super) struct Login {
     pub looked: bool,
 }
 
+impl Login {
+    /// It waits for the user, or for GitHub.
+    pub fn is_open(&self) -> bool {
+        self.looking || !self.flow.is_empty()
+    }
+}
+
 impl Core {
     pub(super) fn waits_for_auth(&self) -> bool {
         !self.opts.own_provider && !self.opts.shared_tokens.is_empty()

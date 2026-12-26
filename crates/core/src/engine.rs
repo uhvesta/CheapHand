@@ -6,6 +6,7 @@ mod handed;
 mod jobs;
 mod named;
 mod others;
+mod resting;
 mod subs;
 mod writes;
 
@@ -32,6 +33,7 @@ use uuid::Uuid;
 use self::files::Files;
 use self::handed::{makers, record_of};
 use self::jobs::Running;
+use self::resting::Rests;
 use self::subs::Sub;
 use self::writes::Writes;
 use crate::between::{Bounds, Want, Word};
@@ -52,9 +54,10 @@ use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
-    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, form_result, own_temp,
-    permission_result, plain, provider_of, tool_result,
+    CantOpen, Runtime, RuntimeError, SessionSetup, Wanted, compaction, find_runtime, form_result,
+    permission_result, plain, provider_of, tool_result, with_own,
 };
+use crate::runtimes::{Lease, Needs, Runtimes};
 use crate::sandbox;
 use crate::sending::{NAME, TREE, name_program};
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
@@ -136,6 +139,10 @@ pub struct Start {
     pub bounds: Option<Bounds>,
     /// The instructions of a new one that no other has.
     pub prompt: OwnPrompt,
+    /// The runtimes that it shares with other sessions. By itself it has one of its own.
+    pub runtimes: Runtimes,
+    /// How long it has nothing to do before it leaves its runtime, or `None` to stay.
+    pub rests: Option<Duration>,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -167,6 +174,8 @@ impl Agent {
 enum Inbox {
     /// What it takes so long about.
     Waits(String),
+    /// It is on a runtime again, or can't be.
+    Placed(Result<Lease, RuntimeError>),
     /// The models that there are, for a sub-agent that the session `who` asked for on one of them.
     Models {
         who: String,
@@ -249,8 +258,11 @@ struct Engine {
     core: Core,
     c: Config,
     env: Env,
-    program: PathBuf,
-    runtime: Runtime,
+    needs: Needs,
+    runtimes: Runtimes,
+    /// `None` while the session rests.
+    runtime: Option<Lease>,
+    rests: Rests,
     /// What every session on this runtime has.
     provider: Option<NamedProviderConfig>,
     mcp: Map<String, Value>,
@@ -681,12 +693,19 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let text = format!("{b}, so it isn't used.");
         let _ = out.send(Event::Note { text }.into());
     }
-    let signs_in = provider.is_none();
+    let needs = Needs {
+        program,
+        home: c.home.clone(),
+        env: s.env.clone(),
+        signs_in: provider.is_none(),
+        whole: !hook_dirs.is_empty(),
+    };
     let bounds = core.bounds();
+    let runtimes = s.runtimes;
+    let rests = Rests::after(s.rests);
     tokio::spawn(async move {
-        let log = open_log(&c.home, "runtime").ok();
-        let runtime = match Runtime::start(&program, &s.env, log, signs_in).await {
-            Ok(r) => r,
+        let runtime = match runtimes.place(&core.session, &needs).await {
+            Ok(r) => Some(r),
             Err(e) => {
                 let _ = out.send(Event::error(e.to_string()).into());
                 let _ = out.send(Event::Stopped.into());
@@ -698,8 +717,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let e = Engine {
             core,
             env: s.env,
-            program,
+            needs,
+            runtimes,
             runtime,
+            rests,
             provider,
             mcp: kit.mcp.clone(),
             // It may have changed since it was read.
@@ -780,6 +801,8 @@ impl Engine {
                 .next_due()
                 .map(|ms| self.from + Duration::from_millis(ms));
             let pieces = self.writes.due();
+            let rests = self.rests_at();
+            let mut rested = false;
             tokio::select! {
                 biased;
                 Some((who, w)) = asks.recv() => match w {
@@ -803,21 +826,27 @@ impl Engine {
                 },
                 () = tokio::time::sleep_until(pieces.unwrap_or(self.from)), if pieces.is_some() => self.tell_pieces(),
                 () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
-                () = self.runtime.ended() => {
-                    let text = "The Copilot runtime stopped by itself. What was said is kept.\nGo on with /retry.";
-                    self.tell(Event::Error { text: text.to_owned(), way: Way::Retry });
-                    break;
+                () = runtime_ended(self.runtime.as_ref()) => {
+                    if !self.goes_on_without().await {
+                        let text = "The Copilot runtime stopped by itself. What was said is kept.\nGo on with /retry.";
+                        self.tell(Event::Error { text: text.to_owned(), way: Way::Retry });
+                        break;
+                    }
+                }
+                () = tokio::time::sleep_until(rests.unwrap_or(self.from)), if rests.is_some() => {
+                    self.rest_if_idle().await;
+                    rested = true;
                 }
             }
+            self.rests.moved(rested);
         }
         self.stop_jobs("ended with the session", |_| true).await;
         self.finish_files(&mut inbox).await;
-        self.sessions.clear();
         for s in &self.subs {
             // Each stays a session, with what it said.
             self.keep_sub(s);
         }
-        self.runtime.stop().await;
+        self.leave_runtime().await;
         commands.close();
         let late: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         if !late.is_empty() {
@@ -869,11 +898,18 @@ impl Engine {
         match m {
             Inbox::Waits(text) => self.tell(Event::Note { text }),
             Inbox::Models { who, spec, list } => self.models_came(&who, spec, list).await,
+            Inbox::Placed(place) => self.is_placed(place),
+            Inbox::Opened { who, result } if self.rests.wakes(&who) => {
+                self.is_awake(who, result).await;
+            }
             Inbox::Opened { who, result } => {
                 let r = result.map(|s| drop(self.sessions.insert(who.clone(), s)));
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;
             }
             Inbox::Event { who, event } => {
+                if !self.rests.minds(&who, &event) {
+                    return;
+                }
                 // Before each request to the model, and each call of a tool.
                 if matches!(
                     event.event_type.as_str(),
@@ -905,6 +941,11 @@ impl Engine {
                 result,
                 whole,
             } => {
+                self.rests.asked -= 1;
+                // What it was asked is lost with the runtime, whose end is about to be dealt with.
+                if result.is_err() && self.runtime.as_ref().is_some_and(Lease::is_over) {
+                    return;
+                }
                 self.with(&who, |c, now, fx| c.reply(ask, result, now, fx))
                     .await;
                 if whole {
@@ -1041,6 +1082,7 @@ impl Engine {
                 });
             }
             Command::Pair { on } => self.writes.set(on),
+            Command::Stir => self.wake(&self.core.session.clone()),
             Command::Say { agent, text } => self.say_to_sub(&agent, text).await,
             Command::Report { agent } => self.report_sub(&agent).await,
             Command::Halt { agent } => self.halt_sub(&agent).await,
@@ -1268,12 +1310,9 @@ impl Engine {
             self.open(who, fx.anew);
         }
         for mut j in fx.judge {
+            let Some(client) = self.client() else { break };
             j.said = self.core.words().to_vec();
-            let (client, provider, inbox) = (
-                self.runtime.client.clone(),
-                self.provider.clone(),
-                self.inbox.clone(),
-            );
+            let (provider, inbox) = (self.provider.clone(), self.inbox.clone());
             let model = if self.c.judge_model.is_empty() {
                 self.core.model.clone()
             } else {
@@ -1409,12 +1448,21 @@ impl Engine {
     }
 
     /// Calls the runtime. The request is on its way before this returns, so calls keep their order.
-    async fn call(&self, who: &str, c: Outgoing) {
-        let (client, inbox, who) = (
-            self.runtime.client.clone(),
-            self.inbox.clone(),
-            who.to_owned(),
-        );
+    /// A session that rests is opened again for it.
+    async fn call(&mut self, who: &str, c: Outgoing) {
+        self.rests.asked += 1;
+        if c.method == "session.account.setActive" {
+            self.rests.signed_in();
+        }
+        let client = match self.client() {
+            Some(client) if !self.rests.is_away(who) => client,
+            _ => return self.call_later(who, c),
+        };
+        self.call_now(client, who, c).await;
+    }
+
+    async fn call_now(&self, client: Client, who: &str, c: Outgoing) {
+        let (inbox, who) = (self.inbox.clone(), who.to_owned());
         let mut work = Box::pin(async move {
             let whole = c.method == "session.getMessages";
             let asked = ask(&client, c.method, c.params);
@@ -1449,6 +1497,10 @@ impl Engine {
     /// Opens the session of `who`, or resumes it, and passes its events on from then. `anew` puts
     /// it in place of one with nothing in it.
     fn open(&mut self, who: &str, anew: bool) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let wakes = self.rests.wakes(who);
         let old = if anew {
             self.sessions.remove(who)
         } else {
@@ -1466,7 +1518,7 @@ impl Engine {
         };
         let mcp = match mcp {
             Ok(mut m) => {
-                m.iter_mut().for_each(|(_, s)| own_temp(s, &self.env));
+                m.iter_mut().for_each(|(_, s)| with_own(s, &self.env));
                 m
             }
             Err(why) => {
@@ -1485,7 +1537,7 @@ impl Engine {
             mcp_off.push(RUNTIMES_OWN.to_owned());
         }
         for name in core.tools.named_servers() {
-            if off.has(name) && !o.child {
+            if off.has(name) && !o.child && !wakes {
                 self.tell(Event::Note {
                     text: format!(
                         "The profile {} names the MCP server {name}, which is off. /mcp turns it on.",
@@ -1519,7 +1571,8 @@ impl Engine {
             vision: o.vision,
             compact: Some(compaction(&self.c)),
         };
-        let (client, resume) = (self.runtime.client.clone(), core.resuming());
+        // The runtime writes a session down with its first message, and knows of none before.
+        let resume = core.resuming() || wakes && self.is_written(who);
         if who == self.core.session {
             self.core.servers.begin(names.into_iter());
         }
@@ -1601,17 +1654,10 @@ impl Engine {
     async fn start_again(&mut self, without: &[String]) {
         let gone: HashSet<_> = without.iter().collect();
         self.env.retain(|k, _| !gone.contains(k));
-        match Runtime::start(
-            &self.program,
-            &self.env,
-            open_log(&self.c.home, "runtime").ok(),
-            true,
-        )
-        .await
-        {
+        self.needs.env.retain(|k, _| !gone.contains(k));
+        match self.runtimes.place(&self.core.session, &self.needs).await {
             Ok(next) => {
-                let old = std::mem::replace(&mut self.runtime, next);
-                tokio::spawn(old.stop());
+                self.runtime = Some(next);
                 self.with_core(|c, _, fx| c.start(fx)).await;
             }
             Err(e) => {
@@ -1622,7 +1668,14 @@ impl Engine {
     }
 }
 
-/// A place may have become free in another session.
+/// Waits for the runtime to end by itself, if there is one.
+async fn runtime_ended(r: Option<&Lease>) {
+    match r {
+        Some(r) => r.ended().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, String> {
     client
         .call(method, Some(params))

@@ -79,7 +79,10 @@ impl Engine {
             self.known_models = own.into_iter().map(|m| (m.clone(), m)).collect();
         }
         if self.known_models.is_empty() {
-            let (client, inbox) = (self.runtime.client.clone(), self.inbox.clone());
+            let Some(client) = self.client() else {
+                return;
+            };
+            let inbox = self.inbox.clone();
             let who = parent.to_owned();
             tokio::spawn(async move {
                 let list = ask(&client, "models.list", json!({})).await;
