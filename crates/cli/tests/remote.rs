@@ -10,7 +10,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -107,6 +107,19 @@ impl Drop for Box {
     }
 }
 
+/// A port for a program that is yet to start. The system gives none of these to anybody who asks for
+/// any, as the other tests do meanwhile.
+async fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + (std::process::id() % 10_000) as u16;
+    loop {
+        let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+            return port;
+        }
+    }
+}
+
 fn run(c: &mut Command) -> std::process::Output {
     c.stdin(Stdio::null()).output().unwrap()
 }
@@ -136,10 +149,7 @@ impl Box {
         std::os::unix::fs::symlink(program(), there.join("cheaphand")).unwrap();
         // As root it wants this one, though it is empty.
         let _ = fs::create_dir("/run/sshd");
-        let port = {
-            let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-            free.local_addr().unwrap().port()
-        };
+        let port = free_port().await;
         // The variables of the other machine. PATH is what its profile makes of it.
         let env: Vec<_> = w.env().into_iter().filter(|(k, _)| k != "PATH").collect();
         let env: Vec<_> = env.iter().map(|(k, v)| format!("\"{k}={v}\"")).collect();
@@ -671,6 +681,18 @@ async fn a_session_moves_to_another_machine_and_back() {
     assert!(!there.join(".env").exists());
     let state = "git status --porcelain --branch; git log --format=%H";
     assert_eq!(git(&there, state), git(&work, state));
+
+    // The one that stayed is no longer the one to go on with.
+    let mut c = Command::new(program());
+    c.args(["-c", "-p", "more"]).current_dir(&work).env_clear();
+    let on = run(c.envs(here.env()));
+    let said = String::from_utf8_lossy(&on.stderr);
+    assert!(said.contains("no session to continue"), "{said}");
+    let mut c = Command::new(program());
+    c.arg("sessions").current_dir(&work).env_clear();
+    let list = run(c.envs(here.env()));
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.contains("moved to box"), "{list}");
 
     t.press("write three\r");
     t.sees("Three is there.");
