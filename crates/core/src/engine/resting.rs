@@ -144,6 +144,7 @@ impl Engine {
         };
         let kept = !self.full && !self.unkept && self.sessions.keys().all(lasts);
         if self.is_idle() && !self.rests.holds && kept {
+            self.runtimes.is_well(&self.core.session);
             self.leave_runtime().await;
             self.runtimes.healed(&self.core.session);
             self.core.press();

@@ -266,6 +266,8 @@ async fn one_runtime_does_for_many() {
     for vars in [
         [("TMUX_PANE", "%1")],
         [("TMUX_PANE", "%2")],
+        // The history of a shell can have a name for each.
+        [("ATUIN_SESSION", "3")],
         [("PATH", "/usr/bin:/bin")],
     ] {
         all.push(w.open_with(start(&vars)).await);
@@ -439,4 +441,34 @@ async fn a_message_that_cannot_be_written_down_after_a_rest_waits() {
     s.idle().await;
     let said = asked(&w)["messages"].to_string();
     assert_eq!(said.matches("which word?").count(), 1, "{said}");
+}
+
+/// One that was at work on a runtime that ended has the next for itself, but not for good, and that
+/// stays for nobody.
+#[tokio::test]
+async fn a_runtime_for_one_session_ends_with_its_rest() {
+    let slow = "touch at-work; sleep 5";
+    let w = world!(
+        Script::default()
+            .when("cut off by an error", [says("Here.")])
+            .when("long one", [bash(slow)])
+            .when("", [says("Hello.")])
+    );
+    let runtimes = Runtimes::staying(Duration::from_secs(60));
+    let start = || Start {
+        runtimes: runtimes.clone(),
+        ..resting(&w)
+    };
+    let mut s = w.open_with(start()).await;
+    s.say("long one");
+    until("at work", || w.path("work/at-work").exists()).await;
+    signal(&started(&w)[0], "-9");
+    s.idle().await;
+    rested(&w).await;
+    // With the next one it is as it was.
+    let mut other = w.open_with(start()).await;
+    s.turn("again").await;
+    other.turn("hello").await;
+    assert_eq!(at_work(&w).len(), 1);
+    runtimes.end().await;
 }

@@ -28,7 +28,7 @@ const GOODBYE: Duration = Duration::from_secs(8);
 /// What a terminal, or what runs in it, says of itself to the programs in it. Sessions from two
 /// terminals can share a runtime though these differ, since it has no use for them. What it starts
 /// may have, see [`of_terminal`].
-const TERMINAL: [&str; 30] = [
+const TERMINAL: [&str; 34] = [
     "_",
     "COLORTERM",
     "COLUMNS",
@@ -39,6 +39,7 @@ const TERMINAL: [&str; 30] = [
     "LC_TERMINAL_VERSION",
     "NVIM",
     "OLDPWD",
+    "P9K_TTY",
     "PWD",
     "SECURITYSESSIONID",
     "SHELL_SESSION_ID",
@@ -59,14 +60,20 @@ const TERMINAL: [&str; 30] = [
     "WINDOW",
     "WINDOWID",
     "WINDOWPATH",
+    "WT_SESSION",
+    "_P9K_SSH_TTY",
+    "_P9K_TTY",
 ];
-const TERMINALS: [&str; 9] = [
+const TERMINALS: [&str; 12] = [
     "ALACRITTY_",
+    "ATUIN_",
     "CMUX_",
     "GHOSTTY_",
+    "GNOME_TERMINAL_",
     "ITERM_",
     "KITTY_",
     "KONSOLE_",
+    "MCFLY_",
     "WARP_",
     "WEZTERM_",
     "ZELLIJ",
@@ -266,11 +273,14 @@ impl Runtimes {
         let mut on = one.on.subscribe();
         loop {
             let nobody = *on.borrow_and_update() == 0;
+            // One that takes nobody has nobody to stay for.
+            let takes = !one.alone && !*one.full.borrow();
+            let stays = if takes { self.stays } else { Duration::ZERO };
             tokio::select! {
                 () = runtime.ended() => break,
                 () = one.ends.notified() => break,
                 _ = on.changed() => {}
-                () = sleep(self.stays), if nobody => {
+                () = sleep(stays), if nobody => {
                     // Under the lock nobody comes meanwhile.
                     let _all = self.lock();
                     if *one.on.borrow() == 0 {
@@ -297,6 +307,11 @@ impl Runtimes {
     /// It did what it had to since.
     pub(crate) fn healed(&self, id: &str) {
         self.lock().hurt.remove(id);
+    }
+
+    /// It has done its work since then, and can share one again.
+    pub(crate) fn is_well(&self, id: &str) {
+        self.lock().hurt.retain(|h| h != id);
     }
 
     /// Ends all of them, once they have written what they have to.
