@@ -17,7 +17,7 @@ use super::specs::Ask;
 use super::{Script, Simple, Word};
 
 /// Programs that can only read and print, whatever words they are given.
-const ANYHOW: [&str; 34] = [
+const ANYHOW: [&str; 36] = [
     "basename",
     "cat",
     "cksum",
@@ -38,6 +38,7 @@ const ANYHOW: [&str; 34] = [
     "fold",
     "grep",
     "head",
+    "hexdump",
     "ls",
     "md5sum",
     "nl",
@@ -48,6 +49,7 @@ const ANYHOW: [&str; 34] = [
     "rev",
     "sha1sum",
     "sha256sum",
+    "shasum",
     "stat",
     "tac",
     "true",
@@ -688,6 +690,10 @@ impl<'a> Reader<'a> {
     /// The variables it sets change nothing for what runs then.
     pub fn variables(&self, c: &Simple) -> bool {
         c.assigns.iter().all(|(name, v)| {
+            // Whatever it turns out as, no program goes by it, and what stands in it is judged itself.
+            if own_name(name) && c.words.is_empty() {
+                return true;
+            }
             if v.dynamic {
                 return false;
             }
@@ -700,7 +706,7 @@ impl<'a> Reader<'a> {
                     v.text.chars().all(fine)
                 }
                 // In front of a command it would be handed on.
-                n => own_name(n) && c.words.is_empty(),
+                _ => false,
             }
         })
     }
@@ -1186,6 +1192,7 @@ impl<'a> Reader<'a> {
         if let [only] = args
             && (only.text == "--version"
                 || (matches!(name, "go" | "docker" | "kubectl") && only.text == "version")
+                || (matches!(name, "cargo" | "rustc") && only.text == "-V")
                 || (matches!(name, "node" | "npm") && only.text == "-v"))
         {
             return self.tells_version(name);
