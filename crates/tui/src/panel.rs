@@ -32,20 +32,50 @@ pub(crate) struct Panel {
     pub keys: Vec<(&'static str, &'static str)>,
 }
 
+impl Panel {
+    /// Leaves `room` lines of the answers where there are more, with the chosen one among them.
+    fn keep(&mut self, chosen: usize, room: usize, width: usize) {
+        let n = self.lines.len();
+        if n <= room || room == 0 {
+            return;
+        }
+        let of = |h: &&Hit| h.what == Target::Answer(chosen);
+        let first = self.hits.iter().find(of).map_or(0, |h| h.row);
+        let last = self.hits.iter().rfind(of).map_or(0, |h| h.row);
+        let from = (last + 1).saturating_sub(room).min(first);
+        self.lines = self.lines.drain(from..from + room).collect();
+        mark_more(&mut self.lines, from > 0, from + room < n, width);
+        self.hits.retain(|h| (from..from + room).contains(&h.row));
+        for h in &mut self.hits {
+            h.row -= from;
+        }
+        self.caret = self.caret.and_then(|(row, col)| {
+            let row = row.checked_sub(from).filter(|r| *r < room)?;
+            Some((row, col))
+        });
+        self.field = self.field.take().and_then(|f| {
+            let row = f.row.checked_sub(from)?;
+            Some(Field { row, ..f })
+        });
+    }
+}
+
 impl Screen {
     /// What stands in place of the message box now, in at most `room` lines, right of the edge that
     /// the box has.
     pub(crate) fn panel(&self, width: usize, room: usize) -> Option<Panel> {
         let width = width - EDGE;
+        let most = room.saturating_sub(1);
         let room = room.saturating_sub(LEAST).max(4);
         if let Some(m) = self.chat.menu.as_ref().filter(|m| !m.typed) {
             return Some(list(m, self.chat.about_chosen(), width, room));
         }
         (self.chat.opened_paste().is_none() && self.chat.answers_now())
-            .then(|| self.question(width, room))
+            .then(|| self.question(width, room, most))
     }
 
-    fn question(&self, width: usize, room: usize) -> Panel {
+    /// In `room` lines if that will do, and in no more than `most`.
+    fn question(&self, width: usize, room: usize, most: usize) -> Panel {
         let c = &self.chat;
         let q = &c.questions[0];
         let inner = width.saturating_sub(3).max(1);
@@ -120,6 +150,7 @@ impl Screen {
         }
         out.push(Line::default());
         let first = out.len();
+        answers.keep(self.chat.answer_at, most.saturating_sub(first), width);
         for h in &mut answers.hits {
             h.row += first;
         }

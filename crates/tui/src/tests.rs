@@ -525,6 +525,37 @@ fn the_marks_in_a_question_are_what_they_mean() {
 }
 
 #[test]
+fn the_chosen_answer_is_in_view_in_a_low_window() {
+    let mut t = T::new();
+    t.size = (60, 14);
+    let choice = |n: usize| Choice {
+        label: format!("choice {n}."),
+        about: String::new(),
+    };
+    t.on(Event::Question {
+        id: "q".into(),
+        text: "Which?".into(),
+        choices: (1..=12).map(choice).collect(),
+    });
+    t.draw();
+    t.s.chat.now += 1000;
+    for n in 1..=12 {
+        let row = t.row_with(&format!("choice {n}."));
+        assert!(
+            t.rows()[usize::from(row)].contains("› "),
+            "{:?}",
+            t.rows()
+        );
+        t.press(KeyCode::Down);
+    }
+    t.press(KeyCode::Up);
+    let row = t.row_with("choice 12.");
+    t.mouse(MouseEventKind::Down(LEFT), 4, row);
+    t.mouse(MouseEventKind::Up(LEFT), 4, row);
+    assert_eq!(t.asked.last().unwrap().1["text"], "choice 12.");
+}
+
+#[test]
 fn modes_goals_and_the_queue_are_in_view() {
     let mut t = T::new();
     t.all([
