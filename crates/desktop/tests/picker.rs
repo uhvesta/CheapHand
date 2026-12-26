@@ -116,6 +116,30 @@ fn a_pane_has_its_own() {
 }
 
 #[test]
+fn escape_in_a_list_of_a_pane_goes_back_to_its_box() {
+    for list in ["/permissions", "/model"] {
+        let mut s = wide();
+        s.on(scene::ready());
+        s.send(Action::Beside(Some(What::Side)));
+        s.happened("s2", scene::ready().into());
+        s.write(list);
+        s.press("enter");
+        s.happened("s2", Event::Rules { list: Vec::new() }.into());
+        s.happened("s2", models("").into());
+        s.press("escape");
+        s.write("hello");
+        assert_eq!(s.drafts().0, "", "{list}");
+        s.press("enter");
+        let last = s.asked("session.prompt").pop().unwrap();
+        assert_eq!(
+            (&last["session"], &last["text"]),
+            (&json!("s2"), &json!("hello")),
+            "{list}"
+        );
+    }
+}
+
+#[test]
 fn a_session_is_unread_until_its_end_was_seen() {
     let mut s = wide();
     s.on(scene::ready());

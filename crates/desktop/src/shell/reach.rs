@@ -311,7 +311,9 @@ impl Shell {
                 self.write_on(window, cx);
             }
             Leave::Menu | Leave::Turn => {
-                if !self.writes_beside(window, cx) {
+                // Whose list it is gets the keys back once that is gone.
+                let lists = |d: &Desk| d.picking().menu.as_ref().is_some_and(|m| !m.typed);
+                if !self.writes_beside(window, cx) && !self.store.with_state(lists) {
                     self.write_on(window, cx);
                 }
                 let it = if settings { Do::CloseMenu } else { Do::Escape };
