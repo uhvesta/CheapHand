@@ -410,7 +410,7 @@ impl Shell {
     }
 
     /// What the chat of an intent says before anything was said in it.
-    pub(super) fn aim_hello(&self, i: &Intent) -> gpui::Div {
+    pub(super) fn aim_hello(&self, i: &Intent, cx: &Context<Self>) -> gpui::Div {
         let l = self.look;
         let (what, about) = if i.needs_intent() {
             (
@@ -434,7 +434,6 @@ impl Shell {
         });
         let inner = div()
             .w_full()
-            .my_auto()
             .px_6()
             .flex()
             .flex_col()
@@ -449,7 +448,7 @@ impl Shell {
             )
             .child(div().text_center().text_color(l.faint).child(about))
             .children(open);
-        super::talk::over_talk(inner)
+        self.over_talk(inner, cx)
     }
 
     // ------------------------------------------------------------ in a conversation

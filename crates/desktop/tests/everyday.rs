@@ -925,3 +925,22 @@ fn how_to_begin_stays_under_a_word_about_the_folder() {
     s.check("hello-untrusted");
     assert!(picks(&mut s));
 }
+
+/// Where the list of a command takes room, too.
+#[test]
+fn how_to_begin_never_lies_over_a_note() {
+    let mut s = Scene::ready();
+    let notes = [
+        "The MCP server docs failed: failed to spawn MCP server process: /no/such/program: No such file or directory (os error 2)",
+        "The MCP server jira needs a sign-in: /mcp login jira",
+    ];
+    s.all(notes.map(|t| Event::Note { text: t.into() }));
+    let (_, free) = s.middle_of("hello-folder");
+    s.write("/");
+    s.frames();
+    let (_, y) = s.middle_of("hello-folder");
+    assert!(y < free, "the list takes some of the room");
+    // The title stands over the folder, and the last note is a line high.
+    let last = (0..20).filter_map(|key| s.top_of(key)).last().unwrap();
+    assert!(y - 45. > last + 20., "{y} is over {last}");
+}

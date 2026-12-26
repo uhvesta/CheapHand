@@ -6,11 +6,12 @@ use std::path::Path;
 
 use cheaphand_view::{Body, Chat, Entry, Shown};
 use gpui::base::Scrollbar;
+use gpui::base::TestSupportExt as _;
 use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FollowMode, FontWeight, Hsla, ListAlignment,
-    ListOffset, ListState, ScrollEvent, Window, div, list, px,
+    ListOffset, ListState, Pixels, ScrollEvent, Window, canvas, div, list, px,
 };
 
 use super::copying::talk_area;
@@ -104,7 +105,7 @@ pub(super) struct Pane {
 
 impl Default for Pane {
     fn default() -> Self {
-        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let list = ListState::new(0, ListAlignment::Top, px(AHEAD));
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
@@ -480,6 +481,9 @@ impl Pane {
     }
 }
 
+/// How far beyond what shows a conversation is laid out.
+const AHEAD: f32 = 400.;
+
 /// The file that keeps the server from starting, where that is what is wrong.
 fn broken_file(why: &str) -> Option<String> {
     let at = why.find("config.json:")?;
@@ -602,7 +606,7 @@ impl Shell {
                     .child(Scrollbar::vertical(&state).id("talk-bar"))
                     .when(bare, |e| match &intent {
                         None => e.child(self.hello(&place, own, cx)),
-                        Some(i) => e.child(self.aim_hello(i)),
+                        Some(i) => e.child(self.aim_hello(i, cx)),
                     })
                     .when(!following && !bare, |e| {
                         e.child(self.to_the_end(cx, state.clone()))
@@ -645,10 +649,8 @@ impl Shell {
                 .child(icon(sign, 14.).text_color(l.faint))
                 .child(does)
         };
-        // In a low window it begins at the top, and not over the bar there.
         let inner = div()
             .w_full()
-            .my_auto()
             .flex()
             .flex_col()
             .items_center()
@@ -664,6 +666,7 @@ impl Shell {
                 e.child(
                     div()
                         .id("hello-folder")
+                        .test_support()
                         .group("hello-folder")
                         .max_w_full()
                         .px_4()
@@ -715,7 +718,47 @@ impl Shell {
                     .child(way("pull", "Open a pull request", "pr"))
                     .child(way("session", "Go on with an earlier session", "resume")),
             );
-        over_talk(inner)
+        self.over_talk(inner, cx)
+    }
+
+    /// What stands in the middle of an empty conversation, but under the notes that are there. In a
+    /// low window it begins at the top, and not over the bar there.
+    pub(super) fn over_talk(&self, inner: gpui::Div, cx: &Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        // How far down they go is known once they are laid out.
+        let mind = move |_, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                let noted = this.notes_end();
+                if std::mem::replace(&mut this.noted, noted) != noted {
+                    cx.notify();
+                }
+            });
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(canvas(mind, |_, (), _, _| {}).absolute().size_0())
+            .child(div().flex_1().min_h(self.noted))
+            .child(inner.flex_none())
+            .child(div().flex_1())
+    }
+
+    /// How much of the room of an empty conversation its notes take.
+    fn notes_end(&self) -> Pixels {
+        let noted = self.store.with_state(|d| {
+            let all = &d.in_view().chat.entries;
+            let last = all.iter().rfind(|e| matches!(e.body, Body::Note(_)));
+            last.map(|e| (d.front, e.key))
+        });
+        let end = noted.and_then(|(front, key)| {
+            let pane = self.panes.get(&front)?;
+            let at = pane.items.iter().rposition(|i| i.key == key)?;
+            Some(pane.list.bounds_for_item(at)?.bottom() - pane.list.viewport_bounds().top())
+        });
+        end.unwrap_or_default().max(px(0.))
     }
 
     /// Goes to the end of the conversation, and stays there.
@@ -749,15 +792,4 @@ impl Shell {
                     .child(icon("chevron-down", 16.).text_color(l.quiet)),
             )
     }
-}
-
-/// What stands in the middle of an empty conversation.
-pub(super) fn over_talk(inner: gpui::Div) -> gpui::Div {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .child(inner.flex_none())
 }

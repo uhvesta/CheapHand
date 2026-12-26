@@ -379,6 +379,8 @@ pub struct Shell {
     /// The box with an intent, and that of the inbox.
     plan: intents::Boxes,
     stops: settings::Stops,
+    /// How far down the notes of an empty conversation go.
+    noted: gpui::Pixels,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
     /// Those of pages that were left.
@@ -623,6 +625,7 @@ impl Shell {
             terminal: terminal::Held::new(cx),
             plan: intents::Boxes::new(window, cx),
             stops: settings::Stops::default(),
+            noted: px(0.),
             parts: None,
             shelf: Vec::new(),
             seen: HashMap::new(),
