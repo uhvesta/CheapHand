@@ -10,6 +10,15 @@ use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_protocol::{Event, Happened, IntentState, IntentTo, ModelInfo, PullOf, SessionEntry};
 use scene::{HOUR, S, Scene, answer, end, permission, session, start, usage, user};
 
+/// One with all its lines.
+const SPEC: &str = "What: A card is charged once for an order, unless an admin asks for more
+Why: Three customers paid twice last week, after the bank was slow to answer
+Done when: A test cuts the answer off, and the card is charged once
+Leave alone: The refund flow
+Found:
+- src/pay/charge.rs:41 charges again after ten seconds
+- src/admin/orders.rs:88 is the button that does it on purpose
+Open: Whether the button should ask first";
 const INTENT: &str = "What: A card can be charged twice only on purpose
 Why: Three customers paid twice last week after a slow answer
 Done when: The same order never charges again by itself, and a test shows it
@@ -475,9 +484,9 @@ fn a_sub_agent_of_a_side_chat() {
     assert_eq!(s.asked("session.prompt").pop().unwrap()["session"], SIDE);
 }
 
-/// What was asked last stays in view, however much of a draft comes with it.
+/// What was said last stays in view, however much of a draft comes with it.
 #[test]
-fn a_draft_leaves_the_question_in_view() {
+fn a_draft_leaves_the_conversation_in_view() {
     let mut s = Scene::sized(1100., 700., "dark").readied();
     s.send(Action::Beside(Some(What::Intent)));
     s.on_all(
@@ -488,13 +497,23 @@ fn a_draft_leaves_the_question_in_view() {
             Event::Busy,
         ],
     );
-    let said = "The checkout charges a card again when no answer came within ten seconds, and nothing tells the bank that it is the same order. An admin has a button that does it on purpose.\n\nWhat should happen when somebody presses that button twice within a minute?";
-    let whole = format!("{said}\n\n```intent\n{INTENT}\n```");
+    let said = "The checkout charges a card again when no answer came within ten seconds, and nothing tells the bank that it is the same order. An admin has a button that does it on purpose.";
+    s.on_all(
+        SIDE,
+        [
+            answer(said),
+            Event::Idle { aborted: false },
+            user("/intent"),
+            Event::Busy,
+        ],
+    );
+    let said = "Whether the admin's button should ask first is still open.";
+    let whole = format!("{said}\n\n```intent\n{SPEC}\n```");
     for w in whole.split_inclusive(' ') {
         s.on_all(SIDE, [Event::Delta { text: w.into() }]);
     }
     s.check("intent-asks-live");
-    s.on(intent("", IntentState::None, INTENT));
+    s.on(intent("", IntentState::None, SPEC));
     s.on_all(SIDE, [answer(&whole), Event::Idle { aborted: false }]);
     s.check("intent-asks");
 }
@@ -515,6 +534,15 @@ fn an_intent_that_nobody_wrote_yet() {
         ],
     );
     s.check("intent-none");
+    // The chat makes one only when its owner says so.
+    s.press("shift-tab");
+    s.press("shift-tab");
+    s.press("enter");
+    let run = s.asked("session.run").pop().unwrap();
+    assert_eq!(
+        (&run["session"], &run["name"], &run["args"]),
+        (&SIDE.into(), &"intent".into(), &"".into())
+    );
     s.send(Action::WriteIntent);
     s.check("intent-by-hand");
 }

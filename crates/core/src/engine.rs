@@ -32,7 +32,8 @@ use self::writes::Writes;
 use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, load_own, rules_of, tier_of,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
+    rules_of, tier_of,
 };
 use crate::elsewhere::{FROM_CLI, TOLD};
 use crate::job::News;
@@ -50,7 +51,7 @@ use crate::runtime::{
 use crate::sandbox;
 use crate::sending::name_program;
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
-use crate::skills::SkillFrom;
+use crate::skills::{INTENT, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
@@ -321,7 +322,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let beside = !s.side.is_empty();
     s.sessions &= !beside;
     if beside {
-        kit.skills.retain(|s| s.from != SkillFrom::Own);
+        kit.skills
+            .retain(|s| s.from != SkillFrom::Own || s.name == INTENT);
     }
     if beside && known.is_none() {
         s.mode = s.mode.or(Some(AgentMode::Chat));
@@ -845,10 +847,17 @@ impl Engine {
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
-                let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
-                    return self.tell(Event::error(format!("There is no command /{name}.")));
+                let text = if name == INTENT && self.core.beside.is_some() {
+                    // One that is switched off is started by nobody but its user, as here.
+                    let mut all = self.kit.skills.iter().chain(&self.kit.skills_off);
+                    let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
+                    intent_skill(file, &args)
+                } else {
+                    let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
+                        return self.tell(Event::error(format!("There is no command /{name}.")));
+                    };
+                    p.fill(&args)
                 };
-                let text = p.fill(&args);
                 self.know_images(&text);
                 let shown = format!("/{name} {args}").trim_end().to_owned();
                 self.with_core(|c, now, fx| {

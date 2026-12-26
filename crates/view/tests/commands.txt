@@ -162,7 +162,7 @@
 /add-dir /nowhere
     always: ! There is no folder /nowhere.
 /skills
-    always: [2 skills. The model uses them by itself, or run one with /NAME: 3 lines, /send-review]
+    always: [3 skills. The model uses them by itself, or run one with /NAME: 4 lines, /intent]
 /agents
     always: · There are no named agents here. The model can still hand tasks to plain sub-agents.
 /profile

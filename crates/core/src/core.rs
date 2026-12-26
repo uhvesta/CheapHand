@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model};
-pub(crate) use intent::Beside;
+pub(crate) use intent::{Beside, intent_skill};
 pub use intent::{keep_draft, said_path};
 use login::Login;
 pub(crate) use own::{load_own, save_own};

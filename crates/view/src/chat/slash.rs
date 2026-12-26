@@ -132,6 +132,8 @@ impl Chat {
         let own = builtins().iter();
         let own = own.filter_map(|b| Some((self.name_command(b), self.about_command(b)?, b.name)));
         let kept = self.folder.commands.iter().chain(&self.folder.skills);
+        // The command starts this one, or opens the chat that it is for.
+        let kept = kept.filter(|k| k.name != "intent");
         let kept = kept.map(|k| (k.name.as_str(), k.description.as_str(), k.name.as_str()));
         let mut all: Vec<_> = own.collect();
         // Before anything is written, what the user has added stands where it is seen, after the one

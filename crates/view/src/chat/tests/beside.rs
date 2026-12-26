@@ -266,3 +266,33 @@ fn a_conversation_that_is_only_a_pill_is_one() {
     let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
     assert_eq!(open.1["resume"], S);
 }
+
+#[test]
+fn an_intent_is_made_where_it_is_worked_out() {
+    let mut t = T(T::new().0.beside(Side::Intent, false));
+    t.serve();
+    t.on(ready("m1"));
+    t.0.folder_since = Some(t.0.now);
+    // The skill comes with the program, and shows as the command that starts it.
+    let skill = json!({"name": "intent", "path": "/s/intent/SKILL.md", "description": "x"});
+    t.0.folder = serde_json::from_value(json!({ "skills": [skill] })).unwrap();
+    t.0.typed("/int", 4);
+    let all = t.labels();
+    assert_eq!(all.iter().filter(|l| *l == "/intent").count(), 1, "{all:?}");
+    t.asks();
+    let asks = t.say("/intent");
+    assert_eq!(asks[0].0, "session.run");
+    assert_eq!(
+        (&asks[0].1["name"], &asks[0].1["args"]),
+        (&json!("intent"), &json!(""))
+    );
+    let asks = t.say("/intent only for shops");
+    assert_eq!(asks[0].1["args"], "only for shops");
+    let asks = t.say("/intent pin");
+    assert_eq!(asks[0].0, "session.intent");
+    // In a session it opens that chat.
+    let mut t = T::new();
+    t.0.typed("/intent", 7);
+    t.0.submit(false);
+    assert!(t.0.effects().iter().any(|e| matches!(e, Effect::Beside(_))));
+}

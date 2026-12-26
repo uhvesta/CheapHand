@@ -97,10 +97,26 @@ impl Chat {
             "intent" if self.wants_side(&format!("/intent {rest}")).is_none() => {
                 self.name_intent(rest)
             }
-            "intent" if own(Side::Intent) && rest.is_empty() => self.ask_beside(true),
+            "intent" if own(Side::Intent) => match self.wants_side(&format!("/intent {rest}")) {
+                Some(w) if w.anew => self.begin_anew(&w.text),
+                _ => self.write_intent(rest),
+            },
             _ => return false,
         }
         true
+    }
+
+    /// Whether this is the chat in which an intent is worked out.
+    pub fn finds_out(&self) -> bool {
+        self.opening.side == Side::Intent.name()
+    }
+
+    /// Starts the skill that makes an intent of what was said here. `words` go with it.
+    pub fn write_intent(&mut self, words: &str) {
+        self.send(Command::Run {
+            name: Side::Intent.name().to_owned(),
+            args: words.to_owned(),
+        });
     }
 
     /// What a command is called here.
@@ -122,7 +138,9 @@ impl Chat {
             "side" if self.is_side_chat() => Some("the earlier side chats"),
             "delete" => Some("delete this chat for good"),
             "model" => Some("pick or name a model for this chat"),
-            "intent" if !self.is_side_chat() => Some(b.about),
+            "intent" if self.finds_out() => {
+                Some("make a spec of what the two of you found out, or bring it up to date")
+            }
             n if OF_A_SESSION.contains(&n) => None,
             _ => Some(b.about),
         }

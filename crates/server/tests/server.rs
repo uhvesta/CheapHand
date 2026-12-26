@@ -312,7 +312,7 @@ async fn a_folder_has_to_be_trusted() {
         .unwrap();
         assert_eq!(
             (info.trusted, info.has_files, info.skills.len()),
-            (trusted, true, 1 + usize::from(trusted))
+            (trusted, true, 2 + usize::from(trusted))
         );
         let id = f.client.open(&r.new_session()).await.unwrap().session;
         f.ready().await;
@@ -1633,7 +1633,11 @@ async fn an_intent_is_worked_out_beside_and_pinned() {
     f.ready().await;
     f.say(&i, "bills, I think").await;
     f.idle().await;
-    f.say(&i, "for shops").await;
+    let spec = |args: &str| Command::Run {
+        name: "intent".into(),
+        args: args.into(),
+    };
+    f.client.command(&i, &spec("for shops")).await.unwrap();
     let of_main = |f: &Front| f.seen.last().is_some_and(|(s, _)| *s == main);
     // The session keeps the draft, and its agent hears nothing of it. The chat may be done before
     // or after that.
@@ -1686,7 +1690,7 @@ async fn an_intent_is_worked_out_beside_and_pinned() {
     );
 
     // Another version is a draft until it is pinned.
-    f.say(&i, "for all, then").await;
+    f.client.command(&i, &spec("for all, then")).await.unwrap();
     f.until(|e| matches!(e, Event::Intent { state: IntentState::Pinned, draft, .. } if draft.contains("for all"))).await;
     // When the model fails it says so there, and the draft stays.
     f.say(&i, "and?").await;

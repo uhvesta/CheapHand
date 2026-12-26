@@ -310,7 +310,7 @@ mod tests {
         put(".mcp.json", &server("two"));
         let k = look(&c);
         assert_eq!(k.changed, [".cheaphand/config.json", ".mcp.json"]);
-        assert!(k.mcp.is_empty() && k.place.trusted && k.skills.len() == 2);
+        assert!(k.mcp.is_empty() && k.place.trusted && k.skills.len() == 3);
         let said = k.notes.join(" ");
         assert!(said.contains("config.json and .mcp.json are not as you trusted them"));
 

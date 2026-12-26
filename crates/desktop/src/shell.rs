@@ -405,7 +405,7 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
         let ask = cx.new(|cx| InputState::new(window, cx));
         let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
-        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
+        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12));
         let seek_archive =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search the archive"));
         let seek_settings =

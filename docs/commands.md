@@ -10,7 +10,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/mode [chat\|plan\|autopilot]` | How it works; Shift-Tab goes through them |
 | `/plan [TASK]` | Look around and write a plan first |
 | `/autopilot [TASK]` | Go on until the task is done |
-| `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Work out what you want in a chat beside this one, and pin it to the session |
+| `/intent [pin [TEXT]\|unpin\|clear\|undo]` | Find out what to build in a chat beside this one, make a spec of it there and pin it to the session |
 | `/goal [GOAL\|intent\|resume\|off]` | Work until a check finds this met |
 | `/permissions [ask\|edits\|auto\|all\|never]` | What runs without asking, and the exceptions to that |
 | `/allow [all\|auto\|edits\|ask\|COMMAND]` | Let everything run, some of it, or commands that begin like this, such as `/allow npm test`. `/allow project COMMAND` keeps that for this project and `/allow everywhere COMMAND` for all. A tool goes by its name, one of a server as `SERVER/TOOL`, and one of your own as `/allow tool NAME`. `/allow off` asks again |

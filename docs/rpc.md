@@ -139,7 +139,7 @@ Commands all take `session`:
 |---|---|---|
 | `session.prompt` | `text`, `queue` | Sends a message. While the model works, it reaches the model at its next step, or with `queue` once the turn is over. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along. A long text that was pasted stands in `text`, here and in every event with it, as `<pasted lines="60">`, a line end, the text, a line end and `</pasted>`, where `lines` counts the line ends in the text and one more, so that its end is found by counting. The model gets it like that, or of one with more than 40,000 characters its beginning and the path of a file with all of it |
 | `session.unqueue` | `id` | Takes back a message that waits |
-| `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for |
+| `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for. `intent` in a chat of that kind starts the skill of that name: its answer has the spec, which becomes the `draft` of the session's intent |
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
 | `session.reply` | `id`, `text` | Answers a `question` event |
 | `session.abort` | | Stops the turn and every command it runs, but those in the background |

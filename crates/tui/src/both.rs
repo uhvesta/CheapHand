@@ -422,6 +422,9 @@ impl Both {
         let p = self.pane.as_mut()?;
         let name = p.side.title();
         let about = match p.side {
+            Side::Intent if self.main.chat.intent.draft.is_empty() => {
+                "/intent makes a spec of it once you know enough"
+            }
             Side::Intent => "/intent pin holds the session to it",
             _ => "The session doesn't see it",
         };

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_yaml_ng::Value as Yaml;
 
-use crate::config::Config;
+use crate::config::{Config, write_whole};
 use crate::plugins::{DATA_VARS, ROOT_VARS};
 use crate::text::{cut, one_line};
 use crate::theirs::Theirs;
@@ -54,6 +54,22 @@ impl Skill {
     }
 }
 
+/// Cheaphand's own, in its folder: what it brings along, and the program by its name.
+pub(crate) const OWN: &str = "own";
+/// The skill that makes a spec of an intent chat. Only its user starts it.
+pub(crate) const INTENT: &str = "intent";
+pub(crate) const INTENT_TEXT: &str = include_str!("../skills/intent/SKILL.md");
+/// The skills that come with the program.
+const COME: [(&str, &str); 2] = [
+    (
+        "send-review",
+        include_str!("../skills/send-review/SKILL.md"),
+    ),
+    (INTENT, INTENT_TEXT),
+];
+/// Beside such a skill, what it said when it was written there.
+const CAME: &str = ".came";
+
 /// Where a repository keeps skills, relative to its root and to the working directory.
 const PROJECT_DIRS: [&str; 4] = [
     ".agents/skills",
@@ -94,6 +110,34 @@ pub(crate) fn find_skills(
         }
     }
     out
+}
+
+/// The skills that come with the program. They stand in files, as every skill does, and the user may
+/// change those. One that is as it came follows the program.
+pub(crate) fn own_skills(home: &Path) -> Vec<Skill> {
+    let own = |(name, text): (&str, &str)| {
+        let dir = home.join(OWN).join("skills").join(name);
+        let (at, came) = (dir.join("SKILL.md"), dir.join(CAME));
+        let read = |p: &Path| fs::read_to_string(p).ok();
+        let now = read(&at);
+        let theirs = now.filter(|t| t != text && read(&came).is_some_and(|c| c != *t));
+        if theirs.is_none() {
+            let put = |p: &Path| match read(p) {
+                Some(t) if t == text => Ok(()),
+                _ => write_whole(p, text),
+            };
+            // Without it the model isn't told of something that it couldn't read.
+            fs::create_dir_all(&dir).ok()?;
+            put(&at).and_then(|()| put(&came)).ok()?;
+        }
+        let skill = read_skill(theirs.as_deref().unwrap_or(text), name, &at)?;
+        Some(Skill {
+            name: name.to_owned(),
+            from: SkillFrom::Own,
+            ..skill
+        })
+    };
+    COME.into_iter().filter_map(own).collect()
 }
 
 /// The names in a folder, in order, but the hidden ones.
@@ -257,6 +301,41 @@ pub(crate) fn split_front(text: &str) -> Option<(Front, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skill_that_comes_along_is_the_users_to_change() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        let at = |n: &str| home.join("own/skills").join(n).join("SKILL.md");
+        let write = |p: &Path, text: &str| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        // One of an earlier version, from before it was known how it came.
+        write(&at("send-review"), "old");
+        let all = own_skills(home);
+        assert_eq!(all.len(), 2);
+        assert_eq!(fs::read_to_string(at("send-review")).unwrap(), COME[0].1);
+        let intent = all.iter().find(|s| s.name == INTENT).unwrap();
+        assert!(intent.named && !intent.told, "only the user starts it");
+        // What the program wrote before is brought up to date.
+        write(&at(INTENT), "old");
+        write(&at(INTENT).with_file_name(CAME), "old");
+        own_skills(home);
+        assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), INTENT_TEXT);
+        // And what the user wrote stays, also with the next version.
+        let mine = "---\nname: other\ndescription: Mine\n---\nAs I like it.";
+        write(&at(INTENT), mine);
+        write(&at(INTENT).with_file_name(CAME), "older");
+        let all = own_skills(home);
+        let intent = all.iter().find(|s| s.name == INTENT).unwrap();
+        assert_eq!(intent.description, "Mine");
+        assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), mine);
+        // Taken away, it is there again.
+        fs::remove_file(at(INTENT)).unwrap();
+        own_skills(home);
+        assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), INTENT_TEXT);
+    }
 
     #[test]
     fn front_matter_is_read_even_when_it_isnt_yaml() {

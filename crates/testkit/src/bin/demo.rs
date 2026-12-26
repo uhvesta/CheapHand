@@ -67,11 +67,14 @@ fn script() -> Script {
         talk(says(FIXED)),
     ])
     // The chats beside a session.
-    .when("Here you work out with the user", [
-        talk(bash("grep -rn coupon src | head -5")),
-        talk(says("So a coupon may never come off twice. What should happen with one that is worth more than the cart?")),
-        talk(says(&format!("Then this is it. Say what doesn't fit, or change it below.\n\n{INTENT}"))),
+    .when("The user started the skill intent", [
+        talk(says(&format!("A coupon that is worth more than the cart is still open.\n\n{INTENT}"))),
         talk(says(&format!("I put the test in.\n\n{}", INTENT.replace("a check shows it", "`test.sh` shows it for 20 and 5, and for 3 and 5")))),
+    ])
+    .when("Here the user finds out with you", [
+        talk(bash("grep -rn coupon src | head -5")),
+        talk(says("`total` takes the coupon off twice: once in `sum` and again in the last line, `src/cart.rs:9`. A coupon that is worth more than the cart would make it negative.")),
+        talk(says("`test.sh` only tries a cart of 20 with a coupon of 5, so nothing would have caught it.")),
     ])
     .when("This is a chat beside", [
         talk(says("It took the coupon off once when `sum` was made again, and once more in the last line.")),

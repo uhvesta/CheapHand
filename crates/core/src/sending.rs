@@ -11,16 +11,15 @@ use cheaphand_protocol::{About, Sent};
 
 use crate::checkout::{branch_at, count_changes, review};
 use crate::config::{Env, write_whole};
-use crate::skills::{Skill, SkillFrom, read_skill};
+use crate::skills::OWN;
 use crate::spaces::git;
 use crate::store::{ABOUT, now_ms, session_dir};
 
 /// The variable that names the folder, for the commands of a session's agent.
 pub const SENDS: &str = "CHEAPHAND_SENDS";
 
-/// Cheaphand's own, in its folder: what it brings along, and the program by its name.
-const OWN: &str = "own";
 const NAME: &str = "send-review";
+#[cfg(test)]
 const TEXT: &str = include_str!("../skills/send-review/SKILL.md");
 
 /// Longest description that is taken.
@@ -29,24 +28,6 @@ const MOST_BODY: usize = 200_000;
 /// Where the commands of a session leave what they send.
 pub fn sends_of(home: &Path, session: &str) -> PathBuf {
     session_dir(home, session).join("sends")
-}
-
-/// The skills that come with the program. They stand in files, as every skill does.
-pub(crate) fn own_skills(home: &Path) -> Vec<Skill> {
-    let at = home.join(OWN).join("skills").join(NAME).join("SKILL.md");
-    if fs::read_to_string(&at).ok().as_deref() != Some(TEXT) {
-        let made = at.parent().map_or(Ok(()), fs::create_dir_all);
-        // Without it the model isn't told of something that it couldn't read.
-        if made.and_then(|()| write_whole(&at, TEXT)).is_err() {
-            return Vec::new();
-        }
-    }
-    let skill = read_skill(TEXT, NAME, &at);
-    let own = skill.map(|s| Skill {
-        from: SkillFrom::Own,
-        ..s
-    });
-    own.into_iter().collect()
 }
 
 /// Has `cheaphand` in a command mean the program that runs here, wherever that is.
