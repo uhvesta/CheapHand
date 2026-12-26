@@ -616,6 +616,36 @@ async fn a_sub_agent_works_on_the_model_that_was_named() {
     );
 }
 
+/// Those that are done stay to be talked to, and that is no reason not to go back or to fork.
+#[tokio::test]
+async fn a_session_goes_back_after_it_handed_something_off() {
+    let w = world!(Script::new([hand_on("count"), says("Counted.")]).when(
+        "You are a sub-agent",
+        [bash("echo 7 > seven"), says("seven")]
+    ));
+    let mut s = w.open().await;
+    s.turn("split it").await;
+    s.tell(Command::Points);
+    let Event::Points { list, .. } = s.until(|e| matches!(e, Event::Points { .. })).await.event
+    else {
+        unreachable!()
+    };
+    let at = list[0].id.clone();
+    s.tell(Command::Plan { at: at.clone() });
+    let Event::Plan { files, .. } = s.until(|e| matches!(e, Event::Plan { .. })).await.event else {
+        unreachable!()
+    };
+    assert_eq!(files.len(), 1);
+    s.tell(Command::Rewind {
+        at,
+        talk: true,
+        files: true,
+        mine: false,
+    });
+    s.until(|e| matches!(e, Event::Moved { .. })).await;
+    assert!(!w.path("work/seven").exists());
+}
+
 /// One sub-agent is stopped with what is under it, and the other goes on.
 #[tokio::test]
 async fn one_sub_agent_is_stopped() {
