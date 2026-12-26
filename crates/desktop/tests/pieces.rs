@@ -186,7 +186,8 @@ fn a_comment_that_cant_be_kept_is_not_lost() {
 fn all_changes_of_a_checkout_stay_in_step() {
     let mut s = changed(wide());
     *s.outside.checkouts.lock().unwrap() = vec!["/home/me/work".into(), "/home/me/work/b".into()];
-    s.send(Action::AllChanges);
+    s.write("/diff");
+    s.press("enter");
     s.check("pieces-checkouts");
     PULL.clone_into(&mut s.outside.diff.lock().unwrap());
     s.press("enter");

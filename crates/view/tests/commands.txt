@@ -90,8 +90,8 @@
     while it works, while it asks: [Copy the conversation from where?: 4 lines, From here, with everything so far]
     rewound: [Copy the conversation from where?: 2 lines, From here, with everything so far]
 /diff
-    new: · No files were changed in this session.
-    after two turns, while it works, while it asks, while it is summarized, forked, rewound, side, intent, helper: shows it
+    new: · No files were changed in this session. | (There is no Git checkout here, so only what a turn changed is known.)
+    after two turns, while it works, while it asks, while it is summarized, forked, rewound, side, intent, helper: shows it | (There is no Git checkout here, so only what a turn changed is known.)
 /pr nonsense
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! /pr takes the link of a pull request or OWNER/REPO#NUMBER. Alone it lists yours.
     side, intent, helper: (/pr is for a session, and this is a chat beside one.)

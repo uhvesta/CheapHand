@@ -588,7 +588,7 @@ impl Chat {
             "rewind" => self.travel(Trip::Rewind),
             "undo" => self.travel(Trip::Undo),
             "fork" => self.travel(Trip::Fork),
-            "diff" => self.show_diff(),
+            "diff" => self.show_diff(rest),
             "review" => self.asks_for(line, review(rest)),
             "reviews" => self.ask(Ask::Reviews),
             "go" => self.go_to(rest),

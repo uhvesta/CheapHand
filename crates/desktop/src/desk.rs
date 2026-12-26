@@ -97,6 +97,8 @@ pub struct Desk {
     pub front: u64,
     /// The last name whose definition was asked for from elsewhere than the page with it.
     pub define: Option<Define>,
+    /// What a command that was sent is to do, once the message box is done with it.
+    soon: Vec<Action>,
     pub linked: Linked,
     pub sessions: Vec<SessionEntry>,
     /// Changes with the list, and when it was made.
@@ -640,6 +642,7 @@ impl Desk {
             here: Where::default(),
             was: Where::default(),
             define: None,
+            soon: Vec::new(),
             pair: Pair::default(),
             noted: Vec::new(),
             checkouts: Vec::new(),
@@ -1494,6 +1497,11 @@ impl Desking {
                     Ok(all) if all.is_empty() => {
                         let why = "There is no Git checkout in this folder.";
                         d.in_view_mut().chat.flash(why);
+                        // Then it is only known what a turn changed.
+                        let last = d.in_view().chat.entries.iter().rev().find(|e| e.changed());
+                        if let Some(key) = last.map(|e| e.key) {
+                            return self.act(d, Action::Changes(key));
+                        }
                     }
                     Ok(mut all) if all.len() == 1 => {
                         return self.act(d, Action::Checkout(all.remove(0)));
@@ -2193,7 +2201,7 @@ impl Desking {
         let mut machines = Vec::new();
         let mut carries = Vec::new();
         let mut goes = Vec::new();
-        let (mut pulls, mut handed) = (Vec::new(), Vec::new());
+        let (mut pulls, mut handed) = (std::mem::take(&mut d.soon), Vec::new());
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
@@ -2552,7 +2560,8 @@ impl Desking {
             {
                 Action::Settings
             }
-            ("/diff", "") => {
+            ("/diff", "") => Action::AllChanges,
+            ("/diff", "turn") => {
                 let mut all = d.in_view().chat.entries.iter().rev();
                 let Some(e) = all.find(|e| e.changed()) else {
                     return false;
@@ -2564,7 +2573,7 @@ impl Desking {
         let t = d.in_view_mut();
         t.chat.typed("", 0);
         t.refill += 1;
-        drop(self.act(d, a));
+        d.soon.push(a);
         true
     }
 

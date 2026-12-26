@@ -31,7 +31,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/retry` | Go on from where the model failed |
 | `/undo` | Put back the files the last turn changed |
 | `/fork` | Go on in a copy, from here or an earlier message |
-| `/diff` | What the last turn changed in the files |
+| `/diff [turn]` | All changes in the folder, whoever made them: what isn't in the main branch yet, with what isn't committed and new files. On the main branch it is what isn't pushed. `/diff turn` shows only what the last turn changed, which is all there is outside a Git checkout |
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
 | `/app [MESSAGE]` | Open this session, or the pull request that it is about, in the GitHub Copilot app. With a message, a new session there, in this repository and branch, that begins with it |

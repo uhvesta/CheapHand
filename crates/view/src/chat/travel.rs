@@ -1,9 +1,10 @@
 //! Going back and branching off: the lists behind `/rewind`, `/undo` and `/fork`.
 
-use cheaphand_protocol::{Checkpoint, Command, FileChange, Point, read_notes};
-use cheaphand_text::{count, first_line, plural};
+use cheaphand_protocol::{Checkpoint, Command, FileChange, Point, Reviewed, read_notes};
+use cheaphand_text::{count, first_line, plural, tilde};
 
 use super::Chat;
+use super::ask::Ask;
 use crate::entry::{Body, Summed};
 use crate::menu::{Item, Menu, Pick};
 
@@ -13,7 +14,7 @@ pub(super) enum Trip {
     Rewind,
     Fork,
     Undo,
-    /// The last turn that changed files, for `/diff`.
+    /// The last turn that changed files, for `/diff turn`.
     Diff,
     /// Which part to compact: where it begins, and then where it ends.
     From,
@@ -74,7 +75,7 @@ impl Chat {
                 files: p.files.clone(),
                 diff: String::new(),
             });
-            return self.show_diff();
+            return self.show_turn();
         }
         if let Trip::From | Trip::To(_) = trip {
             return self.offer_part(list, &trip);
@@ -366,9 +367,68 @@ impl Chat {
         }
     }
 
-    /// `/diff`: opens what the last turn that changed files did to them, and says where that is.
-    pub(super) fn show_diff(&mut self) {
-        let changed = |e: &crate::Entry| matches!(e.body, Body::Changed { .. });
+    /// `/diff`: all changes in the folder, whoever made them, or with `turn` those of the last turn.
+    pub(super) fn show_diff(&mut self, rest: &str) {
+        match rest.trim() {
+            "" => {
+                let cwd = self.cwd.clone();
+                self.ask(Ask::Checkouts { cwd });
+            }
+            "turn" => self.show_turn(),
+            _ => self.error(
+                "/diff shows all changes in this folder, and /diff turn those of the last turn.",
+            ),
+        }
+    }
+
+    pub(super) fn offer_checkouts(&mut self, all: Vec<String>) {
+        if all.is_empty() {
+            self.flash("There is no Git checkout here, so only what a turn changed is known.");
+            return self.show_turn();
+        }
+        let mut all = all.into_iter().map(|root| Ask::Checkout { root });
+        if all.len() == 1 {
+            return all.for_each(|a| self.ask(a));
+        }
+        let item = |a: Ask| {
+            let Ask::Checkout { root } = &a else {
+                return None;
+            };
+            Some(Item::new(
+                tilde(root, &self.home),
+                "",
+                Pick::Act(Box::new(a)),
+            ))
+        };
+        let items = all.by_ref().filter_map(item).collect();
+        self.menu = Some(Menu::new("The changes in which checkout", items));
+    }
+
+    pub(super) fn show_checkout(&mut self, root: &str, now: Reviewed) {
+        let at = tilde(root, &self.home);
+        // On the main branch itself it is what others don't have yet.
+        let is = match &*now.base {
+            "" => "committed".to_owned(),
+            base if base != now.branch => format!("in {base}"),
+            _ if now.commits.is_empty() => "committed".to_owned(),
+            _ => "pushed".to_owned(),
+        };
+        if now.diff.is_empty() {
+            return self.note(format!("Everything in {at} is {is}."));
+        }
+        self.note(format!(
+            "All changes in {at} that aren't {is} yet, yours included. /diff turn shows those of the last turn."
+        ));
+        let at = self.entries.len();
+        self.show_changes(now.diff);
+        self.reveal = Some(at);
+    }
+
+    /// Opens what the last turn that changed files did to them, and says where that is.
+    pub(super) fn show_turn(&mut self) {
+        // One without a turn is of a pull request or of the whole folder.
+        let changed =
+            |e: &crate::Entry| matches!(&e.body, Body::Changed { turn, .. } if !turn.is_empty());
         let Some(at) = self.entries.iter().rposition(changed) else {
             // It may be in what was put aside.
             if self.ready && !self.session.is_empty() {
@@ -437,6 +497,9 @@ fn about(files: &[FileChange], left: &[String], why: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use cheaphand_protocol::OpenSession;
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -444,5 +507,70 @@ mod tests {
         let text = "[Comments on the changes: 2]\nDo what each one asks for.\n\n#3 a.rs:7\n> code();\nwhy?\n";
         assert_eq!(titled(text), "2 comments on the changes: a.rs:7");
         assert_eq!(titled("fix it\nnow"), first_line("fix it\nnow", 60));
+    }
+
+    #[test]
+    fn diff_shows_the_whole_folder_and_with_turn_the_last_turn() {
+        let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
+        c.session = "s".into();
+        c.ready = true;
+        let asked = |c: &mut Chat| {
+            let all = c.effects().into_iter();
+            let mut asks = all.filter_map(|e| match e {
+                super::super::Effect::Ask(a) => Some(a),
+                _ => None,
+            });
+            asks.next_back()
+        };
+        let words = |c: &Chat| match &c.entries.iter().rev().nth(1).unwrap().body {
+            Body::Note(t) => t.clone(),
+            b => panic!("{b:?}"),
+        };
+        let file = FileChange {
+            path: "a.rs".into(),
+            kind: "modified".into(),
+            ..FileChange::default()
+        };
+        let turn = cheaphand_protocol::Event::Changed {
+            turn: "t1".into(),
+            files: vec![file],
+        };
+        c.happened("s", turn.into());
+
+        c.show_diff("");
+        let list = asked(&mut c).unwrap();
+        assert_eq!(list.request().0, "review.list");
+        c.answered(list, Ok(json!({"checkouts": ["/home/me/shop"]})));
+        let one = asked(&mut c).unwrap();
+        assert_eq!(one.request().1, json!({"root": "/home/me/shop"}));
+        let diff = "diff --git a/mine b/mine\n--- a/mine\n+++ b/mine\n@@ -1 +1 @@\n-1\n+2\n";
+        let all = |base: &str| json!({"diff": diff, "branch": "main", "base": base, "commits": []});
+        c.answered(one.clone(), Ok(all("main")));
+        let last = c.entries.len() - 1;
+        assert_eq!(c.reveal, Some(last));
+        assert!(
+            matches!(&c.entries[last].body, Body::Changed { files, .. } if files[0].path == "mine")
+        );
+        assert!(words(&c).starts_with("All changes in ~/shop that aren't committed yet, yours"));
+        c.answered(one.clone(), Ok(all("next")));
+        assert!(words(&c).contains("that aren't in next yet"));
+
+        // What a turn did is still one step away, and isn't taken for the whole.
+        c.show_diff("turn");
+        assert_eq!(c.reveal, Some(0));
+        c.show_diff("");
+        let list = asked(&mut c).unwrap();
+        c.reveal = None;
+        c.answered(list, Ok(json!({"checkouts": []})));
+        assert_eq!(c.reveal, Some(0), "without Git that is all there is");
+        c.answered(one, Ok(json!({"diff": "", "base": ""})));
+        let Body::Note(t) = &c.entries.last().unwrap().body else {
+            panic!()
+        };
+        assert_eq!(t, "Everything in ~/shop is committed.");
+        c.offer_checkouts(vec!["/home/me/shop/a".into(), "/home/me/shop/b".into()]);
+        let m = c.menu.as_ref().unwrap();
+        let names: Vec<_> = m.shown().into_iter().map(|i| &*i.label).collect();
+        assert_eq!(names, ["~/shop/a", "~/shop/b"]);
     }
 }

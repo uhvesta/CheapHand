@@ -272,7 +272,7 @@ impl Chat {
         self.reveal = Some(at);
     }
 
-    fn show_changes(&mut self, diff: String) {
+    pub(super) fn show_changes(&mut self, diff: String) {
         let e = self.add(Body::Changed {
             turn: String::new(),
             files: files_in(&diff),

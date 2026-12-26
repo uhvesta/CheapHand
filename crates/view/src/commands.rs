@@ -41,7 +41,7 @@ const BUILTINS: &[Builtin] = &[
     c("retry", "", "go on from where the model failed"),
     c("undo", "", "put back the files the last turn changed"),
     c("fork", "", "go on in a copy, from here or an earlier message"),
-    c("diff", "", "what the last turn changed in the files"),
+    c("diff", "[turn]", "all changes in this folder, yours too; with turn, only those of the last turn"),
     c("pr", "[LINK|diff|look|update|comment TEXT|post]", "a session about a pull request: open one, get what is new, comment on it"),
     c("pair", "", "see what the agent writes beside the conversation, as it writes it"),
     c("app", "[MESSAGE]", "open this session or pull request in the GitHub Copilot app; with a message, a new one there"),

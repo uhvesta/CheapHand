@@ -86,6 +86,13 @@ pub enum Ask {
         session: String,
         of: Box<Attachment>,
     },
+    /// The Git checkouts of a folder, for `/diff`, and all that one of them changed.
+    Checkouts {
+        cwd: String,
+    },
+    Checkout {
+        root: String,
+    },
     /// The changes of a pull request.
     PullRead {
         url: String,
@@ -281,6 +288,8 @@ impl Ask {
             Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
             Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
             Self::Pulls => ("pull.list", json!({})),
+            Self::Checkouts { cwd } => ("review.list", json!({"cwd": cwd})),
+            Self::Checkout { root } => ("review.diff", json!({"root": root})),
             Self::PullRead { url } => ("pull.read", json!({"url": url, "again": true})),
             Self::ReviewRead { session, of } => {
                 ("review.read", json!({"session": session, "id": of.id}))
@@ -565,6 +574,8 @@ impl Chat {
             }
             Ask::ReviewRead { of, .. } => self.show_review(&of, read(v)?),
             Ask::Pulls => self.offer_pulls(&read(v)?),
+            Ask::Checkouts { .. } => self.offer_checkouts(read(v["checkouts"].clone())?),
+            Ask::Checkout { root } => self.show_checkout(&root, read(v)?),
             Ask::PullRead { .. } => self.show_pull(read(v)?),
             Ask::PullLook { .. } => {
                 self.pull_is(read(v["pull"].clone())?);
