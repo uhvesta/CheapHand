@@ -221,6 +221,7 @@ impl Engine {
             cwd,
             env: self.env.clone(),
             log: log.clone(),
+            home: self.c.home.clone(),
             timeout: spec.timeout,
             limit: self.c.output_limit,
             sandbox,
