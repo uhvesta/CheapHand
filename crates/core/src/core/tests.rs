@@ -1870,6 +1870,38 @@ fn call_tool(p: &mut Play, call: &str, tool: &str, args: Value) {
     p.event("permission.requested", json!({"requestId": format!("p-{call}"), "permissionRequest": {"kind": "custom-tool", "toolCallId": call, "toolName": tool, "args": args}}));
 }
 
+/// The runtime asks about nothing that a hook has let run.
+#[test]
+fn what_is_forbidden_stays_so_where_a_hook_lets_it_run() {
+    let mut p = Play::new(|_| {});
+    for rule in ["bash(touch:*)", "session"] {
+        p.core
+            .rules
+            .add(Verdict::Deny, rule, Keep::Session)
+            .unwrap();
+    }
+    p.say("go");
+    p.turn("go");
+    for (tool, args, runs) in [
+        ("bash", json!({"command": "ls"}), true),
+        ("bash", json!({"command": "ls; touch a"}), false),
+        ("agent", json!({"task": "Look."}), true),
+        ("agent", json!({"task": "Look.", "session": "new"}), false),
+    ] {
+        p.fx = Fx::default();
+        p.event(
+            "external_tool.requested",
+            json!({"toolCallId": "1", "toolName": tool, "arguments": args}),
+        );
+        assert_eq!(
+            p.fx.jobs.len() + p.fx.agents.len(),
+            usize::from(runs),
+            "{args}"
+        );
+        assert_eq!(p.fx.results.len(), usize::from(!runs), "{args}");
+    }
+}
+
 /// What was approved is the change that was shown, in the file that it was shown for.
 #[test]
 fn a_file_that_changes_while_the_question_waits_stays_as_it_is() {

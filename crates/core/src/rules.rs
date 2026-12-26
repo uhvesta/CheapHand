@@ -362,6 +362,9 @@ impl Rules {
         };
         let bash = call.tool == "bash" || call.tool == "shell";
         let script = bash.then(|| shell::parse(call.detail));
+        if let Some(why) = self.denied(call.tool, call.detail, script.as_ref()) {
+            return Judgement::Refuse { why };
+        }
         let judged = match &script {
             Some(s) => self.judge_script(s, call, mode, by, ground),
             None => self.judge_tool(call, mode, by, ground),
@@ -374,6 +377,32 @@ impl Rules {
             },
             (j, _) => j,
         }
+    }
+
+    /// Why a deny rule keeps this from running, whoever else has let it.
+    pub fn forbids(&self, tool: &str, detail: &str) -> Option<String> {
+        self.of(Verdict::Deny).next()?;
+        let script = matches!(tool, "bash" | "shell").then(|| shell::parse(detail));
+        self.denied(tool, detail, script.as_ref())
+    }
+
+    fn denied(&self, tool: &str, whole: &str, script: Option<&Script>) -> Option<String> {
+        let mut all = self.of(Verdict::Deny);
+        let r = match script {
+            None => all.find(|r| r.command.is_none() && r.fits_tool(tool)),
+            Some(s) => {
+                let fits = |r: &RuleText| {
+                    r.command.is_none() || s.commands.iter().any(|c| r.fits_command(c, whole))
+                };
+                let named = all.find(|r| (r.tool == "bash" || r.fits_tool("bash")) && fits(r));
+                // Looking into other sessions goes by the rules for those as well.
+                named.or_else(|| {
+                    let r = self.of(Verdict::Deny).find(|r| r.fits_tool("session"));
+                    r.filter(|_| shell::looks_elsewhere(whole))
+                })
+            }
+        };
+        r.map(|r| format!("The user's rule {r} doesn't let it run."))
     }
 
     fn judge_tool(
@@ -396,9 +425,6 @@ impl Rules {
             why,
             suggest: suggest(),
         };
-        if let Some(r) = any(Verdict::Deny) {
-            return refused(r);
-        }
         if call.must_ask {
             return Judgement::Ask {
                 why: "Your organization wants a person to approve this.".to_owned(),
@@ -456,19 +482,10 @@ impl Rules {
             self.of(v)
                 .filter(|r| r.tool == "bash" || r.fits_tool("bash"))
         };
-        for r in named(Verdict::Deny) {
-            if r.command.is_none() || s.commands.iter().any(|c| r.fits_command(c, whole)) {
-                return refused(r);
-            }
-        }
-        // Looking into other sessions goes by the rules for those as well.
         let elsewhere = |v| {
             let r = self.of(v).find(|r| r.fits_tool("session"));
             r.filter(|_| shell::looks_elsewhere(whole))
         };
-        if let Some(r) = elsewhere(Verdict::Deny) {
-            return refused(r);
-        }
         // It may hold such a command where it can't be seen for sure.
         let reader = Reader::of(s, here);
         let around = s.commands.iter().any(|c| {
@@ -743,12 +760,6 @@ fn leaves(s: &Script, c: &Simple, ground: &Ground) -> bool {
             LEAD_AWAY.contains(&name)
                 && value.is_none_or(|v| out(v) || (name == "--config" && v.contains('=')))
         })
-}
-
-fn refused(r: &RuleText) -> Judgement {
-    Judgement::Refuse {
-        why: format!("The user's rule {r} doesn't let it run."),
-    }
 }
 
 fn planning(mode: AgentMode) -> String {

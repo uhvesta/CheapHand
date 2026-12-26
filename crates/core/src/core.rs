@@ -1512,6 +1512,12 @@ impl Core {
         let Some(doer) = self.tools.doer(name).cloned() else {
             return refuse(fx, "There is no such tool.");
         };
+        // Where a hook has let it run, nobody has asked the rules yet.
+        let to_other = matches!(doer, Doer::Agent) && !args.text("session").is_empty();
+        let rule = if to_other { "session" } else { name };
+        if let Some(why) = self.rules.forbids(rule, args.text("command")) {
+            return refuse(fx, &format!("not run: {why}"));
+        }
         let limit = match args.num("timeout") {
             0 => self.opts.bash_timeout,
             n => n.min(86_400),
