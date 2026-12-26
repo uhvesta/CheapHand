@@ -255,6 +255,22 @@ impl Chat {
             }
             return;
         };
+        if let Pick::Command(name) = &i.pick
+            && m.typed
+            && m.at == 0
+            && let Some(word) = self.draft.strip_prefix('/').map(str::to_lowercase)
+        {
+            let same = *name == word || known(name).is_some_and(|n| known(&word) == Some(n));
+            if !same && known(&word).is_some() {
+                // It isn't offered now, and says why.
+                self.menu = None;
+                return self.submit(false);
+            }
+            if !same && !i.label[1..].starts_with(&word) {
+                // Only what it does has the word in it. It is written out, for another Enter.
+                return self.complete();
+            }
+        }
         self.chosen_with(&i);
         match i.pick {
             Pick::Model(id) => {

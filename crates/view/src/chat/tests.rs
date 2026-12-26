@@ -1288,6 +1288,32 @@ fn a_server_that_is_killed_takes_nothing_along() {
     assert_eq!(open.1["resume"], S);
 }
 
+#[test]
+fn a_word_that_is_no_command_runs_none_that_only_tells_of_it() {
+    let enter = |t: &mut T, line: &str| {
+        t.0.typed(line, line.len());
+        match t.0.menu.is_some() {
+            true => t.0.choose(),
+            false => t.0.submit(false),
+        }
+        method(&t.asks()).join(" ")
+    };
+    let mut t = T::new();
+    t.serve();
+    assert!(!enter(&mut t, "/everything").contains("session."));
+    assert_eq!(t.0.draft(), "/yolo ");
+    assert!(enter(&mut t, "/yolo ").contains("session."));
+    // One whose name begins so runs at once.
+    assert!(enter(&mut t, "/yol").contains("session."));
+    // One that isn't offered now says why, and nothing takes its place.
+    enter(&mut t, "/move");
+    assert!(
+        t.0.flashed()
+            .unwrap()
+            .starts_with("Moving sessions is off.")
+    );
+}
+
 /// It took the message, and is gone before it said so.
 #[test]
 fn what_is_on_its_way_to_a_server_that_dies_is_given_back() {
