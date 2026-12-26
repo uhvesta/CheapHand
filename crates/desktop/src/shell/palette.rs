@@ -1,8 +1,9 @@
 //! The box over the window: going to a session, and what is asked for the panel.
 
+use crate::look::{px, unzoomed};
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, ScrollEvent, Window, div, px};
+use gpui::{AnyElement, Context, FontWeight, ScrollEvent, Window, div};
 
 use super::side::{color_of, dot};
 use super::{Shell, icon, once};
@@ -38,7 +39,7 @@ impl Shell {
             _ => about.to_owned(),
         };
         // The one that is picked stays in view.
-        let room = f32::from(window.viewport_size().height) - BESIDE;
+        let room = unzoomed(window.viewport_size().height) - BESIDE;
         let most = if p.purpose == Purpose::Row {
             MOST
         } else {

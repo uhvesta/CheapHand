@@ -3,14 +3,14 @@
 
 use cheaphand_text::one_line;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div, px};
+use gpui::{AnyElement, Context, Window, div};
 
 use super::reach::Reach as _;
 use super::side::dealt;
 use super::{Shell, icon, open_page};
 use crate::aside::{PageOf, Reading};
 use crate::desk::Action;
-use crate::look::Look;
+use crate::look::{Look, px};
 
 /// What the bar and the page need to know.
 struct Said {

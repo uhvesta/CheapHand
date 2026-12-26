@@ -6,7 +6,7 @@ use gpui::base::text::TextViewState;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, SharedString, Subscription, Window, div, px,
+    KeyDownEvent, SharedString, Subscription, Window, div,
 };
 
 use super::reach::Reach as _;
@@ -14,7 +14,7 @@ use super::side::ROW;
 use super::{Shell, icon, once};
 use crate::desk::{Action, Desk};
 use crate::intents::{Deed, Key};
-use crate::look::Look;
+use crate::look::{Look, px};
 
 /// The boxes for an intent and for an answer in the inbox, and what they were last filled for.
 pub(super) struct Boxes {

@@ -4,12 +4,12 @@
 use cheaphand_client::{Asked, Hush, Need, Question};
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent, Window, div, px};
+use gpui::{AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent, Window, div};
 
 use super::reach::Reach as _;
 use super::{Click, Shell, icon};
 use crate::desk::{Action, Desk};
-use crate::look::MONO;
+use crate::look::{MONO, px};
 use crate::machines::{Fleet, short};
 use crate::tree::Reach;
 

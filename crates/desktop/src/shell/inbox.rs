@@ -8,9 +8,7 @@ use cheaphand_view::plain_command;
 use gpui::base::text::{TextView, TextViewState};
 use gpui::base::{SelectableText, Textarea};
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Context, Entity, Focusable, FontWeight, Window, actions, canvas, div, px,
-};
+use gpui::{AnyElement, App, Context, Entity, Focusable, FontWeight, Window, actions, canvas, div};
 
 use super::intents::mark;
 use super::panel::plus_minus;
@@ -18,7 +16,7 @@ use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk};
 use crate::intents::{Deed, Key};
-use crate::look::MONO;
+use crate::look::{MONO, px};
 use crate::tree::ago;
 
 actions!(inbox, [SayIt, LineThere]);

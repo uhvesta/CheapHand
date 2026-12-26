@@ -10,7 +10,7 @@ use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, Hsla, Point, ScrollHandle, SharedString,
-    Window, canvas, div, px, uniform_list,
+    Window, canvas, div, uniform_list,
 };
 
 use super::reach::Reach as _;
@@ -19,7 +19,7 @@ use super::side::ROW;
 use super::talk::WIDE;
 use super::{Shell, icon};
 use crate::desk::{Action, Do};
-use crate::look::{Look, MONO};
+use crate::look::{Look, MONO, px};
 use crate::machines::short;
 use crate::marks::{Row, Scroll};
 

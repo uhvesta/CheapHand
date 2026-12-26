@@ -9,6 +9,7 @@ use super::aim::WIDE as INTENT;
 use super::panel::WIDE as PANEL;
 use super::side::SIDE;
 use crate::desk::{Action, Desk};
+use crate::look::unzoomed;
 
 /// A window narrower than this has no room for the sessions beside the conversation.
 const NARROW: f32 = 760.;
@@ -51,7 +52,7 @@ fn wide(d: &Desk) -> f32 {
 }
 
 fn width(window: &Window) -> f32 {
-    f32::from(window.viewport_size().width)
+    unzoomed(window.viewport_size().width)
 }
 
 impl Shell {

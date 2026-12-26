@@ -175,6 +175,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done. With an intent, R is ready and D draft, and Alt with the arrows moves it |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
 | Ctrl-Shift-X, Ctrl-, | The archive, and the settings |
+| Ctrl +, Ctrl - | Everything larger, or smaller |
 | Ctrl-W, Ctrl-Q | Close the window, and leave |
 | **Beside the conversation** |  |
 | Ctrl-Shift-R | All changes of the checkout |
@@ -419,7 +420,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 - `keep_warm` `false` lets the prompt cache go while tools work, and `cache.toml` in the same folder has [its times](#keeping-the-cache-warm).
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
 - `theme` is `auto`, `dark` or `light`. In the terminal CheapHand has a background of its own, a dark blue grey or white; `background` `terminal` leaves the one that your terminal has, and `NO_COLOR` leaves out all colors.
-- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.
+- `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `text_size` is how large the desktop app shows everything but the page with the changes (Ctrl or Cmd with + and - change it), `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.
 - `profile` and `profile_rules` say which [prompt and tools](docs/profiles.md) a session gets, and `tools` adds tools of the Copilot runtime to all of them by name, such as `web_fetch`.
 - `provider` uses a model provider with your own key in place of GitHub Copilot. Name the `model` too, in `models` of the provider the ones `/model` should offer, and `"vision": false` if they don't take pictures.
 - `CHEAPHAND_HOME` moves the folder, and `CHEAPHAND_RUNTIME` names another `copilot-runtime`.

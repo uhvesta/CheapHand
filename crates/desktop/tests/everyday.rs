@@ -581,6 +581,32 @@ fn sessions_of_the_same_name_are_told_apart() {
 }
 
 #[test]
+fn all_of_it_gets_larger_and_smaller() {
+    let mut s = Scene::ready();
+    scene::a_turn(&mut s);
+    let (x, y) = s.row("Move the tests to Bazel");
+    for (keys, value) in [
+        ("ctrl--", "90"),
+        ("ctrl-=", "100"),
+        ("ctrl-=", "110"),
+        ("ctrl-=", "125"),
+        ("ctrl-+", "150"),
+    ] {
+        s.press(keys);
+        s.calm();
+        let want = json!({"key": "text_size", "value": value});
+        assert_eq!(last(&s, "settings.set"), want, "{keys}");
+    }
+    s.check("larger");
+    s.press("ctrl-,");
+    s.calm();
+    s.check("larger-settings");
+    s.press("escape");
+    s.click(x * 1.5, y * 1.5);
+    assert_eq!(last(&s, "session.open")["resume"], "b");
+}
+
+#[test]
 fn settings_are_changed_with_a_click() {
     let mut s = Scene::ready();
     s.write("/settings");
@@ -712,8 +738,8 @@ fn settings_go_by_the_keys() {
     s.press("down space");
     assert_eq!(last(&s, "settings.set")["key"], "colorblind");
     s.check("settings-keys");
-    // Tab goes on from there.
-    s.press("tab enter");
+    // Tab goes on from there, and Down past the sizes.
+    s.press("tab down enter");
     assert_eq!(last(&s, "settings.set")["key"], "notify");
     // Letters look for a setting, wherever the keys are.
     s.write("paste");

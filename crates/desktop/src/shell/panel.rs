@@ -9,7 +9,7 @@ use gpui::base::Textarea;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ExternalPaths, Focusable as _, FontWeight, Hsla, SharedString,
-    Window, div, px,
+    Window, div,
 };
 
 use super::reach::Reach as _;
@@ -17,7 +17,7 @@ use super::side::{color_of, dot};
 use super::{Click, Shell, icon, open_page, show_file};
 use crate::aside::{Purpose, files_changed, last_change, pulls_said};
 use crate::desk::{Action, Desk};
-use crate::look::Look;
+use crate::look::{Look, px};
 use crate::tree::{Group, ago};
 
 pub(super) const WIDE: f32 = 272.;

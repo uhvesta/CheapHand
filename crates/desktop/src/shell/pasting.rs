@@ -14,14 +14,14 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, DragMoveEvent, Entity, ExternalPaths,
     Focusable, FontWeight, HighlightStyle, ObjectFit, PlatformInput, SharedString, StyledText,
-    UniformListScrollHandle, Window, div, img, px, uniform_list,
+    UniformListScrollHandle, Window, div, img, uniform_list,
 };
 
 use super::entries::text;
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Put};
-use crate::look::{Look, MONO};
+use crate::look::{Look, MONO, px};
 
 /// Rows of the card, how high each is, and how many characters it holds, in the pane beside the
 /// conversation too.

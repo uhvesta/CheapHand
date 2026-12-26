@@ -5,7 +5,7 @@ use gpui::base::Input;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, Focusable, FontWeight, Pixels, ScrollHandle,
-    SharedString, Window, canvas, div, point, px,
+    SharedString, Window, canvas, div, point,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use super::talk::WIDE;
 use super::{Shell, icon, kinds};
 use crate::aside::Purpose;
 use crate::desk::{Action, Desk, Do, SettingsPage};
-use crate::look::ring;
+use crate::look::{px, ring};
 use cheaphand_view::settings::{How, Line, MODELS, Part, parts, toggled};
 
 /// What the page keeps from one drawing to the next, so that the keys find their way on it.

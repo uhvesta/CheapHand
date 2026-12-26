@@ -6,11 +6,11 @@ use cheaphand_text::{count, plural, tilde};
 use cheaphand_view::{Chat, kind_called, kind_tools};
 use gpui::base::{Input, ObservedElement, TestSupportExt as _, Textarea};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div};
 
 use super::{Shell, icon};
 use crate::desk::{Action, SettingsPage};
-use crate::look::{MONO, ring};
+use crate::look::{MONO, px, ring};
 use cheaphand_view::settings::toggled;
 
 /// The part of the settings that boxes for kinds are in.

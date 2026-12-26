@@ -4,13 +4,13 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, StyledText, Window, canvas, div, font, px,
+    SharedString, StyledText, Window, canvas, div, font,
 };
 
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::Action;
-use crate::look::MONO;
+use crate::look::{MONO, px, unzoomed};
 use crate::shells::{Typing, keys, pasted};
 
 const HIGH: f32 = 268.;
@@ -24,7 +24,7 @@ const SIDE: f32 = 16.;
 
 /// How high the terminal is in this window.
 pub(super) fn high(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().height) - ABOVE).clamp(LOW, HIGH)
+    (unzoomed(window.viewport_size().height) - ABOVE).clamp(LOW, HIGH)
 }
 
 /// What the window keeps of the terminal in view.
@@ -54,13 +54,13 @@ impl Held {
     }
 
     fn place(&self, p: Point<Pixels>) -> (u16, u16) {
-        let n = |d: Pixels, by: f32| (f32::from(d) / by).max(0.) as u16;
+        let n = |d: Pixels, by: f32| (unzoomed(d) / by).max(0.) as u16;
         let row = n(p.y - self.at.origin.y, LINE);
         // The nearer edge of a letter.
         let half = self.letter / 2.;
         let column = n(
             p.x - self.at.origin.x - px(SIDE) + half,
-            f32::from(self.letter),
+            unzoomed(self.letter),
         );
         (row, column)
     }
@@ -140,9 +140,9 @@ impl Shell {
     fn fit(&mut self, at: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal.at = at;
         let n = |room: f32, by: f32, least: f32| (room / by).floor().max(least) as u16;
-        let room = f32::from(at.size.width) - 2. * SIDE;
-        let columns = n(room, f32::from(self.terminal.letter), 10.);
-        let rows = n(f32::from(at.size.height), LINE, 2.);
+        let room = unzoomed(at.size.width) - 2. * SIDE;
+        let columns = n(room, unzoomed(self.terminal.letter), 10.);
+        let rows = n(unzoomed(at.size.height), LINE, 2.);
         let now = self
             .store
             .with_state(|d| d.terminal_in_view().map(|t| t.screen.columns_and_rows()));
@@ -316,7 +316,7 @@ impl Shell {
                         }))
                         .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                             this.terminal.wheel += match e.delta {
-                                ScrollDelta::Pixels(p) => f32::from(p.y) / LINE,
+                                ScrollDelta::Pixels(p) => unzoomed(p.y) / LINE,
                                 ScrollDelta::Lines(l) => l.y,
                             };
                             let lines = this.terminal.wheel.trunc();

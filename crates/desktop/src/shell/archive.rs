@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::look::px;
 use cheaphand_text::plural;
 use gpui::base::{Input, Scrollbar};
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Window, div, px, uniform_list};
+use gpui::{AnyElement, ClickEvent, Context, Window, div, uniform_list};
 
 use super::reach::Reach as _;
 use super::talk::WIDE;

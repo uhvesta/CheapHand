@@ -5,14 +5,14 @@ use gpui::base::Scrollbar;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Div, HighlightStyle, Hsla, ListHorizontalSizingBehavior, Stateful, Styled,
-    TextLayout, UnderlineStyle, UniformListScrollHandle, WeakEntity, div, px, uniform_list,
+    TextLayout, UnderlineStyle, UniformListScrollHandle, WeakEntity, div, uniform_list,
 };
 
 use super::Shell;
 use super::copying::{code_area, code_row};
 use crate::desk::{Action, Define, Desk};
 use crate::editor::{Doc, Mark};
-use crate::look::{Look, MONO};
+use crate::look::{Look, MONO, px};
 use crate::marks::{Marks, Scroll};
 
 pub(super) const ROW: f32 = 20.;

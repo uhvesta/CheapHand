@@ -3,13 +3,13 @@
 use cheaphand_text::first_line;
 use cheaphand_view::{Item, OURS, Row, SessionTable, Sort, plain_command};
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, FontWeight, div, px};
+use gpui::{ClickEvent, Context, FontWeight, div};
 
 use super::Shell;
 use super::below::pill_of;
 use super::side::ROW;
 use crate::desk::Do;
-use crate::look::Look;
+use crate::look::{Look, px};
 
 const USED: f32 = 88.;
 const CREATED: f32 = 70.;

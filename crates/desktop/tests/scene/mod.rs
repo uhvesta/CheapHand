@@ -572,6 +572,7 @@ impl Scene {
                 &[],
                 "Blue and orange in place of green and red.",
             ),
+            setting("text_size", "100", &["100", "150"], "How large it is."),
         ];
         *whole(&outside.sessions) = vec![
             session("a", "shop", "Fix the rounding of prices", HOUR / 6),

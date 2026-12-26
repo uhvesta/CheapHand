@@ -76,6 +76,7 @@ pub const KEYS: Keys = &[
                 "Ctrl-0",
                 "to the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done. With an intent, R is ready and D draft, and Alt with the arrows moves it",
             ),
+            ("Ctrl +, Ctrl -", "everything larger, or smaller"),
             (
                 "Ctrl-B, Ctrl-Shift-I",
                 "show or hide the sessions, and the panel of this one",

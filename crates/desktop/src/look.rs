@@ -1,6 +1,7 @@
 //! Colors, fonts and pictures.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use cheaphand_view::{Token, guess, highlight};
 use gpui::base::input::CursorBlink;
 use gpui::base::text::{CodeBlock, TextViewDefaults, TextViewStyle};
 use gpui::base::{ColorTokens, Theme, ThemeAppearance};
-use gpui::{App, AssetSource, HighlightStyle, Hsla, SharedString, rgb, rgba};
+use gpui::{App, AssetSource, HighlightStyle, Hsla, Pixels, SharedString, rgb, rgba};
 
 pub const SANS: &str = "Inter";
 pub const MONO: &str = "JetBrains Mono";
@@ -16,6 +17,42 @@ pub const MONO: &str = "JetBrains Mono";
 /// How fast the caret blinks, and how long after the last key.
 const BLINK: Duration = Duration::from_millis(500);
 const BLINKS: Duration = Duration::from_secs(8);
+
+/// How large all of it can be, in percent.
+pub const SIZES: [u32; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
+
+thread_local! {
+    /// How large the window shows everything, which one thread draws.
+    static ZOOM: Cell<f32> = const { Cell::new(1.) };
+}
+
+/// The size of something in the window, as large as the user wants it all.
+pub fn px(size: f32) -> Pixels {
+    gpui::px(size * ZOOM.get())
+}
+
+/// What `px` made of it.
+pub fn unzoomed(size: Pixels) -> f32 {
+    f32::from(size) / ZOOM.get()
+}
+
+/// Has everything be this large, in percent. `true` where that is new.
+pub fn zoom_to(percent: f32) -> bool {
+    let to = percent / 100.;
+    ZOOM.replace(to).to_bits() != to.to_bits()
+}
+
+/// The next larger or smaller size.
+pub fn next_size(now: f32, larger: bool) -> u32 {
+    let mut all = SIZES.iter();
+    let now = now.round() as u32;
+    let to = if larger {
+        all.find(|s| **s > now)
+    } else {
+        all.rev().find(|s| **s < now)
+    };
+    to.copied().unwrap_or(now)
+}
 
 /// The colors of the window, by what they are for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,8 +101,8 @@ pub struct Look {
 /// The ring around what the keys are at.
 pub fn ring(color: Hsla) -> Vec<gpui::BoxShadow> {
     vec![
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), color)
-            .spread_radius(gpui::px(2.))
+        gpui::BoxShadow::new(px(0.), px(0.), color)
+            .spread_radius(px(2.))
             .inset(),
     ]
 }
@@ -217,7 +254,7 @@ impl Look {
             .with_link(self.accent);
         // The button that copies it has room of its own, also in a narrow window.
         let mut block = style.code_block().clone();
-        block.padding.right = Some(gpui::px(40.).into());
+        block.padding.right = Some(px(40.).into());
         let style = style.with_code_block(block);
         let look = *self;
         TextViewDefaults::new()

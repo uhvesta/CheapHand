@@ -1,8 +1,9 @@
 //! The bars over and under everything.
 
+use crate::look::px;
 use cheaphand_text::plural;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div, px};
+use gpui::{AnyElement, Context, FontWeight, Window, WindowControlArea, div};
 
 use super::reach::Reach as _;
 use super::room::Drawer;
@@ -138,7 +139,9 @@ impl Shell {
             .child(
                 div()
                     .when(sidebar, |e| e.w(px(SIDE)))
-                    .when(!sidebar && cfg!(target_os = "macos"), |e| e.pl(px(LIGHTS)))
+                    .when(!sidebar && cfg!(target_os = "macos"), |e| {
+                        e.pl(gpui::px(LIGHTS))
+                    })
                     .when(!sidebar && !cfg!(target_os = "macos"), |e| e.pl_3())
                     .pr_2()
                     .flex()

@@ -10,7 +10,7 @@ use cheaphand_view::{Body, Chat, Entry, Shown, clean};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, ListOffset, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Window, canvas, div, px,
+    Window, canvas, div,
 };
 
 use super::copying::talk_area;
@@ -18,7 +18,7 @@ use super::entries::picture_of;
 use super::talk::{Pane, WIDE};
 use super::{Shell, icon};
 use crate::desk::{Action, Do};
-use crate::look::MONO;
+use crate::look::{MONO, px};
 
 /// How high the line is.
 const HIGH: f32 = 30.;

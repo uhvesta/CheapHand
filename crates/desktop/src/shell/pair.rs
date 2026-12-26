@@ -1,7 +1,8 @@
 //! The pane where the agent's writing shows as it goes.
 
+use crate::look::px;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ScrollStrategy, div, px};
+use gpui::{AnyElement, Context, ScrollStrategy, div};
 
 use super::reach::Reach as _;
 use super::{Shell, icon};

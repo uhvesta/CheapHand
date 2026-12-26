@@ -1,11 +1,12 @@
 //! What stands beside the conversation, and the quiet lines over it.
 
+use crate::look::px;
 use cheaphand_protocol::{IntentState, IntentTo};
 use cheaphand_text::count;
 use cheaphand_view::Intent;
 use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
+use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list};
 
 use super::copying::talk_area;
 use super::reach::Reach as _;

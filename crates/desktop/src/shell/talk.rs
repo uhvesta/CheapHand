@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
+use crate::look::px;
 use cheaphand_view::{Body, Chat, Entry, Shown};
 use gpui::base::Scrollbar;
 use gpui::base::TestSupportExt as _;
@@ -11,7 +12,7 @@ use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FollowMode, FontWeight, Hsla, ListAlignment,
-    ListOffset, ListState, Pixels, ScrollEvent, Window, canvas, div, list, px,
+    ListOffset, ListState, Pixels, ScrollEvent, Window, canvas, div, list,
 };
 
 use super::copying::talk_area;

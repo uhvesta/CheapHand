@@ -16,7 +16,7 @@ use gpui::base::text::TextView;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString,
-    TextStyleRefinement, Window, div, px, relative,
+    TextStyleRefinement, Window, div, relative,
 };
 
 use super::copying::{plain, talk_area};
@@ -26,7 +26,7 @@ use super::talk::WIDE;
 use super::{Click, Shell, icon, open_page};
 use crate::beside::{Stands, What};
 use crate::desk::{Action, Do};
-use crate::look::{Look, MONO, ring};
+use crate::look::{Look, MONO, px, ring};
 use crate::marks::{Marks, Row, Words, page_text};
 
 /// Lines of output that show while a command runs or after it failed, and of one that is opened.

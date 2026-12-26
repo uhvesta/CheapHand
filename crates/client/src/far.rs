@@ -482,13 +482,14 @@ impl Place {
 
 /// Settings that belong to who looks at the window, so they come from this machine wherever the
 /// session runs.
-pub const OWN_SETTINGS: [&str; 13] = [
+pub const OWN_SETTINGS: [&str; 14] = [
     "machines",
     "move_sessions",
     "details",
     "theme",
     "background",
     "colorblind",
+    "text_size",
     "editor_mode",
     "paste_pill",
     "show_credits",

@@ -42,7 +42,7 @@ use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
     MouseUpEvent, PathPromptOptions, ScrollHandle, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, WindowAppearance, actions, div, px, svg,
+    UniformListScrollHandle, Window, WindowAppearance, actions, div, svg,
 };
 use tca::LocalStore;
 use tokio::runtime::Handle;
@@ -53,7 +53,7 @@ use self::talk::Pane;
 use crate::aside::Purpose;
 use crate::beside::What;
 use crate::desk::{Action, Desk, Desking, Do, SettingsPage};
-use crate::look::{Look, SANS};
+use crate::look::{Look, SANS, next_size, px, unzoomed, zoom_to};
 use crate::marks::Marks;
 use crate::pair::Pairing;
 use crate::tree::{At, Row};
@@ -96,6 +96,8 @@ actions!(
         TogglePanel,
         GoTo,
         ToTree,
+        Larger,
+        Smaller,
         OpenArchive,
         ToggleTerminal,
         TogglePair,
@@ -222,6 +224,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("o"), OpenFolder, SHELL),
         KeyBinding::new(with!("b"), ToggleSessions, SHELL),
         KeyBinding::new(with!("0"), ToTree, SHELL),
+        // As it is on the key, and as it is with Shift held.
+        KeyBinding::new(with!("="), Larger, None),
+        KeyBinding::new(with!("+"), Larger, None),
+        KeyBinding::new(with!("shift-="), Larger, None),
+        KeyBinding::new(with!("-"), Smaller, None),
         KeyBinding::new(with!("shift-x"), OpenArchive, SHELL),
         KeyBinding::new(with!("k"), GoTo, SHELL),
         KeyBinding::new(with!("shift-i"), TogglePanel, SHELL),
@@ -251,6 +258,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f12", ToDefinition, SHELL),
         KeyBinding::new("alt-f12", PeekAtDefinition, SHELL),
         KeyBinding::new("alt-left", BackFromDefinition, SHELL),
+        #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl--", BackFromDefinition, SHELL),
         KeyBinding::new(with!("w"), CloseWindow, SHELL),
         KeyBinding::new(with!("q"), Quit, None),
@@ -929,6 +937,12 @@ impl Shell {
                 }
                 self.looked = look;
             }
+            if zoom_to(d.looks("text_size").parse().unwrap_or(100.)) {
+                window.set_rem_size(px(16.));
+                self.colored.forget();
+                self.look.install(cx);
+                self.panes.values().for_each(|p| p.list.remeasure());
+            }
             let title = if c.title.is_empty() {
                 "cheaphand".to_owned()
             } else {
@@ -965,6 +979,16 @@ impl Shell {
             }
         });
         cx.notify();
+    }
+
+    /// Has the window show all of it larger or smaller, from now on.
+    fn resize(&mut self, larger: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self
+            .store
+            .with_state(|d| d.looks("text_size").parse().unwrap_or(100.));
+        let value = next_size(now, larger).to_string();
+        let key = "text_size".to_owned();
+        self.send(Action::SetSetting { key, value }, window, cx);
     }
 
     /// The keys go where the list wants them, and back to the message box after it.
@@ -1511,7 +1535,7 @@ impl Render for Shell {
         let l = self.look;
         self.mind_drawer(window);
         let (sidebar, panel, _) = self.split(window);
-        self.high = f32::from(window.viewport_size().height);
+        self.high = unzoomed(window.viewport_size().height);
         if self.store.with_state(|d| d.terminal_in_view().is_some()) {
             self.high -= terminal::high(window);
         }
@@ -1656,6 +1680,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| {
                 this.send(Action::Panel, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Larger, window, cx| this.resize(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Smaller, window, cx| this.resize(false, window, cx)))
             .on_action(cx.listener(|this, _: &ToTree, window, cx| this.on_tree(window, cx)))
             .on_action(cx.listener(|this, _: &OpenArchive, window, cx| {
                 this.send(Action::Archive, window, cx);

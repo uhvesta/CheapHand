@@ -43,12 +43,13 @@ pub enum SettingError {
 /// What there is to notify of.
 const NOTICES: [&str; 3] = ["done", "question", "error"];
 /// Settings whose choices are all there is.
-const CLOSED: [&str; 7] = [
+const CLOSED: [&str; 8] = [
     "background",
     "details",
     "editor_mode",
     "notify",
     "theme",
+    "text_size",
     "permissions",
     "mode",
 ];
@@ -100,6 +101,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("theme", Text, "auto", &["auto", "dark", "light"], "The colors. auto goes by the terminal's background."),
     setting("background", Text, "cheaphand", &["cheaphand", "terminal"], "What is behind the text in the terminal: cheaphand (a dark blue grey, or white), or what your terminal has there itself."),
     setting("colorblind", Flag, "false", &[], "Blue and orange in place of green and red."),
+    setting("text_size", Text, "100", &["80", "90", "100", "110", "125", "150", "175", "200"], "How large the desktop app shows everything but the page with the changes, in percent. Ctrl or Cmd with + and - change it there."),
     setting("details", Text, "folded", &["folded", "some", "all"], "How much shows of what a tool did: folded (one line, and a click opens it), some (also a few lines of the output or the change), all."),
     setting("editor_mode", Text, "plain", &["plain", "vim"], "The keys of the message box: plain, or vim with its insert and normal mode."),
     setting("paste_pill", Number, "10", &["0", "10", "50"], "How many lines a pasted text may have before it shows as one pill that opens on a click; a hundred characters count as a line. 0 never makes one."),

@@ -1,8 +1,9 @@
 //! What the user said that hasn't happened yet, over the message box that it was typed in.
 
+use crate::look::px;
 use cheaphand_view::{Chat, Waiting, When, Which};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div, px};
+use gpui::{AnyElement, Context, div};
 
 use super::copying::code_row;
 use super::reach::Reach as _;

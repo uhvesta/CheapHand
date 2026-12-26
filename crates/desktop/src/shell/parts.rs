@@ -3,11 +3,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::look::px;
 use cheaphand_protocol::{FolderFiles, NoteChange, Stands, Thread};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, Keystroke, MouseMoveEvent, Subscription, Task, WeakEntity, Window,
-    div, px,
+    div,
 };
 use rb_app::api::{Api, Side};
 use rb_app::model;

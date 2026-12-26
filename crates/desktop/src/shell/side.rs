@@ -10,7 +10,7 @@ use gpui::base::{Input, Scrollbar};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Hsla, Pixels, Point, SharedString, Window, div,
-    px, uniform_list,
+    uniform_list,
 };
 
 use super::intents::{chip, mark};
@@ -21,7 +21,7 @@ use crate::aside::Purpose;
 use crate::carry::Carrying;
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::intents::{Deed, Shift};
-use crate::look::{Look, SANS};
+use crate::look::{Look, SANS, px};
 use crate::machines::{Fleet, short};
 use crate::subs::{Of, Sub, Turn};
 use crate::tree::{At, Calls, Group, Node, Row, rows};

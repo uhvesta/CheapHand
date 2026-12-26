@@ -1,11 +1,12 @@
 //! The intent of the session in view, at the right of its chat, and what is done with it.
 
+use crate::look::px;
 use cheaphand_protocol::{Intent, IntentChange, NewIntent, Stage, StepState, WhyKind, parts_of};
 use cheaphand_view::intents::{IntentAsk, Mark, title_of, why_line};
 use gpui::base::Textarea;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, ExternalPaths, FontWeight, SharedString, div, px,
+    AnyElement, ClickEvent, Context, ElementId, ExternalPaths, FontWeight, SharedString, div,
 };
 
 use super::intents::{color_of_mark, mark};
