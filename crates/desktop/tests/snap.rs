@@ -132,6 +132,26 @@ fn a_page_is_found_as_it_was_left() {
 }
 
 #[test]
+fn the_editor_of_a_review_stays_open_too() {
+    let mut s = shop(1440., 900., "light");
+    go(&mut s, "Take the coupon off once");
+    for id in ["tab-files", "code-button"] {
+        let (x, y) = s.middle_of(id);
+        s.click(x, y);
+        s.calm();
+    }
+    s.point(900., 880.);
+    s.calm();
+    s.check("snap-9-editor");
+    let left = s.image();
+    go(&mut s, "Fix the coupon");
+    go(&mut s, "Take the coupon off once");
+    s.point(900., 880.);
+    s.calm();
+    assert!(left == s.image(), "the editor, with the same file");
+}
+
+#[test]
 fn keys_go_from_line_to_line_and_back() {
     let mut s = shop(1280., 800., "light");
     let shows = |s: &Scene| s.asked("review.read").last().cloned();
