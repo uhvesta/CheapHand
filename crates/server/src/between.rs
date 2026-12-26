@@ -5,7 +5,8 @@ use std::fs;
 use std::io::Write as _;
 
 use cheaphand_core::{
-    Errand, Start, Word, conversation_path, load_session, now_ms, save_about, told_in, write_whole,
+    Errand, Start, Word, conversation_path, end_of_session, load_session, save_about, told_in,
+    write_whole,
 };
 use cheaphand_protocol::{About, AgentMode, Event, Happened, RpcError, Verdict};
 
@@ -15,16 +16,6 @@ use crate::live::Live;
 
 /// How much of the end of a conversation an agent gets that reads it.
 const END: usize = 3000;
-
-/// How long ago something was, for a model.
-fn ago(used: u64) -> String {
-    match now_ms().saturating_sub(used) / 60_000 {
-        0 => "just now".to_owned(),
-        m @ 1..60 => format!("{m} minutes ago"),
-        m @ 60..2880 => format!("{} hours ago", m / 60),
-        m => format!("{} days ago", m / 1440),
-    }
-}
 
 /// The end of a conversation, from the beginning of what somebody said.
 pub(crate) fn end_of(text: &str) -> &str {
@@ -60,6 +51,8 @@ impl Hub {
                 self.asks.retain(|_, s| s != session);
                 self.write_down(session);
             }
+            // A turn may take an hour, and others look into it meanwhile.
+            Event::ToolEnd { .. } if h.agent.is_none() => self.write_down(session),
             Event::Intent { draft, .. } if h.agent.is_none() && !draft.is_empty() => {
                 self.fill_in(session, draft);
                 self.pass_draft(session, draft);
@@ -97,7 +90,7 @@ impl Hub {
         let done = match (e.progress.take(), e.to.is_empty(), e.text.trim().is_empty()) {
             (Some(said), ..) => self.progress(by, said).map(|t| (t, None)),
             (_, true, _) => self.begin(by, e),
-            (_, _, true) => self.read(&e.to).map(|t| (t, None)),
+            (_, _, true) => self.read(by, &e.to).map(|t| (t, None)),
             _ => self.pass_on(by, e).map(|t| (t, None)),
         };
         let ok = done.is_ok();
@@ -200,51 +193,15 @@ impl Hub {
         self.tell(to, told);
     }
 
-    /// The end of what was said in a session, and where to read all of it.
-    fn read(&mut self, id: &str) -> Result<String, RpcError> {
-        let known = load_session(&self.s.home, id);
-        let known = known.ok_or_else(|| RpcError::failed("That session is gone."))?;
+    /// How a session is, and the end of what was said there.
+    fn read(&mut self, by: &str, id: &str) -> Result<String, RpcError> {
         let state = match self.live.get(id).map(|l| self.here(id, l)) {
-            Some(h) if h.asks => "waits for the user".to_owned(),
-            Some(h) if h.working => "at work".to_owned(),
-            _ => format!("last used {}", ago(known.used)),
+            Some(h) if h.asks => "waits for the user",
+            Some(h) if h.working => "is at work",
+            _ => "isn't at work",
         };
         self.write_down(id);
-        let at = conversation_path(&self.s.home, id);
-        let title = self.title_of(id);
-        let head = format!(
-            "Session \"{title}\" ({id}), {state}, in {}",
-            known.cwd.display()
-        );
-        let Ok(text) = fs::read_to_string(&at) else {
-            return Err(RpcError::failed(format!(
-                "{head}. What was said there can only be read once it has been opened again."
-            )));
-        };
-        let end = end_of(&text);
-        let whole = if end.len() < text.len() {
-            format!("This is the end; all of it is in {}", at.display())
-        } else {
-            format!("Its file: {}", at.display())
-        };
-        Ok(format!("{head}. {whole}\n\n{}", end.trim()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_end_begins_where_something_begins() {
-        assert_eq!(end_of("short"), "short");
-        let long = format!("{}\n\n## You\n\nü{}", "x".repeat(END), "y".repeat(END - 20));
-        assert!(
-            end_of(&long).starts_with("## You\n\nü"),
-            "{}",
-            end_of(&long)
-        );
-        let one = "ü".repeat(END);
-        assert_eq!(end_of(&one).chars().count(), END / 2);
+        let env = self.live.get(by).map(|l| l.env.clone()).unwrap_or_default();
+        end_of_session(&env, &self.s.home, id, state).map_err(RpcError::failed)
     }
 }

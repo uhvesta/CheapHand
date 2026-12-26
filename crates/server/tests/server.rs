@@ -920,8 +920,10 @@ async fn a_session_is_told_and_read_by_its_title() {
         says("Noted."),
         errand("the docs", "Use v2."),
         says("Told."),
-        errand("the docs", ""),
+        call("sessions", json!({"session": "the docs"})),
         says("Read."),
+        call("sessions", json!({"find": "\"v2 it\""})),
+        says("Found."),
         errand("nowhere", "x"),
         says("Hm."),
     ])
@@ -963,25 +965,24 @@ async fn a_session_is_told_and_read_by_its_title() {
     assert_eq!(idle, both);
 
     f.say(&main, "and what does it say?").await;
-    let (_, Event::Permission { id, detail, .. }) = f.until(asks).await else {
-        unreachable!()
-    };
-    assert!(detail.ends_with("reads \"Write the docs\""), "{detail}");
-    f.client
-        .command(&main, &once(id, Decision::Once))
-        .await
-        .unwrap();
+    // Looking goes as reading a file does, and asks nothing.
     f.idle().await;
     let read = r.w.model.last("tool", None);
     for part in [
-        "last used just now",
-        "## You\n\nWrite the docs",
-        "Use v2.",
-        "v2 it is",
-        "conversation.md",
+        "It isn't at work. \"Write the docs\" (cheaphand, ",
+        "just now)\n#4 user: Write the docs\n",
+        "another session: Use v2.\n",
+        "agent: v2 it is\nThat is all of it.",
     ] {
         assert!(read.contains(part), "{part}: {read}");
     }
+    f.say(&main, "who said v2?").await;
+    f.idle().await;
+    let found = r.w.model.last("tool", None);
+    assert!(
+        found.contains("1 of 1 session with") && found.contains(" agent: v2 it is\n"),
+        "{found}"
+    );
 
     f.say(&main, "tell nowhere").await;
     f.idle().await;

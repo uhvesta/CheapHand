@@ -21,6 +21,8 @@ pub(crate) enum Doer {
     Agent,
     Ask,
     File,
+    /// Looks into other sessions.
+    Sessions,
     /// Whoever keeps the intents of the sessions.
     Progress,
     Custom(Arc<CustomTool>),
@@ -65,6 +67,7 @@ impl Toolset {
                 "read" | "edit" | "write" => s.add(t, Doer::File),
                 "agent" if agents => s.add(t, Doer::Agent),
                 "ask" if questions => s.add(t, Doer::Ask),
+                "sessions" => s.add(t, Doer::Sessions),
                 "agent" | "ask" => {}
                 "custom" => {
                     for c in custom {
@@ -96,6 +99,11 @@ impl Toolset {
     pub fn serve(&mut self) {
         self.own.retain(|(n, _)| n != PROGRESS);
         self.own.push((PROGRESS.to_owned(), Doer::Progress));
+    }
+
+    /// Takes away what cheaphand does under this name.
+    pub fn without(&mut self, by: &Doer) {
+        self.own.retain(|(_, d)| d != by);
     }
 
     pub fn doer(&self, name: &str) -> Option<&Doer> {
@@ -169,6 +177,7 @@ impl Toolset {
                 (_, Doer::Bash) => "run commands, such as ls, rg, git and the tests".to_owned(),
                 (_, Doer::Agent) => "hand a separate task to a sub-agent".to_owned(),
                 (_, Doer::Ask) => "ask the user something that is theirs to decide".to_owned(),
+                (_, Doer::Sessions) => "find or read what was said in other sessions".to_owned(),
                 (_, Doer::Progress) => {
                     "say how far you are with the intent, and that it is done".to_owned()
                 }
@@ -192,8 +201,6 @@ impl Toolset {
                     if let Some(p) = t.parameters.get_mut("properties") {
                         p["session"] = session;
                     }
-                    // Without a task a session is read.
-                    t.parameters.shift_remove("required");
                 }
                 t
             })
@@ -221,6 +228,14 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             json!({"question": text(), "choices": {"type": "array", "items": text()}}),
             &["question"],
         ),
+        (_, Doer::Sessions) => {
+            let said = |what| json!({"type": "string", "description": what});
+            (
+                prompt::SESSIONS,
+                json!({"find": said(prompt::FIND), "session": said(prompt::PLACE)}),
+                &[],
+            )
+        }
         (_, Doer::Progress) => {
             let step = json!({"type": "object", "properties": {"text": text(), "state": {"type": "string", "enum": ["open", "doing", "done"]}}, "required": ["text", "state"]});
             let later = json!({"type": "object", "properties": {"title": text(), "intent": {"type": "string", "description": "what done means, if that is clear"}, "open": {"type": "string", "description": "what is known, and what has to be found out first"}}, "required": ["title"]});
@@ -251,11 +266,11 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             &["path", "content"],
         ),
     };
-    tool(
-        name,
-        about,
-        json!({"type": "object", "properties": properties, "required": required}),
-    )
+    let mut takes = json!({"type": "object", "properties": properties});
+    if !required.is_empty() {
+        takes["required"] = json!(required);
+    }
+    tool(name, about, takes)
 }
 
 fn tool(name: &str, description: &str, parameters: Value) -> Tool {

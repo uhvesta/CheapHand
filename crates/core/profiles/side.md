@@ -1,6 +1,6 @@
 ---
 description: Answers beside a session, which goes on undisturbed
-tools: [read, bash, edit, write, agent, custom, mcp]
+tools: [read, bash, edit, write, agent, sessions, custom, mcp]
 offered: chat
 ---
 

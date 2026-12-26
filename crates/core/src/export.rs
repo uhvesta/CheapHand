@@ -4,6 +4,10 @@ use cheaphand_protocol::{Event, Happened};
 
 use crate::text::{change_pastes, cut_bytes};
 
+/// Stands behind each message, so that what follows isn't taken for the user's word. Whoever looks at
+/// the document doesn't see it.
+pub const AGENT_MARK: &str = "<!-- agent -->";
+
 /// What was said and done, as Markdown.
 pub fn markdown_of(title: &str, log: &[Happened]) -> String {
     let title = if title.is_empty() {
@@ -11,22 +15,24 @@ pub fn markdown_of(title: &str, log: &[Happened]) -> String {
     } else {
         title
     };
-    format!("# {title}\n{}", told_in(log))
+    let text = told_in(log).replace(&format!("\n{AGENT_MARK}\n"), "");
+    format!("# {title}\n{text}")
 }
 
-/// The same for a part of it.
+/// The same for a part of it, with a mark behind each message.
 pub fn told_in(log: &[Happened]) -> String {
     let mut out = String::new();
     for h in log.iter().filter(|h| h.agent.is_none()) {
         match &h.event {
             Event::Told { title, text, .. } => {
                 out.push_str(&format!(
-                    "\n## From the session \"{title}\"\n\n{}\n",
+                    "\n## From the session \"{title}\"\n\n{}\n\n{AGENT_MARK}\n",
                     text.trim()
                 ));
             }
             Event::User { text } => {
-                out.push_str(&format!("\n## You\n\n{}\n", pasted_out(text.trim())));
+                let text = pasted_out(text.trim());
+                out.push_str(&format!("\n## You\n\n{text}\n\n{AGENT_MARK}\n"));
             }
             Event::Answer { text } => out.push_str(&format!("\n{}\n", text.trim())),
             Event::ToolStart { tool, args, .. } => {

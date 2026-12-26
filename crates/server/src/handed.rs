@@ -3,8 +3,8 @@
 //! its result it is a session like any other for whoever opens it.
 
 use cheaphand_core::{
-    Errand, HANDED, Start, Word, conversation_path, load_about, load_session, sends_of, take_away,
-    why_kept, with_handed,
+    AGENT_MARK, Errand, HANDED, Start, Word, conversation_path, load_about, load_session, sends_of,
+    take_away, why_kept, with_handed,
 };
 use cheaphand_protocol::{Command, Event, Happened, RpcError, Verdict};
 use tokio::sync::mpsc;
@@ -302,6 +302,7 @@ impl Hub {
         let last = log.and_then(|l| l.iter().rev().find_map(answer));
         last.or_else(|| {
             let all = std::fs::read_to_string(conversation_path(&self.s.home, id)).ok()?;
+            let all = all.replace(&format!("\n{AGENT_MARK}\n"), "");
             Some(end_of(&all).trim().to_owned())
         })
     }

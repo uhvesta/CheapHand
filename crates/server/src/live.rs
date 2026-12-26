@@ -260,10 +260,19 @@ impl Live {
         self.coming = false;
     }
 
-    /// What the file with its conversation lacks, and whether there is none of this run yet.
+    /// What the file with its conversation lacks, and whether there is none of this run yet. While
+    /// it works, what is still growing waits for the next time.
     pub fn unwritten(&mut self) -> (bool, &[Happened]) {
-        let from = self.written.replace(self.log.len());
-        (from.is_none(), &self.log[from.unwrap_or(0)..])
+        let from = self.written.unwrap_or(0);
+        let grows =
+            |h: &Happened| matches!(h.event, Event::ToolOutput { .. } | Event::Delta { .. });
+        let to = self.log[from..]
+            .iter()
+            .position(grows)
+            .filter(|_| self.busy);
+        let to = to.map_or(self.log.len(), |n| from + n);
+        let new = self.written.replace(to).is_none();
+        (new, &self.log[from..to])
     }
 
     /// What runs in it without asking.

@@ -480,7 +480,11 @@ async fn one_task_has_sub_agents_and_no_sessions() {
     let last = asked.last().unwrap().to_string();
     assert!(last.contains("seen\\n[agent done"), "{last}");
     assert!(last.contains("only a sub-agent can be started here"));
-    assert!(!asked[0]["tools"].to_string().contains("\"session\""));
+    let tools = asked[0]["tools"].as_array().unwrap();
+    let agent = tools
+        .iter()
+        .find(|t| t["name"] == "agent" || t["function"]["name"] == "agent");
+    assert!(!agent.unwrap().to_string().contains("\"session\""));
 }
 
 /// What the agent of a session does with the command, whose environment says which session it is.

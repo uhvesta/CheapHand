@@ -1,6 +1,6 @@
 ---
 description: Helps you understand code, and leaves it as it is
-tools: [read, bash, edit, write, agent, custom, mcp]
+tools: [read, bash, edit, write, agent, sessions, custom, mcp]
 offered: review
 ---
 
