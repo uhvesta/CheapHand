@@ -79,6 +79,9 @@ pub struct Where {
     beside: Option<What>,
 }
 
+/// Where a session is that is open in no place here.
+const NOWHERE: u64 = 0;
+
 impl Talk {
     /// The comments on what is checked out there.
     fn notes_on<'a>(&'a self, root: &'a str) -> impl Iterator<Item = &'a Thread> {
@@ -236,8 +239,17 @@ impl Desk {
         if went(&self.here) {
             self.was = std::mem::replace(&mut self.here, now);
         } else {
+            // A fork takes the place of its session, which goes on without a place then.
+            let before = self.in_view().chat.before().map(str::to_owned);
+            let left = before.filter(|b| *b == self.here.session && *b != now.session);
             // It may have got its session since.
-            self.here = now;
+            let was = std::mem::replace(&mut self.here, now);
+            if left.is_some() {
+                self.was = Where {
+                    talk: NOWHERE,
+                    ..was
+                };
+            }
         }
     }
 

@@ -21,6 +21,11 @@ impl Chat {
         }
     }
 
+    /// The session that this one took the place of, if there was one.
+    pub fn before(&self) -> Option<&str> {
+        self.before.as_deref()
+    }
+
     pub(super) fn offer_places(&mut self, all: &[SessionEntry]) {
         let open = |s: &&SessionEntry| s.about.standing != Standing::Archived;
         let (own, others): (Vec<_>, Vec<_>) =

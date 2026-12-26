@@ -8,7 +8,7 @@ mod scene;
 use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_desktop::world::Link;
-use cheaphand_protocol::{Choice, Event, Field, FieldKind, Happened, ModelInfo};
+use cheaphand_protocol::{Choice, Event, Field, FieldKind, Happened, ModelInfo, Point};
 use scene::{HOUR, S, Scene, answer, delta, done, file, permission, session, start, user, wide};
 use serde_json::{Value, json};
 
@@ -201,6 +201,34 @@ fn several_questions_at_once() {
         s.on(Event::Idle { aborted: false });
     }
     assert!(s.asked("session.abort").is_empty());
+}
+
+/// It takes the place of its session in the window, which works on somewhere.
+#[test]
+fn from_a_fork_the_way_back_is_to_its_session() {
+    let mut s = Scene::ready();
+    s.all([user("Fix it"), answer("Done.")]);
+    s.write("/fork");
+    s.press("enter");
+    let list = vec![Point {
+        id: "1".into(),
+        text: "Fix it".into(),
+        files: Vec::new(),
+    }];
+    let (back, why) = (String::new(), String::new());
+    s.on(Event::Points { list, back, why });
+    s.press("enter");
+    s.on(Event::Moved {
+        to: "s9".into(),
+        how: "fork".into(),
+        text: String::new(),
+    });
+    for to in [S, "s9", S] {
+        s.write("/go -");
+        s.press("enter");
+        let shell = s.shell.clone();
+        assert_eq!(s.cx.update(|cx| shell.read(cx).in_view()), to);
+    }
 }
 
 /// Whoever answers with the mouse sees with what to go on.
