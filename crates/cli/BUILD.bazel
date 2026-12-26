@@ -89,6 +89,7 @@ rust_test(
     env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
     deps = all_crate_deps(normal = True, normal_dev = True) + [
         "//crates/client",
+        "//crates/protocol",
         "//crates/testkit",
     ],
 )

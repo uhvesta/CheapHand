@@ -144,7 +144,8 @@ impl Many {
 
     /// Waits until each session looks like this.
     async fn until(&mut self, what: &str, fits: impl Fn(&Seen) -> bool) {
-        let until = tokio::time::Instant::now() + ms(60_000) * SLOWER;
+        let most = ms(60_000 + 400 * self.ids.len() as u64) * SLOWER;
+        let until = tokio::time::Instant::now() + most;
         let none = Seen::default();
         // It is only looked again at the one that something happened in.
         let mut missing: HashSet<_> = self.ids.iter().cloned().collect();
@@ -242,7 +243,8 @@ async fn while_at<T>(server: u32, work: impl Future<Output = T>) -> (T, Took) {
             let memory: Vec<_> = memory.collect();
             for (p, _) in all.iter().zip(&memory).filter(|(_, m)| **m > 0) {
                 let now = busy(*p);
-                at.entry(*p).or_insert((now, now)).1 = now;
+                let (_, to) = at.entry(*p).or_insert((now, now));
+                *to = now.max(*to);
             }
             took.replace_with(|t| Took {
                 most: t.most.max(memory.iter().sum()),

@@ -55,6 +55,12 @@ pub fn memory(pid: u32) -> u64 {
 /// macOS hasn't needed yet, and the system's libraries, which every process shares.
 #[cfg(target_os = "macos")]
 pub fn memory(pid: u32) -> u64 {
+    footprint(pid).unwrap_or_else(|| panic!("no word on the memory of {pid}"))
+}
+
+/// `None` where the process has ended.
+#[cfg(target_os = "macos")]
+fn footprint(pid: u32) -> Option<u64> {
     unsafe extern "C" {
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
     }
@@ -63,11 +69,10 @@ pub fn memory(pid: u32) -> u64 {
     let mut info = [0; 12];
     // SAFETY: the buffer is as large as that form.
     let failed = unsafe { proc_pid_rusage(pid.try_into().unwrap(), 0, info.as_mut_ptr()) };
-    assert_eq!(failed, 0, "no word on the memory of {pid}");
-    info[9] / 1024
+    (failed == 0).then(|| info[9] / 1024)
 }
 
-/// How long the process has kept a processor busy so far.
+/// How long the process has kept a processor busy so far, or nothing where it has ended.
 pub fn busy(pid: u32) -> Duration {
     if let Ok(s) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         let rest = s.rsplit(')').next().unwrap();
@@ -76,7 +81,7 @@ pub fn busy(pid: u32) -> Duration {
     }
     // On a Mac `ps` counts hundredths: minutes, seconds.
     let t = ps(pid, "time=");
-    let parts = t.split(':').map(|p| p.parse::<f64>().unwrap());
+    let parts = t.split(':').map(|p| p.parse::<f64>().unwrap_or(0.));
     Duration::from_secs_f64(parts.fold(0., |all, p| all * 60. + p))
 }
 
@@ -93,11 +98,7 @@ pub fn own(pid: u32) -> u64 {
 /// What a process has for itself, in kilobytes, or 0 where it has ended.
 #[cfg(target_os = "macos")]
 pub fn own(pid: u32) -> u64 {
-    if ps(pid, "pid=").is_empty() {
-        0
-    } else {
-        memory(pid)
-    }
+    footprint(pid).unwrap_or(0)
 }
 
 /// The processes whose program is called this and that the one with this id has started, or one that
