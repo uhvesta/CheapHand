@@ -16,6 +16,8 @@ use serde_json::json;
 
 /// How many times the limit a build that isn't optimized may take.
 const SLOWER: u32 = if cfg!(debug_assertions) { 6 } else { 1 };
+/// How much more memory it may take, in MB: its code is several times as large.
+const LARGER: u64 = if cfg!(debug_assertions) { 15 } else { 0 };
 
 #[derive(Default)]
 struct Report {
@@ -36,6 +38,7 @@ impl Report {
     }
 
     fn size(&mut self, name: &str, kb: u64, most: u64) {
+        let most = most + LARGER;
         let is = format!("{:.1} MB", kb as f64 / 1024.);
         self.note(name, is, format!("{most} MB"), kb <= most * 1024);
     }
