@@ -12,9 +12,9 @@ use gpui::base::Textarea;
 use gpui::base::input::{Copy, Cut, InlineToken, InputContent, Paste, TextareaState};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, Focusable,
-    FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText, UniformListScrollHandle,
-    Window, div, img, px, uniform_list,
+    AnyElement, App, ClipboardEntry, ClipboardItem, Context, DragMoveEvent, Entity, ExternalPaths,
+    Focusable, FontWeight, HighlightStyle, ObjectFit, PlatformInput, SharedString, StyledText,
+    UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 
 use super::entries::text;
@@ -275,6 +275,21 @@ impl Shell {
                 Vec::new()
             }
         })
+    }
+
+    /// Files are carried over the window. After a key nothing in it takes a drop before the mouse
+    /// moved, and the program that they come from has the mouse. So it is told of the move.
+    pub(super) fn on_files_over(
+        e: &DragMoveEvent<ExternalPaths>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if window.last_input_was_keyboard() {
+            let moved = PlatformInput::MouseMove(e.event.clone());
+            window.defer(cx, move |window, cx| {
+                window.dispatch_event(moved, cx);
+            });
+        }
     }
 
     /// Files were let go over the conversation.

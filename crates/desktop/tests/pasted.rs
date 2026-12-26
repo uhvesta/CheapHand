@@ -4,6 +4,8 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
+use std::path::PathBuf;
+
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_text::paste_block;
 use gpui::ImageFormat;
@@ -105,6 +107,23 @@ fn a_picture_between_words_is_sent_along() {
     let boxed = "What is this:[Picture\u{a0}shot.png]and why?";
     assert_eq!(s.drafts().0, boxed);
     assert_eq!(sent(&mut s), "What is this: @/tmp/shot.png and why?");
+}
+
+/// No mouse moves in the window while files are dragged out of another program.
+#[test]
+fn files_are_let_go_after_typing() {
+    let mut s = Scene::ready();
+    let notes = PathBuf::from("/tmp/notes.txt");
+    let (over_talk, over_box) = ((700., 300.), (700., 740.));
+    s.write("See ");
+    for ((x, y), draft) in [
+        (over_talk, "See /tmp/notes.txt "),
+        (over_box, "See /tmp/notes.txt /tmp/notes.txt "),
+    ] {
+        s.press("end");
+        s.drop_files(std::slice::from_ref(&notes), x, y);
+        assert_eq!(s.drafts().0, draft);
+    }
 }
 
 /// It can be looked at and taken out before it is sent.

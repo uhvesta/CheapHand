@@ -22,10 +22,10 @@ use cheaphand_protocol::{
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point,
-    px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, FileDropEvent, HeadlessAppContext, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase,
+    point, px, size,
 };
 use image::RgbaImage;
 use serde_json::{Value, json};
@@ -1069,6 +1069,19 @@ impl Scene {
             entries: vec![gpui::ClipboardEntry::ExternalPaths(all)],
         };
         self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
+    /// Files, as they are dragged out of a file manager and let go here.
+    pub fn drop_files(&mut self, files: &[PathBuf], x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        let paths = gpui::ExternalPaths(files.iter().cloned().collect());
+        for e in [
+            FileDropEvent::Entered { position, paths },
+            FileDropEvent::Pending { position },
+            FileDropEvent::Submit { position },
+        ] {
+            self.input(PlatformInput::FileDrop(e));
+        }
     }
 
     /// Changes whenever the window is to be drawn again.

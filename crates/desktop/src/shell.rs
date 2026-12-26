@@ -1741,6 +1741,7 @@ impl Render for Shell {
                             .flex()
                             .flex_col()
                             .on_drop(cx.listener(Self::on_files))
+                            .on_drag_move(Self::on_files_over)
                             .child(both.children(main).children(beside))
                             .children(self.terminal(window, cx))
                     })
