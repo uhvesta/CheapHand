@@ -54,6 +54,11 @@ pub enum Ask {
     Archived,
     /// What is kept about this session.
     Links,
+    /// Something about the todo tree, which goes to [`crate::todo::Todos::answered`].
+    Todo {
+        name: &'static str,
+        params: Value,
+    },
     /// Whether this window wants the agent's writing as it goes, and a file that shows with it.
     Pair {
         session: String,
@@ -190,6 +195,7 @@ impl Ask {
             Self::Archived | Self::Links | Self::Reviews => ("session.list", json!({"cwd": ""})),
             Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
             Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
+            Self::Todo { name, params } => return (format!("todo.{name}"), params.clone()),
             Self::Pulls => ("pull.list", json!({})),
             Self::PullRead { url } => ("pull.read", json!({"url": url, "again": true})),
             Self::ReviewRead { session, of } => {
@@ -433,6 +439,7 @@ impl Chat {
             | Ask::Look { .. }
             | Ask::Pair { .. }
             | Ask::PairFile { .. }
+            | Ask::Todo { .. }
             | Ask::Unread { .. }
             | Ask::Command { .. } => {}
         }

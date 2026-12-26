@@ -18,6 +18,7 @@ Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
 Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
 Ctrl-X P shows what the agent writes beside the conversation, as it writes it. The wheel there leaves the agent, and Ctrl-X F goes along with it again.
+Ctrl-X T or /todo shows the list of work that agents go through, with its keys on its last line.
 Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
 
 /// What a key wants of the program around the screen.
@@ -40,6 +41,8 @@ pub(crate) enum Act {
     Pair,
     /// Go along with the agent again.
     Follow,
+    /// Show the todo tree.
+    Todo,
 }
 
 impl Screen {
@@ -167,6 +170,7 @@ impl Screen {
             KeyCode::Char('s') => return Act::Over,
             KeyCode::Char('p') => return Act::Pair,
             KeyCode::Char('f') => return Act::Follow,
+            KeyCode::Char('t') => return Act::Todo,
             _ => {}
         }
         Act::Nothing

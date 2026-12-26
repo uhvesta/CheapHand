@@ -11,6 +11,7 @@ mod pasting;
 mod pulls;
 pub(crate) mod questions;
 mod slash;
+mod todo;
 mod travel;
 mod tree;
 mod unread;
@@ -35,6 +36,7 @@ use crate::history::History;
 use crate::intent::{Intent, Side, Wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::spending::turn_line;
+use crate::todo::TodoWish;
 
 /// What a front end has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +74,8 @@ pub enum Effect {
     Review(u64),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
+    /// Show the todo tree, or do this with it.
+    Todo(TodoWish),
 }
 
 /// How the user leaves.
@@ -530,7 +534,7 @@ impl Chat {
         !self.opening.beside.is_empty()
     }
 
-    pub(crate) fn env(&self) -> &BTreeMap<String, String> {
+    pub fn env(&self) -> &BTreeMap<String, String> {
         &self.opening.env
     }
 

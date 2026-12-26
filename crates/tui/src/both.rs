@@ -1,19 +1,22 @@
 //! The session, and the chat beside it while one is open: next to each other where the window is wide
 //! enough, and else one of them at a time.
 
-use cheaphand_protocol::{Event, Happened, IntentState};
+use cheaphand_protocol::{Event, Happened, IntentState, TodoChange, TodoItem, TodoTree};
+use cheaphand_text::plural;
 use cheaphand_view::pair::Pairing;
+use cheaphand_view::todo::{TodoWish, facts_of};
 use cheaphand_view::{Ask, Body, Chat, Effect, Intent, Side, Wanted};
-use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui_core::buffer::{Buffer, Cell};
 use ratatui_core::layout::{Position, Rect};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::keys::Act;
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit};
 use crate::pair::Beside;
 use crate::screen::Screen;
 use crate::theme::Theme;
+use crate::todo::{List, Went};
 
 /// How wide a window has to be for two chats.
 const WIDE: u16 = 110;
@@ -42,6 +45,8 @@ pub(crate) struct Both {
     /// What the agent writes, and whether that shows. A chat beside the session comes before it.
     pair: Beside,
     paired: bool,
+    /// The todo tree, which is over all of this while it is open.
+    pub todo: List,
     /// How wide the window was when it was drawn last.
     width: u16,
 }
@@ -57,6 +62,7 @@ impl Both {
             under: 0,
             pair: Beside::default(),
             paired: false,
+            todo: List::default(),
             width: 0,
         }
     }
@@ -90,6 +96,11 @@ impl Both {
     }
 
     pub fn happened(&mut self, session: &str, h: Happened) {
+        match &h.event {
+            Event::Todo => return self.todo.todos.read(),
+            Event::Proposed { parent, items } => self.todo.offered(session, *parent, items),
+            _ => {}
+        }
         if self.pair.pair.session == session {
             self.pair.pair.happened(&h, &self.main.chat.cwd);
         }
@@ -130,6 +141,9 @@ impl Both {
         if let Ask::PairFile { path, .. } = ask {
             return self.pair.pair.act(Pairing::Read { path, answer });
         }
+        if let Ask::Todo { name, .. } = ask {
+            return self.todo_answered(name, answer);
+        }
         match who {
             None => self.main.chat.answered(ask, answer),
             Some(s) => {
@@ -152,6 +166,8 @@ impl Both {
     pub fn renew(&mut self) {
         let talks = self.main.chat.has_talk();
         self.pair.pair.session.clear();
+        self.todo.todos.known = false;
+        self.todo.todos.asks.clear();
         self.main.chat.lost();
         self.main.chat.reconnect();
         for p in self.panes().filter(|p| talks || p.screen.chat.has_talk()) {
@@ -193,6 +209,7 @@ impl Both {
                     more = true;
                 }
                 Effect::Pair => self.turn_pair(),
+                Effect::Todo(w) => self.with_todo(w),
                 e => out.push((None, e)),
             }
         }
@@ -200,14 +217,77 @@ impl Both {
             out.extend(self.main.effects().into_iter().map(|e| (None, e)));
         }
         self.mind_pair(&mut out);
+        let mut wishes = Vec::new();
         for p in self.panes() {
             let side = p.side;
-            let own = p.screen.effects().into_iter();
+            let mut own = p.screen.effects();
+            wishes.extend(own.extract_if(.., |e| matches!(e, Effect::Todo(_))));
+            let own = own.into_iter();
             // It ends nothing, and what is said there is no news for the desktop.
             let own = own.filter(|e| matches!(e, Effect::Ask(_) | Effect::Copy(_)));
             out.extend(own.map(|e| (Some(side), e)));
         }
+        for w in wishes {
+            if let Effect::Todo(w) = w {
+                self.with_todo(w);
+            }
+        }
+        let asks = std::mem::take(&mut self.todo.todos.asks);
+        out.extend(asks.into_iter().map(|a| (None, Effect::Ask(a))));
         out
+    }
+
+    /// Whoever has a list hears of what is on it from the beginning, and nobody else sees any of
+    /// this.
+    pub fn reads_todo(&mut self) {
+        let env = self.main.chat.env().clone();
+        self.todo.todos.env = env;
+        self.todo.todos.read();
+    }
+
+    fn with_todo(&mut self, w: TodoWish) {
+        let t = &mut self.todo.todos;
+        match w {
+            TodoWish::Show => self.show_todo(),
+            TodoWish::Add(title) => {
+                t.at = 0;
+                t.add(&title, "", false);
+                self.front()
+                    .chat
+                    .flash("It is on the list. /todo shows it.");
+            }
+            TodoWish::This(session) => {
+                t.change(&TodoChange::Adopt {
+                    session,
+                    parent: 0,
+                    mark: None,
+                });
+                self.show_todo();
+            }
+            TodoWish::Propose(session) => {
+                let params = json!({"session": session});
+                let name = "propose";
+                t.asks.push(Ask::Todo { name, params });
+            }
+        }
+    }
+
+    fn show_todo(&mut self) {
+        self.todo.open = true;
+        if !self.todo.todos.known {
+            self.reads_todo();
+        }
+    }
+
+    fn todo_answered(&mut self, name: &str, answer: Result<Value, String>) {
+        let wrong = answer.as_ref().err().cloned();
+        if name != "propose" {
+            self.todo.todos.answered(answer);
+        }
+        // A server that has no list is no news to those who don't want one.
+        if let Some(why) = wrong.filter(|_| !self.todo.open && name != "read") {
+            self.front().chat.error(why);
+        }
     }
 
     fn turn_pair(&mut self) {
@@ -283,6 +363,20 @@ impl Both {
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Act {
+        if self.todo.open {
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            match k.code {
+                KeyCode::Char('l') if ctrl => return Act::Repaint,
+                KeyCode::Char('z') if ctrl => return Act::Suspend,
+                _ => {}
+            }
+            if let Went::Chat(id) = self.todo.key(k) {
+                self.todo.open = false;
+                self.close();
+                self.main.chat.open_item(id);
+            }
+            return Act::Nothing;
+        }
         if let Some(p) = self.pane.as_ref().filter(|_| self.at_side) {
             let s = &p.screen;
             let idle = !s.chat.busy && s.chat.menu.is_none() && s.chat.questions.is_empty();
@@ -317,6 +411,10 @@ impl Both {
                 self.send_over();
                 Act::Nothing
             }
+            Act::Todo => {
+                self.show_todo();
+                Act::Nothing
+            }
             act => act,
         }
     }
@@ -339,7 +437,18 @@ impl Both {
         self.at_side = false;
     }
 
+    pub fn paste(&mut self, text: &str) {
+        if self.todo.open {
+            self.todo.paste(text);
+        } else {
+            self.front().paste(text);
+        }
+    }
+
     pub fn mouse(&mut self, mut m: MouseEvent) {
+        if self.todo.open {
+            return self.todo.mouse(m);
+        }
         if self.paired && m.column >= self.split {
             m.column -= self.split;
             return self.pair.mouse(m);
@@ -357,7 +466,17 @@ impl Both {
     }
 
     pub fn draw(&mut self, buf: &mut Buffer) -> Option<Position> {
-        let area = buf.area;
+        if self.todo.open {
+            return self.todo.draw(buf, &self.main.theme);
+        }
+        let mut area = buf.area;
+        if let Some(l) = self.todo_line(area.width as usize)
+            && area.height > 8
+        {
+            area.height -= 1;
+            let at = Rect::new(area.x, area.bottom(), area.width, 1);
+            put(buf, at, &l, &self.main.theme);
+        }
         let wide = area.width >= WIDE;
         self.split = 0;
         self.width = area.width;
@@ -390,10 +509,37 @@ impl Both {
         if self.at_side { b } else { a }
     }
 
+    /// What the todo tree has to say to somebody who looks at something else, in a line.
+    fn todo_line(&self, width: usize) -> Option<Line> {
+        let mut shown = vec![&self.main.chat.session];
+        shown.extend(self.pane.iter().map(|p| &p.screen.chat.session));
+        let n = shown.iter().map(|s| self.todo.offers(s)).sum::<usize>();
+        let t = &self.todo.todos;
+        // The one whose chat is in view shows it there.
+        let here = t.tree.need_you().all(|i| shown.contains(&&i.session));
+        let (text, look) = if n > 0 {
+            (
+                format!("{} proposed for the list", plural(n, "item")),
+                Ink::Accent,
+            )
+        } else {
+            (t.news().filter(|_| !here)?, Ink::Warn)
+        };
+        let end = "  Ctrl-X T";
+        let mut l = Line::of(" Todo  ", FAINT);
+        let room = width.saturating_sub(l.width() + end.len() + 1);
+        l.add(fit(&cheaphand_view::clean(&text), room), Look::of(look));
+        l.add(end, FAINT);
+        Some(l)
+    }
+
     fn draw_main(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
         self.under = 0;
         let (c, width) = (&self.main.chat, area.width as usize);
-        let lines = [pull_line(c, width), intent_line(c, width)];
+        let item = self.todo.todos.tree.items.iter();
+        let item = { item }.find(|i| !c.session.is_empty() && i.session == c.session);
+        let item = item.map(|i| item_line(&self.todo.todos.tree, i, width));
+        let lines = [item, pull_line(c, width), intent_line(c, width)];
         for l in lines.into_iter().flatten() {
             if area.height <= 8 {
                 break;
@@ -426,6 +572,16 @@ impl Both {
         area.height -= 1;
         within(&mut p.screen, buf, area)
     }
+}
+
+/// The line that says which item of the todo tree the session is the chat of.
+fn item_line(t: &TodoTree, i: &TodoItem, width: usize) -> Line {
+    let mut l = Line::of(" Todo  ", Look::of(Ink::Accent));
+    let end = format!("  {}  Ctrl-X T", facts_of(t, i).0);
+    let room = width.saturating_sub(l.width() + end.len() + 1);
+    l.add(fit(&cheaphand_view::clean(&i.title), room), TEXT);
+    l.add(end, FAINT);
+    l
 }
 
 /// The line that says which pull request the session is about.

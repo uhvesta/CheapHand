@@ -90,6 +90,20 @@
     always: ! This session isn't about a pull request. /pr LINK starts one that is.
 /pair
     always: 
+/todo
+    always: todo: Show
+/todo add
+    always: ! Say what is to be done: /todo add TITLE.
+/todo add Fix the login
+    always: todo: Add("Fix the login")
+/todo this
+    new: (Say something here first.)
+    after two turns, while it works, while it asks, forked, rewound: todo: This("SESSION")
+/todo items
+    new: (Say something here first.)
+    after two turns, while it works, while it asks, forked, rewound: todo: Propose("SESSION")
+/todo what
+    always: ! /todo shows the list. /todo add TITLE puts something on it, /todo this puts this chat on it, and /todo items has the agent propose what was worked out here.
 /intent
     always: 
 /intent pin

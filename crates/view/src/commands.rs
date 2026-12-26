@@ -21,6 +21,7 @@ const BUILTINS: &[Builtin] = &[
     c("plan", "[TASK]", "look around and write a plan first"),
     c("autopilot", "[TASK]", "go on until the task is done"),
     c("intent", "[pin [TEXT]|unpin|clear|undo]", "work out what you want in a chat beside this one, and pin it to the session"),
+    c("todo", "[add TITLE|this|items]", "a list of work that agents go through: see it, or put something on it"),
     c("goal", "[GOAL|intent|resume|off]", "work until a check finds this met"),
     c("permissions", "[ask|edits|auto|all|never]", "what runs without asking, and the rules"),
     c("allow", "[project|everywhere] RULE", "let this run without asking"),
@@ -113,6 +114,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("version", "status"),
     ("pull", "pr"),
     ("pr-comments", "pr"),
+    ("todos", "todo"),
 ];
 
 /// Commands from elsewhere that are a setting here, with its name.

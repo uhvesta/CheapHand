@@ -398,6 +398,7 @@ impl Chat {
             "after" => self.schedule(rest, true),
             "schedules" => self.offer_schedules(),
             "queue" => self.offer_queue(),
+            "todo" => self.name_todo(rest),
             "add-dir" if rest.is_empty() => self.error("Name a folder: /add-dir FOLDER."),
             "add-dir" => self.tell_open(Command::AddDir {
                 path: rest.to_owned(),
