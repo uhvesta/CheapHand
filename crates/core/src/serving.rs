@@ -21,7 +21,7 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::json::Json;
-use crate::leftover::name_of_copy;
+use crate::leftover::{kept_apart, name_of_copy};
 use crate::mcp::Runs;
 use crate::runtime::{SessionSetup, Wanted, plain};
 use crate::runtimes::{Lease, Needs, Runtimes, of_terminal};
@@ -124,6 +124,8 @@ struct Place {
     open: Option<(Session, Lease)>,
     /// How many places are just being closed.
     closing: Arc<watch::Sender<usize>>,
+    /// Where its session is kept, if that isn't where the runtime has the others.
+    kept: Option<PathBuf>,
 }
 
 impl Drop for Place {
@@ -132,10 +134,14 @@ impl Drop for Place {
             && let Ok(now) = tokio::runtime::Handle::try_current()
         {
             let closing = self.closing.clone();
+            let kept = self.kept.take();
             closing.send_modify(|n| *n += 1);
             now.spawn(async move {
                 let _ = lease.client.delete_session(session.id()).await;
                 drop(session);
+                if let Some(d) = kept {
+                    let _ = std::fs::remove_dir_all(d);
+                }
                 lease.leave().await;
                 closing.send_modify(|n| *n -= 1);
             });
@@ -414,6 +420,7 @@ impl Home {
             ..self.setup.clone()
         };
         let client = lease.client.clone();
+        let kept = setup.apart.as_ref().map(|d| kept_apart(d).join(&id));
         let opened = setup.open(&client, false, to).await;
         let (session, events) = opened.map_err(|e| e.to_string())?;
         // A server that is killed can't delete it, and the next one goes by that.
@@ -429,6 +436,7 @@ impl Home {
             callers,
             open: Some((session, lease)),
             closing: self.runtimes.shared.closing.clone(),
+            kept,
         })
     }
 }
@@ -935,6 +943,7 @@ pub(crate) async fn keep_tools(client: Client, who: String, s: &Served) {
         callers: Arc::default(),
         open: None,
         closing: Arc::default(),
+        kept: None,
     };
     if let Ok((_, tools)) = place.start(s).await {
         s.with(&tools);

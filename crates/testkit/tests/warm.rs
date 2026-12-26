@@ -125,7 +125,7 @@ async fn no_copy_is_left_when_the_session_closes_meanwhile() {
     let mut s = w.open().await;
     s.turn("go").await;
     // One that is in use stays, whoever starts meanwhile.
-    delete_copies(&env.into());
+    delete_copies(&env.into(), &w.path("home"));
     assert_eq!(kept(&w).len(), 2);
     let id = s.agent.id.clone();
     s.close().await;

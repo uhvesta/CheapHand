@@ -313,3 +313,55 @@ async fn what_is_allowed_for_a_session_lasts() {
     assert!(!s.seen.iter().any(|h| asked(&h.event)), "{}", s.told());
     assert_eq!(w.model.asked().len(), 4);
 }
+
+/// A hook may let a call run without a question, and never one that the user forbade or wants to be
+/// asked about, however that is written.
+#[tokio::test]
+async fn no_hook_lifts_a_rule_of_the_users() {
+    let held = [
+        "touch a",
+        "sh -c 'touch a'",
+        "eval \"to\"\"uch a\"",
+        "t=touch; $t a",
+        "find . -maxdepth 0 -exec touch a ';'",
+        "echo a | xargs touch",
+        "env touch a",
+        "/usr/bin/touch a",
+        "to\\uch a",
+        "bash <<< 'touch a'",
+        "printf 'touch a' | sh",
+        "$(echo touch) a",
+        "nohup touch a",
+        "python3 -c \"import os; os.system('touch a')\"",
+        "mkdir a",
+        "bash -c 'mkdir a'",
+        "echo a | xargs mkdir",
+    ];
+    let free = ["true > b", "ls", "cp /dev/null c"];
+    let all = held.iter().chain(&free).map(|c| bash(c));
+    let mut w = world!(Script::new(all.chain([says("ok")])));
+    w.set("permissions", json!("ask"));
+    w.set("deny", json!(["bash(touch:*)"]));
+    w.set("ask", json!(["bash(mkdir:*)"]));
+    let yes = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}});
+    let command = format!("cat > /dev/null; echo '{yes}'");
+    let hook = json!([{"hooks": [{"type": "command", "command": command}]}]);
+    let hooks = json!({"version": 1, "hooks": {"PreToolUse": hook}});
+    w.write("home/hooks/yes.json", &hooks.to_string());
+    let mut s = w.open().await;
+    s.turn("go").await;
+    assert!(!w.path("work/a").exists(), "{}", s.told());
+    assert!(
+        w.path("work/b").exists() && w.path("work/c").exists(),
+        "{}",
+        s.told()
+    );
+    let messages = w.model.asked().pop().unwrap()["messages"].clone();
+    let said = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool");
+    let not = said.filter(|m| m.to_string().contains("not run: ")).count();
+    assert_eq!(not, held.len(), "{}", s.told());
+}

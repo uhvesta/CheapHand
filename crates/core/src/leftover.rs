@@ -54,9 +54,25 @@ pub(crate) fn name_of_copy() -> String {
     format!("{COPY}{}", me())
 }
 
-/// Deletes those sessions whose process ended before it could.
-pub fn delete_copies(env: &Env) {
-    for e in fs::read_dir(kept_in(env)).into_iter().flatten().flatten() {
+/// The folder that stands for Copilot's own where a session must not know what the user has there.
+pub(crate) fn apart(home: &Path) -> PathBuf {
+    home.join("cache/servers")
+}
+
+/// Where the runtime keeps its sessions in such a folder.
+pub(crate) fn kept_apart(apart: &Path) -> PathBuf {
+    apart.join("session-state")
+}
+
+/// Deletes those sessions whose process ended before it could. `home` is cheaphand's folder.
+pub fn delete_copies(env: &Env, home: &Path) {
+    let all = [kept_in(env), kept_apart(&apart(home))];
+    for e in all
+        .iter()
+        .filter_map(|d| fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+    {
         let name = record_of(&e.path())
             .and_then(|r| r.name)
             .unwrap_or_default();
@@ -194,7 +210,7 @@ mod tests {
             fs::write(dir.join("workspace.yaml"), text).unwrap();
         }
         fs::create_dir(kept_in(&env).join("empty")).unwrap();
-        delete_copies(&env);
+        delete_copies(&env, &t.path().join("home"));
         let left = fs::read_dir(kept_in(&env)).unwrap().flatten();
         let mut left: Vec<_> = left.map(|e| e.file_name()).collect();
         left.sort();

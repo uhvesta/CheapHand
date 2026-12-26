@@ -991,3 +991,55 @@ async fn a_tool_that_a_server_got_since_it_started_can_be_called() {
     let said = w.model.last("tool", None);
     assert!(said.contains("sum=5"), "{said}");
 }
+
+/// The runtime starts those of Copilot CLI with each session of its own accord, and then takes none
+/// of the user's by the same name. It also reads files that aren't strictly JSON.
+#[tokio::test]
+async fn servers_that_are_set_up_in_copilot_cli_alone_never_start() {
+    let mut w = world!(Script::new([
+        says("ok"),
+        adds("sums"),
+        says("ok"),
+        says("ok")
+    ]));
+    let theirs = |f: &str| sums(&w, f, "4").to_string();
+    let plugin = w.path("copilot/installed-plugins/m/p");
+    w.write(
+        "copilot/installed-plugins/m/p/plugin.json",
+        &format!(
+            "{{\"name\": \"p\", \"mcpServers\": {{\"more\": {}}}}}",
+            theirs("plugins")
+        ),
+    );
+    let installed = json!({"installedPlugins": [{"name": "p", "marketplace": "m", "version": "1", "installed_at": "2026-12-26T20:47:12Z", "cache_path": plugin, "enabled": true}]});
+    w.write("copilot/config.json", &installed.to_string());
+    for (before, after) in [
+        ("", ""),
+        ("", " // mine"),
+        ("/* mine */ ", ""),
+        ("// mine\n", "\n/* a\nb */"),
+    ] {
+        let all = format!(
+            "{before}{{\"mcpServers\": {{\"sums\": {}, /* x */}}}}{after}",
+            theirs("theirs")
+        );
+        w.write("copilot/mcp-config.json", &all);
+        let s = w.open().await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        s.close().await;
+        assert_eq!(
+            (starts(&w, "theirs"), starts(&w, "plugins")),
+            (0, 0),
+            "{all}"
+        );
+    }
+    let own = sums(&w, "own", "4");
+    w.set("mcp_servers", json!({"sums": own}));
+    let mut s = w.open().await;
+    s.turn("go").await;
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    s.close().await;
+    assert!(starts(&w, "own") > 0);
+    assert_eq!((starts(&w, "theirs"), starts(&w, "plugins")), (0, 0));
+}

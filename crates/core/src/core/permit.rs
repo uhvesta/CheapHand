@@ -84,6 +84,9 @@ impl Core {
             return;
         }
         let r = data.at("permissionRequest");
+        let command = r.at("args").text("command").to_owned();
+        self.weighed
+            .push((r.text("toolCallId").to_owned(), command));
         let kind = r.text("kind");
         // It was turned off while the model wrote the call.
         if kind == "mcp" && self.servers.off.has(r.text("serverName")) {
@@ -168,6 +171,29 @@ impl Core {
             _ => {}
         }
         self.weigh(p, fx);
+    }
+
+    /// Why a call isn't run after all. Where a hook has let it, nobody has judged it, and that says
+    /// nothing of what the user forbade or wants to be asked about, however it is written.
+    pub(super) fn holds_back(&self, call: &str, tool: &str, command: &str) -> Option<String> {
+        if self.weighed.iter().any(|(c, w)| c == call && w == command) {
+            // The rules may have changed since.
+            return self.rules.forbids(tool, command);
+        }
+        let call = Call {
+            tool,
+            detail: command,
+            file: None,
+            must_ask: false,
+        };
+        let all = Permissions::All;
+        match self.rules.judge(call, AgentMode::Chat, all, &self.ground) {
+            Judgement::Run | Judgement::Judge { .. } => None,
+            Judgement::Refuse { why } => Some(why),
+            Judgement::Ask { why, .. } => Some(format!(
+                "{why} A hook let it run without a question, which holds for no such call. The user can run it."
+            )),
+        }
     }
 
     fn judge(&self, p: &Pending) -> Judgement {

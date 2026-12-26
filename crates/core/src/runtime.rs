@@ -508,6 +508,9 @@ pub(crate) struct SessionSetup {
     pub timeout: u64,
     /// The names of servers that aren't started, one of the runtime's own among them.
     pub mcp_off: Vec<String>,
+    /// The folder that stands for Copilot's own, for a session that must not know the servers there:
+    /// one of the same name couldn't be told what it is.
+    pub apart: Option<PathBuf>,
     pub hook_dirs: Vec<PathBuf>,
     pub provider: Option<NamedProviderConfig>,
     /// The provider's models take pictures.
@@ -666,6 +669,7 @@ impl SessionSetup {
                 o.github = github;
                 o.tools = tools;
                 o.mcp = mcp;
+                o.config_directory = self.apart;
                 o.permissions = permissions;
                 o.interaction = interaction;
                 o.hooks = hooks;

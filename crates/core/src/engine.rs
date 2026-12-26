@@ -1666,6 +1666,7 @@ impl Engine {
         if off.all {
             mcp_off.push(RUNTIMES_OWN.to_owned());
         }
+        mcp_off.extend(self.servers_of_copilot());
         for name in core.tools.named_servers() {
             if off.has(name) && !child && !wakes {
                 self.tell(Event::Note {
@@ -1707,6 +1708,7 @@ impl Engine {
             timeout: o.bash_timeout,
             serves: false,
             mcp_off,
+            apart: None,
             hook_dirs: self.hook_dirs.clone(),
             provider: self.provider.clone(),
             vision: o.vision,

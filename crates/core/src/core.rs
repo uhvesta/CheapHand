@@ -429,6 +429,8 @@ pub(crate) struct Core {
     pub servers: servers::Servers,
     /// Tool calls that can't work, with the reason, which needed no answer.
     doomed: Vec<(String, String)>,
+    /// The calls that were judged, each with its command. A hook can let one run without.
+    weighed: Vec<(String, String)>,
     /// The files of calls that were judged and haven't run yet.
     looked: Vec<(String, Seen)>,
     pub title: String,
@@ -1640,10 +1642,9 @@ impl Core {
         let Some(doer) = self.tools.doer(name).cloned() else {
             return refuse(fx, "There is no such tool.");
         };
-        // Where a hook has let it run, nobody has asked the rules yet.
         let to_other = matches!(doer, Doer::Agent) && !args.text("session").is_empty();
         let rule = if to_other { "session" } else { name };
-        if let Some(why) = self.rules.forbids(rule, args.text("command")) {
+        if let Some(why) = self.holds_back(&call, rule, args.text("command")) {
             return refuse(fx, &format!("not run: {why}"));
         }
         let limit = match args.num("timeout") {

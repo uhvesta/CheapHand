@@ -187,21 +187,77 @@ fn scripts(root: &Path, v: &Value, cwd: &str, out: &mut dyn FnMut(PathBuf)) {
             let cwd = if own.is_empty() { cwd } else { own };
             o.values().for_each(|v| scripts(root, v, cwd, out));
         }
-        Value::String(s) => {
-            let mut s = s.clone();
-            for v in ["${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"] {
-                s = s.replace(v, &root.to_string_lossy());
-            }
-            let words = s.split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c));
-            for w in words.filter(|w| !w.is_empty()) {
-                out(root.join(cwd).join(w));
-                if !cwd.is_empty() {
-                    out(root.join(w));
-                }
-            }
-        }
+        Value::String(s) => named_by(root, s, cwd, out),
         _ => {}
     }
+}
+
+/// Tells `out` of every path that a word of the command `line` may stand for, as a shell reads it
+/// that begins in `cwd`, or in the project's folder.
+fn named_by(root: &Path, line: &str, cwd: &str, out: &mut dyn FnMut(PathBuf)) {
+    let whole = in_project(root, line);
+    // `"$DIR"/x.sh` is one word, and in `sh -c 'x.sh'` there is one in quotes. So both ways count.
+    let bare: String = whole.replace("\\\n", "").replace(['"', '\'', '\\'], "");
+    let split = |s: &str| -> Vec<String> {
+        let ends = |c: char| c.is_whitespace() || "\"'`;|&()<>{}=,:".contains(c);
+        let words = s.split(ends).filter(|w| !w.is_empty());
+        words.map(str::to_owned).collect()
+    };
+    let mut words = split(&whole);
+    words.extend(split(&bare));
+    // A name with a blank in it.
+    words.push(bare);
+    words.sort();
+    words.dedup();
+    let mut from = vec![root.to_owned(), root.join(cwd)];
+    // `cd .claude/hooks && ./x.sh`
+    let dirs = words.iter().map(|w| root.join(cwd).join(w));
+    from.extend(dirs.filter(|d| d.is_dir()).take(MOST_FROM));
+    from.sort();
+    from.dedup();
+    for f in from {
+        words.iter().for_each(|w| out(f.join(w)));
+    }
+}
+
+/// Most folders that a command may be in where it names something.
+const MOST_FROM: usize = 20;
+
+/// The text with the project's folder in place of what stands for it.
+fn in_project(root: &Path, text: &str) -> String {
+    let root = root.to_string_lossy();
+    let mut out = String::new();
+    let mut rest = text;
+    // `${CLAUDE_PROJECT_DIR:-.}` as well.
+    while let Some((before, after)) = rest.split_once("${CLAUDE_PROJECT_DIR") {
+        out.push_str(before);
+        let end = after
+            .find('}')
+            .filter(|_| after.starts_with(['}', ':', '-', '%', '#', '?', '+']));
+        match end {
+            Some(end) => {
+                out.push_str(&root);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str("${CLAUDE_PROJECT_DIR");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    for v in [
+        "$CLAUDE_PROJECT_DIR",
+        "${PWD}",
+        "$PWD",
+        "$(pwd)",
+        "`pwd`",
+        "$(git rev-parse --show-toplevel)",
+        "`git rev-parse --show-toplevel`",
+    ] {
+        out = out.replace(v, &root);
+    }
+    out
 }
 
 /// The files of a trusted project that the user hasn't seen as they are now. A project from before
@@ -569,5 +625,39 @@ mod tests {
         assert!(place.trusted && changed(&c.home, &place).is_empty());
         fs::write(t.join("code/p/.mcp.json"), "{ }").unwrap();
         assert_eq!(changed(&c.home, &place), [".mcp.json"]);
+    }
+
+    /// However a hook names its script, that is one the user has seen.
+    #[test]
+    fn a_script_counts_however_it_is_named() {
+        for line in [
+            "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/x.sh",
+            "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/x.sh --all",
+            "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/x.sh",
+            "\"${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude/hooks/x.sh\"",
+            "cd .claude/hooks && ./x.sh",
+            "cd \"$CLAUDE_PROJECT_DIR/.claude\" && bash hooks/x.sh",
+            "bash -c 'cd .claude; exec hooks/x.sh'",
+            "$(git rev-parse --show-toplevel)/.claude/hooks/x.sh",
+            ".claude/ho\"ok\"s/x.sh",
+            "PATH=.claude/hooks:$PATH x.sh",
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let root = t.path().join("p");
+            fs::create_dir_all(root.join(".git")).unwrap();
+            fs::create_dir_all(root.join(".claude/hooks")).unwrap();
+            fs::create_dir_all(root.join(".github/hooks")).unwrap();
+            let hook =
+                json!({"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": line}]}});
+            fs::write(root.join(".github/hooks/a.json"), hook.to_string()).unwrap();
+            fs::write(root.join(".claude/hooks/x.sh"), "true").unwrap();
+            let home = t.path().join("home").display().to_string();
+            let mut c = Config::load(&Env::from([("CHEAPHAND_HOME".into(), home)])).unwrap();
+            c.trust_project(&root).unwrap();
+            let place = Place::find(&c, &root);
+            assert!(changed(&c.home, &place).is_empty());
+            fs::write(root.join(".claude/hooks/x.sh"), "false").unwrap();
+            assert_eq!(changed(&c.home, &place), [".claude/hooks/x.sh"], "{line}");
+        }
     }
 }

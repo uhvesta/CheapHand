@@ -11,10 +11,12 @@ use tokio::time::sleep;
 use super::{Engine, Inbox};
 use crate::core::Outgoing;
 use crate::json::Json;
+use crate::leftover::apart;
 use crate::mcp::{Runs, ServersOff};
 use crate::runtime::{SessionSetup, served_result, tool_result};
 use crate::served::{RUNTIMES_OWN, Served, Wish, runtimes_own};
 use crate::serving::{Given, Home, News, Serving, keep_tools};
+use crate::theirs::Theirs;
 use crate::toolset::Toolset;
 
 /// How long a call of a server's tool may go on once its turn was stopped, before the user hears.
@@ -67,11 +69,17 @@ impl Engine {
                     .filter(|n| *n == RUNTIMES_OWN)
                     .cloned()
                     .collect(),
+                apart: { !self.servers_of_copilot().is_empty() }.then(|| apart(&self.c.home)),
                 ..setup.clone()
             },
         };
         let new = Serving::new(who, servers, home, tell, self.wanted.clone());
         self.serving.insert(who.to_owned(), Arc::new(new));
+    }
+
+    /// The servers that the runtime would start by itself.
+    pub(super) fn servers_of_copilot(&self) -> Vec<String> {
+        Theirs::of(&self.env, &self.c.user_home).servers_of_copilot(&self.c.home)
     }
 
     /// The session that a sub-agent was started by.

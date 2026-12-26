@@ -231,10 +231,11 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
         None => None,
     };
     let (home, of) = (s.home.clone(), env.clone());
+    let own = s.home.clone();
     // A server can stay for months.
     let sweeps = tokio::spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
-            delete_copies(&of);
+            delete_copies(&of, &own);
             keep_all_out(&of);
         })
         .await;

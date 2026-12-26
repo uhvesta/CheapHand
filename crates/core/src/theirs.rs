@@ -34,6 +34,35 @@ impl Theirs {
         }
     }
 
+    /// Whatever may be the name of a server that is set up in Copilot CLI, also by its plugins. The
+    /// runtime starts all of them with each session, whoever opens it, and takes files that aren't
+    /// strictly JSON. So every name in those files counts, for one that is no server's does nothing.
+    /// `home` is cheaphand's folder.
+    pub fn servers_of_copilot(&self, home: &Path) -> Vec<String> {
+        let mut out = names_in_file(&self.copilot.join("mcp-config.json"));
+        let mut plugins: Vec<PathBuf> = Vec::new();
+        for p in self.of_copilot(home) {
+            out.extend(p.mcp.keys().cloned());
+            plugins.push(p.root);
+        }
+        // Whether one is on may be written in a way that isn't understood here.
+        let there = self.copilot.join("installed-plugins");
+        plugins.extend(folders(&there).iter().flat_map(|m| folders(m)));
+        plugins.sort();
+        plugins.dedup();
+        for p in plugins {
+            let own = [".plugin", ".github", ".github/plugin", ".claude-plugin"];
+            for d in own.map(|d| p.join(d)).iter().chain([&p]) {
+                let files = entries(d).into_iter().filter(|f| f.is_file());
+                let json = files.filter(|f| f.extension().is_some_and(|e| e == "json"));
+                out.extend(json.flat_map(|f| names_in_file(&f)));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// The plugins that are on in one of the two, each with whose it is. `home` is cheaphand's own
     /// folder.
     pub fn plugins(&self, home: &Path) -> Vec<(&'static str, Plugin)> {
@@ -122,11 +151,105 @@ fn words(home: &Path, root: &Path, name: &str, entry: &Value) -> Option<Plugin> 
     Some(p)
 }
 
-/// The JSON object in a file, which may have lines that are comments, or nothing.
+/// The JSON object in a file, which may have comments, or nothing.
 fn read(path: &Path) -> Value {
     let text = fs::read_to_string(path).unwrap_or_default();
-    let lines = text.lines().filter(|l| !l.trim_start().starts_with("//"));
-    serde_json::from_str(&lines.collect::<Vec<_>>().join("\n")).unwrap_or_default()
+    serde_json::from_str(&strict(&text)).unwrap_or_default()
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let all = fs::read_dir(dir).into_iter().flatten().flatten();
+    all.map(|e| e.path()).collect()
+}
+
+fn folders(dir: &Path) -> Vec<PathBuf> {
+    let mut all = entries(dir);
+    all.retain(|p| p.is_dir());
+    all
+}
+
+/// All that stands before a colon in a file of JSON, however loosely it is written.
+fn names_in_file(path: &Path) -> Vec<String> {
+    let text = fs::read(path).unwrap_or_default();
+    names_in_json(&strict(&String::from_utf8_lossy(&text)))
+}
+
+fn names_in_json(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let quote = c == '"' || c == '\'';
+        let end = if quote {
+            past_text(rest)
+        } else if c.is_whitespace() || "{}[],:".contains(c) {
+            c.len_utf8()
+        } else {
+            let ends = |c: char| c.is_whitespace() || "{}[],:".contains(c);
+            rest.find(ends).unwrap_or(rest.len())
+        };
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        if !after.trim_start().starts_with(':') || word == ":" || word.trim().is_empty() {
+            continue;
+        }
+        let bare = if quote { word.trim_matches(c) } else { word };
+        out.push(serde_json::from_str(&format!("\"{bare}\"")).unwrap_or_else(|_| bare.to_owned()));
+    }
+    out
+}
+
+/// Where the text in quotes ends that `s` begins with.
+fn past_text(s: &str) -> usize {
+    let quote = s.chars().next().unwrap_or('"');
+    let mut escaped = false;
+    for (i, c) in s.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            _ if c == quote => return i + c.len_utf8(),
+            _ => {}
+        }
+    }
+    s.len()
+}
+
+/// JSON as programs take it for their settings, made strict: without comments, and without a comma
+/// after the last of a list. Each line stays where it is.
+pub(crate) fn strict(text: &str) -> String {
+    let mut out = String::new();
+    // Where a comma stands in `out` after which nothing came yet.
+    let mut comma = None;
+    let mut rest = text.trim_start_matches('\u{feff}');
+    while let Some(c) = rest.chars().next() {
+        let end = if c == '"' {
+            past_text(rest)
+        } else if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map_or(rest.len(), |at| at + 2)
+        } else {
+            c.len_utf8()
+        };
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        if c == '/' && end > 1 {
+            out.push(' ');
+            out.extend(part.matches('\n'));
+            continue;
+        }
+        if (c == '}' || c == ']')
+            && let Some(at) = comma
+        {
+            out.replace_range(at..=at, " ");
+        }
+        if c == ',' {
+            comma = Some(out.len());
+        } else if !c.is_whitespace() {
+            comma = None;
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -247,5 +370,17 @@ mod tests {
                 (COPILOT, "notes".to_owned(), vec!["jot".to_owned()]),
             ]
         );
+    }
+
+    #[test]
+    fn json_with_comments_is_read_as_programs_do() {
+        let loose = "\u{feff}/* mine */ {\n  // one\n  \"a\": \"// no /* , ] \\\" \", // two\n  \"b\": [1, 2, /* x\n */ ],\n} // end";
+        let v: Value = serde_json::from_str(&strict(loose)).unwrap();
+        assert_eq!(v, json!({"a": "// no /* , ] \" ", "b": [1, 2]}));
+        assert_eq!(strict(loose).matches('\n').count(), 5);
+        // What nobody can read may name a server all the same.
+        let bad = "{\"mcpServers\": {\"a b\" /* c */ : {\"command\": 'x:y'}, 'd': {}, e_1: {}, \"\\u0066\": oops";
+        let want = ["mcpServers", "a b", "command", "d", "e_1", "f"];
+        assert_eq!(names_in_json(&strict(bad)), want);
     }
 }
