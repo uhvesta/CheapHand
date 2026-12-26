@@ -85,6 +85,17 @@ impl Hub {
     /// Does what the agent of session `by` wants of another one.
     pub(crate) fn reach(&mut self, by: &str, e: Errand) {
         let call = e.call.clone();
+        if let Some(c) = e.todo {
+            let done = self.todo_call(by, c);
+            let ok = done.is_ok();
+            let w = Word::Back {
+                call,
+                text: done.unwrap_or_else(|e| e.message),
+                ok,
+                new: None,
+            };
+            return self.tell(by, w);
+        }
         if !e.to.is_empty() && self.live.get(&e.to).is_some_and(|l| !l.open()) {
             // It still writes its files.
             return self.held.push((by.to_owned(), e));

@@ -36,6 +36,10 @@ pub(crate) struct Live {
     /// Somebody follows what it writes.
     pub paired: bool,
     pub env: Env,
+    /// Its agent has the tool that says how an item of the todo tree stands.
+    pub has_todo: bool,
+    /// It is open, and what happens in it from now on is new.
+    pub began: bool,
     /// Something went wrong since the last message.
     pub wrong: bool,
     /// What clients said last, and what of it came too late, because the session was ending.
@@ -100,6 +104,8 @@ impl Live {
             words,
             paired: false,
             env,
+            has_todo: false,
+            began: false,
             coming: false,
             written: None,
             wrong: false,
@@ -162,6 +168,14 @@ impl Live {
         &self.log
     }
 
+    /// What the agent said last.
+    pub fn last_answer(&self) -> Option<&str> {
+        self.log.iter().rev().find_map(|h| match &h.event {
+            Event::Answer { text } if h.agent.is_none() => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
     /// A message is on its way to it.
     pub fn told(&mut self) {
         self.coming = true;
@@ -197,6 +211,7 @@ impl Live {
             };
         }
         match &h.event {
+            Event::Ready { .. } if main => self.began = true,
             Event::Busy if main => (self.busy, self.coming) = (true, false),
             Event::Idle { .. } if main => self.busy = false,
             Event::User { .. } | Event::Told { .. } if main => {

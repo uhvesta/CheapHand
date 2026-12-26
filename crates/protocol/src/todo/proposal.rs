@@ -161,10 +161,7 @@ mod tests {
         assert_eq!(items_in("no block"), None);
         // One that is still being written, and one that begins further in.
         let got = items_in("```todo\n    - a\n      Done when: b\n      - c").unwrap();
-        assert_eq!(
-            show(&got, 0),
-            "a | b |  | Ready\n  c |  |  | Ready\n".replace("  c", "  c")
-        );
+        assert_eq!(show(&got, 0), "a | b |  | Ready\n  c |  |  | Ready\n");
         assert_eq!(items_in(FORMAT).unwrap()[0].items.len(), 1);
     }
 }

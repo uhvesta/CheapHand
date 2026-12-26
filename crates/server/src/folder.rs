@@ -30,6 +30,8 @@ pub(crate) enum Task {
     /// The saved sessions, with those that are open here and whether each is at work.
     List {
         cwd: String,
+        /// The chats of the todo tree's items.
+        items: Vec<Chat>,
         open: Vec<Here>,
     },
     /// The chats beside a session.
@@ -154,14 +156,15 @@ pub(crate) fn folder_of(cwd: &str) -> Result<PathBuf, RpcError> {
 
 pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
     Ok(match t {
-        Task::List { cwd, open } => {
-            let fits =
-                |s: &SessionInfo| cwd.is_empty() || s.cwd == Path::new(&cwd) || s.damaged.is_some();
-            json_of(list(home, list_sessions(home), fits, &open))
+        Task::List { cwd, items, open } => {
+            let hidden = |s: &SessionInfo| items.iter().any(|c| c.session == s.id && !c.listed);
+            let here = |s: &SessionInfo| cwd.is_empty() || s.cwd == Path::new(&cwd);
+            let fits = |s: &SessionInfo| (here(s) || s.damaged.is_some()) && !hidden(s);
+            json_of(list(home, list_sessions(home), fits, &open, &items))
         }
         Task::Beside { main, open } => {
             let fits = |s: &SessionInfo| s.origin.from == main;
-            json_of(list(home, sessions_beside(home), fits, &open))
+            json_of(list(home, sessions_beside(home), fits, &open, &[]))
         }
         Task::About {
             session,
@@ -259,12 +262,21 @@ pub(crate) struct Here {
     pub failed: bool,
 }
 
+/// The chat of an item in the todo tree.
+pub(crate) struct Chat {
+    pub session: String,
+    pub item: u64,
+    /// It is to be in the list.
+    pub listed: bool,
+}
+
 /// Those of these sessions that fit.
 fn list(
     home: &Path,
     all: Vec<SessionInfo>,
     fits: impl Fn(&SessionInfo) -> bool,
     open: &[Here],
+    items: &[Chat],
 ) -> SessionList {
     let now = now_ms();
     let rewound = all.iter().filter(|s| s.origin.how == "rewind");
@@ -287,6 +299,9 @@ fn list(
             asks: here.is_some_and(|h| h.asks),
             failed: here.is_some_and(|h| h.failed),
             about: load_about(home, &s.id),
+            todo: { items.iter() }
+                .find(|c| c.session == s.id)
+                .map_or(0, |c| c.item),
             id: s.id,
             ..SessionEntry::default()
         }

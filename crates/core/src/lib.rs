@@ -68,7 +68,9 @@ pub use sending::{SENDS, is_rb_submit, rb_reviews, send_review, sends_of, take_s
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};
-pub use spaces::{drop_empty_space, losses, make_space, remove_space, space_of, spaces_left};
+pub use spaces::{
+    drop_empty_space, losses, make_space, remove_space, space_at, space_of, spaces_left,
+};
 pub use store::{
     Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
     put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
