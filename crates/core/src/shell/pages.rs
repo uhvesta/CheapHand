@@ -30,7 +30,7 @@ pub(crate) fn is_page(text: &str, dir: &Path) -> bool {
     dir.is_absolute()
         && path == dir.join(&*rest).as_path()
         && text.len() == dir.as_os_str().len() + 1 + rest.len()
-        && (rest == "said.md" || pill.or(paste).is_some_and(named))
+        && (matches!(&*rest, "said.md" | "above.md") || pill.or(paste).is_some_and(named))
         && dir
             .canonicalize()
             .is_ok_and(|d| path.canonicalize().is_ok_and(|p| p == d.join(&*rest)))

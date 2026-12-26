@@ -2,13 +2,13 @@
 //! what was said in it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
     Start, conversation_path, keep_draft, load_session, put_beside, said_path, sessions_beside,
     told_in,
 };
-use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError, item_named};
+use cheaphand_protocol::{Command, IntentTo, OpenSession, RpcError};
 
 use crate::hub::Hub;
 
@@ -167,15 +167,13 @@ impl Hub {
     /// Writes down what was said in the session for the chat `id` beside it, which is about to be
     /// asked something.
     pub(crate) fn write_said(&self, id: &str) {
-        let Some((main, _)) = self.live.get(id).and_then(|l| l.beside.as_ref()) else {
-            return;
-        };
-        let from = item_named(main).map(|item| self.write_item(id, item));
-        let main = from.as_ref().unwrap_or(main);
-        if main.is_empty() {
-            return;
+        if let Some((main, _)) = self.live.get(id).and_then(|l| l.beside.as_ref()) {
+            self.write_down_to(main, said_path(&self.s.home, id));
         }
-        let at = said_path(&self.s.home, id);
+    }
+
+    /// Writes what was said in the session `main` to a file for another one.
+    pub(crate) fn write_down_to(&self, main: &str, at: PathBuf) {
         if let Some(dir) = at.parent() {
             let _ = fs::create_dir_all(dir);
         }

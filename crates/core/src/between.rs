@@ -25,19 +25,8 @@ pub struct Errand {
     pub permissions: Permissions,
     /// The rules of the session that asks which let less happen.
     pub rules: Vec<Rule>,
-    /// In place of all that: what it says of its item of the todo tree, as the model wrote it.
-    pub todo: Option<Value>,
-}
-
-/// What a session is for in the todo tree.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum ForItem {
-    #[default]
-    Nothing,
-    /// It works on an item.
-    Work,
-    /// An item is planned in it.
-    Plan,
+    /// In place of all that: how far it is with its own intent, as the model wrote it.
+    pub progress: Option<Value>,
 }
 
 /// What a session hears from others.
@@ -52,6 +41,8 @@ pub enum Word {
     },
     /// Something about its work changed, which it is told with the next message.
     Heard { text: String },
+    /// What came of something that it did a moment ago. It is told at the next step.
+    Came { text: String },
     /// A message that another session's agent sent.
     Told {
         session: String,

@@ -2,10 +2,10 @@
 //! in flight and the user, and what to do about it comes out as [`Fx`]. It starts no process and
 //! waits for nothing, so tests drive it with plain data.
 
+mod aim;
 mod drive;
 mod events;
 mod intent;
-mod item;
 mod login;
 mod own;
 mod pastes;
@@ -24,12 +24,12 @@ use cheaphand_protocol::{
 };
 use serde_json::{Value, json};
 
+pub use aim::{BEGUN, DRAFT, above_path, aim_path};
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model};
 pub(crate) use intent::{Beside, intent_skill};
 pub use intent::{keep_draft, said_path};
-pub use item::item_path;
 use login::Login;
 pub(crate) use own::{load_own, save_own};
 use permit::Pending;
@@ -37,7 +37,7 @@ use pills::Put;
 pub(crate) use pills::{START, Want};
 use swap::{Moving, Stage, Withheld};
 
-use crate::between::{ForItem, find_session, from_other};
+use crate::between::{find_session, from_other};
 use crate::config::expand_home;
 use crate::filetools::FileCall;
 use crate::json::Json;
@@ -252,8 +252,8 @@ pub(crate) struct Fx {
     pub sizes: Option<Sizes>,
     pub jobs: Vec<JobSpec>,
     pub agents: Vec<AgentSpec>,
-    /// What is said of the item of the todo tree: the call, and its arguments.
-    pub items: Vec<(String, Value)>,
+    /// How far the agent says that it is with its intent: the call, and its arguments.
+    pub progress: Vec<(String, Value)>,
     /// What requests took, to be written down.
     pub charges: Vec<Charge>,
     pub judge: Vec<JudgeSpec>,
@@ -332,8 +332,8 @@ pub(crate) struct CoreOptions {
     pub questions: bool,
     /// The tool `agent` can start sessions too.
     pub sessions: bool,
-    /// What the session is for in the todo tree.
-    pub item: ForItem,
+    /// The session has an intent in the tree of them.
+    pub intent: bool,
     /// It works for another agent.
     pub child: bool,
     /// The models come from a provider with the user's own key.
@@ -623,7 +623,9 @@ impl Core {
         let o = &self.opts;
         self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
         self.tools.sessions = o.sessions;
-        self.tools.serve(o.item);
+        if o.intent {
+            self.tools.serve();
+        }
         if o.free_effort && !p.effort.is_empty() {
             self.effort.clone_from(&p.effort);
         }
@@ -952,6 +954,16 @@ impl Core {
                 title,
                 text,
             };
+        }
+    }
+
+    /// What came of something that the agent did: it hears of it at its next step, or else with the
+    /// next message.
+    pub fn came(&mut self, text: String, fx: &mut Fx) {
+        if self.running && !self.compacting && !self.stopping && self.stage == Stage::None {
+            self.deliver(aside(&text), fx);
+        } else {
+            self.learn(text);
         }
     }
 
@@ -1294,7 +1306,7 @@ impl Core {
                 });
             }
             Doer::Ask => return self.ask_user(call, args, fx),
-            Doer::Item => return fx.items.push((call, args.clone())),
+            Doer::Progress => return fx.progress.push((call, args.clone())),
             Doer::File => match self.file_call(name, args) {
                 Err(why) => return self.refused(call, why, fx),
                 Ok(f) => {

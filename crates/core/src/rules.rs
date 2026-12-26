@@ -732,13 +732,14 @@ mod tests {
     }
 
     #[test]
-    fn a_review_is_sent_without_a_question() {
+    fn what_is_left_for_the_user_needs_no_question() {
         let r = Rules::default();
         for c in [
             "cheaphand review",
             "cheaphand review --title \"Take the coupon off once\"",
             "cd api && cheaphand review --title='It`s' --base develop",
             "cheaphand review --title x --body - <<'EOF'\nWhy `x` is $1.\n\n- one\nEOF",
+            "cheaphand intents lay - <<'EOF'\n{\"title\": \"a `b` $c\"}\nEOF",
         ] {
             assert_eq!(bash(&r, Permissions::Ask, c), Judgement::Run, "{c}");
         }
@@ -751,6 +752,9 @@ mod tests {
             "cheaphand review --title x > /etc/x",
             "cheaphand review --title x; rm -rf x",
             "cheaphand config set permissions all",
+            "cheaphand intents",
+            "cheaphand intents lay x",
+            "cheaphand intents lay - > /etc/x",
         ] {
             assert!(asks(&bash(&r, Permissions::Ask, c)), "{c}");
         }

@@ -104,12 +104,12 @@ fn name_of(title: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// Makes a folder for an item of the todo tree, named by its title, in the folder of the item above
-/// it if there is one. Those that are `taken` belong to other items, though they may be gone.
+/// Makes a folder for a session with an intent, named by its title, in the folder of the one above it
+/// if that has one of its own. Those that are `taken` belong to others, though they may be gone.
 ///
 /// # Errors
 /// If there can't be one.
-pub fn make_item_space(
+pub fn make_named_space(
     home: &Path,
     above: Option<&Path>,
     title: &str,
@@ -117,7 +117,7 @@ pub fn make_item_space(
 ) -> io::Result<PathBuf> {
     let name = match (name_of(title), above) {
         (n, None) if n.is_empty() => return make_space(home),
-        (n, _) if n.is_empty() => "item".to_owned(),
+        (n, _) if n.is_empty() => "piece".to_owned(),
         (n, _) => n,
     };
     let all = above.map_or_else(|| spaces(home), Path::to_owned);

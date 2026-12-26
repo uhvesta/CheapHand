@@ -28,21 +28,21 @@ impl Engine {
             mode: core.mode,
             permissions: core.permissions,
             rules: core.rules.list().into_iter().filter(less).collect(),
-            todo: None,
+            progress: None,
         };
         self.errands.push(spec);
         let _ = self.wants.send(e);
     }
 
-    /// Passes on what the agent says of its item of the todo tree.
-    pub(super) fn say_of_item(&mut self, call: String, said: Value) {
+    /// Passes on how far the agent says it is with its intent.
+    pub(super) fn say_progress(&mut self, call: String, said: Value) {
         self.errands.push(AgentSpec {
             call: call.clone(),
             ..AgentSpec::default()
         });
         let _ = self.wants.send(Errand {
             call,
-            todo: Some(said),
+            progress: Some(said),
             ..Errand::default()
         });
     }
@@ -79,6 +79,9 @@ impl Engine {
                 if !self.core.title.is_empty() {
                     self.save();
                 }
+            }
+            Word::Came { text } => {
+                self.with_core(|c, _, fx| c.came(text, fx)).await;
             }
             Word::Told {
                 session,

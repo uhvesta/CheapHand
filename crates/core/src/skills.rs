@@ -60,11 +60,12 @@ pub(crate) const OWN: &str = "own";
 pub(crate) const INTENT: &str = "intent";
 pub(crate) const INTENT_TEXT: &str = include_str!("../skills/intent/SKILL.md");
 /// The skills that come with the program.
-const COME: [(&str, &str); 2] = [
+const COME: [(&str, &str); 3] = [
     (
         "send-review",
         include_str!("../skills/send-review/SKILL.md"),
     ),
+    ("intents", include_str!("../skills/intents/SKILL.md")),
     (INTENT, INTENT_TEXT),
 ];
 /// Beside such a skill, what it said when it was written there.

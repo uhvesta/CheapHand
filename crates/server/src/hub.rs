@@ -13,8 +13,7 @@ use cheaphand_core::{
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
     About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened, PROTOCOL,
-    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, item_named, pull_of, read_frame,
-    reply_line,
+    PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of, read_frame, reply_line,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -26,6 +25,7 @@ use tokio::time::{Instant, interval, sleep_until, timeout_at};
 use crate::Serving;
 use crate::beside::beside_of;
 use crate::folder::{KindChange, Task, folder_of, put_file, work};
+use crate::intents::{Keeper, Wait};
 use crate::live::Live;
 use crate::names::Names;
 use crate::notes::Notes;
@@ -34,7 +34,6 @@ use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
 use crate::questions::Question;
 use crate::shells::Shells;
-use crate::todo::{Keeper, Wait};
 use crate::tree::{self, lost_with};
 
 /// How long a server that may leave waits for a client.
@@ -99,6 +98,8 @@ pub(crate) enum Note {
     Rb(FromRb),
     /// Work elsewhere changed what the list of sessions says.
     Changed,
+    /// And this where sessions stand in the tree, or whether they are still there.
+    Moved,
     /// And this what a setting is.
     Set,
     /// A shell of the user's wrote something, or is over.
@@ -120,8 +121,8 @@ pub(crate) struct Hub {
     pub(crate) held: Vec<(String, Errand)>,
     /// Questions that wait, each with the session that asks.
     pub(crate) asks: HashMap<String, String>,
-    /// The todo tree, and all that is asked in any session.
-    pub(crate) todo: Keeper,
+    /// The intents of sessions, and all that is asked in any session.
+    pub(crate) intents: Keeper,
     pub(crate) waits: Vec<Wait>,
     pub(crate) shells: Shells,
     pub(crate) pulls: Pulls,
@@ -178,7 +179,7 @@ pub(crate) async fn run(
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
     let mut h = Hub {
-        todo: Keeper::load(&s.home, env.clone()),
+        intents: Keeper::load(&s.home, env.clone()),
         waits: Vec::new(),
         env,
         s,
@@ -290,7 +291,12 @@ impl Hub {
                 }
             }
             Note::Changed => {
-                self.todo.news = true;
+                self.intents.news = true;
+                self.announce();
+            }
+            Note::Moved => {
+                self.intents.refresh();
+                self.settle_intents();
                 self.announce();
             }
             Note::Took { session, any, says } => self.took(&session, any, says),
@@ -343,7 +349,7 @@ impl Hub {
                 self.mind_notes(&session, &h);
                 self.mind_questions(&session, &h);
                 self.mind_reviews(&session, &h);
-                self.mind_todo(&session, &h);
+                self.mind_intents(&session, &h);
                 if shows {
                     self.announce();
                 }
@@ -416,15 +422,15 @@ impl Hub {
         self.peers.values().any(|p| p.looks == session)
     }
 
-    /// Goes on with the todo tree, and tells those who show it when it isn't what it was.
+    /// Goes on with the intents, and tells those who show them when they aren't what they were.
     fn mind_tree(&mut self) {
         if self.stopping {
             return;
         }
-        self.drive_todo();
-        if std::mem::take(&mut self.todo.news) {
-            let line: Arc<str> = event_line("", &Event::Todo.into()).into();
-            self.peers.retain(|_, p| !p.todos || p.send(&line));
+        self.drive_intents();
+        if std::mem::take(&mut self.intents.news) {
+            let line: Arc<str> = event_line("", &Event::Intents.into()).into();
+            self.peers.retain(|_, p| !p.intents || p.send(&line));
         }
     }
 
@@ -432,10 +438,10 @@ impl Hub {
         self.stopping
     }
 
-    /// Whoever asked for the todo tree hears when it is different.
-    pub(crate) fn tell_of_todo(&mut self, peer: u64) {
+    /// Whoever asked for the intents hears when they are different.
+    pub(crate) fn tell_of_intents(&mut self, peer: u64) {
         if let Some(p) = self.peers.get_mut(&peer) {
-            p.todos = true;
+            p.intents = true;
         }
     }
 
@@ -455,7 +461,7 @@ impl Hub {
             return;
         }
         // What it waits for is only in the inbox of those who don't see it.
-        self.todo.news = true;
+        self.intents.news = true;
     }
 
     /// Tells those who show the list of sessions that it isn't what it was.
@@ -621,7 +627,6 @@ impl Hub {
                     cwd: text("cwd"),
                     elsewhere: p["elsewhere"] == true,
                     open: open.map(|(i, l)| self.here(i, l)).collect(),
-                    items: self.item_sessions(),
                 }
             }
             "session.delete" => {
@@ -764,8 +769,8 @@ impl Hub {
                 self.reply(peer, id, Ok(r));
                 return Ok(());
             }
-            _ if method.starts_with("todo.") => {
-                return self.in_todo(peer, id, &method["todo.".len()..], p);
+            _ if method.starts_with("intents.") => {
+                return self.in_intents(peer, id, &method["intents.".len()..], p);
             }
             _ if method.starts_with("shell.") => {
                 return self.in_shell(peer, id, &method["shell.".len()..], &p);
@@ -818,7 +823,7 @@ impl Hub {
                 })
             });
             c.to.send(&reply_of(&c.id, r.map(|()| json!({}))).into());
-            let _ = notes.send(Note::Changed);
+            let _ = notes.send(Note::Moved);
         });
     }
 
@@ -908,7 +913,7 @@ impl Hub {
                 return;
             }
             p.send(&reply_of(&id, r).into());
-            let _ = notes.send(Note::Changed);
+            let _ = notes.send(Note::Moved);
         });
         Ok(())
     }
@@ -928,6 +933,13 @@ impl Hub {
             t,
             Task::About { .. } | Task::Archive { .. } | Task::Pull { .. }
         );
+        let moves = matches!(
+            t,
+            Task::About {
+                change: AboutChange::Move { .. } | AboutChange::Stand { .. },
+                ..
+            } | Task::Archive { .. }
+        );
         // How a pull request stands is asked for once it is attached.
         let attached = match &t {
             Task::About {
@@ -944,7 +956,9 @@ impl Hub {
             if !id.is_null() {
                 p.send(&reply_of(&id, r).into());
             }
-            if changes && done {
+            if moves && done {
+                let _ = notes.send(Note::Moved);
+            } else if changes && done {
                 let _ = notes.send(Note::Changed);
             }
             if sets && done {
@@ -1016,6 +1030,12 @@ impl Hub {
                     },
                     message: e.to_string(),
                 })?;
+                if let Command::Intent { to, text } = &c
+                    && self.takes_intent(&session, *to, text)
+                {
+                    self.reply(peer, id, Ok(json!({})));
+                    return Ok(());
+                }
                 if matches!(c, Command::Prompt { .. } | Command::Run { .. }) {
                     self.write_said(&session);
                     self.before_message(&session);
@@ -1045,13 +1065,7 @@ impl Hub {
         if !o.beside.is_empty() {
             self.take_along(&o.beside);
         }
-        let wanted = self
-            .item_session(o)
-            .and_then(|o| match item_named(&o.beside) {
-                Some(item) => self.plan_of(item, o),
-                None => self.beside(o),
-            });
-        let o = match wanted {
+        let o = match self.beside(o) {
             Ok(o) => o,
             Err(e) => return self.reply(peer, &id, Err(e)),
         };
@@ -1096,9 +1110,6 @@ impl Hub {
     ) {
         let made = pull.is_some();
         let started = self.start(&o).and_then(|mut s| {
-            if o.item != 0 && o.resume.is_empty() {
-                self.begin_item(o.item, &mut s);
-            }
             if let Some(p) = &pull {
                 s.title.clone_from(&p.title);
                 s.hears = pulls::line_of(p);
@@ -1112,9 +1123,6 @@ impl Hub {
         });
         match started {
             Ok(session) => {
-                if o.item != 0 && o.resume.is_empty() {
-                    self.works_on(o.item, &session);
-                }
                 if o.resume.is_empty() && (pull.is_some() || !o.parent.is_empty()) {
                     let mut about = About {
                         parent: o.parent.clone(),
@@ -1146,7 +1154,7 @@ impl Hub {
 
     /// Starts a session and passes on what comes from it.
     pub(crate) fn launch(&mut self, mut s: Start) -> Result<String, RpcError> {
-        s.item |= self.is_of_item(&s.resume);
+        s.intent = self.has_intent(&s.resume);
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
         let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
@@ -1248,6 +1256,7 @@ impl Hub {
         let cwd = if o.resume.is_empty() {
             self.folder_for(o)?
         } else {
+            self.house(&o.resume)?;
             let known = cheaphand_core::load_session(&self.s.home, &o.resume);
             let cwd = known
                 .ok_or_else(|| RpcError::failed(format!("There is no session {}.", o.resume)))?
@@ -1300,7 +1309,7 @@ impl Hub {
             most_credits: o.most_credits,
             unattended: o.unattended,
             copilot: false,
-            item: false,
+            intent: false,
         })
     }
 }

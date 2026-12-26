@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cheaphand_protocol::{About, AgentMode, Permissions, Rule};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::config::write_whole;
 
@@ -171,6 +172,45 @@ pub(crate) fn save_session(home: &Path, s: &SessionInfo) -> io::Result<()> {
     write_whole(&at, &serde_json::to_string(s)?)
 }
 
+/// Writes down a new session that nobody has opened yet, and gives its id. Its agent hears `hears`
+/// with the first message.
+pub fn write_session(home: &Path, title: &str, cwd: &Path, hears: &str) -> io::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    let now = now_ms();
+    let s = SessionInfo {
+        id: id.clone(),
+        title: title.to_owned(),
+        named: !title.is_empty(),
+        cwd: cwd.to_owned(),
+        hears: hears.to_owned(),
+        used: now,
+        created: now,
+        ..SessionInfo::default()
+    };
+    save_session(home, &s).map(|()| id)
+}
+
+/// Changes the record of a session that isn't open: an open one writes its own.
+pub fn edit_session(
+    home: &Path,
+    id: &str,
+    change: impl FnOnce(&mut SessionInfo),
+) -> io::Result<()> {
+    let Some(mut s) = load_session(home, id) else {
+        return Ok(());
+    };
+    change(&mut s);
+    save_session(home, &s)
+}
+
+/// Takes away the record of a session that nobody has opened yet.
+pub fn drop_session(home: &Path, id: &str) -> io::Result<()> {
+    match load_session(home, id) {
+        Some(s) if !s.hears.is_empty() => forget_session(home, id),
+        _ => Ok(()),
+    }
+}
+
 pub fn load_session(home: &Path, id: &str) -> Option<SessionInfo> {
     // An id is a name in that folder and never a way out of it.
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
@@ -279,11 +319,11 @@ pub fn sessions_beside(home: &Path) -> Vec<SessionInfo> {
 
 /// Has a chat stand beside another session than it did.
 pub fn put_beside(home: &Path, id: &str, main: &str) -> io::Result<()> {
-    let Some(mut s) = load_session(home, id).filter(|s| s.origin.is_beside()) else {
-        return Ok(());
-    };
-    main.clone_into(&mut s.origin.from);
-    save_session(home, &s)
+    edit_session(home, id, |s| {
+        if s.origin.is_beside() {
+            main.clone_into(&mut s.origin.from);
+        }
+    })
 }
 
 fn all_sessions(home: &Path) -> Vec<SessionInfo> {

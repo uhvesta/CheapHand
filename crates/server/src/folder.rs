@@ -15,14 +15,14 @@ use cheaphand_core::{
     remove_kind, review, sessions_beside, set_kind, set_setting,
 };
 use cheaphand_protocol::{
-    AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
-    Todo, Waiting,
+    AboutChange, FolderFiles, FolderInfo, Happened, Intents, Kept, RpcError, SessionEntry,
+    SessionList, Waiting,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::intents::whole;
 use crate::names::Names;
-use crate::todo::whole;
 use crate::{files, plugins, pulls, reviews, tree};
 
 /// The folder in cheaphand's own for files that clients send.
@@ -58,12 +58,10 @@ pub(crate) enum Task {
         /// Those that other programs keep too.
         elsewhere: bool,
         open: Vec<Here>,
-        /// Those that work on items of the todo tree.
-        items: Vec<(String, u64)>,
     },
-    /// The todo tree, and what waits in open sessions.
-    Todo {
-        todo: Todo,
+    /// The intents, and what waits in open sessions.
+    Intents {
+        all: Intents,
         inbox: Vec<Waiting>,
     },
     /// The chats beside a session.
@@ -192,7 +190,6 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             cwd,
             elsewhere,
             open,
-            items,
         } => {
             let within = |at: &Path| cwd.is_empty() || at == Path::new(&cwd);
             let fits = |s: &SessionInfo| within(&s.cwd) || s.damaged.is_some();
@@ -202,7 +199,7 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             } else {
                 Default::default()
             };
-            let mut l = list(home, known, fits, &open, &items);
+            let mut l = list(home, known, fits, &open);
             let now = now_ms();
             let others = others.into_iter().filter(|f| within(&f.cwd));
             l.sessions.extend(others.map(|f| SessionEntry {
@@ -219,10 +216,10 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
             l.unreadable = unreadable;
             json_of(l)
         }
-        Task::Todo { todo, inbox } => json_of(whole(home, todo, inbox)),
+        Task::Intents { all, inbox } => json_of(whole(home, all, inbox)),
         Task::Beside { main, open } => {
             let fits = |s: &SessionInfo| s.origin.from == main;
-            json_of(list(home, sessions_beside(home), fits, &open, &[]))
+            json_of(list(home, sessions_beside(home), fits, &open))
         }
         Task::About {
             session,
@@ -342,7 +339,6 @@ fn list(
     all: Vec<SessionInfo>,
     fits: impl Fn(&SessionInfo) -> bool,
     open: &[Here],
-    items: &[(String, u64)],
 ) -> SessionList {
     let now = now_ms();
     let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
@@ -365,7 +361,6 @@ fn list(
             asks: here.is_some_and(|h| h.asks),
             failed: here.is_some_and(|h| h.failed),
             about: load_about(home, &s.id),
-            item: items.iter().find(|i| i.0 == s.id).map_or(0, |i| i.1),
             id: s.id,
             ..SessionEntry::default()
         }

@@ -1,13 +1,14 @@
 //! How an agent's change gets to its user for review: the command `cheaphand review` writes down what
 //! it is asked for in a folder of the session, and the server takes it from there. So it works in a
-//! sandbox as well, which the server can't be reached from.
+//! sandbox as well, which the server can't be reached from. What is laid out under
+//! a session goes the same way, with `cheaphand intents lay`.
 //!
-//! The skill that tells of it comes with the program.
+//! The skills that tell of them come with the program.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{About, Sent};
+use cheaphand_protocol::{About, Laid, Sent};
 
 use crate::checkout::{branch_at, count_changes, review};
 use crate::config::{Env, write_whole};
@@ -19,6 +20,9 @@ use crate::store::{ABOUT, now_ms, session_dir};
 pub const SENDS: &str = "CHEAPHAND_SENDS";
 
 const NAME: &str = "send-review";
+const TREE: &str = "intents";
+/// How the files end with what is laid out under a session.
+const TREES: &str = "tree";
 #[cfg(test)]
 const TEXT: &str = include_str!("../skills/send-review/SKILL.md");
 
@@ -116,14 +120,52 @@ pub fn send_review(
         del,
     };
     let text = serde_json::to_string(&sent).map_err(|e| e.to_string())?;
-    let name = format!("{}-{}.json", now_ms(), std::process::id());
-    fs::create_dir_all(to)
-        .and_then(|()| write_whole(&to.join(name), &text))
-        .map_err(|e| format!("It can't be sent: {e}"))?;
+    leave(to, "json", &text)?;
     let files = cheaphand_text::plural(files as usize, "file");
     Ok(format!(
         "Sent to the user for review: {files}, +{add} \u{2212}{del} against {into}."
     ))
+}
+
+/// Leaves what is to be laid out under the session in `to`. What comes back says it in a line.
+///
+/// # Errors
+/// Says to the agent what is wrong with it.
+pub fn send_tree(to: &Path, text: &str) -> Result<String, String> {
+    Laid::read(text).map_err(|e| format!("{e} The skill {TREE} says how it is written"))?;
+    leave(to, TREES, text)?;
+    Ok("Laid out. What came of it is told to you next.".to_owned())
+}
+
+fn leave(to: &Path, kind: &str, text: &str) -> Result<(), String> {
+    let name = format!("{}-{}.{kind}", now_ms(), std::process::id());
+    fs::create_dir_all(to)
+        .and_then(|()| write_whole(&to.join(name), text))
+        .map_err(|e| format!("It can't be sent: {e}"))
+}
+
+/// What was left to be laid out under a session, the oldest first. It is gone from there then.
+pub fn take_trees(from: &Path) -> Vec<Vec<Laid>> {
+    let mut out = Vec::new();
+    for p in left_in(from, TREES) {
+        let read = fs::read_to_string(&p).ok();
+        let read = read.and_then(|t| Laid::read(&t).ok());
+        took_send(&p, read.is_some());
+        out.extend(read);
+    }
+    out
+}
+
+fn left_in(from: &Path, kind: &str) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = fs::read_dir(from)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == kind))
+        .collect();
+    all.sort();
+    all
 }
 
 /// Whether the review that this brings up to date has a description. `to` is in the folder where that
@@ -157,21 +199,13 @@ fn base_ref(at: &Path, base: &str) -> String {
 /// What was left in a session's folder, the oldest first: each with its file, which stays until
 /// [`took_send`] takes it away.
 pub fn read_sends(from: &Path) -> Vec<(PathBuf, Option<Sent>)> {
-    let mut all: Vec<PathBuf> = fs::read_dir(from)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .collect();
-    all.sort();
     let read = |p: PathBuf| {
         let sent = fs::read(&p).ok();
         let sent = sent.and_then(|s| serde_json::from_slice::<Sent>(&s).ok());
         let fits = sent.filter(|s| Path::new(&s.root).is_absolute());
         (p, fits)
     };
-    all.into_iter().map(read).collect()
+    left_in(from, "json").into_iter().map(read).collect()
 }
 
 /// The file has been dealt with. One that couldn't be read is kept beside the others, by another

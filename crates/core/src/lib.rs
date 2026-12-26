@@ -45,7 +45,7 @@ mod trust;
 mod turns;
 mod worktree;
 
-pub use crate::core::{item_path, keep_draft, said_path};
+pub use crate::core::{BEGUN, DRAFT, above_path, aim_path, keep_draft, said_path};
 pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use checkout::{checkouts, count_changes, review, whereabouts};
@@ -76,15 +76,16 @@ pub use review_base::{
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;
-pub use sending::{SENDS, read_sends, send_review, sends_of, took_send};
+pub use sending::{SENDS, read_sends, send_review, send_tree, sends_of, take_trees, took_send};
 pub use settings::{SettingError, describe as describe_settings, set as set_setting};
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};
 pub use spaces::{
-    drop_empty_space, losses, make_item_space, make_space, remove_space, space_of, spaces_left,
+    drop_empty_space, losses, make_named_space, make_space, remove_space, space_of, spaces_left,
 };
 pub use store::{
-    Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,
-    put_beside, save_about, session_dir, sessions_beside, sweep_output, time_of,
+    Origin, SessionInfo, drop_session, edit_session, list_sessions, load_about, load_session,
+    log_path, now_ms, open_log, put_beside, save_about, session_dir, sessions_beside, sweep_output,
+    time_of, write_session,
 };
 pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};

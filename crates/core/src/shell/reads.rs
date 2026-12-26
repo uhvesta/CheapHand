@@ -517,8 +517,12 @@ pub(crate) fn only_looks(s: &Script, here: Here<'_>) -> bool {
     r.settled() && !s.commands.is_empty() && s.commands.iter().all(|c| r.command(c))
 }
 
-/// Whether the words after `cheaphand` send a change to the user to be reviewed, and no more.
-fn sends_review(words: &[&str]) -> bool {
+/// Whether the words after `cheaphand` leave something for the user, and no more: a change to be
+/// reviewed, or drafts under its session.
+fn sends(words: &[&str]) -> bool {
+    if matches!(words, ["intents", "lay", "-"]) {
+        return true;
+    }
     let Some((&"review", mut rest)) = words.split_first() else {
         return false;
     };
@@ -1221,7 +1225,7 @@ impl<'a> Reader<'a> {
             "xargs" => self.xargs_reads(args, c),
             "git" => self.may_ask_git() && git_reads(args),
             // It only shows the user what is changed, and what they are told of it.
-            "cheaphand" => sends_review(&texts),
+            "cheaphand" => sends(&texts),
             "gh" => gh_reads(&texts),
             _ => false,
         }

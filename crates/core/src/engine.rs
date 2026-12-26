@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, Happened, Keep, Permissions, Tally, Verdict, Way,
-    item_named,
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
@@ -30,7 +29,7 @@ use self::files::Files;
 use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
-use crate::between::{Errand, ForItem, Word};
+use crate::between::{Errand, Word};
 use crate::config::{Config, Env, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
@@ -113,15 +112,15 @@ pub struct Start {
     pub title: String,
     pub hears: String,
     /// The kind of a chat beside the session `maker`, such as `side` or `intent`. One that is resumed
-    /// knows. An item of the todo tree is planned in one beside `item-5`.
+    /// knows.
     pub side: String,
     /// It is asked about one thing, which its first message says, so it hears less of that session.
     pub brief: bool,
     /// The folder with what it is about, where it doesn't work in that itself. One that is resumed
     /// knows.
     pub about: PathBuf,
-    /// It works on an item of the todo tree.
-    pub item: bool,
+    /// It has an intent in the tree of them.
+    pub intent: bool,
 }
 
 /// The session can't start; the text says what to do about it.
@@ -316,6 +315,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         sandbox::available().map_err(|why| CantStart(format!("Commands can't be kept in a sandbox: {why}. Set \"sandbox\" to false in {config} to go without one.")))?;
     }
     let old = known.clone().unwrap_or_default();
+    // One that is only written down so far begins like any other.
+    let fresh = known.is_none() || !old.hears.is_empty() && old.profile.is_empty();
     kit.notes.extend(old.damage());
     if old.origin.is_beside() {
         s.side.clone_from(&old.origin.how);
@@ -425,7 +426,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let mut profiles = kit.profiles.clone();
     // What a session began with it keeps, unless told otherwise.
     let kept = match (&known, old.profile.as_str()) {
-        (Some(_), "") => FIRST,
+        (Some(_), "") if !fresh => FIRST,
         (_, name) => name,
     };
     let kept = if s.profile.is_empty() {
@@ -461,7 +462,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         home: c.home.clone(),
         profiles: Arc::new(profiles),
         kind: kind_of_chat,
-        free_effort: known.is_none() && s.effort.is_empty(),
+        free_effort: fresh && s.effort.is_empty(),
         prompts: Arc::new(Prompts::gather(&c, &kit, &Facts::now())),
         role: of_kind(kind.as_ref()),
         bash_timeout: c.bash_timeout,
@@ -476,11 +477,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         agents: c.agents,
         sessions: s.sessions,
         questions: c.questions && !s.unattended,
-        item: match item_named(&s.maker) {
-            Some(_) if beside => ForItem::Plan,
-            _ if s.item => ForItem::Work,
-            _ => ForItem::Nothing,
-        },
+        intent: s.intent,
         child: false,
         own_provider: provider.is_some(),
         vision: c.provider.at("vision") != &Value::Bool(false),
@@ -495,7 +492,6 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     };
     // One in which nothing was said yet has nothing to be resumed.
     let begun = known.is_none() || old.hears.is_empty();
-    let planning = opts.item == ForItem::Plan;
     let mut core = Core::new(opts, id.clone(), !s.resume.is_empty() && begun);
     core.hears = [s.hears, old.hears.clone()].concat();
     core.model = model;
@@ -505,7 +501,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         core.wear(p);
     }
     core.title = [s.title, old.title.clone()].concat();
-    core.named = old.named || !core.hears.is_empty();
+    core.named = old.named || !core.hears.is_empty() && !core.title.is_empty();
     core.ground = Ground {
         cwd: s.cwd.clone(),
         about,
@@ -528,7 +524,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         core.beside = Some(Beside {
             main: s.maker.clone(),
             title: main.title,
-            intent: s.side == "intent" && !planning,
+            intent: s.side == "intent",
             brief: s.brief,
         });
     } else if known.is_some() {
@@ -564,10 +560,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     for r in &old.rules {
         let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
     }
-    core.begin_in(
-        s.mode
-            .unwrap_or(if known.is_some() { old.mode } else { c.mode }),
-    );
+    core.begin_in(s.mode.unwrap_or(if fresh { c.mode } else { old.mode }));
     core.own = load_own(&c.home, &s.resume);
     if !old.goal.is_empty() {
         core.recall_goal(old.goal.clone());
@@ -588,10 +581,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     if ledger.is_none() && old.origin.how == FROM_CLI {
         core.learn(TOLD.to_owned());
     }
-    core.recall_usage(match (ledger, &known) {
-        (Some(l), _) => l,
-        (None, known) => Ledger {
-            partly: known.is_some(),
+    core.recall_usage(match ledger {
+        Some(l) => l,
+        None => Ledger {
+            partly: !fresh,
             ..Ledger::default()
         },
     });
@@ -720,6 +713,8 @@ impl Engine {
                     Wanted::Permit { id, back } => self.permits.asked(who, id, back),
                 },
                 Some(m) = inbox.recv() => self.take(m).await,
+                // What it is to know before a message comes before that.
+                Some(w) = words.recv() => self.word(w).await,
                 c = commands.recv() => match c {
                     Some(c) => {
                         // For these, all that was put aside is read again.
@@ -731,7 +726,6 @@ impl Engine {
                     }
                     None => break,
                 },
-                Some(w) = words.recv() => self.word(w).await,
                 () = tokio::time::sleep_until(pieces.unwrap_or(self.from)), if pieces.is_some() => self.tell_pieces(),
                 () = tokio::time::sleep_until(due.unwrap_or(self.from)), if due.is_some() => self.with_core(|c, now, fx| c.timer(now, fx)).await,
                 () = self.runtime.ended() => {
@@ -857,11 +851,13 @@ impl Engine {
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
-                let text = if name == INTENT && self.core.beside.is_some() {
+                let text = if name == INTENT
+                    && (self.core.beside.is_some() || self.core.opts.intent)
+                {
                     // One that is switched off is started by nobody but its user, as here.
                     let mut all = self.kit.skills.iter().chain(&self.kit.skills_off);
                     let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
-                    intent_skill(file, &args, self.core.item())
+                    intent_skill(file, &args, self.core.opts.intent)
                 } else {
                     let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));
@@ -1149,8 +1145,8 @@ impl Engine {
                 Box::pin(self.start_job(who, spec)).await;
             }
         }
-        for (call, said) in fx.items {
-            self.say_of_item(call, said);
+        for (call, said) in fx.progress {
+            self.say_progress(call, said);
         }
         for spec in fx.agents {
             Box::pin(self.start_sub(who, spec)).await;

@@ -8,7 +8,7 @@ use thiserror::Error;
 use crate::Happened;
 
 /// The generation of the methods and events. It changes when an older client would misread them.
-pub const PROTOCOL: u64 = 2;
+pub const PROTOCOL: u64 = 3;
 
 /// Where the server of this cheaphand folder listens.
 pub fn socket_path(home: &Path) -> PathBuf {

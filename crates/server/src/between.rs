@@ -60,6 +60,7 @@ impl Hub {
                 self.write_down(session);
             }
             Event::Intent { draft, .. } if h.agent.is_none() && !draft.is_empty() => {
+                self.fill_in(session, draft);
                 self.pass_draft(session, draft);
             }
             _ => {}
@@ -89,8 +90,8 @@ impl Hub {
             // It still writes its files.
             return self.held.push((by.to_owned(), e));
         }
-        let done = match (e.todo.take(), e.to.is_empty(), e.text.trim().is_empty()) {
-            (Some(said), ..) => self.said_of_item(by, said).map(|t| (t, None)),
+        let done = match (e.progress.take(), e.to.is_empty(), e.text.trim().is_empty()) {
+            (Some(said), ..) => self.progress(by, said).map(|t| (t, None)),
             (_, true, _) => self.begin(by, e),
             (_, _, true) => self.read(&e.to).map(|t| (t, None)),
             _ => self.pass_on(by, e).map(|t| (t, None)),

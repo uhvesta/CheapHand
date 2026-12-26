@@ -5,13 +5,13 @@ mod about;
 mod api;
 mod command;
 mod event;
+mod intents;
 mod kinds;
 pub mod link;
 mod modes;
 mod notes;
 mod setting;
 mod spending;
-mod todo;
 mod wire;
 
 pub use about::{
@@ -29,6 +29,10 @@ pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
     Rule, Schedule, TaskInfo, Way,
 };
+pub use intents::{
+    Intent, IntentChange, Intents, Laid, Lot, NewIntent, Stage, Step, StepState, Waiting, Why,
+    WhyKind, parts_of,
+};
 pub use kinds::{KindView, KindsView, ToolView};
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use notes::{
@@ -37,10 +41,6 @@ pub use notes::{
 };
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use spending::{AgentUse, ModelUse, Parts, SessionUse, Spending, Tally};
-pub use todo::{
-    Item, ItemChange, NewItem, Proposal, Proposed, Stage, Step, StepState, Todo, Waiting, Why,
-    WhyKind, item_name, item_named,
-};
 pub use wire::{
     Frame, Lines, PROTOCOL, RpcError, event_line, fault_line, read_frame, reply_line, request_line,
     socket_path,

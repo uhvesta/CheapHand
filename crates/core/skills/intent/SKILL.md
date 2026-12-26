@@ -22,6 +22,4 @@ These lines, in this order:
 - Don't look further now. Only make sure that a path you name is right.
 - If it isn't clear yet what is wanted, write no spec. Say in a sentence what is missing.
 
-For an item of the todo tree, Done when is its outcome. Where the work is more than one agent should do at once, propose the smaller items that it falls into, in the order to do them, each with an outcome that can be checked by itself.
-
 Before the spec, say in a sentence what is still open or what you changed. Don't repeat the rest.

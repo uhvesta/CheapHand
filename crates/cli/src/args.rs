@@ -233,6 +233,8 @@ pub(crate) enum Verb {
         /// All that is known of it, as JSON
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        change: Option<OfTodo>,
     },
     /// The models your account can use
     Models,
@@ -334,6 +336,16 @@ pub(crate) enum PluginChange {
     #[command(alias = "disable")]
     Off {
         name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum OfTodo {
+    /// For the agent of a session: lay out a goal there as drafts, as the skill todo-tree says
+    Lay {
+        /// - reads it from standard input
+        #[arg(value_parser = ["-"])]
+        from: String,
     },
 }
 
