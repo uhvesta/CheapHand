@@ -31,7 +31,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
 | `/review [WHAT]` | Look for bugs in the changes here |
-| `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one |
+| `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one. Those in review-base have their address |
 | `/init` | Write an AGENTS.md for this project |
 | `/side [new] [QUESTION]` | A chat beside this one, which reads it and which it doesn't see. In there, `/model`, `/clear`, `/compact` and `/delete` are about that chat alone, and `/resume` has the earlier ones |
 | `/btw QUESTION` | Ask something there right away |

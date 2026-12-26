@@ -27,6 +27,7 @@ use crate::folder::{Task, folder_of, put_file, work};
 use crate::live::Live;
 use crate::names::Names;
 use crate::notes::Notes;
+use crate::notes::rb::{FromRb, InRb};
 use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
 use crate::shells::Shells;
@@ -84,6 +85,14 @@ pub(crate) enum Note {
         session: String,
         ids: Vec<u64>,
     },
+    /// Changes that a session's agent sent for review were looked at: whether one is new, and what
+    /// its user is to know.
+    Took {
+        session: String,
+        any: bool,
+        says: Vec<String>,
+    },
+    Rb(FromRb),
     /// Work elsewhere changed what the list of sessions says.
     Changed,
     /// And this what a setting is.
@@ -114,6 +123,8 @@ pub(crate) struct Hub {
     pub(crate) submits: HashSet<String>,
     /// The comments of the sessions that were asked for them.
     pub(crate) reviews: HashMap<String, Notes>,
+    /// The open sessions with a review in review-base.
+    pub(crate) in_rb: HashMap<String, InRb>,
     last_peer: u64,
     /// What whoever comes by the port has to say.
     token: String,
@@ -169,6 +180,7 @@ pub(crate) async fn run(
         names: Arc::default(),
         submits: HashSet::new(),
         reviews: HashMap::new(),
+        in_rb: HashMap::new(),
         last_peer: 0,
         token: port.as_ref().map(|p| p.token.clone()).unwrap_or_default(),
         notes,
@@ -206,6 +218,7 @@ pub(crate) async fn run(
                     h.sweep();
                 }
                 h.look_at_pulls();
+                h.look_at_rb();
             }
             () = any(&mut signals) => break,
             () = sleep_until(alone + LINGER), if h.s.leave && h.peers.is_empty() && h.live.is_empty() => break,
@@ -259,6 +272,8 @@ impl Hub {
                 }
             }
             Note::Changed => self.announce(),
+            Note::Took { session, any, says } => self.took(&session, any, says),
+            Note::Rb(r) => self.heard_rb(r),
             Note::Set => self.tell_all(Event::Settings),
             Note::Clear(c) => self.clear(c),
             Note::Pull(p) => self.pulled(p),
@@ -321,6 +336,7 @@ impl Hub {
                 }
                 self.asks.retain(|_, s| *s != session);
                 self.reviews.remove(&session);
+                self.in_rb.remove(&session);
                 for (by, e) in std::mem::take(&mut self.held) {
                     self.reach(&by, e);
                 }
@@ -349,6 +365,16 @@ impl Hub {
         self.peers.retain(|_, p| !to(p) || p.send(&line));
     }
 
+    /// Tells whoever watches a session something that the server has to say about it, also those that
+    /// come later.
+    pub(crate) fn say(&mut self, session: &str, e: Event) {
+        let h = e.into();
+        if let Some(l) = self.live.get_mut(session) {
+            l.remember(&h);
+            self.publish(session, &h);
+        }
+    }
+
     /// A turn is over. Unless somebody has its end before their eyes there is something unread now.
     fn over(&self, session: &str) {
         if !self.peers.values().any(|p| p.looks == session) {
@@ -372,7 +398,7 @@ impl Hub {
     }
 
     /// Tells those who show the list of sessions that it isn't what it was.
-    fn announce(&mut self) {
+    pub(crate) fn announce(&mut self) {
         self.tell_all(Event::Sessions);
     }
 
@@ -1007,6 +1033,8 @@ impl Hub {
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
         self.live.insert(session.clone(), l);
+        self.know_reviews(&session);
+        self.look_for_reviews(&session, false, Vec::new());
         let (notes, id) = (self.notes.clone(), session.clone());
         tokio::spawn(async move {
             loop {

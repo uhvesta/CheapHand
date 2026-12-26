@@ -48,6 +48,23 @@ pub struct Said {
     /// When, in milliseconds since 1970, where that is known.
     #[serde(skip_serializing_if = "is_none")]
     pub at: u64,
+    /// review-base has it as well.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rb: bool,
+}
+
+/// The same thread in review-base.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RbThread {
+    pub review: u64,
+    /// The number of its comment there, and when that was made, in seconds: a number may be given
+    /// again once its comment is deleted.
+    pub id: u64,
+    pub at: u64,
+    /// How much of what is said there is known here.
+    pub seen: usize,
+    pub resolved: bool,
 }
 
 fn is_none(at: &u64) -> bool {
@@ -70,6 +87,8 @@ pub struct Thread {
     pub gone: bool,
     pub said: Vec<Said>,
     pub stands: Stands,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rb: Option<RbThread>,
 }
 
 /// What the user does with comments.
@@ -225,8 +244,7 @@ mod tests {
         b.said.push(Said {
             agent: true,
             text: "done".into(),
-            changed: None,
-            at: 0,
+            ..Said::default()
         });
         b.said.push(Said {
             text: "even shorter".into(),

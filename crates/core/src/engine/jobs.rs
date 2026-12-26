@@ -12,6 +12,7 @@ use super::{Engine, Inbox};
 use crate::core::{JobDone, JobSpec, Runner, Started, Work};
 use crate::filetools::{FileCall, Worked, stamp_of};
 use crate::job::{Control, Job, News, read_output, run};
+use crate::review_base::SESSION;
 use crate::sandbox::Sandbox;
 use crate::sending::{SENDS, sends_of};
 use crate::shell::resolve;
@@ -206,6 +207,8 @@ impl Engine {
         if matches!(spec.runner, Runner::Model) {
             let to = sends_of(&self.c.home, &self.core.session);
             vars.push((SENDS.to_owned(), to.display().to_string()));
+            // What it writes with review-base's own program is marked as this session's.
+            vars.push((SESSION.to_owned(), self.core.session.clone()));
         }
         let work = Job {
             command: match spec.runner {

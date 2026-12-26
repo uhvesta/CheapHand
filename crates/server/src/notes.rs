@@ -16,6 +16,8 @@ use crate::files;
 use crate::hub::Hub;
 use crate::live::Live;
 
+pub(crate) mod rb;
+
 /// The comments of a session.
 #[derive(Default)]
 pub(crate) struct Notes {
@@ -28,6 +30,10 @@ pub(crate) struct Notes {
     came: HashSet<u64>,
     /// What the agent said last in its turn.
     last: String,
+    /// The comments from review-base that the agent was given, and how much was said then.
+    handed: HashMap<u64, usize>,
+    /// The checkouts in which it answered some, until somebody asks.
+    answered: HashSet<String>,
 }
 
 fn path(home: &Path, session: &str) -> PathBuf {
@@ -163,20 +169,28 @@ impl Notes {
                     return Err(RpcError::failed("It was sent already."));
                 }
                 // What was said before it stays.
-                let kept = t.said.iter().rposition(|s| s.agent).map_or(0, |i| i + 1);
+                let stays = |s: &Said| s.agent || s.rb;
+                let kept = t.said.iter().rposition(stays).map_or(0, |i| i + 1);
+                if kept == t.said.len() {
+                    return Err(RpcError::failed(
+                        "It was made in review-base. Delete or resolve it there.",
+                    ));
+                }
                 t.said.truncate(kept);
-                t.stands = Stands::Answered;
+                if t.said.last().is_none_or(|s| s.agent) {
+                    t.stands = Stands::Answered;
+                }
                 self.threads.retain(|t| !t.said.is_empty());
             }
         }
         Ok(())
     }
 
-    /// The message with all that waits, or only this one. They count as sent from then on.
-    fn send(&mut self, only: Option<u64>) -> Result<(String, Vec<u64>), RpcError> {
+    /// The message with all that waits, or only these. They count as sent from then on.
+    fn send(&mut self, only: Option<&[u64]>) -> Result<(String, Vec<u64>), RpcError> {
         self.follow();
         let waits = |t: &&Thread| match only {
-            Some(id) => t.id == id && t.stands != Stands::Sent,
+            Some(ids) => ids.contains(&t.id) && t.stands != Stands::Sent,
             None => t.stands == Stands::Unsent,
         };
         let all: Vec<&Thread> = self.threads.iter().filter(waits).collect();
@@ -233,10 +247,12 @@ impl Notes {
             text,
             changed,
             at: now_ms(),
+            ..Said::default()
         };
         t.said.insert(*at, said);
         *at += 1;
-        if *at == t.said.len() {
+        // Whoever resolved it meanwhile is done with it all the same.
+        if *at == t.said.len() && t.stands != Stands::Resolved {
             t.stands = Stands::Answered;
         }
     }
@@ -246,6 +262,12 @@ impl Notes {
     fn over(&mut self, wrong: bool, ended: bool) -> bool {
         let moved = self.follow();
         let came = std::mem::take(&mut self.came);
+        for t in self.threads.iter().filter(|t| came.contains(&t.id)) {
+            self.answered.insert(match t.root.as_str() {
+                "" => self.root.display().to_string(),
+                root => root.to_owned(),
+            });
+        }
         let sent = |t: &Thread| t.stands == Stands::Sent && came.contains(&t.id);
         let left: Vec<u64> = self
             .threads
@@ -391,6 +413,13 @@ impl Hub {
             let threads = n.threads.clone();
             self.publish(session, &Event::Notes { threads }.into());
         }
+        self.write_rb(session);
+    }
+
+    /// The checkouts in which the agent answered comments in the turn that is over.
+    pub(crate) fn answered_in(&mut self, session: &str) -> Vec<String> {
+        let n = self.reviews.get_mut(session);
+        n.map_or_else(Vec::new, |n| n.answered.drain().collect())
     }
 
     /// Puts all comments that are known here where their lines are now: somebody is about to look at
@@ -449,14 +478,8 @@ impl Hub {
                         "The session isn't open, so the comments weren't sent.",
                     ));
                 }
-                let (text, ids) = self.notes_of(&session)?.send(p["only"].as_u64())?;
-                if let Some(l) = self.live.get_mut(&session) {
-                    l.give(peer, Command::Prompt { text, queue: false });
-                    l.told();
-                }
-                self.notes_of(&session)?.sent(&ids);
-                self.save_notes(&session)?;
-                self.tell_notes(&session);
+                let only = p["only"].as_u64();
+                self.hand_over(peer, &session, only.as_ref().map(std::slice::from_ref))?;
             }
             _ => {
                 return Err(RpcError {
@@ -467,6 +490,25 @@ impl Hub {
         }
         let threads = &self.notes_of(&session)?.threads;
         Ok(json!({"threads": threads}))
+    }
+
+    /// Gives the session's agent all comments that wait, or only these. Every comment comes to it
+    /// by this way, wherever it was made. `peer` is the client that wants it, or 0.
+    fn hand_over(
+        &mut self,
+        peer: u64,
+        session: &str,
+        only: Option<&[u64]>,
+    ) -> Result<(), RpcError> {
+        let (text, ids) = self.notes_of(session)?.send(only)?;
+        if let Some(l) = self.live.get_mut(session) {
+            l.give(peer, Command::Prompt { text, queue: false });
+            l.told();
+        }
+        self.notes_of(session)?.sent(&ids);
+        self.save_notes(session)?;
+        self.tell_notes(session);
+        Ok(())
     }
 
     /// The comments with these numbers, each with the text that its writer agreed to show.

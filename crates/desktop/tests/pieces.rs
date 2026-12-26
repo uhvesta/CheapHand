@@ -149,7 +149,7 @@ impl Answers for Scene {
                     line,
                     ..Spot::default()
                 }),
-                at: 0,
+                ..Said::default()
             });
         }
         let threads = all.clone();

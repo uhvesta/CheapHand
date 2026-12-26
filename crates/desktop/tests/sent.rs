@@ -27,6 +27,7 @@ fn sent(width: f32, height: f32, theme: &str, body: &str) -> Scene {
         files: 2,
         add: 12,
         del: 3,
+        ..Sent::default()
     };
     one.about.sent(review, NOW);
     // review-base goes by the clock.

@@ -150,6 +150,31 @@ pub(crate) fn review_of(home: &Path, session: &str, id: u64) -> Option<(String, 
     Some((a.target, *a.review?))
 }
 
+/// The checkouts of a session's reviews that are in review-base, each with its number there.
+pub(crate) fn in_review_base(home: &Path, session: &str) -> Vec<(String, u64)> {
+    let all = load_about(home, session).attachments.into_iter();
+    let mut all: Vec<_> = all
+        .filter_map(|a| Some((a.target, a.review?.rb?.number)))
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Whether no other session sent the review with that number later: comments go to the one that did
+/// last.
+pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
+    let when = |a: About| {
+        let all = a.attachments.into_iter().filter_map(|a| a.review);
+        let all = all.filter(|r| r.rb.as_ref().is_some_and(|rb| rb.number == number));
+        all.map(|r| r.sent).max()
+    };
+    let own = when(load_about(home, session));
+    let all = Tree::read(home).all.into_iter();
+    all.filter(|(s, _)| s.id != session)
+        .all(|(_, a)| when(a) <= own)
+}
+
 /// Its user has seen it. `true` if there was something unread.
 pub(crate) fn read(home: &Path, id: &str) -> bool {
     let _held = hold();

@@ -196,12 +196,14 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
     }
 }
 
+pub(crate) const ABOUT: &str = "about.json";
+
 /// What its owner keeps about a session, in a file of its own: the session writes the other one.
 pub fn load_about(home: &Path, id: &str) -> About {
     if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
         return About::default();
     }
-    let text = fs::read_to_string(session_dir(home, id).join("about.json"));
+    let text = fs::read_to_string(session_dir(home, id).join(ABOUT));
     let read = text.ok().and_then(|t| serde_json::from_str(&t).ok());
     read.unwrap_or_default()
 }
@@ -209,7 +211,7 @@ pub fn load_about(home: &Path, id: &str) -> About {
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
     let dir = session_dir(home, id);
     fs::create_dir_all(&dir)?;
-    write_whole(&dir.join("about.json"), &serde_json::to_string(about)?)
+    write_whole(&dir.join(ABOUT), &serde_json::to_string(about)?)
 }
 
 /// Every session, the latest first, without the chats beside them.

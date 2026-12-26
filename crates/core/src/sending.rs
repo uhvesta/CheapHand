@@ -7,14 +7,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::Sent;
-use serde_json::Value;
+use cheaphand_protocol::{About, Sent};
 
 use crate::checkout::{branch_at, count_changes, review};
 use crate::config::{Env, write_whole};
 use crate::skills::{Skill, SkillFrom, read_skill};
 use crate::spaces::git;
-use crate::store::{now_ms, session_dir};
+use crate::store::{ABOUT, now_ms, session_dir};
 
 /// The variable that names the folder, for the commands of a session's agent.
 pub const SENDS: &str = "CHEAPHAND_SENDS";
@@ -110,16 +109,27 @@ pub fn send_review(
     if body.as_ref().is_some_and(|b| b.len() > MOST_BODY) {
         return Err("The description is too long".to_owned());
     }
+    let branch = branch_at(at);
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = match body {
+        Some(b) => Some(described(&b)?),
+        None if was_described(to, &root, &branch) => None,
+        None => {
+            return Err(format!(
+                "It needs a description: add --body -. The skill {NAME} says what goes there"
+            ));
+        }
+    };
     let sent = Sent {
-        branch: branch_at(at),
-        base: if base.is_empty() {
-            r.base.clone()
-        } else {
-            base.to_owned()
+        base: match base {
+            "" => base_ref(at, &r.base),
+            b => b.to_owned(),
         },
+        branch,
         root,
-        title: title.split_whitespace().collect::<Vec<_>>().join(" "),
-        body: body.map(|b| b.trim().to_owned()),
+        title,
+        body,
+        rb: None,
         files,
         add,
         del,
@@ -135,8 +145,37 @@ pub fn send_review(
     ))
 }
 
-/// Takes what was left in a session's folder, the oldest first.
-pub fn take_sends(from: &Path) -> Vec<Sent> {
+/// Whether the review that this brings up to date has a description. `to` is in the folder where that
+/// is kept; what can't be read there is no reason to refuse.
+fn was_described(to: &Path, root: &str, branch: &str) -> bool {
+    let about = match fs::read(to.with_file_name(ABOUT)) {
+        Ok(about) => about,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    let Ok(about) = serde_json::from_slice::<About>(&about) else {
+        return true;
+    };
+    let mut all = about.attachments.iter().filter(|a| a.target == root);
+    all.any(|a| {
+        let r = a.review.as_ref();
+        r.is_some_and(|r| r.branch == branch && !r.body.is_empty())
+    })
+}
+
+/// The branch `base` as Git finds it again: that of `origin`, where it is that one which the change
+/// was compared with, as on the main branch itself.
+fn base_ref(at: &Path, base: &str) -> String {
+    let left = |b: &str| git(at, &["merge-base", "HEAD", b]);
+    let far = format!("origin/{base}");
+    match left(&far) {
+        Some(l) if !base.is_empty() && left(base) != Some(l.clone()) => far,
+        _ => base.to_owned(),
+    }
+}
+
+/// What was left in a session's folder, the oldest first: each with its file, which stays until
+/// [`took_send`] takes it away.
+pub fn read_sends(from: &Path) -> Vec<(PathBuf, Option<Sent>)> {
     let mut all: Vec<PathBuf> = fs::read_dir(from)
         .into_iter()
         .flatten()
@@ -146,62 +185,141 @@ pub fn take_sends(from: &Path) -> Vec<Sent> {
         .collect();
     all.sort();
     let read = |p: PathBuf| {
-        let sent = fs::read(&p).ok()?;
-        let _ = fs::remove_file(&p);
-        serde_json::from_slice::<Sent>(&sent).ok()
+        let sent = fs::read(&p).ok();
+        let sent = sent.and_then(|s| serde_json::from_slice::<Sent>(&s).ok());
+        let fits = sent.filter(|s| Path::new(&s.root).is_absolute());
+        (p, fits)
     };
-    let fits = |s: &Sent| Path::new(&s.root).is_absolute();
-    all.into_iter().filter_map(read).filter(fits).collect()
+    all.into_iter().map(read).collect()
 }
 
-/// Whether a command sends a review with review-base's own program.
-pub fn is_rb_submit(command: &str) -> bool {
-    let mut words = command.split(|c: char| c.is_whitespace() || ";&|()".contains(c));
-    words.any(|w| w == "rb" || w.ends_with("/rb")) && words.any(|w| w == "submit")
+/// The file has been dealt with. One that couldn't be read is kept beside the others, by another
+/// name.
+pub fn took_send(file: &Path, read: bool) {
+    let _ = if read {
+        fs::remove_file(file)
+    } else {
+        fs::rename(file, file.with_extension("damaged"))
+    };
 }
 
-/// What review-base has under review in these checkouts, on the branch that each is on.
-pub fn rb_reviews(env: &Env, roots: &[PathBuf]) -> Vec<Sent> {
-    let get = |n: &str| env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let Some(home) = get("RB_HOME").or_else(|| Some(get("HOME")?.join(".rb"))) else {
-        return Vec::new();
-    };
-    let state = fs::read(home.join("state.json")).unwrap_or_default();
-    let state: Value = serde_json::from_slice(&state).unwrap_or_default();
-    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
-    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
-    let roots: Vec<_> = roots.iter().map(|r| real(r)).collect();
-    let all = state["reviews"].as_array().into_iter().flatten();
-    all.filter_map(|r| {
-        let root = real(Path::new(r["path"].as_str()?));
-        let branch = branch_at(&root);
-        let named = text(r, "branch");
-        if !roots.contains(&root) || !named.is_empty() && named != branch {
-            return None;
+/// The sections of a description, and whether one can do without each. What they are for, and how
+/// they are written, only stands in the skill.
+const SECTIONS: [(&str, bool); 7] = [
+    ("What", true),
+    ("Why", true),
+    ("Approach", true),
+    ("When it fails", false),
+    ("Tradeoffs", false),
+    ("Gotchas", false),
+    ("Tested", true),
+];
+
+/// Which section a line begins, and what stands behind its name. Models don't all write it the same.
+fn section_of(line: &str) -> Option<(usize, &str)> {
+    let from = line.trim_start().trim_start_matches(['#', '*', ' ']);
+    if from.len() == line.trim_start().len() {
+        return None;
+    }
+    let at = SECTIONS.iter().position(|(name, _)| {
+        let head = from.get(..name.len());
+        head.is_some_and(|h| h.eq_ignore_ascii_case(name))
+            && !from[name.len()..].starts_with(|c: char| c.is_alphanumeric())
+    })?;
+    let rest = &from[SECTIONS[at].0.len()..];
+    let text = rest.trim_start_matches(['*', ':', ' ']);
+    // Not a sentence in bold that begins with that word.
+    let head = &rest[..rest.len() - text.len()];
+    (text.is_empty() || head.contains(':')).then_some((at, text))
+}
+
+/// A description without the sections that say nothing.
+///
+/// # Errors
+/// Names those that it lacks.
+fn described(body: &str) -> Result<String, String> {
+    let mut parts: Vec<(Option<usize>, Vec<&str>, String)> = vec![(None, vec![], String::new())];
+    let mut fence = false;
+    for line in body.lines() {
+        let head = section_of(line).filter(|_| !fence);
+        fence ^= line.trim_start().starts_with("```");
+        if let Some((at, text)) = head {
+            parts.push((Some(at), vec![line], text.to_owned()));
+        } else if let Some((_, lines, text)) = parts.last_mut() {
+            lines.push(line);
+            text.push_str(line);
         }
-        let base = text(r, "base");
-        let base = base
-            .strip_prefix("refs/rb/base/")
-            .or_else(|| base.strip_prefix("refs/heads/"))
-            .unwrap_or(&base)
-            .to_owned();
-        let context = r["context"].as_array().into_iter().flatten();
-        let said = context
-            .filter(|c| c["kind"] == "description")
-            .map(|c| text(c, "body"))
-            .next_back();
-        let now = review(&root, "", &base).ok()?;
-        let (files, add, del) = count_changes(&now.diff);
-        Some(Sent {
-            root: root.display().to_string(),
-            branch,
-            base,
-            title: text(r, "title"),
-            body: said,
-            files,
-            add,
-            del,
-        })
-    })
-    .collect()
+    }
+    let empty = |text: &str| {
+        let said = text.trim().trim_matches(['.', '-', '*', ' ']);
+        said.is_empty() || ["none", "n/a", "nothing"].contains(&said.to_lowercase().as_str())
+    };
+    parts.retain(|(at, _, text)| at.is_none() || !empty(text));
+    let has = |i: usize| parts.iter().any(|p| p.0 == Some(i));
+    let lacks = (0..SECTIONS.len()).filter(|i| SECTIONS[*i].1 && !has(*i));
+    let lacks: Vec<_> = lacks.map(|i| format!("**{}:**", SECTIONS[i].0)).collect();
+    if !lacks.is_empty() {
+        return Err(format!(
+            "The description lacks {}. The skill {NAME} says what goes there",
+            lacks.join(", ")
+        ));
+    }
+    let lines: Vec<&str> = parts.into_iter().flat_map(|p| p.1).collect();
+    Ok(lines.join("\n").trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = "**What:** The coupon counts once.\n\n**Why:** It was taken off twice.\n\n**Approach:**\n- Start at `cart.rs`.\n\n**Tested:** The unit tests pass.";
+
+    #[test]
+    fn a_description_has_its_sections() {
+        assert_eq!(described(GOOD).unwrap(), GOOD);
+        let why = described("**What:** x\n\n**Tested:**\n\n## Approach\ny").unwrap_err();
+        assert!(why.contains("lacks **Why:**, **Tested:**."), "{why}");
+        // What says nothing goes, however the names are written.
+        let more = GOOD.replace(
+            "**Tested:**",
+            "**Tradeoffs:** None.\n\n**Gotchas:**\n- n/a\n\n**Tested:**",
+        );
+        assert_eq!(described(&more).unwrap(), GOOD);
+        let other = "## What\na\n### why:\nb\n**Approach**: c\n**What it isn't** is d\n# Tested\ne";
+        assert_eq!(described(other).unwrap(), other);
+        let code = GOOD
+            .replace("- Start", "```\n# why:\n```\n- Start")
+            .replace("**Why:**", "Why");
+        assert!(described(&code).is_err());
+    }
+
+    #[test]
+    fn the_skill_names_the_same_sections() {
+        let heads = TEXT.lines().filter_map(|l| l.strip_prefix("    **"));
+        let heads: Vec<_> = heads.filter_map(|l| Some(l.split_once(":**")?.0)).collect();
+        assert_eq!(heads, SECTIONS.map(|s| s.0));
+        let always = SECTIONS.iter().filter(|s| s.1).map(|s| s.0);
+        let always: Vec<_> = always.collect();
+        let (last, first) = always.split_last().unwrap();
+        let said = format!("{} and {last} are always there", first.join(", "));
+        assert!(TEXT.contains(&said), "{said}");
+    }
+
+    #[test]
+    fn a_damaged_file_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("1.json"), dir.path().join("2.json"));
+        fs::write(&a, "{\"root\": \"/w\", \"tit").unwrap();
+        fs::write(&b, "{\"root\": \"/w\", \"title\": \"x\"}").unwrap();
+        let all = read_sends(dir.path());
+        assert!(all[0].1.is_none() && all[1].1.as_ref().unwrap().title == "x");
+        assert!(
+            a.exists() && b.exists(),
+            "nothing is taken away by reading it"
+        );
+        took_send(&a, false);
+        took_send(&b, true);
+        assert!(read_sends(dir.path()).is_empty() && dir.path().join("1.damaged").exists());
+        assert!(!b.exists());
+    }
 }

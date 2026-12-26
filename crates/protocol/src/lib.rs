@@ -13,8 +13,8 @@ mod spending;
 mod wire;
 
 pub use about::{
-    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, Review, Sent, Standing,
-    pull_of,
+    About, AboutChange, Attachment, AttachmentKind, LinkTo, Past, PullOf, RbReview, Review, Sent,
+    Standing, pull_of,
 };
 pub use api::{
     Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,
@@ -29,7 +29,8 @@ pub use event::{
 };
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};
 pub use notes::{
-    NoteChange, Said, Side, Spot, Stands, Thread, note_ids, note_message, read_answers, read_notes,
+    NoteChange, RbThread, Said, Side, Spot, Stands, Thread, note_ids, note_message, read_answers,
+    read_notes,
 };
 pub use setting::{SettingKind, SettingView, SettingsView};
 pub use spending::{AgentUse, ModelUse, Parts, SessionUse, Spending, Tally};

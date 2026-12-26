@@ -65,7 +65,7 @@ pub struct Attachment {
 pub struct Review {
     /// Which one of the session it is, from 1.
     pub number: u64,
-    /// The description, if the user asked for one: Markdown.
+    /// The description: Markdown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub body: String,
     /// The branch it is on, or nothing where none is checked out, and the one it is to go into.
@@ -82,6 +82,18 @@ pub struct Review {
     /// Nobody has looked at it since.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new: bool,
+    /// The pull request that it is in review-base, where that is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rb: Option<RbReview>,
+}
+
+/// A pull request in review-base.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RbReview {
+    pub number: u64,
+    /// The address of its page while `rb web` runs.
+    pub link: String,
 }
 
 /// A change as it is sent for review.
@@ -98,6 +110,9 @@ pub struct Sent {
     pub files: u64,
     pub add: u64,
     pub del: u64,
+    /// Where it is in review-base, once it is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rb: Option<RbReview>,
 }
 
 impl Attachment {
@@ -329,7 +344,12 @@ impl About {
         (r.branch, r.base) = (s.branch, s.base);
         (r.files, r.add, r.del) = (s.files, s.add, s.del);
         (r.sent, r.times, r.new) = (now, r.times + 1, true);
+        r.rb = s.rb.or(r.rb);
         a.about = format!("+{} \u{2212}{}", r.add, r.del);
+        if let Some(rb) = &r.rb {
+            a.about
+                .push_str(&format!(" \u{b7} review-base #{}", rb.number));
+        }
         a.review = Some(r);
         let word = if known { "Review updated" } else { "Review" };
         let text = format!("{word}: {}", a.name);

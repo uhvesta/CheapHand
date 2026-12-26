@@ -323,6 +323,12 @@ impl Chat {
             head.push_str(&format!(", {} into {}", now.branch, now.base));
         }
         let mut text = r.body.clone();
+        if let Some(rb) = r.rb.as_ref().filter(|rb| !rb.link.is_empty()) {
+            text.push_str(&format!(
+                "\n\nIn review-base, while `rb web` runs: {}",
+                rb.link
+            ));
+        }
         if now.kept {
             text.push_str("\n\n*Its branch is gone. This is how it was when it was sent.*");
         }
@@ -429,8 +435,7 @@ mod tests {
         let said = |agent, text: &str| Said {
             agent,
             text: text.into(),
-            changed: None,
-            at: 0,
+            ..Said::default()
         };
         let note = |id, stands| Thread {
             id,
@@ -558,6 +563,7 @@ mod tests {
             files: 1,
             add: 2,
             del: 1,
+            ..Sent::default()
         };
         let id = one.about.sent(sent("a", "Take it off once"), 1);
         c.effects();
