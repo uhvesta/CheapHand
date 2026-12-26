@@ -332,6 +332,7 @@ pub(crate) enum SessionsChange {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum McpChange {
+    List,
     /// Copy the servers that are set up for you in Copilot CLI and Claude Code
     Import,
     /// Add a server: a command with its arguments, or an address
@@ -347,7 +348,9 @@ pub(crate) enum McpChange {
         command: Vec<String>,
     },
     /// Take a server out of the settings
-    Remove { name: String },
+    Remove {
+        name: String,
+    },
     /// Turn a server on again, by its name, or all but those that are off one by one
     #[command(alias = "enable")]
     On {

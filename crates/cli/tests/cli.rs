@@ -292,6 +292,9 @@ async fn settings_and_servers_are_changed() {
         v["mcp_servers"]["web"]["headers"]["Authorization"],
         "Bearer $TOKEN"
     );
+    let said = text(&cheaphand(&w, &["mcp", "list"]).await.stdout);
+    assert!(said.contains("files"), "{said}");
+    assert_eq!(said, text(&cheaphand(&w, &["mcp"]).await.stdout));
     let o = cheaphand(&w, &["mcp", "remove", "files"]).await;
     assert!(o.status.success() && !w.read("home/config.json").contains("npx"));
     // Without its file it would do nothing, and nobody would hear of it.

@@ -226,7 +226,9 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Mcp {
             change: Some(McpChange::Import),
         }) => plugin::import_servers(&h)?,
-        Some(Verb::Mcp { change: None }) => show::mcp(&h),
+        Some(Verb::Mcp {
+            change: None | Some(McpChange::List),
+        }) => show::mcp(&h),
         Some(Verb::Mcp {
             change:
                 Some(McpChange::Add {
