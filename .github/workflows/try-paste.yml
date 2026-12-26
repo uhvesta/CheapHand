@@ -14,7 +14,5 @@ jobs:
           at="$HOME/copilot-runtime"
           npm install --prefix "$at" --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-arm64@2.0.16
           echo "CHEAPHAND_TEST_RUNTIME=$at/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime" >> "$GITHUB_ENV"
-      - run: cargo build -p cheaphand -p cheaphand-desktop
-      - uses: actions/cache/save@v5
-        with: { path: "target\n~/.cargo/registry\n~/.cargo/git", key: "try-paste-${{ github.sha }}" }
+      - run: test -x target/debug/cheaphand-desktop -a -x target/debug/cheaphand || cargo build -p cheaphand -p cheaphand-desktop
       - { run: bash tools/try-paste.sh, timeout-minutes: 9 }
