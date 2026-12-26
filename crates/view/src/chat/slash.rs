@@ -606,7 +606,11 @@ impl Chat {
             "find" => {
                 self.find(rest);
             }
-            "rename" if rest.is_empty() => self.error("Give it a name: /rename NAME."),
+            "rename" if rest.is_empty() && self.title.is_empty() => {
+                self.error("Give it a name: /rename NAME.");
+            }
+            // The name it has is there to change.
+            "rename" if rest.is_empty() => self.write(&format!("/rename {}", self.title)),
             // From the tree it is for one that only opens now.
             "rename" => self.send(Command::Rename {
                 title: rest.to_owned(),

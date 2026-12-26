@@ -2204,6 +2204,25 @@ fn the_list_of_commands_begins_at_the_best() {
 }
 
 #[test]
+fn a_name_is_changed_where_it_is_and_a_long_one_leaves_room() {
+    let mut t = T::new();
+    t.0.title = "The parser".into();
+    t.say("/rename");
+    assert_eq!(t.0.draft(), "/rename The parser");
+    assert!(
+        t.0.entries
+            .iter()
+            .all(|e| !matches!(e.body, Body::Error(_)))
+    );
+    // What deleting means has to be read beside any title.
+    let long = format!("\"{}\"", "long ".repeat(20));
+    t.0.offer_delete("s1".into(), &long, &cheaphand_protocol::Losses::default());
+    let title = &t.0.menu.as_ref().unwrap().title;
+    assert!(title.ends_with("? Nothing brings it back."), "{title}");
+    assert!(title.chars().count() < 80, "{title}");
+}
+
+#[test]
 fn a_command_of_the_users_own_can_be_stopped() {
     let begin = || Event::ToolStart {
         id: "own-1".into(),

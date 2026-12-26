@@ -2,7 +2,7 @@
 //! owner keeps about it.
 
 use cheaphand_protocol::{Archived, Losses, OpenSession, SessionEntry, Standing};
-use cheaphand_text::{ago, plural};
+use cheaphand_text::{ago, cut, plural};
 
 use super::Chat;
 use crate::chat::ask::Ask;
@@ -185,6 +185,11 @@ impl Chat {
     }
 
     pub(super) fn offer_delete(&mut self, session: String, title: &str, l: &Losses) {
+        // What follows the title has to fit beside it.
+        let title = match title.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+            Some(t) => format!("\"{}\"", cut(t, 40)),
+            None => title.to_owned(),
+        };
         let hint = match l.folders.len() {
             0 => "its conversation; files stay",
             _ => "its conversation and the folder made for it",

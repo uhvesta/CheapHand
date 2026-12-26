@@ -176,7 +176,9 @@
     after two turns, while it works, while it asks, while it is summarized, rewound, side, intent, helper: (1 of 3 from the end. Ctrl-F goes to the one before.)
     forked: (1 of 4 from the end. Ctrl-F goes to the one before.)
 /rename
-    always: ! Give it a name: /rename NAME.
+    new: in the box: "/rename What: a shop"
+    after two turns, while it works, while it asks, while it is summarized, rewound, side, intent, helper: in the box: "/rename write numbers"
+    forked: in the box: "/rename write numbers (fork)"
 /rename A name
     always: · This session is called "A name" now.
 /export

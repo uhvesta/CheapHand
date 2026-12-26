@@ -1329,10 +1329,16 @@ impl Desking {
             Action::Palette(purpose) => {
                 let of = d.palette.take().map(|p| p.of).unwrap_or_default();
                 let goes = purpose == Some(Purpose::Go);
+                // The name it has is there to change.
+                let text = match purpose {
+                    Some(Purpose::Rename) if of.is_empty() => d.name_of(&d.in_view().chat.session),
+                    Some(Purpose::Rename) => d.name_of(&of),
+                    _ => String::new(),
+                };
                 d.palette = purpose.map(|purpose| Palette {
                     purpose,
                     of,
-                    text: String::new(),
+                    text,
                     at: 0,
                     before: None,
                 });

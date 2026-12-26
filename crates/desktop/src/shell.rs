@@ -998,6 +998,10 @@ impl Shell {
             self.ask.update(cx, |s, cx| {
                 s.set_value(text, window, cx);
                 s.set_placeholder(p.words().1, window, cx);
+                if p == Purpose::Rename {
+                    // Typing replaces it, and copying copies it.
+                    s.select_all(window, cx);
+                }
             });
             self.ask.read(cx).focus_handle(cx).focus(window, cx);
         } else {

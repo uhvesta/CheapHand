@@ -294,12 +294,17 @@ impl Desk {
 
     /// The title of a session, as it shows.
     pub fn title_of(&self, session: &str) -> String {
-        let saved = || self.entry_of(session).map_or("", |s| s.title.as_str());
-        let title = self.open_title(session).unwrap_or_else(saved);
-        if title.trim().is_empty() {
+        let name = self.name_of(session);
+        if name.is_empty() {
             return self.no_title(session).to_owned();
         }
-        one_line(title)
+        name
+    }
+
+    /// The same, or nothing where it has none.
+    pub(crate) fn name_of(&self, session: &str) -> String {
+        let saved = || self.entry_of(session).map_or("", |s| s.title.as_str());
+        one_line(self.open_title(session).unwrap_or_else(saved).trim())
     }
 
     /// The title that the conversation of a session says, where that is open and has one.
@@ -879,15 +884,21 @@ impl Desk {
                 if title.is_empty() {
                     return Vec::new();
                 }
+                let was = self.title_of(here);
+                let (hint, go) = if title == was {
+                    ("the name it has".to_owned(), Vec::new())
+                } else {
+                    let session = here.clone();
+                    let title = title.clone();
+                    let go = Action::Rename { session, title };
+                    (format!("in place of {was}"), vec![go])
+                };
                 vec![Offer {
-                    label: title.clone(),
-                    hint: format!("in place of {}", self.title_of(here)),
+                    label: title,
+                    hint,
                     icon: "",
                     group: None,
-                    go: vec![Action::Rename {
-                        session: here.clone(),
-                        title,
-                    }],
+                    go,
                 }]
             }
             Purpose::Agents => {

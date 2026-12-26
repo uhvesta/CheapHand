@@ -115,6 +115,8 @@ fn one_that_isnt_open_gets_its_new_name() {
     s.right_click(x, y);
     s.write("rename");
     s.press("enter");
+    // The name it has is there, and marked: typing goes in its place.
+    assert_eq!(s.palette().unwrap().0, "Release notes");
     s.write("News of July");
     s.press("enter");
     s.on_all("blog", [scene::ready()]);

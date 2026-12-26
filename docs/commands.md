@@ -54,7 +54,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/archive` | Put this session away, with those under it |
 | `/archived [WORDS]` | The sessions you put away, to bring one back |
 | `/delete` | Delete this session for good |
-| `/rename NAME` | Name this session |
+| `/rename NAME` | Name this session. Alone it gives you the name it has, to change |
 | `/export [FILE]` | Write the conversation to a Markdown file |
 | `/tasks` | What is at work: sub-agents, tool calls, commands in the background and what is scheduled. `x` stops one and leaves the rest, Enter opens it: a sub-agent as a conversation of its own, in which you can talk to it |
 | `/every TIME MESSAGE` | Send a message again and again, such as /every 10m |
