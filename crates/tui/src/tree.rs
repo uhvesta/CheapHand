@@ -633,6 +633,8 @@ impl Planner {
             self.fresh &= !there;
             if !there && !self.fresh {
                 self.go_back();
+                // Whoever wrote there writes on for a moment, and it would be keys of the tree.
+                self.seen.by_user = false;
                 self.say("It is gone.");
             }
         }

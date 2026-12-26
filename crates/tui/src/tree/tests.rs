@@ -1436,3 +1436,25 @@ fn what_went_wrong_keeps_its_lines_in_the_inbox() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn what_is_written_when_a_chat_goes_away_is_no_key_of_the_tree() {
+    let mut t = T::shop();
+    t.go_to("Product photos");
+    t.press(KeyCode::Enter);
+    t.write("drop");
+    let id = t.id("Product photos");
+    t.all.intents.retain(|i| i.id != id);
+    t.changed();
+    t.serve();
+    assert!(t.p.view == View::Tree && t.has("It is gone"));
+    let had = t.asked.len();
+    for c in "s dry".chars() {
+        t.later(100);
+        t.strike(KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    t.strike(KeyCode::Char('p'), KeyModifiers::NONE);
+    assert_eq!(t.asked.len(), had, "{:?}", &t.asked[had..]);
+    t.press(KeyCode::Char('p'));
+    assert!(t.asked.len() > had);
+}

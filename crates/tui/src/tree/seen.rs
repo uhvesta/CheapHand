@@ -64,10 +64,10 @@ impl Planner {
         self.seen.about = now;
     }
 
-    /// Whether a key changes or answers what is chosen, for good or for its agent.
+    /// Whether a key changes or answers what is chosen, or has agents begin.
     pub(super) fn acts(&self, k: KeyCode) -> bool {
         let KeyCode::Char(c) = k else { return false };
-        matches!(c, 'x' | 'y' | 's' | 'd' | 'r' | 'R' | 'u' | '1'..='9') && self.does(k)
+        matches!(c, 'x' | 'y' | 's' | 'd' | 'r' | 'R' | 'u' | 'p' | '1'..='9') && self.does(k)
     }
 
     /// Whether what a key is about has been there long enough for it to be meant.
