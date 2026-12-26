@@ -52,6 +52,7 @@ fn model(r: &Value) -> Say {
     if said.contains("work") {
         return match results {
             0..3 => bash("seq 1 2000; sleep 0.1"),
+            _ if said.contains("part") => long("The part is done"),
             _ => long("It is done"),
         };
     }
@@ -359,15 +360,20 @@ async fn many_sessions_take_next_to_nothing() {
     let mut m = Many::start(&w, "1").await;
     let took = m.open(&w, ids).await;
     println!("opening all again after the server was killed: {took:.1?}");
-    // Those that weren't done say so, and nothing else.
+    // Each has the end of its turn, or says that it wasn't finished, and nothing else.
+    let over = |s: &Seen| s.answers.iter().any(|a| a.ends_with("The part is done."));
+    m.until("told of the end", |s| over(s) || !s.wrong.is_empty())
+        .await;
+    let cut = m.seen.values().filter(|s| !over(s)).count();
+    println!("{cut} of them in the middle of a turn");
+    assert!(cut > 0);
     m.say_to_all(|i| format!("still there? {i}"));
     m.until("back", |s| s.idle > 0).await;
-    let wrong: Vec<_> = m.seen.values().flat_map(|s| &s.wrong).collect();
-    assert!(!wrong.is_empty() && wrong.len() <= n, "{wrong:?}");
-    assert!(
-        wrong.iter().all(|w| w.contains("wasn't finished")),
-        "{wrong:?}"
-    );
+    for (id, Seen { wrong, .. }) in &m.seen {
+        // One can have its answer and not yet the end.
+        let fits = wrong.iter().all(|w| w.contains("wasn't finished"));
+        assert!(wrong.len() < 2 && fits, "{id}: {wrong:?}");
+    }
     let mut heard = vec![0; n];
     for a in w.model.asked() {
         let (said, _) = asked(&a);
