@@ -432,14 +432,13 @@ impl Shell {
                 .text_center()
                 .child(i.open.clone())
         });
-        div()
-            .absolute()
-            .inset_0()
+        let inner = div()
+            .w_full()
+            .my_auto()
             .px_6()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap_1()
             .child(
                 div()
@@ -449,7 +448,8 @@ impl Shell {
                     .child(what),
             )
             .child(div().text_center().text_color(l.faint).child(about))
-            .children(open)
+            .children(open);
+        super::talk::over_talk(inner)
     }
 
     // ------------------------------------------------------------ in a conversation

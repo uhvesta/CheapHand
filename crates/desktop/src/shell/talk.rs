@@ -560,13 +560,13 @@ impl Shell {
                 .child(icon(sign, 14.).text_color(l.faint))
                 .child(does)
         };
-        div()
-            .absolute()
-            .inset_0()
+        // In a low window it begins at the top, and not over the bar there.
+        let inner = div()
+            .w_full()
+            .my_auto()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap_2()
             .child(
                 div()
@@ -580,6 +580,8 @@ impl Shell {
                     div()
                         .id("hello-folder")
                         .group("hello-folder")
+                        .max_w_full()
+                        .px_4()
                         .flex()
                         .items_center()
                         .gap_2()
@@ -587,14 +589,19 @@ impl Shell {
                         .cursor_pointer()
                         .on_click(self.sends(|| Action::Palette(Some(Purpose::Folder)), cx))
                         .child(icon("folder", 15.).text_color(l.faint))
-                        .when(own, |e| e.child("A new folder of its own"))
+                        .when(own, |e| {
+                            e.child(div().flex_none().child("A new folder of its own"))
+                        })
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
                                 .when(own, |e| e.text_size(px(12.5)).text_color(l.faint))
                                 .child(place.to_owned()),
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(px(12.5))
                                 .text_color(l.accent)
                                 .group_hover("hello-folder", gpui::Styled::underline)
@@ -622,7 +629,8 @@ impl Shell {
                     .gap_2()
                     .child(way("pull", "Open a pull request", "pr"))
                     .child(way("session", "Go on with an earlier session", "resume")),
-            )
+            );
+        over_talk(inner)
     }
 
     /// Goes to the end of the conversation, and stays there.
@@ -656,4 +664,15 @@ impl Shell {
                     .child(icon("chevron-down", 16.).text_color(l.quiet)),
             )
     }
+}
+
+/// What stands in the middle of an empty conversation.
+pub(super) fn over_talk(inner: gpui::Div) -> gpui::Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(inner.flex_none())
 }

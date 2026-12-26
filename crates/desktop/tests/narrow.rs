@@ -214,3 +214,15 @@ fn a_terminal_gives_way_in_a_low_window() {
     s.calm();
     s.check("low-terminal");
 }
+
+/// An empty session has its folder and the way to change it in view, and lies over nothing.
+#[test]
+fn a_new_session_fits_a_small_window() {
+    for (width, high, name) in [(400., 700., "narrow-new"), (900., 330., "low-new")] {
+        let mut s = Scene::sized(width, high, "light").readied();
+        s.send(Action::InFolder(Some(scene::OWN.into())));
+        s.on(scene::ready());
+        s.calm();
+        s.check(name);
+    }
+}
