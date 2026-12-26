@@ -168,6 +168,9 @@ impl Core {
                 return;
             }
             is @ ("pending" | "connected") => {
+                if data["signedIn"].as_bool() == Some(true) {
+                    fx.note(format!("The MCP server {name} is signed in."));
+                }
                 is.clone_into(&mut t.status);
                 if is == "connected" {
                     t.error.clear();

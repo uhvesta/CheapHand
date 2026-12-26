@@ -1,13 +1,13 @@
 //! An MCP server over standard streams with one tool, `add`, and with as many more as its first
-//! argument says. It dies of 13, never answers to 14, and to 15 it asks the user for a few things
-//! and tells what it got.
+//! argument says. It dies of 13, never answers to 14, to 15 it asks the user for a few things and
+//! tells what it got, and with 16 it gets one tool more.
 
 use std::env::args;
 use std::io::{BufRead, Write, stdin, stdout};
 
 use serde_json::{Value, json};
 
-fn tools() -> Vec<Value> {
+fn tools(new: usize) -> Vec<Value> {
     let tool = |name: String, about: String| {
         json!({
             "name": name,
@@ -20,21 +20,22 @@ fn tools() -> Vec<Value> {
         })
     };
     let more: usize = args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
-    let more = (1..=more).map(|n| tool(format!("more_{n}"), format!("Add in the way number {n}")));
+    let more =
+        (1..=more + new).map(|n| tool(format!("more_{n}"), format!("Add in the way number {n}")));
     [tool("add".into(), "Add two numbers".into())]
         .into_iter()
         .chain(more)
         .collect()
 }
 
-fn answer(m: &Value) -> Value {
+fn answer(m: &Value, new: usize) -> Value {
     match m["method"].as_str().unwrap_or_default() {
         "initialize" => json!({
             "protocolVersion": m["params"]["protocolVersion"],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {"listChanged": true}},
             "serverInfo": {"name": "sums", "version": "1"},
         }),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": tools(new)}),
         "tools/call" => {
             let n = |k: &str| m["params"]["arguments"][k].as_i64().unwrap_or_default();
             json!({"content": [{"type": "text", "text": format!("sum={}", n("a") + n("b"))}]})
@@ -62,6 +63,7 @@ fn form() -> Value {
 }
 
 fn main() {
+    let mut new = 0;
     let mut lines = stdin().lock().lines().map_while(Result::ok);
     while let Some(line) = lines.next() {
         let m: Value = serde_json::from_str(&line).unwrap_or_default();
@@ -94,12 +96,19 @@ fn main() {
                 let _ = stdout().flush();
                 continue;
             }
+            Some(16) => {
+                new += 1;
+                println!(
+                    "{}",
+                    json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+                );
+            }
             _ => {}
         }
         if !m["id"].is_null() {
             println!(
                 "{}",
-                json!({"jsonrpc": "2.0", "id": m["id"], "result": answer(&m)})
+                json!({"jsonrpc": "2.0", "id": m["id"], "result": answer(&m, new)})
             );
             let _ = stdout().flush();
         }

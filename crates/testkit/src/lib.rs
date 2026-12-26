@@ -6,8 +6,10 @@
 
 mod forge;
 mod model;
+mod web;
 mod world;
 
 pub use forge::{Forge, PULL};
 pub use model::{Model, Say, Script, bash, call, of_server, says};
+pub use web::Web;
 pub use world::{Session, World, runtime};

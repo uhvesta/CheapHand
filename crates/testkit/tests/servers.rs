@@ -6,7 +6,7 @@ use cheaphand_core::{Config, Runtimes, Start, add_plugin, switch_server};
 use cheaphand_protocol::{
     AgentMode, Command, Event, Filled, Happened, Keep, McpServer, Reaction, Verdict,
 };
-use cheaphand_testkit::{Say, Script, Session, World, bash, call, of_server, says};
+use cheaphand_testkit::{Say, Script, Session, Web, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 macro_rules! world {
@@ -888,4 +888,106 @@ async fn an_agent_has_the_servers_that_its_file_names() {
             "{tools}: {below}"
         );
     }
+}
+
+/// Signs in to `web`, whose page the user opens in the browser.
+async fn sign_in(s: &mut Session) {
+    s.tell(Command::McpLogin {
+        name: "web".to_owned(),
+    });
+    let told = s.until(|e| matches!(e, Event::Device { .. })).await;
+    let Event::Device { url, .. } = told.event else {
+        unreachable!()
+    };
+    let is_in = |e: &Event| matches!(e, Event::Note { text } if text.ends_with("is signed in."));
+    assert_eq!(s.seen.iter().filter(|h| is_in(&h.event)).count(), 0);
+    tokio::task::spawn_blocking(move || Web::open(&url))
+        .await
+        .unwrap();
+    s.until(is_in).await;
+    s.seen.clear();
+}
+
+/// The sign-in to a server on the web ends some day, in the middle of a session too.
+#[tokio::test]
+async fn a_server_whose_sign_in_ran_out_works_again_after_the_next() {
+    let twice = [adds("web"), says("ok")];
+    let all = twice.iter().cycle().take(10).cloned();
+    let mut w = world!(Script::new(all));
+    w.set("permissions", json!("all"));
+    let web = Web::new();
+    w.set(
+        "mcp_servers",
+        json!({"web": {"url": format!("{}/mcp", web.at)}}),
+    );
+    let mut s = w.open().await;
+    let said = |w: &World| w.model.last("tool", None);
+    s.turn("add").await;
+    assert!(said(&w).contains("needs a sign-in"), "{}", said(&w));
+    sign_in(&mut s).await;
+    s.turn("add").await;
+    assert!(said(&w).contains("sum=5"), "{}", said(&w));
+    // It gets a new token by itself, which nobody has to hear of.
+    web.runs_out(true);
+    s.turn("add").await;
+    assert!(said(&w).contains("sum=5"), "{}", said(&w));
+    web.runs_out(false);
+    s.turn("add").await;
+    assert!(said(&w).contains("needs a sign-in"), "{}", said(&w));
+    until_it_is(&mut s, "web", "needs-auth").await;
+    let hint = |n: &&str| n.contains("/mcp login web");
+    assert_eq!(notes(&s).into_iter().filter(hint).count(), 1);
+    sign_in(&mut s).await;
+    until_it_is(&mut s, "web", "connected").await;
+    s.turn("add").await;
+    assert!(said(&w).contains("sum=5"), "{}", said(&w));
+}
+
+/// No sign-in would help where a key is set, nor where nothing answers.
+#[tokio::test]
+async fn a_server_on_the_web_says_plainly_why_it_doesnt_work() {
+    let mut w = world!(Script::new([adds("key"), adds("gone"), says("too bad")]));
+    w.set("permissions", json!("all"));
+    let web = Web::new();
+    w.set(
+        "mcp_servers",
+        json!({
+            "key": {"url": format!("{}/mcp", web.at), "headers": {"Authorization": "Bearer old"}},
+            "gone": {"url": "http://127.0.0.1:9/mcp"},
+        }),
+    );
+    let mut s = w.open().await;
+    s.turn("add").await;
+    let key = "it refused the Authorization set in its headers.";
+    let gone = "nothing answers at http://127.0.0.1:9/mcp.";
+    let asked = w.model.asked().last().unwrap().to_string();
+    assert!(asked.contains(key) && asked.contains(gone), "{asked}");
+    let told = notes(&s).join("\n");
+    assert!(
+        told.contains(&format!("The MCP server key failed: {key}")),
+        "{told}"
+    );
+    assert!(
+        told.contains(&format!("The MCP server gone failed: {gone}")),
+        "{told}"
+    );
+}
+
+/// Some offer more of them once a tool of theirs was called.
+#[tokio::test]
+async fn a_tool_that_a_server_got_since_it_started_can_be_called() {
+    let new = || of_server("sums", "more_5", json!({"a": 2, "b": 3}));
+    let grow = of_server("sums", "add", json!({"a": 16, "b": 0}));
+    let mut w = world!(Script::new([new(), says("no"), grow, new(), says("5")]));
+    w.set("permissions", json!("all"));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
+    s.turn("add").await;
+    let said = w.model.last("tool", None);
+    assert!(said.contains("sums has no tool \"more_5\"."), "{said}");
+    s.turn("grow").await;
+    let said = w.model.last("tool", None);
+    assert!(said.contains("sum=5"), "{said}");
 }

@@ -31,6 +31,9 @@ use crate::unlisted::keep_out;
 /// What the model hears of a server that nobody is signed in to.
 const SIGN_IN: &str = "It needs a sign-in, which only the user can make, with /mcp login.";
 
+/// And of one that doesn't take the key that is set for it, which no sign-in would change.
+const REFUSED: &str = "it refused the Authorization set in its headers.";
+
 /// How long the servers of a session that is closed may take to end.
 const GOODBYE: Duration = Duration::from_secs(3);
 
@@ -66,6 +69,8 @@ enum On {
     No(u64),
     /// It ended by itself.
     Fell(u64),
+    /// It runs, but was connected to anew, and the runtime wants to look at its tools again.
+    Changed(u64),
 }
 
 /// A session of the user's that waits for a call.
@@ -167,6 +172,7 @@ impl Place {
             On::Yes(n, tools) => return Ok((*n, tools.clone())),
             &On::Fell(n) => (self.ask("mcp.restartServer", name).await, n),
             &On::No(n) => (self.ask("mcp.startServer", name).await, n),
+            &On::Changed(n) => (Ok(Value::Null), n - 1),
             // The runtime brings this one itself.
             On::Never if s.setup.is_null() => (Ok(Value::Null), 0),
             On::Never => {
@@ -176,10 +182,16 @@ impl Place {
         };
         if let Err(why) = started {
             let signs_in = why.contains("requires authentication");
-            return Err(if signs_in { SIGN_IN.to_owned() } else { why });
+            return Err(if signs_in {
+                signs_in_to(s)
+            } else {
+                unreached(why)
+            });
         }
         // From now on the runtime knows it.
-        *on = On::No(last);
+        if !matches!(&*on, On::Changed(_)) {
+            *on = On::No(last);
+        }
         self.ask("tools.initializeAndValidate", json!({})).await?;
         let all = self.ask("tools.getCurrentMetadata", json!({})).await?;
         let mut tools: Vec<_> = { all.list("tools").iter() }
@@ -199,7 +211,13 @@ impl Place {
             let all = self.ask("mcp.list", json!({})).await.unwrap_or_default();
             let is = |t: &Value| t.text("name") == s.name && t.text("status") == "needs-auth";
             if all.list("servers").iter().any(is) {
-                return Err(SIGN_IN.to_owned());
+                return Err(signs_in_to(s));
+            }
+            if matches!(&*on, On::Changed(_)) {
+                *on = On::Never;
+                return Err(
+                    "it lost its connection, and starts again with the next call.".to_owned(),
+                );
             }
         }
         let tools = Arc::new(tools);
@@ -209,7 +227,7 @@ impl Place {
 
     async fn stop(&self, server: &str) {
         let mut on = self.on.lock().await;
-        if let &(On::Yes(n, _) | On::Fell(n)) = &*on {
+        if let &(On::Yes(n, _) | On::Fell(n) | On::Changed(n)) = &*on {
             let name = json!({"serverName": server});
             let _ = self.ask("mcp.stopServer", name).await;
             *on = On::No(n);
@@ -242,6 +260,25 @@ impl Place {
         let mut on = self.on.lock().await;
         if matches!(&*on, On::Yes(now, _) if *now == n) {
             *on = On::Fell(n);
+        }
+    }
+
+    /// The user signed in to it, which connected it.
+    async fn anew(&self) {
+        let mut on = self.on.lock().await;
+        let n = match &*on {
+            &On::Yes(n, _) => n,
+            On::Never => 1,
+            &On::No(n) => n + 1,
+            _ => return,
+        };
+        *on = On::Changed(n);
+    }
+
+    async fn changed(&self, n: u64) {
+        let mut on = self.on.lock().await;
+        if matches!(&*on, On::Yes(now, _) if *now == n) {
+            *on = On::Changed(n);
         }
     }
 }
@@ -555,12 +592,10 @@ impl Serving {
         if let (Err(why), true) = (&started, place.is_over()) {
             return Err(why.clone());
         }
-        let (status, error) = match &started {
-            Ok(_) => ("connected", ""),
-            Err(why) if why == SIGN_IN => ("needs-auth", ""),
-            Err(why) => ("failed", why.as_str()),
+        let is = match &started {
+            Ok(_) => connected(&s),
+            Err(why) => is_not(&s, why),
         };
-        let is = json!({"serverName": s.name, "status": status, "error": error});
         let bad = started.is_err().then(|| is.clone());
         held(&self.home.runtimes.shared.looked)
             .insert(s.file().to_owned(), bad.unwrap_or_default());
@@ -591,14 +626,54 @@ impl Serving {
     /// If it can't be started.
     pub async fn login(&self, name: &str) -> Result<Value, String> {
         let one = self.one(name).ok_or_else(|| self.no_such(name))?;
-        if let Err(why) = self.start(one).await
+        let at = one.place.lock().await.clone();
+        // What is known of one that runs was true before its token ran out.
+        let runs = match &at {
+            Some(p) if !p.is_over() => matches!(&*p.on.lock().await, On::Yes(..) | On::Changed(_)),
+            _ => false,
+        };
+        if !runs
+            && let Err(why) = self.start(one).await
             && why != SIGN_IN
         {
             return Err(why);
         }
         let place = one.place.lock().await.clone().ok_or("It doesn't run.")?;
         let params = json!({"serverName": name, "clientName": "cheaphand"});
-        place.ask("mcp.oauth.login", params).await
+        let news = place.open.as_ref().map(|(s, _)| s.subscribe());
+        let r = place.ask("mcp.oauth.login", params).await?;
+        if let Some(mut news) = news.filter(|_| !r.text("authorizationUrl").is_empty()) {
+            // It is done in the browser, and only the runtime hears of it.
+            let (one, tell, mut over) = (one.clone(), self.tell.clone(), self.over.subscribe());
+            let place = Arc::downgrade(&place);
+            tokio::spawn(async move {
+                let s = one.server();
+                let is_in = |e: &SessionEvent| {
+                    e.event_type == "session.mcp_server_status_changed"
+                        && e.data.text("serverName") == s.name
+                        && e.data.text("status") == "connected"
+                };
+                let signed_in = async {
+                    while let Ok(e) = news.recv().await {
+                        if is_in(&e) {
+                            return true;
+                        }
+                    }
+                    false
+                };
+                let signed_in = tokio::select! {
+                    done = signed_in => done,
+                    _ = over.wait_for(|o| *o) => false,
+                };
+                if signed_in && let Some(place) = place.upgrade() {
+                    place.anew().await;
+                    let mut is = connected(&s);
+                    is["signedIn"] = json!(true);
+                    tell(News::Is(is));
+                }
+            });
+        }
+        Ok(r)
     }
 
     /// Sees what those have that never ran, by starting each once. One session does that for all, and
@@ -759,6 +834,11 @@ impl Serving {
             let (place, n) = self.start_for(one, call).await?;
             let s = one.server();
             let Some(t) = s.tool(tool) else {
+                // It may have got new ones since it started.
+                if std::mem::replace(&mut again, false) {
+                    place.changed(n).await;
+                    continue;
+                }
                 return Err(no_tool(&s, tool));
             };
             let caller = Caller {
@@ -774,8 +854,25 @@ impl Serving {
                 Err(why) if place.is_over() => return Err(broke_off(&why)),
                 r => r?,
             };
+            if given.how != "failure" {
+                return Ok(given);
+            }
             let text = given.text.to_lowercase();
-            if given.how != "failure" || !text.contains("transport closed") {
+            // Its token ran out, for example, and it has a new one. Nothing was called.
+            if text.contains("tool catalog changed before") {
+                place.changed(n).await;
+                if std::mem::replace(&mut again, false) {
+                    continue;
+                }
+            }
+            if text.contains("re-authentication required for mcp server")
+                || text.contains("oauth challenge required")
+            {
+                let why = signs_in_to(&s);
+                (self.tell)(News::Is(is_not(&s, &why)));
+                return Err(why);
+            }
+            if !text.contains("transport closed") {
                 return Ok(given);
             }
             place.fell(n).await;
@@ -785,6 +882,35 @@ impl Serving {
                 return Err(broke_off(&given.text));
             }
         }
+    }
+}
+
+fn connected(s: &Served) -> Value {
+    json!({"serverName": s.name, "status": "connected", "error": ""})
+}
+
+/// How one is that doesn't work, and why.
+fn is_not(s: &Served, why: &str) -> Value {
+    let (status, error) = match why {
+        SIGN_IN => ("needs-auth", ""),
+        why => ("failed", why),
+    };
+    json!({"serverName": s.name, "status": status, "error": error})
+}
+
+/// What one says that lets nobody in: the user can sign in, but not where a key is set.
+fn signs_in_to(s: &Served) -> String {
+    let headers = s.setup.at("headers").as_object();
+    let has_key =
+        headers.is_some_and(|h| h.keys().any(|k| k.eq_ignore_ascii_case("authorization")));
+    if has_key { REFUSED } else { SIGN_IN }.to_owned()
+}
+
+/// The runtime says it with every layer that it went through.
+fn unreached(why: String) -> String {
+    match why.split_once("error sending request for url (") {
+        Some((_, at)) => format!("nothing answers at {}.", at.trim_end_matches(')')),
+        None => why,
     }
 }
 
