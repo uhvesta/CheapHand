@@ -115,7 +115,9 @@ pub fn describe_kinds(c: &Config, k: &Kit) -> KindsView {
         _ => Vec::new(),
     };
     let view = |p: &Profile| {
-        let tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
+        let mut tools = Toolset::of(p, &all.tools, c.agents, c.questions, &c.tools);
+        // As a session has them, so that it says the same of itself.
+        (tools.agents, tools.sessions) = (prompts.has_agents(), p.is_main());
         KindView {
             name: p.name.clone(),
             description: p.description.clone(),
@@ -440,6 +442,18 @@ mod tests {
             p.set("ask", key, None).unwrap();
         }
         assert_eq!((p.kind("ask"), p.file("ask")), (was, None));
+    }
+
+    #[test]
+    fn the_size_of_a_kind_is_what_its_sessions_send() {
+        let p = Place::new();
+        let agent = |name: &str| {
+            let sizes = p.kind(name).sizes;
+            sizes.iter().find(|s| s.0 == "the tool agent").unwrap().1
+        };
+        // Only sessions can hand something to another one.
+        assert_eq!(agent("full"), agent("lean"));
+        assert!(agent("full") > agent("side"));
     }
 
     #[test]

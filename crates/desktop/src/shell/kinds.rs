@@ -3,7 +3,7 @@
 
 use cheaphand_protocol::KindView;
 use cheaphand_text::{count, plural, tilde};
-use cheaphand_view::{Chat, kind_called};
+use cheaphand_view::{Chat, kind_called, kind_tools};
 use gpui::base::{Input, ObservedElement, TestSupportExt as _, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, px};
@@ -101,7 +101,7 @@ impl Shell {
             .iter()
             .filter(|o| o.kind == k.name && !o.leads());
         let some = some.count();
-        let mut facts = vec![c.kind_model(k), plural(k.tools.len(), "tool")];
+        let mut facts = vec![c.kind_model(k), kind_tools(k)];
         facts.push(format!("~{} tokens", count(k.tokens())));
         if some > 0 && k.kind != "full" {
             facts.push(format!("differs for {}", plural(some, "model")));

@@ -73,6 +73,13 @@ pub fn kind_called(k: &KindView) -> String {
     }
 }
 
+/// How many tools it is told of. That it takes what servers and the user add is none by itself.
+pub fn kind_tools(k: &KindView) -> String {
+    let named = k.tools.iter().filter(|t| *t != "custom" && *t != "mcp");
+    let told = k.sizes.iter().filter(|s| s.0.starts_with("the tool "));
+    plural(named.count().max(told.count()), "tool")
+}
+
 /// Where it is there to be picked, in a word or two.
 pub fn kind_where(k: &KindView) -> &'static str {
     match k.offered.as_str() {
@@ -158,7 +165,7 @@ impl Chat {
     pub(super) fn offer_kinds(&mut self) {
         let line = |k: &KindView| {
             let hint = if k.wrong.is_empty() {
-                let mut all = vec![self.kind_model(k), plural(k.tools.len(), "tool")];
+                let mut all = vec![self.kind_model(k), kind_tools(k)];
                 all.push(format!("~{} tokens", count(k.tokens())));
                 if !matches!(k.kind.as_str(), "full" | "side" | "intent") {
                     all.push(kind_where(k).to_owned());

@@ -38,7 +38,7 @@ pub use spending::{Spent, Table, turn_line};
 pub use chat::ask::Ask;
 pub use chat::carry::{CarryPick, CarryWish, Target};
 pub use chat::form::Form;
-pub use chat::kinds::{KindPick, KindWish, kind_called, kind_where};
+pub use chat::kinds::{KindPick, KindWish, kind_called, kind_tools, kind_where};
 pub use chat::questions::{Asked, Choice, HELD, SETTLED, Subject};
 pub use chat::trail::Trail;
 pub use chat::work::of_agent;

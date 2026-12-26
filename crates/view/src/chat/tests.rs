@@ -2499,14 +2499,25 @@ fn the_page_of_a_kind_says_what_its_tokens_are_for() {
         ["the tool bash", 240]
     ]);
     let kinds = json!({"kinds": [{"name": "ask", "kind": "ask", "given": true,
-        "tools": ["mcp"], "sizes": sizes}], "tools": [{"name": "kb/*"}]});
+        "tools": ["read", "bash", "custom", "mcp"], "sizes": sizes}], "tools": [{"name": "kb/*"}]});
     let wish = crate::chat::kinds::KindWish::See;
     let show = Some("ask".into());
     let cwd = String::new();
-    t.0.answered(Ask::Kinds { cwd, wish, show }, Ok(kinds));
+    t.0.answered(Ask::Kinds { cwd, wish, show }, Ok(kinds.clone()));
     let about = t.0.menu.as_ref().unwrap().about.join(" ");
     let want = "Tokens: 12 skills ~700, prompt ~361, tools ~300, AGENTS.md ~200. The tools of";
     assert!(about.contains(want), "{about}");
+    // What it only has room for isn't a tool.
+    t.0.answered(
+        Ask::Kinds {
+            cwd: String::new(),
+            wish: crate::chat::kinds::KindWish::See,
+            show: Some(String::new()),
+        },
+        Ok(kinds),
+    );
+    let line = t.0.menu.as_ref().unwrap().shown()[0].hint.clone();
+    assert!(line.contains("  2 tools  "), "{line}");
 }
 
 /// Each list that led to another is there again, at the line that was chosen in it.
