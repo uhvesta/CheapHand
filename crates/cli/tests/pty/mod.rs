@@ -26,7 +26,7 @@ pub struct Window {
     pub child: Child,
     keys: File,
     output: Receiver<Vec<u8>>,
-    screen: vt100::Parser,
+    pub screen: vt100::Parser,
     /// All that was written to the terminal.
     pub raw: Vec<u8>,
 }
@@ -62,9 +62,12 @@ impl Window {
         };
         let terminal = there();
         tcsetwinsize(&terminal, size).unwrap();
+        // The colors tell nothing here, but for a test that is about them.
+        if !c.get_envs().any(|(k, _)| k == "NO_COLOR") {
+            c.env("NO_COLOR", "1");
+        }
         let child = c
             .env("TERM", "xterm-256color")
-            .env("NO_COLOR", "1")
             .stdin(Stdio::from(terminal))
             .stdout(Stdio::from(there()))
             .stderr(Stdio::from(there()))

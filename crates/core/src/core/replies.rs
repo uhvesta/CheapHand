@@ -50,6 +50,11 @@ impl Core {
                 return fx.events.push(Event::Stopped);
             }
         };
+        // One with a single size may not take a word on it.
+        if self.tiers && why.to_lowercase().contains("tier") {
+            self.tiers = false;
+            return self.open(fx);
+        }
         // A model or an effort from the settings may not be there for this account.
         if !self.effort.is_empty() {
             let who = if self.model.is_empty() {
@@ -231,21 +236,8 @@ impl Core {
             }
             Ask::Models => {
                 self.learn_sizes(r, fx);
-                let one = |m: &Value| ModelInfo {
-                    id: m.text("id").to_owned(),
-                    name: m.text("name").to_owned(),
-                    context: m
-                        .at("capabilities")
-                        .at("limits")
-                        .num("max_context_window_tokens"),
-                    long: long_window(m),
-                    efforts: m.texts("supportedReasoningEfforts"),
-                    effort: m.text("defaultReasoningEffort").to_owned(),
-                    cost: cost_of(m.at("billing")),
-                    off: m.at("policy").text("state") == "disabled",
-                };
                 fx.events.push(Event::Models {
-                    list: r.list("models").iter().map(one).collect(),
+                    list: r.list("models").iter().map(model_info).collect(),
                     failed: String::new(),
                 });
             }
@@ -474,14 +466,47 @@ impl Core {
     }
 }
 
-/// What the model holds with long context, output included, or 0 where that is no choice.
-fn long_window(m: &Value) -> u64 {
-    let most = |v: &Value| v.num("maxPromptTokens");
-    let long = most(m.at("billing").at("tokenPrices").at("longContext"));
-    if long == 0 {
-        return 0;
+/// A model as Copilot lists it.
+fn model_info(m: &Value) -> ModelInfo {
+    let (context, long) = windows(m);
+    let prices = m.at("billing").at("tokenPrices");
+    let dearer = |what: &str| {
+        let price = |v: &Value| v.at(what).as_f64().filter(|p| *p > 0.0);
+        let times = Some(price(prices.at("longContext"))? / price(prices)?);
+        times.map(|t| format!("{}x", (t * 100.0).round() / 100.0))
+    };
+    let dearer = |what| dearer(what).filter(|_| long > 0).unwrap_or_default();
+    ModelInfo {
+        id: m.text("id").to_owned(),
+        name: m.text("name").to_owned(),
+        context,
+        long,
+        long_in: dearer("inputPrice"),
+        long_out: dearer("outputPrice"),
+        efforts: m.texts("supportedReasoningEfforts"),
+        effort: m.text("defaultReasoningEffort").to_owned(),
+        cost: cost_of(m.at("billing")),
+        off: m.at("policy").text("state") == "disabled",
     }
-    long + m.at("capabilities").at("limits").num("max_output_tokens")
+}
+
+/// What the model holds, output included: by itself, and with long context, or 0 where that isn't
+/// more. The limit in its capabilities is that of the longest.
+fn windows(m: &Value) -> (u64, u64) {
+    let limits = m.at("capabilities").at("limits");
+    let whole = limits.num("max_context_window_tokens");
+    let of = |v: &Value| match v.num("maxPromptTokens") {
+        0 => 0,
+        n => n + limits.num("max_output_tokens"),
+    };
+    let prices = m.at("billing").at("tokenPrices");
+    let normal = match of(prices) {
+        0 => whole,
+        n if whole > 0 => n.min(whole),
+        n => n,
+    };
+    let long = of(prices.at("longContext"));
+    (normal, if long > normal && normal > 0 { long } else { 0 })
 }
 
 /// The parts of an account's quota that cheaphand uses. Unlimited ones say little.

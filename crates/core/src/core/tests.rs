@@ -1131,11 +1131,70 @@ fn opened(p: &mut Play, model: &str) {
     p.reply(|a| *a == Ask::ModelNow, json!({"modelId": model}));
 }
 
+/// Made up, with the fields that a list of Copilot's has.
 fn list() -> Value {
-    json!({"models": [
-        {"id": "big", "modelPickerCategory": "powerful"},
-        {"id": "wee", "modelPickerCategory": "lightweight"},
-    ]})
+    serde_json::from_str(include_str!("models.json")).unwrap()
+}
+
+/// The runtime names the size of the longest in the capabilities. What a model has by itself is
+/// with its prices.
+#[test]
+fn a_model_with_two_sizes_has_both_as_they_are() {
+    // Every field is one that the runtime's own types know.
+    let known: copilot_sdk::rpc::ModelList = serde_json::from_value(list()).unwrap();
+    assert_eq!(serde_json::to_value(known).unwrap(), list());
+
+    let models = |r: Value| {
+        let mut p = with_copilot("gpt-6-luna", &[("gpt-6-luna", false)], |_| {});
+        opened(&mut p, "gpt-6-luna");
+        p.tell(Command::Models);
+        p.reply(|a| *a == Ask::Models, r);
+        let Event::Models { list, .. } = p.last(|e| matches!(e, Event::Models { .. })) else {
+            unreachable!()
+        };
+        list.clone()
+    };
+    let of = |m: &ModelInfo| (m.context, m.long);
+    let all = models(list());
+    assert_eq!(of(&all[0]), (400_000, 1_050_000));
+    assert_eq!(
+        (all[0].long_in.as_str(), all[0].long_out.as_str()),
+        ("2x", "1.5x")
+    );
+    assert_eq!(of(&all[1]), (400_000, 0));
+    assert_eq!(of(&all[2]), (128_000, 0), "without a word on its size");
+    assert!(all[1].long_in.is_empty() && all[3].off);
+    // Where the size it has by itself isn't told, or isn't smaller, there is no choice.
+    for normal in [Value::Null, json!(922_000)] {
+        let mut l = list();
+        l["models"][0]["billing"]["tokenPrices"]["maxPromptTokens"] = normal;
+        assert_eq!(of(&models(l)[0]), (1_050_000, 0));
+    }
+}
+
+#[test]
+fn the_runtime_is_told_which_size_a_model_has() {
+    let mut p = with_copilot("gpt-6-luna", &[("gpt-6-luna", false)], |_| {});
+    opened(&mut p, "gpt-6-luna");
+    assert!(p.core.tiers);
+    let mut switched = |id: &str| {
+        p.tell(Command::Model {
+            id: id.into(),
+            effort: String::new(),
+        });
+        let c = p.reply(|a| matches!(a, Ask::Model { .. }), json!({"modelId": id}));
+        c.params["contextTier"].clone()
+    };
+    assert_eq!(switched("gpt-6-luna:long"), "long_context");
+    assert_eq!(switched("gpt-6-luna"), "default");
+    assert_eq!(switched("big"), "default");
+    // One that takes no word on it opens without.
+    let mut p = with_copilot("big", &[("big", false)], |_| {});
+    p.fx = Fx::default();
+    let why = CantOpen::Runtime("big has no context tier".into());
+    p.act(|c, _, fx| c.opened(Err(why), fx));
+    assert!(p.fx.open && !p.core.tiers && p.core.model == "big");
+    assert!(!p.events.iter().any(|e| matches!(e, Event::Error { .. })));
 }
 
 #[test]
