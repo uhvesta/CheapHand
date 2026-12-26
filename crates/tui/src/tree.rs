@@ -294,7 +294,9 @@ impl Planner {
             _ => return false,
         };
         if self.tree.all.of(by).is_none() {
-            return false;
+            // It would be an odd title for a new one.
+            self.say("This session has no intent. /intents shows those that have one.");
+            return true;
         }
         if self.view != View::Intent || self.of != by {
             self.open_intent(by);

@@ -567,6 +567,9 @@ fn the_words_after_the_command_do_what_they_say_from_the_conversation() {
     assert_eq!((t.all.run, t.all.at_once), (true, 4));
     t.wish(Wish::Run(false));
     t.wish(Wish::Undo);
+    // What is done to an intent makes none where there is none.
+    t.wish(Wish::New("done".into()));
+    assert_eq!(t.all.intents.len(), 1);
     assert_eq!(
         t.said.iter().filter(|s| !s.is_empty()).collect::<Vec<_>>(),
         [
@@ -574,6 +577,7 @@ fn the_words_after_the_command_do_what_they_say_from_the_conversation() {
             "4 at once: how many intents agents work on at the same time.",
             "No agent takes another intent. Those at work finish.",
             "Nothing was laid out here that could be taken back.",
+            "This session has no intent. /intents shows those that have one.",
         ]
     );
     assert!(!t.p.is_open(), "the conversation stays in view");
