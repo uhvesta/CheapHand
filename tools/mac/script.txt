@@ -1,0 +1,45 @@
+front
+type /yolo
+key enter
+wait 2
+type send me a review
+key enter
+wait 25
+shot pictures/01-line.png
+key cmd+alt+down
+wait 5
+shot pictures/02-next.png
+key cmd+alt+down
+wait 2
+shot pictures/03-around.png
+key cmd+alt+left
+wait 2
+shot pictures/04-back.png
+key cmd+alt+left
+wait 2
+shot pictures/05-and-there-again.png
+click 120 166
+wait 2
+shot pictures/06-pressed.png
+click 120 138
+wait 2
+shot pictures/07-session.png
+key cmd+k
+wait 1
+type take the
+wait 1
+shot pictures/08-found.png
+key enter
+wait 2
+shot pictures/09-opened.png
+key cmd+n
+wait 2
+shot pictures/10-new.png
+key cmd+alt+left
+wait 2
+shot pictures/11-back.png
+key cmd+0
+wait 1
+key a
+wait 2
+shot pictures/12-done.png

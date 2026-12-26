@@ -4,20 +4,39 @@ on:
     branches: [switch-mac]
 permissions:
   contents: read
+  actions: read
 jobs:
   keys:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-14]
+        include:
+          - { os: macos-15, kind: darwin-arm64, dist: macos_arm64, file: arm64 }
+          - { os: macos-15-intel, kind: darwin-x64, dist: macos_x86_64, file: x86_64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - run: |
           rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$rust" --profile minimal
           rustup default "$rust"
-          cargo test --locked -p cheaphand-desktop --test snap
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p cheaphand-testkit --bin demo
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51881928221 -n dist-window-macos-X64 -D dl
+          gh run download 51881928221 -n dist-${{ matrix.dist }} -D dl
+          cd dl; find . -name '*.zip' -exec unzip -qo {} \;; find . -name '*.tar.gz' -exec tar xzf {} \;; cd ..
+          find dl -name 'cheaphand*' -type f -exec file {} \;
+          npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-${{ matrix.kind }}@2.0.16
+          brew install gnu-sed
+          swiftc -O tools/mac/hands.swift -o hands
+      - timeout-minutes: 10
+        run: |
+          is() { file "$1" | grep -q '${{ matrix.file }}'; }
+          for f in $(find "$PWD/dl" -name cheaphand-desktop -type f); do is "$f" && window=$f; done
+          for f in $(find "$PWD/dl" -name cheaphand -type f | grep -v '\.app'); do is "$f" && program=$f; done
+          tools/mac/try.sh "$window" "$program" ${{ matrix.kind }}
+      - run: tools/mac/show.sh
+        if: always()
