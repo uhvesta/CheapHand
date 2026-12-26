@@ -1265,6 +1265,30 @@ fn a_break_stops_the_turn_first() {
 }
 
 #[test]
+fn escape_goes_from_the_models_back_to_the_kind_they_are_for() {
+    let mut t = T::new();
+    let kinds = json!({"kinds": [{"name": "side", "kind": "side", "given": true}]});
+    let see = Ask::Kinds {
+        cwd: String::new(),
+        wish: crate::chat::kinds::KindWish::See,
+        show: Some("side".into()),
+    };
+    t.0.answered(see, Ok(kinds));
+    let kind = t.labels();
+    assert_eq!(kind[0], "Model");
+    t.0.choose();
+    let list = vec![ModelInfo {
+        id: "m1".into(),
+        ..ModelInfo::default()
+    }];
+    let failed = String::new();
+    t.on(Event::Models { list, failed });
+    assert!(t.0.menu.as_ref().unwrap().has_model());
+    t.0.escape();
+    assert_eq!(t.labels(), kind);
+}
+
+#[test]
 fn a_question_of_a_turn_that_was_stopped_runs_no_more() {
     let mut t = T::new();
     t.on(Event::ToolStart {

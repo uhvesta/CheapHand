@@ -1109,8 +1109,11 @@ impl Chat {
     /// messages to go back to.
     pub fn escape(&mut self) {
         if let Some(m) = self.menu.take() {
-            if m.back {
-                self.offer_settings();
+            // The models can be picked for a kind of chat too.
+            match self.chooses_for().filter(|_| m.has_model()) {
+                Some(k) if m.back => self.offer_kind(&k),
+                _ if m.back => self.offer_settings(),
+                _ => {}
             }
             return;
         }

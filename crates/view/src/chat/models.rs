@@ -187,6 +187,11 @@ impl Chat {
         self.ask_models();
     }
 
+    /// The kind of chat that a model was to be picked for last, if it was one.
+    pub(super) fn chooses_for(&self) -> Option<String> {
+        self.choosing.key.strip_prefix('@').map(str::to_owned)
+    }
+
     /// The models that are known by now.
     pub fn known_models(&self) -> &[ModelInfo] {
         &self.models
