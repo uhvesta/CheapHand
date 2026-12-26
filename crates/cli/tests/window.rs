@@ -188,6 +188,7 @@ async fn errors_and_the_way_on() {
         says("The first is done."),
         bash(KILL),
         bash(KILL),
+        bash(KILL),
         says("The second is done."),
     ]);
     let Some(w) = World::new(script).await else {
@@ -201,7 +202,7 @@ async fn errors_and_the_way_on() {
     t.press("\r");
     t.sees("The first is done.");
     t.press("do the second\r");
-    // Once the turn goes on by itself.
+    // Twice the turn goes on by itself.
     t.sees("The turn goes on.");
     t.sees("The Copilot runtime stopped by itself. What was said is kept.");
     t.press("half a thought");

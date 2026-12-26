@@ -306,8 +306,13 @@ const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q
 
 #[tokio::test]
 async fn a_runtime_that_dies_in_a_turn() {
-    // The turn goes on once, in a runtime of its own. If that dies too, the turn may be why.
-    let w = world!(Script::new([bash(KILL), bash(KILL), says("back")]));
+    // The turn goes on, in the end in a runtime of its own. If that dies too, the turn may be why.
+    let w = world!(Script::new([
+        bash(KILL),
+        bash(KILL),
+        bash(KILL),
+        says("back")
+    ]));
     let mut s = w.open().await;
     s.say("Break it");
     s.until(|e| matches!(e, Event::Stopped)).await;

@@ -128,6 +128,7 @@ impl Engine {
         let kept = !self.full && !self.unkept && self.sessions.keys().all(lasts);
         if self.is_idle() && !self.rests.holds && kept {
             self.leave_runtime().await;
+            self.runtimes.healed(&self.core.session);
             self.core.press();
             self.subs.iter_mut().for_each(|s| s.core.press());
             give_back_soon();
@@ -228,8 +229,8 @@ impl Engine {
     }
 
     /// The runtime ended by itself. Where nothing was at work on it that is no loss. Others may have
-    /// been, so a turn goes on by itself, on a runtime that no other session is on. `false` says that
-    /// this isn't possible.
+    /// been, so a turn goes on by itself, and in the end on a runtime that no other session is on.
+    /// `false` says that this isn't possible.
     pub(super) async fn goes_on_without(&mut self) -> bool {
         let idle = self.is_idle();
         let Some(lease) = self.runtime.take() else {

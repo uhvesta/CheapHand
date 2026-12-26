@@ -1,6 +1,7 @@
 //! The Copilot runtimes at work. A process of it takes ten times what a session in it does, so one
 //! does for many sessions, and ends some time after the last of them has left it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -19,6 +20,8 @@ use crate::store::open_log;
 const MOST: usize = 16;
 /// It keeps a little of each session that it had, so it takes no more after so many.
 const WORN: usize = 1000;
+/// How often a session was at work on one that ended by itself, until it gets one of its own.
+const ALONE: u8 = 2;
 /// How long all of them may take to end.
 const GOODBYE: Duration = Duration::from_secs(8);
 
@@ -127,8 +130,8 @@ struct One {
     /// How many sessions are on it, and how many ever were.
     on: watch::Sender<usize>,
     had: Mutex<usize>,
-    /// It is for one session alone, and takes no other.
-    alone: bool,
+    /// How often the sessions on it were hurt before, up to [`ALONE`].
+    hurt: u8,
     /// It takes no more.
     full: watch::Sender<bool>,
     /// It ended, or is about to; and nothing is left of it.
@@ -138,10 +141,10 @@ struct One {
 }
 
 impl One {
-    fn new(kind: Kind, alone: bool) -> Self {
+    fn new(kind: Kind, hurt: u8) -> Self {
         Self {
             kind,
-            alone,
+            hurt,
             client: OnceCell::new(),
             on: watch::channel(0).0,
             had: Mutex::new(0),
@@ -152,10 +155,11 @@ impl One {
         }
     }
 
-    fn takes(&self, kind: &Kind) -> bool {
+    fn takes(&self, kind: &Kind, hurt: u8) -> bool {
         let is = |w: &watch::Sender<bool>| *w.borrow();
         self.kind == *kind
-            && !self.alone
+            && self.hurt == hurt
+            && hurt < ALONE
             && !is(&self.full)
             && !is(&self.over)
             && *self.on.borrow() < MOST
@@ -174,9 +178,9 @@ impl Drop for Hold {
 #[derive(Default)]
 struct All {
     list: Vec<Arc<One>>,
-    /// Sessions that were at work when a runtime ended. It may have been for one of them, so each
-    /// gets one of its own.
-    hurt: Vec<String>,
+    /// Sessions that were at work when a runtime ended, and how often. It may have been for one of
+    /// them, so they are on others among themselves, and the next time each is on one of its own.
+    hurt: HashMap<String, u8>,
 }
 
 /// The runtimes that sessions share. Copies are the same ones. By itself each ends with the last
@@ -221,13 +225,13 @@ impl Runtimes {
             // One that couldn't be started is nobody's.
             all.list
                 .retain(|o| o.client.initialized() || *o.on.borrow() > 0);
-            let alone = all.hurt.iter().any(|h| h == id);
+            let hurt = all.hurt.get(id).copied().unwrap_or_default();
             // Where most are, so that others come to their end.
-            let fits = all.list.iter().filter(|o| !alone && o.takes(&kind));
+            let fits = all.list.iter().filter(|o| o.takes(&kind, hurt));
             let one = match fits.max_by_key(|o| *o.on.borrow()) {
                 Some(o) => o.clone(),
                 None => {
-                    let o = Arc::new(One::new(kind, alone));
+                    let o = Arc::new(One::new(kind, hurt));
                     all.list.push(o.clone());
                     o
                 }
@@ -286,9 +290,13 @@ impl Runtimes {
     /// This session was at work on one that ended by itself.
     pub(crate) fn hurt(&self, id: &str) {
         let mut all = self.lock();
-        if !all.hurt.iter().any(|h| h == id) {
-            all.hurt.push(id.to_owned());
-        }
+        let n = all.hurt.entry(id.to_owned()).or_default();
+        *n = (*n + 1).min(ALONE);
+    }
+
+    /// It did what it had to since.
+    pub(crate) fn healed(&self, id: &str) {
+        self.lock().hurt.remove(id);
     }
 
     /// Ends all of them, once they have written what they have to.
@@ -318,7 +326,7 @@ impl Lease {
 
     /// Whether no other session was on it.
     pub fn is_alone(&self) -> bool {
-        self.hold.0.alone
+        self.hold.0.hurt == ALONE
     }
 
     /// It didn't let go of a session, so that one can't be opened on it again.

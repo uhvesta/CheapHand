@@ -328,19 +328,27 @@ async fn many_sessions_take_next_to_nothing() {
     );
     r.size("memory at most then", all.most, 40 + many * 8);
     m.ids.extend(rest);
-    println!("{n} sessions\n{}", r.text);
-
     // All runtimes are killed in the middle, and all go on by themselves.
     m.say_to_all(|_| "work".to_owned());
     m.until("at work", |s| s.tools > 0).await;
     kill(&m.runtimes());
-    m.until("done", |s| {
-        s.idle > 0 && s.answers.iter().any(|a| a.ends_with("It is done."))
-    })
-    .await;
+    let done = |s: &Seen| s.idle > 0 && s.answers.iter().any(|a| a.ends_with("It is done."));
+    let (_, all) = while_at(server, m.until("done", done)).await;
+    r.size(
+        "memory at most after all runtimes were killed",
+        all.most,
+        40 + many * 8,
+    );
+    r.note(
+        "runtimes then",
+        all.runtimes.to_string(),
+        most.to_string(),
+        all.runtimes <= most,
+    );
     for (id, s) in &m.seen {
         assert!(s.wrong.is_empty(), "{id}: {:?}", s.wrong);
     }
+    println!("{n} sessions\n{}", r.text);
 
     // The server is killed in the middle, with all that it runs.
     m.say_to_all(|i| format!("work on part{i}"));

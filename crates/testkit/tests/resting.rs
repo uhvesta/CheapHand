@@ -272,7 +272,10 @@ async fn a_runtime_that_is_killed_hurts_nobody() {
     let slow = "touch at-work; sleep 1; echo it ran";
     let w = world!(
         Script::default()
-            .when("stuck one", [bash("sleep 20"), says("Unstuck.")])
+            .when(
+                "stuck one",
+                [bash("sleep 20"), bash("sleep 20"), says("Unstuck.")]
+            )
             .when("cut off by an error", [says("All done.")])
             .when("long one", [bash(slow), says("Too late.")])
             .when("quick one", [says("Quick.")])
@@ -313,12 +316,13 @@ async fn a_runtime_that_is_killed_hurts_nobody() {
     for s in [&busy, &idle] {
         assert!(wrong(s).is_empty(), "{}", s.told());
     }
-    // It may have ended because of that one, which so has one of its own now.
+    // It may have ended because of that one, which so is on another now, and then on its own.
     assert_eq!(at_work(&w).len(), 2);
-    let own = started(&w)[1].clone();
     busy.say("the stuck one");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    signal(&own, "-9");
+    for own in [1, 3] {
+        busy.until(|e| matches!(e, Event::ToolStart { .. })).await;
+        signal(&started(&w)[own], "-9");
+    }
     busy.until(|e| matches!(e, Event::Stopped)).await;
     idle.turn("the last quick one").await;
     assert!(wrong(&idle).is_empty(), "{}", idle.told());
