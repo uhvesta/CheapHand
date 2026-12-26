@@ -22,7 +22,7 @@ pub const SENDS: &str = "CHEAPHAND_SENDS";
 pub(crate) const NAME: &str = "send-review";
 pub(crate) const TREE: &str = "lay-out";
 /// How a tree is written, for an agent that doesn't have the skill in its conversation any more.
-const LAID: &str = "It is a list of what goes under this session, each with a \"title\", an \"intent\" if it is clear what done means and else \"open\", and with \"under\" for what goes under that";
+const LAID: &str = "It is a list of what goes under this session, each with a \"title\", an \"intent\" if it is clear what done means and else \"open\", and with \"under\" for what goes under that. What this session itself is for goes under the id \"this\"";
 /// How the files end with what is laid out under a session.
 const TREES: &str = "tree";
 #[cfg(test)]
@@ -130,26 +130,29 @@ pub fn send_review(
     ))
 }
 
-/// Leaves what is to be laid out under the session in `to`.
+/// Leaves what is to be laid out under the session in `to`, and says by which name.
 ///
 /// # Errors
 /// Says to the agent what is wrong with it.
-pub fn send_tree(to: &Path, text: &str) -> Result<(), String> {
+pub fn send_tree(to: &Path, text: &str) -> Result<String, String> {
     Laid::read(text).map_err(|e| format!("{e} {LAID}"))?;
     leave(to, TREES, text)
 }
 
-fn leave(to: &Path, kind: &str, text: &str) -> Result<(), String> {
+fn leave(to: &Path, kind: &str, text: &str) -> Result<String, String> {
     let name = format!("{}-{}.{kind}", now_ms(), std::process::id());
     fs::create_dir_all(to)
-        .and_then(|()| write_whole(&to.join(name), text))
-        .map_err(|e| format!("It can't be sent: {e}"))
+        .and_then(|()| write_whole(&to.join(&name), text))
+        .map_err(|e| format!("It can't be sent: {e}"))?;
+    Ok(name)
 }
 
-/// What was left to be laid out under a session, the oldest first. It is gone from there then.
-pub fn take_trees(from: &Path) -> Vec<Vec<Laid>> {
+/// What was left to be laid out under a session, the oldest first, or only that of this name. It is
+/// gone from there then.
+pub fn take_trees(from: &Path, name: Option<&str>) -> Vec<Vec<Laid>> {
     let mut out = Vec::new();
-    for p in left_in(from, TREES) {
+    let is = |p: &Path| name.is_none_or(|n| p.file_name().is_some_and(|f| f == n));
+    for p in left_in(from, TREES).into_iter().filter(|p| is(p)) {
         let read = fs::read_to_string(&p).ok();
         let read = read.and_then(|t| Laid::read(&t).ok());
         took_send(&p, read.is_some());

@@ -92,7 +92,7 @@ What the user wants done, by the sessions it is found out and worked on in, and 
 | `intents.run` | `on`, `at_once`, `env`, all optional | Has agents take what is next, or no more of it. Those at work finish, also when `at_once` is less than there are. Turning it on also tries again what failed or was stopped |
 | `intents.start` | `session`, `env` | Has an agent begin this one, or go on with it, whether the others run or not |
 | `intents.stop` | `session` | Stops its agent. What was said and done stays |
-| `intents.laid` | `session` | Lays out what the command `cheaphand intents lay` of its agent left for it, and gives `told`, which says to the agent what stands there now |
+| `intents.laid` | `session`, `name` | Lays out what the command `cheaphand intents lay` of its agent left for it by this name, and gives `told`, which says to the agent what stands there now |
 | `intents.undo` | `session` | Takes back what the agent of this session laid out last, and gives `said`, which says what that came to |
 
 A question in the inbox is answered with `session.answer` or `session.reply`, whether or not the client watches that session.

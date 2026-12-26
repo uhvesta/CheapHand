@@ -172,11 +172,14 @@ impl Hub {
                 self.stop_intent(&session);
             }
             "laid" => {
-                let mut told = Vec::new();
-                for list in take_trees(&sends_of(&self.s.home, &session)) {
-                    told.push(self.lay(&session, &list).map_err(RpcError::failed)?);
-                }
-                done = json!({"told": told.join("\n\n")});
+                let name = p["name"].as_str().unwrap_or_default();
+                let from = sends_of(&self.s.home, &session);
+                // Another of its commands may leave one at the same time, and hears of its own.
+                let told = match take_trees(&from, Some(name)).pop() {
+                    Some(list) => self.lay(&session, &list).map_err(RpcError::failed)?,
+                    None => String::new(),
+                };
+                done = json!({"told": told});
             }
             "undo" => {
                 let said = self.undo_lot(&session)?;
@@ -511,7 +514,7 @@ impl Hub {
         if !from.exists() {
             return;
         }
-        for list in take_trees(&from) {
+        for list in take_trees(&from, None) {
             let text = match self.lay(session, &list) {
                 Ok(text) => text,
                 Err(why) => why,
@@ -595,10 +598,21 @@ impl Hub {
             Ok(())
         });
         self.or_drop(&lot.added, done)?;
-        for (id, was, now) in &mut lot.prompts {
-            // The rest is there by now. What can't be written is told.
-            *was = tree::instruct(&home, id, now.clone())?;
-        }
+        // The rest is there by now, so what can't be written is only told.
+        let mut not = Vec::new();
+        lot.prompts.retain_mut(
+            |(id, was, now)| match tree::instruct(&home, id, now.clone()) {
+                Ok(had) => {
+                    *was = had;
+                    true
+                }
+                Err(why) => {
+                    let title = self.intents.all().get(id).map_or("", |i| &i.title);
+                    not.push(format!("\n\n\"{title}\" didn't get its prompt: {why}"));
+                    false
+                }
+            },
+        );
         self.intents.laid(by, lot);
         self.announce();
         let under = self.intents.all().words_under(by);
@@ -612,6 +626,7 @@ impl Hub {
         } else {
             format!("What stands under this session now:\n\n{under}")
         });
+        told.push_str(&not.concat());
         Ok(told)
     }
 
@@ -651,7 +666,13 @@ impl Hub {
                 let _ = std::fs::remove_file(aim_path(&self.s.home, &i.id));
             }
         }
-        for (id, was, now) in lot.prompts.iter().filter(|p| !gone.contains(&p.0)) {
+        // One that stays keeps what it was given.
+        let stays = |id: &String| {
+            let changed = lot.changed.iter().any(|(was, _)| was.id == *id);
+            let is_back = back.iter().any(|b| b.id == *id);
+            lot.added.contains(id) || changed && !is_back
+        };
+        for (id, was, now) in lot.prompts.iter().rev().filter(|p| !stays(&p.0)) {
             if load_about(&self.s.home, id).prompt == *now {
                 let _ = tree::instruct(&self.s.home, id, was.clone());
             }

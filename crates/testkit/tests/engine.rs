@@ -8,7 +8,7 @@ use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions,
 };
 use cheaphand_testkit::{Say, Script, World, bash, call, says};
-use serde_json::json;
+use serde_json::{Value, json};
 
 macro_rules! world {
     ($script:expr) => {
@@ -411,6 +411,29 @@ async fn a_sub_agents_task_is_not_the_users_word() {
     assert!(
         of.contains("- have a look around") && !of.contains("The user wants"),
         "{of}"
+    );
+}
+
+#[tokio::test]
+async fn what_is_handed_off_may_bring_a_prompt() {
+    let task = "<prompt>\nName each file.\n</prompt>\n\nlook around";
+    let w = world!(
+        Script::new([call("agent", json!({"task": task})), says("done")])
+            .when("You are a sub-agent", [says("a.rs")])
+    );
+    let mut s = w.open().await;
+    s.turn("go").await;
+    let asked = w.model.asked();
+    let of = |r: &&Value| r["messages"][0].to_string().contains("You are a sub-agent");
+    let sub = asked.iter().find(of).expect("a sub-agent");
+    let system = sub["messages"][0]["content"].as_str().unwrap();
+    // What it is stands behind it, as a named agent's own words do.
+    let (before, after) = system.split_once("Name each file.").expect("the prompt");
+    assert!(before.contains("not the user's") && after.contains("You are a sub-agent"));
+    let rest = sub["messages"][1].to_string();
+    assert!(
+        rest.contains("look around") && !rest.contains("Name each file"),
+        "{rest}"
     );
 }
 

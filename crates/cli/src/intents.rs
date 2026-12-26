@@ -27,7 +27,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Lays out what the agent of a session wrote under that. `to` is where the session finds it. Gives
 /// what stands there now.
 pub(crate) async fn lay(to: &Path, text: &str) -> Result<String, Stop> {
-    send_tree(to, text).map_err(Stop::usage)?;
+    let name = send_tree(to, text).map_err(Stop::usage)?;
     // It is `sessions/ID/sends` in the folder of the server.
     let up = |n| to.ancestors().nth(n);
     let told = async {
@@ -39,7 +39,7 @@ pub(crate) async fn lay(to: &Path, text: &str) -> Result<String, Stop> {
         let (client, _events) = join(&here, None, false, None).await.ok()?;
         Some(
             client
-                .call("intents.laid", json!({"session": session}))
+                .call("intents.laid", json!({"session": session, "name": name}))
                 .await,
         )
     };

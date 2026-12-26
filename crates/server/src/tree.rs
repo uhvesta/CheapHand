@@ -304,7 +304,12 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
     };
     let over = t.all.iter().filter(|(s, a)| {
         // One that somebody brought back stays.
-        s.origin.from == id && s.origin.done && s.used < began && a.is_empty()
+        s.origin.from == id
+            && s.origin.done
+            && s.used < began
+            && a.past.is_empty()
+            && a.standing == Standing::Open
+            && a.is_untouched()
     });
     let mut any = false;
     for (s, _) in over {

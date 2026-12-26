@@ -53,6 +53,20 @@ pub struct Lot {
     pub prompts: Vec<(String, OwnPrompt, OwnPrompt)>,
 }
 
+impl Lot {
+    /// The session `was` goes on as another one.
+    pub fn goes_on_as(&mut self, was: &str, now: &str) {
+        let both = { self.changed.iter_mut() }.flat_map(|(a, b)| [a, b]);
+        let ids = both.flat_map(|i| [&mut i.id, &mut i.parent]);
+        let ids = ids.chain(&mut self.added);
+        for id in ids.chain(self.prompts.iter_mut().map(|p| &mut p.0)) {
+            if id == was {
+                now.clone_into(id);
+            }
+        }
+    }
+}
+
 /// These and all under them.
 fn all_of(list: &[Laid]) -> Vec<&Laid> {
     let mut out: Vec<_> = list.iter().collect();
@@ -273,7 +287,8 @@ impl Intents {
                 new(&mut i.text, l.intent.trim().to_owned());
                 new(&mut i.open, l.open.trim().to_owned());
                 if l.id == by {
-                    if *i != was && std::mem::take(&mut i.plain) {
+                    let says = (&i.text, &i.open) != (&was.text, &was.open);
+                    if says && std::mem::take(&mut i.plain) {
                         (i.draft, i.made) = (true, now);
                     }
                 } else if *i != was || splits && !i.draft {
@@ -310,7 +325,7 @@ impl Intents {
                 stay += 1;
             }
         }
-        for (was, after) in &lot.changed {
+        for (was, after) in lot.changed.iter().rev() {
             match self.get_mut(&was.id) {
                 Some(i) if i == after => {
                     i.clone_from(was);
@@ -522,6 +537,29 @@ mod tests {
             !t.get("s").unwrap().draft,
             "more under it changes nothing of it"
         );
+    }
+
+    #[test]
+    fn what_was_laid_out_is_taken_back_wherever_it_is_by_then() {
+        // A title alone makes no intent of a session.
+        let mut t = session();
+        lay(&mut t, r#"{"id": "this", "title": "Store"}"#).unwrap();
+        assert!(t.get("s").unwrap().plain && t.get("s").unwrap().title == "Store");
+        // One that is named twice goes back to what it was at first.
+        lay(&mut t, SHOP).unwrap();
+        let before = t.clone();
+        let twice = r#"[{"id": "3-id", "intent": "a"}, {"id": "3-id", "intent": "b"}]"#;
+        let lot = lay(&mut t, twice).unwrap();
+        t.undo(&lot, 1);
+        assert_eq!(t, before);
+        // And so does a goal whose session goes on as another one.
+        let mut t = session();
+        let goal = r#"{"id": "this", "intent": "Done when: It sells"}"#;
+        let mut lot = lay(&mut t, goal).unwrap();
+        t.get_mut("s").unwrap().id = "z".into();
+        lot.goes_on_as("s", "z");
+        assert_eq!(t.undo(&lot, 1).1.len(), 1);
+        assert!(t.get("z").unwrap().plain);
     }
 
     #[test]

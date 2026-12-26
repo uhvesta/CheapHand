@@ -304,6 +304,9 @@ impl Keeper {
         if let Some(l) = self.kept.laid.remove(was) {
             self.kept.laid.insert(now.to_owned(), l);
         }
+        for l in self.kept.laid.values_mut() {
+            l.lot.goes_on_as(was, now);
+        }
         let _ = self.save();
     }
 }

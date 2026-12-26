@@ -87,9 +87,11 @@ impl Planner {
     }
 
     pub(super) fn keep_prompt(&mut self, id: &str, text: String) {
-        let Some(own) = self.own_prompt(id).filter(|p| p.text != text) else {
+        // They may be gone since they were taken up.
+        let own = self.own_prompt(id).cloned().unwrap_or_default();
+        if own.text == text {
             return;
-        };
+        }
         let (session, alone) = (id.to_owned(), own.alone);
         let ask = IntentAsk::Prompt {
             session,

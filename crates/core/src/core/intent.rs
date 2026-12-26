@@ -347,8 +347,8 @@ impl Core {
         if let Some(b) = self.beside.clone() {
             return self.word_beside(&b);
         }
-        // It may have got its place in the tree while it is open.
-        self.opts.intent |= !self.opts.child && aim_path(&self.opts.home, &self.session).exists();
+        // It may have got its place in the tree while it is open, or lost it.
+        self.opts.intent = !self.opts.child && aim_path(&self.opts.home, &self.session).exists();
         if self.opts.intent {
             return self.word_of_aim();
         }

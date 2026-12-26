@@ -539,6 +539,44 @@ async fn one_that_is_laid_out_may_have_instructions_of_its_own() {
     let list = f.list().await;
     let about = &list.sessions.iter().find(|x| x.id == pay).unwrap().about;
     assert!(about.prompt.theirs && about.prompt.text.is_empty());
+
+    // What stays when the rest is taken back keeps what it was given.
+    f.call("intents.undo", json!({"session": s})).await.ok();
+    let list = f.list().await;
+    let of = |id: &str| {
+        list.sessions
+            .iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .about
+            .prompt
+            .text
+            .clone()
+    };
+    assert_eq!(
+        (of(&judge).as_str(), of(&pay).as_str()),
+        ("You are a judge.", "")
+    );
+
+    // Its command has it done itself, by the name that it left it by, and hears of its own.
+    let sends = w.path(&format!("home/sessions/{s}/sends"));
+    std::fs::create_dir_all(&sends).unwrap();
+    std::fs::write(sends.join("1.tree"), r#"{"title": "No", "open": "x"}"#).unwrap();
+    std::fs::write(
+        sends.join("2.tree"),
+        r#"{"title": "Ship", "open": "x", "by_yourself": true}"#,
+    )
+    .unwrap();
+    let laid = |name: &str| json!({"session": s, "name": name});
+    let no = f.call("intents.laid", laid("1.tree")).await.unwrap_err();
+    assert!(no.contains("isn't written down yet"), "{no}");
+    let yes = f.call("intents.laid", laid("2.tree")).await.unwrap();
+    assert!(
+        yes["told"].as_str().unwrap().contains(" Ship (draft"),
+        "{yes}"
+    );
+    let none = f.call("intents.laid", laid("2.tree")).await.unwrap();
+    assert_eq!(none["told"], "");
     f.client.stop(true).await.unwrap();
 }
 
