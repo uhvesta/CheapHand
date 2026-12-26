@@ -981,6 +981,16 @@ impl Core {
         after.iter().for_each(|p| self.comes_again(p));
     }
 
+    /// The runtime ended, and nobody can ask it what it wrote down. So whoever opens the session next
+    /// gets the messages of this turn again, but for those that are there then.
+    pub fn may_lack_words(&mut self) {
+        let read = std::mem::take(&mut self.read);
+        self.points.retain(|p| !read.iter().any(|r| r.0 == p.id));
+        let after = self.unsent.take();
+        let all = read.into_iter().map(|r| r.1).chain(after);
+        all.for_each(|p| self.comes_again(&p));
+    }
+
     /// Goes on with the turn, once what it lacks of the conversation is there.
     fn caught_up(&mut self, r: &Value, now: u64, fx: &mut Fx) {
         for e in r.list("events") {

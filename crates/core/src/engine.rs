@@ -859,6 +859,7 @@ impl Engine {
                     if !self.goes_on_without().await {
                         let text = "The Copilot runtime stopped by itself. What was said is kept.\nGo on with /retry.";
                         self.tell(Event::Error { text: text.to_owned(), way: Way::Retry });
+                        self.with_core(|c, _, _| c.may_lack_words()).await;
                         break;
                     }
                 }
