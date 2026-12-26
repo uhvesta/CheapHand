@@ -42,6 +42,8 @@ pub(super) struct Line {
     count: u64,
     /// Those that went in while the runtime was asked to give them back, and may be out again.
     pulled: Vec<Pulled>,
+    /// The user wants what waits to go now, and the runtime is still being told of some of it.
+    forcing: bool,
     /// One that the runtime had no name for yet was not looked for, so that is still to do.
     unsure: bool,
 }
@@ -108,6 +110,8 @@ struct Given {
     no: u64,
     /// The runtime's name for it, once that is known.
     id: String,
+    /// The runtime said that it has it.
+    there: bool,
     prompt: String,
     /// How many parts are in it.
     parts: usize,
@@ -650,6 +654,7 @@ impl Core {
     fn prompt_of(&mut self, text: &str) -> (String, Vec<String>) {
         let text = self.put_down(text);
         let mut notices = std::mem::take(&mut self.notices);
+        notices.append(&mut self.left);
         if !self.hears.is_empty() {
             notices.insert(0, std::mem::take(&mut self.hears));
         }
@@ -773,6 +778,7 @@ impl Core {
             Ok(name) => {
                 if let Some(g) = self.given_mut(at) {
                     name.clone_into(&mut g.id);
+                    g.there = true;
                 }
                 self.bring_up(at, fx);
                 if std::mem::take(&mut self.line.unsure) {
@@ -952,6 +958,10 @@ impl Core {
             self.begin(now, fx);
             self.running = true;
         }
+        if !self.stopping && !self.left.is_empty() {
+            let left = std::mem::take(&mut self.left).join("\n\n");
+            self.deliver(aside(&left), fx);
+        }
         self.serve(now, fx);
     }
 
@@ -1076,12 +1086,33 @@ impl Core {
         }
         self.line.held = false;
         if self.busy && !self.turning {
+            // Stopped in between, the runtime could begin with half of a message.
+            let on_its_way = |g: &Given| g.adding.is_some() || !g.there;
+            let mut given = self.line.all.iter().filter_map(|w| w.say()?.given.as_ref());
+            self.line.forcing = given.any(on_its_way);
+            if self.line.forcing {
+                return;
+            }
             self.forced = true;
+            // What sub-agents did so far would be lost with them.
+            fx.leave = true;
             self.abort(fx);
         } else if self.compacting {
             self.give_up_summary(fx);
         }
         self.serve(now, fx);
+    }
+
+    /// The runtime has answered about a message, so what was to be sent now may be.
+    pub(super) fn force_after(&mut self, now: u64, fx: &mut Fx) {
+        if std::mem::take(&mut self.line.forcing) {
+            self.force(now, fx);
+        }
+    }
+
+    /// The user or the turn was faster.
+    pub(super) fn force_no_more(&mut self) {
+        self.line.forcing = false;
     }
 
     /// Whether the message that comes next is there already, after a turn that was stopped for it.

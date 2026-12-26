@@ -90,6 +90,8 @@ pub(crate) enum Ask {
     },
     /// What the runtime still has of those, once a turn is over.
     Pending(u64),
+    /// Stops the summary that is being written.
+    GiveUp,
     Models,
     Quota,
     Model {
@@ -283,6 +285,8 @@ pub(crate) struct Fx {
     /// End every command that isn't in the background.
     pub kill: bool,
     pub kill_tasks: Vec<String>,
+    /// With `kill`: the sub-agents go on in the background instead.
+    pub leave: bool,
     /// Commands to go on in the background.
     pub detach: Vec<String>,
     /// Start the runtime anew without these variables; its session isn't open yet.
@@ -452,6 +456,8 @@ pub(crate) struct Core {
     /// The user stopped it, and which one of a part that is asked for now.
     given_up: bool,
     pill_no: u64,
+    /// The summary is of a part, which is asked for as a question.
+    wording: bool,
     /// The context file as it was last written.
     written: String,
     edited: Option<Vec<Item>>,
@@ -489,6 +495,9 @@ pub(crate) struct Core {
     ids: u64,
     /// For the model, with the next message.
     notices: Vec<String>,
+    /// The same of sub-agents that go on without their turn, which can't wait for a message where
+    /// one went in without it.
+    left: Vec<String>,
     /// The runtime works on a turn, or was given one. The session is also busy between two of them.
     running: bool,
     stopping: bool,
@@ -791,7 +800,10 @@ impl Core {
                 keep,
             } => self.answer(&id, decision, &feedback, &rule, keep, fx),
             Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
-            Command::Abort => self.abort(fx),
+            Command::Abort => {
+                self.force_no_more();
+                self.abort(fx);
+            }
             Command::Model { id, effort } => {
                 self.after_plan = None;
                 self.switch_model(id, effort, fx);
@@ -1377,6 +1389,9 @@ impl Core {
         };
         self.tasks.push(info);
         self.push_tasks(fx);
+        if self.stopping {
+            self.sub_stays(&t.command);
+        }
         let d = JobDone {
             text: so_far.to_owned(),
             status: if t.log.is_empty() {
@@ -1391,6 +1406,13 @@ impl Core {
             ..JobDone::default()
         };
         self.job_done(&t.call, Runner::Model, &t.command, d, now, fx);
+    }
+
+    /// The turn is stopped for a message, but not this sub-agent. No result can say so any more.
+    pub fn sub_stays(&mut self, task: &str) {
+        self.left.push(format!(
+            "The sub-agent for `{task}` wasn't stopped. It goes on in the background, and you are told when it is done."
+        ));
     }
 
     pub fn task_ended(&mut self, id: &str, d: &JobDone, now: u64, fx: &mut Fx) {

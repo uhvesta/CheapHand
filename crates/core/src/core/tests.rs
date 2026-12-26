@@ -103,6 +103,13 @@ impl Play {
         call
     }
 
+    /// The same, and it went wrong.
+    fn refuse(&mut self, which: impl Fn(&Ask) -> bool, why: &str) {
+        let at = self.calls.iter().position(|c| which(&c.ask)).unwrap();
+        let ask = self.calls.remove(at).ask;
+        self.act(|c, now, fx| c.reply(ask, Err(why.into()), now, fx));
+    }
+
     /// The last prompt that went out.
     fn sent(&mut self) -> String {
         let at = self

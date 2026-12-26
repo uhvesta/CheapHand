@@ -671,8 +671,8 @@ $ cargo test  4.2s · 30 lines
 
 
   ~/shop                                                   goal, turn 3
-  after this  then write the changelog
-  ↑ takes the last back · Alt-M sends now
+  waits  then write the changelog
+  Waits for the turn to end · ↑ takes it back to edit · Alt-M sends now
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -782,6 +782,58 @@ $ cargo test  4.2s · 30 lines
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
+=== messages wait for a sub-agent
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+@ Find the Snake game and play it.
+
+
+
+
+
+
+  ~/shop
+  waits  notice how the game is not being played?
+         ok
+  Waits for the agent to finish · ↑ takes it back to edit
+  Alt-M sends now, the agent goes on
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
+
+=== messages wait for a sub-agent, narrow
+╭────────────────────────────────────────────────╮
+│  cheaphand 0.2.0                               │
+│  ~/shop                                        │
+│                                                │
+│  /          commands, and /help for all of it  │
+│  @          name a file                        │
+│  !          run a command yourself             │
+│  Shift-Tab  chat, plan or autopilot            │
+│  Ctrl-P     what runs without asking           │
+╰────────────────────────────────────────────────╯
+
+@ Find the Snake game and play it.
+
+
+  ~/shop
+  waits  notice how the game is not being played?
+         ok
+  Waits for the agent to finish
+  ↑ takes it back to edit
+  Alt-M sends now, the agent goes on
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, …  12.3k/160k
+
 === messages, a command and a model wait
 ╭──────────────────────────────────────────────────────────────────────╮
 │                   │  /          commands, and /help for all of it    │
@@ -795,14 +847,14 @@ $ cargo test  4.2s · 30 lines
 
 
 
-
   ~/shop
-  next step   make it blue
-              and round
-              and small … 1 more line
-  after this  /compact the colors
-  after this  the model deep with low effort
-  ↑ takes the last back · Alt-M sends now
+  waits  make it blue
+         and round
+         and small … 1 more line
+  then   /compact the colors
+  then   the model deep with low effort
+  Waits for the model's next step · ↑ takes the last back to edit
+  Alt-M sends now
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

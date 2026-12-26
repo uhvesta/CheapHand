@@ -152,8 +152,12 @@ Commands all take `session`:
 
 | Method | Parameters | What it does |
 |---|---|---|
-| `session.prompt` | `text`, `queue` | Sends a message. While the model works, it reaches the model at its next step, or with `queue` once the turn is over. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along. A long text that was pasted stands in `text`, here and in every event with it, as `<pasted lines="60">`, a line end, the text, a line end and `</pasted>`, where `lines` counts the line ends in the text and one more, so that its end is found by counting. The model gets it like that, or of one with more than 40,000 characters its beginning and the path of a file with all of it |
-| `session.unqueue` | `id` | Takes back a message that waits |
+| `session.prompt` | `text`, `queue` | Sends a message. While the model works, it reaches the model at its next step, or with `queue` once the turn is over. Until then it waits, and another one joins it. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along. A long text that was pasted stands in `text`, here and in every event with it, as `<pasted lines="60">`, a line end, the text, a line end and `</pasted>`, where `lines` counts the line ends in the text and one more, so that its end is found by counting. The model gets it like that, or of one with more than 40,000 characters its beginning and the path of a file with all of it |
+| `session.unqueue` | `id` | Takes away something that waits |
+| `session.take_back` | `id` (optional) | The same, and `taken_back` brings its text to the client that asked. Without `id` it is what the user said last |
+| `session.later` | `line`, `then` (commands, each with its `method` without `session.`, optional) | Does something once all that was said before it is done: the commands in `then`, or without any, `due` tells the client that asked to do it. `line` is what the list shows |
+| `session.done` | `id` | Says that what was due is done. Nothing after it goes on before that |
+| `session.force` | | Goes on with what waits right now: the turn is stopped with its commands, and so is a summary that is being written. Sub-agents go on in the background |
 | `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for. `intent` in a chat of that kind starts the skill of that name: its answer has the spec, which becomes the `draft` of the session's intent. In one that plans an item of the todo tree it becomes the `proposal` of that |
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
 | `session.reply` | `id`, `text` | Answers a `question` event |
@@ -216,7 +220,10 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `spent` | `turn`, `used` (a tally) | What was used since the message `turn` of the user's. It comes again when more is used, by work in the background too |
 | `spending` | `spending`: `turn` and `session` (each with `talk`, `agents`, `compacting` and `checks`, a tally each), `beside` (`session`, `title`, `how`: the kind of chat), `models` (`model`), `agents` (`call`, `above`: the call of the sub-agent that started it, `task`, `model`), `under` and `below` (how many sessions are under this one in the tree, and the tally of them all), `own_provider`, `partly` | The answer to `session.usage`. `session` is without `beside`, and `partly` says that the session is older than this count |
 | `quota` | `list` of `name`, `used`, `limit` (0 for none), `left` (percent), `resets` (a date) | |
-| `queue` | `list` of `id`, `text` | The messages that wait for the turn to end |
+| `queue` | `list` of `id`, `text`, `what` (`is`: `step`, a message for the next step, `message`, one for when the turn is over, `command`, or `model` with `model` and `effort`), `comes` (it came by itself, as from a schedule); `held` | All that waits, in its order, whenever that changes. `held` says that it stays after a stop or a failure until the user says something. `user` comes once the model has a message, not before |
+| `taken_back` | `to`, `id`, `text` | What that client took back. Without `text` it was too late, and the model has it. Only the client that asked gets it |
+| `due` | `to`, `id`, `line` | It is this command's turn. Only the client that asked gets it |
+| `unsaid` | `text` | This message of the user's was taken back just as it went in, and the conversation is as if it hadn't been said |
 | `title` | `text` | |
 | `models` | `list` of `id`, `name`, `context` (what it holds by itself), `long` (what it holds with long context, or 0), `long_in` and `long_out` (how much dearer that is, such as `2x`), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
@@ -226,7 +233,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `points` | `list` of `id`, `text`, `files`; `back` | The user's messages, oldest first. `back` says what of the last rewind can be taken back: `talk`, `files`, `both` or nothing |
 | `plan` | `at`, `files`, `left`, `why` | What would happen to the files; `mine` marks one that also changed outside the turns. `left` can't be put back. `why` says why there are no copies |
 | `moved` | `to`, `how` (`fork`, `rewind`, `back`), `text` | The copy is the session `to`, for the front end that asked to open with `resume`. The old one stays as it is. `text` is the message a rewind went back to |
-| `model_changed` | `id`, `effort` | |
+| `model_changed` | `id`, `effort`, `waited` | With `waited` it was asked for a while ago |
 | `mode` | `mode`, `permissions` | Either has changed |
 | `rules` | `list` of `verdict`, `rule`, `keep` | The rules in force |
 | `pull` | `pull` (`name`, `title`, `base`, `state`, `head`: the commit that the checkout has, `latest`: the one on GitHub, `newer`, `rewritten`) | The pull request that the session was opened for, when it is opened and whenever something is new |
@@ -240,6 +247,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `context` | `parts` (each a `name` and `tokens`), `loaded` (the same, for each piece that goes with every request, estimated), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
+| `uncompacted` | | It is not any more, and stays as it is |
 | `pill` | `id`, `label`, `before`, `after`, `text`, `place` | A part of the conversation was put aside. `text` stands for it; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
 | `pill_read` | `id`, `events` | What it holds, as it happened |
 | `pill_gone` | `id` | What it held is back in its place |

@@ -287,6 +287,7 @@ impl Core {
         } else {
             self.put = Some(put);
             self.pill_no += 1;
+            self.wording = true;
             let q = question(want, &self.opts.compact_keep, Some((&part.0, &part.1)));
             fx.call(
                 "session.ui.ephemeralQuery",
@@ -301,6 +302,7 @@ impl Core {
         if no != self.pill_no {
             return;
         }
+        self.wording = false;
         match self.put.take() {
             Some(put) if !text.trim().is_empty() => self.put_aside(put, text, now, fx),
             _ => self.not_compacted("", now, fx),

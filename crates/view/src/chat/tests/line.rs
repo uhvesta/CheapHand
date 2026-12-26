@@ -260,3 +260,52 @@ fn escape_stops_a_summary() {
     t.on(Event::Uncompacted);
     assert!(!t.0.compacting);
 }
+
+#[test]
+fn it_says_what_is_waited_for_and_what_sending_now_stops() {
+    let mut t = T::new();
+    let start = |id: &str, tool: &str| Event::ToolStart {
+        id: id.into(),
+        tool: tool.into(),
+        args: "play".into(),
+    };
+    let end = |id: &str| Event::ToolEnd {
+        id: id.into(),
+        ok: true,
+        output: String::new(),
+        ms: 1,
+    };
+    t.on(Event::Busy);
+    t.line_is(vec![waits(1, "one", Waits::Step)]);
+    let says = |t: &T| {
+        let (why, now) = t.0.waits_for();
+        format!("{why}, {now}")
+    };
+    assert_eq!(says(&t), "Waits for the model's next step, sends now");
+    t.on(start("a", "agent"));
+    let one = "Waits for the agent to finish, sends now, the agent goes on";
+    assert_eq!(says(&t), one);
+    // The user's own command isn't in the way.
+    t.on(start("own", "!"));
+    assert_eq!(says(&t), one);
+    t.on(start("b", "agent"));
+    t.on(start("c", "bash"));
+    assert_eq!(
+        says(&t),
+        "Waits for the 2 agents and the command to finish, \
+         sends now and stops the command, but the 2 agents go on"
+    );
+    t.on(end("a"));
+    t.on(end("b"));
+    assert_eq!(
+        says(&t),
+        "Waits for the command to finish, sends now and stops the command"
+    );
+    t.line_is(vec![waits(1, "one", Waits::Message)]);
+    assert!(says(&t).starts_with("Waits for the turn to end, "));
+    t.on(Event::Compacting);
+    assert_eq!(
+        says(&t),
+        "Waits for the summary, sends now, without the summary"
+    );
+}

@@ -3,7 +3,7 @@
 
 use cheaphand_protocol::{AgentMode, GoalState, Permissions};
 use cheaphand_text::{count, duration, plural};
-use cheaphand_view::{Chat, Menu, When};
+use cheaphand_view::{Chat, Menu};
 
 use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of};
 use crate::panel::{mark_more, names, row};
@@ -309,7 +309,7 @@ impl Screen {
 
 /// What waits, each with when it is its turn, and the keys for it.
 fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
-    const PAD: usize = 12;
+    const PAD: usize = 7;
     let (mut out, mut hits) = (Vec::new(), Vec::new());
     let all = c.line();
     for (i, w) in all.iter().enumerate() {
@@ -320,9 +320,8 @@ fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
         }
         let when = match w.when {
             _ if c.stays => "held",
-            When::Step => "next step",
-            When::After => "after this",
-            When::Open => "once open",
+            _ if i == 0 => "waits",
+            _ => "then",
         };
         let rows: Vec<_> = w.text.lines().filter(|l| !l.trim().is_empty()).collect();
         let shown = MESSAGE_ROWS.min(LINE_ROWS - out.len()).min(rows.len());
@@ -342,15 +341,24 @@ fn waits(c: &Chat, width: usize) -> (Vec<Line>, Vec<Hit>) {
         }
     }
     if !all.is_empty() {
-        let keys = if c.stays {
-            "goes with your next message · Alt-M sends now · ↑ takes back"
-        } else {
-            "↑ takes the last back · Alt-M sends now"
-        };
-        out.push(Line::of(
-            format!("  {}", fit(keys, width.saturating_sub(3))),
-            FAINT,
-        ));
+        let (why, now) = c.waits_for();
+        let back = if all.len() > 1 { "the last" } else { "it" };
+        let mut keys = vec![why, format!("↑ takes {back} back to edit")];
+        if c.ready {
+            keys.push(format!("Alt-M {now}"));
+        }
+        // What the keys do has to be readable whole.
+        let mut line = String::new();
+        for k in keys {
+            if !line.is_empty() && width_of(&line) + width_of(&k) + 6 > width {
+                out.push(Line::of(format!("  {line}"), FAINT));
+                line.clear();
+            }
+            let dot = if line.is_empty() { "" } else { " · " };
+            line.push_str(dot);
+            line.push_str(&fit(&k, width.saturating_sub(3)));
+        }
+        out.push(Line::of(format!("  {line}"), FAINT));
     }
     (out, hits)
 }

@@ -1546,6 +1546,30 @@ fn what_waits_is_sent_now_or_taken_back_by_key_and_click() {
     );
 }
 
+/// What was sent while the agent waits for another one for minutes.
+#[test]
+fn messages_wait_for_a_sub_agent() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.on(Event::ToolStart {
+        id: "1".into(),
+        tool: "agent".into(),
+        args: "Find the Snake game and play it.".into(),
+    });
+    t.on(Event::Queue {
+        list: vec![Queued {
+            id: 1,
+            text: "notice how the game is not being played?\nok".into(),
+            what: Waits::Step,
+            comes: false,
+        }],
+        held: false,
+    });
+    t.check("messages wait for a sub-agent");
+    t.size.0 = 50;
+    t.check("messages wait for a sub-agent, narrow");
+}
+
 #[test]
 fn a_change_that_waits_says_so() {
     let mut t = T::new();

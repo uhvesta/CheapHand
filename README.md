@@ -94,15 +94,17 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
-| Esc, Ctrl-C | Stop the model, or a command that you run with `!`. A message that the model hadn't read yet goes along with your next one. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
+| Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
-| Ctrl-Q | Send once the turn is over. Up takes it back |
+| Enter while the model works | The message waits over the box for the next step, and another one joins it. Up takes it back to edit. [Commands and another model wait too](docs/commands.md#while-it-works) |
+| Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn |
+| Ctrl-Q | Send once the turn is over |
 | Ctrl-B | Move the command that runs into the background |
-| Up, Ctrl-R | Earlier messages of this folder, one by one or to search |
+| Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
 | `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
 | Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
@@ -140,7 +142,8 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | **In the message box** |  |
 | Enter | Sends; Shift-Enter starts a line, Ctrl-Enter sends once the turn is over |
 | Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it, and a click on it closes that too |
-| Up, Ctrl-R | Earlier messages, one by one or to search |
+| Up, Ctrl-R | Takes back what waits, then earlier messages, one by one; or searches them |
+| Alt-M | Sends what is typed and what waits right now, without waiting for the turn (Option-M on a Mac) |
 | Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |
 | Ctrl-Shift-M | The model |
 | Ctrl-F | Finds words in the conversation |

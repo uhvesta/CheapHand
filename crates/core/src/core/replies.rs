@@ -352,10 +352,17 @@ impl Core {
             }
             Ask::PillKeep(want) => self.keep_pill(r, &want, now, fx),
             Ask::PillWords(n) => self.pill_words(n, r.text("answer"), now, fx),
-            Ask::Give { id } => self.is_given(id, Ok(r.text("messageId")), now, fx),
-            Ask::Append { id } => self.is_added(id, r.flag("updated"), now, fx),
+            Ask::Give { id } => {
+                self.is_given(id, Ok(r.text("messageId")), now, fx);
+                self.force_after(now, fx);
+            }
+            Ask::Append { id } => {
+                self.is_added(id, r.flag("updated"), now, fx);
+                self.force_after(now, fx);
+            }
             Ask::Withdraw { id } => self.is_withdrawn(id, r, now, fx),
             Ask::Pending(no) => self.pending(no, r, now, fx),
+            Ask::GiveUp => self.gave_up(r, now, fx),
             Ask::PillDraft => fx.events.push(Event::Draft {
                 text: r.text("answer").trim().to_owned(),
             }),
@@ -431,8 +438,14 @@ impl Core {
             Ask::PillKeep(_) | Ask::PillWords(_) | Ask::PillBack { .. } => {
                 self.not_compacted(why, now, fx)
             }
-            Ask::Give { id } => self.is_given(id, Err(why), now, fx),
-            Ask::Append { id } => self.is_added(id, false, now, fx),
+            Ask::Give { id } => {
+                self.is_given(id, Err(why), now, fx);
+                self.force_after(now, fx);
+            }
+            Ask::Append { id } => {
+                self.is_added(id, false, now, fx);
+                self.force_after(now, fx);
+            }
             Ask::Withdraw { id } => self.is_withdrawn(id, &Value::Null, now, fx),
             // Then it has nothing, as far as that can be known.
             Ask::Pending(no) => self.pending(no, &Value::Null, now, fx),
@@ -480,7 +493,7 @@ impl Core {
                 }
                 self.server_switched(&name, fx);
             }
-            Ask::Mcp { show: false } | Ask::Other => {}
+            Ask::Mcp { show: false } | Ask::GiveUp | Ask::Other => {}
         }
     }
 }

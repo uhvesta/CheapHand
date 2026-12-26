@@ -3,6 +3,7 @@
 use cheaphand_protocol::{Command, Queued, Waits};
 
 use super::{Chat, Next};
+use crate::entry::{Call, CallState, Entry};
 use crate::show::plain_command;
 
 /// Names one thing that waits.
@@ -107,6 +108,58 @@ impl Chat {
             own: true,
         });
         early.chain(there).chain(behind).collect()
+    }
+
+    /// What the first of those waits for, and what sending it now does to that.
+    pub fn waits_for(&self) -> (String, String) {
+        let to = |why: &str, now: &str| (why.to_owned(), now.to_owned());
+        if self.stays {
+            return to(
+                "Held since the stop, goes with your next message",
+                "sends now",
+            );
+        }
+        if !self.ready {
+            return to("Waits for the session to open", "sends now");
+        }
+        if self.compacting {
+            return to("Waits for the summary", "sends now, without the summary");
+        }
+        if !self.questions.is_empty() {
+            return to("Waits for your answer", "sends now instead of an answer");
+        }
+        let next = self.line().first().is_some_and(|w| w.when == When::Step);
+        let runs = |c: &&Call| c.state == CallState::Running && c.tool != "!";
+        let calls = self.entries.iter().filter_map(Entry::call).filter(runs);
+        let (agents, commands): (Vec<_>, Vec<_>) = calls.partition(|c| c.is_agent());
+        let some = |n: usize, one: &str| match n {
+            1 => format!("the {one}"),
+            n => format!("the {n} {one}s"),
+        };
+        let (a, c) = (agents.len(), commands.len());
+        let goes = if a == 1 { "goes" } else { "go" };
+        let now = match (a, c) {
+            (0, 0) => "sends now".to_owned(),
+            (0, _) => format!("sends now and stops {}", some(c, "command")),
+            (_, 0) => format!("sends now, {} {goes} on", some(a, "agent")),
+            _ => format!(
+                "sends now and stops {}, but {} {goes} on",
+                some(c, "command"),
+                some(a, "agent"),
+            ),
+        };
+        let why = match (a, c) {
+            _ if !next => "Waits for the turn to end".to_owned(),
+            (0, 0) => "Waits for the model's next step".to_owned(),
+            (0, _) => format!("Waits for {} to finish", some(c, "command")),
+            (_, 0) => format!("Waits for {} to finish", some(a, "agent")),
+            _ => format!(
+                "Waits for {} and {} to finish",
+                some(a, "agent"),
+                some(c, "command")
+            ),
+        };
+        (why, now)
     }
 
     /// What of the user's own waits, as they typed it, for when the session is gone.

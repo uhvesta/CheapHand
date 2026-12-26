@@ -135,6 +135,7 @@ impl Core {
     /// The conversation stays as it is.
     pub(super) fn not_compacted(&mut self, why: &str, now: u64, fx: &mut Fx) {
         self.put = None;
+        self.wording = false;
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
         if std::mem::take(&mut self.given_up) {
@@ -160,7 +161,20 @@ impl Core {
         }
         self.given_up = true;
         let params = self.of(json!({}));
-        fx.call("session.history.abortManualCompaction", params, Ask::Other);
+        fx.call("session.history.abortManualCompaction", params, Ask::GiveUp);
+    }
+
+    /// Whether the runtime stopped it.
+    pub(super) fn gave_up(&mut self, r: &Value, now: u64, fx: &mut Fx) {
+        if !self.given_up {
+        } else if std::mem::take(&mut self.wording) {
+            // Nothing stops a question, but its answer isn't waited for.
+            self.pill_no += 1;
+            self.not_compacted("", now, fx);
+        } else if r["aborted"] == false {
+            // It was asked for a moment ago and hasn't begun.
+            self.give_up_summary(fx);
+        }
     }
 
     /// Goes on after a summary, whatever came of it.

@@ -15,6 +15,7 @@ use cheaphand_protocol::{
 use cheaphand_view::todo::TodoAsk;
 use cheaphand_view::{
     Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
+    Which,
 };
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
@@ -265,7 +266,10 @@ pub enum Do {
     Permissions(Permissions),
     /// A slash command, without the message box.
     Slash(String),
-    Unqueue(u64),
+    /// Takes back what waits.
+    Unqueue(Which),
+    /// Sends what is typed and what waits right now.
+    Force,
     CopyEntry(u64),
     /// Puts back what a pill holds.
     Uncompact(String),
@@ -2500,7 +2504,10 @@ impl Desking {
     }
 
     fn do_it(&self, d: &mut Desk, it: Do) {
-        if matches!(it, Do::Submit { .. } | Do::Choose | Do::Slash(_)) {
+        if matches!(
+            it,
+            Do::Submit { .. } | Do::Force | Do::Choose | Do::Slash(_)
+        ) {
             // It may leave the session that the intent beside it is for.
             d.in_view_mut().keep_intent();
         }
@@ -2555,8 +2562,19 @@ impl Desking {
             Do::Step { .. } | Do::Seek(_) | Do::CloseMenu => at_menu(c, it),
             Do::Escape => c.escape(),
             Do::Calm => c.calm(),
+            Do::Force => {
+                let session = c.session.clone();
+                // Some commands are for the window.
+                if c.draft().trim().starts_with(['/', '@']) {
+                    self.do_it(d, Do::Submit { queue: false });
+                }
+                let c = &mut d.in_view_mut().chat;
+                if c.session == session {
+                    c.force();
+                }
+            }
             Do::Stop => {
-                if c.busy {
+                if c.busy || c.compacting {
                     c.tell(Command::Abort);
                 }
             }
@@ -2695,6 +2713,14 @@ fn do_beside(t: &mut Talk, it: Do) {
             b.refill += 1;
         }
         Do::Stop => c.tell(Command::Abort),
+        Do::Force => {
+            c.force();
+            b.refill += 1;
+        }
+        Do::Recall { back } => {
+            c.recall(back);
+        }
+        Do::Unqueue(which) => c.take_away(which),
         Do::Answer(at) => {
             c.answer(at);
         }

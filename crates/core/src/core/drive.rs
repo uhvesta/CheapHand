@@ -260,6 +260,7 @@ impl Core {
     pub(super) fn turn_ends(&mut self, aborted: bool, forced: bool, now: u64, fx: &mut Fx) {
         self.turning = false;
         self.forced = false;
+        self.force_no_more();
         if !aborted && !self.opts.child && self.goes_on(fx) {
             return self.tell_line(fx);
         }

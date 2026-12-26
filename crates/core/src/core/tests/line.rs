@@ -545,6 +545,50 @@ fn a_message_during_a_summary_waits_and_forcing_gives_the_summary_up() {
     assert!(matches!(waits, Event::Queue { list, held: true } if list[0].text == "two"));
 }
 
+/// The runtime may not have begun with it yet, and a part is asked for as a question.
+#[test]
+fn a_summary_is_given_up_however_early() {
+    let said = |id: &str, kind: &str| json!({"type": kind, "id": id, "data": {"content": id}});
+    let all = json!({"events": [
+        said("e1", "user.message"),
+        said("e2", "assistant.message"),
+        said("e3", "user.message"),
+        said("e4", "assistant.message"),
+    ]});
+    let asked = |p: &Play| p.calls.iter().filter(|c| c.ask == Ask::GiveUp).count();
+    let begun = |to: &str| {
+        let mut p = Play::new(|_| {});
+        p.say("go");
+        p.sent();
+        p.turn("go");
+        p.answer("ok");
+        p.tell(Command::from_params("compact", &json!({"to": to})).unwrap());
+        p.say("one");
+        p.reply(|a| matches!(a, Ask::PillKeep(_)), all.clone());
+        p.tell(Command::Force);
+        assert_eq!(asked(&p), 1);
+        p
+    };
+    let mut p = begun("");
+    p.reply(|a| *a == Ask::GiveUp, json!({"aborted": false}));
+    assert_eq!(asked(&p), 1, "it is asked again");
+    p.reply(|a| *a == Ask::GiveUp, json!({"aborted": true}));
+    assert!(asked(&p) == 0 && p.nothing_sent());
+    p.refuse(|a| *a == Ask::Compact, "Compaction was cancelled");
+    assert_eq!(p.sent(), "one");
+
+    let mut p = begun("e3");
+    p.reply(|a| *a == Ask::GiveUp, json!({"aborted": false}));
+    assert!(p.events.contains(&Event::Uncompacted));
+    assert_eq!(p.sent(), "one");
+    // What is answered later goes nowhere.
+    p.reply(
+        |a| matches!(a, Ask::PillWords(_)),
+        json!({"answer": "The gist"}),
+    );
+    assert!(!p.events.iter().any(|e| matches!(e, Event::Pill { .. })));
+}
+
 #[test]
 fn what_the_front_end_does_holds_the_rest_up_until_it_is_done() {
     let mut b = Both::new(|_| {});

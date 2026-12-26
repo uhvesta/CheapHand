@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use cheaphand_protocol::{Command, Event, Permissions, Queued, Waits};
-use cheaphand_testkit::{Script, Session, World, bash, says};
+use cheaphand_testkit::{Script, Session, World, bash, call, says};
+use serde_json::json;
 
 macro_rules! world {
     ($script:expr) => {
@@ -202,6 +203,40 @@ async fn forcing_stops_a_command_and_the_model_goes_on_with_what_was_said() {
         .await;
     assert_eq!(said(&s).last(), Some(&"stop that\nand do this"));
     s.idle().await;
+}
+
+/// As when the agent only waits for a sub-agent, for minutes.
+#[tokio::test]
+async fn forcing_leaves_a_sub_agent_at_work() {
+    let agent = call("agent", json!({"task": "play the game"}));
+    let script = Script::new([agent, says("a while"), says("a while")])
+        .when(
+            "You are a sub-agent",
+            [bash("sleep 2; echo 7 > score"), says("7 points")],
+        )
+        .when("7 points", [says("it won")]);
+    let w = world!(script);
+    let mut s = w.open().await;
+    s.say("have the game played");
+    s.until(|e| matches!(e, Event::ToolStart { args, .. } if args.contains("score")))
+        .await;
+    s.say("how long does it take?");
+    s.say("ok");
+    waits(&mut s, &["how long does it take?\nok"]).await;
+    s.tell(Command::Force);
+    s.until(|e| matches!(e, Event::Answer { text } if text == "a while"))
+        .await;
+    assert!(!w.path("work/score").exists());
+    // The agent hears of it once it is done.
+    s.until(|e| matches!(e, Event::Answer { text } if text == "it won"))
+        .await;
+    s.idle().await;
+    assert!(w.path("work/score").exists());
+    let all = w.model.asked().pop().unwrap().to_string();
+    let told = all.find("goes on in the background").unwrap();
+    assert!(told < all.find("7 points").unwrap());
+    let said = said(&s).join("\n");
+    assert!(said.ends_with("\nhow long does it take?\nok"), "{said}");
 }
 
 #[tokio::test]

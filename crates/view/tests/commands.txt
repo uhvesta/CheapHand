@@ -8,8 +8,7 @@
     new, after two turns, forked, rewound, side, intent, helper: (The model is other with high effort now.)
     while it works, while it asks, while it is summarized: waits after this turn: the model other with high effort
 /model scripted default
-    new, after two turns, forked, rewound, side, intent, helper: (The model is scripted now.)
-    while it works, while it asks, while it is summarized: waits after this turn: scripted with its own effort
+    always: (The model is scripted now.)
 /model a b c
     always: ! /model takes a name, an effort, and long for more context. Without any it lists the models. What new sessions begin with is in /settings.
 /effort
@@ -18,8 +17,7 @@
     new, after two turns, forked, rewound, side, intent, helper: (The model is scripted with high effort now.)
     while it works, while it asks, while it is summarized: waits after this turn: scripted with high effort
 /effort none
-    new, after two turns, forked, rewound, side, intent, helper: (The model is scripted now.)
-    while it works, while it asks, while it is summarized: waits after this turn: scripted with its own effort
+    always: (The model is scripted now.)
 /mode
     always: [How it works: 3 lines, chat]
 /mode plan
