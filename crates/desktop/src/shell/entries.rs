@@ -9,7 +9,7 @@ use std::rc::Rc;
 use cheaphand_protocol::{ContextPart, FileChange, Way};
 use cheaphand_text::{count, first_line, plural, without_pastes};
 use cheaphand_view::{
-    Body, Brief, Call, CallState, DiffPainter, Entry, Pill, Shown, Table, clean, lang_of,
+    Body, Brief, Call, CallState, DiffPainter, Entry, Pill, Shown, Summed, Table, clean, lang_of,
     plain_command, tail_lines, turn_line,
 };
 use gpui::base::text::TextView;
@@ -297,6 +297,7 @@ impl Shell {
                 div().child(row).children(whole).into_any_element()
             }
             Body::Pill(p) => self.pill_entry(talk, e, p, open, true, cx),
+            Body::Compacted(s) => self.compacted(talk, e, s, open, cx),
             Body::Aside { question, answer } => {
                 let asked = without_pastes(question).into_owned();
                 let asked = text(&self.marks, asked, l.accent);
@@ -431,8 +432,49 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The line that stands for what was put aside, what it holds once it is opened, and what
-    /// was written in its place.
+    /// What tells of a summary, and the summary once it is opened.
+    fn compacted(
+        &mut self,
+        talk: u64,
+        e: &Entry,
+        s: &Summed,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = self.look;
+        let key = e.key;
+        let (head, new, [begins, command, ends]) = s.lines();
+        let row = self
+            .line(key, "note", l.accent, open, cx)
+            .child(div().flex_1().text_color(l.quiet).child(head));
+        let more = div()
+            .id(("compacted", key))
+            .ml(px(8.))
+            .pl(px(19.))
+            .border_l_1()
+            .border_color(l.line)
+            .text_size(px(12.5))
+            .text_color(l.faint)
+            .cursor_pointer()
+            .on_click(own(self.folds(key, cx)))
+            .child(new)
+            .child(
+                div()
+                    .flex()
+                    .child(begins)
+                    .child(div().text_color(l.accent).child(command))
+                    .child(ends),
+            );
+        let whole = open.then(|| {
+            let text = self.formatted(talk, e, &s.text, cx);
+            let whole = div().mt(px(10.)).pl(px(28.)).child(text);
+            self.closes((key, 0), whole, cx)
+        });
+        let entry = div().child(row).child(more).children(whole);
+        entry.into_any_element()
+    }
+
+    /// The line that stands for what was put aside, and what it holds once it is opened.
     fn pill_entry(
         &mut self,
         talk: u64,
@@ -522,16 +564,7 @@ impl Shell {
             body.children(rows)
         });
         let inner = inner.map(|e| self.closes((key, 0), e, cx));
-        let instead = (!p.text.is_empty()).then(|| {
-            div()
-                .mt(px(10.))
-                .child(self.formatted(talk, e, &p.text, cx))
-        });
-        div()
-            .child(line)
-            .children(inner)
-            .children(instead)
-            .into_any_element()
+        div().child(line).children(inner).into_any_element()
     }
 
     /// Markdown.

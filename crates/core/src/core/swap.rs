@@ -119,12 +119,7 @@ impl Core {
                     put.before = put.before.max(before);
                     return self.put_aside(put, summary, now, fx);
                 }
-                // The runtime did it by itself.
-                fx.events.push(Event::Compacted {
-                    before,
-                    after,
-                    summary: summary.to_owned(),
-                });
+                self.summed_alone(data, fx);
                 fold(&mut self.items, "session.compaction_complete", data);
             }
             Err(why) => return self.not_compacted(why, now, fx),

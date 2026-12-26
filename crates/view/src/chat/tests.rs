@@ -1,6 +1,6 @@
 use cheaphand_protocol::{
-    Choice as Offer, Decision, Event, Field, FieldKind, FileChange, Keep, Kept, McpServer, Point,
-    SettingKind, SettingView, Tally, Verdict,
+    Checkpoint, Choice as Offer, Decision, Event, Field, FieldKind, FileChange, Keep, Kept,
+    McpServer, Point, SettingKind, SettingView, Tally, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -1758,6 +1758,7 @@ fn a_part_of_the_screen_folds_into_its_pill() {
         before: 9,
         after: 1,
         text: "short".into(),
+        n: 1,
         place,
     };
     let said = |t: &T| {
@@ -1782,9 +1783,58 @@ fn a_part_of_the_screen_folds_into_its_pill() {
     });
     // It was sent already, and waits for this.
     t.on(pill("b", Some((0, 1))));
-    assert_eq!(said(&t), "<b 5>, four");
+    assert_eq!(said(&t), "<b 6>, four");
     t.on(Event::PillGone { id: "b".into() });
     assert_eq!(said(&t), "one, to one, <a 2>, three, to three, four");
+}
+
+#[test]
+fn a_checkpoint_shows_to_who_asked_for_it() {
+    let mut t = T::new();
+    let one = |n: u64| Checkpoint {
+        n,
+        label: format!("asked {n}"),
+        text: format!("<overview>\nSo far {n}.\n</overview>"),
+        before: 9,
+    };
+    let list = || Event::Checkpoints {
+        list: vec![one(1), one(2)],
+    };
+    // Another window asked.
+    t.on(list());
+    assert!(t.0.menu.is_none() && t.0.entries.len() == 1);
+    assert_eq!(
+        method(&t.say("/session checkpoints")),
+        ["session.checkpoints"]
+    );
+    t.on(list());
+    let menu = t.0.menu.take().unwrap();
+    assert_eq!(menu.chosen().unwrap().label, "2. asked 2");
+    t.say("/session checkpoints 1");
+    t.on(list());
+    let e = t.0.entries.last().unwrap();
+    let Body::Summary { head, text } = &e.body else {
+        panic!("{e:?}")
+    };
+    assert_eq!(head, "Checkpoint 1 · asked 1");
+    assert_eq!(text, "### Overview\n\nSo far 1.");
+    assert_eq!(e.open, Some(true));
+    // Escape closes it, as anything else that was opened.
+    let last = t.0.entries.len() - 1;
+    assert!(t.0.to_fold(0..last + 1, None).is_some());
+    t.say("/session checkpoints 7");
+    t.on(list());
+    let e = t.0.entries.last().unwrap();
+    assert_eq!(
+        e.body,
+        Body::Error("There is no checkpoint 7. This session has 2 checkpoints.".into())
+    );
+    t.say("/session checkpoints");
+    t.on(Event::Checkpoints { list: Vec::new() });
+    assert!(t.noted().contains("no checkpoints yet"), "{}", t.noted());
+    assert_eq!(method(&t.say("/session")), ["session.checkpoints"]);
+    // With other words it looks for a session, as it always did.
+    assert_eq!(t.say("/session coupon")[0].0, t.say("/resume coupon")[0].0);
 }
 
 #[test]

@@ -291,6 +291,7 @@ fn a_conversation_that_is_only_a_pill_is_one() {
         before: 10,
         after: 1,
         text: "short".into(),
+        n: 1,
         place: None,
     });
     assert!(t.0.has_talk());

@@ -223,6 +223,7 @@ impl Front {
                 }
                 Body::Aside { answer, .. } => format!("aside: {answer}"),
                 Body::Summary { head, .. } => format!("summary: {head}"),
+                Body::Compacted(s) => format!("compacted: {}", s.n),
                 Body::Hello => "greeting".to_owned(),
                 _ => continue,
             });
@@ -258,6 +259,7 @@ const TYPED: &[&str] = &[
     "/effort",
     "/effort high",
     "/effort none",
+    "/session checkpoints",
     "/mode",
     "/mode plan",
     "/mode chat",
@@ -720,7 +722,7 @@ async fn commands_that_begin_a_turn_or_leave() {
     let compacts = f.types("/compact the numbers").await;
     f.until(|c| !c.compacting).await;
     f.settle().await;
-    let summed = |e: &cheaphand_view::Entry| matches!(&e.body, Body::Pill(p) if p.text.contains("The gist.") && p.inner.is_some());
+    let summed = |e: &cheaphand_view::Entry| matches!(&e.body, Body::Compacted(s) if s.n == 1 && s.text.contains("The gist."));
     assert!(
         f.chat.entries.iter().any(summed),
         "{compacts} {:#?}",

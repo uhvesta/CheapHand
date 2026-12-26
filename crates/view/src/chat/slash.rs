@@ -195,6 +195,10 @@ impl Chat {
                 .map(|p| (p.name().to_owned(), format!("{} {}", p.label(), p.about())))
                 .to_vec(),
             Some("mode") => AgentMode::ALL.map(|m| about(m.name())).to_vec(),
+            Some("session") => vec![(
+                "checkpoints".to_owned(),
+                "the summary of each /compact".to_owned(),
+            )],
             Some("effort") => self.efforts().iter().map(|e| about(e)).collect(),
             _ => return Vec::new(),
         };
@@ -415,6 +419,16 @@ impl Chat {
             }
             return self.kept(name, rest);
         };
+        let mut command = command;
+        if command == "session" {
+            match rest.split_once(char::is_whitespace).unwrap_or((rest, "")) {
+                ("checkpoints" | "checkpoint" | "", which) => {
+                    self.name_checkpoint(which.trim());
+                    return true;
+                }
+                _ => command = "resume",
+            }
+        }
         let refused = self.is_beside() && OF_A_SESSION.contains(&command);
         if !refused && self.comes_later(command, line) {
             return true;

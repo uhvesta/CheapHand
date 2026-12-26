@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{Event, Happened};
 
-use crate::text::{change_pastes, cut_bytes};
+use crate::text::{change_pastes, cut_bytes, read_summary};
 
 /// Stands behind each message, so that what follows isn't taken for the user's word. Whoever looks at
 /// the document doesn't see it.
@@ -64,7 +64,8 @@ pub fn told_in(log: &[Happened]) -> String {
                 out.push_str("\n*The conversation was summarized here to free up context.*\n")
             }
             Event::Pill { label, text, .. } => {
-                out.push_str(&format!("\n*Put aside here: {label}*\n\n{}\n", text.trim()))
+                let text = read_summary(text).1;
+                out.push_str(&format!("\n*Put aside here: {label}*\n\n{text}\n"))
             }
             Event::Aside { question, answer } => out.push_str(&format!(
                 "\n> On the side: {question}\n>\n> {}\n",

@@ -9,7 +9,7 @@ use super::form::Form;
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
 use crate::brief::short;
-use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step, SubAgent};
+use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step, SubAgent, Summed};
 use crate::intent::{Intent, but_draft};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
@@ -64,7 +64,7 @@ impl Chat {
 
     /// Folds what is on the screen into a pill: all but the first `past` messages with what
     /// belongs to them, and the last `rest`.
-    fn put_aside(&mut self, mut pill: Pill, past: usize, rest: usize) {
+    fn put_aside(&mut self, mut pill: Pill, sum: Option<Summed>, past: usize, rest: usize) {
         let says = |e: &Entry| matches!(e.body, Body::User(_) | Body::Pill(_));
         let at: Vec<_> = (0..self.entries.len())
             .filter(|i| says(&self.entries[*i]))
@@ -86,17 +86,24 @@ impl Chat {
                 .copied()
                 .unwrap_or(end),
         };
-        let (text, to) = (std::mem::take(&mut pill.text), to.max(from));
+        let to = to.max(from);
         let mut inner: Vec<_> = self.entries.drain(from..to).collect();
         for e in &mut inner {
             e.live = false;
             e.open = None;
         }
         pill.inner = (!inner.is_empty()).then_some(inner);
-        pill.text = text;
+        let after = self.entries.len();
+        self.add_pill(pill, sum);
+        let made: Vec<_> = self.entries.drain(after..).collect();
+        self.entries.splice(from..from, made);
+    }
+
+    /// The line that stands for what was said, and what tells of its summary.
+    fn add_pill(&mut self, pill: Pill, sum: Option<Summed>) {
         self.add(Body::Pill(pill));
-        if let Some(e) = self.entries.pop() {
-            self.entries.insert(from.min(self.entries.len()), e);
+        if let Some(s) = sum {
+            self.add(Body::Compacted(s));
         }
     }
 
@@ -129,6 +136,8 @@ impl Chat {
         let Some(at) = self.entries.iter().position(is) else {
             return;
         };
+        let sum = |e: &Entry| matches!(&e.body, Body::Compacted(s) if s.id == id);
+        self.entries.retain(|e| !sum(e));
         if let Body::Pill(p) = self.entries.remove(at).body {
             let inner = p.inner.unwrap_or_default();
             self.entries.splice(at..at, inner);
@@ -427,7 +436,11 @@ impl Chat {
             !e.live
                 && matches!(
                     e.body,
-                    Body::User(_) | Body::Note(_) | Body::Error(_) | Body::Summary { .. }
+                    Body::User(_)
+                        | Body::Note(_)
+                        | Body::Error(_)
+                        | Body::Summary { .. }
+                        | Body::Compacted(_)
                 )
         };
         let after = self.entries.iter().rev().take_while(meanwhile).count();
@@ -785,20 +798,17 @@ impl Chat {
                 before,
                 after,
                 summary,
+                n,
             } => {
                 self.compacting = false;
-                let head = format!(
-                    "The conversation was summarized: {} to {} tokens.",
-                    count(before),
-                    count(after)
-                );
                 if summary.is_empty() {
-                    self.note(head);
+                    self.note(format!(
+                        "The conversation was summarized: {} to {} tokens.",
+                        count(before),
+                        count(after)
+                    ));
                 } else {
-                    self.add(Body::Summary {
-                        head,
-                        text: summary,
-                    });
+                    self.add(Body::Compacted(Summed::new("", n, "", &summary)));
                 }
             }
             Event::Pill {
@@ -807,22 +817,21 @@ impl Chat {
                 before,
                 after,
                 text,
+                n,
                 place,
             } => {
                 self.compacting = false;
+                let sum = (!text.is_empty()).then(|| Summed::new(&id, n, &label, &text));
                 let pill = Pill {
                     id,
                     label,
                     before,
                     after,
-                    text,
                     inner: None,
                 };
                 match place {
-                    None => {
-                        self.add(Body::Pill(pill));
-                    }
-                    Some((past, rest)) => self.put_aside(pill, past, rest),
+                    None => self.add_pill(pill, sum),
+                    Some((past, rest)) => self.put_aside(pill, sum, past, rest),
                 }
             }
             Event::Draft { text } => {
@@ -873,6 +882,7 @@ impl Chat {
                     }
                 }
             }
+            Event::Checkpoints { list } => self.offer_checkpoints(&list),
             Event::Points { list, back, why } => self.offer_points(&list, back, &why),
             Event::Plan {
                 at,
@@ -906,6 +916,7 @@ impl Chat {
                 if self.does.is_some() {
                     self.trip = None;
                 }
+                self.checks = None;
                 if self.busy {
                     self.notify(NoticeKind::Error, &text);
                 }

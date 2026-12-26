@@ -24,6 +24,58 @@
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Enter answers · Tab adds words · Esc stops
 
+=== a checkpoint
+
+  What next?
+
+· Checkpoint 1 · Snake fixed and verified
+  Overview
+
+  A Snake game in the terminal.
+
+  History
+
+  1. The user asked to make the game work.
+     • Read main.blood.
+
+  2. The user asked for tests.
+
+  Next steps
+
+  Nothing is open.
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · Enter opens it            12.3k/160k · gpt-x high
+
+=== a compaction
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+▸ Before the summary: lets make the game gang · 35.5k tokens put aside
+
+● Compaction completed
+  │ A new checkpoint has been added to your session.
+  └ Use /session checkpoints 1 to view the compaction summary.
+
+  What next?
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
+
 === a diff
 ╰──────────────────────────────────────────────────────────────────────╯
 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
@@ -1258,6 +1310,32 @@ $ touch a && …  asks
 
   ↑ ↓ moves · Enter accepts · Tab next · Ctrl-D declines · Esc cancels
 ────────────────────────────────────────────────────────────────────────
+
+=== the checkpoints of a session
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+▸ Before the summary: lets make the game gang · 35.5k tokens put aside
+
+● Compaction completed
+  │ A new checkpoint has been added to your session.
+  └ Use /session checkpoints 1 to view the compaction summary.
+
+  What next?
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Checkpoints of this session  type to search
+┃ › 2. lets make the game gang   71k tokens
+┃   1. Snake fixed and verified  35.5k tokens
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter picks · Esc closes
 
 === the keys
 ╭──────────────────────────────────────────────────────────────────────╮

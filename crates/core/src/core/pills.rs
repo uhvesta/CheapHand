@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use cheaphand_protocol::{Event, Point};
+use cheaphand_protocol::{Checkpoint, Event, Point};
 use serde_json::{Value, json};
 
 use super::swap::{Moving, Stage, items_of};
@@ -148,6 +148,10 @@ struct Kept {
     before: u64,
     after: u64,
     events: Vec<Value>,
+    /// The number of its checkpoint, which older files don't have.
+    n: u64,
+    /// Summaries of the runtime's own that were in what it holds.
+    lone: Vec<Checkpoint>,
 }
 
 const MARK: &str = "{{compacted:";
@@ -390,7 +394,8 @@ impl Core {
             }
             c => c.saturating_sub(put.before) + new,
         };
-        let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part});
+        let n = self.next_checkpoint();
+        let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part, "n": n, "lone": self.lone});
         let wrote = std::fs::create_dir_all(self.pill_path(""))
             .and_then(|()| write_whole(&self.pill_path(&format!("{id}.json")), &file.to_string()))
             .and_then(|()| write_whole(&path, &read));
@@ -398,6 +403,7 @@ impl Core {
             let why = format!("{} can't be written: {e}", path.display());
             return self.not_compacted(&why, now, fx);
         }
+        self.lone.clear();
         let count = |l: &[Value]| l.iter().filter(|e| is_message(e)).count();
         self.placed = vec![Event::Pill {
             id,
@@ -405,6 +411,7 @@ impl Core {
             before: put.before,
             after: if whole { after } else { new },
             text: text.to_owned(),
+            n,
             place: Some((count(&put.now[..put.from]), count(&put.now[put.to..]))),
         }];
         let stands = json!({"type": "user.message", "data": {"content": format!("{line}\n\n{text}").trim(), "attachments": []}});
@@ -451,7 +458,70 @@ impl Core {
             before: v.num("before"),
             after: v.num("after"),
             events: v.list("events").to_vec(),
+            n: v.num("n"),
+            lone: serde_json::from_value(v.at("lone").clone()).unwrap_or_default(),
         })
+    }
+
+    // ------------------------------------------------------------ checkpoints
+
+    /// The summary of each compaction so far, the oldest first.
+    pub(super) fn checkpoints(&self) -> Vec<Checkpoint> {
+        let mut all = Vec::new();
+        for p in &self.points {
+            self.checkpoints_in(&p.text, &mut all);
+        }
+        all.extend_from_slice(&self.lone);
+        // Those from before they were counted come first, each after what it holds.
+        let old = all.iter_mut().filter(|c| c.n == 0);
+        old.zip(1..).for_each(|(c, n)| c.n = n);
+        all.sort_by_key(|c| c.n);
+        all
+    }
+
+    fn checkpoints_in(&self, message: &str, out: &mut Vec<Checkpoint>) {
+        let Some((id, text)) = pill_in(message) else {
+            return;
+        };
+        let Some(kept) = self.kept(id) else { return };
+        for e in kept.events.iter().filter(|e| holds(e).is_some()) {
+            self.checkpoints_in(e.at("data").text("content"), out);
+        }
+        out.extend(kept.lone);
+        out.push(Checkpoint {
+            n: kept.n,
+            label: kept.label,
+            text: text.to_owned(),
+            before: kept.before,
+        });
+    }
+
+    fn next_checkpoint(&self) -> u64 {
+        self.checkpoints().last().map_or(1, |c| c.n + 1)
+    }
+
+    /// The runtime summarized the conversation by itself.
+    pub(super) fn summed_alone(&mut self, data: &Value, fx: &mut Fx) {
+        let (before, summary) = (
+            data.num("preCompactionTokens"),
+            data.text("summaryContent").to_owned(),
+        );
+        let mut n = 0;
+        if !summary.is_empty() {
+            n = self.next_checkpoint();
+            self.lone.push(Checkpoint {
+                n,
+                label: String::new(),
+                text: summary.clone(),
+                before,
+            });
+        }
+        fx.events.push(Event::Compacted {
+            before,
+            after: data.num("postCompactionTokens"),
+            summary,
+            n,
+        });
     }
 
     pub(super) fn put_back(&mut self, r: &Value, id: &str, now: u64, fx: &mut Fx) {
@@ -469,6 +539,7 @@ impl Core {
             Event::PillGone { id: id.to_owned() },
         ];
         let was = all.clone();
+        self.lone.splice(0..0, kept.lone);
         all.splice(at..=at, kept.events);
         let context = self.context;
         self.context += kept.before;
@@ -528,13 +599,23 @@ impl Core {
     pub(super) fn pill_event(&self, e: &Value) -> Option<Event> {
         let id = holds(e)?;
         let kept = self.kept(id)?;
-        let (_, text) = pill_in(e.at("data").text("content"))?;
+        let message = e.at("data").text("content");
+        let (_, text) = pill_in(message)?;
+        let n = match kept.n {
+            0 => {
+                let mut held = Vec::new();
+                self.checkpoints_in(message, &mut held);
+                held.len() as u64
+            }
+            n => n,
+        };
         Some(Event::Pill {
             id: id.to_owned(),
             label: kept.label,
             before: kept.before,
             after: kept.after,
             text: text.to_owned(),
+            n,
             place: None,
         })
     }

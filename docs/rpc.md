@@ -207,6 +207,7 @@ Commands all take `session`:
 | `session.model` | `id`, `effort` (optional) | Changes the model. `:long` behind the `id` means its long context |
 | `session.compact` | `focus`, `with`, `label`, `from`, `to`, `show` (all optional) | Puts the conversation aside, with a summary that keeps what `focus` says, or with the text `with`, in its place. `from` and `to` are messages of `points`: the part begins with the one and ends before the other. With `show` the summary is only written, and comes as `draft` |
 | `session.read_pill` | `id` | What a pill holds, answered by `pill_read` |
+| `session.checkpoints` | | Asks for a `checkpoints` event: the summary of each compaction |
 | `session.uncompact` | `id` (optional) | Puts back what a pill holds, or the last one |
 | `session.context` | | Asks for a `context` event: what fills the context |
 | `session.rename` | `title` | |
@@ -275,11 +276,12 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
 | `uncompacted` | | It is not any more, and stays as it is |
-| `pill` | `id`, `label`, `before`, `after`, `text`, `place` | A part of the conversation was put aside. `text` stands for it; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
+| `pill` | `id`, `label`, `before`, `after`, `text`, `n`, `place` | A part of the conversation was put aside. `text` stands for it; `n` is the number of its checkpoint; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
 | `pill_read` | `id`, `events` | What it holds, as it happened |
+| `checkpoints` | `list` of `n`, `label`, `text`, `before` | The summary of each compaction as the model has it, the oldest first. Its parts may stand between tags such as `<next_steps>`, and its title in `<checkpoint_title>` |
 | `pill_gone` | `id` | What it held is back in its place |
 | `draft` | `text` | A summary to look over |
-| `compacted` | `before`, `after`, `summary` | The runtime summarized by itself, because a single step ran far past the limit |
+| `compacted` | `before`, `after`, `summary`, `n` | The runtime summarized by itself, because a single step ran far past the limit |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
 | `note` | `text` | For the user to read |

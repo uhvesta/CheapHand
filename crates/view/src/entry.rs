@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use cheaphand_protocol::{ContextPart, FileChange, Tally};
-use cheaphand_text::{Passage, duration, first_line, has_pastes, passages, plain_message};
+use cheaphand_text::{
+    Passage, duration, first_line, has_pastes, passages, plain_message, read_summary,
+};
 
 use crate::brief;
 use crate::show::clean;
@@ -279,6 +281,8 @@ pub enum Body {
     },
     /// A part of the conversation that was put aside, and what stands for it.
     Pill(Pill),
+    /// What was said until here is a summary now for the model.
+    Compacted(Summed),
     /// A question on the side.
     Aside {
         question: String,
@@ -304,7 +308,6 @@ pub struct Pill {
     /// About how many tokens it held, and how many stand for it now.
     pub before: u64,
     pub after: u64,
-    pub text: String,
     /// What it holds, once that was asked for.
     pub inner: Option<Vec<Entry>>,
 }
@@ -313,6 +316,49 @@ impl Pill {
     /// What it is, in a line.
     pub fn head(&self) -> String {
         format!("Before the summary: {}", self.label)
+    }
+}
+
+/// A summary that stands for what was said, for the user to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summed {
+    /// The pill that holds what was said, or nothing.
+    pub id: String,
+    /// The number of its checkpoint, or 0.
+    pub n: u64,
+    pub title: String,
+    pub text: String,
+}
+
+impl Summed {
+    pub(crate) fn new(id: &str, n: u64, label: &str, text: &str) -> Self {
+        let (title, text) = read_summary(text);
+        Self {
+            id: id.to_owned(),
+            n,
+            title: title.unwrap_or_else(|| label.to_owned()),
+            text,
+        }
+    }
+
+    /// What tells of it, in a few lines: the first says what happened, and in the last a part
+    /// between two others is a command.
+    pub fn lines(&self) -> (&'static str, &'static str, [String; 3]) {
+        let (begins, command, ends) = match self.n {
+            0 => (
+                "Open this to view",
+                String::new(),
+                "the compaction summary.",
+            ),
+            n => (
+                "Use",
+                format!("/session checkpoints {n}"),
+                "to view the compaction summary.",
+            ),
+        };
+        let last = [format!("{begins} "), command, format!(" {ends}")];
+        let new = "A new checkpoint has been added to your session.";
+        ("Compaction completed", new, last)
     }
 }
 
@@ -385,10 +431,10 @@ impl Part {
 }
 
 impl Pill {
-    /// The texts of what it holds, or what stands for that while it wasn't read.
+    /// The texts of what it holds, or what that is called while it wasn't read.
     fn source(&self) -> String {
         let Some(inner) = &self.inner else {
-            return self.text.clone();
+            return self.label.clone();
         };
         let texts = inner.iter().map(|e| e.source().0);
         texts
@@ -455,6 +501,7 @@ impl Entry {
                     | Body::Changed { .. }
                     | Body::Summary { .. }
                     | Body::Pill(_)
+                    | Body::Compacted(_)
             )
     }
 
@@ -499,7 +546,9 @@ impl Entry {
             Body::Aside { answer, .. } => (answer.clone(), "the answer"),
             Body::User(t) => (plain_message(t).into_owned(), "the block"),
             Body::Thinking(t) | Body::Note(t) | Body::Error(t) => (t.clone(), "the block"),
-            Body::Summary { text, .. } => (text.clone(), "the summary"),
+            Body::Summary { text, .. } | Body::Compacted(Summed { text, .. }) => {
+                (text.clone(), "the summary")
+            }
             Body::Pill(p) => (p.source(), "what it holds"),
             Body::Hello => (String::new(), ""),
             Body::Usage(t) => (t.text(), "the block"),
@@ -528,8 +577,8 @@ impl Entry {
                 files.iter().map(|f| f.path.as_str()).collect()
             }
             Body::Changed { diff, .. } => vec![diff],
-            Body::Summary { text, .. } => vec![text],
-            Body::Pill(p) => vec![&p.label, &p.text],
+            Body::Summary { text, .. } | Body::Compacted(Summed { text, .. }) => vec![text],
+            Body::Pill(p) => vec![&p.label],
             Body::Aside { question, answer } => vec![question, answer],
         }
     }

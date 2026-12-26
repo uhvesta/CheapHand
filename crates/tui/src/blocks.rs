@@ -270,8 +270,23 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
                     ls.extend(draw(e, w, shown, ""));
                 }
             }
-            ls.extend(markdown(&p.text, w));
             marked("▸ ", ACCENT.bold(), ls)
+        }
+        Body::Compacted(s) => {
+            let (head, new, [begins, command, ends]) = s.lines();
+            let w = w.saturating_sub(2);
+            let look = |text: String, look| Span { text, look };
+            let mut last = Line::of(&begins, QUIET);
+            last.spans.push(look(command, ACCENT));
+            last.spans.push(look(ends, QUIET));
+            let mut ls = vec![Line::of(head, QUIET)];
+            ls.extend(marked("│ ", FAINT, vec![Line::of(fit(new, w), QUIET)]));
+            ls.extend(marked("└ ", FAINT, vec![last.cut(0, w)[1].clone()]));
+            if whole {
+                ls.push(Line::default());
+                ls.extend(markdown(&s.text, w + 2));
+            }
+            marked("● ", ACCENT, ls)
         }
         Body::Aside { question, answer } => {
             let mut ls = said(question, w, ACCENT, false);

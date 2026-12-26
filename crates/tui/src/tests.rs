@@ -2,8 +2,8 @@
 //! [`crate::kept`] writes anew after a change that is meant.
 
 use cheaphand_protocol::{
-    AgentMode, AgentUse, Choice, ContextPart, Event, Field, FieldKind, FileChange, GoalState,
-    Happened, ModelInfo, ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse,
+    AgentMode, AgentUse, Checkpoint, Choice, ContextPart, Event, Field, FieldKind, FileChange,
+    GoalState, Happened, ModelInfo, ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse,
     SettingKind, SettingView, SettingsView, Spending, Tally, Waits, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect, Next};
@@ -1568,6 +1568,7 @@ fn nothing_breaks_it() {
                     before: 9,
                     after: 1,
                     summary: "# s".into(),
+                    n: step % 2,
                 }),
             }
             t.serve();
@@ -1578,6 +1579,44 @@ fn nothing_breaks_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_summary_is_told_of_in_a_few_lines_and_read_when_it_is_opened() {
+    let mut t = T::new();
+    let label = "lets make the game gang";
+    let text = "<overview>\nA Snake game in the terminal.\n</overview>\n\n<history>\n1. The user asked to make the game work.\n   - Read `main.blood`.\n\n2. The user asked for tests.\n</history>\n\n<next_steps>\nNothing is open.\n</next_steps>\n\n<checkpoint_title>Snake fixed and verified</checkpoint_title>";
+    t.on(Event::Pill {
+        id: "a3f9c2".into(),
+        label: label.into(),
+        before: 35_500,
+        after: 900,
+        text: text.into(),
+        n: 1,
+        place: None,
+    });
+    t.on(Event::Answer {
+        text: "What next?".into(),
+    });
+    t.check("a compaction");
+    t.write("/session checkpoints");
+    t.press(KeyCode::Enter);
+    let one = |n, text: &str| Checkpoint {
+        n,
+        label: label.into(),
+        text: text.into(),
+        before: 35_500 * n,
+    };
+    t.on(Event::Checkpoints {
+        list: vec![one(1, text), one(2, "Only words.")],
+    });
+    t.check("the checkpoints of a session");
+    t.press(KeyCode::Down);
+    t.press(KeyCode::Enter);
+    t.on(Event::Checkpoints {
+        list: vec![one(1, text), one(2, "Only words.")],
+    });
+    t.check("a checkpoint");
 }
 
 #[test]

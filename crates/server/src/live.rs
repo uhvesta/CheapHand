@@ -119,6 +119,7 @@ fn momentary(e: &Event) -> bool {
         Event::Models { .. }
             | Event::Device { .. }
             | Event::Points { .. }
+            | Event::Checkpoints { .. }
             | Event::Plan { .. }
             | Event::Diff { .. }
             | Event::Notes { .. }
@@ -697,6 +698,7 @@ mod tests {
             before: 9,
             after: 1,
             summary: "S".into(),
+            n: 0,
         };
         assert!(live([Event::Compacting]).working());
         assert!(!live([Event::Compacting, done]).working());

@@ -161,6 +161,8 @@ pub enum Command {
     ReadPill {
         id: String,
     },
+    /// The summaries of all that was compacted, answered by [`crate::Event::Checkpoints`].
+    Checkpoints,
     /// Puts back what the pill `id` holds, or the last one without it.
     Uncompact {
         #[serde(default)]

@@ -1825,6 +1825,80 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
 }
 
 #[tokio::test]
+async fn every_compaction_is_a_checkpoint() {
+    let tagged =
+        "<overview>\nCounted.\n</overview>\n\n<checkpoint_title>All counted</checkpoint_title>";
+    let w = world!(Script::new([
+        says("Noted."),
+        says(tagged),
+        says("Going on."),
+        says("Still here."),
+        says("And here."),
+    ]));
+    let mut s = w.open().await;
+    s.turn("count").await;
+    let compact_all = Command::Compact {
+        focus: String::new(),
+        with: String::new(),
+        label: String::new(),
+        from: String::new(),
+        to: String::new(),
+        show: false,
+    };
+    s.tell(compact_all);
+    let e = s.until(|e| matches!(e, Event::Pill { .. })).await.event;
+    let Event::Pill { n: 1, text, .. } = e else {
+        panic!("{e:?}")
+    };
+    assert!(text.contains("Counted."), "{text}");
+    s.turn("go on").await;
+    // The model has all of the summary, as it was written.
+    assert!(
+        w.model.asked().last().unwrap()["messages"]
+            .to_string()
+            .contains("Counted.")
+    );
+    s.tell(compact("My own words."));
+    let e = s.until(|e| matches!(e, Event::Pill { .. })).await.event;
+    assert!(matches!(e, Event::Pill { n: 2, .. }), "{e:?}");
+    let id = s.close().await;
+
+    let mut s = w
+        .open_with(Start {
+            resume: id,
+            ..w.begin()
+        })
+        .await;
+    // The first lies in the second one by now.
+    s.tell(Command::Checkpoints);
+    let e = s
+        .until(|e| matches!(e, Event::Checkpoints { .. }))
+        .await
+        .event;
+    let Event::Checkpoints { list } = e else {
+        unreachable!()
+    };
+    let all: Vec<_> = list.iter().map(|c| (c.n, c.label.as_str())).collect();
+    assert_eq!(all, [(1, "count"), (2, "go on")]);
+    assert_eq!(list[0].text, text);
+    assert_eq!(list[1].text, "My own words.");
+    assert!(s.told().contains("\"n\":2"), "{}", s.told());
+    // What is taken back leaves the numbers of the others alone.
+    s.tell(Command::Uncompact { id: String::new() });
+    s.until(|e| matches!(e, Event::PillGone { .. })).await;
+    s.turn("and now?").await;
+    s.tell(Command::Checkpoints);
+    let e = s
+        .until(|e| matches!(e, Event::Checkpoints { .. }))
+        .await
+        .event;
+    assert!(
+        matches!(&e, Event::Checkpoints { list } if list.len() == 1 && list[0].n == 1),
+        "{e:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
     for (when, stays) in [
         ("session.history.truncate", false),

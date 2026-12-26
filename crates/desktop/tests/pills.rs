@@ -18,7 +18,8 @@ fn a_pill() {
             label: "Found why the coupon comes off twice, and fixed it".into(),
             before: 48_300,
             after: 420,
-            text: "The coupon came off in `sum` and again in the last line of `total`. The first one is out, and all 12 tests pass.\n\n- Still open: the invoice shows the price before the coupon\n- Leave `src/legacy` alone".into(),
+            text: "<overview>\nThe coupon came off in `sum` and again in the last line of `total`. The first one is out, and all 12 tests pass.\n</overview>\n\n<next_steps>\n- Still open: the invoice shows the price before the coupon\n- Leave `src/legacy` alone\n</next_steps>\n\n<checkpoint_title>Coupon comes off once</checkpoint_title>".into(),
+            n: 1,
             place: None,
         },
         user("Now fix the invoice too."),
@@ -30,6 +31,10 @@ fn a_pill() {
         answer("The invoice shows the price after the coupon now, and its 7 tests pass."),
     ]);
     s.check("pill-closed");
+    // The note opens to the summary, and closes again.
+    s.click(520., 150.);
+    s.check("summary-open");
+    s.click(520., 150.);
     s.click(520., 92.);
     s.on(Event::PillRead {
         id: "a3f9c2".into(),
@@ -40,6 +45,7 @@ fn a_pill() {
                 before: 21_900,
                 after: 60,
                 text: String::new(),
+                n: 1,
                 place: None,
             },
             user("The coupon is taken off twice, can you fix that?"),

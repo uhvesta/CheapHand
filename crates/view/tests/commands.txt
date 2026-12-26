@@ -1,7 +1,7 @@
 /help
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 66 lines, /help]
-    side, intent: [Keys and commands: 46 lines, /help]
-    helper: [Keys and commands: 45 lines, /help]
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 67 lines, /help]
+    side, intent: [Keys and commands: 47 lines, /help]
+    helper: [Keys and commands: 46 lines, /help]
 /model
     always: [Model: 1 lines, Name one]
 /model other high
@@ -18,6 +18,8 @@
     while it works, while it asks, while it is summarized: waits after this turn: scripted with high effort
 /effort none
     always: (The model is scripted now.)
+/session checkpoints
+    always: · This session has no checkpoints yet. /compact makes one.
 /mode
     always: [How it works: 3 lines, chat]
 /mode plan

@@ -1,10 +1,10 @@
 //! Going back and branching off: the lists behind `/rewind`, `/undo` and `/fork`.
 
-use cheaphand_protocol::{Command, FileChange, Point, read_notes};
-use cheaphand_text::{first_line, plural};
+use cheaphand_protocol::{Checkpoint, Command, FileChange, Point, read_notes};
+use cheaphand_text::{count, first_line, plural};
 
 use super::Chat;
-use crate::entry::Body;
+use crate::entry::{Body, Summed};
 use crate::menu::{Item, Menu, Pick};
 
 /// What the list of messages was asked for.
@@ -207,6 +207,51 @@ impl Chat {
             ),
         ];
         self.menu = Some(Menu::new("What is to stand for this part?", items));
+    }
+
+    // ------------------------------------------------------------ checkpoints
+
+    /// `/session checkpoints`, with the number that stands after it.
+    pub(super) fn name_checkpoint(&mut self, which: &str) {
+        self.tell_open(Command::Checkpoints);
+        self.checks = self.ready.then(|| which.to_owned());
+    }
+
+    /// Lists them, or shows the one that was asked for.
+    pub(super) fn offer_checkpoints(&mut self, list: &[Checkpoint]) {
+        // Another window may have asked.
+        let Some(which) = self.checks.take() else {
+            return;
+        };
+        if list.is_empty() {
+            return self.note("This session has no checkpoints yet. /compact makes one.");
+        }
+        let sum = |c: &Checkpoint| Summed::new("", c.n, &c.label, &c.text);
+        if which.is_empty() {
+            let one = |c: &Checkpoint| {
+                let label = format!("{}. {}", c.n, first_line(&sum(c).title, 80));
+                let pick = Pick::Command(format!("session checkpoints {}", c.n));
+                Item::new(label, format!("{} tokens", count(c.before)), pick)
+            };
+            let items = list.iter().rev().map(one).collect();
+            self.menu = Some(Menu::new("Checkpoints of this session", items).searched());
+            return;
+        }
+        let n = which.trim_start_matches('#').parse::<u64>().ok();
+        let Some(c) = list.iter().find(|c| Some(c.n) == n) else {
+            let has = plural(list.len(), "checkpoint");
+            return self.error(format!(
+                "There is no checkpoint {which}. This session has {has}."
+            ));
+        };
+        let Summed { title, text, .. } = sum(c);
+        let dot = if title.is_empty() { "" } else { " · " };
+        let head = format!("Checkpoint {}{dot}{}", c.n, first_line(&title, 80));
+        let at = self.entries.len();
+        let key = self.add(Body::Summary { head, text }).key;
+        self.entries[at].open = Some(true);
+        self.opens(key, true);
+        self.reveal = Some(at);
     }
 
     /// Asks what going back to `at` would do.

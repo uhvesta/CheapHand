@@ -32,8 +32,8 @@ pub use carry::{
 };
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{
-    Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
-    Rule, Schedule, TaskInfo, Waits, Way,
+    Checkpoint, Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point,
+    Queued, Quota, Rule, Schedule, TaskInfo, Waits, Way,
 };
 pub use form::{Field, FieldKind, Filled, Reaction};
 pub use intents::{

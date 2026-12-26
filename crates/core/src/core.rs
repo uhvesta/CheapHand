@@ -23,8 +23,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cheaphand_protocol::{
-    AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, OwnPrompt,
-    Permissions, Point, Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
+    AgentMode, Checkpoint, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo,
+    OwnPrompt, Permissions, Point, Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
@@ -481,6 +481,8 @@ pub(crate) struct Core {
     placed: Vec<Event>,
     /// It began with a conversation that wasn't in place yet.
     starting: bool,
+    /// Summaries that the runtime wrote by itself, for which there is no pill.
+    lone: Vec<Checkpoint>,
     /// What a summary is being written of.
     put: Option<Put>,
     /// The user stopped it, and which one of a part that is asked for now.
@@ -1007,6 +1009,9 @@ impl Core {
                 }
             }
             Command::ReadPill { id } => self.read_pill(&id, fx),
+            Command::Checkpoints => fx.events.push(Event::Checkpoints {
+                list: self.checkpoints(),
+            }),
             Command::Uncompact { id } => self.uncompact(&id, fx),
             Command::Context if self.ready => self.ask_room(true, fx),
             Command::Rename { title } => {

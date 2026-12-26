@@ -72,6 +72,7 @@ fn head_of(e: &Entry) -> Option<Head> {
         }
         Body::Thinking(_) => line("chevron-right", "Thinking"),
         Body::Summary { head, .. } => line("note", head),
+        Body::Compacted(s) => line("note", s.lines().0),
         Body::Pill(p) => line("pill", &p.head()),
         Body::User(_) => line("note", e.said().next().map_or("", |p| p.0.trim())),
         _ => return None,

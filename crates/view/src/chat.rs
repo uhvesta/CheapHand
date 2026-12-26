@@ -357,6 +357,8 @@ pub struct Chat {
     /// This front end asked to go on in another session.
     moving: bool,
     trip: Option<Trip>,
+    /// The checkpoint that was asked for, or nothing for the list of them.
+    checks: Option<String>,
     /// The part of the conversation that the next `/compact` is about.
     part: Option<(String, String)>,
     back_to: String,
@@ -528,6 +530,7 @@ impl Chat {
             opens: false,
             moving: false,
             trip: None,
+            checks: None,
             part: None,
             back_to: String::new(),
             back_text: String::new(),
@@ -824,6 +827,7 @@ impl Chat {
         self.stale = false;
         self.ran_out.clear();
         self.trip = None;
+        self.checks = None;
         self.part = None;
         self.shows = None;
         self.sought = None;

@@ -415,13 +415,7 @@ impl Core {
                     sent_at(e, fx);
                 }
             }
-            "session.compaction_complete" if data.flag("success") => {
-                fx.events.push(Event::Compacted {
-                    before: data.num("preCompactionTokens"),
-                    after: data.num("postCompactionTokens"),
-                    summary: data.text("summaryContent").to_owned(),
-                })
-            }
+            "session.compaction_complete" if data.flag("success") => self.summed_alone(data, fx),
             "session.title_changed"
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {

@@ -834,7 +834,10 @@ impl Engine {
                 c = commands.recv() => match c {
                     Some(c) => {
                         // For these, all that was put aside is read again.
-                        let whole = matches!(c, Command::Points | Command::ReadPill { .. });
+                        let whole = matches!(
+                            c,
+                            Command::Points | Command::ReadPill { .. } | Command::Checkpoints
+                        );
                         self.command(c).await;
                         if whole {
                             tokio::task::spawn_blocking(give_back);

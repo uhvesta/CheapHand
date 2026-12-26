@@ -144,6 +144,21 @@ pub struct ContextPart {
     pub tokens: u64,
 }
 
+/// The summary that stands for what was compacted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    /// They are counted through the whole session, from 1.
+    pub n: u64,
+    /// What it is called where the summary has no title of its own.
+    #[serde(default)]
+    pub label: String,
+    /// As the model has it.
+    pub text: String,
+    /// About how many tokens it stands for.
+    #[serde(default)]
+    pub before: u64,
+}
+
 /// What the user can do about an error of the model's. Each is a slash command too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -420,6 +435,9 @@ pub enum Event {
         before: u64,
         after: u64,
         summary: String,
+        /// The number of its checkpoint, or 0.
+        #[serde(default)]
+        n: u64,
     },
     /// A part of the conversation was put aside: `text` stands for it, after a line that says where
     /// it is. What was there is kept word for word under `id`.
@@ -430,6 +448,9 @@ pub enum Event {
         before: u64,
         after: u64,
         text: String,
+        /// The number of its checkpoint, or 0.
+        #[serde(default)]
+        n: u64,
         /// Where it stands, when it was made just now: after how many of the user's messages and
         /// other pills, and before how many. Without it, it stands where it is told.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -447,6 +468,10 @@ pub enum Event {
     /// What a pill held is back in its place.
     PillGone {
         id: String,
+    },
+    /// The summaries of all that was compacted, the oldest first.
+    Checkpoints {
+        list: Vec<Checkpoint>,
     },
     Context {
         parts: Vec<ContextPart>,

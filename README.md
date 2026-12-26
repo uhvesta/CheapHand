@@ -196,6 +196,7 @@ On the page with the settings the arrows go from one to the next, Left and Right
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.
 - **`/compact WHAT TO KEEP`** puts the conversation aside to free up context, with a summary in its place. `/compact with TEXT` puts your own words there, `/compact show` lets you look over the summary first, and `/compact part` takes only a part.
+  - A short note says that it is done. `/session checkpoints` lists the summaries of all compactions in the session, and `/session checkpoints 1` shows the first.
   - Nothing is lost: one line says where the conversation is, word for word. A click opens it, `/uncompact` puts it back, `/rewind` reaches the messages in it, and the model can look things up there.
   - The same happens by itself when the context gets full. `/context` shows what fills it, and the size of each piece that goes with every request: the prompt, the skills, each file of instructions, each tool, the pinned intent.
 - `/rename` names a session, and `/export` writes it to a Markdown file. `cheaphand sessions remove ID` deletes one, and `--older 30` what wasn't used for 30 days.

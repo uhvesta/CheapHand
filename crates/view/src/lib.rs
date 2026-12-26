@@ -25,7 +25,7 @@ pub use chat::{
 };
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
-pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step, SubAgent};
+pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step, SubAgent, Summed};
 pub use find::{Found, has_words};
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
