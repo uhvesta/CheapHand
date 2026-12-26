@@ -246,6 +246,103 @@ async fn closing_one_window_leaves_the_other_alone() {
     r.end(&g).await;
 }
 
+/// What waits shows in both windows. Each takes back into its own, and does what it was asked itself.
+#[tokio::test]
+async fn two_windows_share_what_waits() {
+    let script = Script::new([bash("sleep 1"), says("ok"), bash("sleep 1"), says("fine")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    let mut g = r.front().await;
+    g.client.open(&r.again(&id)).await.unwrap();
+    let list =
+        |n: usize| move |e: &Event| matches!(e, Event::Queue { list, .. } if list.len() == n);
+    let later = |line: &str| Command::Later {
+        line: line.into(),
+        then: vec![],
+        to: 0,
+    };
+    f.say(&id, "go").await;
+    f.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    f.say(&id, "paint it").await;
+    g.say(&id, "red").await;
+    let joined =
+        |e: &Event| matches!(e, Event::Queue { list, .. } if list[0].text == "paint it\nred");
+    f.until(joined).await;
+    g.until(joined).await;
+    let back = Command::TakeBack { id: 0, to: 0 };
+    g.client.command(&id, &back).await.unwrap();
+    let (_, e) = g.until(|e| matches!(e, Event::TakenBack { .. })).await;
+    assert!(matches!(e, Event::TakenBack { text, .. } if text == "paint it\nred"));
+    f.until(list(0)).await;
+    // Each has a command that it does itself. The one of a window that leaves holds nobody up.
+    f.client.command(&id, &later("/rewind")).await.unwrap();
+    g.client.command(&id, &later("/undo")).await.unwrap();
+    f.say(&id, "go on").await;
+    g.until(list(3)).await;
+    g.client.leave(&id).await.unwrap();
+    f.until(list(2)).await;
+    let (_, e) = f.until(|e| matches!(e, Event::Due { .. })).await;
+    let Event::Due { id: due, line, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(line, "/rewind");
+    f.client
+        .command(&id, &Command::Done { id: due })
+        .await
+        .unwrap();
+    f.until(|e| matches!(e, Event::User { text } if text == "go on"))
+        .await;
+    f.idle().await;
+    let others = |(_, h): &(String, Happened)| {
+        matches!(h.event, Event::TakenBack { .. })
+            || matches!(&h.event, Event::Due { line, .. } if line != "/rewind")
+    };
+    assert!(!f.seen.iter().any(others));
+    r.end(&f).await;
+}
+
+/// It works on what waits when its only window leaves, but for what that was to do.
+#[tokio::test]
+async fn what_waits_is_done_without_a_window() {
+    let script = Script::new([bash("sleep 1"), says("ok"), says("fine")]);
+    let Some(r) = Rig::new(script).await else {
+        return;
+    };
+    let mut f = r.front().await;
+    let id = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    f.say(&id, "go").await;
+    f.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    let new = Command::Later {
+        line: "/clear".into(),
+        then: vec![],
+        to: 0,
+    };
+    f.client.command(&id, &new).await.unwrap();
+    f.client
+        .command(
+            &id,
+            &Command::Prompt {
+                text: "and then".into(),
+                queue: true,
+            },
+        )
+        .await
+        .unwrap();
+    f.client.leave(&id).await.unwrap();
+    let from = std::time::Instant::now();
+    while r.w.model.asked().len() < 3 {
+        assert!(from.elapsed() < Duration::from_secs(20), "it wasn't said");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(r.w.model.last("user", None).contains("and then"));
+    r.end(&f).await;
+}
+
 /// It is closed for good before it is opened again, however soon that is asked for.
 #[tokio::test]
 async fn closing_and_opening_again_at_once() {

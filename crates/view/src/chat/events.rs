@@ -591,6 +591,12 @@ impl Chat {
             Event::Idle { aborted } => self.idle(aborted),
             Event::Queue { list, held } => self.line_is(list, held),
             Event::TakenBack { text, .. } => self.taken_back(&text),
+            Event::Unsaid { text } => {
+                let is = |e: &Entry| matches!(&e.body, Body::User(t) if *t == text);
+                if let Some(at) = self.entries.iter().rposition(is) {
+                    self.entries.remove(at);
+                }
+            }
             Event::Due { id, line, .. } => self.is_due(id, &line),
             Event::Title { text } => self.title = text,
             Event::Models { list, failed } => self.models_are(list, &failed),
@@ -638,10 +644,7 @@ impl Chat {
                     self.since = self.now;
                 }
             }
-            Event::Uncompacted => {
-                self.compacting = false;
-                self.note("Not summarized. The conversation is as it was.");
-            }
+            Event::Uncompacted => self.compacting = false,
             Event::Compacted {
                 before,
                 after,
@@ -763,7 +766,6 @@ impl Chat {
                 self.unflash();
                 self.choosing = super::Choosing::default();
                 self.shows = None;
-                self.compacting = false;
                 (self.said, self.plans) = (false, false);
                 if self.does.is_some() {
                     self.trip = None;

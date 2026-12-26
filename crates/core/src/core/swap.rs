@@ -138,6 +138,7 @@ impl Core {
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
         if std::mem::take(&mut self.given_up) {
+            fx.note("Not summarized. The conversation is as it was.");
             fx.events.push(Event::Uncompacted);
             return self.compacted(now, fx);
         }
@@ -147,6 +148,7 @@ impl Core {
             format!(": {why}")
         };
         fx.error(format!("The conversation couldn't be summarized{why}"));
+        fx.events.push(Event::Uncompacted);
         self.compacted(now, fx);
     }
 
@@ -413,6 +415,7 @@ impl Core {
             self.stage = Stage::None;
             self.compacting = false;
             fx.error(format!("The model can't go on: {why}"));
+            fx.events.push(Event::Uncompacted);
             self.turn_over(true, now, fx);
             return self.flush_waiting(now, fx);
         };
@@ -478,6 +481,7 @@ impl Core {
             return self.compacted(now, fx);
         }
         self.compacting = false;
+        fx.events.push(Event::Uncompacted);
         self.turn_over(true, now, fx);
         self.flush_waiting(now, fx);
     }

@@ -250,7 +250,6 @@ impl Live {
                 Event::Compacted { .. }
                 | Event::Uncompacted
                 | Event::Pill { .. }
-                | Event::Error { .. }
                 | Event::Idle { .. } => false,
                 _ => self.compacting,
             };
@@ -270,6 +269,15 @@ impl Live {
             _ => {}
         }
         if momentary(&h.event) {
+            return;
+        }
+        if let Event::Unsaid { text } = &h.event {
+            let is = |l: &Happened| {
+                l.agent == h.agent && matches!(&l.event, Event::User { text: t } if t == text)
+            };
+            if let Some(at) = self.log.iter().rposition(is) {
+                self.log.remove(at);
+            }
             return;
         }
         if main && let Some(name) = state_of(&h.event) {

@@ -178,6 +178,7 @@ impl Front {
                 || c.reveal.is_some()
                 || (c.mode, c.permissions) != before
                 || c.session != session
+                || !c.line().is_empty()
                 || !f.did.is_empty()
         };
         while !told(self) && from.elapsed() < Duration::from_secs(5) {
@@ -191,6 +192,17 @@ impl Front {
             self.settle().await;
         }
         let mut out = std::mem::take(&mut self.did);
+        // What waits is told and taken back, so that the next one finds nothing before it.
+        while let Some(w) = self.chat.line().pop() {
+            out.push(format!("waits {}: {}", w.when.name(), w.text));
+            let left = self.chat.line().len();
+            self.chat.take_away(w.which);
+            self.until(|c| c.line().len() < left).await;
+            self.settle().await;
+            self.did.clear();
+            self.chat.typed("", 0);
+            self.chat.now += 10_000;
+        }
         if self.chat.session != session {
             out.push("another session".to_owned());
         }
@@ -343,11 +355,12 @@ const TYPED: &[&str] = &[
     "/nope",
 ];
 
-const STATES: [&str; 9] = [
+const STATES: [&str; 10] = [
     "new",
     "after two turns",
     "while it works",
     "while it asks",
+    "while it is summarized",
     "forked",
     "rewound",
     "side",
@@ -366,6 +379,10 @@ async fn in_state(state: &str) -> Option<Front> {
         "new" => Script::new([]),
         "while it works" => Script::new(two.into_iter().chain([long])),
         "while it asks" => Script::new(two.into_iter().chain([bash("touch asked")])),
+        "while it is summarized" => {
+            let late = says("The gist.").after(Duration::from_secs(120));
+            Script::new(two).when("summary", [late])
+        }
         _ => Script::new(two),
     };
     let mut f = Front::new(script.when("what is this?", [says("A test.")])).await?;
@@ -382,6 +399,10 @@ async fn in_state(state: &str) -> Option<Front> {
             f.submit("wait");
             let runs = |c: &Chat| matches!(&c.entries.last().map(|e| &e.body), Some(Body::Call(c)) if c.args == "sleep 60");
             f.until(runs).await;
+        }
+        "while it is summarized" => {
+            f.submit("/compact");
+            f.until(|c| c.compacting).await;
         }
         "while it asks" => {
             f.submit("/permissions ask");
@@ -425,7 +446,7 @@ async fn every_command_in_every_state() {
     for state in STATES {
         all.push(tokio::spawn(async move {
             let mut f = in_state(state).await?;
-            let busy = f.chat.busy;
+            let (busy, summed) = (f.chat.busy, f.chat.compacting);
             let mut out = Vec::new();
             for t in TYPED {
                 out.push(f.types(t).await);
@@ -434,6 +455,7 @@ async fn every_command_in_every_state() {
                     f.chat.busy == busy || state == "while it asks",
                     "{state}: {t}"
                 );
+                assert_eq!(f.chat.compacting, summed, "{state}: {t}");
                 assert!(!f.chat.ended && !f.chat.session.is_empty(), "{state}: {t}");
             }
             Some(out)
@@ -478,6 +500,65 @@ async fn every_command_in_every_state() {
         lines.collect::<Vec<_>>().join("\n")
     };
     panic!("--- it was\n{}\n--- it is\n{}", near(was), near(&now));
+}
+
+/// What is about the conversation is done in the order in which it was said, so it waits for the
+/// turn, and for a summary that is being written.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_changes_the_conversation_waits_for_what_is_at_work() {
+    const LINES: &[&str] = &[
+        "/clear",
+        "/clear and then",
+        "/compact",
+        "/compact the numbers",
+        "/uncompact",
+        "/plan do it",
+        "/autopilot do it",
+        "/review",
+        "/review the cart",
+        "/init",
+        "/tidy the shelf",
+        "/rewind",
+        "/undo",
+    ];
+    let mut all = Vec::new();
+    for state in ["while it works", "while it is summarized"] {
+        for kind in ["", "side", "intent"] {
+            all.push(tokio::spawn(async move {
+                let late = says("The gist.").after(Duration::from_secs(120));
+                let script = Script::new([says("One."), bash("sleep 60")]);
+                let mut f = Front::new(script.when("summary", [late])).await?;
+                if !kind.is_empty() {
+                    f.beside(kind).await;
+                }
+                f.turn("say one").await;
+                if state == "while it works" {
+                    f.submit("wait");
+                    f.until(|c| c.busy).await;
+                    f.settle().await;
+                } else {
+                    f.submit("/compact");
+                    f.until(|c| c.compacting).await;
+                }
+                let s = f.chat.session.clone();
+                for line in LINES {
+                    let came = f.types(line).await;
+                    let refused = came.contains("is for a session, and this is a chat");
+                    assert!(
+                        came == format!("waits after this turn: {line}")
+                            || refused && !kind.is_empty(),
+                        "{state}, {kind}: {line}: {came}"
+                    );
+                    assert!(f.chat.busy || f.chat.compacting, "{state}, {kind}: {line}");
+                    assert_eq!(f.chat.session, s);
+                }
+                Some(())
+            }));
+        }
+    }
+    for a in all {
+        a.await.unwrap();
+    }
 }
 
 /// Plugins and skills from `/plugins` and `/skills`, picked from the lists and typed, before and

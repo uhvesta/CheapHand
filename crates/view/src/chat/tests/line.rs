@@ -258,5 +258,5 @@ fn escape_stops_a_summary() {
     t.0.escape();
     assert_eq!(method(&t.asks()), ["session.abort"]);
     t.on(Event::Uncompacted);
-    assert!(!t.0.compacting && t.noted().starts_with("Not summarized"));
+    assert!(!t.0.compacting);
 }

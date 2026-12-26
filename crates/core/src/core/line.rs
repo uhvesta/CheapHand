@@ -16,6 +16,7 @@ use super::swap::Stage;
 use super::{Ask, Core, Fx, aside, said};
 use crate::json::Json;
 use crate::text::{first_line, images_in, without_pastes};
+use crate::transcript::Item;
 
 /// Who takes something back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub(super) struct Line {
     told: (Vec<Queued>, bool),
     /// Counts what is said, to know what was last.
     count: u64,
+    /// Those that went in while the runtime was asked to give them back, and may be out again.
+    pulled: Vec<Pulled>,
     /// One that the runtime had no name for yet was not looked for, so that is still to do.
     unsure: bool,
 }
@@ -85,6 +88,17 @@ pub(super) struct Say {
     alone: bool,
     given: Option<Given>,
     back: Option<Taker>,
+}
+
+/// A message that shows as said, though the runtime may still take it out of the conversation.
+#[derive(Debug, Clone)]
+struct Pulled {
+    id: u64,
+    to: Taker,
+    /// Something that was added to it came back already.
+    some: bool,
+    text: String,
+    shown: String,
 }
 
 /// A message that the runtime has and the model not yet.
@@ -411,8 +425,16 @@ impl Core {
         let at = self.line.all.iter().position(|w| w.model().is_some());
         let at = at.inspect(|at| drop(self.line.all.remove(*at)));
         let same = self.model == id && self.effort == effort;
-        if at.is_some() && same && self.model_asked == 0 {
+        if same && self.model_asked == 0 && (at.is_some() || self.is_held_up()) {
             self.tell_line(fx);
+            if at.is_none() {
+                // It is told as it is, so that something comes of it.
+                fx.events.push(Event::ModelChanged {
+                    id: self.model.clone(),
+                    effort: self.effort.clone(),
+                    waited: false,
+                });
+            }
             return true;
         }
         if !self.is_held_up() {
@@ -713,12 +735,23 @@ impl Core {
         } else if all > g.parts {
             let more = joined(&s.parts[g.parts..], |p| &p.text);
             let more = self.put_down(&more);
+            // Here the runtime wants a name for each, and takes the message for wrong without.
+            let mut files = self.pictures(&more);
+            for f in &mut files {
+                let name = f
+                    .text("path")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                f["displayName"] = name.into();
+            }
             let params = json!({
                 "messageId": name,
                 "expectedPrompt": had,
                 "prompt": more,
                 "displayPrompt": more,
-                "attachments": self.pictures(&more),
+                "attachments": files,
                 "agentMode": "interactive",
             });
             let ask = Ask::Append { id };
@@ -768,9 +801,11 @@ impl Core {
             (g.parts, g.prompt) = (parts, prompt);
             return self.bring_up(at, fx);
         }
-        // It is just going in, so the rest is the next one that waits.
-        self.split(at);
-        self.give_back_free(fx);
+        // It is just going in, and the rest is the next one that waits once it has; or it was
+        // dropped with a turn that is stopped, and then all of it stays together.
+        if self.line.all[at].say().is_some_and(|s| s.back.is_some()) {
+            self.bring_up(at, fx);
+        }
         self.serve(now, fx);
     }
 
@@ -882,19 +917,36 @@ impl Core {
         {
             g.parts = parts;
         }
+        let to = self.line.all[at].say().and_then(|s| s.back);
         self.split(at);
+        let some = self.line.all[at].say().is_some_and(|s| s.back != to);
         self.give_back_free(fx);
-        let What::Say(s) = self.line.all.remove(at).what else {
+        let w = self.line.all.remove(at);
+        let What::Say(s) = w.what else {
             return;
         };
-        if let Some(t) = s.back {
-            self.too_late(t, fx);
-        }
+        let taking = s.given.as_ref().is_some_and(|g| g.taking);
+        let pulled = to.map(|to| Pulled {
+            id: w.id,
+            to,
+            some,
+            text: s.whole(|p| &p.text),
+            shown: s.whole(|p| &p.shown),
+        });
         if self.opts.child {
             fx.events.push(Event::Heard);
         }
         self.is_said(&s, fx);
         self.unanswered = true;
+        match pulled {
+            // Where it began a turn, the runtime stops that and takes it out again.
+            Some(p) if taking => {
+                (self.unanswered, self.forced) = (false, true);
+                self.line.pulled.push(p);
+            }
+            Some(p) if !some => self.too_late(p.to, fx),
+            _ => {}
+        }
         if !self.busy {
             // The runtime had it still when the turn was over, and begins one with it.
             self.begin(now, fx);
@@ -964,8 +1016,37 @@ impl Core {
         }
     }
 
+    /// It was said, and isn't any more.
+    fn unsay(&mut self, p: Pulled, fx: &mut Fx) {
+        let is = |t: &str| said(t).trim() == p.text.trim();
+        if matches!(self.items.last(), Some(Item::User { text, .. }) if is(text)) {
+            self.items.pop();
+        }
+        if self.points.last().is_some_and(|l| is(&l.text)) {
+            self.points.pop();
+        }
+        fx.events.push(Event::Unsaid { text: p.shown });
+        if !p.to.quiet {
+            fx.events.push(Event::TakenBack {
+                to: p.to.to,
+                id: p.id,
+                text: p.text,
+            });
+        }
+    }
+
     /// Whether the runtime let go of it.
     pub(super) fn is_withdrawn(&mut self, id: u64, r: &Value, now: u64, fx: &mut Fx) {
+        if let Some(at) = self.line.pulled.iter().position(|p| p.id == id) {
+            let p = self.line.pulled.remove(at);
+            self.forced &= r.flag("interrupted");
+            if r.flag("removed") {
+                self.unsay(p, fx);
+            } else if !p.some {
+                self.too_late(p.to, fx);
+            }
+            return self.serve(now, fx);
+        }
         let Some(at) = self.with_id(id) else { return };
         if r.flag("removed") {
             self.hand_over(at, fx);

@@ -303,6 +303,11 @@ pub enum Event {
         id: u64,
         text: String,
     },
+    /// The model never answered this message, which was taken back just as it went in: the
+    /// conversation is as if it hadn't been said.
+    Unsaid {
+        text: String,
+    },
     /// All that was said before this slash command of `to` is done, so it does it now, and says so
     /// with [`crate::Command::Done`].
     Due {
@@ -505,7 +510,7 @@ pub enum Event {
     Waits,
     /// The model reads the first of those messages now.
     Heard,
-    /// The user stopped a summary, and the conversation is as it was.
+    /// No summary is being written any more, and the conversation is as it was.
     Uncompacted,
     /// The model broke off and is asked again: what it had written of its answer is void.
     Again,

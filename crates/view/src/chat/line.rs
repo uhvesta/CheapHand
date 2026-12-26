@@ -83,13 +83,17 @@ impl Chat {
             when: When::Open,
             own: true,
         });
-        let there = self.queue.iter().map(|q| Waiting {
+        // What comes after a command waits for that, and so for the end of the turn.
+        let command = |q: &Queued| matches!(q.what, Waits::Command | Waits::Model { .. });
+        let first = self.queue.iter().position(command);
+        let steps = first.unwrap_or(self.queue.len());
+        let there = self.queue.iter().enumerate().map(move |(i, q)| Waiting {
             which: Which::There(q.id),
             text: match &q.what {
                 Waits::Model { model, effort } => self.switch_named(model, effort),
                 _ => plain_command(&q.text).into_owned(),
             },
-            when: if q.what == Waits::Step {
+            when: if q.what == Waits::Step && i < steps {
                 When::Step
             } else {
                 When::After

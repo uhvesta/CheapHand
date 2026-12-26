@@ -13,11 +13,19 @@ use super::*;
 struct Rt {
     running: bool,
     steer: Vec<(String, String)>,
+    /// What came for a turn of its own while another one ran.
+    next: VecDeque<(String, String)>,
     /// What the model was told, and the commands that were done, in order.
     had: Vec<String>,
     events: VecDeque<(String, Value)>,
     answers: Vec<(Ask, Result<Value, String>)>,
     names: u64,
+    /// The message that began the turn, and how much was had before it, until the model answers.
+    began: Option<(String, String, usize)>,
+    /// The user stopped something.
+    stops: bool,
+    /// A turn was stopped to take back the message that began it.
+    pulled: bool,
     /// The summaries that were given up.
     given_up: u64,
 }
@@ -25,6 +33,7 @@ struct Rt {
 impl Rt {
     fn begins(&mut self, name: &str, prompt: &str) {
         self.running = true;
+        self.began = Some((name.into(), prompt.into(), self.had.len()));
         self.reads(name, prompt);
         self.events
             .push_back(("assistant.turn_start".into(), json!({})));
@@ -49,7 +58,9 @@ impl Rt {
             "session.send" => {
                 self.names += 1;
                 let name = format!("m{}", self.names);
-                if self.running {
+                if self.running && text("mode") == "enqueue" {
+                    self.next.push_back((name.clone(), text("prompt")));
+                } else if self.running {
                     self.steer.push((name.clone(), text("prompt")));
                 } else {
                     self.begins(&name, &text("prompt"));
@@ -64,20 +75,31 @@ impl Rt {
                 Ok(json!({"updated": same.is_some()}))
             }
             "session.queue.withdrawMessage" => {
+                let is = |b: &mut (String, String, usize)| {
+                    b.0 == text("messageId") && b.1 == text("expectedPrompt")
+                };
+                let began = self.began.take_if(is).filter(|_| self.running);
                 if let Some(at) = same {
                     self.steer.remove(at);
+                } else if let Some((_, _, had)) = &began {
+                    self.had.truncate(*had);
+                    self.pulled = true;
+                    self.running = false;
+                    self.steer.clear();
+                    self.is_over(json!({"aborted": true}));
                 }
-                Ok(json!({"removed": same.is_some()}))
+                let removed = same.is_some() || began.is_some();
+                Ok(json!({"removed": removed, "interrupted": began.is_some()}))
             }
             "session.queue.pendingItems" => {
                 let all: Vec<_> = self.steer.iter().map(|s| s.1.clone()).collect();
                 Ok(json!({"steeringMessages": all, "items": []}))
             }
             "session.abort" => {
+                self.stops = true;
                 if std::mem::take(&mut self.running) {
                     self.steer.clear();
-                    self.events
-                        .push_back(("session.idle".into(), json!({"aborted": true})));
+                    self.is_over(json!({"aborted": true}));
                 }
                 Ok(json!({}))
             }
@@ -97,7 +119,12 @@ impl Rt {
                 Ok(json!({"modelId": text("modelId")}))
             }
             "session.getMessages" => {
-                assert!(!self.running, "it is summarized in a turn");
+                // Where stops cross with what goes in, a turn may be taken for over that isn't, and
+                // the runtime refuses.
+                assert!(
+                    !self.running || self.stops || self.pulled,
+                    "it is summarized in a turn"
+                );
                 if let Ask::PillKeep(w) = &c.ask {
                     self.had.push(format!("/compact {}", w.focus));
                 }
@@ -113,27 +140,36 @@ impl Rt {
         if !self.running {
             return;
         }
+        self.began = None;
         if ends && fails {
             self.running = false;
             self.steer.clear();
             self.events
                 .push_back(("session.error".into(), json!({"message": "x"})));
-            self.events.push_back(("session.idle".into(), json!({})));
-            return;
+            return self.is_over(json!({}));
         }
         self.events
             .push_back(("assistant.message".into(), json!({"content": "ok"})));
+        if ends && !self.steer.is_empty() {
+            // One that no step was left for begins a turn, and the others go into that.
+            let (name, prompt) = self.steer.remove(0);
+            return self.begins(&name, &prompt);
+        }
         for (name, prompt) in std::mem::take(&mut self.steer) {
             self.reads(&name, &prompt);
-            if ends {
-                self.events
-                    .push_back(("assistant.turn_start".into(), json!({})));
-            }
         }
         if ends {
-            self.running = false;
-            self.events.push_back(("session.idle".into(), json!({})));
+            self.is_over(json!({}));
         }
+    }
+
+    /// A turn is over, and another one may begin.
+    fn is_over(&mut self, how: Value) {
+        self.running = false;
+        if let Some((name, prompt)) = self.next.pop_front() {
+            return self.begins(&name, &prompt);
+        }
+        self.events.push_back(("session.idle".into(), how));
     }
 }
 
@@ -257,12 +293,18 @@ impl Both {
 
     /// What shows in the conversation as said.
     fn shown(&self) -> Vec<String> {
-        let all = self.p.events.iter();
-        all.filter_map(|e| match e {
-            Event::User { text } => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
+        let mut all: Vec<String> = Vec::new();
+        for e in &self.p.events {
+            match e {
+                Event::User { text } => all.push(text.clone()),
+                Event::Unsaid { text } => {
+                    let at = all.iter().rposition(|t| t == text).unwrap();
+                    all.remove(at);
+                }
+                _ => {}
+            }
+        }
+        all
     }
 }
 
@@ -637,14 +679,19 @@ fn nothing_is_lost_or_said_twice_whatever_happens_when() {
                 "seed {seed}: {m} {times} times\n{had:?}\nback {back:?}"
             );
         }
-        let shown: Vec<_> = b.shown().join("\n").lines().map(str::to_owned).collect();
-        let told: Vec<_> = had
+        let mut shown: Vec<_> = b.shown().join("\n").lines().map(str::to_owned).collect();
+        let mut told: Vec<_> = had
             .iter()
             .filter(|h| !h.starts_with('/'))
             .cloned()
             .collect();
+        if b.rt.pulled {
+            shown.sort();
+            told.sort();
+        }
         assert_eq!(shown, told, "seed {seed}");
-        if calm {
+        // What the runtime drops with a turn like that comes after what was only on its way then.
+        if calm && !b.rt.pulled {
             let at = |m: &String| had.iter().position(|h| h == m);
             for (i, a) in all.iter().enumerate() {
                 for c in &all[i + 1..] {
