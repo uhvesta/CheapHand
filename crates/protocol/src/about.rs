@@ -292,6 +292,9 @@ pub struct About {
     /// What its agent came to when it worked by itself, until its user has seen it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub says: Option<Box<Why>>,
+    /// An agent made it, and the user wrote in it all the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wrote: bool,
     /// The latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Past>,
@@ -314,6 +317,17 @@ const fn yes() -> bool {
 impl About {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether nobody ever did anything with it but put it away.
+    pub fn is_untouched(&self) -> bool {
+        let bare = Self {
+            standing: Standing::Open,
+            was: Standing::Open,
+            past: Vec::new(),
+            ..self.clone()
+        };
+        matches!(self.standing, Standing::Open | Standing::Archived) && bare.is_empty()
     }
 
     /// Takes in a change that was sent for review: a new one, or the one of that branch again. Its

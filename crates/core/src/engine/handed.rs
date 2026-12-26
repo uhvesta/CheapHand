@@ -61,6 +61,7 @@ impl Engine {
                 from: s.parent.clone(),
                 how: HANDED.to_owned(),
                 call: s.spec.call.clone(),
+                done: s.done,
                 ..Origin::default()
             },
             ..record_of(&s.core)

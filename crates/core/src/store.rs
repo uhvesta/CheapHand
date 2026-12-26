@@ -31,9 +31,11 @@ pub struct Origin {
     /// For a chat beside a session, the one that it goes on from since a rewind.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub again: String,
-    /// The call that handed it off.
+    /// The call that handed it off, and whether that has its result.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub call: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 impl Origin {
@@ -74,6 +76,7 @@ impl Origin {
             at,
             again: if beside && rewind { id } else { String::new() },
             call: String::new(),
+            done: false,
         }
     }
 }
@@ -247,6 +250,7 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
             at: word("at"),
             again: word("again"),
             call: word("call"),
+            done: false,
         },
         damaged: Some(path),
         ..SessionInfo::default()

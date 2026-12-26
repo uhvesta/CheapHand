@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::config::write_whole;
 use crate::json::Json;
-use crate::store::{SessionInfo, list_sessions, load_about, session_dir, sessions_beside};
+use crate::store::{HANDED, SessionInfo, list_sessions, load_about, session_dir, sessions_beside};
 use crate::text::first_line;
 
 /// How many turns and sub-agents are kept one by one. The sums have the others too.
@@ -269,6 +269,9 @@ fn under(home: &Path, all: &[SessionInfo], ids: &[String]) -> (u64, Tally) {
     let chats = chats.filter(|c| found.contains(&*c.origin.from));
     let chats: Vec<_> = chats.map(|c| c.id.as_str()).collect();
     found.retain(|k| !left.contains(*k) && !ids.iter().any(|i| i == k));
+    // What was handed off counts where that was done, until the user goes on with it by itself.
+    let handed = |k: &str| all.iter().any(|s| s.id == k && s.origin.how == HANDED);
+    found.retain(|k| !handed(k) || path(home, k).exists());
     let mut sum = Tally::default();
     for l in found.iter().chain(&chats) {
         sum += Ledger::load(home, l).map(|l| l.total()).unwrap_or_default();

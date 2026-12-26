@@ -36,7 +36,7 @@ pub(crate) struct Notes {
     answered: HashSet<String>,
 }
 
-fn path(home: &Path, session: &str) -> PathBuf {
+pub(crate) fn path(home: &Path, session: &str) -> PathBuf {
     session_dir(home, session).join("notes.json")
 }
 
@@ -600,8 +600,8 @@ impl Hub {
         only: Option<&[u64]>,
     ) -> Result<(), RpcError> {
         let (text, ids) = self.notes_of(session)?.send(only)?;
+        self.give(peer, session, Command::Prompt { text, queue: false })?;
         if let Some(l) = self.live.get_mut(session) {
-            l.give(peer, Command::Prompt { text, queue: false });
             l.told();
         }
         self.notes_of(session)?.sent(&ids);

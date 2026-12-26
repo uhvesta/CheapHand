@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, Start, copy_foreign, delete_sessions, drop_empty_space,
-    find_runtime, is_foreign, list_sessions, load_about, load_session, losses, make_space, now_ms,
-    remove_space, save_about, space_of,
+    Agent, CantStart, Config, Env, Errand, HANDED, Start, Want, copy_foreign, delete_sessions,
+    drop_empty_space, find_runtime, is_foreign, list_sessions, load_about, load_session, losses,
+    make_space, now_ms, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -75,7 +75,7 @@ pub(crate) enum Note {
     },
     Wants {
         session: String,
-        want: Errand,
+        want: Want,
     },
     /// The session is over, and its files are written.
     Ended {
@@ -280,7 +280,7 @@ impl Hub {
         self.peers.insert(self.last_peer, p);
     }
 
-    fn take(&mut self, n: Note) {
+    pub(crate) fn take(&mut self, n: Note) {
         match n {
             Note::Line { peer, text } => self.answer(peer, &text),
             Note::Left { peer } => {
@@ -300,6 +300,7 @@ impl Hub {
             Note::Pull(p) => self.pulled(p),
             Note::Posted { session, ids } => self.posted(&session, &ids),
             Note::Happened { session, h } => {
+                let (session, h) = self.sort_out(session, h);
                 let shows = h.agent.is_none()
                     && matches!(
                         h.event,
@@ -339,18 +340,24 @@ impl Hub {
                 self.mind(&session, &h);
                 if h.agent.is_none() && matches!(h.event, Event::Idle { aborted: false }) {
                     self.over(&session);
+                    self.tidy(&session);
                 }
                 self.mind_notes(&session, &h);
                 self.mind_questions(&session, &h);
                 self.mind_reviews(&session, &h);
                 self.mind_todo(&session, &h);
+                self.mind_away(&session, &h);
                 if shows {
                     self.announce();
                 }
             }
-            Note::Wants { session, want } => self.reach(&session, want),
+            Note::Wants { session, want } => match want {
+                Want::Errand(e) => self.reach(&session, e),
+                Want::Gone { session } => self.is_let_go(&session),
+            },
             Note::Shell { id } => self.shell_wrote(&id),
             Note::Ended { session } => {
+                self.all_let_go(&session);
                 if let Some(l) = self.live.remove(&session) {
                     let same = |o: &Live| o.cwd == l.cwd;
                     if !self.live.values().any(same) {
@@ -407,7 +414,7 @@ impl Hub {
 
     /// A turn is over. Unless somebody has its end before their eyes there is something unread now.
     fn over(&self, session: &str) {
-        if !self.is_looked_at(session) {
+        if !self.is_looked_at(session) && self.is_for_user(session) {
             tree::unread(&self.s.home, session);
         }
     }
@@ -481,14 +488,21 @@ impl Hub {
             .values()
             .flat_map(|p| p.watching.iter())
             .collect();
+        let needed = self.needed();
+        let pairs = |id: &String| {
+            self.peers
+                .values()
+                .any(|p| self.has_under(id, p.pairing.iter()))
+        };
+        let paired: HashSet<String> = self.live.keys().filter(|id| pairs(id)).cloned().collect();
         for (id, l) in &mut self.live {
-            let on = self.peers.values().any(|p| p.pairing.contains(id));
+            let on = paired.contains(id);
             if on != std::mem::replace(&mut l.paired, on)
                 && let Some(to) = &l.commands
             {
                 let _ = to.send(Command::Pair { on });
             }
-            if !l.working() && !watched.contains(&id) {
+            if !l.working() && !watched.contains(&id) && !needed.contains(id) {
                 l.commands = None;
             }
         }
@@ -644,6 +658,7 @@ impl Hub {
             "session.losses" => {
                 let sessions: Vec<String> = serde_json::from_value(p["sessions"].take())
                     .map_err(|e| RpcError::bad(format!("session.losses: \"sessions\": {e}.")))?;
+                let sessions = self.with_all(sessions);
                 let open = self.open_beside(&sessions);
                 Task::Losses { sessions, open }
             }
@@ -831,7 +846,7 @@ impl Hub {
         ids: Vec<String>,
         force: bool,
     ) -> Result<(), RpcError> {
-        let ids = self.with_beside(ids);
+        let ids = self.with_all(ids);
         let closing = |h: &Self| ids.iter().any(|s| h.live.contains_key(s));
         for s in &ids {
             let watched = |p: &(&u64, &Peer)| *p.0 != peer && p.1.watching.contains(s);
@@ -847,9 +862,7 @@ impl Hub {
         }
         if closing(self) {
             for s in &ids {
-                if let Some(l) = self.live.get_mut(s) {
-                    l.commands = None;
-                }
+                self.shut(s);
                 if let Some(p) = self.peers.get_mut(&peer) {
                     p.watching.retain(|w| w != s);
                 }
@@ -962,6 +975,13 @@ impl Hub {
         if session.is_empty() {
             return Err(RpcError::bad("\"session\" is missing."));
         }
+        let call = p["agent"].as_str().unwrap_or_default();
+        if name == "report"
+            && let Some(done) = self.report(&session, call)
+        {
+            self.reply(peer, id, done.map(|()| json!({})));
+            return Ok(());
+        }
         let closed = || RpcError::failed(format!("The session {session} isn't open."));
         let l = self
             .live
@@ -1021,8 +1041,7 @@ impl Hub {
                     self.before_message(&session);
                 }
                 let to = self.asker(&session, &c).unwrap_or_else(|| session.clone());
-                let l = self.live.get_mut(&to).ok_or_else(closed)?;
-                l.give(peer, c);
+                self.give(peer, &to, c)?;
             }
         }
         self.reply(peer, id, Ok(json!({})));
@@ -1055,6 +1074,7 @@ impl Hub {
             Ok(o) => o,
             Err(e) => return self.reply(peer, &id, Err(e)),
         };
+        self.opens_handed(&o.resume);
         if let Some(l) = self.live.get(&o.resume) {
             if !l.open() {
                 // It is on its way out, and still writes its files.
@@ -1149,6 +1169,9 @@ impl Hub {
         s.item |= self.is_of_item(&s.resume);
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
         let beside = beside_of(&self.s.home, &s);
+        let how = load_session(&self.s.home, &s.resume).map(|s| s.origin.how);
+        let made = beside.is_none() && !s.maker.is_empty()
+            || how.is_some_and(|h| h == HANDED || h == "agent");
         let agent = cheaphand_core::start(s).map_err(|CantStart(why)| RpcError::failed(why))?;
         let Agent {
             id: session,
@@ -1159,6 +1182,7 @@ impl Hub {
         } = agent;
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
+        l.made = made;
         self.live.insert(session.clone(), l);
         self.know_reviews(&session);
         self.look_for_reviews(&session, false, Vec::new());

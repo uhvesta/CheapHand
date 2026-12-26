@@ -27,8 +27,8 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
 use cheaphand_core::{
-    Config, Env, SENDS, copy_foreign, delete_sessions, list_foreign, list_sessions, now_ms,
-    open_worktree, own_env, send_review,
+    Config, Env, SENDS, ask_away, copy_foreign, delete_sessions, list_foreign, list_sessions,
+    now_ms, open_worktree, own_env, send_review,
 };
 use clap::{CommandFactory, Parser};
 
@@ -184,6 +184,10 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
             change: Some(SessionsChange::Remove { id, older }),
             ..
         }) => remove_sessions(&h, &id, older).await?,
+        Some(Verb::Sessions {
+            change: Some(SessionsChange::Archive { session }),
+            ..
+        }) => archive_sessions(&h, &session)?,
         Some(Verb::Mcp {
             change: Some(McpChange::Import),
         }) => plugin::import_servers(&h)?,
@@ -291,6 +295,17 @@ fn one_of<'a>(ids: impl Iterator<Item = &'a str>, start: &str) -> Result<String,
     }
 }
 
+/// Has sessions put away for the agent whose command this is.
+fn archive_sessions(h: &Here, which: &[String]) -> Result<(), Stop> {
+    let to = h.env.get(SENDS).ok_or_else(|| {
+        Stop::usage("This is for the agent of a session. You put one away with /archive")
+    })?;
+    for s in which {
+        say(ask_away(&h.config.home, to.as_ref(), s).map_err(Stop::usage)?);
+    }
+    Ok(())
+}
+
 async fn remove_sessions(h: &Here, starts: &[String], older: Option<u64>) -> Result<(), Stop> {
     let all = list_sessions(&h.config.home);
     let ids: Vec<String> = match older {
@@ -308,6 +323,7 @@ async fn remove_sessions(h: &Here, starts: &[String], older: Option<u64>) -> Res
         say("There are no such sessions.");
         return Ok(());
     }
+    let ids = with_handed(&h.config.home, ids);
     let open = server::open_sessions(h).await;
     let (busy, ids): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| open.contains(id));
     for id in &busy {

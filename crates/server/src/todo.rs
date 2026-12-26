@@ -3,6 +3,7 @@
 
 mod keeper;
 
+use std::iter::once;
 use std::path::Path;
 
 use cheaphand_core::{
@@ -603,6 +604,14 @@ impl Hub {
             None if main => self.mind_landing(session, &h.event),
             None => {}
         }
+        // One that works on an item waits as long as something waits that it handed off.
+        let above = self.above(session).pop();
+        let item = above.and_then(|a| Some((self.todo.todo().of_session(&a)?.id, a)));
+        if let Some((id, a)) = item {
+            let agent = Some(String::new());
+            let event = h.event.clone();
+            self.mind_item(id, &a, &Happened { agent, event });
+        }
     }
 
     fn settled(&mut self, over: impl Fn(&Wait) -> bool) {
@@ -688,7 +697,8 @@ impl Hub {
                 }
             }
             _ => {
-                let first = self.waits.iter().find(|w| w.session == session);
+                let mut waits = self.waits.iter();
+                let first = waits.find(|w| self.has_under(session, once(&w.session)));
                 let why = first.map(|w| w.why.clone());
                 if was_at_work && (why.is_some() || waited) {
                     let stage = match why {
@@ -741,7 +751,9 @@ impl Hub {
 
     /// The tree and what waits in open sessions, for whoever asks. The rest is read from the files.
     fn seen_todo(&self) -> Task {
-        let waits = self.waits.iter().filter(|w| !self.is_looked_at(&w.session));
+        let seen =
+            |s: &str| self.is_looked_at(s) || self.above(s).iter().any(|a| self.is_looked_at(a));
+        let waits = self.waits.iter().filter(|w| !seen(&w.session));
         let waits = waits.map(|w| {
             let beside = self.live.get(&w.session).and_then(|l| l.beside.clone());
             let item = self.todo.item_of(&w.session, beside.as_ref()).unwrap_or(0);

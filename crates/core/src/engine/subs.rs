@@ -40,6 +40,8 @@ pub(super) struct Sub {
     /// It said or did something, and its last turn went wrong.
     pub said: bool,
     pub failed: bool,
+    /// Whoever handed it off got a result.
+    pub done: bool,
     /// It is let go of once its turn is over.
     pub leaves: bool,
     /// Its name among what runs in the background, if whoever started it goes on meanwhile.
@@ -136,6 +138,7 @@ impl Engine {
             told: false,
             said: false,
             failed: false,
+            done: false,
             leaves: false,
             task: None,
         };
@@ -320,6 +323,7 @@ impl Engine {
             }
             let (who, parent, spec) = (s.core.session.clone(), s.parent.clone(), s.spec.clone());
             let (task, answer) = (s.task.take(), s.answer.clone());
+            s.done = ok;
             let (commands, ms) = (s.commands, s.from.elapsed().as_millis() as u64);
             // It may have failed while its own were at work.
             let why = format!("stopped, since the sub-agent above {how}");
@@ -328,6 +332,9 @@ impl Engine {
                 self.let_go_of(&who);
             } else {
                 self.rest(&who);
+                if let Some(s) = self.subs.iter().find(|s| s.core.session == who) {
+                    self.keep_sub(s);
+                }
             }
             let status = format!(
                 "agent {how}, {} command{}",

@@ -32,11 +32,14 @@ pub struct SessionEntry {
     pub ago: u64,
     /// When it was begun, or 0 where nobody wrote that down.
     pub created: u64,
-    /// For one that was made from another: that one's id, `fork`, `rewind` or `agent`, and the
-    /// message it stops before.
+    /// For one that was made from another: that one's id, `fork`, `rewind`, `agent` or `handed`, and
+    /// the message it stops before.
     pub from: String,
     pub how: String,
     pub at: String,
+    /// The call that handed it off.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub call: String,
     /// A rewind left it behind.
     pub left: bool,
     pub open: bool,
