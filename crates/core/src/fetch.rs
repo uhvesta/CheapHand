@@ -44,8 +44,16 @@ async fn run(program: &str, args: &[&str]) -> Result<(), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(format!("{program} isn't here")),
         Err(e) => Err(format!("{program}: {e}")),
         Ok(s) if s.success() => Ok(()),
+        Ok(s) if program == "curl" && s.code().is_some_and(is_unreached) => {
+            Err("npm's registry can't be reached, so check the network".into())
+        }
         Ok(s) => Err(format!("{program} stopped with {s}")),
     }
+}
+
+/// Whether curl says with `code` that the network, or a proxy, was in the way.
+fn is_unreached(code: i32) -> bool {
+    matches!(code, 5..=7 | 28 | 52 | 55 | 56)
 }
 
 fn is_ours(file: &Path, sum: &str) -> io::Result<bool> {
@@ -104,6 +112,11 @@ async fn download(dir: &Path, part: &Path) -> Result<(), String> {
         "=https",
         "--retry",
         "3",
+        // It waits for minutes otherwise where the network takes everything and answers nothing.
+        "--connect-timeout",
+        "15",
+        "--speed-time",
+        "60",
         "--progress-bar",
         "--output",
     ];
@@ -144,6 +157,18 @@ mod tests {
         put(&new, &at, &old).unwrap();
         assert_eq!(fs::read_to_string(&at).unwrap(), "two");
         assert_eq!(fs::read_to_string(&old).unwrap(), "one");
+    }
+
+    #[tokio::test]
+    async fn no_network_is_said_in_words() {
+        let nobody = "http://127.0.0.1:9/";
+        let said = run("curl", &["--silent", "--noproxy", "*", nobody]).await;
+        assert!(
+            said.unwrap_err()
+                .starts_with("npm's registry can't be reached")
+        );
+        let said = run("curl", &["--silent", "nothing://here"]).await;
+        assert!(said.unwrap_err().starts_with("curl stopped with"));
     }
 
     #[test]
