@@ -396,7 +396,7 @@ impl App {
                     }
                 }
                 Some(t) = told.recv() => {
-                    // A question counts from when it came, and nothing may have moved since long.
+                    // A question counts from now, and the last thing may have happened long ago.
                     self.both.set_now(self.from.elapsed().as_millis() as u64);
                     self.told(t)?;
                     // Much comes at once while an answer is written.
