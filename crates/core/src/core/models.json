@@ -1,0 +1,196 @@
+{
+  "models": [
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "capabilities": {
+        "supports": {
+          "vision": true,
+          "reasoningEffort": true,
+          "toolCalls": true
+        },
+        "limits": {
+          "max_context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 922000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 10,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          }
+        }
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "The terms."
+      },
+      "billing": {
+        "multiplier": 1.0,
+        "tokenPrices": {
+          "batchSize": 1000000,
+          "inputPrice": 125.0,
+          "cacheReadPrice": 12.5,
+          "outputPrice": 1000.0,
+          "maxPromptTokens": 272000,
+          "longContext": {
+            "inputPrice": 250.0,
+            "cacheReadPrice": 25.0,
+            "outputPrice": 1500.0,
+            "maxPromptTokens": 922000
+          }
+        }
+      },
+      "modelPickerCategory": "versatile",
+      "modelPickerPriceCategory": "medium",
+      "vendor": "OpenAI",
+      "supportedReasoningEfforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "big",
+      "name": "Big",
+      "capabilities": {
+        "supports": {
+          "vision": true,
+          "reasoningEffort": true,
+          "toolCalls": true
+        },
+        "limits": {
+          "max_context_window_tokens": 400000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 272000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 10,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          }
+        }
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "The terms."
+      },
+      "billing": {
+        "multiplier": 3.0,
+        "tokenPrices": {
+          "batchSize": 1000000,
+          "inputPrice": 500.0,
+          "cacheReadPrice": 50.0,
+          "outputPrice": 2500.0,
+          "maxPromptTokens": 272000
+        }
+      },
+      "modelPickerCategory": "powerful",
+      "modelPickerPriceCategory": "high",
+      "vendor": "OpenAI",
+      "supportedReasoningEfforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultReasoningEffort": "medium"
+    },
+    {
+      "id": "wee",
+      "name": "Wee",
+      "capabilities": {
+        "supports": {
+          "vision": true,
+          "reasoningEffort": false,
+          "toolCalls": true
+        },
+        "limits": {
+          "max_context_window_tokens": 128000,
+          "max_output_tokens": 16384,
+          "max_prompt_tokens": 111616,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 10,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          }
+        }
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "The terms."
+      },
+      "billing": {
+        "multiplier": 0.33,
+        "tokenPrices": {
+          "batchSize": 1000000,
+          "inputPrice": 25.0,
+          "cacheReadPrice": 2.5,
+          "outputPrice": 200.0
+        }
+      },
+      "modelPickerCategory": "lightweight",
+      "modelPickerPriceCategory": "low",
+      "vendor": "Microsoft"
+    },
+    {
+      "id": "off",
+      "name": "Off",
+      "capabilities": {
+        "supports": {
+          "vision": true,
+          "reasoningEffort": false,
+          "toolCalls": true
+        },
+        "limits": {
+          "max_context_window_tokens": 200000,
+          "max_output_tokens": 64000,
+          "max_prompt_tokens": 136000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 10,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          }
+        }
+      },
+      "policy": {
+        "state": "disabled",
+        "terms": "The terms."
+      },
+      "billing": {
+        "multiplier": 1.0,
+        "tokenPrices": {
+          "batchSize": 1000000,
+          "inputPrice": 300.0,
+          "cacheReadPrice": 30.0,
+          "outputPrice": 1500.0,
+          "maxPromptTokens": 136000
+        }
+      },
+      "modelPickerCategory": "versatile",
+      "modelPickerPriceCategory": "medium",
+      "vendor": "Anthropic"
+    }
+  ]
+}

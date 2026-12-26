@@ -11,11 +11,15 @@ use crate::{
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
-    /// The most tokens its context holds.
+    /// The most tokens its context holds, as it is by itself.
     pub context: u64,
-    /// What it holds with long context, for one that has it: it is used as its id with
-    /// [`crate::LONG`] behind it, and costs more.
+    /// What it holds with long context, for one that holds more then: it is used as its id with
+    /// [`crate::LONG`] behind it.
     pub long: u64,
+    /// What long context costs beside the other, such as `2x`, for what goes in and what comes out.
+    /// Empty where nobody says.
+    pub long_in: String,
+    pub long_out: String,
     /// The levels of effort it takes, if any, and the one it has by itself.
     pub efforts: Vec<String>,
     pub effort: String,

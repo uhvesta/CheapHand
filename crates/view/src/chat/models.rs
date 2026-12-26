@@ -564,12 +564,28 @@ impl Chat {
     }
 }
 
+/// The two sizes of context that a model has a choice of. Two that read the same are none.
+pub(crate) fn sizes_of(m: &ModelInfo) -> Option<[String; 2]> {
+    let both = [count(m.context), count(m.long)];
+    (m.context > 0 && m.long > m.context && both[0] != both[1]).then_some(both)
+}
+
 /// What a model holds, and where it can hold more, both.
 fn size_of(m: &ModelInfo) -> String {
-    match (m.context, m.long) {
-        (0, _) => String::new(),
-        (n, 0) => count(n),
-        (n, long) => format!("{} or {}", count(n), count(long)),
+    match sizes_of(m) {
+        Some(both) => both.join(" or "),
+        None if m.context == 0 => String::new(),
+        None => count(m.context),
+    }
+}
+
+/// What more context costs.
+fn cost_of_more(m: &ModelInfo, more: &str) -> String {
+    match (m.long_in.as_str(), m.long_out.as_str()) {
+        ("", _) | (_, "") => format!("With {more} it costs more."),
+        ("1x", "1x") => format!("With {more} it costs the same."),
+        (i, o) if i == o => format!("With {more} it costs {i} as much."),
+        (i, o) => format!("With {more}, input costs {i} and output {o}."),
     }
 }
 
@@ -598,13 +614,9 @@ fn model_line(m: &ModelInfo, size: String, is: bool) -> Item {
         item.levels = levels_of(m);
         item.level = item.levels.iter().position(|l| *l == m.effort).unwrap_or(0);
     }
-    if m.long > 0 {
-        item.sizes = if m.context > 0 {
-            vec![count(m.context), count(m.long)]
-        } else {
-            vec!["normal".to_owned(), "long".to_owned()]
-        };
-        "With more context it costs more.".clone_into(&mut item.about);
+    if let Some(both) = sizes_of(m) {
+        item.about = cost_of_more(m, &both[1]);
+        item.sizes = both.into();
     }
     item
 }

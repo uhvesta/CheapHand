@@ -227,7 +227,7 @@ $ echo 0 …  asks
 ┃
 ┃   Effort  low  medium [high] ← →     Context  400k [2M] Tab
 ┃
-┃   With more context it costs more.
+┃   With 2M it costs more.
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   ↑ ↓ model · ← → effort · Tab context · Enter picks · Esc closes
@@ -797,13 +797,13 @@ $ cargo test  4.2s · 30 lines
   ~/shop
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Model of this session  type to search
-┃ › GPT X         200k or 1M  1x  in use
+┃ › GPT X         400k or 1M  1x  in use
 ┃   Tiny          64k         0.33x  off in your Copilot settings
 ┃   Deep          400k or 2M  3x
 ┃
-┃   Context [200k] 1M  Tab
+┃   Context [400k] 1M  Tab
 ┃
-┃   With more context it costs more.
+┃   With 1M, input costs 2x and output 1.5x.
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   ↑ ↓ model · Tab context · Enter picks · Esc closes

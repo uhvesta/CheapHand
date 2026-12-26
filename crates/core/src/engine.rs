@@ -1376,6 +1376,7 @@ impl Engine {
             system: core.system(),
             model: core.model.clone(),
             effort: core.effort.clone(),
+            tiers: core.tiers,
             tools: core.tools.clone(),
             timeout: o.bash_timeout,
             mcp,
