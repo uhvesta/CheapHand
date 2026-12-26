@@ -65,6 +65,8 @@ pub enum Ask {
     },
     /// The user's open pull requests, and those that wait for their review.
     Pulls,
+    /// All that one can go to.
+    Places,
     /// What the agent of this session sent for review, and one of those.
     Reviews,
     ReviewRead {
@@ -187,7 +189,9 @@ impl Ask {
             Self::Files { cwd } => ("folder.files", json!({"cwd": cwd})),
             Self::Sessions { cwd } => ("session.list", json!({"cwd": cwd})),
             Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
-            Self::Archived | Self::Links | Self::Reviews => ("session.list", json!({"cwd": ""})),
+            Self::Archived | Self::Links | Self::Places | Self::Reviews => {
+                ("session.list", json!({"cwd": ""}))
+            }
             Self::Pair { session, on } => ("session.pair", json!({"session": session, "on": on})),
             Self::PairFile { cwd, path } => ("file.read", json!({"cwd": cwd, "path": path})),
             Self::Pulls => ("pull.list", json!({})),
@@ -321,6 +325,7 @@ impl Chat {
                 for (session, h) in std::mem::take(&mut self.early) {
                     self.happened(&session, h);
                 }
+                self.show_then();
             }
             Ask::OpenPull(_) => {
                 let o: Opened = read(v)?;
@@ -360,6 +365,10 @@ impl Chat {
             Ask::Links => {
                 let list: SessionList = read(v)?;
                 self.tell_links(&list.sessions);
+            }
+            Ask::Places => {
+                let list: SessionList = read(v)?;
+                self.offer_places(&list.sessions);
             }
             Ask::Reviews => {
                 let list: SessionList = read(v)?;
@@ -484,40 +493,42 @@ impl Chat {
         self.note(text);
     }
 
+    /// A line that goes to a session; `here` says that all of the list are of one folder.
+    pub(super) fn session_item(&self, s: &SessionEntry, here: bool) -> Item {
+        let title = if s.title.is_empty() {
+            "(no title)"
+        } else {
+            &s.title
+        };
+        let at_work = if s.working { "at work, " } else { "" };
+        let folder = if here {
+            String::new()
+        } else {
+            format!("  {}", tilde(&s.cwd, &self.home))
+        };
+        let on = match s.host.as_str() {
+            "" => "",
+            HERE => ", on this computer",
+            host => &format!(", on {}", host.rsplit_once('@').map_or(host, |x| x.1)),
+        };
+        let hint = format!("{at_work}{}{on}{folder}", origin_of(s));
+        let pick = Pick::Session {
+            id: s.id.clone(),
+            cwd: s.cwd.clone(),
+            host: s.host.clone(),
+        };
+        Item {
+            unread: s.about.unread > 0,
+            ..Item::new(title, hint, pick)
+        }
+    }
+
     fn offer_sessions(&mut self, all: &[SessionEntry], cwd: &str) {
         let here = !cwd.is_empty();
-        let item = |s: &SessionEntry| {
-            let title = if s.title.is_empty() {
-                "(no title)"
-            } else {
-                &s.title
-            };
-            let at_work = if s.working { "at work, " } else { "" };
-            let folder = if here {
-                String::new()
-            } else {
-                format!("  {}", tilde(&s.cwd, &self.home))
-            };
-            let on = match s.host.as_str() {
-                "" => "",
-                HERE => ", on this computer",
-                host => &format!(", on {}", host.rsplit_once('@').map_or(host, |x| x.1)),
-            };
-            let hint = format!("{at_work}{}{on}{folder}", origin_of(s));
-            let pick = Pick::Session {
-                id: s.id.clone(),
-                cwd: s.cwd.clone(),
-                host: s.host.clone(),
-            };
-            Item {
-                unread: s.about.unread > 0,
-                ..Item::new(title, hint, pick)
-            }
-        };
         let mut items: Vec<_> = all
             .iter()
             .filter(|s| s.id != self.session && s.about.standing != Standing::Archived)
-            .map(item)
+            .map(|s| self.session_item(s, here))
             .collect();
         let count = items.len();
         if here {

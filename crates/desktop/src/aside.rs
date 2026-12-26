@@ -2,8 +2,8 @@
 //! more of it, and the page with a diff.
 
 use cheaphand_protocol::{
-    About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, Reviewed, SessionEntry,
-    Standing, pull_of,
+    About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, Review, Reviewed,
+    SessionEntry, Standing, pull_of,
 };
 use cheaphand_text::{first_line, one_line};
 use cheaphand_view::{Body, Chat, Entry};
@@ -13,6 +13,7 @@ use crate::beside::{Stands, What};
 use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::machines::short;
+use crate::subs::Of;
 use crate::tree::{Group, name_of, parents};
 
 /// What the box over the window is for.
@@ -49,7 +50,7 @@ impl Purpose {
         match self {
             Self::Go => (
                 "",
-                "Search sessions, commands and settings",
+                "Search sessions, reviews, commands and settings",
                 "Go to a session, or paste the link of a pull request",
             ),
             Self::Stand => ("Status", "Pick one", "Where this session stands"),
@@ -455,6 +456,33 @@ impl Desk {
         crate::tree::ago(s.ago)
     }
 
+    /// The changes that agents sent for review, by their titles: without one those that aren't done
+    /// with.
+    fn review_offers(&self, want: &str) -> Vec<Offer> {
+        let open = self.sessions.iter();
+        let open = open.filter(|s| s.about.standing != Standing::Archived);
+        let all = open.flat_map(|s| self.reviews_of(&s.id).map(move |(a, r)| (s, a, r)));
+        let fits = all.filter(|(_, a, r)| match want {
+            "" => !r.done,
+            _ => a.name.to_lowercase().contains(want),
+        });
+        let offer = |(s, a, r): (&SessionEntry, &Attachment, &Review)| Offer {
+            label: a.name.clone(),
+            hint: match self.title_of(&s.id) {
+                of if r.done => format!("done, of {of}"),
+                of => format!("review of {of}"),
+            },
+            icon: "pull",
+            group: None,
+            go: vec![Action::Into {
+                session: s.id.clone(),
+                cwd: s.cwd.clone(),
+                of: Of::Review(a.id),
+            }],
+        };
+        fits.take(20).map(offer).collect()
+    }
+
     /// What the box offers for what is typed.
     pub fn offers(&self) -> Vec<Offer> {
         let Some(p) = &self.palette else {
@@ -512,6 +540,7 @@ impl Desk {
                     }]
                 };
                 let mut out = sessions(&go, &[]);
+                out.extend(self.review_offers(&want));
                 out.extend(self.machine_offers(Purpose::Go, &p.text));
                 let offer = |label: String, hint: &str, group, go| Offer {
                     label,

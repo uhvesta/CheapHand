@@ -95,6 +95,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Wheel, PgUp, PgDn, Home, End | Scroll. The line above the message says when there is new text below |
 | Ctrl-G | Write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | Ctrl-X P, `/pair` | See what the agent writes beside the conversation, letter by letter, in a window that is 110 columns wide or more. A click on a file shows that one, the wheel leaves the agent, and Ctrl-X F goes along with it again. The setting `pair` opens it from the start |
+| Ctrl-X G, `/go` | Go to a review or another session, from one list. Ctrl-X L, or `/go -`, goes back to the session before, and there again |
 | Paste | A text of more than 10 lines or 1,000 characters shows as one pill, `[Pasted 60 lines]`, and the model gets all of it. Tab or a click opens it: there Enter puts it in the message as text, Delete takes it out and Esc closes it. Once it is sent, a click on it in the conversation opens it too. [How long is long](#long-pastes) is a setting |
 | Ctrl-S | Set the message aside for another one, and bring it back |
 | Alt-P | Pick the model |
@@ -128,9 +129,11 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Shift-B | Puts the command that runs into the background |
 | Y, A, P, N | Answer a question while nothing is written; so do its numbers, or Up, Down and Enter |
 | **Around** |  |
-| Ctrl-K | Goes to a session, a command or a setting |
+| Ctrl-K | Goes to a session, a review, a command or a setting |
 | Ctrl-N, Ctrl-O | A new session, or one in another folder |
-| Ctrl-Tab, Ctrl-Shift-Tab | The next session and the one before; so do Ctrl-Alt-Down and Ctrl-Alt-Up |
+| Ctrl-Tab, Ctrl-Shift-Tab | The next session and the one before |
+| Ctrl-Alt-Down, Ctrl-Alt-Up | The next line at the left and the one before: sessions, and the reviews, sub-agents and chats under them |
+| Ctrl-Alt-Left | Back to where you were, and there again |
 | Tab | Goes to what can be opened or pressed, Up and Down from block to block, Enter opens, Esc goes back |
 | Ctrl-0 | To the tree of sessions: arrows move and fold, Enter opens, N makes one under it, F2 renames, A archives, Delete deletes, Space shows all that can be done |
 | Ctrl-B, Ctrl-Shift-I | Show or hide the sessions, and the panel of this one |
@@ -220,11 +223,11 @@ A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in t
 
 ### Reviews
 
-When the agent has code for you to review, or you run `/send-review`, it opens a pull request for you that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. The description always says What, Why, Approach and Tested, and When it fails, Tradeoffs and Gotchas where there is something to say. `/reviews` lists what was sent, and shows one with its title, description, commits and changes.
+When the agent has code for you to review, or you run `/send-review`, it opens a pull request for you that never leaves your machine: the commits of its branch and what isn't committed yet, against the branch that it left. The description always says What, Why, Approach and Tested, and When it fails, Tradeoffs and Gotchas where there is something to say. `/reviews` lists what was sent, and shows one with its title, description, commits and changes. `/go` has the reviews and the sessions in one list, what waits for you marked.
 
 The pull request is in [review-base](https://github.com/uhvesta/knowledge-base) (`brew install uhvesta/tap/rb`), so you can read and comment on it in cheaphand, in your browser with `rb web`, or in VS Code and Neovim. Your comments go to the agent that opened it once you have written nothing for half a minute, and it answers each in its thread, wherever you look at it. If it changes something for them, the same pull request is brought up to date. Comments wait while the session is closed. A comment that begins with `@ask` is a question, for review-base as for cheaphand: another chat answers it at once, with a [cheaper model](docs/profiles.md#other-kinds-of-chats) if you set one, and the agent hears nothing of it. Only your comments count: what another agent writes there isn't passed on unless you accept or answer it. Nothing is pushed or posted on GitHub. Without review-base, cheaphand says so once, and the pull request is on its own page only.
 
-In the desktop app it stands in the panel on the right, with a dot until you have looked, and in the conversation. A click opens it as review-base shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments that you make on this page wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
+In the desktop app it stands under its session at the left, beside its sub-agents and side chats, so a click goes from any of these to any other, and each is as you left it: the place, the open file and a comment you were writing. A full amber dot is a review you haven't looked at, a ring one you aren't done with, and a blue dot says that the agent is answering. The session in view shows all of its own, and another one only what is new. **Done with it** on the page, or the tick on its line, takes a review off the list, and so does closing it in review-base; the panel on the right still has it, and it is back once the agent sends it again. A click opens it as review-base shows one, with its own components: the conversation, the commits and the files changed, as on GitHub. **Code** turns that into an editor with the files beside it, and **Back to the GitHub view** back, with your place, comments and viewed files. Pull requests and all changes of a checkout open on the same page. Comments that you make on this page wait until you send them, and the agent answers each in its thread. When it sends the change again, the review is brought up to date and is new again.
 
 A press on a name with Ctrl (Cmd on a Mac), or F12 after a press, goes to where it is defined, in the changes, in any file of the checkout, and in the pane that follows the agent; on a definition it lists the uses. In a line that is gone it leads to what the name meant before. Rust, Go, Python, TypeScript and JavaScript are read name by name, with review-base's own reader. Java, C, C++, Swift, Zig, Protobuf and Starlark are as exact where review-base's `rb` is installed, since [uh](https://github.com/uhvesta/uh) is part of it, and go by the name alone otherwise, as other languages do. Nothing is read before you first go somewhere, and it is read again once a file has changed. For a session on another machine, that machine reads it.
 

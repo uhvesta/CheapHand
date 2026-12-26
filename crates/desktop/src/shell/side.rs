@@ -15,7 +15,8 @@ use super::{Shell, icon};
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::look::Look;
 use crate::machines::{Fleet, short};
-use crate::tree::{Calls, Group, Node, Row, rows};
+use crate::subs::{Of, Sub, Turn};
+use crate::tree::{At, Calls, Group, Node, Row, rows};
 
 pub(super) const ROW: f32 = 28.;
 pub(super) const SIDE: f32 = 256.;
@@ -78,21 +79,28 @@ impl Shell {
             (t.id, &t.chat.session, &t.chat.title, &t.parent).hash(&mut h);
             (t.chat.has_talk(), t.chat.busy, t.chat.questions.len()).hash(&mut h);
         }
+        // What stands under it is there for as long as it is in view.
+        let c = &d.in_view().chat;
+        d.subs(&c.session, &c.cwd, &[]).hash(&mut h);
         let now = h.finish();
         if self.rows_of != now {
             self.rows_of = now;
             self.rows = Rc::new(rows(d, &self.held));
         }
+        if !self.held.is_empty() {
+            // What came meanwhile stays too, so that nothing moves away from under the mouse.
+            for at in self.rows.iter().filter_map(Row::at) {
+                if !self.held.contains(&at) {
+                    self.held.push(at);
+                }
+            }
+        }
     }
 
     /// The mouse came over the sessions, or left them.
     fn hold_rows(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let there = |r: &Row| match r {
-            Row::Session(n) => Some(n.session.clone()),
-            _ => None,
-        };
         self.held = if on {
-            self.rows.iter().filter_map(there).collect()
+            self.rows.iter().filter_map(Row::at).collect()
         } else {
             Vec::new()
         };
@@ -348,7 +356,8 @@ impl Shell {
                     .when(*n > 0, |e| e.child(count(*n)))
                     .into_any_element()
             }
-            Row::Session(n) => self.session(line, at, n, cx),
+            Row::Session(n) => self.session(line, at, row, n, cx),
+            Row::Sub(s) => self.sub(line, at, row, s, cx),
         }
     }
 
@@ -409,11 +418,28 @@ impl Shell {
         self.send(Action::Change { session, change }, window, cx);
     }
 
-    /// Which session a line is, for the keys.
-    fn node_at(&self, at: usize) -> Option<&Node> {
-        match self.rows.get(at) {
-            Some(Row::Session(n)) => Some(n),
-            _ => None,
+    /// Which line it is, for the keys, where they stop there.
+    fn stop_at(&self, at: usize) -> Option<At> {
+        self.rows.get(at)?.at()
+    }
+
+    /// The line of what is in view.
+    pub(super) fn front_row(&self) -> Option<usize> {
+        self.rows.iter().position(|r| match r {
+            Row::Session(n) => n.front && !n.inside,
+            Row::Sub(s) => s.front,
+            _ => false,
+        })
+    }
+
+    /// Goes to the next line, or the one before.
+    pub(super) fn step_line(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.rows.len();
+        let Some(at) = self.front_row() else { return };
+        let on = |i: usize| (at + if back { n - i } else { i }) % n;
+        let to = (1..n).map(on).find_map(|i| self.rows[i].go());
+        if let Some(go) = to {
+            self.send(go, window, cx);
         }
     }
 
@@ -428,21 +454,15 @@ impl Shell {
 
     /// The keys, when they come to the tree, begin at the session in view.
     pub(super) fn tree_at_front(&mut self, cx: &mut Context<Self>) {
-        let front = |r: &Row| matches!(r, Row::Session(n) if n.front);
-        let first = |r: &Row| matches!(r, Row::Session(_));
-        let at = self.rows.iter().position(front);
-        let at = at.or_else(|| self.rows.iter().position(first));
-        self.tree_at = at
-            .and_then(|at| self.node_at(at))
-            .map(|n| n.session.clone());
+        let first = || (0..self.rows.len()).find(|i| self.stop_at(*i).is_some());
+        let at = self.front_row().or_else(first);
+        self.tree_at = at.and_then(|at| self.stop_at(at));
         cx.notify();
     }
 
-    fn tree_row(&self) -> Option<(usize, Node)> {
-        let id = self.tree_at.as_ref()?;
-        let is = |r: &Row| matches!(r, Row::Session(n) if n.session == *id);
-        let at = self.rows.iter().position(is)?;
-        Some((at, self.node_at(at)?.clone()))
+    fn tree_row(&self) -> Option<usize> {
+        let at = self.tree_at.as_ref()?;
+        self.rows.iter().position(|r| r.at().as_ref() == Some(at))
     }
 
     /// A key that was pressed while the tree has them.
@@ -452,36 +472,83 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((at, n)) = self.tree_row() else {
+        let Some(at) = self.tree_row() else {
             if matches!(key, "up" | "down") {
                 self.on_tree(window, cx);
                 return self.tree_at.is_some();
             }
             return false;
         };
-        let id = n.session.clone();
+        let stops = |i: &usize| self.stop_at(*i).is_some();
+        let row = self.rows[at].clone();
         let mut to = None;
         match key {
-            "down" => to = (at + 1..self.rows.len()).find(|i| self.node_at(*i).is_some()),
-            "up" => to = (0..at).rev().find(|i| self.node_at(*i).is_some()),
-            "home" => to = (0..at).find(|i| self.node_at(*i).is_some()),
-            "end" => {
-                to = (at + 1..self.rows.len())
-                    .rev()
-                    .find(|i| self.node_at(*i).is_some())
+            "down" => to = (at + 1..self.rows.len()).find(stops),
+            "up" => to = (0..at).rev().find(stops),
+            "home" => to = (0..at).find(stops),
+            "end" => to = (at + 1..self.rows.len()).rev().find(stops),
+            "left" if !matches!(&row, Row::Session(n) if n.under && n.open) => {
+                let over = |i: &usize| stops(i) && self.rows[*i].depth() < row.depth();
+                to = (0..at).rev().find(over);
             }
+            "enter" => self.pick(&row, window, cx),
+            "escape" => self.write_on(window, cx),
+            _ => {
+                return match &row {
+                    Row::Session(n) => self.session_key(key, at, n, window, cx),
+                    Row::Sub(s) => self.sub_key(key, s, window, cx),
+                    _ => false,
+                };
+            }
+        }
+        if let Some(to) = to {
+            self.put_keys(to);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Puts the keys on that line.
+    fn put_keys(&mut self, to: usize) {
+        self.tree_at = self.stop_at(to);
+        self.side_list
+            .scroll_to_item(to, gpui::ScrollStrategy::Nearest);
+    }
+
+    /// Shows what a line stands for.
+    fn pick(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(go) = row.go() {
+            self.send(go, window, cx);
+        }
+        self.write_on(window, cx);
+    }
+
+    /// A key on something that belongs to a session. All that can be done with it is to be through
+    /// with it.
+    fn sub_key(&mut self, key: &str, s: &Sub, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Of::Review(id) = s.of else { return false };
+        if !matches!(key, "a" | "delete" | "backspace") {
+            return false;
+        }
+        let done = dealt(&s.session, id, s.turn != Turn::Done);
+        self.send(done, window, cx);
+        self.tree_at_front(cx);
+        true
+    }
+
+    fn session_key(
+        &mut self,
+        key: &str,
+        at: usize,
+        n: &Node,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = n.session.clone();
+        match key {
             "right" if n.under && !n.open => self.send(Action::Fold(id), window, cx),
-            "right" if n.under => to = Some(at + 1),
-            "left" if n.under && n.open => self.send(Action::Fold(id), window, cx),
-            "left" => {
-                to = (0..at)
-                    .rev()
-                    .find(|i| self.node_at(*i).is_some_and(|o| o.depth < n.depth));
-            }
-            "enter" => {
-                self.send(n.go(), window, cx);
-                self.write_on(window, cx);
-            }
+            "right" if n.under => self.put_keys(at + 1),
+            "left" => self.send(Action::Fold(id), window, cx),
             "space" | "menu" => self.send(Action::Row(id), window, cx),
             "n" => {
                 self.send(Action::Under(id), window, cx);
@@ -507,50 +574,155 @@ impl Shell {
                     cx,
                 );
             }
-            "escape" => self.write_on(window, cx),
             _ => return false,
-        }
-        if let Some(to) = to {
-            self.tree_at = self.node_at(to).map(|n| n.session.clone());
-            self.side_list
-                .scroll_to_item(to, gpui::ScrollStrategy::Nearest);
         }
         cx.notify();
         true
+    }
+
+    /// Something that belongs to the session over it: what it is, and whose turn it is.
+    fn sub(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        at: usize,
+        row: &Row,
+        s: &Sub,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let l = self.look;
+        let go = row.clone();
+        let quiet = if s.front { l.on_accent } else { l.faint };
+        let done = s.turn == Turn::Done;
+        let of = match s.of {
+            Of::Review(id) => Some(id),
+            _ => None,
+        };
+        let session = s.session.clone();
+        self.shown(line, row, s.front, false)
+            .pl(px(4. + 16. * s.depth as f32))
+            .when(done && !s.front, |e| e.text_color(l.faint))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick(&go, window, cx);
+            }))
+            .child(icon(s.icon(), 12.).text_color(quiet))
+            .child(self.sign(s))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(s.new, |e| e.font_weight(FontWeight::SEMIBOLD))
+                    .child(SharedString::from(s.title.clone())),
+            )
+            .children(of.map(|id| {
+                self.hover_button(("dealt", at), "check", s.front)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.send(dealt(&session, id, !done), window, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    /// Whose turn it is: a full spot is news, and a ring only says that it isn't done with.
+    fn sign(&self, s: &Sub) -> AnyElement {
+        let l = self.look;
+        let spot = div().size(px(8.)).flex_none().rounded_full();
+        let edge = |e: gpui::Div| e.border_1().border_color(l.on_accent);
+        match s.turn {
+            Turn::You if s.new || !matches!(s.of, Of::Review(_)) => {
+                spot.bg(l.warn).when(s.front, edge).into_any_element()
+            }
+            Turn::You => spot
+                .border_1()
+                .border_color(if s.front { l.on_accent } else { l.warn })
+                .into_any_element(),
+            Turn::Agent => spot
+                .bg(l.accent.opacity(self.pulse()))
+                .when(s.front, edge)
+                .into_any_element(),
+            Turn::Done => icon("check", 10.)
+                .text_color(if s.front { l.on_accent } else { l.good })
+                .into_any_element(),
+            Turn::Rests => spot.into_any_element(),
+        }
+    }
+
+    /// A line of the tree that can be pressed: `front` for what is in view, and `over` for the
+    /// session that this belongs to.
+    fn shown(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        row: &Row,
+        front: bool,
+        over: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        let keys = self.tree_at.is_some() && self.tree_at == row.at();
+        line.gap(px(6.))
+            .when(keys, |e| e.border_1().border_color(l.accent))
+            .cursor_pointer()
+            .text_color(if front { l.on_accent } else { l.text })
+            .when(front, |e| e.bg(l.picked))
+            .when(!front && over, |e| e.bg(l.line))
+            .when(!front, |e| e.hover(move |s| s.bg(l.hover)))
+    }
+
+    /// A button at the end of a line, which is there while the mouse is on that.
+    fn hover_button(
+        &self,
+        id: (&'static str, usize),
+        name: &'static str,
+        front: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let l = self.look;
+        div()
+            .id(id)
+            .size(px(20.))
+            // It takes no room: what is only laid out while the mouse is there can go between the
+            // two steps of a frame.
+            .absolute()
+            .right(px(4.))
+            .flex()
+            .bg(if front { l.picked } else { l.side })
+            .invisible()
+            .group_hover("row", |s| s.visible())
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.))
+            .hover(move |s| s.bg(l.line))
+            .child(icon(name, 13.).text_color(if front { l.on_accent } else { l.quiet }))
     }
 
     fn session(
         &self,
         line: gpui::Stateful<gpui::Div>,
         at: usize,
+        row: &Row,
         n: &Node,
         cx: &Context<Self>,
     ) -> AnyElement {
         let l = self.look;
-        let go = n.clone();
+        let go = row.clone();
+        // While something of it shows, that has the color.
+        let front = n.front && !n.inside;
         let fold = n.session.clone();
         let new = n.session.clone();
         let mut color = color_of(n.group, &l);
         if n.group == Group::Works {
             color = color.opacity(self.pulse());
         }
-        let text = if n.front {
-            l.on_accent
-        } else if matches!(n.group, Group::Archived | Group::Done | Group::Shelved) {
-            l.faint
-        } else {
-            l.text
-        };
+        let put_away = matches!(n.group, Group::Archived | Group::Done | Group::Shelved);
         let menu = n.session.clone();
         let over = n.session.clone();
         let taken = Dragged {
             session: n.session.clone(),
             title: n.title.clone(),
         };
-        let keys = self.tree_at.as_deref() == Some(n.session.as_str());
-        line.gap(px(6.))
+        self.shown(line, row, front, n.inside)
             .pl(px(4. + 16. * n.depth as f32))
-            .when(keys, |e| e.border_1().border_color(l.accent))
+            .when(!front && put_away, |e| e.text_color(l.faint))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
@@ -570,13 +742,8 @@ impl Shell {
                     this.move_under(d, &over, window, cx);
                 }
             }))
-            .cursor_pointer()
-            .text_color(text)
-            .when(n.front, |e| e.bg(l.picked))
-            .when(!n.front, |e| e.hover(move |s| s.bg(l.hover)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.send(go.go(), window, cx);
-                this.write_on(window, cx);
+                this.pick(&go, window, cx);
             }))
             .child(
                 div()
@@ -590,7 +757,7 @@ impl Shell {
                         }))
                         .child(
                             self.arrow(n.open)
-                                .when(n.front, |e| e.text_color(l.on_accent)),
+                                .when(front, |e| e.text_color(l.on_accent)),
                         )
                     }),
             )
@@ -601,7 +768,7 @@ impl Shell {
                     .rounded_full()
                     .when(n.group.calls(), |e| {
                         e.bg(color)
-                            .when(n.front, |e| e.border_1().border_color(l.on_accent))
+                            .when(front, |e| e.border_1().border_color(l.on_accent))
                     }),
             )
             .child(
@@ -610,7 +777,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .when(n.unseen, |e| e.font_weight(FontWeight::SEMIBOLD))
-                    .when(n.away && !n.front, |e| e.text_color(l.faint))
+                    .when(n.away && !front, |e| e.text_color(l.faint))
                     .child(SharedString::from(n.title.clone())),
             )
             .when(!n.apart.is_empty(), |e| {
@@ -620,12 +787,12 @@ impl Shell {
                         .max_w(px(72.))
                         .truncate()
                         .text_size(px(11.5))
-                        .text_color(if n.front { l.on_accent } else { l.faint })
+                        .text_color(if front { l.on_accent } else { l.faint })
                         .child(SharedString::from(n.apart.clone())),
                 )
             })
             .when(n.made, |e| {
-                let color = if n.front { l.on_accent } else { l.faint };
+                let color = if front { l.on_accent } else { l.faint };
                 e.child(icon("bot", 13.).text_color(color))
             })
             .when(!n.host.is_empty(), |e| {
@@ -638,37 +805,17 @@ impl Shell {
                         .rounded(px(4.))
                         .text_size(px(11.))
                         .line_height(px(16.))
-                        .when(!n.front, |e| e.bg(l.line).text_color(l.quiet))
-                        .when(n.front, |e| e.bg(l.on_accent.opacity(0.18)))
+                        .when(!front, |e| e.bg(l.line).text_color(l.quiet))
+                        .when(front, |e| e.bg(l.on_accent.opacity(0.18)))
                         .child(short(&n.host)),
                 )
             })
             .child(
-                div()
-                    .id(("under", at))
-                    .size(px(20.))
-                    // It takes no room: what is only laid out while the mouse is there can go
-                    // between the two steps of a frame.
-                    .absolute()
-                    .right(px(4.))
-                    .flex()
-                    .bg(if n.front { l.picked } else { l.side })
-                    .invisible()
-                    .group_hover("row", |s| s.visible())
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .hover(move |s| s.bg(l.line))
+                self.hover_button(("under", at), "plus", front)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.send(Action::Under(new.clone()), window, cx);
                         this.write_on(window, cx);
-                    }))
-                    .child(icon("plus", 13.).text_color(if n.front {
-                        l.on_accent
-                    } else {
-                        l.quiet
                     })),
             )
             .when(n.forked, |e| {
@@ -676,7 +823,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_size(px(11.5))
-                        .text_color(if n.front { l.on_accent } else { l.faint })
+                        .text_color(if front { l.on_accent } else { l.faint })
                         .child("fork"),
                 )
             })
@@ -688,6 +835,14 @@ impl Shell {
         let now = self.store.with_state(|d| d.in_view().chat.now);
         let phase = (now / 100 % 12) as f32 / 12.;
         0.65 + 0.35 * (phase * std::f32::consts::TAU).cos()
+    }
+}
+
+/// Its user is through with a review, or isn't after all.
+pub(super) fn dealt(session: &str, id: u64, on: bool) -> Action {
+    Action::Change {
+        session: session.to_owned(),
+        change: cheaphand_protocol::AboutChange::Dealt { id, on },
     }
 }
 

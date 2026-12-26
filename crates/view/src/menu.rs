@@ -1,6 +1,6 @@
 //! Lists to pick from.
 
-use cheaphand_protocol::{AgentMode, Permissions, Rule, Schedule, pull_of};
+use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
 use crate::Ask;
 
@@ -29,6 +29,8 @@ pub enum Pick {
     Pull(String),
     /// A change that the agent sent for review.
     Review(u64),
+    /// The same of a session that may be another one.
+    ReviewIn(String, Box<Attachment>),
     /// An earlier chat beside the same session.
     Chat(String),
     /// The sessions of every folder.

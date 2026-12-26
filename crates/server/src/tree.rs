@@ -161,6 +161,41 @@ pub(crate) fn in_review_base(home: &Path, session: &str) -> Vec<(String, u64)> {
     all
 }
 
+/// Its user is through with the reviews that were closed in review-base since they were sent, each
+/// with its number and when that was. Whether something is different now.
+pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)>) -> bool {
+    let all: Vec<_> = all.collect();
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let is = |r: &Review| {
+        let rb = r.rb.as_ref().map(|rb| rb.number);
+        !r.done && { all.iter() }.any(|(n, at)| rb == Some(*n) && *at >= r.sent)
+    };
+    let over = a
+        .attachments
+        .iter()
+        .filter(|a| a.review.as_deref().is_some_and(is));
+    let over: Vec<u64> = over.map(|a| a.id).collect();
+    for id in &over {
+        let dealt = AboutChange::Dealt { id: *id, on: true };
+        let _ = a.apply(dealt, now_ms(), |_| String::new());
+    }
+    !over.is_empty() && save(home, id, &a).is_ok()
+}
+
+/// The agent answered comments on this review, so that there is something to look at again. Whether
+/// that is news.
+pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let mut all = a.attachments.iter_mut().filter(|a| a.id == which);
+    let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| !r.new && !r.done)) else {
+        return false;
+    };
+    r.new = true;
+    save(home, id, &a).is_ok()
+}
+
 /// Whether no other session sent the review with that number later: comments go to the one that did
 /// last.
 pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {

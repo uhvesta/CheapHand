@@ -32,6 +32,7 @@ const BUILTINS: &[Builtin] = &[
     c("sub", "[MESSAGE]", "start a new session under this one, with an empty conversation"),
     c("cd", "[FOLDER]", "start a new session in another folder"),
     c("resume", "[WORDS]", "go on with an earlier session"),
+    c("go", "[WORDS|-]", "go to a review or a session, or with - back to the one before"),
     c("machine", "[USER@BOX]", "sessions on other computers, over ssh"),
     c("rewind", "", "go back to an earlier message, with or without the files"),
     c("retry", "", "go on from where the model failed"),

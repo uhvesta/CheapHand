@@ -299,6 +299,14 @@ async fn a_review_is_opened_in_review_base_and_its_comments_are_answered_there()
     assert!(log.contains(&want), "{log}");
     assert_eq!(log.matches("\nsubmit").count(), 1, "{log}");
     assert_eq!(log.matches("\nreply").count(), 1, "{log}");
+
+    // Closing it there is as good as being through with it here.
+    let now = r.w.read(".rb/state.json");
+    let mut now: Value = serde_json::from_str(&now).unwrap();
+    now["reviews"][0]["closed"] = json!({"at": 9_999_999_999_u64, "by": "you"});
+    r.w.write(".rb/state.json", &now.to_string());
+    r.attached(|a| a[0].review.as_ref().is_some_and(|r| r.done))
+        .await;
 }
 
 #[tokio::test]

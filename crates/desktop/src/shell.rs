@@ -49,7 +49,7 @@ use crate::desk::{Action, Desk, Desking, Do};
 use crate::look::{Look, SANS};
 use crate::marks::Marks;
 use crate::pair::Pairing;
-use crate::tree::Row;
+use crate::tree::{At, Row};
 use crate::world::World;
 
 actions!(
@@ -91,6 +91,9 @@ actions!(
         Earlier,
         NextSession,
         LastSession,
+        NextLine,
+        LineBefore,
+        WayBack,
         ToBackground,
         ToDefinition,
         PeekAtDefinition,
@@ -196,8 +199,9 @@ pub fn bind_keys(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-p", Models, SHELL),
         KeyBinding::new(with!("shift-b"), ToBackground, SHELL),
-        KeyBinding::new(with!("alt-down"), NextSession, SHELL),
-        KeyBinding::new(with!("alt-up"), LastSession, SHELL),
+        KeyBinding::new(with!("alt-down"), NextLine, SHELL),
+        KeyBinding::new(with!("alt-up"), LineBefore, SHELL),
+        KeyBinding::new(with!("alt-left"), WayBack, SHELL),
         KeyBinding::new("ctrl-tab", NextSession, SHELL),
         KeyBinding::new("ctrl-shift-tab", LastSession, SHELL),
         KeyBinding::new("f12", ToDefinition, SHELL),
@@ -225,8 +229,9 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-`", ToggleTerminal, at),
             KeyBinding::new(with!("shift-e"), TogglePair, at),
             KeyBinding::new(with!("shift-r"), AllChanges, at),
-            KeyBinding::new(with!("alt-down"), NextSession, at),
-            KeyBinding::new(with!("alt-up"), LastSession, at),
+            KeyBinding::new(with!("alt-down"), NextLine, at),
+            KeyBinding::new(with!("alt-up"), LineBefore, at),
+            KeyBinding::new(with!("alt-left"), WayBack, at),
         ]);
     }
 }
@@ -270,11 +275,11 @@ pub struct Shell {
     rows_of: u64,
     /// The order that the sessions had when the mouse came over them, which they keep while it is
     /// there: a line that moves away under the hand is hit by mistake.
-    held: Vec<String>,
+    held: Vec<At>,
     side_list: UniformListScrollHandle,
     /// The keys are on the tree, and at which session.
     tree: gpui::FocusHandle,
-    tree_at: Option<String>,
+    tree_at: Option<At>,
     /// The sub-agent that is open beside the conversation.
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
@@ -304,6 +309,8 @@ pub struct Shell {
     stops: settings::Stops,
     /// The page with a diff, and how often something was posted there.
     parts: Option<parts::Parts>,
+    /// Those of pages that were left.
+    shelf: Vec<parts::Parts>,
     /// The files that were looked at on the pages that were open, by page and session.
     seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
     server: Arc<dyn crate::world::Server>,
@@ -497,6 +504,7 @@ impl Shell {
             terminal: terminal::Held::new(cx),
             stops: settings::Stops::default(),
             parts: None,
+            shelf: Vec::new(),
             seen: HashMap::new(),
             server,
             tickets: 0,
@@ -673,6 +681,7 @@ impl Shell {
     pub fn row_of(&self, title: &str) -> Option<usize> {
         self.rows.iter().position(|r| match r {
             Row::Session(n) => n.title == title,
+            Row::Sub(s) => s.title == title,
             Row::Machine { name, .. } => name == title,
             Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
             _ => false,
@@ -1059,7 +1068,8 @@ impl Shell {
     fn on_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.tree.is_focused(window).then(|| self.tree_at.clone());
         let marked = self.store.with_state(|d| {
-            let session = at.flatten().unwrap_or(d.in_view().chat.session.clone());
+            let at = at.flatten().map(|at| at.session);
+            let session = at.unwrap_or(d.in_view().chat.session.clone());
             let unread = d.entry_of(&session).is_some_and(|s| s.about.unread > 0);
             (session, !unread)
         });
@@ -1262,6 +1272,15 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &GoTo, window, cx| {
                 this.send(Action::Palette(Some(Purpose::Go)), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextLine, window, cx| {
+                this.step_line(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LineBefore, window, cx| {
+                this.step_line(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &WayBack, window, cx| {
+                this.send(Action::WayBack, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| {
                 this.on_session(false, window, cx);

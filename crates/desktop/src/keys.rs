@@ -37,12 +37,20 @@ pub const KEYS: &[(&str, &[Key])] = &[
     (
         "Around",
         &[
-            ("Ctrl-K", "goes to a session, a command or a setting"),
+            (
+                "Ctrl-K",
+                "goes to a session, a review, a command or a setting",
+            ),
             ("Ctrl-N, Ctrl-O", "a new session, or one in another folder"),
             (
                 "Ctrl-Tab, Ctrl-Shift-Tab",
-                "the next session and the one before; so do Ctrl-Alt-Down and Ctrl-Alt-Up",
+                "the next session and the one before",
             ),
+            (
+                "Ctrl-Alt-Down, Ctrl-Alt-Up",
+                "the next line at the left and the one before: sessions, and the reviews, sub-agents and chats under them",
+            ),
+            ("Ctrl-Alt-Left", "back to where you were, and there again"),
             (
                 "Tab",
                 "goes to what can be opened or pressed, Up and Down from block to block, Enter opens, Esc goes back",

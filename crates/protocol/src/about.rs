@@ -82,6 +82,9 @@ pub struct Review {
     /// Nobody has looked at it since.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new: bool,
+    /// Its user is through with it. It is open again once it is sent again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
     /// The pull request that it is in review-base, where that is installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rb: Option<RbReview>,
@@ -296,6 +299,10 @@ fn is_open(s: &Standing) -> bool {
     *s == Standing::Open
 }
 
+const fn yes() -> bool {
+    true
+}
+
 impl About {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -343,7 +350,7 @@ impl About {
         }
         (r.branch, r.base) = (s.branch, s.base);
         (r.files, r.add, r.del) = (s.files, s.add, s.del);
-        (r.sent, r.times, r.new) = (now, r.times + 1, true);
+        (r.sent, r.times, r.new, r.done) = (now, r.times + 1, true, false);
         r.rb = s.rb.or(r.rb);
         a.about = format!("+{} \u{2212}{}", r.add, r.del);
         if let Some(rb) = &r.rb {
@@ -405,6 +412,20 @@ impl About {
                     r.new = false;
                 }
                 return Ok(());
+            }
+            AboutChange::Dealt { id, on } => {
+                let mut all = self.attachments.iter_mut();
+                let Some(a) = all.find(|a| a.id == id && a.review.is_some()) else {
+                    return Ok(());
+                };
+                if let Some(r) = &mut a.review {
+                    if r.done == on {
+                        return Ok(());
+                    }
+                    (r.done, r.new) = (on, false);
+                }
+                let word = if on { "Done with" } else { "Open again:" };
+                format!("{word} {}", a.name)
             }
             AboutChange::Tag { tag, on } => {
                 let tag = tag.trim().trim_start_matches('#').to_owned();
@@ -490,6 +511,12 @@ pub enum AboutChange {
     Looked {
         id: u64,
     },
+    /// Its user is through with the review with this id, or isn't after all.
+    Dealt {
+        id: u64,
+        #[serde(default = "yes")]
+        on: bool,
+    },
     Tag {
         tag: String,
         on: bool,
@@ -548,6 +575,12 @@ mod tests {
         let r = a.attachments[0].review.clone().unwrap();
         assert_eq!((a.attachments[0].name.as_str(), &*r.body), ("One", "Why."));
         assert_eq!((r.number, r.times, r.new, r.sent), (1, 2, true, 4));
+        let is_done = |a: &About| a.attachments[0].review.as_ref().unwrap().done;
+        let done = serde_json::from_str(r#"{"do": "dealt", "id": 2}"#).unwrap();
+        a.apply(done, 4, |_| String::new()).unwrap();
+        assert!(is_done(&a) && !a.attachments[0].review.as_ref().unwrap().new);
+        a.sent(sent("x", "", None), 5);
+        assert!(!is_done(&a), "there is something to look at again");
         assert_ne!(a.sent(sent("y", "Two", None), 5), first);
         assert_eq!(a.attachments[0].review.as_ref().unwrap().number, 2);
         assert_eq!(a.attachments.len(), 3);

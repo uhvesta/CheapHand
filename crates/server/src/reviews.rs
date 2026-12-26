@@ -140,7 +140,11 @@ impl Look {
             ) else {
                 continue;
             };
-            if now.branch != r.branch || now.diff == was.diff && now.commits == was.commits {
+            if now.branch != r.branch {
+                continue;
+            }
+            if now.diff == was.diff && now.commits == was.commits {
+                took.any |= tree::answered(&self.home, &self.session, a.id);
                 continue;
             }
             let (files, add, del) = count_changes(&now.diff);

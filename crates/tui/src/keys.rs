@@ -16,6 +16,7 @@ Two clicks take a word and three a line. ? with nothing typed shows the keys.
 A long text that you paste is one pill: Tab or a click opens it, and Backspace takes it out. The setting paste_pill says what is long.
 Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
 Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
+Ctrl-X G goes to a review or another session, and Ctrl-X L back to the one before.
 Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
 Ctrl-X P shows what the agent writes beside the conversation, as it writes it. The wheel there leaves the agent, and Ctrl-X F goes along with it again.
 Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
@@ -167,6 +168,8 @@ impl Screen {
             KeyCode::Char('s') => return Act::Over,
             KeyCode::Char('p') => return Act::Pair,
             KeyCode::Char('f') => return Act::Follow,
+            KeyCode::Char('g') => self.chat.command("go"),
+            KeyCode::Char('l') => self.chat.command("go -"),
             _ => {}
         }
         Act::Nothing

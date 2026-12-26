@@ -65,7 +65,8 @@ pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};
 pub use prompt::system_prompt;
 pub use review_base::{
-    RbBy, RbComment, RbFor, ReviewBase, is_rb_submit, rb_comments, rb_file, rb_reviews, rb_user,
+    RbBy, RbComment, RbFor, RbStands, ReviewBase, is_rb_submit, rb_file, rb_reviews, rb_stands,
+    rb_user,
 };
 pub use runtime::{RUNTIME_VERSION, find_runtime, installed_runtime, platform};
 pub use sandbox::TOKEN;

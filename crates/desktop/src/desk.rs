@@ -25,6 +25,7 @@ use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::settings::LOOKS;
 use crate::shells::Typing;
+use crate::subs::{Of, Where};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 
@@ -68,6 +69,8 @@ pub struct Talk {
     pub unsent_why: String,
     /// The files as the session left them.
     pub changed: Changed,
+    /// What of it is to show once the session is there.
+    wants: Option<Of>,
     /// When the user last looked, counted in switches.
     shown: u64,
     /// The one that waits for this one's pull request, and shows until it is there.
@@ -120,6 +123,11 @@ pub struct Desk {
     /// The page with the settings is in view.
     pub settings: Option<SettingsPage>,
     pub page: Option<Page>,
+    /// The pages that were left, each with its conversation, the last one at the end.
+    pub(crate) pages: Vec<(u64, Page)>,
+    /// Where the user is, and where they were before.
+    pub(crate) here: Where,
+    pub(crate) was: Where,
     pub pair: Pair,
     pub noted: Vec<(u64, Result<(), String>)>,
     /// The checkouts to pick one of.
@@ -374,6 +382,7 @@ pub enum Action {
         again: bool,
     },
     PullRead {
+        session: String,
         id: u64,
         answer: Result<Value, String>,
     },
@@ -384,6 +393,7 @@ pub enum Action {
     /// Opens what the agent sent for review, by its attachment, or the last of it with 0.
     Review(u64),
     ReviewRead {
+        session: String,
         id: u64,
         answer: Result<Value, String>,
     },
@@ -392,6 +402,16 @@ pub enum Action {
     /// Goes to the comments that wait.
     Unsent,
     ClosePage,
+    /// Goes to a session, or to something that belongs to it.
+    Into {
+        session: String,
+        cwd: String,
+        of: Of,
+    },
+    /// Shows the conversation of the session in view, and nothing else of it.
+    Alone,
+    /// Back to where the user was before.
+    WayBack,
     Pair(Pairing),
     /// Shows all that is changed in the checkout of the session, or asks in which one.
     AllChanges,
@@ -521,6 +541,9 @@ impl Desk {
             own: Vec::new(),
             settings: None,
             page: None,
+            pages: Vec::new(),
+            here: Where::default(),
+            was: Where::default(),
             define: None,
             pair: Pair::default(),
             noted: Vec::new(),
@@ -575,6 +598,7 @@ impl Desk {
             unsent_why: String::new(),
             changed: Changed::default(),
             shown: self.shows,
+            wants: None,
             wanted_by: 0,
         });
         self.last
@@ -639,8 +663,8 @@ impl Desk {
         if self.front != id {
             self.at_end = false;
         }
+        self.turn_to(None);
         self.front = id;
-        self.page = None;
         self.archive = None;
         self.settings = None;
         self.shows += 1;
@@ -824,6 +848,7 @@ impl Reducer for Desking {
             }
         }
         let more = self.act(d, action);
+        let more = Effect::merge([more, self.show_wanted(d)]);
         let wanted = d.in_view().chat.setting("pair").to_owned();
         d.pair.mind_setting(&wanted);
         for t in &mut d.talks {
@@ -840,6 +865,7 @@ impl Reducer for Desking {
                 };
             t.chat.sees(shows && t.id == d.front);
         }
+        d.mind_place();
         d.mind_changed();
         let files = self.ask_changed(d);
         let page = d
@@ -867,6 +893,19 @@ impl Desking {
             let _ = answer.await;
             Action::Tick
         })
+    }
+
+    /// Shows what was wanted of the session in view, once that is there.
+    fn show_wanted(&self, d: &mut Desk) -> Effect<Action> {
+        let t = d.in_view_mut();
+        let there = !t.chat.session.is_empty();
+        match t.wants.take_if(|_| there) {
+            Some(Of::Review(id)) => return self.act(d, Action::Review(id)),
+            Some(Of::Beside(what)) => self.put_beside(d, Some(what)),
+            Some(Of::Talk) => self.put_beside(d, None),
+            None => {}
+        }
+        Effect::none()
     }
 
     fn act(&self, d: &mut Desk, action: Action) -> Effect<Action> {
@@ -1158,7 +1197,7 @@ impl Desking {
                 let id = attachment.id;
                 let params = json!({"url": attachment.target, "again": again});
                 let is = pull_of(&attachment.target);
-                d.page = Some(Page {
+                d.turn_to(Some(Page {
                     head: Head {
                         number: is.as_ref().map_or(0, |p| p.1),
                         pull: is
@@ -1169,16 +1208,25 @@ impl Desking {
                     },
                     url: attachment.target,
                     ..Page::new(PageOf::Pull(id), &attachment.name, &attachment.about)
-                });
+                }));
+                let session = d.in_view().chat.session.clone();
                 let answer = self.call(d.host_in_view(), "pull.read", params);
                 return Effect::future(async move {
                     Action::PullRead {
+                        session,
                         id,
                         answer: answer.await,
                     }
                 });
             }
-            Action::PullRead { id, answer } => {
+            Action::PullRead {
+                session,
+                id,
+                answer,
+            } => {
+                if d.in_view().chat.session != session {
+                    return Effect::none();
+                }
                 let here = d.checkout_of_pull(answer.as_ref().ok());
                 if let Some(p) = &mut d.page
                     && p.of == PageOf::Pull(id)
@@ -1215,18 +1263,21 @@ impl Desking {
                     c.want_diff(at);
                     let last = c.entries.iter().rev().find(|e| e.changed());
                     let is_last = last.is_some_and(|e| e.key == key);
-                    d.page = Some(Page {
+                    let page = Page {
                         follows: is_last,
                         seen: (key, c.busy),
                         ..Page::new(PageOf::Turn(key), "What changed", "")
-                    });
+                    };
+                    d.turn_to(Some(page));
                 }
             }
             Action::SessionChanges => {
                 let text = d.in_view().changed.text.clone();
-                let mut p = Page::new(PageOf::Session, "What changed", "in this session");
-                p.show(&text);
-                d.page = Some(p);
+                let p = Page::new(PageOf::Session, "What changed", "in this session");
+                d.turn_to(Some(p));
+                if let Some(p) = &mut d.page {
+                    p.show(&text);
+                }
             }
             Action::AllChanges => {
                 let cwd = d.in_view().chat.cwd.clone();
@@ -1294,11 +1345,8 @@ impl Desking {
             Action::Checkout(root) => {
                 let about = cheaphand_text::tilde(&root, &d.in_view().chat.home);
                 d.palette = None;
-                d.page = Some(Page::new(
-                    PageOf::Checkout(root.clone()),
-                    "All changes",
-                    &about,
-                ));
+                let page = Page::new(PageOf::Checkout(root.clone()), "All changes", &about);
+                d.turn_to(Some(page));
                 if let Some(p) = &mut d.page {
                     "You".clone_into(&mut p.head.by);
                     "open".clone_into(&mut p.head.status);
@@ -1315,7 +1363,7 @@ impl Desking {
                     return Effect::none();
                 };
                 let of = PageOf::Review(a.id);
-                d.page = Some(Page {
+                let page = Page {
                     root: a.target.clone(),
                     head: Head {
                         number: r.number,
@@ -1328,7 +1376,8 @@ impl Desking {
                         ..Head::default()
                     },
                     ..Page::new(of.clone(), &a.name, "")
-                });
+                };
+                d.turn_to(Some(page));
                 let _ = d.mind_page();
                 return self.read_page(d, &of);
             }
@@ -1338,8 +1387,14 @@ impl Desking {
                 let id = all.iter().find(of).map_or(0, |a| a.id);
                 return self.act(d, Action::Review(id));
             }
-            Action::ReviewRead { id, answer } => {
-                let session = d.in_view().chat.session.clone();
+            Action::ReviewRead {
+                session,
+                id,
+                answer,
+            } => {
+                if d.in_view().chat.session != session {
+                    return Effect::none();
+                }
                 let now = d
                     .review_of(&session, id)
                     .map(|(a, r)| (a.name.clone(), r.body.clone()));
@@ -1379,7 +1434,19 @@ impl Desking {
                     }
                 }
             }
-            Action::ClosePage => d.page = None,
+            Action::ClosePage => d.turn_to(None),
+            Action::Into { session, cwd, of } => {
+                self.go(d, &session, &cwd);
+                d.in_view_mut().wants = Some(of);
+            }
+            Action::Alone => {
+                d.show(d.front);
+                self.put_beside(d, None);
+            }
+            Action::WayBack => {
+                let all = d.way_back().into_iter().map(|a| self.act(d, a));
+                return Effect::merge(all.collect::<Vec<_>>());
+            }
             Action::Pair(it) => d.pair.act(it),
             Action::Note {
                 ticket,
@@ -1653,7 +1720,7 @@ impl Desking {
                 self.world.desktop.keep(&d.drafts);
             }
             Action::PostNotes => {
-                d.page = None;
+                d.turn_to(None);
                 d.in_view_mut().chat.command("pr post");
             }
             Action::PullChanges => {
@@ -1677,10 +1744,12 @@ impl Desking {
             PageOf::Checkout(root) => self.read_checkout(d, root.clone()),
             PageOf::Review(id) => {
                 let id = *id;
-                let params = json!({"session": d.in_view().chat.session, "id": id});
+                let session = d.in_view().chat.session.clone();
+                let params = json!({"session": session, "id": id});
                 let answer = self.call(d.host_in_view(), "review.read", params);
                 Effect::future(async move {
                     Action::ReviewRead {
+                        session,
                         id,
                         answer: answer.await,
                     }
@@ -2118,6 +2187,12 @@ impl Desking {
                 Action::Palette(Some(Purpose::Agents))
             }
             ("/settings" | "/config", "") => Action::Settings,
+            ("/go", "-") => Action::WayBack,
+            ("/go", _) => {
+                let go = self.act(d, Action::Palette(Some(Purpose::Go)));
+                drop(go);
+                Action::Words(rest.to_owned())
+            }
             ("/diff", "") => {
                 let mut all = d.in_view().chat.entries.iter().rev();
                 let Some(e) = all.find(|e| e.changed()) else {

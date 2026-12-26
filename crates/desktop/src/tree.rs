@@ -8,6 +8,7 @@ use cheaphand_text::one_line;
 
 use crate::aside::is_space;
 use crate::desk::{Action, Desk, Talk};
+use crate::subs::{Of, Sub};
 
 /// How a session stands: what goes on in it, or else what its owner says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,6 +137,8 @@ pub enum Row {
         on: bool,
     },
     Session(Node),
+    /// Something that belongs to the session over it.
+    Sub(Sub),
     /// Room between two parts.
     Gap,
 }
@@ -167,11 +170,52 @@ pub struct Node {
     pub away: bool,
     pub group: Group,
     pub depth: usize,
+    /// It is the one in view.
     pub front: bool,
+    /// What shows of it has a line of its own.
+    pub inside: bool,
     pub unseen: bool,
     /// Whether there is something under it, and whether that shows.
     pub under: bool,
     pub open: bool,
+}
+
+/// Which line of the tree is meant: a session, or something of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct At {
+    pub session: String,
+    pub of: Of,
+}
+
+impl Row {
+    pub fn at(&self) -> Option<At> {
+        let (session, of) = match self {
+            Self::Session(n) => (&n.session, Of::Talk),
+            Self::Sub(s) => (&s.session, s.of.clone()),
+            _ => return None,
+        };
+        let session = session.clone();
+        Some(At { session, of })
+    }
+
+    pub const fn depth(&self) -> usize {
+        match self {
+            Self::Session(n) => n.depth,
+            Self::Sub(s) => s.depth,
+            _ => 0,
+        }
+    }
+
+    /// What goes there. A session that is in view has more to show than its conversation, which
+    /// this puts away.
+    pub fn go(&self) -> Option<Action> {
+        match self {
+            Self::Session(n) if n.front => Some(Action::Alone),
+            Self::Session(n) => Some(n.go()),
+            Self::Sub(s) => Some(s.go()),
+            _ => None,
+        }
+    }
 }
 
 impl Node {
@@ -236,8 +280,8 @@ pub fn parents(sessions: &[SessionEntry]) -> HashMap<&str, &str> {
     up
 }
 
-/// The lines of the tree. Sessions among `held` stay in that order, whatever happens meanwhile.
-pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
+/// The lines of the tree. Those among `held` stay, in that order, whatever happens meanwhile.
+pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
     let mut nodes: Vec<(Node, usize)> = Vec::new();
     // What isn't saved yet is the newest.
     for t in d.talks.iter().rev() {
@@ -254,7 +298,7 @@ pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
     }
     tell_apart(d, &mut nodes);
     if !held.is_empty() {
-        let place = |n: &Node| held.iter().position(|h| *h == n.session);
+        let place = |n: &Node| held.iter().position(|h| h.session == n.session);
         // One that came meanwhile goes to the end, where it moves nothing.
         nodes.sort_by_key(|n| place(&n.0).unwrap_or(usize::MAX));
     }
@@ -300,7 +344,7 @@ pub fn rows(d: &Desk, held: &[String]) -> Vec<Row> {
         calls,
     });
     if d.shows("sessions") {
-        sessions(d, nodes, &mut out);
+        sessions(d, nodes, held, &mut out);
     }
     out
 }
@@ -365,6 +409,7 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
         group,
         depth: 0,
         front: d.archive.is_none() && t.is_some_and(|t| t.id == d.front),
+        inside: false,
         unseen: about_of(d, s, t).is_some_and(|a| a.unread > 0),
         under: false,
         session,
@@ -380,7 +425,7 @@ fn about_of<'a>(d: &'a Desk, s: Option<&'a SessionEntry>, t: Option<&Talk>) -> O
     s.map(|s| &s.about).or_else(fresh)
 }
 
-fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, out: &mut Vec<Row>) {
+fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, held: &[At], out: &mut Vec<Row>) {
     let sought = d.sought.trim().to_lowercase();
     let flat = !sought.is_empty() || d.only.is_some();
     let fits = |n: &Node| {
@@ -416,31 +461,56 @@ fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, out: &mut Vec<Row>) {
             None => tops.push(n),
         }
     }
+    let subs = nodes.iter().filter(|_| !flat);
+    let subs = subs.map(|n| (n.session.as_str(), d.subs(&n.session, &n.cwd, held)));
+    let all = All {
+        under,
+        subs: subs.collect(),
+    };
     for n in tops {
-        put(&under, n, 0, out);
+        all.put(n, 0, out);
     }
 }
 
 type Under<'a> = HashMap<&'a str, Vec<&'a Node>>;
 
-fn unseen_under(under: &Under<'_>, kids: &[&Node]) -> bool {
-    let below = |k: &&Node| under.get(k.session.as_str()).map_or(&[][..], Vec::as_slice);
-    kids.iter()
-        .any(|k| k.unseen || unseen_under(under, below(k)))
+/// What stands under each session: what belongs to it, and other sessions.
+struct All<'a> {
+    under: Under<'a>,
+    subs: HashMap<&'a str, Vec<Sub>>,
 }
 
-fn put(under: &Under<'_>, n: &Node, depth: usize, out: &mut Vec<Row>) {
-    let kids = under.get(n.session.as_str()).map_or(&[][..], Vec::as_slice);
-    out.push(Row::Session(Node {
-        depth,
-        under: !kids.is_empty(),
-        // One that is folded says so for those that don't show.
-        unseen: n.unseen || !n.open && unseen_under(under, kids),
-        ..n.clone()
-    }));
-    if n.open {
+impl All<'_> {
+    fn of(&self, n: &Node) -> (&[Sub], &[&Node]) {
+        let id = n.session.as_str();
+        let subs = self.subs.get(id).map_or(&[][..], Vec::as_slice);
+        (subs, self.under.get(id).map_or(&[][..], Vec::as_slice))
+    }
+
+    fn unseen(&self, n: &Node) -> bool {
+        let (subs, kids) = self.of(n);
+        n.unseen || subs.iter().any(|s| s.new) || kids.iter().any(|k| self.unseen(k))
+    }
+
+    fn put(&self, n: &Node, depth: usize, out: &mut Vec<Row>) {
+        let (subs, kids) = self.of(n);
+        out.push(Row::Session(Node {
+            depth,
+            under: !kids.is_empty() || !subs.is_empty(),
+            inside: n.open && subs.iter().any(|s| s.front),
+            // One that is folded says so for those that don't show.
+            unseen: if n.open { n.unseen } else { self.unseen(n) },
+            ..n.clone()
+        }));
+        if !n.open {
+            return;
+        }
+        out.extend(subs.iter().map(|s| {
+            let depth = depth + s.depth;
+            Row::Sub(Sub { depth, ..s.clone() })
+        }));
         for k in kids {
-            put(under, k, depth + 1, out);
+            self.put(k, depth + 1, out);
         }
     }
 }

@@ -198,6 +198,14 @@
     always: · Status: Open
 /reviews
     always: · The agent of this session has sent you nothing to review. /send-review asks it to.
+/go
+    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 1 lines, write numbers]
+/go zebra
+    new, after two turns, while it works, while it asks: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 0 lines, ]
+/go -
+    always: (There is no session to go back to yet.)
 /archived
     always: · There is nothing in the archive.
 /machine

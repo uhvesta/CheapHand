@@ -22,6 +22,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |
 | `/cd [FOLDER]` | Start a new session in another folder |
 | `/resume [WORDS]` | Go on with an earlier session |
+| `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |
 | `/machine [USER@BOX]` | Sessions on other computers, over ssh: see, add, sign in, remove |
 | `/rewind` | Go back to an earlier message, with or without the files |
 | `/retry` | Go on from where the model failed |

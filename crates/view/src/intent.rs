@@ -83,7 +83,7 @@ pub(crate) fn but_draft(answer: &str, live: bool) -> String {
 }
 
 /// What a chat beside a session is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     /// Questions, which the session learns nothing of.
     Chat,

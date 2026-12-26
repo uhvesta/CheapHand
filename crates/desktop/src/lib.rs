@@ -20,6 +20,7 @@ pub mod settings;
 pub mod shell;
 pub mod shells;
 pub mod start;
+pub mod subs;
 pub mod tree;
 pub mod world;
 

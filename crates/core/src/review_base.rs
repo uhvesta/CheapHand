@@ -48,6 +48,25 @@ struct Kept {
     branch: Option<String>,
     comments: Vec<RbComment>,
     context: Vec<Context>,
+    /// When it was put away, in seconds of Unix time.
+    archived: Option<u64>,
+    closed: Option<Closed>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct Closed {
+    at: u64,
+}
+
+/// How a review stands there.
+#[derive(Debug, Clone, Default)]
+pub struct RbStands {
+    pub number: u64,
+    pub comments: Vec<RbComment>,
+    /// When it was closed, merged or put away, in milliseconds of Unix time: the end of that
+    /// second, since that is all that is known.
+    pub closed: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -165,12 +184,21 @@ fn state(env: &Env) -> Option<State> {
     serde_json::from_slice(&std::fs::read(rb_file(env)?).ok()?).ok()
 }
 
-/// The comments of these reviews, by their numbers. `None` if that can't be read now, and nothing
-/// for a review that is gone.
-pub fn rb_comments(env: &Env, numbers: &[u64]) -> Option<Vec<(u64, Vec<RbComment>)>> {
+/// How these reviews stand, by their numbers. `None` if that can't be read now, and nothing for a
+/// review that is gone.
+pub fn rb_stands(env: &Env, numbers: &[u64]) -> Option<Vec<RbStands>> {
     let mut all = state(env)?.reviews;
     all.retain(|r| numbers.contains(&r.number));
-    Some(all.into_iter().map(|r| (r.number, r.comments)).collect())
+    let stands = |r: Kept| RbStands {
+        number: r.number,
+        comments: r.comments,
+        closed: r
+            .closed
+            .map(|c| c.at)
+            .or(r.archived)
+            .map(|at| at * 1000 + 999),
+    };
+    Some(all.into_iter().map(stands).collect())
 }
 
 /// Who the user is in review-base: it goes by the same.

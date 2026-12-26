@@ -8,6 +8,7 @@ mod extras;
 mod lists;
 mod models;
 mod pasting;
+mod places;
 mod pulls;
 pub(crate) mod questions;
 mod slash;
@@ -176,6 +177,10 @@ pub struct Chat {
     pub pull: Option<PullOf>,
     /// What the agent sent for review, once it was asked for.
     reviews: Vec<Attachment>,
+    /// The one to show once the session is there that it is of.
+    then: Option<Attachment>,
+    /// The session that was here before this one.
+    before: Option<String>,
     /// The entry that says that it is on its way.
     getting: u64,
     pub queue: Vec<Queued>,
@@ -315,6 +320,8 @@ impl Chat {
             intent: Intent::default(),
             pull: None,
             reviews: Vec::new(),
+            then: None,
+            before: None,
             getting: 0,
             queue: Vec::new(),
             tasks: Vec::new(),
@@ -585,6 +592,10 @@ impl Chat {
 
     /// Opens a session, new or `resume`, in place of the one there is.
     pub fn open(&mut self, resume: &str) {
+        if !self.session.is_empty() && self.session != resume && self.has_talk() {
+            self.before = Some(self.session.clone());
+        }
+        self.then = None;
         self.close();
         self.clear();
         self.opens = true;
