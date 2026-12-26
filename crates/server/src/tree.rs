@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    HANDED, SessionInfo, list_sessions, load_about, load_session, losses, notes_path, now_ms,
-    read_about, save_about, sessions_beside, spaces_left,
+    HANDED, SessionInfo, goes_on_in, left_for, list_sessions, load_about, load_session, losses,
+    notes_path, now_ms, read_about, save_about, sessions_beside, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -20,38 +20,26 @@ fn hold() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The sessions that rewinds left, each with the one that it goes on as: the last one, where there
-/// are several. `all` has the latest first.
-pub(crate) fn rewound<'a>(
-    all: impl IntoIterator<Item = &'a SessionInfo>,
-) -> HashMap<&'a str, &'a str> {
-    let mut next = HashMap::new();
-    for s in all {
-        if let Some(from) = s.origin.rewound() {
-            next.entry(from).or_insert(s.id.as_str());
-        }
-    }
-    next
-}
-
 /// The session that this one stands under now, if a rewind left the one that it stood under.
 pub(crate) fn moved<'a>(
     next: &HashMap<&'a str, &'a str>,
     s: &SessionInfo,
     a: &About,
 ) -> Option<&'a str> {
-    let mut at = match a.parent.as_str() {
+    let at = match a.parent.as_str() {
         "" if s.origin.how == "rewind" => return None,
         "" => s.origin.from.as_str(),
         p => p,
     };
-    let mut now = None;
-    // No more often than there are any, should they go round.
-    for _ in 0..next.len() {
-        let Some(n) = next.get(at) else { break };
-        (at, now) = (n, Some(*n));
-    }
-    now.filter(|n| *n != s.id)
+    goes_on_in(next, at).filter(|n| *n != s.id)
+}
+
+/// Those in whose place this one goes on since a rewind, or since one was taken back.
+pub(crate) fn left_to(home: &Path, id: &str) -> Vec<String> {
+    let all = list_sessions(home);
+    let next = left_for(&all);
+    let to = |s: &&&str| goes_on_in(&next, s) == Some(id);
+    next.keys().filter(to).map(|s| (*s).to_owned()).collect()
 }
 
 /// The saved sessions and what is kept about each.
@@ -81,7 +69,7 @@ impl Tree {
 
     /// Which session each stands under.
     fn up(&self) -> HashMap<&str, &str> {
-        let next = rewound(self.all.iter().map(|s| &s.0));
+        let next = left_for(self.all.iter().map(|s| &s.0));
         let up = self.all.iter().filter_map(|(s, a)| {
             let parent = match a.parent.as_str() {
                 "-" => return None,

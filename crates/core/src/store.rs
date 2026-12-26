@@ -34,6 +34,9 @@ pub struct Origin {
     /// For a chat beside a session, the one that it goes on from since a rewind.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub again: String,
+    /// The rewind that it came from was taken back, and nothing was said in it since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
     /// The call that handed it off, and whether that has its result.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub call: String,
@@ -50,8 +53,8 @@ impl Origin {
         )
     }
 
-    /// The one that this goes on from since a rewind.
-    pub fn rewound(&self) -> Option<&str> {
+    /// The one that a rewind left for this one.
+    fn rewound(&self) -> Option<&str> {
         let from = if self.how == "rewind" {
             &self.from
         } else {
@@ -78,6 +81,7 @@ impl Origin {
             },
             at,
             again: if beside && rewind { id } else { String::new() },
+            undone: false,
             call: String::new(),
             done: false,
         }
@@ -410,6 +414,7 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
             how,
             at: word("at"),
             again: word("again"),
+            undone: value("undone") == Some(true.into()),
             call: word("call"),
             done: false,
         },
@@ -474,6 +479,35 @@ pub fn put_beside(home: &Path, id: &str, main: &str) -> io::Result<()> {
             main.clone_into(&mut s.origin.from);
         }
     })
+}
+
+/// The sessions that were left at a rewind, each with the one that goes on in its place: the last
+/// one, where there are several. Once a rewind is taken back, that is the one that it had left.
+/// `all` has the latest first.
+pub fn left_for<'a>(all: impl IntoIterator<Item = &'a SessionInfo>) -> HashMap<&'a str, &'a str> {
+    let mut next = HashMap::new();
+    for s in all {
+        let Some(from) = s.origin.rewound() else {
+            continue;
+        };
+        if s.origin.undone {
+            next.insert(s.id.as_str(), from);
+        } else {
+            next.entry(from).or_insert(s.id.as_str());
+        }
+    }
+    next
+}
+
+/// Which session goes on in the place of this one, if it was left.
+pub fn goes_on_in<'a>(next: &HashMap<&'a str, &'a str>, id: &str) -> Option<&'a str> {
+    let mut now = *next.get(id)?;
+    // No more often than there are any, should they go round.
+    for _ in 0..next.len() {
+        let Some(n) = next.get(now) else { break };
+        now = n;
+    }
+    Some(now)
 }
 
 fn all_sessions(home: &Path) -> Vec<SessionInfo> {
@@ -714,6 +748,31 @@ mod tests {
         );
         assert_eq!(all[0].origin.how, "fork");
         assert_eq!(load_session(t.path(), "../sessions/a"), None);
+    }
+
+    #[test]
+    fn a_rewind_is_followed_until_it_is_taken_back() {
+        let rewind = |id: &str, from: &str, undone| SessionInfo {
+            id: id.into(),
+            origin: Origin {
+                from: from.into(),
+                how: "rewind".into(),
+                undone,
+                ..Origin::default()
+            },
+            ..SessionInfo::default()
+        };
+        let now = |all: &[SessionInfo], id: &str| goes_on_in(&left_for(all), id).map(str::to_owned);
+        let mut all = vec![rewind("c", "b", false), rewind("b", "a", false)];
+        assert_eq!((now(&all, "a"), now(&all, "c")), (Some("c".into()), None));
+        all[0].origin.undone = true;
+        assert_eq!(now(&all, "a"), Some("b".into()));
+        assert_eq!((now(&all, "b"), now(&all, "c")), (None, Some("b".into())));
+        all[1].origin.undone = true;
+        assert_eq!((now(&all, "a"), now(&all, "c")), (None, Some("a".into())));
+        // Another rewind of the same one.
+        all.insert(0, rewind("d", "a", false));
+        assert_eq!(now(&all, "c"), Some("d".into()));
     }
 
     #[test]

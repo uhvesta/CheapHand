@@ -1113,6 +1113,7 @@ impl Engine {
             self.in_turn |= has(|e| matches!(e, Event::Busy));
             if self.in_turn {
                 self.used = now_ms();
+                self.origin.undone = false;
             }
             self.in_turn &= !idle;
         }

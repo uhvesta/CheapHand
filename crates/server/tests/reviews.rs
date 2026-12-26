@@ -125,6 +125,25 @@ impl Rig {
         panic!("it never was attached");
     }
 
+    /// Leaves `from` with a rewind, or takes one back.
+    async fn go(&mut self, from: &str, how: Command) {
+        self.client.command(from, &how).await.unwrap();
+        self.session = loop {
+            let got = timeout(Duration::from_secs(30), self.events.recv()).await;
+            let (_, h) = got.expect("it never came").expect("a server");
+            if let Event::Moved { to, .. } = h.event {
+                break to;
+            }
+        };
+    }
+
+    /// What a session stands under in the list, and whether a rewind left it.
+    async fn place_of(&self, id: &str) -> (String, bool) {
+        let list = self.client.sessions("").await.unwrap().sessions;
+        let s = list.into_iter().find(|s| s.id == id).unwrap();
+        (s.about.parent, s.left)
+    }
+
     async fn read(&self, id: u64) -> Result<Reviewed, String> {
         let p = json!({"session": self.session, "id": id});
         let v: Result<Value, _> = self.client.call("review.read", p).await;
@@ -647,13 +666,7 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
         files: false,
         mine: false,
     };
-    r.client.command(&main, &back).await.unwrap();
-    r.session = loop {
-        let (_, h) = r.events.recv().await.expect("a server");
-        if let Event::Moved { to, .. } = h.event {
-            break to;
-        }
-    };
+    r.go(&main, back).await;
     assert_ne!(r.session, main);
     let all = r.attached(|a| !a.is_empty()).await;
     assert_eq!((all[0].id, &*all[0].name), (id, "Count on"));
@@ -673,7 +686,20 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
             break;
         }
     }
-    let list = r.client.sessions("").await.unwrap().sessions;
-    let kid = list.iter().find(|s| s.id == kid).unwrap();
-    assert_eq!(kid.about.parent, r.session);
+    let on = r.session.clone();
+    assert_eq!(r.place_of(&kid).await, (on.clone(), false));
+    assert!(r.place_of(&main).await.1);
+    r.until(|e| matches!(e, Event::Ready { .. })).await;
+
+    // Once it is taken back they are where they were, and one can be put elsewhere.
+    let back = Command::Rewind {
+        at: "back".to_owned(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    r.go(&on, back).await;
+    assert_eq!(r.session, main);
+    assert_eq!(r.place_of(&kid).await.0, main);
+    assert!(r.place_of(&on).await.1 && !r.place_of(&main).await.1);
 }

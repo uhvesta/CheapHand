@@ -993,9 +993,12 @@ impl Hub {
         if t.intents.is_empty() || session.is_empty() {
             return false;
         }
-        let left = load_session(&self.s.home, session).map(|s| s.origin);
-        let left = left.filter(|o| o.how == "rewind").map(|o| o.from);
-        if let Some(was) = left.filter(|l| t.get(l).is_some() && t.get(session).is_none()) {
+        let left = || tree::left_to(&self.s.home, session).into_iter();
+        let was = match t.get(session) {
+            None => left().find(|l| t.get(l).is_some()),
+            Some(_) => None,
+        };
+        if let Some(was) = was {
             let home = &self.s.home;
             let parent = t.get(&was).map(|i| i.parent.clone()).unwrap_or_default();
             // Where one can't be written it stands where it stood.

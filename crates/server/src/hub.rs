@@ -380,6 +380,11 @@ impl Hub {
                     }
                 }
                 self.mind(&session, &h);
+                if let Event::Moved { to, how, .. } = &h.event
+                    && how == "back"
+                {
+                    self.went_back(to);
+                }
                 if h.agent.is_none() && matches!(h.event, Event::Idle { aborted: false }) {
                     self.over(&session);
                     self.tidy(&session);
