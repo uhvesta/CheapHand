@@ -607,3 +607,69 @@ async fn a_chat_proposes_and_the_person_adds() {
         .await;
     assert!(e.unwrap_err().contains("belongs to"));
 }
+
+/// The process of a session's runtime, by what it was started with.
+fn runtimes(w: &World) -> Vec<i32> {
+    let of = format!("COPILOT_HOME={}", w.path("copilot").display());
+    let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let pids = all.filter_map(|d| d.file_name().to_str()?.parse::<i32>().ok());
+    let ours = |p: &i32| {
+        let env = std::fs::read(format!("/proc/{p}/environ")).unwrap_or_default();
+        *p != std::process::id() as i32 && String::from_utf8_lossy(&env).contains(&of)
+    };
+    pids.filter(ours).collect()
+}
+
+#[tokio::test]
+async fn a_chat_that_was_put_on_the_list_is_worked_on_and_survives_a_crash() {
+    let script = Script::new([says("Hello.")]).when(
+        "word-Chat",
+        [bash("sleep 60"), done("all of it"), says("Done.")],
+    );
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let o = OpenSession {
+        cwd: w.path("work").display().to_string(),
+        env: w.env(),
+        ..OpenSession::default()
+    };
+    let s = f.client.open(&o).await.unwrap().session;
+    let c = Command::Prompt {
+        text: "hello".into(),
+        queue: false,
+    };
+    f.client.command(&s, &c).await.unwrap();
+    f.event(|e| matches!(e, Event::Idle { .. })).await;
+    f.change(json!({"do": "adopt", "session": s})).await;
+    f.change(
+        json!({"do": "edit", "id": 1, "title": "Chat", "done_when": "x", "notes": "word-Chat"}),
+    )
+    .await;
+    f.change(json!({"do": "mark", "id": 1, "mark": "ready"}))
+        .await;
+    // It is still open, without the tool, and is opened again for that.
+    f.run(json!({"on": true, "item": 1})).await;
+    while asked(&w, "word-Chat").is_empty() {
+        sleep(Duration::from_millis(20)).await;
+    }
+    let heard = asked(&w, "word-Chat").remove(0);
+    assert!(heard.contains("\"name\":\"todo\"") && heard.contains("Hello."));
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    // Its runtime goes away in the middle of it.
+    for p in runtimes(&w) {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &p.to_string()])
+            .status();
+    }
+    let t = f
+        .until("it is done all the same", |t| {
+            ask(t, "Chat") == (AskKind::Done, "all of it".into())
+        })
+        .await;
+    assert_eq!(t.items[0].session, s);
+}
