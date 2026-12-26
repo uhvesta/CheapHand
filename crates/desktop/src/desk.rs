@@ -449,6 +449,8 @@ pub enum Action {
     SendOver(u64),
     /// Something done to that one.
     DoBeside(Do),
+    /// Its owner wants to write the intent in the box.
+    WriteIntent,
     /// The intent that is being worked out reads like this now, and whether the box knows it.
     Intend {
         text: String,
@@ -1537,7 +1539,13 @@ impl Desking {
             Action::Intend { text, typed } => {
                 if let Some(b) = &mut d.in_view_mut().beside {
                     b.intent = text;
+                    b.by_hand |= typed;
                     b.refill += u64::from(!typed);
+                }
+            }
+            Action::WriteIntent => {
+                if let Some(b) = &mut d.in_view_mut().beside {
+                    b.by_hand = true;
                 }
             }
             Action::PinIntent => {
@@ -2084,7 +2092,11 @@ impl Desking {
         }
         let kept = t.beside.iter().chain(&t.kept).any(|b| b.what == what);
         let side = what.side().filter(|_| !kept);
-        let chat = side.map(|side| t.chat.beside(side, false));
+        let chat = side.map(|side| {
+            let mut c = t.chat.beside(side, false);
+            c.drafts_apart = what == What::Intent;
+            c
+        });
         let new = what.clone();
         t.open_beside(what, chat.map(|c| Beside::new(new, id, c, &main)));
         t.intent_open = false;

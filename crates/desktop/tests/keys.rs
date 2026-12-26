@@ -126,7 +126,10 @@ fn escape_does_the_nearest() {
     s.press("enter");
     s.calm();
     assert_eq!(s.keys_at(), "Beside");
+    // Before it stands the way to write one, which opens the box and leads into it.
     s.press("shift-tab");
+    assert_eq!(s.keys_at(), "Thing");
+    s.press("enter");
     assert_eq!(s.keys_at(), "Beside");
     s.press("escape");
     assert_eq!(s.keys_at(), "Message");

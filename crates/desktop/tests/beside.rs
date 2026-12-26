@@ -474,3 +474,47 @@ fn a_sub_agent_of_a_side_chat() {
     s.press("enter");
     assert_eq!(s.asked("session.prompt").pop().unwrap()["session"], SIDE);
 }
+
+/// What was asked last stays in view, however much of a draft comes with it.
+#[test]
+fn a_draft_leaves_the_question_in_view() {
+    let mut s = Scene::sized(1100., 700., "dark").readied();
+    s.send(Action::Beside(Some(What::Intent)));
+    s.on_all(
+        SIDE,
+        [
+            scene::ready(),
+            user("let's work on understanding our problem."),
+            Event::Busy,
+        ],
+    );
+    let said = "The checkout charges a card again when no answer came within ten seconds, and nothing tells the bank that it is the same order. An admin has a button that does it on purpose.\n\nWhat should happen when somebody presses that button twice within a minute?";
+    let whole = format!("{said}\n\n```intent\n{INTENT}\n```");
+    for w in whole.split_inclusive(' ') {
+        s.on_all(SIDE, [Event::Delta { text: w.into() }]);
+    }
+    s.check("intent-asks-live");
+    s.on(intent("", IntentState::None, INTENT));
+    s.on_all(SIDE, [answer(&whole), Event::Idle { aborted: false }]);
+    s.check("intent-asks");
+}
+
+/// While there is no draft, the room is for the conversation, and one can still be written by hand.
+#[test]
+fn an_intent_that_nobody_wrote_yet() {
+    let mut s = Scene::sized(1100., 700., "dark").readied();
+    s.send(Action::Beside(Some(What::Intent)));
+    s.on_all(
+        SIDE,
+        [
+            scene::ready(),
+            user("let's work on understanding our problem."),
+            Event::Busy,
+            answer("Sure. What goes wrong, or what is missing?"),
+            Event::Idle { aborted: false },
+        ],
+    );
+    s.check("intent-none");
+    s.send(Action::WriteIntent);
+    s.check("intent-by-hand");
+}

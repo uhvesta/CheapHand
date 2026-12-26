@@ -296,10 +296,37 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The intent as it stands, which can be written in.
-    fn draft_of_intent(&self, b: &Beside, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The intent as it stands, which can be written in. While there is none, only a way to write one
+    /// shows, and the room is for the conversation.
+    fn draft_of_intent(&self, b: &Beside, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
         let empty = b.intent.trim().is_empty();
+        if empty && !b.by_hand {
+            return div()
+                .mx(px(24.))
+                .mb_2()
+                .flex_none()
+                .flex()
+                .child(
+                    div()
+                        .id("write-intent")
+                        .px_2()
+                        .mx(px(-8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .text_color(l.faint)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(l.hover).text_color(l.quiet))
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            this.send(Action::WriteIntent, window, cx);
+                            this.intent.read(cx).focus_handle(cx).focus(window, cx);
+                        }))
+                        .reach(&l)
+                        .child("Write it yourself"),
+                )
+                .into_any_element();
+        }
         let about = match Intent::tokens_of(&b.intent) {
             0 => "It comes from the chat, or write it here".to_owned(),
             n => format!("{} tokens, sent once", count(n)),
@@ -350,6 +377,7 @@ impl Shell {
                             .child("Pin to this session")
                     })),
             )
+            .into_any_element()
     }
 
     /// The box for a message to the second conversation.

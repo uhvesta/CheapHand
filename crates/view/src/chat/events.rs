@@ -8,7 +8,7 @@ use cheaphand_text::{count, first_line, plural};
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
 use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
-use crate::intent::Intent;
+use crate::intent::{Intent, but_draft};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
 use crate::spending::Table;
@@ -318,6 +318,27 @@ impl Chat {
         self.stands_after(at);
     }
 
+    /// A piece of an answer whose draft of an intent shows elsewhere.
+    fn piece_apart(&mut self, text: &str) {
+        let at = self.at_work();
+        let goes_on = at.is_some_and(|at| matches!(self.entries[at].body, Body::Answer(_)));
+        if !goes_on {
+            self.whole.clear();
+        }
+        self.whole.push_str(text);
+        let shown = but_draft(&self.whole, true);
+        let Some(at) = at.filter(|_| goes_on) else {
+            return self.piece(Body::Answer(shown));
+        };
+        let e = &mut self.entries[at];
+        if let Body::Answer(had) = &mut e.body
+            && *had != shown
+        {
+            *had = shown;
+            e.rev += 1;
+        }
+    }
+
     /// The answer or thought that is being written. What was said meanwhile, by the user or in a
     /// note, stands behind it already: the model hears of it once this is done.
     fn at_work(&self) -> Option<usize> {
@@ -428,12 +449,16 @@ impl Chat {
             }
             // Most of it goes into the threads, so it shows once it is known what doesn't.
             Event::Delta { .. } if !self.noted.is_empty() => {}
+            Event::Delta { text } if self.drafts_apart => self.piece_apart(&text),
             Event::Delta { text } => self.piece(Body::Answer(text)),
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
-                let Some(text) = self.but_answers(text) else {
+                let Some(mut text) = self.but_answers(text) else {
                     return self.written();
                 };
+                if self.drafts_apart {
+                    text = but_draft(&text, false);
+                }
                 let at = self.at_work();
                 if let Some(Entry {
                     rev,

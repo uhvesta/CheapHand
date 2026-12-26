@@ -53,6 +53,8 @@ pub struct Beside {
     /// one the box was last filled with.
     pub intent: String,
     had: String,
+    /// Its owner writes in the box, which stays for as long, also with nothing in it.
+    pub by_hand: bool,
     /// The last one that the session told of.
     seen: String,
     pub refill: u64,
@@ -82,6 +84,7 @@ impl Beside {
             chat,
             intent: String::new(),
             had: String::new(),
+            by_hand: false,
             seen: String::new(),
             refill: 0,
             drafts: String::new(),
@@ -375,7 +378,10 @@ impl Talk {
     /// Puts what is open away, to go on with it later.
     pub(crate) fn close_beside(&mut self) {
         self.keep_intent();
-        let Some(b) = self.beside.take() else { return };
+        let Some(mut b) = self.beside.take() else {
+            return;
+        };
+        b.by_hand = false;
         match &b.what {
             What::Side | What::Intent | What::Kind(_) => self.kept.push(b),
             What::Agent(call) => {
