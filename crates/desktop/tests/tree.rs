@@ -64,6 +64,20 @@ fn a_session_is_dragged_under_another() {
     s.send(Action::Archive);
 }
 
+/// What a line of the box leads to is another list, with another line under the mouse.
+#[test]
+fn a_double_click_in_the_box_picks_nothing_of_the_next_list() {
+    let mut s = wide();
+    let (x, y) = s.row("Release notes");
+    s.right_click(x, y);
+    s.write("move");
+    s.clicks(450., 142., 2);
+    assert!(s.has_palette());
+    assert_eq!(s.asked("about.change").len(), 0);
+    s.click(450., 142.);
+    assert_eq!(s.asked("about.change").len(), 1);
+}
+
 #[test]
 fn lines_stay_where_they_are_while_others_work() {
     let mut s = wide();

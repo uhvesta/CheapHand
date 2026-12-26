@@ -955,6 +955,11 @@ impl Scene {
         }
     }
 
+    /// The second press of a double click, where something came between the two.
+    pub fn click_again(&mut self, x: f32, y: f32) {
+        self.press_at(x, y, 2, Modifiers::default());
+    }
+
     pub fn shift_click(&mut self, x: f32, y: f32) {
         self.press_at(x, y, 1, Modifiers::shift());
     }

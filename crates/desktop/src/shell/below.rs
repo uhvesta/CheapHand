@@ -315,7 +315,8 @@ impl Shell {
                                 l.accent
                             })
                             .cursor_pointer()
-                            .on_click(self.does(it, cx))
+                            // It stops what it only just sent otherwise.
+                            .on_click(self.does_once(it, cx))
                             .reach_on(l.on_accent)
                             .child(icon(picture, 16.).text_color(if empty {
                                 l.faint
@@ -603,7 +604,7 @@ impl Shell {
             .cursor_pointer()
             .when(on, |e| e.bg(l.hover))
             .hover(move |s| s.bg(l.hover))
-            .on_click(self.does(Do::PickAt(at), cx))
+            .on_click(self.does_once(Do::PickAt(at), cx))
             .children(kind)
             .child(
                 div()

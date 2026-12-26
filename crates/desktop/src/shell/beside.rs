@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div
 
 use super::copying::talk_area;
 use super::reach::Reach as _;
-use super::{Shell, icon};
+use super::{Shell, icon, once};
 use crate::beside::{Beside, Stands, What};
 use crate::desk::{Action, Do, Talk};
 use crate::marks::Scroll;
@@ -502,7 +502,7 @@ impl Shell {
                                 () if empty => l.line,
                                 () => l.accent,
                             })
-                            .on_click(self.sends(move || Action::DoBeside(it.clone()), cx))
+                            .on_click(once(self.sends(move || Action::DoBeside(it.clone()), cx)))
                             .reach_on(l.on_accent)
                             .child(icon(picture, 16.).text_color(match () {
                                 () if stops => l.text,

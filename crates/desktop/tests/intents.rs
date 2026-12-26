@@ -314,6 +314,9 @@ fn agents_begin_and_how_many_at_once_is_changed_there() {
     click(&mut s, RUN);
     assert_eq!(last(&s, "intents.run")["on"], true);
     s.check("intents-runs");
+    // Agents would begin again with the second press.
+    s.clicks(RUN.0, RUN.1, 2);
+    assert_eq!(last(&s, "intents.run")["on"], false);
 }
 
 #[test]

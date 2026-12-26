@@ -190,10 +190,13 @@ impl Shell {
                     .text_color(l.quiet)
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.hover).text_color(l.text))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        let session = id.clone();
-                        this.send(Action::Away { session, on: false }, window, cx);
+                        // The next one has come to where it was.
+                        if e.click_count() < 2 {
+                            let session = id.clone();
+                            this.send(Action::Away { session, on: false }, window, cx);
+                        }
                     }))
                     .reach(&l)
                     .child("Unarchive")

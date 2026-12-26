@@ -98,3 +98,32 @@ fn what_waits_in_a_side_chat_is_there() {
     s.press("alt-m");
     assert_eq!(s.asked("session.force"), [json!({"session": "s2"})]);
 }
+
+/// The word stands with what waits, and what is being written isn't part of that yet.
+#[test]
+fn a_click_sends_what_waits_and_not_what_is_being_written() {
+    let mut s = works();
+    s.on(queue(
+        vec![one(1, "Leave the tests alone", Waits::Step)],
+        false,
+    ));
+    s.write("And while you are at");
+    s.clicks(1093., 690., 2);
+    assert_eq!(s.asked("session.force"), [json!({"session": scene::S})]);
+    assert_eq!(s.asked("session.prompt").len(), 0);
+    assert_eq!(s.drafts().0, "And while you are at");
+}
+
+/// The button that sends stops the turn from then on.
+#[test]
+fn a_double_click_doesnt_stop_what_it_just_sent() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.write("Rename the parser");
+    s.click(1113., 759.);
+    s.on(Event::Busy);
+    s.click_again(1113., 759.);
+    assert_eq!(s.asked("session.prompt").len(), 1);
+    assert_eq!(s.asked("session.abort").len(), 0);
+    s.click(1113., 759.);
+    assert_eq!(s.asked("session.abort").len(), 1);
+}

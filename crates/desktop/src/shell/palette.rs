@@ -2,10 +2,10 @@
 
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, ScrollEvent, Window, div, px};
+use gpui::{AnyElement, Context, FontWeight, ScrollEvent, Window, div, px};
 
 use super::side::{color_of, dot};
-use super::{Shell, icon};
+use super::{Shell, icon, once};
 use crate::aside::Purpose;
 use crate::desk::Action;
 
@@ -24,15 +24,18 @@ impl Shell {
     ) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
-        let (palette, offers, why) =
-            store.with_state(|d| (d.palette.clone(), d.offers(), d.why_of_palette()));
+        let (palette, offers, why, meant) = store.with_state(|d| {
+            let meant = d.title_of(d.meant());
+            (d.palette.clone(), d.offers(), d.why_of_palette(), meant)
+        });
         let p = palette?;
         let (word, _, about) = p.purpose.words();
         let reason = !why.is_empty();
-        let about = if why.is_empty() {
-            about.to_owned()
-        } else {
-            why
+        let about = match p.purpose {
+            _ if reason => why,
+            // The tree doesn't show which line that was.
+            Purpose::Row => format!("Do something with \"{meant}\""),
+            _ => about.to_owned(),
         };
         // The one that is picked stays in view.
         let room = f32::from(window.viewport_size().height) - BESIDE;
@@ -58,9 +61,8 @@ impl Shell {
                 .cursor_pointer()
                 .when(on, |e| e.bg(l.picked).text_color(l.on_accent))
                 .when(!on, |e| e.hover(move |s| s.bg(l.hover)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.send(Action::Take(i), window, cx);
-                }))
+                // What it leads to may be a list too, with something else under the mouse.
+                .on_click(once(self.sends(move || Action::Take(i), cx)))
                 .when(!o.icon.is_empty(), |e| {
                     e.child(icon(o.icon, 15.).text_color(if on { l.on_accent } else { l.quiet }))
                 })

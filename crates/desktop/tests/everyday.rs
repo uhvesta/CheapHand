@@ -792,8 +792,42 @@ fn an_archived_session_opens_with_a_click() {
     // The panel would only be in the way there.
     s.send(Action::Panel);
     s.check("archive-rows");
+    // The next one would come to where the button was.
+    s.clicks(990., 148., 2);
+    assert_eq!(s.asked("session.archive").len(), 1);
     s.click(700., 148.);
     assert_eq!(last(&s, "session.open")["resume"], "old");
+}
+
+/// Which message is one question, and what to take back is the next, which stands in its place.
+#[test]
+fn a_double_click_on_a_message_takes_nothing_back() {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.all([user("Hi"), answer("Hello."), Event::Idle { aborted: false }]);
+    s.write("/rewind");
+    s.press("enter");
+    let point = |id: &str| cheaphand_protocol::Point {
+        id: id.into(),
+        text: format!("Message {id}"),
+        ..Default::default()
+    };
+    s.on(Event::Points {
+        list: vec![point("1"), point("2"), point("3")],
+        back: String::new(),
+        why: String::new(),
+    });
+    s.click(500., 612.);
+    let at = last(&s, "session.plan")["at"].as_str().unwrap().to_owned();
+    s.on(Event::Plan {
+        at,
+        files: Vec::new(),
+        left: Vec::new(),
+        why: String::new(),
+    });
+    s.click_again(500., 612.);
+    assert_eq!(s.asked("session.rewind").len(), 0);
+    s.click(500., 612.);
+    assert_eq!(s.asked("session.rewind").len(), 1);
 }
 
 #[test]

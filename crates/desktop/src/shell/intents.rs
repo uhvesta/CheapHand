@@ -11,7 +11,7 @@ use gpui::{
 
 use super::reach::Reach as _;
 use super::side::ROW;
-use super::{Shell, icon};
+use super::{Shell, icon, once};
 use crate::desk::{Action, Desk};
 use crate::intents::{Deed, Key};
 use crate::look::Look;
@@ -401,7 +401,9 @@ impl Shell {
                 line("run", false)
                     .gap(px(6.))
                     .cursor_pointer()
-                    .on_click(self.sends(move || Action::Intents(Deed::Run(!run)), cx))
+                    .on_click(once(
+                        self.sends(move || Action::Intents(Deed::Run(!run)), cx),
+                    ))
                     .reach(&l)
                     .child(icon(sign, 15.).text_color(if run { l.accent } else { l.text }))
                     .child(if run { "Pause" } else { "Run" })

@@ -287,6 +287,8 @@ pub enum Do {
     Unqueue(Which),
     /// Sends what is typed and what waits right now.
     Force,
+    /// Sends what waits, and leaves alone what is being written.
+    SendWaiting,
     CopyEntry(u64),
     /// Puts back what a pill holds.
     Uncompact(String),
@@ -2597,7 +2599,7 @@ impl Desking {
     fn do_it(&self, d: &mut Desk, it: Do) {
         if matches!(
             it,
-            Do::Submit { .. } | Do::Force | Do::Choose | Do::Slash(_)
+            Do::Submit { .. } | Do::Force | Do::SendWaiting | Do::Choose | Do::Slash(_)
         ) {
             // It may leave the session that the intent beside it is for.
             d.in_view_mut().keep_intent();
@@ -2670,6 +2672,7 @@ impl Desking {
                     c.force();
                 }
             }
+            Do::SendWaiting => c.send_waiting(),
             Do::Stop => {
                 if c.busy || c.compacting {
                     c.tell(Command::Abort);
@@ -2839,6 +2842,7 @@ fn do_beside(t: &mut Talk, it: Do) {
             c.force();
             b.refill += 1;
         }
+        Do::SendWaiting => c.send_waiting(),
         Do::Recall { back } => {
             c.recall(back);
         }

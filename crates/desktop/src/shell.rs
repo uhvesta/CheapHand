@@ -404,6 +404,15 @@ pub struct Shell {
 /// What a click does.
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// Only the first press of a double click.
+fn once(click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Click {
+    Box::new(move |e, window, cx| {
+        if e.click_count() < 2 {
+            click(e, window, cx);
+        }
+    })
+}
+
 /// Keys along with Cmd or Ctrl, and what they do.
 fn keys(with: &str, what: &str) -> String {
     let first = if cfg!(target_os = "macos") {
@@ -710,6 +719,12 @@ impl Shell {
             return self.sends(move || Action::DoBeside(it.clone()), cx);
         }
         self.sends(move || Action::Do(it.clone()), cx)
+    }
+
+    /// The same for what is gone or something else once it was pressed. The second press of a double
+    /// click would be for whatever came in its place.
+    fn does_once(&self, it: Do, cx: &Context<Self>) -> Click {
+        once(self.does(it, cx))
     }
 
     #[expect(clippy::unused_self, reason = "it reads as what this window does")]

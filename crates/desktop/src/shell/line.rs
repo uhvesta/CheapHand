@@ -65,7 +65,7 @@ impl Shell {
                 .rounded(px(5.))
                 .text_color(l.accent)
                 .hover(move |s| s.bg(l.hover))
-                .on_click(self.does(Do::Force, cx))
+                .on_click(self.does_once(Do::SendWaiting, cx))
                 .reach(&l)
                 .child("Send now")
         });
@@ -125,7 +125,7 @@ impl Shell {
                     .rounded(px(5.))
                     .p_1()
                     .hover(move |s| s.bg(l.hover))
-                    .on_click(self.does(Do::Unqueue(w.which), cx))
+                    .on_click(self.does_once(Do::Unqueue(w.which), cx))
                     .reach(&l)
                     .child(icon("x", 12.).text_color(l.faint)),
             )

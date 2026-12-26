@@ -437,11 +437,20 @@ impl Chat {
         let typed = !self.draft.trim().is_empty();
         if typed {
             self.send_box(false, true);
+            if self.ready {
+                self.tell(Command::Force);
+            }
+        } else {
+            self.send_waiting();
         }
+    }
+
+    /// Sends all that waits right now, and nothing of what is being written.
+    pub fn send_waiting(&mut self) {
         let waits = !self.queue.is_empty() || !self.behind.is_empty() || self.does.is_some();
-        if self.ready && (typed || waits) {
+        if self.ready && waits {
             self.tell(Command::Force);
-        } else if !typed {
+        } else {
             self.flash("Nothing waits to be sent.");
         }
     }
