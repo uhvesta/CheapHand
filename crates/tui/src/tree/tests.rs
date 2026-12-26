@@ -881,6 +881,22 @@ fn a_hand_off_is_talked_to_and_stopped_from_the_tree() {
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.open")["resume"], "read the bank's api");
     assert!(t.p.view == View::Chat && t.both.main.chat.session == "main");
+    assert!(t.has("Say something to it"));
+    // Esc goes back from here, so it isn't what stops.
+    t.p.happened("read the bank's api", &Event::Busy.into());
+    assert!(t.has("Ctrl-C stops") && !t.has("Esc stops"));
+    t.p.happened("read the bank's api", &permission("q"));
+    t.press(KeyCode::Null);
+    assert!(t.has("Ctrl-C stops") && !t.has("Esc stops"));
+    let over = Event::Settled {
+        id: "q".into(),
+        allowed: false,
+    };
+    t.p.happened("read the bank's api", &over.into());
+    t.p.happened(
+        "read the bank's api",
+        &Event::Idle { aborted: false }.into(),
+    );
     t.write("only the new one");
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.prompt")["text"], "only the new one");

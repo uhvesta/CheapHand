@@ -253,13 +253,11 @@ impl Planner {
             _ if draft => "Nothing starts while it is a draft",
             _ => "",
         };
-        if view == View::Intent {
-            t.screen.hint = if draft || fresh {
-                "Ask, or say what you're after"
-            } else {
-                "Say what to change"
-            };
-        }
+        t.screen.hint = match view {
+            View::Chat => "Say something to it",
+            _ if draft || fresh => "Ask, or say what you're after",
+            _ => "Say what to change",
+        };
         let mut l = Line::of("  Chat", if at_chat { ACCENT.bold() } else { QUIET.bold() });
         let press = match view {
             View::Chat => vec![(KeyCode::Esc, "Esc", "back")],

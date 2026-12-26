@@ -179,6 +179,11 @@ impl Screen {
             field: None,
             keys: c.answer_keys(),
         };
+        if !self.hint.is_empty() {
+            for k in p.keys.iter_mut().filter(|k| **k == ("Esc", "stops")) {
+                k.0 = "Ctrl-C";
+            }
+        }
         // What the model wrote may have marks in it, and a rule is what it says.
         let marks = matches!(
             c.questions.first().map(|q| &q.subject),

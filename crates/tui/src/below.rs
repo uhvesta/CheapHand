@@ -230,7 +230,12 @@ impl Screen {
             return (Some((text, ACCENT)), false);
         }
         if c.runs_own() {
-            let text = format!("{} Your command runs, Esc stops it", spin());
+            let key = if self.hint.is_empty() {
+                "Esc"
+            } else {
+                "Ctrl-C"
+            };
+            let text = format!("{} Your command runs, {key} stops it", spin());
             return (Some((text, ACCENT)), false);
         }
         // The turn is over, and they aren't.
