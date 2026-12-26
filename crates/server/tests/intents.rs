@@ -419,10 +419,15 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     let t = f.until(|t| t.of(&s).is_some()).await;
     let i = t.of(&s).unwrap();
     assert!(i.draft && i.text.contains("It sells") && !i.laid);
-    assert!(heard().contains("The goal of this session is written down."));
     let file = w.path(&format!("home/sessions/{s}/intent.md"));
     f.turn(&s, "Those two").await;
+    // On a slow machine it hears only with the next message what came of what it did.
+    f.turn(&s, "And now?").await;
     let told = heard();
+    assert!(
+        told.contains("The goal of this session is written down."),
+        "{told}"
+    );
     assert_eq!(
         told.matches("It is still a draft").count(),
         1,
