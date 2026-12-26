@@ -67,6 +67,15 @@ pub struct Parts {
 }
 
 impl Parts {
+    /// Without what stands with each summary by itself.
+    pub fn but_compacting(&self) -> Tally {
+        Self {
+            compacting: Tally::default(),
+            ..*self
+        }
+        .total()
+    }
+
     pub fn total(&self) -> Tally {
         let mut t = self.talk;
         t += self.agents;

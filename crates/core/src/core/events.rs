@@ -380,7 +380,7 @@ impl Core {
             return;
         }
         let turn = std::mem::replace(&mut self.due_cost, id.to_owned());
-        let used = self.ledger.turn(&turn).map(|t| t.used.total());
+        let used = self.ledger.turn(&turn).map(|t| t.used.but_compacting());
         if let Some(used) = used.filter(|u| !u.is_empty()) {
             fx.events.push(Event::Spent { turn, used });
         }

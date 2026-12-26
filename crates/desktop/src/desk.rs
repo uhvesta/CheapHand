@@ -2693,8 +2693,6 @@ impl Desking {
             Do::Fold(key) => {
                 if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                     c.fold(at, false);
-                } else {
-                    c.fold_inside(key);
                 }
             }
             Do::NextMode if c.answers_now() => {

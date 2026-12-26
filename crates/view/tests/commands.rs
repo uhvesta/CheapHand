@@ -729,8 +729,12 @@ async fn commands_that_begin_a_turn_or_leave() {
         f.chat.entries
     );
     f.types("/uncompact").await;
-    f.until(|c| !c.entries.iter().any(|e| matches!(e.body, Body::Pill(_))))
-        .await;
+    f.until(|c| {
+        !c.entries
+            .iter()
+            .any(|e| matches!(e.body, Body::Compacted(_)))
+    })
+    .await;
     f.settle().await;
     assert_eq!(f.types("/detach").await, "left: Detach");
     assert_eq!(f.types("/exit").await, "left: Close");
@@ -906,7 +910,7 @@ async fn every_kind_of_chat_can_do_it() {
             );
             f.submit("/compact with They counted to two.");
             let short = |c: &Chat| {
-                let told = |e: &Entry| matches!(&e.body, Body::Pill(_));
+                let told = |e: &Entry| matches!(&e.body, Body::Compacted(_));
                 c.entries.iter().any(told)
             };
             f.until(short).await;

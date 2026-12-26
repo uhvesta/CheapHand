@@ -5,7 +5,7 @@ use std::time::Duration;
 use cheaphand_core::text::paste_block;
 use cheaphand_core::{HANDED, Start, Want, Word, list_sessions, load_session};
 use cheaphand_protocol::{
-    AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions,
+    AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions, Tally,
 };
 use cheaphand_testkit::{Say, Script, World, bash, call, says};
 use serde_json::{Value, json};
@@ -1873,10 +1873,14 @@ async fn every_compaction_is_a_checkpoint() {
     };
     s.tell(compact_all);
     let e = s.until(|e| matches!(e, Event::Pill { .. })).await.event;
-    let Event::Pill { n: 1, text, .. } = e else {
+    let Event::Pill {
+        n: 1, text, used, ..
+    } = e
+    else {
         panic!("{e:?}")
     };
     assert!(text.contains("Counted."), "{text}");
+    assert!(used.requests > 0 && used.input > 0, "{used:?}");
     s.turn("go on").await;
     // The model has all of the summary, as it was written.
     assert!(
@@ -1908,7 +1912,23 @@ async fn every_compaction_is_a_checkpoint() {
     assert_eq!(all, [(1, "count"), (2, "go on")]);
     assert_eq!(list[0].text, text);
     assert_eq!(list[1].text, "My own words.");
-    assert!(s.told().contains("\"n\":2"), "{}", s.told());
+    // What it was given costs nothing, and what the first one took is still known.
+    let pill = |e: &Event| match e {
+        Event::Pill { n, used, .. } => Some((*n, *used)),
+        _ => None,
+    };
+    let told = s.seen.iter().find_map(|h| pill(&h.event));
+    assert_eq!(told, Some((2, Tally::default())));
+    let last = s.seen.iter().rev().find_map(|h| match &h.event {
+        Event::Pill { id, .. } => Some(id.clone()),
+        _ => None,
+    });
+    s.tell(Command::ReadPill { id: last.unwrap() });
+    let e = s.until(|e| matches!(e, Event::PillRead { .. })).await.event;
+    let Event::PillRead { events, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(events.iter().find_map(pill), Some((1, used)));
     // What is taken back leaves the numbers of the others alone.
     s.tell(Command::Uncompact { id: String::new() });
     s.until(|e| matches!(e, Event::PillGone { .. })).await;

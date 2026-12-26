@@ -76,45 +76,6 @@ fn what_is_open_closes_from_anywhere_in_it() {
     assert_eq!(head(&mut s).1, 1);
 }
 
-#[test]
-fn the_innermost_closes_first() {
-    let mut s = Scene::ready();
-    s.all([
-        Event::Pill {
-            id: "p".into(),
-            label: "Wrote the rows".into(),
-            before: 48_300,
-            after: 420,
-            text: "They are in.".into(),
-            n: 1,
-            place: None,
-        },
-        user("Go on"),
-        answer("Gladly."),
-        Event::Idle { aborted: false },
-    ]);
-    s.click(480., 92.);
-    s.on(Event::PillRead {
-        id: "p".into(),
-        events: vec![
-            user("Write the rows"),
-            start("1", "bash", "git diff"),
-            end("1", true, &long(), 9),
-        ],
-    });
-    // What it holds is a level in: its diff opens there, and closes before the pill does.
-    s.click(500., 180.);
-    s.scroll(-20.);
-    let (inner, _) = head(&mut s);
-    s.check("head-pill");
-    s.press("escape");
-    let (outer, open) = head(&mut s);
-    assert!(inner.is_some() && outer != inner, "{inner:?} {outer:?}");
-    assert_eq!(open, 1);
-    s.press("escape");
-    assert_eq!(head(&mut s), (None, 0));
-}
-
 fn copied(s: &mut Scene) -> String {
     s.copy("");
     let mac = cfg!(target_os = "macos");
@@ -175,62 +136,4 @@ fn a_click_anywhere_in_it_closes_it() {
     s.click(600., 400.);
     s.calm();
     assert_eq!((head(&mut s).1, s.top_of(key)), (0, Some(first)));
-}
-
-#[test]
-fn what_is_in_it_keeps_its_own_click() {
-    let mut s = Scene::ready();
-    s.all([
-        Event::Pill {
-            id: "p".into(),
-            label: "Wrote the rows".into(),
-            before: 48_300,
-            after: 420,
-            text: "They are in.".into(),
-            n: 1,
-            place: None,
-        },
-        user("Go on"),
-        answer("Gladly."),
-        Event::Idle { aborted: false },
-    ]);
-    s.click(480., 92.);
-    s.on(Event::PillRead {
-        id: "p".into(),
-        events: vec![
-            user("Write the rows"),
-            start("1", "bash", "git diff"),
-            end("1", true, "+one\n+two\nexit 0", 9),
-            answer("[The page](https://example.com/a)\n\n```rust\nlet a = 1;\n```"),
-        ],
-    });
-    s.calm();
-    // A line in it opens, and what that shows closes alone.
-    let all = |s: &mut Scene| {
-        s.click(700., 560.);
-        s.press(if cfg!(target_os = "macos") {
-            "cmd-a"
-        } else {
-            "ctrl-a"
-        });
-        let all = copied(s);
-        s.click(700., 560.);
-        all
-    };
-    s.click(500., 181.);
-    s.calm();
-    assert!(all(&mut s).contains("+two"));
-    s.click(700., 250.);
-    s.calm();
-    assert!(!all(&mut s).contains("+two"));
-    assert_eq!(head(&mut s).1, 1);
-    // What copies the code does only that.
-    s.copy("");
-    s.click(1063., 252.);
-    assert_eq!((s.copied().trim(), head(&mut s).1), ("let a = 1;", 1));
-    // Nor does a link close it.
-    s.click(410., 207.);
-    assert_eq!(head(&mut s).1, 1);
-    s.click(700., 207.);
-    assert_eq!(head(&mut s).1, 0);
 }

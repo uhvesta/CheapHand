@@ -4,7 +4,7 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
-use cheaphand_protocol::Event;
+use cheaphand_protocol::{Event, Tally};
 use scene::{answer, end, forest, start, user, wide};
 
 #[test]
@@ -20,6 +20,11 @@ fn a_pill() {
             after: 420,
             text: "<overview>\nThe coupon came off in `sum` and again in the last line of `total`. The first one is out, and all 12 tests pass.\n</overview>\n\n<next_steps>\n- Still open: the invoice shows the price before the coupon\n- Leave `src/legacy` alone\n</next_steps>\n\n<checkpoint_title>Coupon comes off once</checkpoint_title>".into(),
             n: 1,
+            used: Tally {
+                requests: 1,
+                nano: 1_230_000_000,
+                ..Tally::default()
+            },
             place: None,
         },
         user("Now fix the invoice too."),
@@ -35,7 +40,10 @@ fn a_pill() {
     s.click(520., 150.);
     s.check("summary-open");
     s.click(520., 150.);
-    s.click(520., 92.);
+    // Scrolling up to the line brings what was said before.
+    assert!(s.asked("session.read_pill").is_empty());
+    s.scroll(1.);
+    assert_eq!(s.asked("session.read_pill").len(), 1);
     s.on(Event::PillRead {
         id: "a3f9c2".into(),
         events: vec![
@@ -46,6 +54,7 @@ fn a_pill() {
                 after: 60,
                 text: String::new(),
                 n: 1,
+                used: Tally::default(),
                 place: None,
             },
             user("The coupon is taken off twice, can you fix that?"),
@@ -59,6 +68,7 @@ fn a_pill() {
             answer("It came off in `sum` and again in the last line. All 12 tests pass now."),
         ],
     });
+    s.check("pill-read");
     s.scroll(20.);
     s.check("pill-open");
 }

@@ -1,6 +1,7 @@
 //! One thing in the conversation.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use cheaphand_protocol::{ContextPart, FileChange, Tally};
 use cheaphand_text::{
@@ -308,14 +309,14 @@ pub struct Pill {
     /// About how many tokens it held, and how many stand for it now.
     pub before: u64,
     pub after: u64,
-    /// What it holds, once that was asked for.
-    pub inner: Option<Vec<Entry>>,
+    /// What it holds was asked for.
+    pub asked: bool,
 }
 
 impl Pill {
     /// What it is, in a line.
     pub fn head(&self) -> String {
-        format!("Before the summary: {}", self.label)
+        format!("Earlier: {}", self.label)
     }
 }
 
@@ -393,8 +394,10 @@ pub struct Entry {
     pub waits: bool,
     /// When it was sent, as the user reads it.
     pub sent: String,
-    /// What the turn took that ends here.
+    /// What the turn took that ends here, or the summary.
     pub cost: Option<Tally>,
+    /// The pill that it was put aside with. The model has the summary below it instead.
+    pub aside: Option<Arc<str>>,
     pub body: Body,
 }
 
@@ -430,65 +433,21 @@ impl Part {
     }
 }
 
-impl Pill {
-    /// The texts of what it holds, or what that is called while it wasn't read.
-    fn source(&self) -> String {
-        let Some(inner) = &self.inner else {
-            return self.label.clone();
-        };
-        let texts = inner.iter().map(|e| e.source().0);
-        texts
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    }
-
-    /// The entry with this key among what it holds, or what the pills in it hold.
-    pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Entry> {
-        self.inner
-            .iter_mut()
-            .flatten()
-            .find_map(|e| e.find_mut(key))
-    }
-
-    /// The pill `id` among what it holds.
-    pub(crate) fn pill_mut(&mut self, id: &str) -> Option<&mut Self> {
-        if self.id == id {
-            return Some(self);
-        }
-        self.inner
-            .iter_mut()
-            .flatten()
-            .find_map(|e| match &mut e.body {
-                Body::Pill(p) => p.pill_mut(id),
-                _ => None,
-            })
-    }
-}
-
 impl Entry {
     /// Whether it lists what a turn changed.
     pub fn changed(&self) -> bool {
         matches!(self.body, Body::Changed { .. })
     }
 
-    /// Whether it is the entry `key`, or a pill that holds that.
-    pub(crate) fn has(&self, key: u64) -> bool {
-        let held = match &self.body {
-            Body::Pill(p) => p.inner.as_deref().unwrap_or_default(),
-            _ => &[],
-        };
-        self.key == key || held.iter().any(|e| e.has(key))
-    }
-
-    pub(crate) fn find_mut(&mut self, key: u64) -> Option<&mut Self> {
-        if self.key == key {
-            return Some(self);
-        }
-        match &mut self.body {
-            Body::Pill(p) => p.find_mut(key),
-            _ => None,
-        }
+    /// Whether it is one of those that are counted to say where a pill stands: what the user said,
+    /// and each pill, for which its summary stands.
+    pub(crate) fn counts(&self) -> bool {
+        self.aside.is_none()
+            && match &self.body {
+                Body::User(_) => true,
+                Body::Compacted(s) => !s.id.is_empty(),
+                _ => false,
+            }
     }
 
     /// Whether there is more to it than what shows at first.
@@ -549,7 +508,7 @@ impl Entry {
             Body::Summary { text, .. } | Body::Compacted(Summed { text, .. }) => {
                 (text.clone(), "the summary")
             }
-            Body::Pill(p) => (p.source(), "what it holds"),
+            Body::Pill(p) => (p.label.clone(), "the name"),
             Body::Hello => (String::new(), ""),
             Body::Usage(t) => (t.text(), "the block"),
             Body::Context { parts, loaded, .. } => {

@@ -1000,7 +1000,7 @@ impl Changed {
     /// Whether it is to be asked for: the conversation came to rest with something new in it.
     pub(crate) fn wants(&mut self, c: &Chat) -> bool {
         let last = c.entries.last().map(|e| e.key);
-        let may = |e: &Entry| e.changed() || matches!(e.body, Body::Pill(_));
+        let may = |e: &Entry| e.changed() || matches!(e.body, Body::Compacted(_));
         let wants = c.ready && !c.busy && self.asked != last && c.entries.iter().any(may);
         if wants {
             self.asked = last;

@@ -1570,6 +1570,7 @@ fn nothing_breaks_it() {
                     after: 1,
                     summary: "# s".into(),
                     n: step % 2,
+                    used: Tally::default(),
                 }),
             }
             t.serve();
@@ -1594,6 +1595,11 @@ fn a_summary_is_told_of_in_a_few_lines_and_read_when_it_is_opened() {
         after: 900,
         text: text.into(),
         n: 1,
+        used: Tally {
+            requests: 1,
+            nano: 1_230_000_000,
+            ..Tally::default()
+        },
         place: None,
     });
     t.on(Event::Answer {
@@ -1618,6 +1624,54 @@ fn a_summary_is_told_of_in_a_few_lines_and_read_when_it_is_opened() {
         list: vec![one(1, text), one(2, "Only words.")],
     });
     t.check("a checkpoint");
+    // Scrolled up to the line that stands for it, what was said before is there again.
+    let mut t = T::new();
+    t.on(Event::Pill {
+        id: "a3f9c2".into(),
+        label: label.into(),
+        before: 35_500,
+        after: 900,
+        text: text.into(),
+        n: 1,
+        used: Tally::default(),
+        place: None,
+    });
+    for i in 0..9 {
+        t.on(Event::User {
+            text: format!("question {i}"),
+        });
+    }
+    t.draw();
+    let up = |t: &mut T| t.mouse(MouseEventKind::ScrollUp, 9, 9);
+    let asks = |t: &T| {
+        { t.asked.iter() }
+            .filter(|a| a.0 == "session.read_pill")
+            .count()
+    };
+    up(&mut t);
+    assert_eq!(asks(&t), 0);
+    for _ in 0..20 {
+        up(&mut t);
+    }
+    assert_eq!(asks(&t), 1);
+    let before = t.rows();
+    let said = |i| Event::Answer {
+        text: format!("line {i}"),
+    };
+    t.on(Event::PillRead {
+        id: "a3f9c2".into(),
+        events: (0..40).map(said).collect(),
+    });
+    t.draw();
+    // What was in view stays there, but for the line.
+    let note = |rows: &[String]| rows.iter().position(|r| r.contains("Compaction completed"));
+    assert_eq!(note(&before), note(&t.rows()));
+    assert!(!t.s.fresh, "nothing new came below it");
+    assert!(
+        t.rows().iter().any(|r| r.contains("line 39")),
+        "{:#?}",
+        t.rows()
+    );
 }
 
 #[test]

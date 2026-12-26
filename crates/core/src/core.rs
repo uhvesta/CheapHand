@@ -487,6 +487,8 @@ pub(crate) struct Core {
     starting: bool,
     /// Summaries that the runtime wrote by itself, for which there is no pill.
     lone: Vec<Checkpoint>,
+    /// What the summary that is being written took so far.
+    summing: Tally,
     /// What a summary is being written of.
     put: Option<Put>,
     /// The user stopped it, and which one of a part that is asked for now.
@@ -796,6 +798,9 @@ impl Core {
     /// Counts what a request took.
     pub fn charge(&mut self, what: For, model: &str, used: Tally, fx: &mut Fx) {
         let own = matches!(what, For::Talk);
+        if what == For::Compacting {
+            self.summing += used;
+        }
         let c = Charge {
             what,
             model: model.to_owned(),
@@ -813,10 +818,10 @@ impl Core {
     /// Tells what the turn has used.
     fn tell_cost(&self, fx: &mut Fx) {
         let last = self.ledger.turns.last().filter(|_| !self.opts.child);
-        if let Some(t) = last.filter(|t| !t.used.total().is_empty()) {
+        if let Some(t) = last.filter(|t| !t.used.but_compacting().is_empty()) {
             fx.events.push(Event::Spent {
                 turn: t.id.clone(),
-                used: t.used.total(),
+                used: t.used.but_compacting(),
             });
         }
     }

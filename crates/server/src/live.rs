@@ -699,6 +699,7 @@ mod tests {
             after: 1,
             summary: "S".into(),
             n: 0,
+            used: Default::default(),
         };
         assert!(live([Event::Compacting]).working());
         assert!(!live([Event::Compacting, done]).working());

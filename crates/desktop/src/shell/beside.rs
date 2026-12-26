@@ -183,6 +183,7 @@ impl Shell {
             let menu = b.chat.menu.as_ref().filter(|_| b.picks());
             let menu = menu.map(|m| self.menu(m, b.chat.about_chosen(), cx));
             let below = self.words(t, b, cx);
+            let reads_on = self.reads_on(b.id, cx);
             self.at_beside = false;
             let menu = menu.map(|m| div().flex_none().px(px(24.)).child(m));
             let asked = asked.map(|q| div().flex_none().px(px(24.)).child(q));
@@ -191,6 +192,7 @@ impl Shell {
                 .relative()
                 .flex_1()
                 .min_h_0()
+                .on_scroll(reads_on)
                 .child(self.markable(
                     talk_area(b.id),
                     Scroll::List(state.clone()),

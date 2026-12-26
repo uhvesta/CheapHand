@@ -438,6 +438,9 @@ pub enum Event {
         /// The number of its checkpoint, or 0.
         #[serde(default)]
         n: u64,
+        /// What the summary took.
+        #[serde(default, skip_serializing_if = "Tally::is_empty")]
+        used: Tally,
     },
     /// A part of the conversation was put aside: `text` stands for it, after a line that says where
     /// it is. What was there is kept word for word under `id`.
@@ -451,6 +454,9 @@ pub enum Event {
         /// The number of its checkpoint, or 0.
         #[serde(default)]
         n: u64,
+        /// What the summary took.
+        #[serde(default, skip_serializing_if = "Tally::is_empty")]
+        used: Tally,
         /// Where it stands, when it was made just now: after how many of the user's messages and
         /// other pills, and before how many. Without it, it stands where it is told.
         #[serde(default, skip_serializing_if = "Option::is_none")]

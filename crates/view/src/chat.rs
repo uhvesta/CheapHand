@@ -586,6 +586,7 @@ impl Chat {
             waits: false,
             sent: String::new(),
             cost: None,
+            aside: None,
             body,
         });
         let at = self.entries.len() - 1;
@@ -1539,6 +1540,9 @@ impl Chat {
         if at >= self.entries.len() || !self.entries[at].folds() {
             return;
         }
+        if let Body::Pill(_) = &self.entries[at].body {
+            return self.read_on(at);
+        }
         let n = self.sharing(at, turned);
         if n > 1 {
             for e in &mut self.entries[at..at + n] {
@@ -1553,7 +1557,6 @@ impl Chat {
         self.opens(key, open);
         if open {
             self.want_diff(at);
-            self.want_pill(at);
         }
     }
 
@@ -1592,7 +1595,7 @@ impl Chat {
         let find = |among: Range<usize>| {
             self.unfolded.iter().rev().find_map(|k| {
                 let mut among = among.clone();
-                let at = among.find(|at| self.entries.get(*at).is_some_and(|e| e.has(*k)))?;
+                let at = among.find(|at| self.entries.get(*at).is_some_and(|e| e.key == *k))?;
                 Some((*k, at))
             })
         };
@@ -1601,42 +1604,24 @@ impl Chat {
             .or_else(|| find(seen))
     }
 
-    /// Asks for what the pill at `at` holds, unless that is known.
-    fn want_pill(&mut self, at: usize) {
-        if let Body::Pill(p) = &self.entries[at].body
-            && p.inner.is_none()
-        {
-            let id = p.id.clone();
-            self.tell(Command::ReadPill { id });
+    /// The user scrolls up with these entries in view: what was said before the first of them that
+    /// is only a line by now comes in its place.
+    pub fn scrolls_up(&mut self, seen: Range<usize>) {
+        let mut seen = seen.filter(|at| *at < self.entries.len());
+        if let Some(at) = seen.find(|at| matches!(self.entries[*at].body, Body::Pill(_))) {
+            self.read_on(at);
         }
     }
 
-    /// Opens or folds something in a pill, which goes by its key alone.
-    pub fn fold_inside(&mut self, key: u64) {
-        let mut wants = None;
-        let mut opens = None;
-        for e in &mut self.entries {
-            if !matches!(e.body, Body::Pill(_)) || e.key == key {
-                continue;
-            }
-            if let Some(inner) = e.find_mut(key) {
-                let open = inner.open != Some(true);
-                inner.open = Some(open);
-                opens = Some(open);
-                if let Body::Pill(p) = &inner.body
-                    && open
-                    && p.inner.is_none()
-                {
-                    wants = Some(p.id.clone());
-                }
-                e.rev += 1;
-                break;
-            }
-        }
-        if let Some(open) = opens {
-            self.opens(key, open);
-        }
-        if let Some(id) = wants {
+    /// Asks for what the pill at `at` holds.
+    fn read_on(&mut self, at: usize) {
+        let e = &mut self.entries[at];
+        if let Body::Pill(p) = &mut e.body
+            && !p.asked
+        {
+            p.asked = true;
+            e.rev += 1;
+            let id = p.id.clone();
             self.tell(Command::ReadPill { id });
         }
     }

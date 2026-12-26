@@ -255,6 +255,10 @@ impl Screen {
         if self.up == 0 && !held {
             return None;
         }
+        // It goes up from there, and the window stays as far from the end as it is.
+        if self.earlier_came() {
+            return None;
+        }
         self.spot((self.total.saturating_sub(self.up)).saturating_sub(self.page))
     }
 
@@ -284,9 +288,16 @@ impl Screen {
         out
     }
 
+    /// Whether what was said before a summary came in place of its line since the last time.
+    fn earlier_came(&self) -> bool {
+        let there = |key| self.chat.entries.iter().any(|e| e.key == key);
+        self.drawn.iter().any(|d| d.aside && !there(d.key))
+    }
+
     /// Lays out what changed, and keeps what is in view where it is while text is added below it.
     pub fn lay_out(&mut self, width: usize, hold: Option<Spot>) {
         self.reflowed = width != self.width;
+        let earlier = self.earlier_came();
         let mut ends = [None; 4];
         if let Some(mut s) = self.selection.take() {
             for (to, n) in ends.iter_mut().zip(s.lines()) {
@@ -333,7 +344,7 @@ impl Screen {
             total += d.lines.len() + d.gap;
         }
         let total = total.saturating_sub(1);
-        self.fresh |= self.up > 0 && total > self.total && !self.reflowed;
+        self.fresh |= self.up > 0 && total > self.total && !self.reflowed && !earlier;
         self.width = width;
         self.total = total;
         if let Some(top) = hold.and_then(|h| self.line_of(h)) {
@@ -410,6 +421,13 @@ impl Screen {
     }
 
     pub fn scroll(&mut self, lines: usize, back: bool) {
+        if back {
+            let seen = self.top..(self.top + self.page).min(self.total);
+            let seen: Vec<_> = seen.filter_map(|n| self.entry_at(n)).map(|e| e.0).collect();
+            if let (Some(first), Some(last)) = (seen.first(), seen.last()) {
+                self.chat.scrolls_up(*first..last + 1);
+            }
+        }
         // Drawing keeps this within the transcript.
         self.up = if back {
             self.up + lines

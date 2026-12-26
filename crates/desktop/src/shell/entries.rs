@@ -198,11 +198,15 @@ impl Shell {
                     (Body::Answer(t), Some((p, _))) => {
                         self.answer(front, e, &t[p.range.clone()], (part, p.is), ends, cx)
                     }
+                    (Body::Compacted(s), _) => {
+                        let open = c.shown(at, false) == Shown::All;
+                        self.compacted(front, e, s, (open, c.cost(e)), cx)
+                    }
                     _ => self.body(front, e, c.shown(at, false), cx),
                 },
             };
             let inner = div().child(inner).children(self.ways(c.way_on(e.key), cx));
-            let inner = if ends {
+            let inner = if ends && !matches!(e.body, Body::Compacted(_)) {
                 self.with_cost(inner, e, c.cost(e))
             } else {
                 inner
@@ -296,8 +300,8 @@ impl Shell {
                 });
                 div().child(row).children(whole).into_any_element()
             }
-            Body::Pill(p) => self.pill_entry(talk, e, p, open, true, cx),
-            Body::Compacted(s) => self.compacted(talk, e, s, open, cx),
+            Body::Pill(p) => self.pill_entry(key, p, cx),
+            Body::Compacted(s) => self.compacted(talk, e, s, (open, None), cx),
             Body::Aside { question, answer } => {
                 let asked = without_pastes(question).into_owned();
                 let asked = text(&self.marks, asked, l.accent);
@@ -438,7 +442,7 @@ impl Shell {
         talk: u64,
         e: &Entry,
         s: &Summed,
-        open: bool,
+        (open, cost): (bool, Option<String>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let l = self.look;
@@ -446,7 +450,23 @@ impl Shell {
         let (head, new, [begins, command, ends]) = s.lines();
         let row = self
             .line(key, "note", l.accent, open, cx)
-            .child(div().flex_1().text_color(l.quiet).child(head));
+            .child(div().text_color(l.quiet).child(head))
+            .children(cost.map(|c| faint(c, &l)))
+            .child(div().flex_1())
+            // Only the last one can be taken back, and what it has in it with that.
+            .when(open && !s.id.is_empty() && e.aside.is_none(), |row| {
+                let it = Do::Uncompact(s.id.clone());
+                row.child(
+                    div()
+                        .id(("uncompact", key))
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .text_color(l.faint)
+                        .hover(move |s| s.text_color(l.text))
+                        .on_click(own(self.does(it, cx)))
+                        .child("Uncompact"),
+                )
+            });
         let more = div()
             .id(("compacted", key))
             .ml(px(8.))
@@ -474,31 +494,16 @@ impl Shell {
         entry.into_any_element()
     }
 
-    /// The line that stands for what was put aside, and what it holds once it is opened.
-    fn pill_entry(
-        &mut self,
-        talk: u64,
-        e: &Entry,
-        p: &Pill,
-        open: bool,
-        top: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The line that stands for what was put aside, until that comes in its place.
+    fn pill_entry(&self, key: u64, p: &Pill, cx: &Context<Self>) -> AnyElement {
         let l = self.look;
-        let key = e.key;
-        let held = format!("{} tokens put aside", count(p.before));
-        let word = |id: &'static str, name: &'static str, it: Do| {
-            div()
-                .id((id, key))
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(l.faint)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(l.text))
-                .on_click(self.does(it, cx))
-                .child(name)
+        let more = if p.asked {
+            "reading it…"
+        } else {
+            "scroll up to read"
         };
-        let line = div()
+        let held = format!("{} tokens \u{b7} {more}", count(p.before));
+        div()
             .h(px(28.))
             .flex()
             .items_center()
@@ -529,42 +534,7 @@ impl Shell {
                     .text_color(l.faint)
                     .child(held),
             )
-            .when(open && top, |e| {
-                let id = p.id.clone();
-                e.child(word("pill-copy", "Copy", Do::CopyEntry(key)))
-                    .child(word("pill-back", "Uncompact", Do::Uncompact(id)))
-            });
-        let inner = open.then(|| {
-            let body = div()
-                .mt_2()
-                .ml(px(12.))
-                .pl(px(16.))
-                .py_1()
-                .border_l_2()
-                .border_color(l.accent.opacity(0.25))
-                .flex()
-                .flex_col()
-                .gap(px(10.));
-            let Some(inner) = &p.inner else {
-                return body.child(faint("Reading it…".to_owned(), &l));
-            };
-            let mut rows = Vec::new();
-            for e in inner {
-                let open = e.open == Some(true);
-                let row = match &e.body {
-                    Body::Pill(p) => self.pill_entry(talk, e, p, open, false, cx),
-                    _ => {
-                        let shown = if open { Shown::All } else { Shown::Line };
-                        self.body(talk, e, shown, cx)
-                    }
-                };
-                let span = open.then(|| self.span(talk, e.key)).flatten();
-                rows.push(div().relative().children(span).child(row));
-            }
-            body.children(rows)
-        });
-        let inner = inner.map(|e| self.closes((key, 0), e, cx));
-        div().child(line).children(inner).into_any_element()
+            .into_any_element()
     }
 
     /// Markdown.

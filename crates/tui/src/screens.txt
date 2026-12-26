@@ -59,9 +59,9 @@
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-▸ Before the summary: lets make the game gang · 35.5k tokens put aside
+▸ Earlier: lets make the game gang · 35.5k tokens · scroll up to read
 
-● Compaction completed
+● Compaction completed · 1.23 credits
   │ A new checkpoint has been added to your session.
   └ Use /session checkpoints 1 to view the compaction summary.
 
@@ -1320,9 +1320,9 @@ $ touch a && …  asks
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-▸ Before the summary: lets make the game gang · 35.5k tokens put aside
+▸ Earlier: lets make the game gang · 35.5k tokens · scroll up to read
 
-● Compaction completed
+● Compaction completed · 1.23 credits
   │ A new checkpoint has been added to your session.
   └ Use /session checkpoints 1 to view the compaction summary.
 

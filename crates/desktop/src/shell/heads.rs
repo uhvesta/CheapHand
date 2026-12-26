@@ -73,20 +73,9 @@ fn head_of(e: &Entry) -> Option<Head> {
         Body::Thinking(_) => line("chevron-right", "Thinking"),
         Body::Summary { head, .. } => line("note", head),
         Body::Compacted(s) => line("note", s.lines().0),
-        Body::Pill(p) => line("pill", &p.head()),
         Body::User(_) => line("note", e.said().next().map_or("", |p| p.0.trim())),
         _ => return None,
     })
-}
-
-/// The entry `key` in this one, which may be the same.
-fn inner(e: &Entry, key: u64) -> Option<&Entry> {
-    if e.key == key {
-        return Some(e);
-    }
-    let Body::Pill(p) = &e.body else { return None };
-    let all = p.inner.as_deref().unwrap_or_default();
-    all.iter().find_map(|e| inner(e, key))
 }
 
 fn stuck(pane: &Pane, c: &Chat) -> Option<Stuck> {
@@ -117,7 +106,7 @@ fn stuck(pane: &Pane, c: &Chat) -> Option<Stuck> {
     // What is open within it is nearer, and the innermost begins last.
     for (key, (a, b)) in spans.iter() {
         let (a, b) = (*a - from, *b - from);
-        if a > out.top && a + px(HIGH) < y && b > y + px(HIGH * 2.) && inner(e, *key).is_some() {
+        if a > out.top && a + px(HIGH) < y && b > y + px(HIGH * 2.) && e.key == *key {
             (out.key, out.top) = (*key, a);
         }
     }
@@ -160,7 +149,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let l = self.look;
         let s = stuck(self.panes.get(&pane)?, c)?;
-        let h = head_of(inner(&c.entries[s.at], s.key)?)?;
+        let h = head_of(c.entries.get(s.at).filter(|e| e.key == s.key)?)?;
         let how = match c.to_fold(s.at..s.at + 1, Some(s.at)) {
             Some((key, _)) if key == s.key => "Esc closes",
             _ => "Click to close",

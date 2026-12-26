@@ -44,6 +44,8 @@ pub(crate) struct Drawn {
     /// How many entries share its line.
     share: usize,
     live: bool,
+    /// It stands for what was said before a summary, until that comes in its place.
+    pub aside: bool,
     /// What its turn took, under it.
     cost: Option<String>,
     /// Empty lines between it and what comes next.
@@ -82,12 +84,18 @@ impl Drawn {
             self.grow(text, width);
         } else {
             self.lines = draw(e, width, shown, place);
-            if let Some(c) = &cost {
+            if let (Some(c), Body::Compacted(_)) = (&cost, &e.body) {
+                // It is the summary that took this, and not a turn.
+                let first = &mut self.lines[0];
+                first.add(format!(" · {c}"), QUIET);
+                *first = first.cut(0, width)[1].clone();
+            } else if let Some(c) = &cost {
                 self.lines
                     .extend(marked("  ", TEXT, wrap(c, inner(width), FAINT)));
             }
         }
         self.cost = cost;
+        self.aside = matches!(e.body, Body::Pill(_));
         (self.key, self.rev, self.width) = (e.key, e.rev, width);
         (self.shown, self.live, self.share) = (shown, e.live, 1);
     }
@@ -254,22 +262,14 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             marked("· ", QUIET, ls)
         }
         Body::Pill(p) => {
-            let head = format!(
-                "{} · {} tokens put aside",
-                p.head(),
-                cheaphand_text::count(p.before)
-            );
-            let mut ls = wrap(&head, w, ACCENT);
-            if let Some(inner) = p.inner.as_ref().filter(|_| whole) {
-                for e in inner {
-                    let shown = if e.open == Some(true) {
-                        Shown::All
-                    } else {
-                        Shown::Line
-                    };
-                    ls.extend(draw(e, w, shown, ""));
-                }
-            }
+            let more = if p.asked {
+                "reading it…"
+            } else {
+                "scroll up to read"
+            };
+            let held = cheaphand_text::count(p.before);
+            let head = format!("{} · {held} tokens · {more}", p.head());
+            let ls = wrap(&head, w, ACCENT);
             marked("▸ ", ACCENT.bold(), ls)
         }
         Body::Compacted(s) => {

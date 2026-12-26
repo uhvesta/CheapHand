@@ -6,13 +6,14 @@
 
 use std::path::PathBuf;
 
-use cheaphand_protocol::{Checkpoint, Event, Point};
+use cheaphand_protocol::{Checkpoint, Event, Point, Tally};
 use serde_json::{Value, json};
 
 use super::swap::{Moving, Stage, items_of};
 use super::{Ask, Core, Fx, said};
 use crate::config::write_whole;
 use crate::json::Json;
+use crate::spending::tally_of;
 use crate::text::first_line;
 use crate::transcript::{Item, encode, fold, pictures};
 
@@ -152,6 +153,8 @@ struct Kept {
     n: u64,
     /// Summaries of the runtime's own that were in what it holds.
     lone: Vec<Checkpoint>,
+    /// What its summary took.
+    used: Tally,
 }
 
 const MARK: &str = "{{compacted:";
@@ -228,6 +231,7 @@ impl Core {
     /// Between turns. What is to be sent waits for it.
     pub(super) fn begin_pill(&mut self, want: Want, fx: &mut Fx) {
         self.compacting = true;
+        self.summing = Tally::default();
         fx.events.push(Event::Compacting);
         fx.call(
             "session.getMessages",
@@ -395,7 +399,8 @@ impl Core {
             c => c.saturating_sub(put.before) + new,
         };
         let n = self.next_checkpoint();
-        let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part, "n": n, "lone": self.lone});
+        let used = std::mem::take(&mut self.summing);
+        let file = json!({"label": label, "before": put.before, "after": if whole { after } else { new }, "events": part, "n": n, "lone": self.lone, "used": used});
         let wrote = std::fs::create_dir_all(self.pill_path(""))
             .and_then(|()| write_whole(&self.pill_path(&format!("{id}.json")), &file.to_string()))
             .and_then(|()| write_whole(&path, &read));
@@ -412,6 +417,7 @@ impl Core {
             after: if whole { after } else { new },
             text: text.to_owned(),
             n,
+            used,
             place: Some((count(&put.now[..put.from]), count(&put.now[put.to..]))),
         }];
         let stands = json!({"type": "user.message", "data": {"content": format!("{line}\n\n{text}").trim(), "attachments": []}});
@@ -460,6 +466,7 @@ impl Core {
             events: v.list("events").to_vec(),
             n: v.num("n"),
             lone: serde_json::from_value(v.at("lone").clone()).unwrap_or_default(),
+            used: serde_json::from_value(v.at("used").clone()).unwrap_or_default(),
         })
     }
 
@@ -521,6 +528,10 @@ impl Core {
             after: data.num("postCompactionTokens"),
             summary,
             n,
+            used: match data.at("compactionTokensUsed") {
+                took if took.is_object() => tally_of(took),
+                _ => Tally::default(),
+            },
         });
     }
 
@@ -616,6 +627,7 @@ impl Core {
             after: kept.after,
             text: text.to_owned(),
             n,
+            used: kept.used,
             place: None,
         })
     }

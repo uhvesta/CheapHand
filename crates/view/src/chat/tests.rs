@@ -1759,33 +1759,89 @@ fn a_part_of_the_screen_folds_into_its_pill() {
         after: 1,
         text: "short".into(),
         n: 1,
+        used: Tally::default(),
         place,
     };
     let said = |t: &T| {
         let mut out = Vec::new();
         for e in &t.0.entries {
+            let aside = if e.aside.is_some() { "~" } else { "" };
             match &e.body {
-                Body::User(t) | Body::Answer(t) => out.push(t.clone()),
-                Body::Pill(p) => out.push(format!(
-                    "<{} {}>",
-                    p.id,
-                    p.inner.as_ref().map_or(0, Vec::len)
-                )),
+                Body::User(t) | Body::Answer(t) => out.push(format!("{aside}{t}")),
+                Body::Pill(p) => out.push(format!("[{}]", p.id)),
+                Body::Compacted(s) => out.push(format!("{aside}<{}>", s.id)),
                 _ => {}
             }
         }
         out.join(", ")
     };
+    // All of it stays to be read, and the note stands where the summary does.
     t.on(pill("a", Some((1, 1))));
-    assert_eq!(said(&t), "one, to one, <a 2>, three, to three");
+    assert_eq!(said(&t), "one, to one, ~two, ~to two, <a>, three, to three");
     t.on(Event::User {
         text: "four".into(),
     });
     // It was sent already, and waits for this.
     t.on(pill("b", Some((0, 1))));
-    assert_eq!(said(&t), "<b 6>, four");
+    let all = "~one, ~to one, ~two, ~to two, ~<a>, ~three, ~to three, <b>, four";
+    assert_eq!(said(&t), all);
+    // It is there already.
+    t.on(Event::PillRead {
+        id: "b".into(),
+        events: vec![Event::User { text: "one".into() }],
+    });
+    assert_eq!(said(&t), all);
     t.on(Event::PillGone { id: "b".into() });
-    assert_eq!(said(&t), "one, to one, <a 2>, three, to three, four");
+    let was = "one, to one, ~two, ~to two, <a>, three, to three, four";
+    assert_eq!(said(&t), was);
+}
+
+#[test]
+fn what_was_said_before_a_summary_comes_when_the_user_scrolls_up_to_it() {
+    let mut t = T::new();
+    let pill = |id: &str| Event::Pill {
+        id: id.into(),
+        label: "l".into(),
+        before: 9,
+        after: 1,
+        text: "short".into(),
+        n: 1,
+        used: Tally {
+            requests: 1,
+            nano: 1_230_000_000,
+            ..Tally::default()
+        },
+        place: None,
+    };
+    let user = |t: &str| Event::User { text: t.into() };
+    t.on(pill("b"));
+    t.on(user("three"));
+    t.asks();
+    let is_line = |e: &Entry| matches!(e.body, Body::Pill(_));
+    let note = |t: &T| {
+        let e = { t.0.entries.iter() }.rfind(|e| matches!(e.body, Body::Compacted(_)));
+        t.0.cost(e.unwrap())
+    };
+    assert_eq!(note(&t).as_deref(), Some("1.23 credits"));
+    let end = t.0.entries.len();
+    // Only once it is in view, and only once.
+    t.0.scrolls_up(end - 1..end);
+    assert!(t.asks().is_empty());
+    t.0.scrolls_up(0..end);
+    t.0.scrolls_up(0..end);
+    let asks = t.asks();
+    assert_eq!(method(&asks), ["session.read_pill"]);
+    assert_eq!(asks[0].1["id"], "b");
+    t.on(Event::PillRead {
+        id: "b".into(),
+        events: vec![pill("a"), user("two")],
+    });
+    // What was put aside before that waits for the same in turn.
+    let all = &t.0.entries;
+    assert_eq!(all.iter().filter(|e| is_line(e)).count(), 1);
+    assert_eq!(all.iter().filter(|e| e.aside.is_some()).count(), 3);
+    t.0.scrolls_up(0..end);
+    assert_eq!(t.asks()[0].1["id"], "a");
 }
 
 #[test]

@@ -1,7 +1,10 @@
 //! What the session reports.
 
+use std::sync::Arc;
+
 use cheaphand_protocol::{
-    AgentMode, Event, GoalState, Happened, Permissions, Thread, note_ids, read_answers, read_notes,
+    AgentMode, Event, GoalState, Happened, Permissions, Tally, Thread, note_ids, read_answers,
+    read_notes,
 };
 use cheaphand_text::{count, first_line, plural};
 
@@ -62,21 +65,24 @@ impl Chat {
         self.mind_work();
     }
 
-    /// Folds what is on the screen into a pill: all but the first `past` messages with what
-    /// belongs to them, and the last `rest`.
-    fn put_aside(&mut self, mut pill: Pill, sum: Option<Summed>, past: usize, rest: usize) {
-        let says = |e: &Entry| matches!(e.body, Body::User(_) | Body::Pill(_));
+    /// Tells of a pill that was made just now below what went into it: all but the first `past`
+    /// messages with what belongs to them, and the last `rest`. That stays to be read.
+    fn put_aside(&mut self, pill: Pill, sum: Summed, used: Tally, past: usize, rest: usize) {
+        // Each begins with what was put aside before it.
+        let begins = |n: usize| {
+            let before = self.entries[..n].iter().rev();
+            n - before.take_while(|e| e.aside.is_some()).count()
+        };
         let at: Vec<_> = (0..self.entries.len())
-            .filter(|i| says(&self.entries[*i]))
+            .filter(|i| self.entries[*i].counts())
+            .map(begins)
             .collect();
-        let top = self
-            .entries
-            .iter()
-            .take_while(|e| matches!(e.body, Body::Hello))
-            .count();
         let end = self.entries.len();
         let from = match past {
-            0 => top,
+            0 => {
+                let hello = |e: &&Entry| matches!(e.body, Body::Hello);
+                self.entries.iter().take_while(hello).count()
+            }
             n => at.get(n).copied().unwrap_or(end),
         };
         let to = match rest {
@@ -87,61 +93,61 @@ impl Chat {
                 .unwrap_or(end),
         };
         let to = to.max(from);
-        let mut inner: Vec<_> = self.entries.drain(from..to).collect();
-        for e in &mut inner {
+        let id: Arc<str> = pill.id.as_str().into();
+        for e in &mut self.entries[from..to] {
             e.live = false;
-            e.open = None;
+            e.aside.get_or_insert_with(|| id.clone());
         }
-        pill.inner = (!inner.is_empty()).then_some(inner);
-        let after = self.entries.len();
-        self.add_pill(pill, sum);
-        let made: Vec<_> = self.entries.drain(after..).collect();
-        self.entries.splice(from..from, made);
+        if from == to {
+            self.add_line(pill);
+        }
+        self.add_sum(sum, used);
+        let made: Vec<_> = self.entries.drain(end..).collect();
+        self.entries.splice(to..to, made);
     }
 
-    /// The line that stands for what was said, and what tells of its summary.
-    fn add_pill(&mut self, pill: Pill, sum: Option<Summed>) {
-        self.add(Body::Pill(pill));
-        if let Some(s) = sum {
-            self.add(Body::Compacted(s));
-        }
+    /// The line that stands for what was said, until the user wants to read that.
+    fn add_line(&mut self, pill: Pill) {
+        let id = pill.id.as_str().into();
+        self.add(Body::Pill(pill)).aside = Some(id);
     }
 
-    /// Fills a pill with what it holds.
+    fn add_sum(&mut self, sum: Summed, used: Tally) {
+        // Of some nothing is told at all.
+        let told = used.credits().is_some() || used.input + used.output > 0;
+        self.add(Body::Compacted(sum)).cost = told.then_some(used);
+    }
+
+    /// Puts what a pill holds in place of its line.
     fn pill_read(&mut self, id: &str, events: Vec<Event>) {
+        let is = |e: &Entry| matches!(&e.body, Body::Pill(p) if p.id == id);
+        let Some(at) = self.entries.iter().position(is) else {
+            return;
+        };
         let mut then = Self::new(&self.cwd, &self.home, self.opening.clone());
         then.keys = self.keys;
         for e in events {
             then.did(e);
         }
         then.entries.retain(|e| !matches!(e.body, Body::Hello));
+        let id: Arc<str> = id.into();
         for e in &mut then.entries {
             e.live = false;
+            e.aside.get_or_insert_with(|| id.clone());
         }
         self.keys = then.keys;
-        for e in &mut self.entries {
-            if let Body::Pill(p) = &mut e.body
-                && let Some(p) = p.pill_mut(id)
-            {
-                p.inner = Some(then.entries);
-                e.rev += 1;
-                return;
-            }
-        }
+        self.entries.splice(at..=at, then.entries);
     }
 
-    /// Puts what a pill held in its place.
+    /// What a pill held is the conversation again.
     fn pill_gone(&mut self, id: &str) {
-        let is = |e: &Entry| matches!(&e.body, Body::Pill(p) if p.id == id);
-        let Some(at) = self.entries.iter().position(is) else {
-            return;
-        };
-        let sum = |e: &Entry| matches!(&e.body, Body::Compacted(s) if s.id == id);
-        self.entries.retain(|e| !sum(e));
-        if let Body::Pill(p) = self.entries.remove(at).body {
-            let inner = p.inner.unwrap_or_default();
-            self.entries.splice(at..at, inner);
-        }
+        let of = |e: &Entry| matches!(&e.body, Body::Compacted(s) if s.id == id);
+        self.entries.retain(|e| !of(e));
+        let held = |e: &&mut Entry| e.aside.as_deref() == Some(id);
+        self.entries
+            .iter_mut()
+            .filter(held)
+            .for_each(|e| e.aside = None);
     }
 
     /// The tool call `id`, looked for from the end.
@@ -799,6 +805,7 @@ impl Chat {
                 after,
                 summary,
                 n,
+                used,
             } => {
                 self.compacting = false;
                 if summary.is_empty() {
@@ -808,7 +815,7 @@ impl Chat {
                         count(after)
                     ));
                 } else {
-                    self.add(Body::Compacted(Summed::new("", n, "", &summary)));
+                    self.add_sum(Summed::new("", n, "", &summary), used);
                 }
             }
             Event::Pill {
@@ -818,20 +825,23 @@ impl Chat {
                 after,
                 text,
                 n,
+                used,
                 place,
             } => {
                 self.compacting = false;
-                let sum = (!text.is_empty()).then(|| Summed::new(&id, n, &label, &text));
+                let sum = Summed::new(&id, n, &label, &text);
                 let pill = Pill {
                     id,
                     label,
                     before,
                     after,
-                    inner: None,
+                    asked: false,
                 };
-                match place {
-                    None => self.add_pill(pill, sum),
-                    Some((past, rest)) => self.put_aside(pill, sum, past, rest),
+                if let Some((past, rest)) = place {
+                    self.put_aside(pill, sum, used, past, rest);
+                } else {
+                    self.add_line(pill);
+                    self.add_sum(sum, used);
                 }
             }
             Event::Draft { text } => {

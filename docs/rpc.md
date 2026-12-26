@@ -244,7 +244,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `question` | `id`, `text`, `choices` (each a `label` and `about`, and a `value` where that is what to answer with). Several at once, or one that takes more than words or one choice, has `fields` in place of `choices`, each with `key`, `title`, `about`, `kind` (`text`, `several`, `yes_no`, `number` or `whole`), `choices`, `own` (something else can be written too), `must`, `preset`, `least`, `most` and `format`. `server` is the MCP server that asks, if it isn't the model | The model or a server asks the user something, and the turn waits for `session.reply` |
 | `answered` | `id`, `text` | That question is answered |
 | `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached`, `millicredits`, `requests`, `untold` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals. `millicredits` are thousandths of an AI credit, as far as Copilot told them: of so many `requests`, `untold` had no cost told |
-| `spent` | `turn`, `used` (a tally) | What was used since the message `turn` of the user's. It comes again when more is used, by work in the background too |
+| `spent` | `turn`, `used` (a tally) | What was used since the message `turn` of the user's, without what summaries took. It comes again when more is used, by work in the background too |
 | `spending` | `spending`: `turn` and `session` (each with `talk`, `agents`, `compacting`, `checks` and `warming`, a tally each), `beside` (`session`, `title`, `how`: the kind of chat), `models` (`model`), `agents` (`call`, `above`: the call of the sub-agent that started it, `task`, `model`), `under` and `below` (how many sessions are under this one in the tree, and the tally of them all), `own_provider`, `partly` | The answer to `session.usage`. `session` is without `beside`, and `partly` says that the session is older than this count |
 | `quota` | `list` of `name`, `used`, `limit` (0 for none), `left` (percent), `resets` (a date) | |
 | `queue` | `list` of `id`, `text`, `what` (`is`: `step`, a message for the next step, `message`, one for when the turn is over, `command`, or `model` with `model` and `effort`), `comes` (it came by itself, as from a schedule); `held` | All that waits, in its order, whenever that changes. `held` says that it stays after a stop or a failure until the user says something. `user` comes once the model has a message, not before |
@@ -276,12 +276,12 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
 | `uncompacted` | | It is not any more, and stays as it is |
-| `pill` | `id`, `label`, `before`, `after`, `text`, `n`, `place` | A part of the conversation was put aside. `text` stands for it; `n` is the number of its checkpoint; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
+| `pill` | `id`, `label`, `before`, `after`, `text`, `n`, `used`, `place` | A part of the conversation was put aside. `text` stands for it; `n` is the number of its checkpoint, and `used` a tally of what the summary took; `before` and `after` are tokens. `place`, when it happens now, says after how many messages and pills it stands, and before how many |
 | `pill_read` | `id`, `events` | What it holds, as it happened |
 | `checkpoints` | `list` of `n`, `label`, `text`, `before` | The summary of each compaction as the model has it, the oldest first. Its parts may stand between tags such as `<next_steps>`, and its title in `<checkpoint_title>` |
 | `pill_gone` | `id` | What it held is back in its place |
 | `draft` | `text` | A summary to look over |
-| `compacted` | `before`, `after`, `summary`, `n` | The runtime summarized by itself, because a single step ran far past the limit |
+| `compacted` | `before`, `after`, `summary`, `n`, `used` | The runtime summarized by itself, because a single step ran far past the limit |
 | `device` | `url`, `code` | Where to sign in, and the code to enter there |
 | `signed_in` | `login` | |
 | `note` | `text` | For the user to read |

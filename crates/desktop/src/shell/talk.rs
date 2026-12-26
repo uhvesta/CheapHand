@@ -9,8 +9,8 @@ use gpui::base::Scrollbar;
 use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FollowMode, FontWeight, Hsla, ListAlignment,
-    ListOffset, ListState, Window, div, list, px,
+    AnyElement, App, Context, Entity, FocusHandle, FollowMode, FontWeight, Hsla, ListAlignment,
+    ListOffset, ListState, ScrollEvent, Window, div, list, px,
 };
 
 use super::copying::talk_area;
@@ -75,6 +75,8 @@ struct Item {
     at: usize,
     /// It is a block that opens, or leads somewhere.
     folds: bool,
+    /// It stands for what was said before, which comes in its place.
+    aside: bool,
 }
 
 /// What the window keeps for one session.
@@ -149,6 +151,7 @@ impl Pane {
                 n,
                 at,
                 folds: e.folds(),
+                aside: matches!(e.body, Body::Pill(_)),
             };
             let parts = self.split(e);
             if parts.len() < 2 {
@@ -178,8 +181,26 @@ impl Pane {
             .take_while(|(a, b)| (a.key, a.part) == (b.key, b.part))
             .count();
         let (had, count) = (self.items.len(), now.len());
+        // What comes before something, such as what was put aside, leaves the rest where it is.
+        let ends = self.items[same..]
+            .iter()
+            .rev()
+            .zip(now[same..].iter().rev());
+        let after = if same == 0 {
+            0
+        } else {
+            ends.take_while(|(a, b)| (Item { at: b.at, ..**a }) == **b)
+                .count()
+        };
         if same < had || same < count {
-            self.list.splice(same..had, count - same);
+            let stays = self.first_kept(same..had - after);
+            self.list.splice(same..had - after, count - after - same);
+            if let Some(px) = stays.filter(|_| after > 0) {
+                self.list.scroll_to(ListOffset {
+                    item_ix: count - after,
+                    offset_in_item: px,
+                });
+            }
             if same == 0 {
                 self.texts.clear();
                 self.parts.clear();
@@ -192,6 +213,31 @@ impl Pane {
             }
         }
         self.items = now;
+    }
+
+    /// How far above the top of the window the rows after `gone` begin, if they are what has to stay
+    /// where it is: the first row in view is one of those that go, or what comes in place of these
+    /// was said before. The list knows by itself how to stay otherwise.
+    fn first_kept(&self, gone: Range<usize>) -> Option<gpui::Pixels> {
+        let last = gone.end.checked_sub(1).filter(|_| !gone.is_empty())?;
+        let top = self.list.logical_scroll_top().item_ix;
+        let goes = gone.contains(&top) || self.items[gone].iter().any(|i| i.aside);
+        let row = self.list.bounds_for_item(last);
+        let row = row.filter(|_| goes && !self.list.is_following_tail())?;
+        Some(self.list.viewport_bounds().top() - row.bottom())
+    }
+
+    /// The line in view that stands for what was said before.
+    pub fn aside_in_view(&self) -> Option<u64> {
+        let view = self.list.viewport_bounds();
+        let seen = |i: usize| {
+            let row = self.list.bounds_for_item(i);
+            row.is_some_and(|r| r.bottom() > view.top() && r.top() < view.bottom())
+        };
+        let all = self.items.iter().enumerate();
+        all.filter(|(_, i)| i.aside)
+            .find(|(i, _)| seen(*i))
+            .map(|(_, i)| i.key)
     }
 
     /// The rows of the list, for what is marked in them.
@@ -442,6 +488,28 @@ fn broken_file(why: &str) -> Option<String> {
 }
 
 impl Shell {
+    /// Scrolling up to the line that stands for what was said before a summary brings that.
+    pub(super) fn reads_on(
+        &self,
+        pane: u64,
+        cx: &Context<Self>,
+    ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+        let beside = self.at_beside;
+        cx.listener(move |this, e: &ScrollEvent, window, cx| {
+            let up = e.delta.pixel_delta(px(20.)).y > px(0.);
+            let pane = this.panes.get(&pane).filter(|_| up);
+            if let Some(key) = pane.and_then(Pane::aside_in_view) {
+                let it = Do::Fold(key);
+                let a = if beside {
+                    Action::DoBeside(it)
+                } else {
+                    Action::Do(it)
+                };
+                this.send(a, window, cx);
+            }
+        })
+    }
+
     pub(super) fn talk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = self.look;
         let store = self.store.clone();
@@ -507,6 +575,7 @@ impl Shell {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .on_scroll(self.reads_on(front, cx))
                     .child(self.markable(
                         talk_area(front),
                         Scroll::List(state.clone()),

@@ -292,6 +292,7 @@ fn a_conversation_that_is_only_a_pill_is_one() {
         after: 1,
         text: "short".into(),
         n: 1,
+        used: Tally::default(),
         place: None,
     });
     assert!(t.0.has_talk());

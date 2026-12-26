@@ -5,7 +5,7 @@
 //! the turn is stopped before the results go back, the session's history is emptied, the new
 //! context goes in with the results in it, and the model goes on from there.
 
-use cheaphand_protocol::Event;
+use cheaphand_protocol::{Event, Tally};
 use serde_json::{Value, json};
 
 use super::pills::{conversation, records};
@@ -364,6 +364,7 @@ impl Core {
         if std::mem::take(&mut self.squeeze) && !self.stopping {
             self.put = self.all_of(r);
             self.stage = Stage::Squeezing;
+            self.summing = Tally::default();
             fx.events.push(Event::Compacting);
             fx.call(
                 "session.history.compact",
