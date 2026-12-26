@@ -335,8 +335,8 @@ impl Engine {
                 self.files.root.clone(),
                 self.inbox.clone(),
             );
-            tokio::task::spawn_blocking(move || {
-                let result = work(&home, &root, task);
+            tokio::spawn(async move {
+                let result = work(home, root, task).await;
                 let _ = inbox.send(Inbox::Copied { work: n, result });
             });
         }
@@ -569,7 +569,8 @@ impl Engine {
         let mut fx = Fx::default();
         self.core.branch(at, &title, rewind, &mut fx);
         for c in fx.calls {
-            self.call(&self.core.session, c).await;
+            let main = self.core.session.clone();
+            self.call(&main, c).await;
         }
     }
 

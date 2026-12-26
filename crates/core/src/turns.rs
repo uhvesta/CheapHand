@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cheaphand_protocol::FileChange;
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 
 use crate::config::write_whole;
 use crate::snapshot::{Shadow, Snap, SnapError, TurnFiles};
@@ -235,18 +237,69 @@ pub(crate) enum Outcome {
     Diffed(String),
 }
 
-pub(crate) fn work(home: &Path, root: &Path, task: Task) -> Result<Outcome, SnapError> {
-    let s = Shadow::open(home, root)?;
+type Taken = Arc<OnceCell<Result<Snap, SnapError>>>;
+
+/// The copies of one project: the next one that nobody has begun with, and the one at work.
+#[derive(Default)]
+struct Taker {
+    next: Mutex<Option<Taken>>,
+    works: tokio::sync::Mutex<()>,
+}
+
+/// Every project that sessions here have copied, by cheaphand's folder and its own.
+static TAKERS: Mutex<BTreeMap<(PathBuf, PathBuf), Arc<Taker>>> = Mutex::new(BTreeMap::new());
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has `f` done on a thread that may wait.
+async fn aside<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, SnapError> + Send + 'static,
+) -> Result<T, SnapError> {
+    let failed = |_| Err(SnapError::Git("copy".to_owned(), "it failed".to_owned()));
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(failed)
+}
+
+/// Copies the project as it is now. All that ask while another copy is at work get the same one,
+/// which begins after that, so many sessions in a folder cost little more than one.
+async fn take(home: &Path, root: &Path) -> Result<Snap, SnapError> {
+    let at = (home.to_owned(), root.to_owned());
+    let taker = lock(&TAKERS).entry(at.clone()).or_default().clone();
+    let mine = lock(&taker.next).get_or_insert_default().clone();
+    let take = async || {
+        let _works = taker.works.lock().await;
+        // Whoever asks from here on may have changed something that this one misses.
+        *lock(&taker.next) = None;
+        aside(move || Shadow::open(&at.0, &at.1)?.take()).await
+    };
+    mine.get_or_init(take).await.clone()
+}
+
+/// Does a piece of work on the copies.
+pub(crate) async fn work(home: PathBuf, root: PathBuf, task: Task) -> Result<Outcome, SnapError> {
+    let Task::Take { since } = task else {
+        return aside(move || work_on(&Shadow::open(&home, &root)?, task)).await;
+    };
+    let now = take(&home, &root).await?;
+    if since.is_empty() || since == now.tree {
+        let files = Vec::new();
+        return Ok(Outcome::Took { now, files });
+    }
+    aside(move || {
+        let files = Shadow::open(&home, &root)?.changes(&since, &now.tree)?;
+        Ok(Outcome::Took { now, files })
+    })
+    .await
+}
+
+fn work_on(s: &Shadow, task: Task) -> Result<Outcome, SnapError> {
     Ok(match task {
-        Task::Take { since } => {
-            let now = s.take()?;
-            let files = if since.is_empty() {
-                Vec::new()
-            } else {
-                s.changes(&since, &now.tree)?
-            };
-            Outcome::Took { now, files }
-        }
+        // Those go by another way.
+        Task::Take { .. } => Outcome::Took {
+            now: s.take()?,
+            files: Vec::new(),
+        },
         Task::Plan { turns } => {
             let p = s.plan(&turns)?;
             Outcome::Planned {
