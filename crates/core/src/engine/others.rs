@@ -103,6 +103,10 @@ impl Engine {
                 self.with_core(|c, _, fx| c.bound(most, fx)).await;
                 self.hold_subs().await;
             }
+            Word::Above(rules) => {
+                self.with_core(|c, _, fx| c.goes_by(&rules, fx)).await;
+                self.hold_subs().await;
+            }
             Word::Told {
                 session,
                 title,

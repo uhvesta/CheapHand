@@ -633,3 +633,77 @@ async fn what_is_forbidden_later_is_so_in_what_was_handed_off() {
     assert!(w.model.last("tool", None).contains("touch"));
     assert!(!w.path("work/counted").exists());
 }
+
+/// The same at once in one that is open, until it is lifted there.
+#[tokio::test]
+async fn what_is_forbidden_now_is_so_in_open_ones_that_were_handed_off() {
+    let w = world!(
+        Script::new([hand_on("Count."), says("Done."), says("Well.")])
+            .when(
+                "count again",
+                [
+                    bash("touch counted"),
+                    says("I tried."),
+                    bash("touch counted"),
+                    says("I did."),
+                ]
+            )
+            .when(CHILD, [says("Counted.")])
+    );
+    serve(&w);
+    let mut f = front(&w).await;
+    let main = f.new_session(&w).await;
+    f.turn(&main, "split it").await;
+    let child = of_task(&w, "Count.").id;
+    f.open(&w, &child).await;
+    f.own(&child, |e| matches!(e, Event::Ready { .. })).await;
+    let rule = |remove| Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "bash(touch:*)".into(),
+        keep: Keep::Session,
+        remove,
+    };
+    let holds = |e: &Event| matches!(e, Event::Rules { list } if !list.is_empty());
+    let none = |e: &Event| matches!(e, Event::Rules { list } if list.is_empty());
+
+    f.client.command(&main, &rule(false)).await.unwrap();
+    f.own(&child, holds).await;
+    f.turn(&child, "count again").await;
+    assert!(w.model.last("tool", None).contains("touch"));
+    assert!(!w.path("work/counted").exists());
+
+    // It isn't this one's own rule.
+    f.client.command(&child, &rule(true)).await.unwrap();
+    f.own(
+        &child,
+        |e| matches!(e, Event::Note { text } if text.contains("handed this one off")),
+    )
+    .await;
+    f.client.command(&main, &rule(true)).await.unwrap();
+    f.own(&child, none).await;
+    f.turn(&child, "now count").await;
+    assert!(w.path("work/counted").exists());
+
+    // After a rewind another session goes on with what the first one handed off.
+    f.turn(&main, "well?").await;
+    f.client.command(&main, &Command::Points).await.unwrap();
+    let e = f.own(&main, |e| matches!(e, Event::Points { .. })).await;
+    let Event::Points { list, .. } = e else {
+        unreachable!()
+    };
+    let back = Command::Rewind {
+        at: list[1].id.clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    f.client.command(&main, &back).await.unwrap();
+    let e = f.own(&main, |e| matches!(e, Event::Moved { .. })).await;
+    let Event::Moved { to, .. } = e else {
+        unreachable!()
+    };
+    f.open(&w, &to).await;
+    f.own(&to, |e| matches!(e, Event::Ready { .. })).await;
+    f.client.command(&to, &rule(false)).await.unwrap();
+    f.own(&child, holds).await;
+}

@@ -80,6 +80,8 @@ pub enum Word {
     Says { text: String },
     /// What the session that it is a chat beside lets happen now.
     Bounds(Bounds),
+    /// What those that handed it off forbid or ask about by now.
+    Above(Vec<Rule>),
     /// The user turned MCP servers on or off elsewhere.
     Servers,
     /// The user goes on by itself with this session, which worked for it.

@@ -43,6 +43,14 @@ pub(crate) fn left_to(home: &Path, id: &str) -> Vec<String> {
     next.keys().filter(to).map(|s| (*s).to_owned()).collect()
 }
 
+/// Where each session that was left by a rewind goes on.
+pub(crate) fn goes_on(home: &Path) -> HashMap<String, String> {
+    let all = list_sessions(home);
+    let next = left_for(&all);
+    let to = |s: &&str| Some(((*s).to_owned(), goes_on_in(&next, s)?.to_owned()));
+    next.keys().filter_map(to).collect()
+}
+
 /// The saved sessions and what is kept about each.
 struct Tree {
     all: Vec<(SessionInfo, About)>,

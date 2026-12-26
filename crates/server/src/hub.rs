@@ -465,10 +465,13 @@ impl Hub {
                 Want::Errand(e) => self.reach(&session, *e),
                 Want::Gone { session } => self.is_let_go(&session),
                 Want::Bounds(b) => {
-                    if let Some(l) = self.live.get_mut(&session) {
-                        l.bounds = b;
-                    }
+                    let l = self.live.get_mut(&session);
+                    let was = l.map(|l| std::mem::replace(&mut l.bounds, b));
                     self.hold_beside(&session);
+                    let now = self.live.get(&session).map(|l| &l.bounds.rules);
+                    if was.as_ref().map(|b| &b.rules) != now {
+                        self.hold_handed(None);
+                    }
                 }
             },
             Note::Shell { id } => self.shell_wrote(&id),
@@ -1428,6 +1431,7 @@ impl Hub {
         l.bounds = bounds;
         self.live.insert(session.clone(), l);
         self.hold_beside(&session);
+        self.hold_handed(Some(&session));
         self.know_reviews(&session);
         self.look_for_reviews(&session, false, Vec::new());
         let (notes, id) = (self.notes.clone(), session.clone());

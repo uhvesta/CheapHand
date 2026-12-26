@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cheaphand_protocol::{Event, Happened};
+use cheaphand_protocol::{Event, Happened, Rule, Verdict};
 use tokio::time::timeout;
 
 use super::subs::Sub;
@@ -55,6 +55,18 @@ pub(super) fn makers(home: &Path, origin: &Origin) -> Vec<SessionInfo> {
         }
     }
     out
+}
+
+/// What is forbidden in a session, or asked about, is so in what it handed off, also where that came
+/// later. These are such rules for one that came about like this. `now` knows those of open sessions.
+pub fn rules_above(
+    home: &Path,
+    origin: &Origin,
+    now: impl Fn(&str) -> Option<Vec<Rule>>,
+) -> Vec<Rule> {
+    let all = makers(home, origin);
+    let all = all.into_iter().flat_map(|m| now(&m.id).unwrap_or(m.rules));
+    all.filter(|r| r.verdict != Verdict::Allow).collect()
 }
 
 impl Engine {

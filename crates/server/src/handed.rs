@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use cheaphand_core::{
-    Errand, HANDED, Start, Word, conversation_path, load_about, load_session, sends_of, take_away,
-    why_kept, with_handed,
+    Errand, HANDED, Start, Word, conversation_path, load_about, load_session, rules_above,
+    sends_of, take_away, why_kept, with_handed,
 };
 use cheaphand_protocol::{Command, Event, Happened, RpcError, Verdict};
 use tokio::sync::mpsc;
@@ -373,6 +373,32 @@ impl Hub {
             ..Start::default()
         })?;
         Ok(())
+    }
+
+    /// Tells open sessions that others handed off what those forbid or ask about by now: all of
+    /// them, or only this one.
+    pub(crate) fn hold_handed(&self, only: Option<&str>) {
+        let home = &self.s.home;
+        let own = |l: &Live| l.made && l.beside.is_none() && l.handed.is_none();
+        let all = self.live.iter();
+        let all = all.filter(|(id, l)| own(l) && only.is_none_or(|o| o == *id));
+        let all = all.filter_map(|(id, l)| Some((l, load_session(home, id)?.origin)));
+        let all: Vec<_> = all.filter(|(_, o)| o.how == HANDED).collect();
+        if all.is_empty() {
+            return;
+        }
+        // After a rewind the one that handed it off is another session.
+        let on = tree::goes_on(home);
+        let now = |id: &str| {
+            let to = on.get(id);
+            let b = self.bounds_of(to.map_or(id, String::as_str));
+            b.map(|b| b.rules.clone())
+                .or_else(|| Some(load_session(home, to?)?.rules))
+        };
+        for (l, origin) in all {
+            // One that has ended does nothing.
+            let _ = l.words.send(Word::Above(rules_above(home, &origin, now)));
+        }
     }
 
     /// Which open sessions can't be put away now.

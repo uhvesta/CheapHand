@@ -425,8 +425,12 @@ impl Core {
                 Some(r) if r.keep == Keep::Session => {}
                 Some(r) => fx.keep.push((r, true)),
                 None if self.rules.is_above(verdict, rule) => {
+                    let whose = match self.most {
+                        Some(_) => "this chat is beside",
+                        None => "handed this one off",
+                    };
                     return fx.note(format!(
-                        "{rule} is a rule of the session that this chat is beside. Lift it there."
+                        "{rule} is a rule of the session that {whose}. Lift it there."
                     ));
                 }
                 None => return fx.note(format!("There is no such rule: {rule}")),
@@ -463,6 +467,17 @@ impl Core {
             permissions: self.permissions,
             plan: self.mode == AgentMode::Plan,
             rules,
+        }
+    }
+
+    /// Goes by what those that handed it off forbid or ask about by now.
+    pub fn goes_by(&mut self, above: &[Rule], fx: &mut Fx) {
+        let was = self.rules.list();
+        self.rules.hold(above);
+        let list = self.rules.list();
+        if list != was {
+            fx.events.push(Event::Rules { list });
+            self.judge_again(fx);
         }
     }
 
