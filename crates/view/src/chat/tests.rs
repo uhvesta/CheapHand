@@ -1103,6 +1103,24 @@ fn the_way_back_from_a_copy_goes_to_what_was_forked() {
 }
 
 #[test]
+fn where_a_session_comes_from_is_said_in_a_sentence() {
+    let t = T::new();
+    let of = |how: &str| {
+        t.0.about_session(&SessionEntry {
+            how: how.into(),
+            at: "Take it off …".into(),
+            ago: 60_000,
+            ..SessionEntry::default()
+        })
+    };
+    assert!(of("fork").starts_with("Fork, "), "{}", of("fork"));
+    let rewound = of("rewind");
+    assert!(rewound.starts_with("Rewound, "), "{rewound}");
+    assert!(rewound.contains(", before: Take it off."), "{rewound}");
+    assert!(of("agent").starts_with("Begun by an agent, "));
+}
+
+#[test]
 fn a_rewind_that_another_front_end_asked_for_changes_nothing_here() {
     let mut t = T::new();
     t.on(Event::Moved {

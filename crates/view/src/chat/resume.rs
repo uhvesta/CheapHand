@@ -8,6 +8,7 @@ use super::ask::{Ask, host_name, origin_of};
 use super::{Chat, Effect};
 use crate::intents::is_through;
 use crate::menu::{Item, Menu, OURS, Row, THIS_FOLDER, is_id};
+use crate::settings::capital;
 
 /// How much of an id is told where there is no room for all of it.
 const TOLD: usize = 8;
@@ -138,7 +139,7 @@ impl Chat {
     }
 
     /// What there is to say of the chosen session under the table.
-    fn about_session(&self, s: &SessionEntry) -> String {
+    pub(super) fn about_session(&self, s: &SessionEntry) -> String {
         let mut said = Vec::new();
         if !s.cant.is_empty() {
             said.push(s.cant.clone());
@@ -148,7 +149,8 @@ impl Chat {
                 s.kept_by
             ));
         } else if !s.how.is_empty() {
-            said.push(format!("This is a {}.", origin_of(s)));
+            let from = capital(&origin_of(s));
+            said.push(format!("{}.", from.trim_end_matches([' ', '…', '.'])));
         }
         if !s.host.is_empty() && s.cant.is_empty() {
             said.push(format!(
