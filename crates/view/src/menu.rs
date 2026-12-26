@@ -660,8 +660,10 @@ impl Menu {
         } else {
             "picks"
         };
+        // With nothing in it there is nothing to pick.
+        let some = !self.shown().is_empty();
         if let Some(t) = &self.table {
-            out.push(("Enter", does));
+            out.extend(some.then_some(("Enter", does)));
             out.push(("\u{2190} \u{2192}", "source"));
             out.push((
                 "Tab",
@@ -675,7 +677,7 @@ impl Menu {
             out.push(self.escapes());
             return out;
         }
-        out.push(("Enter", does));
+        out.extend(some.then_some(("Enter", does)));
         if self.works && self.chosen().is_some_and(|i| !i.plain) {
             out.push(("x", "stops it"));
         }
@@ -684,6 +686,15 @@ impl Menu {
         }
         out.push(self.escapes());
         out
+    }
+
+    /// What stands there while no line does.
+    pub fn says_empty(&self) -> &'static str {
+        if self.items.is_empty() {
+            "There are none yet."
+        } else {
+            "Nothing fits."
+        }
     }
 
     const fn escapes(&self) -> (&'static str, &'static str) {

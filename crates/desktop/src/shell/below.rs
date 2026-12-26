@@ -502,7 +502,7 @@ impl Shell {
                         .py_1()
                         .text_size(px(13.))
                         .text_color(l.faint)
-                        .child("Nothing fits."),
+                        .child(m.says_empty()),
                 )
             })
             // A table stays as high as it is from line to line.

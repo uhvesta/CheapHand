@@ -489,6 +489,11 @@ mod tests {
     #[test]
     fn what_can_be_done_goes_by_what_is_wrong() {
         let mut m = Machines::default();
+        let none = m.menu("", Path::new("/nowhere"));
+        assert_eq!(
+            (none.says_empty(), none.keys()),
+            ("There are none yet.", vec![("Esc", "closes")])
+        );
         up(&mut m, "box");
         let labels = |m: &Machines| {
             let menu = m.menu_of("box").unwrap();

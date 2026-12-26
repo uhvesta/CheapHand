@@ -759,7 +759,8 @@ fn list(m: &Menu, about: Option<&str>, width: usize, room: usize) -> Panel {
     mark_more(&mut lines, from > 0, more, width);
     p.lines.extend(lines);
     if items.is_empty() && !writes {
-        p.lines.push(Line::of("  Nothing fits.", QUIET));
+        p.lines
+            .push(Line::of(format!("  {}", m.says_empty()), QUIET));
     }
     for h in &mut p.hits {
         if matches!(h.what, Target::Level(_) | Target::Size(_)) {
