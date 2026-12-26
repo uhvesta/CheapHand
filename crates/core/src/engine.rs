@@ -879,23 +879,20 @@ impl Engine {
                     let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
                     intent_skill(file, &args, self.core.item())
                 } else {
-                    let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
+                    let prompts = &self.kit.prompts;
+                    if let Some(p) = prompts.iter().find(|p| p.name == name) {
+                        p.fill(&args)
+                    } else if let Some(s) = self.kit.skills.iter().find(|s| s.name == name) {
+                        let text = format!("Use the {name} skill ({}). {args}", s.path.display());
+                        text.trim_end().to_owned()
+                    } else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));
-                    };
-                    p.fill(&args)
+                    }
                 };
                 self.know_images(&text);
                 let shown = format!("/{name} {args}").trim_end().to_owned();
-                self.with_core(|c, now, fx| {
-                    c.command(Command::Prompt { text, queue: false }, now, fx);
-                    // The user sees what they typed.
-                    for e in &mut fx.events {
-                        if let Event::User { text } = e {
-                            text.clone_from(&shown);
-                        }
-                    }
-                })
-                .await;
+                self.with_core(|c, now, fx| c.run(text, shown, now, fx))
+                    .await;
             }
             Command::Answer {
                 id,
@@ -1228,6 +1225,11 @@ impl Engine {
             self.save();
         }
         self.ended |= mine && stopped;
+        if mine {
+            for c in fx.commands {
+                Box::pin(self.command(c)).await;
+            }
+        }
     }
 
     fn save(&mut self) {
@@ -1298,6 +1300,11 @@ impl Engine {
             } else {
                 asked.await
             };
+            // What the runtime told before it answered comes by another way, and has to be known
+            // first, or a message that just went in would go in again.
+            if matches!(c.ask, Ask::Pending(_)) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
             let _ = inbox.send(Inbox::Reply {
                 who,
                 ask: c.ask,

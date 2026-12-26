@@ -186,7 +186,7 @@ impl Core {
         // The runtime answers these with another request, and says nothing of what that took.
         let what = match ask {
             Ask::GoalCheck => Some(For::Checks),
-            Ask::PillWords | Ask::PillDraft => Some(For::Compacting),
+            Ask::PillWords(_) | Ask::PillDraft => Some(For::Compacting),
             Ask::Aside { .. } => Some(For::Talk),
             _ => None,
         };
@@ -252,11 +252,12 @@ impl Core {
                 list.sort_by(|a, b| b.name.cmp(&a.name));
                 fx.events.push(Event::Quota { list });
             }
-            Ask::Model { id, effort } => {
+            Ask::Model { id, effort, waited } => {
                 self.model_asked = self.model_asked.saturating_sub(1);
                 if r.flag("deferred") {
                     self.next_effort = effort;
-                    return fx.note(format!("The model changes to {id} once this turn is over."));
+                    fx.note(format!("The model changes to {id} once this turn is over."));
+                    return self.serve(now, fx);
                 }
                 let now_used = plain_model(r.text("modelId"));
                 self.model = if now_used.is_empty() || tier_of(&id).0 == now_used {
@@ -268,9 +269,15 @@ impl Core {
                 fx.events.push(Event::ModelChanged {
                     id: self.model.clone(),
                     effort: self.effort.clone(),
+                    waited,
                 });
-                // It may hold less than the conversation has by now.
-                if !self.suit(fx) && !self.items.is_empty() {
+                if self.suit(fx) {
+                    return;
+                }
+                if self.items.is_empty() {
+                    self.serve(now, fx);
+                } else {
+                    // It may hold less than the conversation has by now.
                     self.ask_room(false, fx);
                 }
             }
@@ -344,7 +351,11 @@ impl Core {
                 });
             }
             Ask::PillKeep(want) => self.keep_pill(r, &want, now, fx),
-            Ask::PillWords => self.pill_words(r.text("answer"), now, fx),
+            Ask::PillWords(n) => self.pill_words(n, r.text("answer"), now, fx),
+            Ask::Give { id } => self.is_given(id, Ok(r.text("messageId")), now, fx),
+            Ask::Append { id } => self.is_added(id, r.flag("updated"), now, fx),
+            Ask::Withdraw { id } => self.is_withdrawn(id, r, now, fx),
+            Ask::Pending(no) => self.pending(no, r, now, fx),
             Ask::PillDraft => fx.events.push(Event::Draft {
                 text: r.text("answer").trim().to_owned(),
             }),
@@ -416,9 +427,15 @@ impl Core {
                 self.failed = true;
                 self.turn_over(false, now, fx);
             }
-            Ask::PillKeep(_) | Ask::PillWords | Ask::PillBack { .. } => {
+            Ask::PillWords(n) if n != self.pill_no => {}
+            Ask::PillKeep(_) | Ask::PillWords(_) | Ask::PillBack { .. } => {
                 self.not_compacted(why, now, fx)
             }
+            Ask::Give { id } => self.is_given(id, Err(why), now, fx),
+            Ask::Append { id } => self.is_added(id, false, now, fx),
+            Ask::Withdraw { id } => self.is_withdrawn(id, &Value::Null, now, fx),
+            // Then it has nothing, as far as that can be known.
+            Ask::Pending(no) => self.pending(no, &Value::Null, now, fx),
             Ask::Compact | Ask::SwapCompact => self.summarized(Err(why), now, fx),
             Ask::Tools { show } => self.room(show, fx),
             Ask::Room { show: true } => fx.error(why),
@@ -432,6 +449,7 @@ impl Core {
             Ask::GoalCheck => self.goal_checked(Err(why), now, fx),
             Ask::Model { id, .. } => {
                 self.model_asked = self.model_asked.saturating_sub(1);
+                let at = now;
                 let now = if self.model.is_empty() {
                     "This session stays as it was.".to_owned()
                 } else {
@@ -442,6 +460,7 @@ impl Core {
                 } else {
                     format!("{} {now}", stopped(&friendly(why)))
                 });
+                self.serve(at, fx);
             }
             Ask::Models => fx.events.push(Event::Models {
                 list: Vec::new(),

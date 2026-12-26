@@ -456,10 +456,8 @@ impl Core {
         match kind {
             "user.message" => {
                 let text = data.text("content");
-                let before = self.steered.len();
                 self.steered.retain(|p| !text.contains(p.as_str()));
-                let read = before - self.steered.len();
-                fx.events.extend((0..read).map(|_| Event::Heard));
+                self.reads(data, now, fx);
             }
             "model.call_failure" => {
                 let broke = data.text("transportErrorKind").to_owned();
@@ -474,7 +472,10 @@ impl Core {
             "assistant.reasoning_delta" => fx.events.push(Event::Thinking {
                 text: data.text("deltaContent").to_owned(),
             }),
-            "assistant.message" => self.answered(data.text("content"), fx),
+            "assistant.message" => {
+                self.unanswered = false;
+                self.answered(data.text("content"), fx);
+            }
             "tool.execution_start" => {
                 self.open_calls.push(data.text("toolCallId").to_owned());
                 fx.events.push(tool_start(data));
@@ -501,10 +502,7 @@ impl Core {
             }
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
-                let steered = std::mem::take(&mut self.steered);
-                if data.flag("aborted") {
-                    self.not_heard(steered, fx);
-                }
+                self.steered.clear();
                 let stopped = data.flag("aborted") && (self.stopping || !self.failed);
                 self.turn_over(stopped, now, fx)
             }
@@ -555,6 +553,7 @@ impl Core {
                     fx.events.push(Event::ModelChanged {
                         id: m,
                         effort: self.effort.clone(),
+                        waited: false,
                     });
                 }
             }

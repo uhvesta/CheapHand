@@ -7,6 +7,8 @@ use crate::between::conversation_path;
 use crate::mcp::ServersOff;
 use crate::runtime::CantOpen;
 
+mod line;
+
 /// A session with the runtime played by the test.
 struct Play {
     core: Core,
@@ -62,6 +64,10 @@ impl Play {
         self.now += 10;
         let mut fx = Fx::default();
         f(&mut self.core, self.now, &mut fx);
+        // As the engine does it.
+        for c in std::mem::take(&mut fx.commands) {
+            self.core.command(c, self.now, &mut fx);
+        }
         self.events.append(&mut fx.events);
         self.calls.append(&mut fx.calls);
         self.fx = fx;
@@ -102,7 +108,7 @@ impl Play {
         let at = self
             .calls
             .iter()
-            .position(|c| c.ask == Ask::Send)
+            .position(is_send)
             .unwrap_or_else(|| panic!("nothing was sent: {:?}", self.calls));
         self.calls.remove(at).params["prompt"]
             .as_str()
@@ -111,7 +117,7 @@ impl Play {
     }
 
     fn nothing_sent(&self) -> bool {
-        !self.calls.iter().any(|c| c.ask == Ask::Send)
+        !self.calls.iter().any(is_send)
     }
 
     fn call_bash(&mut self, call: &str, command: &str) {
@@ -173,6 +179,11 @@ impl Play {
             json!({"currentTokens": context, "tokenLimit": limit}),
         );
     }
+}
+
+/// A message on its way to the model.
+fn is_send(c: &Outgoing) -> bool {
+    matches!(c.ask, Ask::Send | Ask::Give { .. })
 }
 
 #[test]
@@ -397,7 +408,7 @@ fn a_turn_that_cant_be_written_down_ends_and_retry_goes_on() {
 }
 
 #[test]
-fn a_message_that_a_stop_overtook_goes_along_with_the_next_one() {
+fn a_message_that_a_stop_overtook_stays_and_goes_along_with_the_next_one() {
     let mut p = Play::new(|_| {});
     let stop = |p: &mut Play| {
         p.tell(Command::Abort);
@@ -407,13 +418,20 @@ fn a_message_that_a_stop_overtook_goes_along_with_the_next_one() {
     p.sent();
     p.turn("go");
     p.say("in blue");
-    assert_eq!(p.sent(), "in blue");
+    p.reply(
+        |a| matches!(a, Ask::Give { .. }),
+        json!({"messageId": "m1"}),
+    );
     stop(&mut p);
-    let note = p.last(|e| matches!(e, Event::Note { .. }));
-    assert!(matches!(note, Event::Note { text } if text.contains("goes along")));
+    p.reply(
+        |a| matches!(a, Ask::Pending(_)),
+        json!({"steeringMessages": []}),
+    );
+    let waits = p.last(|e| matches!(e, Event::Queue { .. }));
+    assert!(matches!(waits, Event::Queue { list, held: true } if list[0].text == "in blue"));
     p.say("and now");
-    assert_eq!(p.sent(), "in blue\n\nand now");
-    p.turn("in blue\n\nand now");
+    assert_eq!(p.sent(), "in blue\nand now");
+    p.turn("in blue\nand now");
     // One that the model has isn't told again.
     p.say("faster");
     p.sent();
@@ -538,7 +556,7 @@ fn a_goal_pauses_when_nothing_is_done_any_more_or_the_user_stops_it() {
 }
 
 #[test]
-fn queued_messages_go_out_one_by_one() {
+fn messages_for_the_end_of_the_turn_go_out_together() {
     let mut p = Play::new(|_| {});
     p.say("one");
     p.sent();
@@ -553,11 +571,10 @@ fn queued_messages_go_out_one_by_one() {
     p.say("by the way");
     assert_eq!(p.calls.last().unwrap().params["mode"], "immediate");
     p.sent();
+    p.turn("by the way");
     p.answer("ok");
     assert_eq!(p.calls.last().unwrap().params["mode"], "enqueue");
-    assert_eq!(p.sent(), "two");
-    p.answer("ok");
-    assert_eq!(p.sent(), "three");
+    assert_eq!(p.sent(), "two\nthree");
 }
 
 #[test]
@@ -577,7 +594,7 @@ fn a_summary_is_written_before_the_message_that_would_pass_the_limit() {
     p.usage(100_000, 200_000);
     p.answer("ok");
     p.say("three");
-    assert!(p.nothing_sent() && p.core.busy);
+    assert!(p.nothing_sent() && p.core.compacting);
     kept(&mut p);
     let c = p.calls.iter().find(|c| c.ask == Ask::Compact).unwrap();
     assert_eq!(c.params["customInstructions"], "The numbers.");
@@ -858,7 +875,8 @@ fn scheduled_messages_wait_for_the_turn_and_do_not_pile_up() {
         p.now += 60_000;
         p.act(|c, now, fx| c.timer(now, fx));
     }
-    assert_eq!(p.core.queue.len(), 1);
+    let waits = p.last(|e| matches!(e, Event::Queue { .. }));
+    assert!(matches!(waits, Event::Queue { list, .. } if list.len() == 1 && list[0].comes));
     p.answer("ok");
     assert_eq!(p.sent(), "check");
     let Event::Schedules { list } = p.last(|e| matches!(e, Event::Schedules { .. })).clone() else {

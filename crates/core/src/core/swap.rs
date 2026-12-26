@@ -137,6 +137,10 @@ impl Core {
         self.put = None;
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
+        if std::mem::take(&mut self.given_up) {
+            fx.events.push(Event::Uncompacted);
+            return self.compacted(now, fx);
+        }
         let why = if why.is_empty() {
             String::new()
         } else {
@@ -146,8 +150,20 @@ impl Core {
         self.compacted(now, fx);
     }
 
+    /// The user wants no summary after all. One that is there already goes in.
+    pub(super) fn give_up_summary(&mut self, fx: &mut Fx) {
+        let writes = self.compacting && self.stage == Stage::None;
+        if !writes && self.stage != Stage::Squeezing {
+            return;
+        }
+        self.given_up = true;
+        let params = self.of(json!({}));
+        fx.call("session.history.abortManualCompaction", params, Ask::Other);
+    }
+
     /// Goes on after a summary, whatever came of it.
     pub(super) fn compacted(&mut self, now: u64, fx: &mut Fx) {
+        self.given_up = false;
         self.in_place();
         if self.stage == Stage::Squeezing {
             return self.swapped(now, fx);
@@ -351,9 +367,8 @@ impl Core {
         self.mind_intent();
         // These were dropped with the step that was stopped for this.
         let steered = std::mem::take(&mut self.steered);
-        if self.stopping {
-            self.not_heard(steered, fx);
-        } else {
+        self.take_all_from(fx);
+        if !self.stopping {
             self.parked.splice(0..0, steered);
         }
         if std::mem::take(&mut self.compacting) {
