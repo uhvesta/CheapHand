@@ -135,6 +135,17 @@ fn nothing_shows_until_there_is_an_item() {
         {"title": "Take coupons", "done_when": "a code takes money off", "mark": "ready"},
     ]});
     assert_eq!(changed(&s), want);
+    // The next ones come after it, in the order that they are written in.
+    assert_eq!(s.keys_at(), "Todo");
+    s.press("n");
+    s.write("Two");
+    s.press("enter");
+    s.write("Three");
+    s.press("enter escape");
+    // Esc once for the next one that nothing was written in.
+    let titles: Vec<_> = s.todo().items.into_iter().map(|i| i.title).collect();
+    assert_eq!(titles, ["Take coupons", "Two", "Three"]);
+    assert_eq!((s.keys_at(), s.todo_at()), ("Todo".into(), "Three".into()));
     s.press("escape");
     assert_eq!(s.keys_at(), "Message");
     assert!(s.has_row("Todo"), "there is one now");
@@ -216,6 +227,7 @@ fn it_runs_until_it_is_paused() {
     let (x, y) = s.middle_of("todo-run");
     s.click(x, y);
     assert_eq!(last(&s, "todo.run"), json!({"on": false}));
+    assert_eq!(s.keys_at(), "Todo", "or Enter would press it again");
     assert!(s.todo().pausing);
     s.check("todo-pausing");
     let (x, y) = s.middle_of("todo-needs");

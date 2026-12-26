@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use cheaphand_protocol::{Mark, Progress, Refused, TodoChange, TodoItem, TodoNew, TodoTree};
+use cheaphand_view::todo::TodoWish;
 use serde_json::{Value, json};
 use tca::Effect;
 
@@ -242,6 +243,20 @@ pub enum Todoing {
     PlanIn(u64),
 }
 
+impl From<TodoWish> for Todoing {
+    fn from(w: TodoWish) -> Self {
+        match w {
+            TodoWish::Show => Self::Show(Shows::Tree),
+            TodoWish::Add(title) => Self::Form(Some(Form {
+                title,
+                ..Form::default()
+            })),
+            TodoWish::This(session) => Self::Ask(Purpose::Adopt, session),
+            TodoWish::Propose(session) => Self::Propose(session),
+        }
+    }
+}
+
 /// All that the window knows of the tree.
 #[derive(Default)]
 pub struct Todo {
@@ -256,6 +271,8 @@ pub struct Todo {
     pub writes: Option<u64>,
     pub words: bool,
     pub plans: HashMap<String, Plan>,
+    /// The last number that an item had when one was added, which the keys go to once it is there.
+    adds: Option<u64>,
     /// What was refused, for which there are ways on.
     refused: Option<(Refused, TodoChange)>,
 }
@@ -342,6 +359,11 @@ impl Todo {
         let there: HashSet<u64> = self.tree.items.iter().map(|i| i.id).collect();
         self.folded.retain(|f| there.contains(f));
         self.lay();
+        if let Some(had) = self.adds
+            && let Some(new) = there.iter().max().filter(|n| **n > had)
+        {
+            (self.at, self.adds) = (*new, None);
+        }
         if !there.contains(&self.at) {
             let near = near.unwrap_or(0).min(self.lines.len().saturating_sub(1));
             let line = self.lines.get(near);
@@ -1007,7 +1029,8 @@ impl Desking {
             }
             Todoing::Save { form, more } => {
                 if form.title.trim().is_empty() {
-                    d.todo.form = None;
+                    // Enter in an empty box does nothing, and a press of the button ends it.
+                    d.todo.form.take_if(|_| !more);
                     return Effect::none();
                 }
                 let next = more.then(|| Form {
@@ -1016,6 +1039,9 @@ impl Desking {
                     ..Form::default()
                 });
                 let after = d.todo.at;
+                if form.id == 0 {
+                    d.todo.adds = Some(d.todo.tree.items.iter().map(|i| i.id).max().unwrap_or(0));
+                }
                 let change = form.change(&d.todo.tree, after);
                 d.todo.form = next;
                 return self.change_todo(d, change);

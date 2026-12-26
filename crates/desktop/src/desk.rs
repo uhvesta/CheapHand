@@ -25,7 +25,7 @@ use crate::pair::{Pair, Pairing};
 use crate::screen::Terminal;
 use crate::settings::LOOKS;
 use crate::shells::Typing;
-use crate::todo::{Shows, Todo, Todoing};
+use crate::todo::{Todo, Todoing};
 use crate::tree::{Group, Machine};
 use crate::world::{Link, World};
 
@@ -1898,6 +1898,7 @@ impl Desking {
         let mut machines = Vec::new();
         let mut goes = Vec::new();
         let mut pulls = Vec::new();
+        let mut todos = Vec::new();
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
@@ -1918,10 +1919,7 @@ impl Desking {
                     Wish::PullChanges => pulls.push(Action::PullChanges),
                     Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
-                    Wish::Todo(_) => {
-                        t.chat
-                            .flash("This window doesn't show the list yet. The terminal does.");
-                    }
+                    Wish::Todo(w) => pulls.push(Action::Todo(w.into())),
                 }
             }
         }
@@ -1944,9 +1942,13 @@ impl Desking {
                 match w {
                     Wish::Ask(a) => asks.push((id, host.clone(), a)),
                     Wish::Copy(text) => desktop.copy(text),
+                    Wish::Todo(w) => todos.push(Action::Todo(w.into())),
                     _ => {}
                 }
             }
+        }
+        for a in todos {
+            out.push(self.act(d, a));
         }
         for (id, how) in leaves {
             let gone = d
@@ -2292,12 +2294,6 @@ impl Desking {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
                     d.archive = Some(String::new());
-                    return;
-                }
-                if c.draft().trim() == "/todo" {
-                    c.typed("", 0);
-                    d.in_view_mut().refill += 1;
-                    drop(self.act(d, Action::Todo(Todoing::Show(Shows::Tree))));
                     return;
                 }
                 if c.draft().trim() == "/sub" && c.has_talk() {

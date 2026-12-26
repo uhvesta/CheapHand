@@ -835,12 +835,17 @@ impl Shell {
         let Some(was) = window.focused(cx) else {
             return;
         };
-        let own = [&self.picker, &self.terminal.focus, &self.todo.keys];
+        let own = [&self.picker, &self.terminal.focus];
         let takes = own.iter().any(|f| f.contains_focused(window, cx));
         if takes || window.is_action_available(&SelectAll, cx) {
             return;
         }
-        let shell = self.focus.clone();
+        // On that page the keys are for the tree.
+        let shell = if self.store.with_state(|d| d.todo.shows.is_some()) {
+            self.todo.keys.clone()
+        } else {
+            self.focus.clone()
+        };
         window.defer(cx, move |window, cx| {
             if window.focused(cx) == Some(was) {
                 shell.focus(window, cx);

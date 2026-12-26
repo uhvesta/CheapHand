@@ -356,8 +356,10 @@ impl Shell {
         let form = self.store.with_state(|d| d.todo.form.clone());
         if let Some(form) = form {
             let more = more && form.id == 0;
-            // What is written next begins with nothing.
-            self.todo.filled = None;
+            if more {
+                // What is written next begins with nothing.
+                self.todo.filled = None;
+            }
             let title = title.trim().to_owned();
             let done_when = done_when.trim().to_owned();
             let form = Form {
