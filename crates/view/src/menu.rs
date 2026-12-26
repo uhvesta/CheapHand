@@ -623,7 +623,13 @@ impl Menu {
     /// Sets the size of a line in view, which is the chosen one from now on.
     pub fn set_size(&mut self, at: usize, size: usize) {
         self.at = at;
-        while self.chosen().is_some_and(|i| i.size != size) && size < 2 && self.turn_size() {}
+        let Some(i) = self.chosen().filter(|i| size < i.sizes.len()) else {
+            return;
+        };
+        let pick = i.pick.clone();
+        if let Some(i) = self.items.iter_mut().find(|i| i.pick == pick) {
+            i.size = size;
+        }
     }
 
     /// The keys that do something in it, each with what that is, in the order in which they are
@@ -776,5 +782,24 @@ mod tests {
         m.step(false);
         assert!(m.seek(None) && m.seek(None) && m.seek(None) && m.seek(None) && !m.seek(None));
         assert!(!Menu::new("", Vec::new()).seek(Some('x')));
+    }
+
+    #[test]
+    fn a_size_is_set_though_two_lines_do_the_same() {
+        let one = Item {
+            sizes: vec!["200k".into(), "1m".into()],
+            ..Item::new("m", "", Pick::Model("m".into()))
+        };
+        let other = Item {
+            sizes: vec!["200k".into()],
+            ..Item::new("n", "", Pick::Model("n".into()))
+        };
+        let mut m = Menu::new("Models", vec![one.clone(), one, other]);
+        m.set_size(1, 1);
+        assert_eq!((m.at, m.items()[0].size()), (1, "1m"));
+        m.set_size(0, 0);
+        assert_eq!(m.chosen().unwrap().size(), "200k");
+        m.set_size(2, 1);
+        assert_eq!((m.at, m.chosen().unwrap().size()), (2, "200k"));
     }
 }

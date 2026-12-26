@@ -394,7 +394,7 @@ impl Core {
                     code: String::new(),
                 }),
             },
-            Ask::Stopped(times) => self.is_stopped(r, times, now, fx),
+            Ask::Stopped(turn, times) => self.is_stopped(r, (turn, times), now, fx),
             // What comes of these is told by events.
             Ask::Send => self.was_sent(fx),
             Ask::Compact | Ask::SwapAbort | Ask::SwapCompact | Ask::SwapGo | Ask::Other => {}
@@ -501,7 +501,7 @@ impl Core {
             | Ask::LoginBegin
             | Ask::Aside { .. }
             | Ask::McpLogin { .. } => fx.error(friendly(why)),
-            Ask::Stopped(_) | Ask::GiveUp | Ask::Other => {}
+            Ask::Stopped(..) | Ask::GiveUp | Ask::Other => {}
         }
     }
 }

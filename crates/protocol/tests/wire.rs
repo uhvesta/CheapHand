@@ -184,6 +184,9 @@ fn a_bad_command_says_what_is_wrong() {
         why("answer", json!({"id": "x", "decision": "maybe"}))
             .is_err_and(|e| e.contains("`once`, `always`, `deny`"))
     );
+    // The command is known, and what it is to do later isn't.
+    let later = json!({"line": "/dance", "then": [{"method": "dance"}]});
+    assert!(why("later", later).is_err_and(|e| e.contains("unknown variant `dance`")));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! The command line.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use cheaphand_protocol::{AgentMode, Permissions};
@@ -404,22 +405,23 @@ pub(crate) enum OfIntents {
 }
 
 /// The words of the command line. One that begins like a command and goes on is a message, as in
-/// `cheaphand stop the timer when the page closes`.
-pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
+/// `cheaphand stop the timer when the page closes`. A folder may have a name that isn't UTF-8.
+pub(crate) fn words(argv: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     const ALONE: [&str; 12] = [
         "bridge", "help", "serve", "stop", "login", "setup", "doctor", "sessions", "skills",
         "models", "prompt", "review",
     ];
     let mut out: Vec<_> = argv.into_iter().collect();
-    let two = out.get(1).zip(out.get(2));
+    let word = |n: usize| out.get(n).map(|w| w.to_string_lossy());
+    let two = word(1).zip(word(2));
     const OF_SKILLS: [&str; 6] = ["list", "add", "update", "remove", "on", "off"];
     let own = |a: &str, b: &str| {
         b.starts_with('-')
             || (a == "sessions" && matches!(b, "find" | "read" | "remove" | "archive"))
             || (a == "skills" && OF_SKILLS.contains(&b))
     };
-    if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !own(a, b)) {
-        out.insert(1, "--".to_owned());
+    if two.is_some_and(|(a, b)| ALONE.contains(&&*a) && !own(&a, &b)) {
+        out.insert(1, "--".into());
     }
     out
 }
@@ -431,7 +433,7 @@ mod tests {
     use super::*;
 
     fn parse(line: &str) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(words(line.split(' ').map(str::to_owned)))
+        Cli::try_parse_from(words(line.split(' ').map(OsString::from)))
     }
 
     #[test]

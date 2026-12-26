@@ -143,7 +143,7 @@ fn spare(words: &mut [Word]) {
 }
 
 /// Nesting beyond this isn't written by hand.
-const MOST_DEPTH: usize = 40;
+pub(super) const MOST_DEPTH: usize = 40;
 
 struct Heredoc {
     end: String,

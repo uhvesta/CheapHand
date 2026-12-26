@@ -884,6 +884,7 @@ impl Core {
                 if let Some(s) = self.line.all[at].say_mut() {
                     s.soon = false;
                 }
+                self.give_back_free(fx);
                 self.serve(now, fx);
             }
         }
@@ -1019,8 +1020,8 @@ impl Core {
         let to = self.line.all[at].say().and_then(|s| s.back);
         self.split(at);
         let some = self.line.all[at].say().is_some_and(|s| s.back != to);
-        self.give_back_free(fx);
         let w = self.line.all.remove(at);
+        self.give_back_free(fx);
         let What::Say(s) = w.what else {
             return;
         };

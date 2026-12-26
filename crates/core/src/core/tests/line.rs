@@ -362,6 +362,28 @@ fn what_is_just_going_in_is_neither_added_to_nor_taken_back() {
 }
 
 #[test]
+fn one_that_the_runtime_doesnt_take_goes_back_to_whoever_wants_it() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.say("one");
+    p.tell(Command::TakeBack { id: 0, to: 7 });
+    p.say("two");
+    p.refuse(|a| matches!(a, Ask::Give { .. }), "no");
+    let back = |e: &Event| matches!(e, Event::TakenBack { to: 7, text, .. } if text == "one");
+    assert!(p.events.iter().any(back));
+    p.reply(
+        |a| matches!(a, Ask::Give { .. }),
+        json!({"messageId": "m2"}),
+    );
+    p.event("user.message", json!({"content": "two", "messageId": "m2"}));
+    let said = |t: &str| p.events.contains(&Event::User { text: t.into() });
+    assert!(said("two") && !said("one"));
+    assert!(!p.core.has_line());
+}
+
+#[test]
 fn messages_and_commands_are_done_in_the_order_they_were_said_in() {
     let mut b = Both::new(|_| {});
     b.say("go");

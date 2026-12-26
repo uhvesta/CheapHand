@@ -101,8 +101,8 @@ pub(crate) fn put_out(text: &str) {
 async fn main() -> ExitCode {
     if let Some(at) = std::env::var_os(cheaphand_client::ASKS) {
         // `ssh` started this to ask something, for a window that has no terminal to give.
-        let text = std::env::args().nth(1).unwrap_or_default();
-        return match cheaphand_client::pass_on(at.as_ref(), &text) {
+        let text = std::env::args_os().nth(1).unwrap_or_default();
+        return match cheaphand_client::pass_on(at.as_ref(), &text.to_string_lossy()) {
             Some(answer) => {
                 put!("{}", answer.0);
                 ExitCode::SUCCESS
@@ -110,7 +110,7 @@ async fn main() -> ExitCode {
             None => ExitCode::FAILURE,
         };
     }
-    let cli = Cli::parse_from(words(std::env::args()));
+    let cli = Cli::parse_from(words(std::env::args_os()));
     match run(cli).await {
         Ok(code) => code,
         Err(Stop { code, why }) => {

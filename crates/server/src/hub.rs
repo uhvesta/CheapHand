@@ -103,6 +103,7 @@ pub(crate) enum Note {
     Clear(Clear),
     /// What goes to another machine is in that parcel, or isn't in any.
     Packed {
+        asked: (u64, Value),
         ids: Vec<String>,
         parcel: Option<String>,
     },
@@ -382,7 +383,7 @@ impl Hub {
                 self.look_at_servers();
             }
             Note::Clear(c) => self.clear(c),
-            Note::Packed { ids, parcel } => self.packed(&ids, parcel),
+            Note::Packed { asked, ids, parcel } => self.packed(&asked, &ids, parcel),
             Note::Pull(p) => self.pulled(p),
             Note::Posted { session, ids } => self.posted(&session, &ids),
             // It changed one, which is for all of them.

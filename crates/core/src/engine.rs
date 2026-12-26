@@ -1376,6 +1376,10 @@ impl Engine {
         } else if has(|e| matches!(e, Event::Mode { .. } | Event::Rules { .. })) {
             let _ = self.wants.send(Want::Bounds(self.core.bounds()));
         }
+        // Whoever hears of the copy opens it at once.
+        if let Some(b) = fx.branched.filter(|_| mine) {
+            self.branched(b);
+        }
         for e in fx.events {
             if self.writes.on()
                 && let Event::ToolEnd { .. } = &e
@@ -1458,9 +1462,6 @@ impl Engine {
             }
             if fx.repointed {
                 self.files.recount(self.core.points.len());
-            }
-            if let Some(b) = fx.branched {
-                self.branched(b);
             }
             if idle {
                 self.end_turn();

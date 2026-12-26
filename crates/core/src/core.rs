@@ -111,8 +111,9 @@ pub(crate) enum Ask {
         waited: bool,
     },
     Compact,
-    /// Whether a turn still runs, after it was stopped or this was asked so many times before.
-    Stopped(u8),
+    /// Whether the turn of this number still runs, after it was stopped or this was asked so many
+    /// times before.
+    Stopped(u64, u8),
     /// How full the context is, to know it before the next message or to show it. The runtime can
     /// only tell once the session's tools are in place.
     Tools {
@@ -555,6 +556,11 @@ pub(crate) struct Core {
     /// The runtime works on a turn, or was given one. The session is also busy between two of them.
     running: bool,
     stopping: bool,
+    /// How many turns there were.
+    turns: u64,
+    /// The last turn was taken for over before the runtime told its end, which may still come once
+    /// the next one is on its way.
+    end_comes: bool,
     /// The user stopped it, and nothing was said to it since.
     rests: bool,
     failed: bool,
@@ -1281,6 +1287,7 @@ impl Core {
             return;
         }
         self.busy = true;
+        self.turns += 1;
         self.new_turn = true;
         self.rests = false;
         self.stops_no_more();
@@ -1393,7 +1400,11 @@ impl Core {
     /// Stops the turn once the runtime has what it was given.
     fn stop_turn(&self, fx: &mut Fx) {
         if self.sending == 0 {
-            fx.call("session.abort", self.of(json!({})), Ask::Stopped(0));
+            fx.call(
+                "session.abort",
+                self.of(json!({})),
+                Ask::Stopped(self.turns, 0),
+            );
         }
     }
 
@@ -1406,13 +1417,22 @@ impl Core {
     }
 
     /// The runtime says when a turn that was stopped is over, but not where it had yet to begin.
-    pub(super) fn is_stopped(&mut self, r: &Value, times: u8, now: u64, fx: &mut Fx) {
-        if !self.stopping || !self.running || self.stage != Stage::None {
+    pub(super) fn is_stopped(
+        &mut self,
+        r: &Value,
+        (turn, times): (u64, u8),
+        now: u64,
+        fx: &mut Fx,
+    ) {
+        // It may be late word of a turn that is over.
+        let stops = self.stopping && self.running && turn == self.turns;
+        if !stops || self.stage != Stage::None {
         } else if times < MOST_ASKED {
-            let ask = Ask::Stopped(times + 1);
+            let ask = Ask::Stopped(turn, times + 1);
             fx.call("session.metadata.isProcessing", self.of(json!({})), ask);
         } else if r.get("processing") == Some(&json!(false)) {
             self.never_began(fx);
+            self.end_comes = true;
             self.turn_over(true, now, fx);
         }
     }

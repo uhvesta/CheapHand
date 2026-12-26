@@ -146,6 +146,18 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
         .envs(w.env());
     let o = c.current_dir(w.path("work")).output().await.unwrap();
     assert_eq!(text(&o.stdout), "Read.\n", "{}", text(&o.stderr));
+    // On the command line too.
+    for (args, says) in [
+        ("-C \"$W\" config", "There is no folder"),
+        ("-p \"$W\"", "UTF-8"),
+    ] {
+        let line = format!("W=$(printf 'caf\\351'); {} {args}", program.display());
+        let mut c = Command::new("sh");
+        c.args(["-c", &line]).env_clear().envs(w.env());
+        let o = c.current_dir(w.path("work")).output().await.unwrap();
+        let err = text(&o.stderr);
+        assert!(o.status.code() == Some(2) && err.contains(says), "{err}");
+    }
 }
 
 #[tokio::test]

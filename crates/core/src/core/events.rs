@@ -500,7 +500,8 @@ impl Core {
             "user.message" => {
                 let text = data.text("content");
                 self.steered.retain(|p| !text.contains(p.as_str()));
-                self.begins.take_if(|p| text.contains(p.as_str()));
+                let began = self.begins.take_if(|p| text.contains(p.as_str()));
+                self.end_comes &= began.is_none();
                 self.reads(data, now, fx);
                 self.read.push((id.to_owned(), text.to_owned()));
             }
@@ -512,6 +513,7 @@ impl Core {
                 self.begin(now, fx);
                 self.running = true;
                 self.calls_made += 1;
+                self.end_comes &= self.begins.is_some();
             }
             "assistant.message_delta" => self.delta(data.text("deltaContent"), fx),
             "assistant.reasoning_delta" => fx.events.push(Event::Thinking {
@@ -549,6 +551,11 @@ impl Core {
             }
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
+                // The end of the turn before this one, which is still on its way.
+                let late = std::mem::take(&mut self.end_comes);
+                if late && self.busy && !self.failed && self.calls_made == 0 {
+                    return;
+                }
                 self.steered.clear();
                 // A stop can come before the runtime wrote down what the turn began with.
                 if self.calls_made == 0 && data.flag("aborted") {

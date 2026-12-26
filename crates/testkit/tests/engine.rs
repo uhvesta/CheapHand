@@ -2370,6 +2370,22 @@ async fn the_part_of_an_answer_that_was_stopped_is_kept() {
     assert!(w.model.last("user", None).contains("The first part of it."));
 }
 
+/// Whoever hears of the copy opens it at once, which is on another thread than what makes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_written_down_before_anybody_hears_of_it() {
+    let w = world!(Script::new([says("Noted.")]));
+    let mut s = w.open().await;
+    s.turn("the word is plum").await;
+    for _ in 0..5 {
+        s.tell(Command::Fork { at: String::new() });
+        let Event::Moved { to, .. } = s.until(|e| matches!(e, Event::Moved { .. })).await.event
+        else {
+            unreachable!()
+        };
+        assert!(load_session(&w.path("home"), &to).is_some());
+    }
+}
+
 /// The copy goes on as the session did, also by the instructions that it has for itself.
 #[tokio::test]
 async fn a_fork_keeps_the_instructions_of_its_session() {
