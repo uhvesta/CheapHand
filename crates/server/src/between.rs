@@ -83,15 +83,16 @@ impl Hub {
     }
 
     /// Does what the agent of session `by` wants of another one.
-    pub(crate) fn reach(&mut self, by: &str, e: Errand) {
+    pub(crate) fn reach(&mut self, by: &str, mut e: Errand) {
         let call = e.call.clone();
         if !e.to.is_empty() && self.live.get(&e.to).is_some_and(|l| !l.open()) {
             // It still writes its files.
             return self.held.push((by.to_owned(), e));
         }
-        let done = match (e.to.is_empty(), e.text.trim().is_empty()) {
-            (true, _) => self.begin(by, e),
-            (_, true) => self.read(&e.to).map(|t| (t, None)),
+        let done = match (e.todo.take(), e.to.is_empty(), e.text.trim().is_empty()) {
+            (Some(said), ..) => self.said_of_item(by, said).map(|t| (t, None)),
+            (_, true, _) => self.begin(by, e),
+            (_, _, true) => self.read(&e.to).map(|t| (t, None)),
             _ => self.pass_on(by, e).map(|t| (t, None)),
         };
         let ok = done.is_ok();
@@ -111,7 +112,7 @@ impl Hub {
         }
     }
 
-    fn title_of(&self, id: &str) -> String {
+    pub(crate) fn title_of(&self, id: &str) -> String {
         let live = self.live.get(id).map(Live::title);
         let title = live.filter(|t| !t.is_empty());
         title

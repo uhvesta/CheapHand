@@ -85,6 +85,61 @@ pub fn make_space(home: &Path) -> io::Result<PathBuf> {
     unreachable!("the numbers don't end")
 }
 
+/// Longest name of a folder that is made from a title.
+const MOST_NAME: usize = 40;
+
+/// What a title comes to as the name of a folder, or nothing.
+fn name_of(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.len() >= MOST_NAME {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+/// Makes a folder for an item of the todo tree, named by its title, in the folder of the item above
+/// it if there is one. Those that are `taken` belong to other items, though they may be gone.
+///
+/// # Errors
+/// If there can't be one.
+pub fn make_item_space(
+    home: &Path,
+    above: Option<&Path>,
+    title: &str,
+    taken: impl Fn(&Path) -> bool,
+) -> io::Result<PathBuf> {
+    let name = match (name_of(title), above) {
+        (n, None) if n.is_empty() => return make_space(home),
+        (n, _) if n.is_empty() => "item".to_owned(),
+        (n, _) => n,
+    };
+    let all = above.map_or_else(|| spaces(home), Path::to_owned);
+    fs::create_dir_all(&all)?;
+    for n in 1.. {
+        let at = all.join(if n == 1 {
+            name.clone()
+        } else {
+            format!("{name}-{n}")
+        });
+        if taken(&at) {
+            continue;
+        }
+        match fs::create_dir(&at) {
+            Ok(()) => return Ok(at),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the numbers don't end")
+}
+
 /// The space that `cwd` is, or is in.
 pub fn space_of(home: &Path, cwd: &Path) -> Option<PathBuf> {
     let all = spaces(home);

@@ -147,6 +147,11 @@ impl Live {
         self.busy || self.tasks || self.compacting || !self.own.is_empty() || self.coming
     }
 
+    /// Whether something runs on after its turns.
+    pub fn has_tasks(&self) -> bool {
+        self.tasks
+    }
+
     /// Whether it still takes commands.
     pub fn open(&self) -> bool {
         self.commands.is_some()

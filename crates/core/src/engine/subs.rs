@@ -5,6 +5,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{Engine, ask_only};
+use crate::between::ForItem;
 use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
@@ -82,6 +83,7 @@ impl Engine {
             agents: nests,
             questions: false,
             sessions: false,
+            item: ForItem::Nothing,
             child: true,
             shared_tokens: Vec::new(),
             ..self.core.opts.clone()

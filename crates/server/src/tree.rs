@@ -10,7 +10,7 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
-    pull_of,
+    Why, pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -154,11 +154,34 @@ pub(crate) fn review_of(home: &Path, session: &str, id: u64) -> Option<(String, 
 pub(crate) fn read(home: &Path, id: &str) -> bool {
     let _held = hold();
     let mut a = load_about(home, id);
-    if a.unread == 0 {
+    if a.unread == 0 && a.says.is_none() {
         return false;
     }
-    (a.unread, a.turns) = (0, 0);
+    (a.unread, a.turns, a.says) = (0, 0, None);
     save_about(home, id, &a).is_ok()
+}
+
+/// An agent that worked by itself came to an end there, and nobody saw it.
+pub(crate) fn says(home: &Path, id: &str, why: Why) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    a.says = Some(Box::new(why));
+    // Without it the session only shows as unread.
+    let _ = save_about(home, id, &a);
+}
+
+/// Its user is through with all that it sent for review.
+pub(crate) fn deal(home: &Path, id: &str) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    let mut new = false;
+    for r in a.attachments.iter_mut().filter_map(|a| a.review.as_mut()) {
+        new |= r.dealt < r.sent;
+        r.dealt = r.dealt.max(r.sent);
+    }
+    if new {
+        let _ = save_about(home, id, &a);
+    }
 }
 
 /// Puts a session away with all under it, or brings them back. `busy` are those at work or

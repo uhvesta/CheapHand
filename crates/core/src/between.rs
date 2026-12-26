@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use cheaphand_protocol::{AgentMode, Permissions, Rule};
+use serde_json::Value;
 
 use crate::store::{SessionInfo, list_sessions, session_dir};
 use crate::text::{cut, one_line};
@@ -24,6 +25,19 @@ pub struct Errand {
     pub permissions: Permissions,
     /// The rules of the session that asks which let less happen.
     pub rules: Vec<Rule>,
+    /// In place of all that: what it says of its item of the todo tree, as the model wrote it.
+    pub todo: Option<Value>,
+}
+
+/// What a session is for in the todo tree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ForItem {
+    #[default]
+    Nothing,
+    /// It works on an item.
+    Work,
+    /// An item is planned in it.
+    Plan,
 }
 
 /// What a session hears from others.
