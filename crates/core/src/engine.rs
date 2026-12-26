@@ -528,12 +528,12 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             .cloned()
             .unwrap_or_default(),
     };
-    if beside {
+    let main = beside.then(|| load_session(&c.home, &s.maker).unwrap_or_default());
+    if let Some(main) = &main {
         core.ground.roots.push(session_dir(&c.home, &id));
-        let main = load_session(&c.home, &s.maker).unwrap_or_default();
         core.beside = Some(Beside {
             main: s.maker.clone(),
-            title: main.title,
+            title: main.title.clone(),
             intent: s.side == "intent" && !planning,
             brief: s.brief,
         });
@@ -565,6 +565,11 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
                 .add(verdict, rule, Keep::Session)
                 .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
         }
+    }
+    // What is forbidden in a session, or asked about, is so in the chats beside it too.
+    let main = main.iter().flat_map(|m| &m.rules);
+    for r in main.filter(|r| r.verdict != Verdict::Allow) {
+        let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
     }
     // What was allowed for this session holds as long as there is this session.
     for r in &old.rules {

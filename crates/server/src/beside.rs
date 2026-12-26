@@ -98,12 +98,13 @@ impl Hub {
             o.resume = id;
             return Ok(o);
         }
-        if let Some(s) = saved {
-            // As much runs without asking as in the session, unless something else is wanted.
-            o.permissions = o.permissions.or(s.permissions);
-            if o.like_model.is_empty() {
-                (o.like_model, o.like_effort) = (s.model, s.effort);
-            }
+        // As much runs without asking as in the session, unless something else is wanted. One in which
+        // nothing was said yet isn't written down.
+        let live = main.and_then(crate::live::Live::permissions);
+        let known = saved.as_ref().and_then(|s| s.permissions);
+        o.permissions = o.permissions.or(live).or(known);
+        if let Some(s) = saved.filter(|_| o.like_model.is_empty()) {
+            (o.like_model, o.like_effort) = (s.model, s.effort);
         }
         if o.cwd.is_empty() {
             o.parent.clone_from(&o.beside);

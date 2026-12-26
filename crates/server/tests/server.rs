@@ -6,7 +6,7 @@ use std::time::Duration;
 use cheaphand_client::{Client, Events, NoServer, Place, connect, join};
 use cheaphand_protocol::{
     Command, Decision, Event, Happened, IntentState, IntentTo, Keep, OpenSession, PROTOCOL,
-    Permissions, RpcError, socket_path,
+    Permissions, RpcError, Verdict, socket_path,
 };
 use cheaphand_server::{Serving, serve, serve_in};
 use cheaphand_testkit::{Script, World, bash, call, says};
@@ -1455,6 +1455,56 @@ fn requests(r: &Rig, with: &str) -> Vec<String> {
 }
 
 const SIDE: &str = "This is a chat beside";
+
+/// What the user forbids in the session doesn't run by way of a chat beside it.
+#[tokio::test]
+async fn a_chat_beside_a_session_may_do_no_more_than_it() {
+    let script = Script::new([says("Hello.")]).when(SIDE, [bash("touch made"), says("Tried.")]);
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.w.set("permissions", json!("all"));
+    let mut f = r.front().await;
+    let main = f.client.open(&r.new_session()).await.unwrap().session;
+    f.ready().await;
+    let is = |p| move |e: &Event| matches!(e, Event::Mode { permissions, .. } if *permissions == p);
+    let mode = Command::Permissions {
+        mode: Permissions::Ask,
+    };
+    f.client.command(&main, &mode).await.unwrap();
+    f.until(is(Permissions::Ask)).await;
+    // Nothing was said there yet, so no file tells of it.
+    let o = f.client.open(&beside(&r, &main, "side")).await.unwrap();
+    let (_, ready) = f.until(|e| matches!(e, Event::Ready { .. })).await;
+    let asks_first = |e: &Event| matches!(e, Event::Ready { permissions, .. } if *permissions == Permissions::Ask);
+    assert!(asks_first(&ready), "{ready:?}");
+    f.client.leave(&o.session).await.unwrap();
+
+    let mode = Command::Permissions {
+        mode: Permissions::All,
+    };
+    f.client.command(&main, &mode).await.unwrap();
+    f.say(&main, "hi").await;
+    f.idle().await;
+    let deny = Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "bash(touch:*)".into(),
+        keep: Keep::Session,
+        remove: false,
+    };
+    f.client.command(&main, &deny).await.unwrap();
+    f.until(|e| matches!(e, Event::Rules { .. })).await;
+    let new = OpenSession {
+        anew: true,
+        ..beside(&r, &main, "side")
+    };
+    let o = f.client.open(&new).await.unwrap();
+    f.ready().await;
+    f.say(&o.session, "make it").await;
+    assert_eq!(f.idle().await, o.session);
+    assert!(!r.w.path("work/made").exists());
+    r.end(&f).await;
+}
 
 #[tokio::test]
 async fn a_chat_beside_a_session_reads_it_and_leaves_it_alone() {
