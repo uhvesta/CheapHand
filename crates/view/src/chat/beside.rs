@@ -12,8 +12,8 @@ use crate::menu::{Item, Menu, Pick};
 
 /// Commands that a chat beside a session has no use for.
 pub(super) const OF_A_SESSION: &[&str] = &[
-    "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "intent",
-    "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "todo", "inbox",
+    "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "move",
+    "intent", "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "todo", "inbox",
 ];
 
 impl Chat {

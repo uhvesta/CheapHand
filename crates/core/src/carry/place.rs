@@ -7,7 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use cheaphand_protocol::{How, Needs, Parcel, Permissions, Placed, Room, RoomRoot, Verdict};
-use cheaphand_text::{count, tilde};
+use cheaphand_text::{bytes, tilde};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -102,9 +102,9 @@ pub fn begin_part(home: &Path, p: &Parcel) -> Result<u64, String> {
         if free < p.bytes.saturating_mul(2) {
             let _ = fs::remove_dir_all(&dir);
             return Err(format!(
-                "It takes {} bytes, and the disk there has {} left",
-                count(p.bytes.saturating_mul(2)),
-                count(free)
+                "It takes {}, and the disk there has {} left",
+                bytes(p.bytes.saturating_mul(2)),
+                bytes(free)
             ));
         }
     }

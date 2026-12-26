@@ -7,7 +7,7 @@ use std::path::Path;
 
 use cheaphand_client::{Asked, Asking, Fleet, Host, Hush, Need, News, Place, Question, ssh_names};
 use cheaphand_protocol::{SessionEntry, SessionList};
-use cheaphand_view::{HERE, Item, MachineWish, Menu, Pick};
+use cheaphand_view::{HERE, Item, MachineWish, Menu, Pick, Target};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
@@ -170,6 +170,18 @@ impl Machines {
         json!({"key": KEY, "value": all.join(", ")})
     }
 
+    /// Where a session of the machine `on` can be moved to.
+    pub fn targets(&self, on: &str) -> Vec<Target> {
+        let of = |m: &Machine| Target {
+            name: m.name.clone(),
+            short: short(&m.name),
+            why: (!m.up).then(|| m.why.clone()),
+        };
+        let own = (!on.is_empty()).then(Target::default);
+        let all = self.all.iter().filter(|m| m.name != on);
+        all.map(of).chain(own).collect()
+    }
+
     /// The user wants it to be reached now.
     pub fn want(&mut self, name: &str) {
         if let Some(m) = self.all.iter_mut().find(|m| m.name == name) {
@@ -216,6 +228,11 @@ impl Machines {
                 };
                 let theirs = answer.and_then(list).map_or(known, |l| l.sessions);
                 for mut s in theirs {
+                    // Of one that was moved the live one counts.
+                    let stayed = |o: &SessionEntry| o.id == s.id && o.about.went.is_some();
+                    if s.about.went.is_none() {
+                        all.retain(|o| !stayed(o));
+                    }
                     if !s.left && !all.iter().any(|o| o.id == s.id) {
                         s.host = if name.is_empty() { HERE } else { &name }.to_owned();
                         all.push(s);

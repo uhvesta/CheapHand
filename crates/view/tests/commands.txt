@@ -1,5 +1,5 @@
 /help
-    new, after two turns, while it works, while it asks, forked, rewound: [Keys and commands: 65 lines, /help]
+    new, after two turns, while it works, while it asks, forked, rewound: [Keys and commands: 66 lines, /help]
     side, intent: [Keys and commands: 46 lines, /help]
     helper: [Keys and commands: 45 lines, /help]
 /model
@@ -273,6 +273,12 @@
 /machine me@box
     new, after two turns, while it works, while it asks, forked, rewound: machines: Show("me@box")
     side, intent, helper: (/machine is for a session, and this is a chat beside one.)
+/move box
+    new, after two turns, while it works, while it asks, forked, rewound: moves: Where { session: "this one", words: "box" }
+    side, intent, helper: (/move is for a session, and this is a chat beside one.)
+/move stop
+    new, after two turns, while it works, while it asks, forked, rewound: (Nothing is on its way.)
+    side, intent, helper: (/move is for a session, and this is a chat beside one.)
 /unread
     new, after two turns, while it works, while it asks, forked, rewound: (Marked as unread, until you come back to it.)
     side, intent, helper: (/unread is for a session, and this is a chat beside one.)

@@ -2,7 +2,7 @@
 
 use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
-use crate::{Ask, KindPick};
+use crate::{Ask, CarryPick, KindPick};
 
 /// What picking a line does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub enum Pick {
     },
     /// Something about the other machines.
     Machine(MachineWish),
+    /// Something about moving a session to one of them.
+    Carry(CarryPick),
     /// A session about this pull request.
     Pull(String),
     /// A change that the agent sent for review.

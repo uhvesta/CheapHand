@@ -229,11 +229,24 @@ The window is here, and the session is on `box`: the files, the commands (`!` to
 
 `/machine me@box` adds a machine to the list, in the terminal and in the desktop window, where Ctrl-K and "Add a machine" do the same. It offers the names in your `~/.ssh/config`, and writes nothing there. From then on its sessions stand among those of this computer, with its name beside them: in the desktop's tree, and in `/resume` in the terminal, where the window goes over to the machine of the session you pick. `/machine` alone shows them all, and what can be done with each. The list is the setting `machines` of this computer.
 
-- **Everything of a session is on its machine**: its files, commands, terminals and changes, and those nested under it. A question for you says which machine it is about. A session doesn't move from one machine to another.
+- **Everything of a session is on its machine**: its files, commands, terminals and changes, and those nested under it. A question for you says which machine it is about. [It can move](#moving-a-session).
 - **`ssh` asks you, and nobody else.** Whether a new machine is the right one, a passphrase or a password: the window shows the question in the words of `ssh` and passes on what you answer. It is kept nowhere. This only happens after you add a machine or ask to sign in; on its own, cheaphand only uses what works without a question.
 - **One that is away** keeps its sessions in the list, as they were last seen, and is tried again with longer and longer pauses. What you say in an open session goes there once it is back. Where cheaphand or the runtime is missing there, or is too old, the window says so and offers to put it there.
 
 Servers don't know of each other: only your window connects them.
+
+### Moving a session
+
+`/move box` takes the session you are in to `box`, and `/move here` takes it back to this computer. It goes between any two machines on the list. In the desktop window you can also drag a session onto a machine in the tree, or choose "Move to another machine" from its menu. You see first what goes, where to, and what would be missing there, and nothing happens before you agree.
+
+- **What goes:** the whole conversation, so that the agent goes on where it was, with the title, model, mode, intent, summaries, links, attachments, comments and rewind points; and the sessions under it and the chats beside it. "Only this session" leaves those under it.
+- **The code goes as it stands:** the branch, commits that you haven't pushed, what is staged and what isn't, new files. It goes from your one machine to the other, and nothing is pushed to any remote. If the repository is on the other machine already, only what is missing is sent.
+- **Nothing there is overwritten.** Where the folder there has changes or commits of its own, the session gets one beside it, such as `shop-work`, and says so. A folder that is clean, or as the session left it, is used again.
+- **What stays until you say otherwise:** files that Git ignores, and those that keys are kept in, such as `.env`. You see their names and mark the ones that are to go. Dependencies and build output that the project's tools make are left out.
+- **What never goes:** sign-ins, tokens, settings, and what you had allowed for good: the other machine asks again. Commands in the background and scheduled messages end. Stashes, and branches that the session isn't on, stay.
+- **It is safe to break off.** The session here stays as it is until the other machine has all of it and has checked it. A cut connection is waited out and goes on where it was, and `/move stop` leaves everything as before. Once it has arrived, the one that stayed is in the archive and says where it went. It isn't deleted, and it can't be gone on with by accident.
+
+A session that is at work moves once its turn is over, or you stop the turn. One that works in your home directory itself moves without files. Both machines need cheaphand, and the one it goes to one that isn't older.
 
 `CHEAPHAND_SSH` names another `ssh`, or gives it options, as in `CHEAPHAND_SSH="ssh -i ~/.ssh/work"`. On a machine that ends all you started when you sign out, `loginctl enable-linger` lets a turn go on without you.
 

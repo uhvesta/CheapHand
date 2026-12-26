@@ -31,5 +31,6 @@ pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lin
 pub use spending::{Spent, Table, turn_line};
 
 pub use chat::ask::Ask;
+pub use chat::carry::{CarryPick, CarryWish, Target};
 pub use chat::kinds::{KindPick, KindWish, kind_called, kind_where};
 pub use chat::questions::{Asked, Choice, Subject};

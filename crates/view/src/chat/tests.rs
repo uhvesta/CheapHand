@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 
 mod beside;
+mod carry;
 mod pasted;
 
 const S: &str = "s1";
