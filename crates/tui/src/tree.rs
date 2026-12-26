@@ -8,7 +8,9 @@ use cheaphand_protocol::{
     SessionList, Stage, Waiting, Why, WhyKind,
 };
 use cheaphand_text::plural;
-use cheaphand_view::intents::{AT_ONCE, IntentAsk, Row, Tree, Wish, run_line, title_of};
+use cheaphand_view::intents::{
+    AT_ONCE, IntentAsk, Row, Tree, Wish, is_through, run_line, title_of,
+};
 use cheaphand_view::{Ask, Chat, Effect};
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -146,8 +148,8 @@ pub(crate) struct Planner {
     cut: bool,
     /// What the keys are about, and since when that is in view.
     seen: Seen,
-    /// The next `x` puts this session away.
-    sure: Option<String>,
+    /// The next `x` puts this session away, and stops what is at work there if that was said too.
+    sure: Option<(String, bool)>,
     /// All keys show.
     all_keys: bool,
     /// Ctrl-X was pressed, and the next key says what for.
@@ -978,17 +980,27 @@ impl Planner {
         s.is_some_and(|s| s.working || s.asks)
     }
 
-    /// Puts the chosen session away. That is asked once where something is at work.
-    fn archive(&mut self, sure: bool) {
-        let Some(id) = self.chosen().map(|i| i.id.clone()) else {
-            return;
-        };
+    /// Puts a session away. That is asked once where others go with it, and where something is at
+    /// work; `sure` is there if it was asked, and says whether about that.
+    fn archive(&mut self, id: String, sure: Option<bool>) {
         if id == self.main {
             return self.say("You are in this session. /archive there puts it away.");
         }
+        let shows = |i: &&String| {
+            let i = self.tree.all.get(i).filter(|i| !i.archived);
+            i.is_some_and(|i| !i.plain || !self.tree.session(&i.id).is_some_and(is_through))
+        };
+        let under = self.tree.all.family(&id)[1..].iter().filter(shows).count();
+        if under > 0 && sure.is_none() {
+            let under = plural(under, "session");
+            self.say(format!("x again puts it away, with {under} under it."));
+            self.at_chat &= self.view != View::Intent;
+            self.sure = Some((id, false));
+            return;
+        }
         self.out.push(Want::Ask(To::Archive {
             session: id,
-            force: sure,
+            force: sure == Some(true),
         }));
     }
 
@@ -1007,7 +1019,7 @@ impl Planner {
             if self.at_chat && self.view == View::Intent {
                 self.at_chat = false;
             }
-            self.sure = Some(session);
+            self.sure = Some((session, true));
             return;
         }
         if self.view == View::Intent && self.of == session {
@@ -1176,7 +1188,7 @@ impl Planner {
 
     /// Does what one of the keys at the foot stands for. `sure` is the session that was asked about
     /// before it was put away.
-    fn act(&mut self, k: KeyCode, sure: Option<String>) {
+    fn act(&mut self, k: KeyCode, sure: Option<(String, bool)>) {
         let id = self.chosen().map(|i| i.id.clone());
         match (k, id) {
             (KeyCode::Esc, _) => self.go_back(),
@@ -1207,7 +1219,9 @@ impl Planner {
             (KeyCode::Char('x'), Some(id)) if self.helps() => {
                 self.out.push(Want::Ask(To::Stop(id)));
             }
-            (KeyCode::Char('x'), id) => self.archive(sure.is_some() && sure == id),
+            (KeyCode::Char('x'), Some(id)) => {
+                self.archive(id.clone(), sure.filter(|s| s.0 == id).map(|s| s.1));
+            }
             (KeyCode::Char('s'), _) => self.start_or_stop(),
             (KeyCode::Char('p'), _) => self.turn_run(!self.tree.all.run),
             (KeyCode::Char('+' | '='), _) => self.allow_at_once(self.tree.all.at_once + 1),

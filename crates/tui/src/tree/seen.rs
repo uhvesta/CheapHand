@@ -18,7 +18,8 @@ struct About {
     helps: bool,
     /// The question, or since when it waits with something else.
     why: Option<(String, u64)>,
-    sure: bool,
+    /// The next `x` puts it away.
+    sure: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -45,7 +46,7 @@ impl Planner {
             stage: i.map(|i| (i.stage, i.draft)),
             helps: self.view == View::Tree && self.helps(),
             why: why.map(|(w, _)| (w.id.clone(), w.at)),
-            sure: self.sure.is_some(),
+            sure: self.sure.as_ref().map(|s| s.1),
         }
     }
 
@@ -58,7 +59,7 @@ impl Planner {
         }
         // A question has to be read, whoever brought it into view.
         let asks = self.why().is_some_and(|w| is_asked(w.0.kind));
-        let at_once = by_user && !asks && !now.sure;
+        let at_once = by_user && !asks && now.sure.is_none();
         self.seen.since = (!at_once).then_some(self.now);
         self.seen.about = now;
     }
