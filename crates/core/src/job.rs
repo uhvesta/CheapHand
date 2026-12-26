@@ -138,7 +138,12 @@ pub(crate) async fn run(
         .create_new(true)
         .mode(0o600)
         .open(&job.log)
-        .and_then(|f| spawn(&job, &f));
+        .and_then(|f| {
+            // The command and all that it leaves behind have the same file open, so it stays locked
+            // as long as anybody may write to it. The sweep of old output goes by that.
+            let _ = f.try_lock();
+            spawn(&job, &f)
+        });
     let mut group = match started {
         Ok(g) => g,
         Err(e) => {
@@ -460,6 +465,40 @@ mod tests {
             ("a\n<detached a\n>", "a\nb\n", "exit 0")
         );
         assert!(t.path().join("log").exists());
+    }
+
+    /// It goes by when something was written, and a command can be quiet for weeks.
+    #[tokio::test]
+    async fn the_output_of_what_still_runs_is_not_swept() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("sessions/s");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("output-1-1.txt");
+        let age = |log: &Path| {
+            let long_ago = std::time::SystemTime::now() - Duration::from_secs(90 * 86_400);
+            let f = File::options().write(true).open(log).unwrap();
+            f.set_modified(long_ago).unwrap();
+        };
+        // The command is over, and what it left behind has the file.
+        let left = Job {
+            log: log.clone(),
+            background: true,
+            ..job(t.path(), "echo a; sleep 30 & echo $! > pid")
+        };
+        go(left, None).await;
+        age(&log);
+        crate::store::sweep_output(t.path());
+        assert!(log.exists());
+        let pid = fs::read_to_string(t.path().join("pid")).unwrap();
+        let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        rustix::process::kill_process(pid, Signal::KILL).unwrap();
+        let mut tries = 0;
+        while log.exists() && tries < 200 {
+            tries += 1;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            crate::store::sweep_output(t.path());
+        }
+        assert!(!log.exists());
     }
 
     #[tokio::test]

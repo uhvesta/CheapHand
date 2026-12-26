@@ -596,7 +596,7 @@ pub fn log_path(home: &Path, name: &str) -> PathBuf {
 const MOST_LOG: u64 = 1_048_576;
 /// How long the whole output of a command stays after it was too long for the model.
 const OUTPUT_STAYS: Duration = Duration::from_secs(14 * 86_400);
-/// Most of all that output together, but for that of the last day, which may still be written.
+/// Most of all that output together, but for that of the last day.
 const MOST_OUTPUT: u64 = 1_073_741_824;
 const DAY: Duration = Duration::from_secs(86_400);
 
@@ -616,7 +616,13 @@ pub fn open_log(home: &Path, name: &str) -> io::Result<File> {
         .open(path)
 }
 
-/// Removes the output that commands left behind weeks ago, and the oldest where it is too much.
+/// Whether nobody has the output of a command open to write to it.
+fn is_let_go(path: &Path) -> bool {
+    File::open(path).is_ok_and(|f| f.try_lock().is_ok())
+}
+
+/// Removes the output that commands left behind weeks ago, and the oldest where it is too much. That
+/// of a command that still runs stays, however long it was quiet.
 pub fn sweep_output(home: &Path) {
     let dirs = fs::read_dir(home.join("sessions"))
         .into_iter()
@@ -631,12 +637,13 @@ pub fn sweep_output(home: &Path) {
             let age = m.modified().ok()?.elapsed().unwrap_or_default();
             Some((age, m.len(), f.path()))
         })
+        .filter(|(age, ..)| *age > DAY)
         .collect();
     all.sort_unstable();
     let mut sum = 0;
     for (age, size, path) in all {
         sum += size;
-        if age > OUTPUT_STAYS || age > DAY && sum > MOST_OUTPUT {
+        if (age > OUTPUT_STAYS || sum > MOST_OUTPUT) && is_let_go(&path) {
             let _ = fs::remove_file(path);
         }
     }
@@ -710,7 +717,10 @@ mod tests {
             all.sort();
             all
         };
-        assert_eq!(left(), ["output-1-1.txt", "output-1-2.txt", "said.md"]);
+        // What the last day brought doesn't count.
+        let all = ["output-1-1.txt", "output-1-2.txt", "output-2-1.txt"];
+        assert_eq!(left(), [&all[..], &["said.md"]].concat());
+        fs::remove_file(dir.join("output-2-1.txt")).unwrap();
         fs::remove_file(dir.join("output-1-1.txt")).unwrap();
         put("output-1-2.txt", 2, MOST_OUTPUT / 2);
         put("output-3-1.txt", 4, MOST_OUTPUT / 4);
