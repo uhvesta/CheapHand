@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Program;
 use std::time::Duration;
 
-use cheaphand_core::{Runtimes, Start};
+use cheaphand_core::{Runtimes, Start, Word};
 use cheaphand_protocol::{Command, Event};
 use cheaphand_testkit::{Script, Session, World, bash, call, says};
 use serde_json::{Value, json};
@@ -224,6 +224,28 @@ async fn a_server_that_was_used_keeps_its_session_awake() {
         assert_eq!(at_work(&w).len(), usize::from(used));
         assert!(wrong(&s).is_empty(), "{}", s.told());
     }
+}
+
+/// What the user does with the servers in one session wakes no other.
+#[tokio::test]
+async fn servers_that_are_turned_off_elsewhere_wake_nobody() {
+    let mut w = world!(Script::new([says("Noted."), says("Still here.")]));
+    let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
+    w.set("mcp_servers", json!({"sums": {"command": sums}}));
+    let start = Start {
+        rests: Some(SOON / 5),
+        ..w.begin()
+    };
+    let mut s = w.open_with(start).await;
+    s.turn("note it").await;
+    rested(&w).await;
+    w.set("mcp_off", json!(["sums"]));
+    s.agent.words.send(Word::Servers).unwrap();
+    tokio::time::sleep(SOON).await;
+    assert_eq!(started(&w).len(), 1);
+    s.turn("are you there?").await;
+    assert!(!asked(&w)["tools"].to_string().contains("sums"));
+    s.close().await;
 }
 
 /// Sessions from two terminals share a runtime, and one whose account or path is another doesn't.

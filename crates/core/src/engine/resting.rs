@@ -124,6 +124,12 @@ impl Engine {
             && self.subs.iter().all(|s| !s.works() && s.core.is_idle())
     }
 
+    /// It is on no runtime, and isn't being opened again.
+    pub(super) fn is_resting(&self) -> bool {
+        let who = &self.core.session;
+        self.rests.is_away(who) && !self.rests.wakes(who)
+    }
+
     /// Whether the runtime has written down what was said in the session.
     pub(super) fn is_written(&self, who: &str) -> bool {
         let at = kept_in(&self.needs.env).join(who).join("events.jsonl");

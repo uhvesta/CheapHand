@@ -1,7 +1,7 @@
 //! What the agent wants of other sessions, and what they send it. Those are engines of their own,
 //! and the server passes on what goes between them.
 
-use cheaphand_protocol::{Event, Keep, Verdict};
+use cheaphand_protocol::{Command, Event, Keep, Verdict};
 
 use serde_json::Value;
 
@@ -96,6 +96,9 @@ impl Engine {
             }
             Word::Says { text } => self.with_core(|c, now, fx| c.hear(text, now, fx)).await,
             Word::Release { session } => self.release(session),
+            // One that rests has none that run, and needn't wake for it.
+            Word::Servers if self.is_resting() => self.look_at_servers().await,
+            Word::Servers => self.servers(Command::Mcp).await,
             Word::Bounds(most) => {
                 self.with_core(|c, _, fx| c.bound(most, fx)).await;
                 self.hold_subs().await;

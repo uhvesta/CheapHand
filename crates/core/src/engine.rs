@@ -1208,7 +1208,9 @@ impl Engine {
         if !self.own_limit {
             self.core.opts.most_credits = c.most_credits;
         }
-        if c.servers_off != self.core.servers.off {
+        if self.is_resting() {
+            self.core.servers.off = c.servers_off;
+        } else if c.servers_off != self.core.servers.off {
             self.with_core(|core, _, fx| core.turn_off(c.servers_off, fx))
                 .await;
         }

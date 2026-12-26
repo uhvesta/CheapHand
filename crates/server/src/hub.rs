@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Want, copy_foreign,
-    delete_sessions, drop_empty_space, find_runtime, is_foreign, list_sessions, load_about,
-    load_session, losses, make_space, now_ms, remove_space, save_about, space_of,
+    Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Want, Word,
+    copy_foreign, delete_sessions, drop_empty_space, find_runtime, is_foreign, list_sessions,
+    load_about, load_session, losses, make_space, now_ms, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -619,8 +619,12 @@ impl Hub {
     }
 
     /// Has every open session look which MCP servers the user turned off, if that isn't what it was. They
-    /// do so by themselves before each request to the model, and one that rests would keep them running.
+    /// do so by themselves before each request to the model, and one that is only looked at would keep
+    /// them running.
     pub(crate) fn look_at_servers(&mut self) {
+        if self.live.is_empty() {
+            return;
+        }
         let Ok(c) = Config::load(&self.env) else {
             return;
         };
@@ -633,9 +637,7 @@ impl Hub {
             return;
         }
         for l in self.live.values() {
-            if let Some(to) = &l.commands {
-                let _ = to.send(Command::Mcp);
-            }
+            let _ = l.words.send(Word::Servers);
         }
     }
 

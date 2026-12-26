@@ -80,6 +80,8 @@ pub enum Word {
     Says { text: String },
     /// What the session that it is a chat beside lets happen now.
     Bounds(Bounds),
+    /// The user turned MCP servers on or off elsewhere.
+    Servers,
     /// The user goes on by itself with this session, which worked for it.
     Release { session: String },
     /// A message that another session's agent sent.

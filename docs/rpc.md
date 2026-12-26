@@ -271,7 +271,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
 | `agent` | `call`, and as far as it is known `title` (a few words on what it is for), `name` (the named agent that it works as), `model` and `used` (a tally, as in `spent`) | More on the sub-agent that this `tool_start` began. It comes again with every request that it makes, and the latest one holds |
 | `tasks` | `list` of `id`, `call` (the `tool_start` that began it), `command`, `status`, `ms`, `log` (the file its output goes to; empty for a sub-agent) | The commands and sub-agents in the background |
-| `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools`, `off` (the user turned this one off by itself); and `off`, with which all are off | Also comes unasked, when the user turned some on or off elsewhere |
+| `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools`, `off` (the user turned this one off by itself); and `off`, with which all are off | Also comes unasked, when the user turned some on or off elsewhere and the session has them running |
 | `context` | `parts` (each a `name` and `tokens`), `loaded` (the same, for each piece that goes with every request, estimated), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |
