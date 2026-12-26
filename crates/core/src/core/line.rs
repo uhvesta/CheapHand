@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::pills::Want;
 use super::swap::Stage;
 use super::{Ask, Core, Fx, aside, said};
+use crate::between::read_from_other;
 use crate::json::Json;
 use crate::text::{first_line, images_in, without_pastes};
 use crate::transcript::Item;
@@ -286,17 +287,31 @@ impl Core {
         self.has_line() && !self.line.held
     }
 
-    /// What the user said and the model hasn't read, for whoever opens the session next.
+    /// What the user or another session said and the model hasn't read, for whoever opens the session
+    /// next. One that the user is just taking back is only theirs once they have it.
     pub(super) fn own_words(&self) -> Vec<String> {
         let own = self.line.all.iter().filter_map(Waiting::say);
-        let own = own.filter(|s| s.is_own() && s.back.is_none());
+        let own = own.filter(|s| !s.comes && s.back.is_none_or(|b| !b.quiet));
         own.map(|s| s.whole(|p| &p.text)).collect()
+    }
+
+    /// What the harness said along with those that the model hasn't read.
+    pub(super) fn notices_given(&self) -> impl Iterator<Item = &String> {
+        let given = self.line.all.iter().filter_map(Waiting::say);
+        given
+            .filter_map(|s| s.given.as_ref())
+            .flat_map(|g| &g.notices)
     }
 
     /// Takes up what waited when the session was closed. It is held until the user says something.
     pub(super) fn waits_again(&mut self, words: Vec<String>) {
         for text in words {
-            self.stand(usize::MAX, What::Say(Say::new(text)));
+            let from = read_from_other(&text).map(|(title, t)| (title.to_owned(), t.to_owned()));
+            let say = match from {
+                Some((title, t)) => Say::new(text).shown(t).from(String::new(), title),
+                None => Say::new(text),
+            };
+            self.stand(usize::MAX, What::Say(say));
             self.line.held = true;
         }
     }

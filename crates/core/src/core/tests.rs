@@ -596,6 +596,36 @@ fn what_the_agent_didnt_hear_waits_for_it_in_the_record() {
 }
 
 #[test]
+fn nothing_that_is_on_its_way_is_lost_with_the_session() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.act(|c, _, _| c.learn("The branch is gone.".into()));
+    // It goes to the runtime with what the harness has to say, and the model never reads it.
+    p.say("in blue");
+    p.act(|c, now, fx| c.told_by("o".into(), "Other".into(), "use tabs".into(), now, fx));
+    // The user takes one back, and hasn't got it yet.
+    p.tell(Command::TakeBack { id: 0, to: 1 });
+    let owed = p.core.owed();
+    assert_eq!(owed.waits[0], "in blue");
+    assert!(owed.waits[1].ends_with("use tabs"), "{owed:?}");
+    assert_eq!(owed.notices, ["The branch is gone."]);
+
+    let was = json!([
+        {"type": "user.message", "id": "u", "data": {"content": "go"}},
+        {"type": "assistant.message", "id": "b", "data": {"content": "Hm."}},
+    ]);
+    let p = again(p, &was);
+    let Event::Queue { list, held: true } = p.last(|e| matches!(e, Event::Queue { .. })) else {
+        panic!()
+    };
+    assert_eq!(list[0].text, "in blue");
+    assert_eq!(list[1].text, "From the session \"Other\": use tabs");
+    assert_eq!(p.core.owed(), owed);
+}
+
+#[test]
 fn a_stopped_turn_is_over_also_where_the_conversation_doesnt_say() {
     let mut p = Play::new(|_| {});
     p.say("go");
