@@ -174,6 +174,8 @@ const EARLIER: &str = "Earlier messages";
 const FLASH: u64 = 3000;
 /// How long after a first Escape or Ctrl-C a second one counts with it.
 const TWICE: u64 = 1500;
+/// How long nothing happened in a session that may have let go of its runtime since.
+const STILL: u64 = 30_000;
 
 /// What was going on when the connection was lost, and is nowhere else.
 #[derive(Default)]
@@ -270,6 +272,8 @@ pub struct Chat {
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
     asked_since: u64,
+    /// When something last happened in the session.
+    moved: u64,
     /// When an answer last came too soon to be meant.
     pressed_early: u64,
     /// How long that holds, where it is a choice.
@@ -453,6 +457,7 @@ impl Chat {
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
+            moved: 0,
             pressed_early: 0,
             answer_scope: 0,
             amends: false,
@@ -1023,10 +1028,24 @@ impl Chat {
             self.calm();
             self.draft = text;
             self.history.rest();
+            if was_empty {
+                self.stir();
+            }
             self.words_come(was_empty);
         }
         self.offer(changed);
         other
+    }
+
+    /// A session that did nothing for long has let go of its runtime. It has it back by the time the
+    /// message is written.
+    fn stir(&mut self) {
+        let open = !self.session.is_empty() && !self.ended && !self.catches_up && !self.gone;
+        let still = self.now.saturating_sub(self.moved) > STILL;
+        if open && still && !self.busy && !self.of_agent {
+            self.moved = self.now;
+            self.tell(Command::Stir);
+        }
     }
 
     /// Takes back what waits, else brings back an earlier message, or a later one. `false` where

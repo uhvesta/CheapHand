@@ -139,7 +139,7 @@ A server whose setting `move_sessions` is off, as it is at first, answers `move.
 
 ## Sessions
 
-Any number of sessions can be open, each with its own runtime process. A client may have several, and several clients may watch one.
+Any number of sessions can be open. Up to 16 share a process of the Copilot runtime, and a session in which nothing happens for a minute lets go of it: from then on it takes a file on the disk and some kilobytes of memory. Whatever it is asked next brings it back, which nobody is told of. A client may have several, and several clients may watch one.
 
 | Method | Parameters | Result |
 |---|---|---|
@@ -210,6 +210,7 @@ Commands all take `session`:
 | `session.context` | | Asks for a `context` event: what fills the context |
 | `session.rename` | `title` | |
 | `session.points` | | Asks for a `points` event: the messages to go back to |
+| `session.stir` | | The user is about to say something. A session that let go of its runtime gets it back now, so the message doesn't wait for that |
 | `session.fork` | `at` (optional) | Copies the conversation, all of it or up to before the message `at`. A `moved` event names the copy |
 | `session.plan` | `at` | Asks for a `plan` event: what going back would do to the files. `at` is a message, or `back` for the last rewind |
 | `session.rewind` | `at`, `talk`, `files`, `mine` | Goes back to before the message `at`. With `files`, the files become what the last plan for `at` said, but not those marked `mine` unless `mine` is true. With `talk`, the conversation goes on in a copy that a `moved` event names |

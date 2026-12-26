@@ -328,7 +328,12 @@ impl Chat {
         // Nor is a list that nobody asked for, or the end of a session that nothing more is wanted of.
         let unasked = matches!(
             ask,
-            Ask::Beside { show: false, .. } | Ask::Pair { on: false, .. }
+            Ask::Beside { show: false, .. }
+                | Ask::Pair { on: false, .. }
+                | Ask::Command {
+                    command: Command::Stir,
+                    ..
+                }
         );
         if answer.is_err() && unasked {
             return;

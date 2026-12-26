@@ -48,6 +48,7 @@ impl Chat {
             }
             return;
         }
+        self.moved = self.now;
         match h.agent {
             Some(call) => self.agent_did(&call, h.event),
             None => {

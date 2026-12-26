@@ -671,7 +671,7 @@ fn skills_stand_where_they_are_seen() {
     t.asks();
     t.0.typed("/", 1);
     let asks = t.asks();
-    assert_eq!(asks[0].0, "folder.info", "{asks:?}");
+    assert_eq!(asks.last().unwrap().0, "folder.info", "{asks:?}");
     let ask = Ask::Folder {
         cwd: t.0.cwd.clone(),
         says: None,
@@ -789,6 +789,22 @@ fn modes_are_switched_and_a_plan_is_carried_out() {
     assert_eq!(t.asks()[0].1["mode"], "ask");
     t.on(mode(AgentMode::Chat, Permissions::All));
     assert!(t.noted().contains("Everything runs without asking"));
+}
+
+/// It has its runtime back before the message is written, and is asked for it once.
+#[test]
+fn a_session_that_rested_is_woken_as_the_user_begins_to_type() {
+    let mut t = T::new();
+    t.0.typed("h", 1);
+    assert_eq!(t.asks(), []);
+    t.0.typed("", 0);
+    t.0.now += STILL + 1;
+    for text in ["h", "he", "", "a"] {
+        t.0.typed(text, text.len());
+    }
+    let asked = t.asks();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, "session.stir");
 }
 
 #[test]
