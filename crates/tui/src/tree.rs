@@ -103,6 +103,8 @@ pub(crate) enum Want {
 struct Talk {
     /// Answers to an earlier one are told from its own by it.
     number: u64,
+    /// The one it was opened for.
+    session: String,
     screen: Screen,
     /// A review to show once the session is there.
     review: Option<Attachment>,
@@ -132,6 +134,8 @@ pub(crate) struct Planner {
     /// The session whose chat is wanted, and a review to show in it.
     wanted: Option<(String, Option<Attachment>)>,
     talks: u64,
+    /// The chat was to begin anew, and is shown again as it is.
+    stays: bool,
     /// The keys go to the chat, and not to what stands beside it.
     at_chat: bool,
     /// What is being typed outside a chat.
@@ -194,6 +198,7 @@ impl Planner {
             cut: false,
             seen: Seen::default(),
             talks: 0,
+            stays: false,
             at_chat: false,
             entry: None,
             at: 0,
@@ -445,8 +450,13 @@ impl Planner {
         if let Some(had) = &self.talk {
             screen.fill(&had.screen.chat.message());
         }
+        if std::mem::take(&mut self.stays) {
+            let c = &mut screen.chat;
+            c.flash("This chat stays with its session. /compact makes it shorter.");
+        }
         self.talk = Some(Talk {
             number: self.talks,
+            session,
             screen,
             review,
         });
@@ -480,12 +490,13 @@ impl Planner {
 
     /// Whether what happened is only for this.
     pub fn happened(&mut self, session: &str, h: &Happened) -> bool {
-        match h.event {
+        match &h.event {
             Event::Intents => {
                 self.get();
                 return true;
             }
             Event::Sessions if self.is_open() => self.list(),
+            Event::Moved { to, how, .. } => self.moved(session, to, how, h),
             Event::Writing { .. } | Event::Wrote { .. } => {}
             _ => {
                 if let Some(t) = &mut self.talk {
@@ -494,6 +505,22 @@ impl Planner {
             }
         }
         false
+    }
+
+    /// After a rewind a session goes on as another one, with its intent.
+    fn moved(&mut self, session: &str, to: &str, how: &str, h: &Happened) {
+        let Some(t) = &mut self.talk else { return };
+        let was_here = t.screen.chat.session == session;
+        t.screen.chat.happened(session, h.clone());
+        if !was_here || how == "fork" || t.screen.chat.session == session {
+            return;
+        }
+        to.clone_into(&mut t.session);
+        if self.view == View::Intent {
+            to.clone_into(&mut self.of);
+            self.from_there = Some(to.to_owned());
+            self.fresh = true;
+        }
     }
 
     pub fn answered(&mut self, to: To, answer: Result<Value, String>) {
@@ -653,6 +680,16 @@ impl Planner {
             match e {
                 // Work goes on where nobody watches it.
                 Effect::Ask(Ask::Close(s)) => self.leave(number, s),
+                Effect::Ask(Ask::Open(o)) if o.resume != t.session => {
+                    self.stays = o.resume.is_empty();
+                    if self.stays {
+                        self.wanted = Some((t.session.clone(), None));
+                    } else {
+                        // It isn't what stands beside it any more.
+                        self.open_session(&o.resume);
+                    }
+                    return;
+                }
                 Effect::Ask(a) => self.out.push(Want::Ask(To::Talk(number, a))),
                 Effect::Copy(text) => self.out.push(Want::Copy(text)),
                 Effect::Review(id) => c.read_review(id),
@@ -670,7 +707,7 @@ impl Planner {
                 | Effect::Carry(_)
                 | Effect::Pull(_)
                 | Effect::KindPrompt(_)
-                | Effect::Pair => c.flash("That is for your conversation. Esc goes back to it."),
+                | Effect::Pair => c.flash("That only works in your conversation. Esc goes back."),
                 Effect::Notify(_) | Effect::Remember(_) | Effect::Draft(_) | Effect::Put { .. } => {
                 }
             }

@@ -1332,3 +1332,51 @@ fn a_key_does_nothing_to_what_only_just_came_under_it() {
     t.press(KeyCode::Char('x'));
     assert_eq!(t.sessions.len(), left - 1);
 }
+
+#[test]
+fn the_chat_of_an_intent_stays_with_it() {
+    let mut t = T::shop();
+    t.go_to("Coupon codes");
+    t.press(KeyCode::Enter);
+    let of = t.p.of.clone();
+    let c = &mut t.p.talk.as_mut().unwrap().screen.chat;
+    c.happened(&of, Event::Busy.into());
+    c.happened(&of, Event::Idle { aborted: false }.into());
+    // What would begin another session there would have it stand beside the wrong intent.
+    t.write("/clear");
+    t.press(KeyCode::Enter);
+    assert_eq!(t.last("session.open")["resume"], json!(of));
+    assert!(t.has("This chat stays with its session."), "{:?}", t.rows());
+    // After a rewind it is another session with the same intent.
+    t.write("/fork");
+    t.press(KeyCode::Enter);
+    let points = Event::Points {
+        list: vec![cheaphand_protocol::Point {
+            id: "m1".into(),
+            text: "hello".into(),
+            files: Vec::new(),
+        }],
+        back: String::new(),
+        why: String::new(),
+    };
+    t.p.happened(&of, &points.into());
+    t.press(KeyCode::Enter);
+    let to = Event::Moved {
+        to: "again".into(),
+        how: "rewind".into(),
+        text: String::new(),
+    };
+    t.intent("Coupon codes").id = "again".into();
+    t.p.happened(&of, &to.into());
+    t.changed();
+    t.serve();
+    assert_eq!(t.last("session.open")["resume"], "again");
+    assert!(t.p.view == View::Intent && t.p.of == "again");
+    assert!(!t.has("It is gone"));
+    // One that is picked from the list is opened as what it is.
+    let c = &mut t.p.talk.as_mut().unwrap().screen.chat;
+    c.open("release notes");
+    t.serve();
+    assert!(!t.p.is_open());
+    assert_eq!(t.both.main.chat.session, "release notes");
+}
