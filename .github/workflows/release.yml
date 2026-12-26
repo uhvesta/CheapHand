@@ -234,6 +234,7 @@ jobs:
       # The tap takes pushes from a deploy key, as the releases of uh and knowledge-base do it.
       - name: Update uhvesta/homebrew-tap
         env:
+          GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           VERSION: ${{ needs.files.outputs.version }}
         run: |
@@ -244,8 +245,11 @@ jobs:
           ssh=$(mktemp -d)
           trap 'rm -rf "$ssh"' EXIT
           (umask 077 && printf '%s\n' "$KEY" > "$ssh/key")
-          gh_keys=$(curl -fsSL https://api.github.com/meta | python3 -c 'import json, sys; print("\n".join("github.com " + k for k in json.load(sys.stdin)["ssh_keys"]))')
-          echo "$gh_keys" > "$ssh/known_hosts"
+          # Signed in, as GitHub turns away those who aren't once this machine's address asked often.
+          for wait in 5 15 30 0; do
+            gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$ssh/known_hosts" && break
+            sleep "$wait"
+          done
           export GIT_SSH_COMMAND="ssh -i $ssh/key -o UserKnownHostsFile=$ssh/known_hosts -o StrictHostKeyChecking=yes"
           git clone --depth 1 git@github.com:uhvesta/homebrew-tap.git checkout
           cp -R tap/. checkout/
