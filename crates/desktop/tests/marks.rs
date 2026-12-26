@@ -278,3 +278,48 @@ fn a_question_is_marked() {
     s.press("y");
     assert_eq!(s.asked("session.answer").len(), 1);
 }
+
+#[test]
+fn the_code_beside_is_marked() {
+    use cheaphand_desktop::desk::Action;
+    use cheaphand_desktop::pair::Pairing;
+    let mut s = told();
+    s.resize(1280., 800.);
+    let text: String = (0..400).map(|i| format!("let a{i} = {i};\n\n")).collect();
+    s.send(Action::Pair(Pairing::Toggle));
+    s.send(Action::Pair(Pairing::File {
+        path: "src/a.rs".into(),
+        text: text.clone(),
+    }));
+    s.calm();
+    s.clicks(844., 98., 2);
+    assert_eq!(copied(&mut s), "a0");
+    // From beside one line to beside another.
+    s.drag((1200., 98.), (1200., 178.));
+    assert_eq!(copied(&mut s), "\n\nlet a1 = 1;\n\nlet a2 = 2;");
+    s.press(with("a"));
+    assert_eq!(copied(&mut s).trim_end(), text.trim_end());
+    // Once it is shut, the conversation is what is meant.
+    s.send(Action::Pair(Pairing::Toggle));
+    s.calm();
+    s.press(with("a"));
+    assert!(copied(&mut s).starts_with("What is wrong with the coupon?"));
+}
+
+#[test]
+fn a_review_is_marked() {
+    use cheaphand_desktop::desk::Action;
+    let mut s = told();
+    s.resize(1280., 800.);
+    *s.outside.checkouts.lock().unwrap() = vec!["/home/me/shop".into()];
+    *s.outside.diff.lock().unwrap() = include_str!("pull.diff").into();
+    s.send(Action::AllChanges);
+    s.calm();
+    let before = s.image();
+    s.drag((706., 449.), (900., 489.));
+    assert!(changed(&before, &s.image()) > 9_000);
+    assert_eq!(
+        copied(&mut s),
+        "total(items: &[u32], coupon: &Coupon) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon.worth;"
+    );
+}

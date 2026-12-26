@@ -66,6 +66,8 @@ enum Unit {
 /// What stands between a text and the one before it in the same row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum After {
+    /// It is one text, drawn in two parts.
+    Nothing,
     /// They stand beside each other.
     Space,
     #[default]
@@ -492,6 +494,11 @@ impl Marks {
         self.0.borrow().marked.map(|m| m.area)
     }
 
+    /// Whether an area is there to be marked.
+    pub fn is_drawn(&self, area: AreaId) -> bool {
+        self.0.borrow().places.iter().any(|p| p.id == area)
+    }
+
     pub fn clear(&self) {
         let mut m = self.0.borrow_mut();
         (m.marked, m.held) = (None, None);
@@ -753,6 +760,7 @@ fn join(marked: &Marked, at: usize, all: &[Said]) -> String {
         };
         if !out.is_empty() {
             match said.after {
+                After::Nothing => {}
                 After::Space => out.push(' '),
                 After::Line if out.ends_with('\n') => {}
                 After::Line => out.push('\n'),
@@ -849,12 +857,21 @@ pub struct Words {
 
 impl Words {
     /// It stands beside the text before it.
-    pub fn beside(mut self) -> Self {
-        self.after = After::Space;
+    pub fn beside(self) -> Self {
+        self.comes(After::Space)
+    }
+
+    /// It goes on with the text before it.
+    pub fn joined(self) -> Self {
+        self.comes(After::Nothing)
+    }
+
+    fn comes(mut self, after: After) -> Self {
+        self.after = after;
         if let Some(asked) = &mut self.marks.0.borrow_mut().asked
             && let Some(last) = asked.last_mut()
         {
-            last.after = After::Space;
+            last.after = after;
         }
         self
     }

@@ -1,12 +1,15 @@
 //! Marks text of the conversations and of what else can only be read, and copies it.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
 use gpui::base::input::{Copy, SelectAll};
 use gpui::base::text::TextViewState;
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Window};
 
 use super::Shell;
-use crate::marks::{Area, AreaId, Hand, Said, Scroll, Took, page_text};
+use crate::editor::Doc;
+use crate::marks::{Area, AreaId, Hand, Row, Said, Scroll, Took, page_text};
 
 /// How often an area scrolls while the mouse is held at its edge.
 const STEP: std::time::Duration = std::time::Duration::from_millis(16);
@@ -14,6 +17,21 @@ const STEP: std::time::Duration = std::time::Duration::from_millis(16);
 /// The area of a conversation.
 pub(super) const fn talk_area(id: u64) -> AreaId {
     ("talk", id)
+}
+
+/// The area of a file's lines.
+pub(super) fn code_area(doc: &Doc) -> AreaId {
+    let mut h = DefaultHasher::new();
+    doc.path.hash(&mut h);
+    ("code", h.finish())
+}
+
+pub(super) const fn code_row(at: usize) -> Row {
+    Row {
+        at,
+        key: at as u64,
+        part: 0,
+    }
 }
 
 /// Markdown as it reads, without the signs that format it.
@@ -115,10 +133,15 @@ impl Shell {
             let page = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
             (t.id, t.beside.as_ref().map(|b| b.id), !page)
         });
-        let last = self.marks.last_area();
+        let last = self.marks.last_area().filter(|a| self.marks.is_drawn(*a));
         let talk = [beside.filter(|b| last == Some(talk_area(*b))), Some(front)];
         let talk = talk.into_iter().flatten().next().filter(|_| read);
         match (last, talk) {
+            (Some(id), _) if id.0 == "code" => {
+                let len = self.store.with_state(|d| d.pair.doc().map_or(0, Doc::len));
+                self.marks
+                    .all(id, code_row(0), code_row(len.saturating_sub(1)));
+            }
             (Some(id), _) if id.0 != "talk" => self.marks.all_drawn(id),
             (_, Some(talk)) => {
                 let ends = self.panes.get(&talk).and_then(|p| {
@@ -155,6 +178,9 @@ impl Shell {
         let (Some(area), Some(rows)) = (self.marks.area(), self.marks.rows()) else {
             return String::new();
         };
+        if area.0 == "code" {
+            return self.code_marked(area, rows);
+        }
         if area.0 != "talk" {
             return self.marks.drawn_text(cx);
         }
@@ -187,6 +213,20 @@ impl Shell {
             out.push_str(&t);
         }
         out
+    }
+
+    /// The lines of a file, also the empty ones.
+    fn code_marked(&self, area: AreaId, rows: std::ops::Range<usize>) -> String {
+        let marks = self.marks.clone();
+        self.store.with_state(|d| {
+            let doc = d.pair.doc().filter(|doc| code_area(doc) == area);
+            let lines = rows.map_while(|at| {
+                let row = doc?.row(at)?;
+                marks.row(area, code_row(at));
+                Some(marks.ask(at, || marks.says(Said::of(row.text))))
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        })
     }
 
     /// What stands between two rows.
