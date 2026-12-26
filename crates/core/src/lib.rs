@@ -82,7 +82,8 @@ pub use settings::{SettingError, describe as describe_settings, set as set_setti
 pub use signin::{SignIn, find_sign_in};
 pub use skills::{Skill, SkillFrom};
 pub use spaces::{
-    drop_empty_space, losses, make_item_space, make_space, remove_space, space_of, spaces_left,
+    drop_empty_space, losses, make_item_space, make_space, quiet_git, remove_space, space_of,
+    spaces_left,
 };
 pub use store::{
     Origin, SessionInfo, list_sessions, load_about, load_session, log_path, now_ms, open_log,

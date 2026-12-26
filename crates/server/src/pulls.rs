@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use cheaphand_core::text::one_line;
 use cheaphand_core::{
-    Env, Word, load_about, load_session, make_space, now_ms, remove_space, space_of, time_of,
-    write_whole,
+    Env, Word, load_about, load_session, make_space, now_ms, quiet_git, remove_space, space_of,
+    time_of, write_whole,
 };
 use cheaphand_protocol::{
     AboutChange, Commit, Event, OpenSession, PullEntry, PullList, PullNote, PullOf, Pulled,
@@ -265,23 +265,21 @@ fn branch_of(n: u64) -> String {
 
 fn git<S: AsRef<OsStr>>(env: &Env, at: &Path, args: &[S]) -> Result<String, String> {
     let mut c = Command::new("git");
-    // By the sign-in of `gh`, whatever else is set up. A repository's own settings may name a
-    // program for the first to run.
-    c.args([
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ])
+    // What the agent's commands wrote into the checkout's own settings may name programs, which
+    // would run outside of its sandbox.
+    let mut env = env.clone();
+    let had = env.get("GIT_CONFIG_COUNT").cloned();
+    env.extend(quiet_git(at, had.as_deref()));
     // One that nothing comes over any more is given up after a minute.
-    .args(["-c", "http.lowSpeedLimit=1"])
-    .args(["-c", "http.lowSpeedTime=60"])
-    .args(["-c", "credential.helper="])
-    .args(["-c", "credential.helper=!gh auth git-credential"])
-    .arg("-C")
-    .arg(at)
-    .args(args);
-    let out = run(c, env, None).map_err(|_| "Git isn't installed.".to_owned())?;
+    c.args(["-c", "http.lowSpeedLimit=1"])
+        .args(["-c", "http.lowSpeedTime=60"])
+        // By the sign-in of `gh`, whatever else is set up.
+        .args(["-c", "credential.helper="])
+        .args(["-c", "credential.helper=!gh auth git-credential"])
+        .arg("-C")
+        .arg(at)
+        .args(args);
+    let out = run(c, &env, None).map_err(|_| "Git isn't installed.".to_owned())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
     }
@@ -323,7 +321,9 @@ fn git_failed(why: &str) -> RpcError {
 fn fetch(env: &Env, at: &Path, n: u64, base: &str) -> Result<(), RpcError> {
     let to = format!("+refs/pull/{n}/head:{}", branch_of(n));
     let from = format!("+refs/heads/{base}:refs/remotes/origin/{base}");
-    let args = ["fetch", "--quiet", "--no-tags", "origin", &to, &from];
+    // Of the settings for this program the first counts, so that only an option is before them.
+    let by = "--upload-pack=git-upload-pack";
+    let args = ["fetch", "--quiet", "--no-tags", by, "origin", &to, &from];
     git(env, at, &args).map(drop).map_err(|e| git_failed(&e))
 }
 

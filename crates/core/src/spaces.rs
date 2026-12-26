@@ -221,7 +221,7 @@ fn plain_git(at: &Path) -> Command {
 
 /// The variables that keep Git from running those programs, also where another program runs it.
 /// `had` is how many settings the environment names already.
-pub(crate) fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
+pub fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
     let named = plain_git(at)
         .args(["config", "--show-scope", "--name-only", "-z"])
         .args(["--get-regexp", PROGRAMS])
@@ -239,9 +239,11 @@ pub(crate) fn quiet_git(at: &Path, had: Option<&str>) -> Vec<(String, String)> {
         name if str::ends_with(name, ".required") => (name, "false"),
         name => (name, ""),
     };
-    let all = theirs
-        .map(off)
-        .chain([("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null")]);
+    let all = theirs.map(off).chain([
+        ("core.fsmonitor", "false"),
+        ("core.hooksPath", "/dev/null"),
+        ("protocol.ext.allow", "never"),
+    ]);
     // In the environment, since a name with `=` in it can't be told by `-c`.
     let mut n: usize = had.and_then(|n| n.parse().ok()).unwrap_or_default();
     let mut out = Vec::new();
