@@ -121,6 +121,8 @@ pub(crate) struct Planner {
     fresh: bool,
     /// Where Esc goes from a chat.
     back: View,
+    /// The inbox was opened from the tree.
+    over_tree: bool,
     talk: Option<Talk>,
     /// The session whose chat is wanted, and a review to show in it.
     wanted: Option<(String, Option<Attachment>)>,
@@ -177,6 +179,7 @@ impl Planner {
             from_there: None,
             fresh: false,
             back: View::Tree,
+            over_tree: false,
             talk: None,
             wanted: None,
             cut: false,
@@ -303,6 +306,7 @@ impl Planner {
     }
 
     pub fn open_inbox(&mut self) {
+        self.over_tree = self.view == View::Tree;
         self.show(View::Inbox);
         self.at = 0;
         self.get();
@@ -363,9 +367,15 @@ impl Planner {
 
     /// Goes back to where this was opened from.
     fn go_back(&mut self) {
+        self.show(self.behind());
+    }
+
+    /// What shows after Esc.
+    fn behind(&self) -> View {
         match self.view {
-            View::Intent | View::Chat => self.show(self.back),
-            _ => self.show(View::Shut),
+            View::Intent | View::Chat => self.back,
+            View::Inbox if self.over_tree => View::Tree,
+            _ => View::Shut,
         }
     }
 

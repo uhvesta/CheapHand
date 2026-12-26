@@ -61,10 +61,10 @@ impl Planner {
             let does = if self.all_keys { "fewer" } else { "more" };
             out.push(key(c('?'), "?", does));
         }
-        let back = if self.view == View::Intent && self.back != View::Shut {
-            "back"
-        } else {
+        let back = if self.behind() == View::Shut {
             "closes"
+        } else {
+            "back"
         };
         out.push(key(KeyCode::Esc, "Esc", back));
         out

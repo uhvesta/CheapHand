@@ -996,6 +996,8 @@ fn what_waits_is_dealt_with_from_the_inbox() {
         (&json!("release notes"), &json!("unread"))
     );
     t.press(KeyCode::Esc);
+    assert_eq!(t.p.view, View::Tree);
+    t.press(KeyCode::Esc);
     assert!(!t.p.is_open());
 }
 
