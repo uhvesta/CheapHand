@@ -9,7 +9,7 @@ use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of};
 use crate::panel::{mark_more, names, row};
 use crate::screen::Screen;
 use crate::select::{Hit, Target};
-use crate::todo::wait_line;
+use crate::tree::wait_line;
 
 /// The lines of a list that completes what is typed, however many it has, so that nothing moves
 /// with each letter; and most of the messages that wait.

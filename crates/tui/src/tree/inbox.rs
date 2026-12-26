@@ -2,16 +2,16 @@
 
 use cheaphand_protocol::{Waiting, WhyKind};
 use cheaphand_view::clean;
-use cheaphand_view::todo::{path_of, why_line};
+use cheaphand_view::intents::{path_of, why_line};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
 use super::Planner;
 use super::foot::{choices, is_asked};
-use super::item::named;
-use super::page::{ACCENT, OK, Page, WARN, What, begin, chosen, ends};
+use super::intent::named;
+use super::page::{ACCENT, OK, Page, WARN, What, begin, listed};
 use crate::both::put;
-use crate::line::{FAINT, Ink, Line, Look, QUIET, RULE, TEXT, fit, wrap};
+use crate::line::{FAINT, Ink, Line, Look, QUIET, RULE, TEXT, fit, width_of, wrap};
 use crate::markdown::markdown;
 use crate::theme::Theme;
 
@@ -25,7 +25,7 @@ fn kind(w: &Waiting) -> (&'static str, &'static str, Look) {
         WhyKind::Question => ("?", "question", WARN),
         WhyKind::Permission => ("?", "permission", WARN),
         WhyKind::SaysDone => ("✓", "says it's done", OK),
-        WhyKind::AllDone => ("✓", "all in it is done", OK),
+        WhyKind::AllDone => ("✓", "all under it is done", OK),
         WhyKind::Stopped => ("!", "stopped", WARN),
         WhyKind::Failed => ("!", "failed", BAD),
     }
@@ -39,14 +39,19 @@ fn title(w: &Waiting) -> String {
     }
 }
 
-fn row(w: &Waiting, width: usize) -> Line {
+fn row(w: &Waiting, on: bool, width: usize) -> Line {
     let (sign, word, look) = kind(w);
-    let mut l = Line::of(format!(" {sign} "), look);
-    let word = fit(word, width / 2);
-    let end = Line::of(word + " ", look);
-    let room = width.saturating_sub(l.width() + end.width() + 1);
-    l.add(fit(&title(w), room), TEXT);
-    ends(l, end, width)
+    let mut l = Line::of(format!("{sign} "), look);
+    // What it is stands behind the title, which has the most of the line.
+    let left = width.saturating_sub(6);
+    let title = fit(
+        &title(w),
+        left.saturating_sub(width_of(word).min(left / 3) + 2),
+    );
+    let room = left.saturating_sub(width_of(&title) + 2);
+    l.add(title, if on { ACCENT.bold() } else { TEXT });
+    l.add(format!("  {}", fit(word, room)), look);
+    listed(l, on)
 }
 
 /// A line such as `What: a coupon comes off once`, as its name and its text.
@@ -98,13 +103,10 @@ impl Planner {
         let mut lines = wrap(&head(w), width, TEXT.bold());
         if let (Some(r), Some(l)) = (review, lines.last_mut()) {
             l.add(format!("  +{}", r.add), OK);
-            l.add(format!(" -{}", r.del), BAD);
+            l.add(format!(" −{}", r.del), BAD);
         }
         p.lines.extend(lines);
-        let mut path = path_of(&self.tree.todo, w);
-        if w.item != 0 {
-            path.insert(0, "Todo".to_owned());
-        }
+        let mut path = path_of(&self.tree.all, w);
         path.retain(|p| !p.is_empty());
         let path = clean(&path.join(" › ")).into_owned();
         p.lines.push(Line::of(fit(&path, width), QUIET));
@@ -136,8 +138,8 @@ impl Planner {
         area: Rect,
         theme: &Theme,
     ) -> Option<Position> {
-        let area = Rect::new(area.x + 1, area.y, area.width - 2, area.height);
         let width = area.width as usize;
+        let inner = |r: Rect| Rect::new(r.x + 2, r.y, r.width - 4, r.height);
         let mut head = Line::of("Inbox", TEXT.bold());
         let count = self.waiting();
         if count > 0 {
@@ -150,16 +152,12 @@ impl Planner {
             } else {
                 "Asking for it…"
             };
-            put(buf, mid, &Line::of(text, QUIET), theme);
+            put(buf, inner(mid), &Line::of(text, QUIET), theme);
             return caret;
         };
         let mut list = Page::default();
-        for (n, w) in self.tree.todo.inbox.iter().enumerate() {
-            let mut l = row(w, width);
-            if n == self.at {
-                l = chosen(&l, width);
-            }
-            list.add(l, What::Waits(n));
+        for (n, w) in self.tree.all.inbox.iter().enumerate() {
+            list.add(row(w, n == self.at, width), What::Waits(n));
         }
         // What is chosen is told of below, in at least half of what there is.
         let most = if mid.height < 6 {
@@ -171,15 +169,19 @@ impl Planner {
         self.from = begin(self.from, Some(self.at), count, shown as usize);
         let top = Rect::new(mid.x, mid.y, mid.width, shown);
         self.hits.extend(list.draw(buf, top, self.from, theme));
-        if mid.height < shown + 4 {
+        self.cut = mid.height < shown + 4;
+        if self.cut {
             return caret;
         }
         let y = mid.y + shown + 1;
         let rule = Line::of("─".repeat(width), RULE);
         put(buf, Rect::new(mid.x, y, mid.width, 1), &rule, theme);
         let rest = Rect::new(mid.x, y + 2, mid.width, mid.bottom().saturating_sub(y + 2));
-        let page = self.about_waiting(&w, width);
-        self.down = begin(self.down, None, page.len(), rest.height as usize);
+        let rest = inner(rest);
+        let page = self.about_waiting(&w, rest.width as usize);
+        let room = rest.height as usize;
+        self.down = begin(self.down, None, page.len(), room);
+        self.cut = self.down + room < page.len();
         self.hits.extend(page.draw(buf, rest, self.down, theme));
         caret
     }

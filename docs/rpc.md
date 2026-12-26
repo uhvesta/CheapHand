@@ -219,7 +219,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `quota` | `list` of `name`, `used`, `limit` (0 for none), `left` (percent), `resets` (a date) | |
 | `queue` | `list` of `id`, `text` | The messages that wait for the turn to end |
 | `title` | `text` | |
-| `models` | `list` of `id`, `name`, `context`, `long` (what it holds with long context, or 0), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had | |
+| `models` | `list` of `id`, `name`, `context` (what it holds by itself), `long` (what it holds with long context, or 0), `long_in` and `long_out` (how much dearer that is, such as `2x`), `efforts`, `effort` (its own), `cost` (such as `0.33x`), `off` (turned off for the account), or `failed`: why they can't be had | |
 | `changed` | `turn`, `files` | Files that a turn changed, each with `path`, `kind` (`added`, `deleted`, `changed`), `add` and `del` (lines) |
 | `diff` | `turn`, `since`, `text` | Those changes as Git writes them |
 | `intents` | | Something in the tree of intents or the inbox is different. It belongs to no session, and only clients that asked for it with `intents.get` get it |

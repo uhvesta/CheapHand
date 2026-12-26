@@ -370,6 +370,8 @@ pub(crate) struct Core {
     pub sizes: Sizes,
     /// Copilot was asked for that.
     sizes_asked: bool,
+    /// The runtime is told which size of context the model is to have.
+    pub tiers: bool,
     /// Its front end was told that it is open.
     greeted: bool,
     /// The MCP servers that there are here, and those that the user turned off.
@@ -553,6 +555,7 @@ impl Core {
     /// `session` names a new session, or an earlier one when `resuming`.
     pub fn new(opts: CoreOptions, session: String, resuming: bool) -> Self {
         Self {
+            tiers: !opts.own_provider,
             opts,
             session,
             resuming,
@@ -1139,7 +1142,7 @@ impl Core {
         self.model_asked += 1;
         let (name, long) = tier_of(&id);
         let mut params = json!({"modelId": name, "reasoningEffort": level});
-        if long || tier_of(&self.model).1 {
+        if long || self.tiers || tier_of(&self.model).1 {
             params["contextTier"] = json!(if long { "long_context" } else { "default" });
         }
         if self.opts.own_provider {

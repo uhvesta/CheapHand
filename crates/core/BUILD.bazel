@@ -20,6 +20,7 @@ rust_library(
 rust_test(
     name = "unit",
     size = "large",
+    compile_data = ["src/core/models.json"],
     crate = ":core",
     deps = all_crate_deps(normal_dev = True),
 )

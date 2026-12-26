@@ -28,7 +28,7 @@ pub(crate) struct Screen {
     pub status: Option<String>,
     /// How many things wait for the user in the inbox.
     pub waiting: usize,
-    /// What a message there is for, of a chat in the todo tree. From such a one Esc goes back, also
+    /// What a message there is for, of a chat beside an intent. From such a one Esc goes back, also
     /// while the model is at work.
     pub hint: &'static str,
     drawn: Vec<Drawn>,

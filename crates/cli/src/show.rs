@@ -7,7 +7,7 @@ use cheaphand_core::{
     Kit, Start, describe_settings, is_agents_own, list_sessions, now_ms, set_setting, start,
     system_prompt,
 };
-use cheaphand_protocol::{Command, Event};
+use cheaphand_protocol::{Command, Event, LONG};
 
 use crate::plugin::by_the_user;
 use crate::{Here, Stop, say};
@@ -231,7 +231,11 @@ pub(crate) async fn models(h: &Here) -> Result<ExitCode, Stop> {
                     } else {
                         format!("  effort: {efforts}")
                     };
-                    put!("{}  {} tokens{efforts}", m.id, count(m.context));
+                    let long = match m.long {
+                        0 => String::new(),
+                        n => format!(", or {} with {}{LONG}", count(n), m.id),
+                    };
+                    put!("{}  {} tokens{long}{efforts}", m.id, count(m.context));
                 }
                 return Ok(ExitCode::SUCCESS);
             }

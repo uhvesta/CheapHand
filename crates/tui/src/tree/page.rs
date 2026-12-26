@@ -7,7 +7,7 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
 use crate::both::put;
-use crate::line::{Ground, Ink, Line, Look, TEXT};
+use crate::line::{Ground, Ink, Line, Look, QUIET, Span, TEXT, width_of};
 use crate::theme::Theme;
 
 pub(super) const ACCENT: Look = Look::of(Ink::Accent);
@@ -18,14 +18,13 @@ pub(super) const OK: Look = Look::of(Ink::Ok);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum What {
     Key(KeyCode),
-    /// An item, and the mark that folds it.
-    Row(u64),
-    Fold(u64),
+    /// A line of the tree, and the mark that folds it.
+    Row(usize),
+    Fold(usize),
+    /// A session that stands under the one in view.
+    Under(String),
     /// A line of the inbox.
     Waits(usize),
-    /// A line of a proposal, and its tick.
-    Part(usize),
-    Tick(usize),
     Link(u64),
 }
 
@@ -90,22 +89,51 @@ impl Page {
     }
 }
 
-/// `inner` in a frame that is `width` columns wide.
-pub(super) fn framed(inner: Page, width: usize, look: Look) -> Page {
-    let room = width.saturating_sub(2);
+/// `inner` with a line at its left, as the message box and what is asked in its place have it.
+pub(super) fn barred(inner: Page, look: Look) -> Page {
     let mut out = Page::default();
-    out.lines
-        .push(Line::of(format!("╭{}╮", "─".repeat(room)), look));
     out.take(inner, 2);
-    for l in &mut out.lines[1..] {
-        l.spans[0].text.replace_range(..2, "│ ");
-        l.spans[0].look = look;
-        let pad = width.saturating_sub(l.width() + 1);
-        l.add(" ".repeat(pad), TEXT);
-        l.add("│", look);
+    for l in &mut out.lines {
+        if let Some(s) = l.spans.first_mut() {
+            s.text.replace_range(..2, "");
+        }
+        l.spans.insert(
+            0,
+            Span {
+                text: "┃ ".to_owned(),
+                look,
+            },
+        );
+        l.ground = Ground::Sheet;
     }
-    out.lines
-        .push(Line::of(format!("╰{}╯", "─".repeat(room)), look));
+    out
+}
+
+/// Names of what a click does, as the keys at the foot of a window have them: each key with what it
+/// does.
+pub(super) fn keys<'a>(
+    all: impl IntoIterator<Item = (KeyCode, &'a str, &'a str)>,
+    width: usize,
+) -> Page {
+    let mut out = Page::default();
+    let mut l = Line::default();
+    for (code, name, does) in all {
+        let wide = width_of(name) + 1 + width_of(does);
+        if l.width() > 0 && l.width() + 3 + wide > width {
+            out.lines.push(std::mem::take(&mut l));
+        }
+        if l.width() > 0 {
+            l.add(" · ", QUIET);
+        }
+        let from = l.width();
+        l.add(name, QUIET.bold());
+        l.add(format!(" {does}"), QUIET);
+        if code != KeyCode::Null {
+            out.hits
+                .push((out.lines.len(), from..l.width(), What::Key(code)));
+        }
+    }
+    out.lines.push(l);
     out
 }
 
@@ -121,11 +149,12 @@ pub(super) fn ends(left: Line, right: Line, width: usize) -> Line {
     l
 }
 
-/// The line that is chosen, marked from end to end.
-pub(super) fn chosen(l: &Line, width: usize) -> Line {
-    let mut l = l.clone();
-    l.add(" ".repeat(width.saturating_sub(l.width())), TEXT);
-    l.ground = Ground::Chosen;
+/// A line of a list, two columns in, or with the mark of the one that is chosen.
+pub(super) fn listed(l: Line, on: bool) -> Line {
+    let mut l = l.after(if on { "› " } else { "  " }, ACCENT.bold());
+    if on {
+        l.ground = Ground::Chosen;
+    }
     l
 }
 

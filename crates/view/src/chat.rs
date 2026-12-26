@@ -7,7 +7,7 @@ mod events;
 mod extras;
 pub(crate) mod kinds;
 mod lists;
-mod models;
+pub(crate) mod models;
 mod pasting;
 mod places;
 mod pulls;

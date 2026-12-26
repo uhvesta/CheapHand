@@ -402,6 +402,8 @@ pub(crate) struct SessionSetup {
     /// Empty leaves the choice to the runtime.
     pub model: String,
     pub effort: String,
+    /// It is a model of Copilot's, which may have a size by itself and a longer one.
+    pub tiers: bool,
     pub tools: Toolset,
     /// Seconds a command may take when the model doesn't say.
     pub timeout: u64,
@@ -503,6 +505,9 @@ impl SessionSetup {
         let (model, long) = tier_of(&self.model);
         if long {
             inference = inference.with_context_tier("long_context");
+        } else if self.tiers {
+            // Without a word on it the runtime goes to the end of the longest, at its price.
+            inference = inference.with_context_tier("default");
         }
         let model = model.to_owned();
         if !self.effort.is_empty() {

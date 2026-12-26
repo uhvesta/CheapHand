@@ -2,9 +2,9 @@
 //! all others as the server tells of them.
 
 use cheaphand_protocol::{LONG, ModelInfo, Permissions, SettingKind, SettingView};
-use cheaphand_text::count;
 
 use crate::Chat;
+use crate::chat::models::sizes_of;
 
 /// What isn't a setting by itself, but part of the one for the model: how much context new sessions
 /// get.
@@ -513,11 +513,11 @@ fn model_of<'a>(c: &'a Chat, s: Option<&SettingView>) -> Option<&'a ModelInfo> {
 /// How much context new sessions get, where their model has a choice of that.
 fn context_of(c: &Chat, s: &SettingView, name: &str, about: &str) -> Option<Line> {
     let long = s.value.ends_with(LONG);
-    let sizes = match model_of(c, Some(s)) {
-        Some(m) if m.long > 0 => [count(m.context), count(m.long)],
+    let sizes = match model_of(c, Some(s)).and_then(sizes_of) {
+        Some(both) => both,
         // Where the models aren't known yet, a long one can only be taken back.
-        _ if !long => return None,
-        _ => [String::new(), String::new()],
+        None if !long => return None,
+        None => [String::new(), String::new()],
     };
     let [normal, more] = sizes.map(|n| if n.is_empty() { n } else { format!(", {n}") });
     Some(Line {

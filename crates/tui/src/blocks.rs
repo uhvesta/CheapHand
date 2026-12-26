@@ -17,6 +17,8 @@ use crate::markdown::{finished, markdown};
 const FEW_ARGS: usize = 6;
 const FEW_OUTPUT: usize = 5;
 const FEW_STEPS: usize = 4;
+/// Sessions that show of those that were laid out.
+const FEW_PIECES: usize = 12;
 /// Lines of a change that show at first.
 const FEW_CHANGES: usize = 12;
 /// How much of the output those few lines are looked for in.
@@ -495,7 +497,9 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
             "Read" | "Reading" => "* ",
             _ => "± ",
         };
-        return marked(mark, look, vec![brief(&b, c.state, w)]);
+        let mut ls = vec![brief(&b, c.state, w)];
+        ls.extend(laid(c, w));
+        return marked(mark, look, ls);
     }
     let shell = if c.is_shell() { "sh" } else { "" };
     let mut ls = wrap_code(&plain_command(&c.head()), shell, w, TEXT);
@@ -533,6 +537,33 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         ls.push(Line::of(fit(&status, w), look));
     }
     marked(mark_of(c), look, ls)
+}
+
+/// The sessions that an agent laid out, with what each is for.
+fn laid(c: &Call, w: usize) -> Vec<Line> {
+    let all = c.laid().unwrap_or_default();
+    let few = if all.len() > FEW_PIECES + 1 {
+        FEW_PIECES
+    } else {
+        all.len()
+    };
+    let from = |deep: usize| (deep * 2).min(w / 3);
+    let wide = all[..few].iter().map(|p| from(p.deep) + width_of(&p.title));
+    let wide = wide.max().unwrap_or(0).min(w * 2 / 5);
+    let mut out = Vec::new();
+    for p in &all[..few] {
+        let mut l = Line::of(" ".repeat(from(p.deep)), TEXT);
+        l.add("· ", QUIET);
+        l.add(fit(&p.title, (wide + 2).saturating_sub(l.width())), TEXT);
+        l.add(" ".repeat((wide + 4).saturating_sub(l.width())), TEXT);
+        l.add(fit(&p.says, w.saturating_sub(l.width())), QUIET);
+        out.push(l);
+    }
+    if all.len() > few {
+        let more = all.len() - few;
+        out.push(Line::of(format!("… {more} more"), FAINT));
+    }
+    out
 }
 
 /// The output, or its end, which is what matters while a command runs and mostly afterwards.

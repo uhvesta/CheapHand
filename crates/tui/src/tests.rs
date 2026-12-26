@@ -683,9 +683,11 @@ fn settings_and_models() {
             ModelInfo {
                 id: "gpt-x".into(),
                 name: "GPT X".into(),
-                context: 200_000,
+                context: 400_000,
                 cost: "1x".into(),
-                long: 1_000_000,
+                long: 1_050_000,
+                long_in: "2x".into(),
+                long_out: "1.5x".into(),
                 ..ModelInfo::default()
             },
             ModelInfo {

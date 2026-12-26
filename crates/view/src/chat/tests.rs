@@ -735,6 +735,42 @@ fn a_model_is_picked_with_its_effort() {
 }
 
 #[test]
+fn two_sizes_that_read_the_same_are_no_choice() {
+    let mut t = T::new();
+    let mut offer = |context, long, long_in: &str, long_out: &str| {
+        t.say("/model");
+        t.on(Event::Models {
+            list: vec![ModelInfo {
+                id: "luna".into(),
+                context,
+                long,
+                long_in: long_in.into(),
+                long_out: long_out.into(),
+                ..ModelInfo::default()
+            }],
+            failed: String::new(),
+        });
+        let i = t.0.menu.as_ref().unwrap().chosen().unwrap();
+        (i.hint.clone(), i.sizes.join(" "), i.about.clone())
+    };
+    let (hint, sizes, about) = offer(400_000, 1_050_000, "2x", "1.5x");
+    assert_eq!((hint.as_str(), sizes.as_str()), ("400k or 1M", "400k 1M"));
+    assert_eq!(about, "With 1M, input costs 2x and output 1.5x.");
+    assert_eq!(
+        offer(400_000, 1_000_000, "", "").2,
+        "With 1M it costs more."
+    );
+    for (context, long) in [
+        (1_050_000, 1_050_000),
+        (1_048_576, 1_050_000),
+        (0, 1_000_000),
+    ] {
+        let (hint, sizes, about) = offer(context, long, "2x", "2x");
+        assert!(!hint.contains("or") && sizes.is_empty() && about.is_empty());
+    }
+}
+
+#[test]
 fn a_rewind_shows_what_it_would_do_first() {
     let mut t = T::new();
     t.on(Event::User { text: "one".into() });
