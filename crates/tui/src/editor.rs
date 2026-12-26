@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::line::{Line, PILL, TEXT, width_of};
+use crate::line::{Join, Line, PILL, TEXT, width_of};
 
 /// Most states that can be taken back, and most bytes that these take.
 const MOST_UNDO: usize = 200;
@@ -480,6 +480,9 @@ impl Editor {
             .enumerate()
             .map(|(i, (a, b))| {
                 let (mut l, mut at) = (Line::default(), *a);
+                if i > 0 && rows[i - 1].1 == *a {
+                    l.join = Join::Tight;
+                }
                 if i.abs_diff(row) > NEAR {
                     return l;
                 }

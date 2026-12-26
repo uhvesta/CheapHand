@@ -191,12 +191,12 @@ impl Screen {
             return Act::Nothing;
         }
         if ctrl && k.code == KeyCode::Char('y') {
-            if self.selection.is_none() && self.chat.copy_id() {
+            if !self.selects() && self.chat.copy_id() {
                 return Act::Nothing;
             }
             // As in a shell it puts back what was cut, where a message is being written.
             let writes = !self.editor.is_empty() || self.just_cut;
-            if writes && self.editor.has_cut() && self.selection.is_none() {
+            if writes && self.editor.has_cut() && !self.selects() {
                 self.editor.put_back();
                 self.typed();
             } else {
@@ -205,6 +205,7 @@ impl Screen {
             return Act::Nothing;
         }
         self.selection = None;
+        self.low.clear();
         self.just_cut = ctrl && matches!(k.code, KeyCode::Char('u' | 'k' | 'w'));
         if std::mem::take(&mut self.begun) {
             return self.second_key(k);

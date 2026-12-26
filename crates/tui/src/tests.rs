@@ -10,6 +10,7 @@ use cheaphand_view::{Ask, Chat, Effect, Next};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
+use ratatui_core::style::Modifier;
 use serde_json::json;
 
 use crate::keys::Act;
@@ -2261,4 +2262,97 @@ fn a_file_of_the_folder_is_named_from_there() {
         seen.contains(" edit game/main.blood") && !seen.contains("/home/me"),
         "{seen}"
     );
+}
+
+/// The lines under the conversation are text like all else: the folder and the title, what is being
+/// written, and what goes on.
+#[test]
+fn what_stands_around_the_message_box_is_selected_and_copied() {
+    let mut t = T::new();
+    t.size = (76, 24);
+    t.on(Event::Title {
+        text: "Fix the cart".into(),
+    });
+    t.on(Event::User { text: "go".into() });
+    t.on(Event::Busy);
+    t.s.chat.now += 9_000;
+    t.rows();
+    let double = |t: &mut T, col: u16, row: u16| {
+        t.s.chat.now += 5_000;
+        t.rows();
+        t.click(col, row);
+        t.rows();
+        t.click(col, row);
+        t.rows();
+    };
+    let at = |t: &mut T, words: &str| {
+        let rows = t.rows();
+        let row = rows.iter().rposition(|r| r.contains(words));
+        let row = row.unwrap_or_else(|| panic!("no {words} in {rows:#?}"));
+        let col = crate::line::width_of(rows[row].split(words).next().unwrap());
+        (col as u16, row as u16)
+    };
+    // A word of the title, and then all of the line.
+    let (col, row) = at(&mut t, "cart");
+    double(&mut t, col + 1, row);
+    assert_eq!(t.copied.pop().as_deref(), Some("cart"));
+    t.click(col + 1, row);
+    let line = t.copied.pop().unwrap();
+    assert!(line.starts_with("~/shop · Fix the cart"), "{line}");
+    // What is told of that doesn't take the place of what is selected.
+    t.s.chat.now += 5_000;
+    let (col, row) = at(&mut t, "Working");
+    double(&mut t, col, row);
+    assert_eq!(t.copied.pop().as_deref(), Some("Working"));
+    assert!(t.rows().last().unwrap().contains("Working"));
+    // The line counts on while the button is down, and what is selected is what was there.
+    t.s.chat.now += 1_000;
+    let to = at(&mut t, ", Esc stops").0;
+    let was = t.rows()[row as usize].clone();
+    t.mouse(MouseEventKind::Down(LEFT), col, row);
+    t.mouse(MouseEventKind::Drag(LEFT), to - 1, row);
+    t.s.chat.now += 60_000;
+    assert_eq!(
+        marked(&mut t, row),
+        was[was.find("Working").unwrap()..was.find(", Esc").unwrap()]
+    );
+    t.mouse(MouseEventKind::Up(LEFT), to - 1, row);
+    assert!(was.contains(&t.copied.pop().unwrap()));
+    // It stays marked afterwards, whatever the time is by then.
+    t.s.chat.now += 60_000;
+    assert!(
+        marked(&mut t, row).starts_with("Working 2m"),
+        "{}",
+        marked(&mut t, row)
+    );
+    // What wraps in the message box is one line.
+    let text =
+        "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+    t.s.editor.set(text);
+    t.s.typed();
+    let (a, b) = (at(&mut t, "two three"), at(&mut t, "fifteen"));
+    assert!(b.1 > a.1);
+    t.mouse(MouseEventKind::Down(LEFT), a.0, a.1);
+    t.mouse(MouseEventKind::Drag(LEFT), b.0 + 6, b.1);
+    t.rows();
+    t.mouse(MouseEventKind::Up(LEFT), b.0 + 6, b.1);
+    assert_eq!(t.copied.pop().as_deref(), Some(&text[4..]));
+    // A plain click only goes there, and a key takes the mark away.
+    t.s.chat.now += 5_000;
+    t.click(a.0, a.1);
+    assert!(t.copied.is_empty() && !t.s.selects());
+    assert_eq!(t.s.editor.caret(), 4);
+    double(&mut t, a.0, a.1);
+    assert_eq!(t.copied.pop().as_deref(), Some("two"));
+    t.press(KeyCode::End);
+    assert!(!t.s.selects());
+}
+
+/// The cells of a row that show as marked.
+fn marked(t: &mut T, row: u16) -> String {
+    let mut buf = Buffer::empty(Rect::new(0, 0, t.size.0, t.size.1));
+    t.s.draw(&mut buf);
+    let cell = |x| &buf[(x, row)];
+    let all = (0..t.size.0).filter(|x| cell(*x).modifier.contains(Modifier::REVERSED));
+    all.map(|x| cell(x).symbol().to_owned()).collect()
 }

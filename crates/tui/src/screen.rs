@@ -7,11 +7,13 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 use ratatui_core::style::Style;
 
+use crate::below::ACCENT;
 use crate::below::WARN;
 use crate::blocks::Drawn;
 use crate::editor::Editor;
 use crate::line::{FAINT, Ground, Line, Look, QUIET, RULE, TEXT, fit, width_of};
 use crate::peek::Peek;
+use crate::select::low::{Low, Part};
 use crate::select::{Folded, Hit, Press, Selection, Tap, Target};
 use crate::sheet::{self, EDGE};
 use crate::theme::Theme;
@@ -60,6 +62,8 @@ pub(crate) struct Screen {
     pub peek: Peek,
 
     pub selection: Option<Selection>,
+    /// The lines under the conversation, and what is selected in them.
+    pub low: Low,
     pub pressed: Option<Press>,
     pub hits: Vec<Hit>,
     pub crept: u64,
@@ -139,6 +143,7 @@ impl Screen {
             aside: String::new(),
             peek: Peek::default(),
             selection: None,
+            low: Low::default(),
             pressed: None,
             hits: Vec::new(),
             crept: 0,
@@ -531,8 +536,14 @@ impl Screen {
         };
         let (rows, caret_row, caret_col) = self.written(field.width);
         let shown = rows.len().clamp(1, INPUT_ROWS.min(height / 3).max(1));
-        // The row with the caret stays in view.
-        let first = (caret_row + 1).saturating_sub(shown);
+        // The row with the caret stays in view, and what is in view stays where that lets it.
+        let most = rows.len() - shown.min(rows.len());
+        let least = (caret_row + 1).saturating_sub(shown);
+        let first = self
+            .input
+            .first
+            .clamp(least, caret_row.max(least))
+            .min(most);
         let above = match &panel {
             Some(_) => Vec::new(),
             None => self.above(width, height - shown - 3 * edge - 3),
@@ -561,6 +572,7 @@ impl Screen {
         self.top = end.saturating_sub(self.page);
         self.stretch();
 
+        self.low.begin();
         self.draw_transcript(buf, end);
         self.draw_waiting(buf, end);
         let mut y = self.page + gap;
@@ -569,15 +581,24 @@ impl Screen {
             h.row += y + head;
         }
         if head > 0 {
-            self.put(buf, y, &self.over(width));
+            let over = match self.chat.flashed() {
+                // It leaves alone what is selected in the bottom line.
+                Some(t) if self.low.holds(Part::Foot) => {
+                    Line::of(fit(t, width - EDGE), ACCENT).after("  ", TEXT)
+                }
+                _ => self.over(width),
+            };
+            let over = self.low.draws(Part::Over, 0, (0, y), over);
+            self.put(buf, y, &over);
             if self.up > 0 {
                 self.hits.push(Hit::new(y, 0..width, Target::Down));
             }
             y += 1;
         }
         self.draw_head(buf);
-        for l in &above {
-            self.put(buf, y, l);
+        for (i, l) in above.into_iter().enumerate() {
+            let l = self.low.draws(Part::Above, i, (0, y), l);
+            self.put(buf, y, &l);
             y += 1;
         }
         let side = panel.as_ref().map_or_else(|| self.mode_look(), |p| p.side);
@@ -605,7 +626,8 @@ impl Screen {
                     let row = sheet.y + (edge + i) as u16;
                     sheet::behind(buf, sheet, row, &self.theme, l.ground);
                 }
-                self.put_at(buf, EDGE, y + i, l);
+                let l = self.low.draws(Part::Panel, i, (EDGE, y + i), l.clone());
+                self.put_at(buf, EDGE, y + i, &l);
             }
             if let Some(bar) = p.framed.filter(|b| !b.is_empty() && y + b.end <= end) {
                 let area = Rect::new(EDGE as u16, 0, (width - EDGE - 1) as u16, 0);
@@ -627,7 +649,9 @@ impl Screen {
             } else {
                 self.hint(&p.keys, width)
             };
-            self.put(buf, height - 1 - edge * usize::from(framed), &hint);
+            let row = height - 1 - edge * usize::from(framed);
+            let hint = self.low.draws(Part::Foot, 0, (0, row), hint);
+            self.put(buf, row, &hint);
             p.caret.map(|(row, col)| (y + row, col + EDGE))
         } else {
             self.chat.shows_question(false);
@@ -636,10 +660,13 @@ impl Screen {
                 first,
                 ..field
             };
-            self.draw_box(buf, y, &rows[first..first + shown]);
-            self.put(buf, height - 1, &self.under(width));
+            self.draw_box(buf, y, first, &rows[first..first + shown]);
+            let under = self.under(width, head > 0 && self.low.holds(Part::Foot));
+            let under = self.low.draws(Part::Foot, 0, (0, height - 1), under);
+            self.put(buf, height - 1, &under);
             Some((y + caret_row - first, EDGE + caret_col))
         };
+        self.low.done();
         self.chat.sees(self.up == 0);
         caret.map(|(row, col)| Position {
             x: col.min(width - 1) as u16,
@@ -774,15 +801,21 @@ impl Screen {
     }
 
     /// What is in the message box.
-    fn draw_box(&self, buf: &mut Buffer, y: usize, rows: &[Line]) {
+    fn draw_box(&mut self, buf: &mut Buffer, y: usize, first: usize, rows: &[Line]) {
         for (i, r) in rows.iter().enumerate() {
             let mut l = Line::default();
             // In a chat about something it says what a message there is for.
             if self.editor.is_empty() && !self.chat.busy && self.chat.questions.is_empty() {
                 l.add(self.hint, QUIET);
             }
-            for s in &r.spans {
-                l.add(s.text.as_str(), s.look);
+            let r = if self.editor.is_empty() {
+                r.clone()
+            } else {
+                let at = (EDGE, y + i);
+                self.low.draws(Part::Box, first + i, at, r.clone())
+            };
+            for s in r.spans {
+                l.add(s.text, s.look);
             }
             if i + 1 == rows.len() && self.chat.menu.as_ref().is_none_or(|m| m.typed) {
                 // What a command takes that was just written out.

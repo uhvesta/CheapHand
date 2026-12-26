@@ -131,9 +131,10 @@ impl Screen {
 
     /// The line under the message box: how the session works and what runs without asking, which
     /// are always there, then what goes on or which keys help, and at the right the model.
-    pub fn under(&self, width: usize) -> Line {
+    /// With `elsewhere` what was just done is told in another place.
+    pub fn under(&self, width: usize, elsewhere: bool) -> Line {
         let c = &self.chat;
-        let (state, urgent) = self.state();
+        let (state, urgent) = self.state(elsewhere);
         let mut left = Vec::new();
         if !urgent && !c.of_agent {
             left.push(turns(mode_part(c.mode), c.next.mode.map(mode_part)));
@@ -220,7 +221,7 @@ impl Screen {
     }
 
     /// What goes on, and whether that has the line to itself.
-    fn state(&self) -> (Option<(String, Look)>, bool) {
+    fn state(&self, elsewhere: bool) -> (Option<(String, Look)>, bool) {
         let c = &self.chat;
         let spin = || {
             const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -232,7 +233,7 @@ impl Screen {
         if let Some(text) = self.away() {
             return (Some((text, WARN)), true);
         }
-        if let Some(t) = c.flashed() {
+        if let Some(t) = c.flashed().filter(|_| !elsewhere) {
             return (Some((t.into(), ACCENT)), true);
         }
         if !c.questions.is_empty() {
