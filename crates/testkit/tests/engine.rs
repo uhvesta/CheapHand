@@ -1191,7 +1191,7 @@ async fn an_mcp_server_offers_its_tools() {
     s.idle().await;
     assert!(w.model.last("tool", None).contains("sum=5"));
     s.tell(Command::Mcp);
-    let Event::Mcp { list } = s.until(|e| matches!(e, Event::Mcp { .. })).await.event else {
+    let Event::Mcp { list, .. } = s.until(|e| matches!(e, Event::Mcp { .. })).await.event else {
         unreachable!()
     };
     assert_eq!(

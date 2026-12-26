@@ -50,7 +50,7 @@ pub use between::{Errand, Word, conversation_path};
 pub use cheaphand_text as text;
 pub use checkout::{checkouts, count_changes, review, whereabouts};
 pub use config::{
-    Config, ConfigError, Env, home_dir, make_home, own_env, replace_file, write_whole,
+    Config, ConfigError, Env, Stamp, home_dir, make_home, own_env, replace_file, write_whole,
 };
 pub use elsewhere::{CantCopy, FROM_CLI, Foreign, copy_foreign, is_foreign, list_foreign};
 pub use engine::{Agent, CantStart, Start, delete_sessions, start};
@@ -66,6 +66,7 @@ pub use instructions::{Instructions, find_instructions};
 pub use kinds::{add_kind, describe_kinds, remove_kind, set_kind};
 pub use kit::Kit;
 pub use leftover::end_leftovers;
+pub use mcp::{ServersOff, switch_server};
 pub use place::Place;
 pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};

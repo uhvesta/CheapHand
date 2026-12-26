@@ -503,6 +503,7 @@ impl Chat {
                 return self.command(match key {
                     "machines" => "machine",
                     "skills_off" => "skills",
+                    "mcp_off" => "mcp",
                     _ => "plugins",
                 });
             }

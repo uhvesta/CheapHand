@@ -695,6 +695,52 @@ fn with(r: &Rig, permissions: Permissions) -> OpenSession {
 
 /// The agent starts a session, which stands in the tree under its own and goes its own way: its
 /// answer, what it used and a stop above don't pass between the two.
+/// A session that rests hears of it from the server, whoever turned the servers off.
+#[tokio::test]
+async fn servers_go_off_in_every_open_session_at_once() {
+    let Some(mut r) = Rig::new(Script::new([])).await else {
+        return;
+    };
+    r.w.set("mcp_servers", json!({"kb": {"command": "false"}}));
+    let (mut a, mut b) = (r.front().await, r.front().await);
+    let one = a.client.open(&r.new_session()).await.unwrap().session;
+    a.ready().await;
+    let two = b.client.open(&r.new_session()).await.unwrap().session;
+    b.ready().await;
+    let is = |list: &[cheaphand_protocol::McpServer], own: bool| {
+        list.iter()
+            .any(|m| m.name == "kb" && m.off == own && m.status == "disabled")
+    };
+    let off = Command::McpSwitch {
+        name: "kb".into(),
+        on: false,
+    };
+    a.client.command(&one, &off).await.unwrap();
+    let (s, _) = b
+        .until(|e| matches!(e, Event::Mcp { list, off } if !off && is(list, true)))
+        .await;
+    assert_eq!(s, two);
+    let on = Command::McpSwitch {
+        name: "kb".into(),
+        on: true,
+    };
+    b.client.command(&two, &on).await.unwrap();
+    // The switch for all, as the settings page has it.
+    let all = json!({"key": "mcp", "value": "false"});
+    a.client.call("settings.set", all).await.unwrap();
+    for f in [&mut a, &mut b] {
+        f.until(|e| matches!(e, Event::Mcp { list, off } if *off && is(list, false)))
+            .await;
+    }
+    // And as another program does it, or the user in the file.
+    r.w.set("mcp", json!(true));
+    r.w.set("mcp_off", json!(["kb"]));
+    b.until(|e| matches!(e, Event::Mcp { list, off } if !off && is(list, true)))
+        .await;
+    let f = r.front().await;
+    r.end(&f).await;
+}
+
 #[tokio::test]
 async fn a_session_that_an_agent_starts_goes_its_own_way() {
     let script = Script::new([

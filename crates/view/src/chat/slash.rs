@@ -325,8 +325,7 @@ impl Chat {
             Pick::Server(name) => self.offer_server(&name),
             Pick::ServerLogin(name) => self.tell(Command::McpLogin { name }),
             Pick::ServerSwitch(name, on) => {
-                self.flash(format!("Turning {name} {}.", if on { "on" } else { "off" }));
-                self.tell(Command::McpSwitch { name, on });
+                self.switch_server(&name, on);
             }
             Pick::ServerTools(name) => self.tell_tools(&name),
             Pick::Task(id) => self.offer_task(&id),
@@ -577,7 +576,7 @@ impl Chat {
                 self.open("");
             }
             "plugins" => self.manage(false, rest),
-            "mcp" => self.show_when_told(Shows::Servers, Command::Mcp),
+            "mcp" => self.name_server(rest),
             "trust" if self.busy => self.note("The model is working; stop it first."),
             "trust" if self.folder.trusted => self.note("This folder is trusted already."),
             "trust" => {

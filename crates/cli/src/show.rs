@@ -8,6 +8,7 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::{Command, Event};
 
+use crate::plugin::by_the_user;
 use crate::{Here, Stop, say};
 
 impl Here {
@@ -91,10 +92,27 @@ pub(crate) fn mcp(h: &Here) {
             .chain(args)
             .collect::<Vec<_>>()
             .join(" ");
-        put!("{name}: {}", v["url"].as_str().unwrap_or(&command));
+        let off = if k.servers_off.has(name) {
+            " (off)"
+        } else {
+            ""
+        };
+        put!("{name}{off}: {}", v["url"].as_str().unwrap_or(&command));
     }
     for n in &k.notes {
         say(format!("note: {n}"));
+    }
+    let off = &k.servers_off;
+    let elsewhere: Vec<_> = { off.names.iter() }
+        .filter(|n| !k.mcp.contains_key(*n))
+        .cloned()
+        .collect();
+    if !elsewhere.is_empty() {
+        let names = elsewhere.join(", ");
+        say(format!("Off as well, where there is one: {names}."));
+    }
+    if off.all {
+        say("All of them are off. cheaphand mcp on all turns them on.");
     }
     if k.mcp.is_empty() {
         say("There are no MCP servers here. Add one with cheaphand mcp add NAME COMMAND.");
@@ -173,6 +191,9 @@ pub(crate) fn config(h: &Here, key: Option<&str>, value: &str) -> Result<(), Sto
         return Ok(());
     };
     if !value.is_empty() {
+        if matches!(key, "mcp" | "mcp_off") {
+            by_the_user(h)?;
+        }
         return set_setting(&h.config, key, value).map_err(|e| Stop::usage(e.to_string()));
     }
     let Some(s) = v.settings.iter().find(|s| s.key == key) else {

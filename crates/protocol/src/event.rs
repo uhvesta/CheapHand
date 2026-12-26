@@ -106,6 +106,9 @@ pub struct McpServer {
     pub status: String,
     pub error: String,
     pub tools: Vec<String>,
+    /// The user turned this one off, whatever holds for all of them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 /// One kind of thing in the context, and its tokens.
@@ -318,6 +321,9 @@ pub enum Event {
     },
     Mcp {
         list: Vec<McpServer>,
+        /// The user turned all of them off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        off: bool,
     },
     /// The model edited its own context.
     ContextEdited {

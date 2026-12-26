@@ -3,8 +3,8 @@
 use std::fs;
 
 use cheaphand_core::{
-    Kit, Skill, SkillFrom, add_plugin, remove_plugin, switch_plugin, switch_skill,
-    updatable_plugins, update_plugin,
+    Kit, SENDS, Skill, SkillFrom, add_plugin, remove_plugin, switch_plugin, switch_server,
+    switch_skill, updatable_plugins, update_plugin,
 };
 use serde_json::{Map, Value, json};
 
@@ -213,7 +213,61 @@ pub(crate) fn add_server(
     }
     all.insert(name.to_owned(), s);
     h.config.save_key("mcp_servers", all.into())?;
-    say(format!("Added {name}. New sessions start it."));
+    let off = &h.config.servers_off;
+    say(match (off.by_itself(name), off.all) {
+        (true, _) => format!(
+            "Added {name}, which you turned off. It starts once you turn it on: cheaphand mcp on {name}."
+        ),
+        (_, true) => format!(
+            "Added {name}. MCP servers are off, so it starts once you turn them on: cheaphand mcp on all."
+        ),
+        _ => format!("Added {name}. New sessions start it."),
+    });
+    Ok(())
+}
+
+/// Refuses what only the user may turn on where the agent of a session asks for it.
+pub(crate) fn by_the_user(h: &Here) -> Result<(), Stop> {
+    if h.env.contains_key(SENDS) {
+        return Err(Stop::usage(
+            "Which MCP servers are off is up to the user, who turns them on with /mcp",
+        ));
+    }
+    Ok(())
+}
+
+/// Turns a server on or off for good, or with `all` every one.
+pub(crate) fn turn_server(h: &Here, name: &str, on: bool) -> Result<(), Stop> {
+    if on {
+        by_the_user(h)?;
+    }
+    let k = h.kit();
+    let there = k.mcp.contains_key(name);
+    if name == "all" && !there {
+        switch_server(&h.config, "", on)?;
+        say(match on {
+            true if h.config.servers_off.names.is_empty() => "MCP servers are on.".to_owned(),
+            true => format!(
+                "MCP servers are on, but for those you turned off one by one: {}.",
+                h.config.servers_off.names.join(", ")
+            ),
+            false => "All MCP servers are off, also those that are added later.".to_owned(),
+        });
+        return Ok(());
+    }
+    switch_server(&h.config, name, on)?;
+    let here = if there {
+        ""
+    } else {
+        " No server of that name is set up here."
+    };
+    say(match (on, h.config.servers_off.all) {
+        (true, true) => {
+            format!("{name} comes back when you turn MCP servers on: cheaphand mcp on all.{here}")
+        }
+        (true, false) => format!("{name} is on.{here}"),
+        (false, _) => format!("{name} is off, wherever it comes from, until you turn it on.{here}"),
+    });
     Ok(())
 }
 

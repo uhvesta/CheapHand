@@ -74,7 +74,7 @@ const BUILTINS: &[Builtin] = &[
     c("profile", "[NAME]", "list the profiles, or start a new session with one"),
     c("kinds", "[NAME [KEY VALUE]|add NAME of KIND]", "the model, tools and prompt of each kind of chat: sessions, side and intent chats, @ask and your own"),
     c("plugins", "[add SOURCE|remove NAME|on NAME|off NAME]", "the plugins: see, add, update, switch, remove"),
-    c("mcp", "", "the MCP servers: sign in, turn on and off"),
+    c("mcp", "[on NAME|off NAME]", "the MCP servers: sign in, turn on and off for good, one or all"),
     c("trust", "", "load this project's instructions, skills and servers"),
     c("login", "", "sign in to GitHub Copilot"),
     c("detach", "", "leave while the model goes on"),

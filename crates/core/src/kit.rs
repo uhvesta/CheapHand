@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::{Config, Env, write_whole};
 use crate::json::Json;
-use crate::mcp::mcp_servers;
+use crate::mcp::{ServersOff, mcp_servers};
 use crate::place::Place;
 use crate::plugins::{
     AgentKind, DATA_VARS, Plugin, Prompt, ROOT_VARS, collect_agents, collect_prompts, find_plugins,
@@ -32,8 +32,9 @@ pub struct Kit {
     pub agents: Vec<AgentKind>,
     pub prompts: Vec<Prompt>,
     pub profiles: Profiles,
-    /// MCP servers by name as the runtime takes them.
+    /// MCP servers by name as the runtime takes them, with those that are off.
     pub mcp: Map<String, Value>,
+    pub servers_off: ServersOff,
     /// The project's own settings on top of the user's, if it is trusted as it is.
     pub(crate) settings: Option<Config>,
     /// The project's hook files by name, folder by folder, as they were when trust was looked at.
@@ -142,6 +143,7 @@ impl Kit {
             prompts,
             profiles,
             mcp,
+            servers_off: c.servers_off.clone(),
             settings: theirs,
             own_hooks,
             changed,

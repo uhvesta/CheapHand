@@ -64,7 +64,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/profile [NAME]` | List the [profiles](profiles.md), or start a new session with one |
 | `/kinds [NAME [KEY VALUE]\|add NAME of KIND]` | See and change the model, tools and prompt of [each kind of chat](profiles.md#other-kinds-of-chats): sessions, side and intent chats, `@ask`, and your own |
 | `/plugins [add SOURCE\|remove NAME\|on NAME\|off NAME]` | The plugins: see, add, update, switch, remove |
-| `/mcp` | The MCP servers: sign in, turn on and off |
+| `/mcp [on NAME\|off NAME]` | The MCP servers: sign in, and turn them on and off for good, one by one or all together |
 | `/trust` | Load this project's instructions, skills and servers |
 | `/login` | Sign in to GitHub Copilot |
 | `/detach` | Leave while the model goes on |

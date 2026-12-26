@@ -31,7 +31,7 @@ use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
 use crate::between::{Errand, ForItem, Word};
-use crate::config::{Config, Env, expand_home, make_home};
+use crate::config::{Config, Env, Stamp, expand_home, make_home};
 use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
     rules_of, tier_of,
@@ -42,6 +42,7 @@ use crate::json::Json;
 use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
 use crate::kit::Kit;
+use crate::mcp::switch_server;
 use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
@@ -66,6 +67,8 @@ use crate::turns::{Outcome, Turns};
 const PATIENCE: Duration = Duration::from_secs(5);
 /// A session that isn't open after this waits for one of its MCP servers.
 const SLOW: Duration = Duration::from_secs(3);
+/// The MCP server that the runtime may bring by itself.
+const RUNTIMES_OWN: &str = "github-mcp-server";
 
 /// What a session is started with.
 #[derive(Debug, Clone, Default)]
@@ -232,6 +235,8 @@ struct Engine {
     /// What every session on this runtime has.
     provider: Option<NamedProviderConfig>,
     mcp: Map<String, Value>,
+    /// How the settings were when it was last looked up which servers are off.
+    settings: Option<Stamp>,
     hook_dirs: Vec<PathBuf>,
     kit: Arc<Kit>,
     origin: Origin,
@@ -506,6 +511,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     }
     core.title = [s.title, old.title.clone()].concat();
     core.named = old.named || !core.hears.is_empty();
+    core.servers.off = kit.servers_off.clone();
     core.ground = Ground {
         cwd: s.cwd.clone(),
         about,
@@ -646,6 +652,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             runtime,
             provider,
             mcp: kit.mcp.clone(),
+            // It may have changed since it was read.
+            settings: None,
             hook_dirs,
             kit: Arc::new(kit),
             origin,
@@ -805,6 +813,13 @@ impl Engine {
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;
             }
             Inbox::Event { who, event } => {
+                // Before each request to the model, and each call of a tool.
+                if matches!(
+                    event.event_type.as_str(),
+                    "assistant.turn_start" | "permission.requested"
+                ) {
+                    self.look_at_servers().await;
+                }
                 if self.writing(&who, &event) {
                     return;
                 }
@@ -857,6 +872,7 @@ impl Engine {
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
+                self.look_at_servers().await;
                 let text = if name == INTENT && self.core.beside.is_some() {
                     // One that is switched off is started by nobody but its user, as here.
                     let mut all = self.kit.skills.iter().chain(&self.kit.skills_off);
@@ -954,9 +970,11 @@ impl Engine {
             | Command::Diff { .. } => self.travel(c).await,
             Command::Prompt { ref text, .. } => {
                 self.know_images(text);
+                self.look_at_servers().await;
                 self.with_core(|core, now, fx| core.command(c, now, fx))
                     .await;
             }
+            Command::Mcp | Command::McpSwitch { .. } => self.servers(c).await,
             Command::Permissions { .. }
             | Command::Intent { .. }
             | Command::Yolo { .. }
@@ -984,6 +1002,49 @@ impl Engine {
             s.core.heed(&self.core, &mut fx);
             let who = s.core.session.clone();
             Box::pin(self.apply(&who, fx)).await;
+        }
+    }
+
+    /// The user looks at the MCP servers, or turns some on or off. That is for every session, so it
+    /// is kept in the settings, and whoever has other sessions open hears that these changed.
+    async fn servers(&mut self, c: Command) {
+        let mut off = None;
+        if let Command::McpSwitch { name, on } = &c {
+            if let Err(e) = switch_server(&self.c, name, *on) {
+                self.tell(Event::error(format!(
+                    "{e}, so this holds for this session only."
+                )));
+                let mut here = self.core.servers.off.clone();
+                here.switch(name, *on);
+                off = Some(here);
+                // Until the file says something new.
+                self.settings = self.c.stamp();
+            }
+            self.tell(Event::Settings);
+        }
+        match off {
+            Some(off) => self.with_core(|core, _, fx| core.turn_off(off, fx)).await,
+            None => self.look_at_servers().await,
+        }
+        self.with_core(|core, now, fx| core.command(c, now, fx))
+            .await;
+    }
+
+    /// Goes by what the settings say of MCP servers by now. Another session may have changed them, or
+    /// `cheaphand mcp`, or the user in the file.
+    async fn look_at_servers(&mut self) {
+        let now = self.c.stamp();
+        if now == self.settings {
+            return;
+        }
+        // What is half written holds once it is whole.
+        let Ok(c) = self.c.read_again() else {
+            return;
+        };
+        self.settings = now;
+        if c.servers_off != self.core.servers.off {
+            self.with_core(|core, _, fx| core.turn_off(c.servers_off, fx))
+                .await;
         }
     }
 
@@ -1264,10 +1325,11 @@ impl Engine {
             return;
         };
         let o = &core.opts;
+        let off = &core.servers.off;
         let mcp = if o.child {
             Ok(Map::new())
         } else {
-            core.tools.servers(&self.mcp)
+            core.tools.servers(&self.mcp, off)
         };
         let mcp = match mcp {
             Ok(mut m) => {
@@ -1283,7 +1345,23 @@ impl Engine {
                 return;
             }
         };
-        let servers: Vec<_> = mcp.keys().cloned().collect();
+        let servers: Vec<_> = mcp.keys().filter(|n| !off.has(n)).cloned().collect();
+        let mut mcp_off: Vec<_> = mcp.keys().filter(|n| off.has(n)).cloned().collect();
+        mcp_off.extend(off.names.iter().cloned());
+        if off.all {
+            mcp_off.push(RUNTIMES_OWN.to_owned());
+        }
+        for name in core.tools.named_servers() {
+            if off.has(name) && !o.child {
+                self.tell(Event::Note {
+                    text: format!(
+                        "The profile {} names the MCP server {name}, which is off. /mcp turns it on.",
+                        core.profile_name()
+                    ),
+                });
+            }
+        }
+        let names: Vec<_> = mcp.keys().cloned().collect();
         // The runtime opens nothing in a folder it can't enter. What was said is there to read all
         // the same, and nothing is sent or run before the folder can be entered.
         let mut cwd = core.ground.cwd.clone();
@@ -1301,12 +1379,16 @@ impl Engine {
             tools: core.tools.clone(),
             timeout: o.bash_timeout,
             mcp,
+            mcp_off,
             hook_dirs: self.hook_dirs.clone(),
             provider: self.provider.clone(),
             vision: o.vision,
             compact: Some(compaction(&self.c)),
         };
         let (client, resume) = (self.runtime.client.clone(), core.resuming());
+        if who == self.core.session {
+            self.core.servers.begin(names.into_iter());
+        }
         let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());
         tokio::spawn(async move {
             if old.is_some() {
@@ -1325,7 +1407,7 @@ impl Engine {
             } else {
                 if !servers.is_empty() {
                     let _ = inbox.send(Inbox::Waits(format!(
-                        "Waiting for the MCP servers to start: {}. One that doesn't answer is given up on after a minute. To go on without one, give it \"disabled\": true where it is set up.",
+                        "Waiting for the MCP servers to start: {}. One that doesn't answer is given up on after a minute. /mcp turns one off for good.",
                         servers.join(", ")
                     )));
                 }

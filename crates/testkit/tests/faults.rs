@@ -423,7 +423,7 @@ async fn servers_that_dont_start_are_named() {
     };
     let text = timeout(Duration::from_secs(10), told).await.unwrap();
     assert!(
-        text.contains("quits, silent") && text.contains("disabled"),
+        text.contains("quits, silent") && text.contains("/mcp turns one off"),
         "{text}"
     );
     w.set(

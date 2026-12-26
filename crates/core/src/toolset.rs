@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::between::ForItem;
 use crate::json::Json;
+use crate::mcp::ServersOff;
 use crate::profile::{CustomTool, Profile};
 use crate::prompt;
 use crate::text::cut;
@@ -122,14 +123,31 @@ impl Toolset {
         &self.named
     }
 
-    /// The servers of `all` that it gets, with the tools it gets of each, or what is wrong.
-    pub fn servers(&self, all: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    /// The servers that it names one by one.
+    pub fn named_servers(&self) -> Vec<&str> {
+        let mut out: Vec<_> = { self.mcp.iter().flatten() }
+            .map(|s| s.0.as_str())
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// The servers of `all` that it gets, with the tools it gets of each, or what is wrong. One that
+    /// the user turned off needn't be there.
+    pub fn servers(
+        &self,
+        all: &Map<String, Value>,
+        off: &ServersOff,
+    ) -> Result<Map<String, Value>, String> {
         let Some(list) = &self.mcp else {
             return Ok(all.clone());
         };
         let mut out = Map::new();
         for (server, tool) in list {
             let Some(s) = all.get(server) else {
+                if off.has(server) {
+                    continue;
+                }
                 return Err(format!("names the MCP server {server}, which isn't set up"));
             };
             let s = out.entry(server.clone()).or_insert_with(|| {
@@ -346,7 +364,11 @@ mod tests {
     fn servers_are_all_or_those_that_are_named() {
         let all = json!({"a": {"command": "x"}, "b": {"command": "y", "tools": ["p", "q"]}});
         let all = all.as_object().unwrap();
-        let get = |t: &[&str]| of(t, &[], true).servers(all).map(Value::Object);
+        let off = |n: &str| ServersOff {
+            names: vec![n.to_owned()],
+            ..ServersOff::default()
+        };
+        let get = |t: &[&str]| of(t, &[], true).servers(all, &off("d")).map(Value::Object);
         assert_eq!(get(&["mcp"]), Ok(Value::Object(all.clone())));
         assert_eq!(get(&["bash"]), Ok(json!({})));
         assert_eq!(
@@ -358,5 +380,9 @@ mod tests {
                 .unwrap_err()
                 .contains("server c, which isn't set up")
         );
+        // One that is off may not even be set up, and one that is there can be turned on again.
+        assert_eq!(get(&["bash", "d/*"]), Ok(json!({})));
+        let got = of(&["a/s"], &[], true).servers(all, &off("a")).unwrap();
+        assert_eq!(got["a"]["tools"], json!(["s"]));
     }
 }
