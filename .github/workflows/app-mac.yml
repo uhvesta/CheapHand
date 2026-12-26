@@ -12,19 +12,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/bazel
-        with:
-          name: mac
       - run: |
           npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-arm64@2.0.16
           brew install gnu-sed tmux
           swiftc -O tools/mac/hands.swift -o hands
       - run: |
-          $BAZEL build //crates/cli:cheaphand //crates/desktop:cheaphand-desktop //crates/testkit:demo
-          mkdir -p bin; cp -fL bazel-bin/crates/cli/cheaphand bazel-bin/crates/testkit/demo bin/
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal; rustup default "$rust"
+          export CARGO_PROFILE_DEV_DEBUG=0
+          cargo build --locked -p cheaphand -p cheaphand-desktop -p cheaphand-testkit --bins
+          mkdir -p bin; cp -f target/debug/cheaphand target/debug/demo bin/
           app=/Applications/cheaphand.app
           mkdir -p $app/Contents/MacOS $app/Contents/Resources
-          cp -fL bazel-bin/crates/cli/cheaphand bazel-bin/crates/desktop/cheaphand-desktop $app/Contents/MacOS/
+          cp -f target/debug/cheaphand target/debug/cheaphand-desktop $app/Contents/MacOS/
           chmod -R u+w $app bin
           sed "s/VERSION/0.0.1/g" crates/desktop/bundle/Info.plist > $app/Contents/Info.plist
           cp crates/desktop/bundle/icon.icns $app/Contents/Resources/
