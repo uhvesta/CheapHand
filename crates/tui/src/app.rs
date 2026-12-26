@@ -682,7 +682,9 @@ impl App {
                 | Effect::Pull(_)
                 | Effect::PullChanges
                 | Effect::Review(_)
-                | Effect::Pair => {}
+                | Effect::Pair
+                | Effect::Todo(_)
+                | Effect::Inbox => {}
             }
         }
         Ok(())

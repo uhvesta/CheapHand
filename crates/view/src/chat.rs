@@ -72,6 +72,10 @@ pub enum Effect {
     Review(u64),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
+    /// Show the todo tree, with a new item of this title if there is one.
+    Todo(String),
+    /// Show what waits for the user.
+    Inbox,
 }
 
 /// How the user leaves.

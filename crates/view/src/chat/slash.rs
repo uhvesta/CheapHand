@@ -385,6 +385,8 @@ impl Chat {
             }),
             "pr" => self.name_pull(rest),
             "pair" => self.effects.push(Effect::Pair),
+            "todo" => self.effects.push(Effect::Todo(rest.trim().to_owned())),
+            "inbox" => self.effects.push(Effect::Inbox),
             "links" => self.ask(Ask::Links),
             "archive" => self.archive(),
             "unread" => self.mark_unread(),

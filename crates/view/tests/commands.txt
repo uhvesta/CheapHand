@@ -90,6 +90,12 @@
     always: ! This session isn't about a pull request. /pr LINK starts one that is.
 /pair
     always: 
+/todo
+    always: 
+/todo Take coupon codes
+    always: 
+/inbox
+    always: 
 /intent
     always: 
 /intent pin

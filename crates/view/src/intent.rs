@@ -1,6 +1,6 @@
 //! What the user wants of a session, and the chats beside it.
 
-use cheaphand_protocol::{IntentState, OpenSession};
+use cheaphand_protocol::{IntentState, OpenSession, item_name};
 
 use crate::chat::Chat;
 
@@ -127,6 +127,24 @@ impl Chat {
         let (model, effort) = (o.model.clone(), o.effort.clone());
         let mut c = self.like(o);
         (c.model, c.effort) = (model, effort);
+        c.open("");
+        c
+    }
+
+    /// The chat of an item of the todo tree: the session that works on it, or the one in which it is
+    /// `planned`.
+    pub fn of_item(&self, item: u64, planned: bool) -> Self {
+        let mut o = OpenSession {
+            env: self.env().clone(),
+            ..OpenSession::default()
+        };
+        if planned {
+            o.beside = item_name(item);
+            Side::Intent.name().clone_into(&mut o.side);
+        } else {
+            o.item = item;
+        }
+        let mut c = self.like(o);
         c.open("");
         c
     }
