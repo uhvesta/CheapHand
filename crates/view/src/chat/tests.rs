@@ -648,7 +648,7 @@ fn commands_are_offered_while_one_is_typed() {
     assert!(t.0.menu.is_none());
     t.0.submit(false);
     let a = t.asks();
-    assert_eq!(a[0].1["text"], "Use the release skill (/s/SKILL.md). now");
+    assert_eq!(a[0].1["text"], "/release now");
     // A path isn't a command.
     assert_eq!(t.say("/usr/bin is full")[0].1["text"], "/usr/bin is full");
     assert!(t.say("/nope").is_empty());
@@ -682,6 +682,58 @@ fn skills_stand_where_they_are_seen() {
     assert_eq!(t.labels()[..2], ["/help", "/new"]);
     t.0.typed("/s", 2);
     assert!(t.asks().is_empty(), "it is asked for now and then");
+}
+
+/// Skills can be named anywhere in a message, while a command does something only at its beginning.
+#[test]
+fn skills_are_offered_within_a_message_too() {
+    let mut t = T::new();
+    let kept = |name: &str, about: &str| Kept {
+        name: name.into(),
+        description: about.into(),
+        path: format!("/s/{name}"),
+    };
+    t.0.folder.skills = vec![
+        kept("ask", ""),
+        kept("doctor", "Looks after agents"),
+        kept("intent", ""),
+    ];
+    t.0.folder.commands = vec![kept("angle", "")];
+    let mut open = |text: &str, caret: usize| {
+        t.0.typed(text, caret);
+        if t.0.menu.is_some() {
+            t.labels()
+        } else {
+            Vec::new()
+        }
+    };
+    assert_eq!(open("/doctor /a", 10), ["/ask"]);
+    assert_eq!(open("/doctor /", 9), ["/ask", "/doctor"]);
+    assert_eq!(open("go by /doc", 10), ["/doctor"]);
+    assert_eq!(open("first\n/agents", 13), ["/doctor"], "by what it does");
+    // Nothing is in the way of a path, of what is no word of its own, or of one written out.
+    for text in [
+        "see /usr/bin",
+        "see /usr",
+        "and/or /",
+        "either /doctor",
+        "a /help",
+    ] {
+        let caret = if text == "and/or /" { 6 } else { text.len() };
+        assert!(open(text, caret).is_empty(), "{text}");
+    }
+
+    // It is written out in its place, and the message is there to go on with.
+    t.0.typed("use /do and tell", 7);
+    t.0.choose();
+    assert_eq!((t.0.draft(), t.0.caret), ("use /doctor and tell", 12));
+    let put =
+        |e: &Effect| matches!(e, Effect::Put { at, text } if *at == (4..8) && text == "/doctor ");
+    assert!(t.0.effects().iter().any(put));
+    t.0.typed("see /usr/bin", 12);
+    t.0.choose();
+    t.0.submit(false);
+    assert_eq!(t.asks()[0].1["text"], "see /usr/bin");
 }
 
 /// A folder that was made for the session is gone for the next one, so a rule kept for it would be

@@ -905,7 +905,7 @@ async fn every_kind_of_chat_can_do_it() {
             is(&f);
             let last = f.w.model.last("user", None);
             assert!(
-                last.contains("Use the tidy skill (") && last.contains("the shelf"),
+                last.contains("/tidy the shelf\n") && last.contains("the skill tidy"),
                 "{last}"
             );
             f.submit("/compact with They counted to two.");

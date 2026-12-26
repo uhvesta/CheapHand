@@ -62,7 +62,8 @@ impl Skill {
     }
 
     /// The message that starts one of cheaphand's own, with the words of the user's, and the whole
-    /// of it: the model knows nothing of it before. Any other is read from its file.
+    /// of it: the model knows nothing of it before. Any other is read from its file, as
+    /// [`also_named`] says.
     pub fn handed(&self, words: &str) -> Option<String> {
         let own = self.from == SkillFrom::Own;
         own.then(|| {
@@ -80,6 +81,53 @@ impl Skill {
             }
         }
     }
+}
+
+/// The skills that the user names in a message as `/NAME`, wherever that stands in it.
+pub(crate) fn named_in<'a>(text: &str, all: &'a [Skill]) -> Vec<&'a Skill> {
+    let mut out: Vec<&Skill> = Vec::new();
+    for word in text.split_whitespace() {
+        let Some(name) = word.strip_prefix('/') else {
+            continue;
+        };
+        let name = name.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        // Elsewhere what a plugin brings goes by /PLUGIN:NAME.
+        let own = name.split_once(':').map_or(name, |n| n.1);
+        let find = |n: &str| all.iter().find(|s| s.named && s.name == n);
+        if let Some(s) = find(name).or_else(|| find(own))
+            && s.name != INTENT
+            && !out.iter().any(|o| o.name == s.name)
+        {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// What the agent hears of those, as part of the message.
+pub(crate) fn also_named(all: &[&Skill]) -> Option<String> {
+    let (own, files): (Vec<&Skill>, Vec<_>) =
+        { all.iter().copied() }.partition(|s| s.from == SkillFrom::Own);
+    let mut parts = Vec::new();
+    if let [s] = files[..] {
+        let (name, path) = (&s.name, s.path.display());
+        parts.push(format!(
+            "The user names the skill {name} in the message. Read {path} before you begin, and go by it."
+        ));
+    } else if !files.is_empty() {
+        let files = files
+            .iter()
+            .map(|s| format!("\n- {}: {}", s.name, s.path.display()));
+        let files: String = files.collect();
+        parts.push(format!(
+            "The user names these skills in the message. Read the file of each before you begin, and go by all of them.{files}"
+        ));
+    }
+    let own = own
+        .iter()
+        .map(|s| format!("{}\n\n{}", started(&s.name), s.body()));
+    parts.extend(own);
+    (!parts.is_empty()).then(|| aside(&parts.join("\n\n")))
 }
 
 /// Cheaphand's own, in its folder: what it brings along, and the program by its name.

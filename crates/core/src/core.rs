@@ -1028,8 +1028,7 @@ impl Core {
 
     pub fn command(&mut self, cmd: Command, now: u64, fx: &mut Fx) {
         match cmd {
-            Command::Prompt { text, queue: false } => self.say(Say::new(text), now, fx),
-            Command::Prompt { text, .. } => self.say(Say::new(text).later(), now, fx),
+            Command::Prompt { text, queue } => self.prompt(text, "", queue, now, fx),
             Command::Unqueue { id } => self.take_back(id, 0, true, now, fx),
             Command::TakeBack { id, to } => self.take_back(id, to, false, now, fx),
             Command::Later { line, then, to } => self.do_later(line, then, to, now, fx),
@@ -1183,6 +1182,12 @@ impl Core {
             | Command::Rewind { .. }
             | Command::Diff { .. } => {}
         }
+    }
+
+    /// The user's own message, and what goes along `with` it.
+    pub fn prompt(&mut self, text: String, with: &str, queue: bool, now: u64, fx: &mut Fx) {
+        let s = Say::new(text).with(with);
+        self.say(if queue { s.later() } else { s }, now, fx);
     }
 
     /// A message that is kept under a name, of which the user sees what they typed.

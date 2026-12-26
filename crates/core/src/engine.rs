@@ -68,7 +68,7 @@ use crate::sending::{NAME, TREE, name_program};
 use crate::served::{RUNTIMES_OWN, runtimes_own, served};
 use crate::serving::{Given, News as ServerNews, Serving};
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
-use crate::skills::{INTENT, Skill, SkillFrom};
+use crate::skills::{INTENT, Skill, SkillFrom, also_named, named_in};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
@@ -1060,6 +1060,13 @@ impl Engine {
         skill.filter(|_| !kept)?.handed(words)
     }
 
+    /// What goes with a message that names skills, but for one that it starts already.
+    fn also_named(&self, text: &str, but: &str) -> String {
+        let mut named = named_in(text, &self.kit.skills);
+        named.retain(|s| s.name != but);
+        also_named(&named).map_or_else(String::new, |t| format!("\n\n{t}"))
+    }
+
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
@@ -1073,12 +1080,12 @@ impl Engine {
                     let body = body.unwrap_or_default();
                     intent_skill(&body, &args, self.core.opts.intent)
                 } else if let Some(text) = self.own_skill(&name, &args) {
-                    text
+                    text + &self.also_named(&args, &name)
                 } else {
                     let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));
                     };
-                    p.fill(&args)
+                    p.fill(&args) + &self.also_named(&args, "")
                 };
                 self.know_images(&text);
                 let shown = format!("/{name} {args}").trim_end().to_owned();
@@ -1166,10 +1173,11 @@ impl Engine {
             | Command::Plan { .. }
             | Command::Rewind { .. }
             | Command::Diff { .. } => self.travel(c).await,
-            Command::Prompt { ref text, .. } => {
-                self.know_images(text);
+            Command::Prompt { text, queue } => {
+                self.know_images(&text);
                 self.look_at_servers();
-                self.with_core(|core, now, fx| core.command(c, now, fx))
+                let with = self.also_named(&text, "");
+                self.with_core(|core, now, fx| core.prompt(text, &with, queue, now, fx))
                     .await;
             }
             Command::Mcp | Command::McpSwitch { .. } => self.servers(c).await,

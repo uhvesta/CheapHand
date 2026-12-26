@@ -16,6 +16,8 @@ pub enum Pick {
     Line(String),
     /// A file for the `@word` that is being typed.
     File(String),
+    /// A skill for the `/word` that is being typed within a message.
+    Skilled(String),
     /// An earlier message, to send again.
     Say(String),
     Model(String),

@@ -73,7 +73,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/detach` | Leave while the model goes on |
 | `/quit` | Leave, and end the session unless another window has it open |
 
-Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`.
+Skills and the Markdown files of `commands` folders are slash commands too: `/NAME WHAT FOLLOWS`. Skills can be named further on in a message as well (`/tidy the shop and /ship it`): a `/` there offers them, and the model is told of each.
 
 In the message box, `@NAME …` opens a chat of that kind beside the session: `@side`, `@intent`, or one of [your own](profiles.md#other-kinds-of-chats).
 

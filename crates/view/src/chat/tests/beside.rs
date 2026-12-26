@@ -218,10 +218,7 @@ fn a_chat_beside_a_session_has_the_skills() {
             t.labels()
         );
         let asks = t.say("/tidy the shop");
-        assert_eq!(
-            asks[0].1["text"], "Use the tidy skill (/s/tidy/SKILL.md). the shop",
-            "{kind:?}: {asks:?}"
-        );
+        assert_eq!(asks[0].1["text"], "/tidy the shop", "{kind:?}: {asks:?}");
     }
 }
 

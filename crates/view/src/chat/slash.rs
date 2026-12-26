@@ -27,6 +27,21 @@ fn mode_of(word: &str) -> Option<Permissions> {
     }
 }
 
+/// How well a command or a skill goes with what is typed, 0 being the same.
+fn rank(name: &str, about: &str, word: &str, lower: &str) -> Option<usize> {
+    if name == word {
+        Some(0)
+    } else if name.starts_with(lower) {
+        Some(1)
+    } else if word.len() > 1 && name.contains(lower) {
+        Some(2)
+    } else if word.len() > 2 && about.to_lowercase().contains(lower) {
+        Some(3)
+    } else {
+        None
+    }
+}
+
 impl Chat {
     // ------------------------------------------------------------ completing what is typed
 
@@ -38,12 +53,12 @@ impl Chat {
         }
         let at = self.menu.take().map_or(0, |m| m.at);
         let at = if anew { 0 } else { at };
-        let items = match self.at_word() {
-            Some((_, word)) => {
-                let word = word.to_owned();
-                self.files_for(&word)
-            }
-            None => self.commands_for(),
+        let files = self.word_after('@').map(|w| w.1.to_owned());
+        let skills = self.within().map(|w| w.1.to_owned());
+        let items = match (files, skills) {
+            (Some(word), _) => self.files_for(&word),
+            (_, Some(word)) => self.skills_for(&word),
+            _ => self.commands_for(),
         };
         if !items.is_empty() {
             self.menu = Some(Menu::completing(items, at));
@@ -63,8 +78,9 @@ impl Chat {
         })
     }
 
-    /// The `@word` that the caret is at the end of: where it begins, and what follows the `@`.
-    fn at_word(&self) -> Option<(usize, &str)> {
+    /// The word that the caret is at the end of, if it begins with `sign`: where it begins, and
+    /// what follows the sign.
+    fn word_after(&self, sign: char) -> Option<(usize, &str)> {
         let (before, after) = self.draft.split_at_checked(self.caret)?;
         if after.starts_with(|c: char| !c.is_whitespace()) {
             return None;
@@ -72,8 +88,49 @@ impl Chat {
         let from = before.rfind(char::is_whitespace).map_or(0, |i| {
             i + before[i..].chars().next().map_or(1, char::len_utf8)
         });
-        let word = before[from..].strip_prefix('@')?;
+        let word = before[from..].strip_prefix(sign)?;
         (!word.contains('"')).then_some((from, word))
+    }
+
+    /// The `/word` that the caret is at the end of, further on in a message. A skill can be named
+    /// there, while a command does something only at the beginning.
+    fn within(&self) -> Option<(usize, &str)> {
+        self.word_after('/').filter(|(from, _)| *from > 0)
+    }
+
+    /// Asks for what the folder has, since skills come and go while a session is open.
+    fn look_at_folder(&mut self) {
+        if self.folder_since.is_none_or(|t| self.now > t + FILES) && !self.cwd.is_empty() {
+            self.folder_since = Some(self.now);
+            let cwd = self.cwd.clone();
+            self.ask(Ask::Folder { cwd, says: None });
+        }
+    }
+
+    /// The skills that a `/word` within a message can name.
+    fn skills_for(&mut self, word: &str) -> Vec<Item> {
+        self.look_at_folder();
+        let lower = word.to_lowercase();
+        let all = self.folder.skills.iter();
+        // Only /intent itself starts that one.
+        let all = all.filter(|s| s.name != "intent");
+        let mut found: Vec<_> = all
+            .filter_map(|s| Some((rank(&s.name, &s.description, word, &lower)?, s)))
+            .collect();
+        // One that is written out is no longer a question.
+        if found.iter().any(|(rank, _)| *rank == 0) {
+            return Vec::new();
+        }
+        found.sort_by_key(|f| f.0);
+        let item = |s: &Kept| {
+            let pick = Pick::Skilled(s.name.clone());
+            Item::new(
+                format!("/{}", s.name),
+                first_line(&s.description, 100),
+                pick,
+            )
+        };
+        found.into_iter().map(|(_, s)| item(s)).collect()
     }
 
     /// The chat beside this one that a line asks for.
@@ -116,12 +173,7 @@ impl Chat {
         if word.contains(char::is_whitespace) {
             return Vec::new();
         }
-        // Skills come and go while a session is open.
-        if self.folder_since.is_none_or(|t| self.now > t + FILES) && !self.cwd.is_empty() {
-            self.folder_since = Some(self.now);
-            let cwd = self.cwd.clone();
-            self.ask(Ask::Folder { cwd, says: None });
-        }
+        self.look_at_folder();
         let word = self.draft.strip_prefix('/').unwrap_or_default();
         let item = |name: &str, about: &str| {
             Item::new(
@@ -154,18 +206,14 @@ impl Chat {
                 continue;
             }
             // `/new` is called something else in a chat beside.
-            let rank = if name == word || own == word {
-                0
-            } else if name.starts_with(&lower) {
-                1
-            } else if word.len() > 1 && name.contains(&lower) {
-                2
-            } else if word.len() > 2 && about.to_lowercase().contains(&lower) {
-                3
+            let rank = if own == word {
+                Some(0)
             } else {
-                continue;
+                rank(name, about, word, &lower)
             };
-            found.push((rank, item(name, about)));
+            if let Some(rank) = rank {
+                found.push((rank, item(name, about)));
+            }
         }
         // What it is called elsewhere is offered to who types that, once it is plain.
         let first = found.iter().any(|f| f.0 < 2);
@@ -304,7 +352,8 @@ impl Chat {
                 self.write(&format!("/{line}"));
                 self.submit(false);
             }
-            Pick::File(path) => self.take_file(&path),
+            Pick::File(path) => self.put_word('@', &image_word(&path)),
+            Pick::Skilled(name) => self.put_word('/', &format!("/{name}")),
             Pick::Say(text) => self.write(&text),
             Pick::Model(id) => self.pick_model(id, false),
             Pick::Effort(e) => self.pick_effort(e),
@@ -382,18 +431,18 @@ impl Chat {
         }
     }
 
-    fn take_file(&mut self, path: &str) {
-        let Some((from, _)) = self.at_word() else {
+    /// Writes `word` out in place of the one that the caret is at, which begins with `sign`.
+    fn put_word(&mut self, sign: char, word: &str) {
+        let Some((from, _)) = self.word_after(sign) else {
             return;
         };
-        let rest = &self.draft[self.caret..];
-        let text = format!(
-            "{}{} {}",
-            &self.draft[..from],
-            image_word(path),
-            rest.trim_start()
-        );
-        self.write(&text);
+        // The rest of the message stays behind it, and the caret before it.
+        let spaces = self.draft[self.caret..].bytes().take_while(|b| *b == b' ');
+        let at = from..self.caret + spaces.count();
+        let text = format!("{word} ");
+        self.draft.replace_range(at.clone(), &text);
+        self.caret = from + text.len();
+        self.effects.push(Effect::Put { at, text });
     }
 
     // ------------------------------------------------------------ slash commands
@@ -737,13 +786,10 @@ impl Chat {
             self.in_turn(line.trim_end(), vec![run]);
             return true;
         }
-        if let Some(s) = self.folder.skills.iter().find(|s| s.name == name) {
-            let mut text = format!("Use the {name} skill ({}).", s.path);
-            if !rest.is_empty() {
-                text.push(' ');
-                text.push_str(rest);
-            }
-            self.asks_for(line.trim_end(), text);
+        if self.folder.skills.iter().any(|s| s.name == name) {
+            // The server tells the model where it is, as for one that is named further on.
+            let line = line.trim_end();
+            self.asks_for(line, format!("/{line}"));
             return true;
         }
         if name.is_empty() || name.contains('/') {

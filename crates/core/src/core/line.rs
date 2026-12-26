@@ -145,6 +145,12 @@ impl Say {
         self
     }
 
+    /// The agent gets this along with it.
+    pub fn with(mut self, more: &str) -> Self {
+        self.parts[0].text.push_str(more);
+        self
+    }
+
     /// The user sees this of it.
     pub fn shown(mut self, shown: String) -> Self {
         self.parts[0].shown = shown;
@@ -317,7 +323,11 @@ impl Core {
             let from = read_from_other(&text).map(|(title, t)| (title.to_owned(), t.to_owned()));
             let mut say = match from {
                 Some((title, t)) => Say::new(text).shown(t).from(String::new(), title),
-                None => Say::new(text),
+                None => {
+                    let mut say = Say::new(text);
+                    say.parts[0].shown = said(&say.parts[0].text);
+                    say
+                }
             };
             say.waited = true;
             self.stand(usize::MAX, What::Say(say));

@@ -161,3 +161,55 @@ async fn a_skill_of_cheaphands_comes_when_it_is_started() {
     s.tell(run("nothing", ""));
     s.until(|e| matches!(e, Event::Error { .. })).await;
 }
+
+/// Every skill that a message names is there for the agent, not only the first, and what goes along
+/// for that is none of the user's words.
+#[tokio::test]
+async fn all_skills_that_a_message_names_are_loaded() {
+    let w = world!(Script::new([says("One."), says("Two."), says("Three.")]));
+    for name in ["ship", "tidy"] {
+        let text = format!("---\nname: {name}\ndescription: Does it.\n---\nBody.\n");
+        w.write(&format!("home/skills/{name}/SKILL.md"), &text);
+    }
+    let mut s = w.open().await;
+    let text = "Go by /ship and /tidy, then /send-review. Look in /usr/bin and /ship too.";
+    s.say(text);
+    s.idle().await;
+    let said = w.model.last("user", None);
+    for part in ["ship/SKILL.md", "tidy/SKILL.md", "cheaphand review --title"] {
+        assert_eq!(said.matches(part).count(), 1, "{part}: {said}");
+    }
+    let user = |e: &Event| matches!(e, Event::User { text: t } if t == text);
+    assert!(s.seen.iter().any(|h| user(&h.event)), "{}", s.told());
+
+    // One of cheaphand's own that starts it, with another behind.
+    s.tell(Command::Run {
+        name: "send-review".into(),
+        args: "after /tidy and /send-review".into(),
+    });
+    s.idle().await;
+    let said = w.model.last("user", None);
+    assert_eq!(said.matches("cheaphand review --title").count(), 1);
+    assert!(said.contains("tidy/SKILL.md"));
+    s.say("Look in /usr/bin.");
+    s.idle().await;
+    assert!(!w.model.last("user", None).contains("The user names"));
+}
+
+/// A message that begins with one shows as it was typed, and has it told once.
+#[tokio::test]
+async fn a_skill_with_a_file_shows_as_it_was_typed() {
+    let w = world!(Script::new([says("One.")]));
+    w.write(
+        "home/skills/ship/SKILL.md",
+        "---\nname: ship\ndescription: Does it.\n---\nBody.\n",
+    );
+    let mut s = w.open().await;
+    s.say("/ship the shop");
+    s.idle().await;
+    let said = w.model.last("user", None);
+    assert!(said.contains("\n/ship the shop\n"), "{said}");
+    assert_eq!(said.matches("ship/SKILL.md before you begin").count(), 1);
+    let user = |e: &Event| matches!(e, Event::User { text } if text == "/ship the shop");
+    assert!(s.seen.iter().any(|h| user(&h.event)), "{}", s.told());
+}
