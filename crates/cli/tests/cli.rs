@@ -259,6 +259,57 @@ async fn settings_and_servers_are_changed() {
     assert!(o.status.success() && !w.read("home/config.json").contains("npx"));
 }
 
+/// What is off stays off when it is set up again, and an agent can't turn it on.
+#[tokio::test]
+async fn servers_are_turned_off_for_good() {
+    let Some(mut w) = World::new(Script::new([bash("cheaphand mcp on files"), says("ok")])).await
+    else {
+        return;
+    };
+    let says_of = async |w: &World, args: &[&str]| {
+        let o = cheaphand(w, args).await;
+        assert!(o.status.success(), "{args:?}: {}", text(&o.stderr));
+        text(&o.stdout) + &text(&o.stderr)
+    };
+    says_of(&w, &["mcp", "add", "files", "npx", "server"]).await;
+    let said = says_of(&w, &["mcp", "off", "files"]).await;
+    assert!(
+        said.contains("files is off, wherever it comes from"),
+        "{said}"
+    );
+    says_of(&w, &["mcp", "remove", "files"]).await;
+    let said = says_of(&w, &["mcp", "add", "files", "npx", "server"]).await;
+    assert!(said.contains("which you turned off"), "{said}");
+    let theirs = json!({"mcpServers": {"files": {"command": "x"}, "more": {"command": "y"}}});
+    w.write(".claude.json", &theirs.to_string());
+    says_of(&w, &["mcp", "remove", "files"]).await;
+    says_of(&w, &["mcp", "import"]).await;
+    let said = says_of(&w, &["mcp"]).await;
+    assert!(
+        said.contains("files (off): x\n") && said.contains("more: y\n"),
+        "{said}"
+    );
+    let said = says_of(&w, &["mcp", "off", "all"]).await;
+    assert!(said.contains("also those that are added later"), "{said}");
+    let said = says_of(&w, &["mcp"]).await;
+    assert!(
+        said.contains("more (off): y\n") && said.contains("All of them are off"),
+        "{said}"
+    );
+    let said = says_of(&w, &["config", "mcp_off"]).await;
+    assert_eq!(said.trim(), "files");
+
+    // Its agent is told whose word it takes.
+    w.set("mcp_servers", json!({}));
+    says_of(&w, &["-p", "go"]).await;
+    let told = w.model.last("tool", None);
+    assert!(told.contains("is up to the user"), "{told}");
+    let said = says_of(&w, &["mcp", "on", "all"]).await;
+    assert!(said.contains("one by one: files."), "{said}");
+    says_of(&w, &["mcp", "on", "files"]).await;
+    assert!(!w.read("home/config.json").contains("mcp_off"));
+}
+
 #[tokio::test]
 async fn doctor_finds_everything() {
     let Some(w) = World::new(Script::new([])).await else {

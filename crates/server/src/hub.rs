@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, Start, copy_foreign, delete_sessions, drop_empty_space,
-    find_runtime, is_foreign, list_sessions, load_about, load_session, losses, make_space, now_ms,
-    remove_space, save_about, space_of,
+    Agent, CantStart, Config, Env, Errand, ServersOff, Start, copy_foreign, delete_sessions,
+    drop_empty_space, find_runtime, is_foreign, list_sessions, load_about, load_session, losses,
+    make_space, now_ms, remove_space, save_about, space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -111,6 +111,8 @@ pub(crate) enum Note {
 pub(crate) struct Hub {
     pub(crate) s: Serving,
     pub(crate) env: Env,
+    /// The MCP servers that were off when that was last looked up.
+    servers_off: Option<ServersOff>,
     peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
@@ -178,9 +180,11 @@ pub(crate) async fn run(
     let (notes, mut inbox) = mpsc::unbounded_channel();
     // The folder it serves stays its own.
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
+    let servers_off = Config::load(&env).ok().map(|c| c.servers_off);
     let mut h = Hub {
         intents: Keeper::load(&s.home, env.clone()),
         waits: Vec::new(),
+        servers_off,
         env,
         s,
         peers: HashMap::new(),
@@ -234,6 +238,7 @@ pub(crate) async fn run(
                 if h.peers.len() < before {
                     h.sweep();
                 }
+                h.look_at_servers();
                 h.look_at_pulls();
                 h.look_at_rb();
             }
@@ -301,10 +306,25 @@ impl Hub {
             }
             Note::Took { session, any, says } => self.took(&session, any, says),
             Note::Rb(r) => self.heard_rb(r),
-            Note::Set => self.tell_all(Event::Settings),
+            Note::Set => {
+                self.tell_all(Event::Settings);
+                self.look_at_servers();
+            }
             Note::Clear(c) => self.clear(c),
             Note::Pull(p) => self.pulled(p),
             Note::Posted { session, ids } => self.posted(&session, &ids),
+            // It changed one, which is for all of them.
+            Note::Happened {
+                h:
+                    Happened {
+                        event: Event::Settings,
+                        ..
+                    },
+                ..
+            } => {
+                self.tell_all(Event::Settings);
+                self.look_at_servers();
+            }
             Note::Happened { session, h } => {
                 let shows = h.agent.is_none()
                     && matches!(
@@ -477,6 +497,26 @@ impl Hub {
     pub(crate) fn send(&mut self, peer: u64, line: String) {
         if self.peers.get(&peer).is_some_and(|p| !p.send(&line.into())) {
             self.peers.remove(&peer);
+        }
+    }
+
+    /// Has every open session look which MCP servers the user turned off, if that isn't what it was. They
+    /// do so by themselves before each request to the model, and one that rests would keep them running.
+    fn look_at_servers(&mut self) {
+        if self.live.is_empty() {
+            return;
+        }
+        let Ok(c) = Config::load(&self.env) else {
+            return;
+        };
+        let before = self.servers_off.replace(c.servers_off.clone());
+        if before.is_none_or(|b| b == c.servers_off) {
+            return;
+        }
+        for l in self.live.values() {
+            if let Some(to) = &l.commands {
+                let _ = to.send(Command::Mcp);
+            }
         }
     }
 

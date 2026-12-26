@@ -1,9 +1,9 @@
 //! The runtime's answers to what was asked of it.
 
-use cheaphand_protocol::{Event, LONG, McpServer, ModelInfo, Quota};
+use cheaphand_protocol::{Event, LONG, ModelInfo, Quota};
 use serde_json::{Value, json};
 
-use super::events::{explain, mcp_server, plain_model};
+use super::events::{explain, plain_model};
 use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
 use crate::between::conversation_path;
 use crate::json::Json;
@@ -91,6 +91,7 @@ impl Core {
 
     fn open_done(&mut self, now: u64, fx: &mut Fx) {
         self.ready = true;
+        self.settle_servers(fx);
         if std::mem::replace(&mut self.greeted, true) {
             // It is open again with another profile, and only the runtime has to hear of it all.
             return self.opened_again(now, fx);
@@ -148,14 +149,6 @@ impl Core {
         if self.named {
             let name = self.of(json!({"name": self.title}));
             fx.call("session.name.set", name, Ask::Other);
-        }
-        for (name, on) in &self.switched {
-            let method = if *on {
-                "session.mcp.enable"
-            } else {
-                "session.mcp.disable"
-            };
-            fx.call(method, self.of(json!({"serverName": name})), Ask::Other);
         }
         self.flush_waiting(now, fx);
     }
@@ -373,10 +366,7 @@ impl Core {
                 question,
                 answer: r.text("answer").to_owned(),
             }),
-            Ask::Mcp { show: true } => {
-                let list: Vec<McpServer> = r.list("servers").iter().map(mcp_server).collect();
-                fx.events.push(Event::Mcp { list });
-            }
+            Ask::Mcp { show: true } => self.told_servers(r, fx),
             Ask::Mcp { show: false } => r.list("servers").iter().for_each(|s| self.mcp_note(s, fx)),
             Ask::McpLogin { name } => match r.text("authorizationUrl") {
                 "" => fx.note(format!("The MCP server {name} is signed in.")),
@@ -391,16 +381,9 @@ impl Core {
             | Ask::SwapAbort
             | Ask::SwapCompact
             | Ask::SwapGo
-            | Ask::Tell
             | Ask::Other => {}
-            Ask::McpOff { name } => self.server_on(&name, fx),
+            Ask::McpSwitch { name, .. } => self.server_switched(&name, fx),
         }
-    }
-
-    /// The runtime answers calls in no order, so this one waits for that which turned it off.
-    fn server_on(&self, name: &str, fx: &mut Fx) {
-        let params = self.of(json!({"serverName": name}));
-        fx.call("session.mcp.enable", params, Ask::Other);
     }
 
     /// Which models Copilot calls small, for the sessions to come as well.
@@ -478,10 +461,14 @@ impl Core {
             | Ask::PillDraft
             | Ask::LoginBegin
             | Ask::Aside { .. }
-            | Ask::McpLogin { .. }
-            | Ask::Tell => fx.error(friendly(why)),
+            | Ask::McpLogin { .. } => fx.error(friendly(why)),
             Ask::Mcp { show: true } => fx.error(why),
-            Ask::McpOff { name } => self.server_on(&name, fx),
+            Ask::McpSwitch { name, told } => {
+                if told {
+                    fx.error(friendly(why));
+                }
+                self.server_switched(&name, fx);
+            }
             Ask::Mcp { show: false } | Ask::Other => {}
         }
     }

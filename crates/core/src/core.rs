@@ -12,6 +12,7 @@ mod pastes;
 mod permit;
 mod pills;
 mod replies;
+pub(crate) mod servers;
 mod swap;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -130,12 +131,11 @@ pub(crate) enum Ask {
     McpLogin {
         name: String,
     },
-    /// This MCP server is off, to be turned on again.
-    McpOff {
+    /// An MCP server was turned on or off. A failure is only `told` where the user asked for it.
+    McpSwitch {
         name: String,
+        told: bool,
     },
-    /// Only a failure matters, and is shown.
-    Tell,
     /// Nothing depends on the reply.
     Other,
 }
@@ -372,8 +372,8 @@ pub(crate) struct Core {
     sizes_asked: bool,
     /// Its front end was told that it is open.
     greeted: bool,
-    /// MCP servers that the user turned on or off, by name.
-    switched: Vec<(String, bool)>,
+    /// The MCP servers that there are here, and those that the user turned off.
+    pub servers: servers::Servers,
     /// Tool calls that can't work, with the reason, which needed no answer.
     doomed: Vec<(String, String)>,
     pub title: String,
@@ -391,10 +391,6 @@ pub(crate) struct Core {
     pub points: Vec<Point>,
     /// Files that earlier turns changed, by the message each began with, to show on a resume.
     pub known_files: HashMap<String, Vec<FileChange>>,
-    /// What was told of each MCP server that isn't there.
-    servers: HashMap<String, String>,
-    /// How often each of them ended by itself.
-    fallen: HashMap<String, u32>,
     pub goal: Option<Goal>,
     /// The session that this is a chat beside.
     pub beside: Option<Beside>,
@@ -859,11 +855,7 @@ impl Core {
             | Command::Halt { .. }
             | Command::Pair { .. } => {}
             Command::AddDir { path } => self.add_dir(&path, fx),
-            Command::Mcp if self.ready => fx.call(
-                "session.mcp.list",
-                self.of(json!({})),
-                Ask::Mcp { show: true },
-            ),
+            Command::Mcp => self.tell_servers(fx),
             Command::McpLogin { name } if self.ready => {
                 let params = json!({"serverName": name, "clientName": "cheaphand"});
                 fx.call(
@@ -872,27 +864,10 @@ impl Core {
                     Ask::McpLogin { name },
                 );
             }
-            Command::McpSwitch { name, on } if self.ready => {
-                let method = if on {
-                    "session.mcp.enable"
-                } else {
-                    "session.mcp.disable"
-                };
-                fx.call(method, self.of(json!({"serverName": name})), Ask::Tell);
-                self.switched.retain(|s| s.0 != name);
-                self.switched.push((name, on));
-                fx.call(
-                    "session.mcp.list",
-                    self.of(json!({})),
-                    Ask::Mcp { show: true },
-                );
-            }
+            // The engine has written it down.
+            Command::McpSwitch { name, on } => self.switch_server(&name, on, fx),
             Command::Login => self.login_asked(fx),
-            Command::Context
-            | Command::Btw { .. }
-            | Command::Mcp
-            | Command::McpLogin { .. }
-            | Command::McpSwitch { .. } => {
+            Command::Context | Command::Btw { .. } | Command::McpLogin { .. } => {
                 fx.note("The session isn't open yet. Try again in a moment.");
             }
             // The engine does these, because they are about more than the conversation.

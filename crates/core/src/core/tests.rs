@@ -4,6 +4,7 @@ use cheaphand_protocol::{Decision, GoalState, Way};
 
 use super::*;
 use crate::between::conversation_path;
+use crate::mcp::ServersOff;
 use crate::runtime::CantOpen;
 
 /// A session with the runtime played by the test.
@@ -1156,10 +1157,6 @@ fn the_model_picks_the_profile_as_long_as_nothing_was_said() {
         p.reply(|a| matches!(a, Ask::Model { .. }), json!({"modelId": to}));
     };
     p.tell(Command::Rename { title: "T".into() });
-    p.tell(Command::McpSwitch {
-        name: "m".into(),
-        on: false,
-    });
     p.calls.clear();
     switch(&mut p, "big");
     assert!(p.fx.open && p.fx.anew && !p.core.ready);
@@ -1171,7 +1168,7 @@ fn the_model_picks_the_profile_as_long_as_nothing_was_said() {
     opened(&mut p, "big");
     assert_eq!(p.sent(), "go");
     let methods: Vec<_> = p.calls.iter().map(|c| c.method).collect();
-    assert!(methods.contains(&"session.name.set") && methods.contains(&"session.mcp.disable"));
+    assert!(methods.contains(&"session.name.set"));
     let ready = |e: &&Event| matches!(e, Event::Ready { .. });
     assert_eq!(p.events.iter().filter(ready).count(), 1);
 
@@ -1327,6 +1324,76 @@ fn changes_to_files_are_asked_about_with_what_they_change() {
         p.fx.results,
         [("5".into(), "There is no such tool.".into(), false)]
     );
+}
+
+/// The calls that turned MCP servers on and off since the last time.
+fn switched(p: &mut Play) -> Vec<String> {
+    let all = std::mem::take(&mut p.calls).into_iter();
+    all.filter(|c| matches!(c.ask, Ask::McpSwitch { .. }))
+        .map(|c| {
+            let name = c.params.text("serverName");
+            format!("{} {name}", c.method.replace("session.mcp.", ""))
+        })
+        .collect()
+}
+
+/// The runtime has done the last of them.
+fn switches(p: &mut Play, name: &str) {
+    let ask = Ask::McpSwitch {
+        name: name.into(),
+        told: true,
+    };
+    p.act(|c, now, fx| c.reply(ask, Ok(Value::Null), now, fx));
+}
+
+fn off(all: bool, names: &[&str]) -> ServersOff {
+    ServersOff {
+        all,
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+    }
+}
+
+/// The runtime answers in no order, so each call for a server waits for the one before.
+#[test]
+fn servers_go_on_and_off_one_step_at_a_time() {
+    let mut p = Play::new(|_| {});
+    p.core.servers.off = off(false, &["b"]);
+    p.core
+        .servers
+        .begin(["a", "b"].map(str::to_owned).into_iter());
+    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
+    assert!(switched(&mut p).is_empty(), "it is as it should be");
+    p.act(|c, _, fx| c.turn_off(off(true, &["b"]), fx));
+    assert_eq!(switched(&mut p), ["disable a"]);
+    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
+    p.act(|c, _, fx| c.turn_off(off(true, &["b"]), fx));
+    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
+    assert!(switched(&mut p).is_empty());
+    switches(&mut p, "a");
+    assert_eq!(switched(&mut p), ["enable a"], "what holds in the end");
+    switches(&mut p, "a");
+    assert!(switched(&mut p).is_empty());
+}
+
+#[test]
+fn nothing_but_the_user_starts_a_server_that_is_off() {
+    let mut p = Play::new(|_| {});
+    p.core.servers.begin(["a".to_owned()].into_iter());
+    let ends = json!({"error": {"message": "MCP server 'a': Transport closed"}, "toolCallId": "1"});
+    p.event("tool.execution_complete", ends.clone());
+    assert_eq!(switched(&mut p), ["disable a"]);
+    p.act(|c, _, fx| c.turn_off(off(false, &["a"]), fx));
+    switches(&mut p, "a");
+    assert!(switched(&mut p).is_empty(), "it would have started again");
+    p.event("tool.execution_complete", ends);
+    assert!(switched(&mut p).is_empty());
+    // One that nobody here set up is stopped as well, and asks for no sign-in.
+    p.events.clear();
+    p.act(|c, _, fx| c.turn_off(off(true, &[]), fx));
+    let own = json!({"serverName": "of-the-runtime", "status": "needs-auth"});
+    p.event("session.mcp_server_status_changed", own);
+    assert_eq!(switched(&mut p), ["disable of-the-runtime"]);
+    assert!(!p.events.iter().any(|e| matches!(e, Event::Note { .. })));
 }
 
 #[test]

@@ -262,7 +262,10 @@ fn folder(r: &mut Report, c: &Config, env: &Env, cwd: &Path) {
         (k.agents.len(), "agents"),
         (k.prompts.len(), "commands"),
         (k.plugins.len(), "plugins"),
-        (k.mcp.len(), "MCP servers"),
+        (
+            k.mcp.keys().filter(|n| !k.servers_off.has(n)).count(),
+            "MCP servers",
+        ),
     ];
     r.line(
         "",

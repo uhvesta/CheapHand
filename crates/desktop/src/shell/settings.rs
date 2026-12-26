@@ -529,6 +529,7 @@ impl Shell {
                     k if MODELS.contains(&k) => format!("settings {k}"),
                     "plugins_off" => "plugins".to_owned(),
                     "skills_off" => "skills".to_owned(),
+                    "mcp_off" => "mcp".to_owned(),
                     _ => String::new(),
                 };
                 button(shown)

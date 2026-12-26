@@ -6,9 +6,80 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::config::{Config, Env};
+use crate::config::{Config, ConfigError, Env};
+use crate::install::switch;
 use crate::json::Json;
 use crate::plugins::Plugin;
+
+/// The servers that the user turned off. Only the user's own settings say so, by name, so it holds
+/// for one of that name wherever it comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServersOff {
+    /// All of them, also those that are added later.
+    pub all: bool,
+    /// Those that are off by themselves, whatever holds for all.
+    pub names: Vec<String>,
+}
+
+impl ServersOff {
+    /// What the settings in `v` say. One that is set up there with `disabled` is off as well.
+    pub(crate) fn read(v: &Value) -> Self {
+        let mut names = v.texts("mcp_off");
+        for (name, s) in v.members("mcp_servers") {
+            if s.flag("disabled") && !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        Self {
+            all: v.at("mcp") == &Value::Bool(false),
+            names,
+        }
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.all || self.by_itself(name)
+    }
+
+    /// What holds once `name` is turned on or off, or with an empty name all.
+    pub(crate) fn switch(&mut self, name: &str, on: bool) {
+        if name.is_empty() {
+            self.all = !on;
+            return;
+        }
+        self.names.retain(|n| n != name);
+        if !on {
+            self.names.push(name.to_owned());
+        }
+    }
+
+    pub fn by_itself(&self, name: &str) -> bool {
+        self.names.iter().any(|n| n == name)
+    }
+}
+
+/// Turns the server `name` on or off for good, or with an empty name all of them. Those that are off
+/// by themselves stay so when all are turned on again.
+///
+/// # Errors
+/// If the settings can't be read or written.
+pub fn switch_server(c: &Config, name: &str, on: bool) -> Result<(), ConfigError> {
+    if name.is_empty() {
+        let off = if on { Value::Null } else { Value::Bool(false) };
+        return c.save_key("mcp", off);
+    }
+    switch(c, "mcp_off", name, on)?;
+    let here = c.read_again()?;
+    if on && here.mcp.at(name).flag("disabled") {
+        c.change_key("mcp_servers", |now| {
+            let mut all = now.clone();
+            if let Some(s) = all.get_mut(name).and_then(Value::as_object_mut) {
+                s.shift_remove("disabled");
+            }
+            all
+        })?;
+    }
+    Ok(())
+}
 
 /// The files a repository keeps servers in, and the key each holds them under.
 const PROJECT_FILES: [(&str, &str); 3] = [
@@ -18,8 +89,8 @@ const PROJECT_FILES: [(&str, &str); 3] = [
 ];
 
 /// Every configured server by name as the runtime takes it. A setting in `config.json` wins over a
-/// repository's of the same name, and those of plugins come last. `notes` gets a line for each
-/// server that is left out.
+/// repository's of the same name, and those of plugins come last. Those that the user turned off are
+/// among them, to be turned on again. `notes` gets a line for each other server that is left out.
 pub(crate) fn mcp_servers(
     c: &Config,
     env: &Env,
@@ -35,6 +106,7 @@ pub(crate) fn mcp_servers(
         .flatten()
         .map(|(n, v)| (n.clone(), v.clone()))
         .collect();
+    let own = found.len();
     if trusted {
         for (file, key) in PROJECT_FILES {
             let Ok(text) = fs::read_to_string(root.join(file)) else {
@@ -54,14 +126,16 @@ pub(crate) fn mcp_servers(
     env.entry("CLAUDE_PROJECT_DIR".to_owned())
         .or_insert_with(|| root.display().to_string());
     let mut out = Map::new();
-    for (name, v) in found {
-        if out.contains_key(&name) || v.flag("disabled") {
+    for (i, (name, v)) in found.into_iter().enumerate() {
+        // In the user's own settings that is their word on the name.
+        if out.contains_key(&name) || (i >= own && v.flag("disabled")) {
             continue;
         }
         match server(&v, &env) {
             Ok(s) => {
                 out.insert(name, s);
             }
+            Err(_) if c.servers_off.has(&name) => {}
             Err(why) => notes.push(format!("The MCP server {name} {why}, so it is left out.")),
         }
     }

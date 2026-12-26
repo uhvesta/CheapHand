@@ -310,6 +310,18 @@ pub(crate) enum McpChange {
     },
     /// Take a server out of the settings
     Remove { name: String },
+    /// Turn a server on again, by its name, or all but those that are off one by one
+    #[command(alias = "enable")]
+    On {
+        /// Its name, or all
+        name: String,
+    },
+    /// Turn a server off for good, wherever it comes from, or all of them
+    #[command(alias = "disable")]
+    Off {
+        /// Its name, or all
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

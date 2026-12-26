@@ -406,6 +406,8 @@ pub(crate) struct SessionSetup {
     /// Seconds a command may take when the model doesn't say.
     pub timeout: u64,
     pub mcp: Map<String, Value>,
+    /// The names of servers that aren't started, one of the runtime's own among them.
+    pub mcp_off: Vec<String>,
     pub hook_dirs: Vec<PathBuf>,
     pub provider: Option<NamedProviderConfig>,
     /// The provider's models take pictures.
@@ -536,7 +538,9 @@ impl SessionSetup {
                     .with_enabled(search)
                     .with_defer_threshold(MANY_TOOLS),
             );
-        let mcp = SessionMcpOptions::new().with_servers(servers);
+        let mcp = SessionMcpOptions::new()
+            .with_servers(servers)
+            .with_disabled_servers(self.mcp_off);
         let permissions = SessionPermissionOptions::new().with_on_request(asks);
         let hooks = SessionHookOptions::new()
             .with_directories(self.hook_dirs)

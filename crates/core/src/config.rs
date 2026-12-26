@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::json::Json;
 use crate::limits::CompactRules;
+use crate::mcp::ServersOff;
 use crate::profile::read_rules;
 use crate::settings::{self, Setting};
 
@@ -25,6 +26,9 @@ pub fn own_env() -> Env {
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect()
 }
+
+/// When a file was changed last, and which it was.
+pub type Stamp = (u64, u64, i64, i64);
 
 /// The settings could not be read; `why` says what to fix.
 #[derive(Debug, Error)]
@@ -87,6 +91,8 @@ pub struct Config {
     pub trusted: Vec<PathBuf>,
     /// MCP servers by name.
     pub mcp: Value,
+    /// And which of them the user turned off.
+    pub servers_off: ServersOff,
     /// A model provider with its own key, in place of GitHub Copilot.
     pub provider: Value,
     /// The path of the `copilot-runtime` program; empty looks for it.
@@ -147,6 +153,22 @@ impl Config {
             raw,
             &path,
         )
+    }
+
+    /// What tells the file from one that was changed.
+    pub fn stamp(&self) -> Option<Stamp> {
+        let m = fs::metadata(self.path()).ok()?;
+        Some((m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+    }
+
+    /// The settings as they are in the file by now.
+    ///
+    /// # Errors
+    /// If it can't be read as settings.
+    pub(crate) fn read_again(&self) -> Result<Self, ConfigError> {
+        let path = self.path();
+        let raw = read_object(&path)?.unwrap_or_default();
+        Self::from_values(self.home.clone(), self.user_home.clone(), raw, &path)
     }
 
     /// The settings as they hold in a project: its own `.cheaphand/config.json` adds to the user's.
@@ -287,6 +309,7 @@ impl Config {
             skills_off: v.texts("skills_off"),
             trusted: v.texts("trusted").iter().map(PathBuf::from).collect(),
             mcp: v.at("mcp_servers").clone(),
+            servers_off: ServersOff::read(&v),
             provider: v.at("provider").clone(),
             runtime: expand(v.text("runtime")),
             prompt_file: expand(v.text("prompt_file")),

@@ -1,10 +1,10 @@
 //! The lists of what a session has: modes and rules, servers, background commands, schedules.
 
-use cheaphand_protocol::{AgentMode, Command, Keep, Permissions, Rule, Verdict};
+use cheaphand_protocol::{AgentMode, Command, Keep, McpServer, Permissions, Rule, Verdict};
 use cheaphand_text::{duration, first_line, plural, span, tilde};
 
-use super::Chat;
 use super::questions::plain_rule;
+use super::{Chat, Shows};
 use crate::menu::{Item, Menu, Pick};
 
 fn verdict(v: Verdict) -> &'static str {
@@ -183,8 +183,60 @@ impl Chat {
 
     // ------------------------------------------------------------ MCP servers
 
+    /// `/mcp`, which lists them, and `/mcp on`, `off` and `login` with a name.
+    pub(super) fn name_server(&mut self, rest: &str) {
+        let (what, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let name = name.trim();
+        if self.session.is_empty() {
+            return self.flash("The session isn't open yet.");
+        }
+        match (what, name) {
+            // How they are is known before the session is ready, which may wait for one of them.
+            ("" | "list", "") => {
+                self.shows = Some(Shows::Servers);
+                self.tell(Command::Mcp);
+            }
+            ("on" | "enable" | "off" | "disable", "") => self.error(format!(
+                "Say which one: /mcp {what} NAME, or /mcp {what} all."
+            )),
+            ("on" | "enable", _) => self.switch_server(name, true),
+            ("off" | "disable", _) => self.switch_server(name, false),
+            ("login", n) if !n.is_empty() => self.tell_open(Command::McpLogin {
+                name: n.to_owned(),
+            }),
+            _ => self.error(
+                "/mcp takes on NAME, off NAME or login NAME, and nothing for the list. NAME may be all.",
+            ),
+        }
+    }
+
+    /// Turns a server on or off for every session, or with `all` or an empty name all of them.
+    pub(super) fn switch_server(&mut self, name: &str, on: bool) {
+        let is = |s: &&McpServer| s.name == name;
+        // One that is called so is meant before all of them.
+        let all = name.is_empty() || (name == "all" && !self.servers.iter().any(|s| is(&s)));
+        let what = if all { "" } else { name };
+        self.flash(match (all, on) {
+            (true, true) => {
+                "MCP servers are on again, but those you turned off one by one.".to_owned()
+            }
+            (true, false) => {
+                "All MCP servers are off, in every session, until you turn them on.".to_owned()
+            }
+            (false, true) if self.servers_off => {
+                format!("{name} comes back when you turn MCP servers on: /mcp on all.")
+            }
+            (false, true) => format!("{name} is on, in every session."),
+            (false, false) => format!("{name} is off, in every session, until you turn it on."),
+        });
+        self.tell(Command::McpSwitch {
+            name: what.to_owned(),
+            on,
+        });
+    }
+
     pub(super) fn offer_servers(&mut self) {
-        if self.servers.is_empty() {
+        if self.servers.is_empty() && !self.servers_off {
             let text = if self.folder.mcp_servers.is_empty() {
                 let path = tilde(&self.settings.path, &self.home);
                 format!(
@@ -200,11 +252,17 @@ impl Chat {
             };
             return self.note(text);
         }
-        let items = self
+        let all_off = self.servers_off;
+        let mut items: Vec<_> = self
             .servers
             .iter()
             .map(|s| {
                 let hint = match s.status.as_str() {
+                    _ if all_off && s.off => {
+                        "off, and stays off when the rest comes back".to_owned()
+                    }
+                    // The runtime doesn't always say which it has.
+                    "connected" if s.tools.is_empty() => "on".to_owned(),
                     "connected" => plural(s.tools.len(), "tool"),
                     "needs-auth" => "wants you to sign in".to_owned(),
                     "failed" if !s.error.is_empty() => {
@@ -217,7 +275,25 @@ impl Chat {
                 Item::new(s.name.clone(), hint, Pick::Server(s.name.clone()))
             })
             .collect();
-        self.menu = Some(Menu::new("MCP servers", items));
+        let all = |on| Pick::ServerSwitch(String::new(), on);
+        items.push(if all_off {
+            let stay = self.servers.iter().any(|s| s.off);
+            let hint = if stay {
+                "but those you turned off one by one"
+            } else {
+                ""
+            };
+            Item::new("Turn MCP servers on", hint, all(true))
+        } else {
+            let hint = "in every session, also those added later";
+            Item::new("Turn all of them off", hint, all(false))
+        });
+        let title = if all_off {
+            "MCP servers are all off"
+        } else {
+            "MCP servers"
+        };
+        self.menu = Some(Menu::new(title, items));
     }
 
     pub(super) fn offer_server(&mut self, name: &str) {
@@ -240,10 +316,20 @@ impl Chat {
             ));
         }
         let off = s.status == "disabled";
+        let (label, hint, on) = match (self.servers_off, s.off) {
+            (true, true) => ("Bring it back with the others", "", true),
+            (true, false) => ("Keep it off when the others come back", "", false),
+            _ if off => ("Turn it on", "in every session", true),
+            _ => (
+                "Turn it off",
+                "in every session, until you turn it on",
+                false,
+            ),
+        };
         items.push(Item::new(
-            if off { "Turn it on" } else { "Turn it off" },
-            "for this session",
-            Pick::ServerSwitch(name.to_owned(), off),
+            label,
+            hint,
+            Pick::ServerSwitch(name.to_owned(), on),
         ));
         if !off && s.status != "connected" {
             items.push(Item::new(

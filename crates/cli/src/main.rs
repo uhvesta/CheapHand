@@ -217,6 +217,16 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         }) => {
             plugin::remove_server(&h, &name)?;
         }
+        Some(Verb::Mcp {
+            change: Some(McpChange::On { name }),
+        }) => {
+            plugin::turn_server(&h, &name, true)?;
+        }
+        Some(Verb::Mcp {
+            change: Some(McpChange::Off { name }),
+        }) => {
+            plugin::turn_server(&h, &name, false)?;
+        }
         Some(Verb::Skills { change }) => plugin::change(&h, change, true)?,
         Some(Verb::Plugin { change }) => plugin::change(&h, change, false)?,
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,

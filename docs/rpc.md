@@ -191,7 +191,7 @@ Commands all take `session`:
 | `session.add_dir` | `path` | Another folder that belongs to the work |
 | `session.mcp` | | Asks for an `mcp` event: the MCP servers and how they are |
 | `session.mcp_login` | `name` | Signs in to a server that wants it: a `device` event has the address |
-| `session.mcp_switch` | `name`, `on` | Turns a server on or off for this session |
+| `session.mcp_switch` | `name`, `on` | Turns a server on or off for good, in every session, or with an empty `name` all of them. The settings `mcp_off` and `mcp` keep it |
 | `session.login` | | Signs in to GitHub Copilot: a `device` event, then `signed_in` |
 
 ## Events
@@ -237,7 +237,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `aside` | `question`, `answer` | |
 | `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
 | `tasks` | `list` of `id`, `command`, `status`, `ms`, `log` (the file its output goes to) | The commands in the background |
-| `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools` | |
+| `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools`, `off` (the user turned this one off by itself); and `off`, with which all are off | Also comes unasked, when the user turned some on or off elsewhere |
 | `context` | `parts` (each a `name` and `tokens`), `loaded` (the same, for each piece that goes with every request, estimated), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
 | `compacting` | | The conversation is being summarized |

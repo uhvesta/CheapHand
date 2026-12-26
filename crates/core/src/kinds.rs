@@ -235,7 +235,7 @@ fn put(
     let new = |b: &&Broken| !before.iter().any(|o| o.name == b.name);
     let lacks = |p: &Profile| {
         let tools = Toolset::of(p, &k.profiles.tools, true, true, &[]);
-        let why = tools.servers(&k.mcp).err()?;
+        let why = tools.servers(&k.mcp, &k.servers_off).err()?;
         let (name, path) = (p.name.clone(), at.clone());
         Some(Broken { name, path, why })
     };
