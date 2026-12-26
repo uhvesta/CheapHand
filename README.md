@@ -55,6 +55,8 @@ Shift-Tab or `/mode` switches between three ways of working, and the last line o
 
 Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something in a chat beside the session, which the conversation never sees and `/side` opens again. That chat has a model of its own (`/model` there, or `side_model` for all of them), and `/clear` and `/compact` there leave the session alone; each one is kept, and `/resume` there finds the earlier ones. `/intent` opens one to work out what you want: pin the result, and it holds through every summary until you change it. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
 
+**The [todo tree](docs/todo.md)** holds what you want done. `/todo` opens it, or adds an item, `/inbox` shows all that waits for you, and `cheaphand todo` prints the tree. An item says what done means, and agents work through those you marked as ready, each in a session of its own.
+
 ## What runs without asking
 
 Ctrl-P switches the mode, `/permissions` lists them, and commands and settings take the short word. The last line of the window says when it is another than the first:
