@@ -553,6 +553,9 @@ async fn a_sub_agent_in_the_background_tells_when_it_is_done() {
         .await;
     s.idle().await;
     assert!(w.model.last("user", None).contains("found it"));
+    // Its own line says so to the user, and none besides.
+    let note = |h: &cheaphand_protocol::Happened| matches!(&h.event, Event::Note { text, .. } if text.contains("ended"));
+    assert!(!s.seen.iter().any(note));
 }
 
 /// A command that the turn waits for is ended by its call, and the turn goes on.

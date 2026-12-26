@@ -94,7 +94,7 @@ impl Screen {
             right.push((format!("on {}", c.host), TEXT));
         }
         let works = c.work_line();
-        if !works.is_empty() && !c.of_agent {
+        if !works.is_empty() && !c.of_agent && c.still_at_work().is_none() {
             right.push((format!("{works} at work, /tasks"), QUIET));
         }
         if !c.schedules.is_empty() {
@@ -244,9 +244,9 @@ impl Screen {
             return (Some((text, ACCENT)), false);
         }
         // The turn is over, and they aren't.
-        if c.agents_at_work() > 0 {
-            let agents = plural(c.agents_at_work(), "agent");
-            let text = format!("{} {agents} still at work", spin());
+        if let Some(works) = c.still_at_work() {
+            let list = if c.of_agent { "" } else { ", /tasks" };
+            let text = format!("{} {works}{list}", spin());
             return (Some((text, ACCENT)), false);
         }
         if !c.session.is_empty() && !c.ready && !c.ended {
