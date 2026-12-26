@@ -505,6 +505,14 @@ impl Scene {
         self
     }
 
+    /// Brings the window to the front. Boxes show what is marked in them only there.
+    pub fn front(&mut self) {
+        self.cx
+            .update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+        self.settle();
+    }
+
     /// Lets everything that was started come to an end.
     pub fn settle(&mut self) {
         self.cx.update(still);
@@ -776,6 +784,35 @@ impl Scene {
             button,
             click_count: 1,
             ..MouseUpEvent::default()
+        }));
+    }
+
+    /// Clicks so many times in one place, and faster than two single clicks.
+    pub fn clicks(&mut self, x: f32, y: f32, times: usize) {
+        self.point(x, y);
+        for n in 1..=times {
+            self.press_at(x, y, n, Modifiers::default());
+        }
+    }
+
+    pub fn shift_click(&mut self, x: f32, y: f32) {
+        self.press_at(x, y, 1, Modifiers::shift());
+    }
+
+    fn press_at(&mut self, x: f32, y: f32, click_count: usize, modifiers: Modifiers) {
+        let (position, button) = (point(px(x), px(y)), MouseButton::Left);
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
+            ..MouseDownEvent::default()
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
         }));
     }
 

@@ -913,7 +913,7 @@ pub fn dress(l: &Look, cx: &mut App) {
     t.input = l.line;
     t.ring = l.accent;
     t.caret = l.text;
-    t.selection = l.selected;
+    t.selection = l.marked();
     t.muted_foreground = l.faint;
 }
 
