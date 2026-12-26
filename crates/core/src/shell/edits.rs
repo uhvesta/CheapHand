@@ -3,26 +3,34 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use super::places::loosen;
 use super::reads::{Here, Reader};
 use super::{Script, Simple, Word, unwrapped};
+use crate::glob::fits;
 
 /// Files that something else runs or goes by, so that a change to one is asked about.
-const GUARDED: [&str; 21] = [
+const GUARDED: [&str; 27] = [
+    ".bash_aliases",
     ".bash_login",
+    ".bash_logout",
     ".bash_profile",
     ".bashrc",
     ".cheaphand",
     ".claude",
+    ".devcontainer",
     ".envrc",
     ".git",
     ".gitattributes",
     ".gitconfig",
     ".gitmodules",
     ".husky",
+    ".idea",
     ".mcp.json",
     ".profile",
     ".tool-versions",
     ".vscode",
+    ".zlogin",
+    ".zlogout",
     ".zprofile",
     ".zshenv",
     ".zshrc",
@@ -32,17 +40,33 @@ const GUARDED: [&str; 21] = [
     "rust-toolchain.toml",
 ];
 
+/// Where changes need no question.
+#[derive(Clone, Copy)]
+struct Roots<'a> {
+    all: &'a [PathBuf],
+    /// The user's folder. Where that is in one of them, what is hidden in it is no project's.
+    home: &'a Path,
+}
+
 /// Whether the script only reads and changes files inside `roots`. Paths count from `cwd`.
 pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool {
     let cwd = here.cwd;
+    let roots = Roots {
+        all: roots,
+        home: here.home,
+    };
     let reader = Reader::of(s, here);
     if !reader.finds_its_way() || s.commands.is_empty() {
         return false;
     }
-    let mut at = cwd.to_owned();
+    // Wherever it may be: `cd` may fail, not be reached, or go no further than its brackets.
+    let mut at = vec![cwd.to_owned()];
+    let once = s.commands.iter().filter(|c| is_cd(c)).count() == 1;
     // Places that now hold something from elsewhere, where a link may lead anywhere.
     let mut moved: Vec<PathBuf> = Vec::new();
     let mut changed = false;
+    // Something with a name like an option may have been put somewhere.
+    let mut dashed = false;
     // Where some of it runs again, or at the same time, the last comes before the first too.
     let again = !s.loops.is_empty() || s.loose || s.commands.iter().any(|c| c.input.is_some());
     for c in s
@@ -51,20 +75,29 @@ pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool 
         .cycle()
         .take(s.commands.len() << usize::from(again))
     {
-        if c.words.first().is_some_and(|w| w.text == "cd") {
-            // From here on paths count from there.
-            let to = c
-                .words
-                .get(1)
-                .filter(|_| c.words.len() == 2)
-                .and_then(|w| inside(w, &at, roots))
-                .filter(|to| !leads_through(to, &moved));
-            let Some(to) = to else { return false };
-            at = to;
+        if is_cd(c) {
+            // What it is told before it goes is about where it was.
+            let [_, to] = &c.words[..] else { return false };
+            if !c.assigns.is_empty() || !c.redirects.is_empty() || at.len() > MOST_PLACES {
+                return false;
+            }
+            let there =
+                |from: &PathBuf| inside(to, from, roots).filter(|to| !leads_through(to, &moved));
+            let Some(next) = at.iter().map(there).collect::<Option<Vec<_>>>() else {
+                return false;
+            };
+            if s.goes_first && once && next.iter().all(|n| n.is_dir()) {
+                at.clear();
+            }
+            for n in next {
+                if !at.contains(&n) {
+                    at.push(n);
+                }
+            }
             continue;
         }
         // Git runs what a repository's settings name, and there may be one there.
-        let git = at != cwd && unwrapped(&c.words).first().is_some_and(|w| w.text == "git");
+        let git = at != [cwd] && unwrapped(&c.words).first().is_some_and(|w| w.text == "git");
         if git {
             return false;
         }
@@ -73,17 +106,52 @@ pub(crate) fn only_edits(s: &Script, here: Here<'_>, roots: &[PathBuf]) -> bool 
         if after && reader.command(c) {
             continue;
         }
-        if !edits(&reader, c, &at, roots, &mut moved) || !after && !changes(c) {
+        if !after && !changes(c) {
             return false;
         }
+        let before = moved.clone();
+        for at in &at {
+            let mut now = before.clone();
+            if picks_options(c, at, dashed) || !edits(&reader, c, at, roots, &mut now) {
+                return false;
+            }
+            moved.extend(now.drain(before.len()..));
+        }
+        let targets = c.redirects.iter().map(|r| &r.target);
+        dashed |= c
+            .words
+            .iter()
+            .chain(targets.clone())
+            .any(|w| w.glob || w.text.contains("/-"))
+            || targets.into_iter().any(|w| w.text.starts_with('-'));
         changed = true;
     }
     true
 }
 
+/// Most folders that a script may be in before nobody follows any more.
+const MOST_PLACES: usize = 16;
+
+fn is_cd(c: &Simple) -> bool {
+    c.words.first().is_some_and(|w| w.text == "cd")
+}
+
+/// Whether a pattern in the command may find a file whose name is an option to a program, as `*` finds
+/// `-fSCRIPT`. `dashed` says that there may be one that isn't there yet.
+fn picks_options(c: &Simple, at: &Path, dashed: bool) -> bool {
+    let first = |w: &Word| w.glob && w.text.starts_with(['*', '?', '[']);
+    let there = || {
+        fs::read_dir(at).map_or(true, |all| {
+            let mut names = all.flatten().map(|e| e.file_name());
+            names.any(|n| n.as_encoded_bytes().starts_with(b"-"))
+        })
+    };
+    c.words.iter().any(first) && (dashed || there())
+}
+
 /// Whether `path` is inside `roots` and may be changed without a question.
-pub(crate) fn changes_inside(path: &str, cwd: &Path, roots: &[PathBuf]) -> bool {
-    inside(&Word::literal(path), cwd, roots).is_some()
+pub(crate) fn changes_inside(path: &str, cwd: &Path, home: &Path, all: &[PathBuf]) -> bool {
+    inside(&Word::literal(path), cwd, Roots { all, home }).is_some()
 }
 
 /// Programs that this looks at itself, and that say nothing of what is in a file.
@@ -97,7 +165,7 @@ fn edits(
     reader: &Reader<'_>,
     c: &Simple,
     cwd: &Path,
-    roots: &[PathBuf],
+    roots: Roots<'_>,
     moved: &mut Vec<PathBuf>,
 ) -> bool {
     let before = moved.clone();
@@ -181,7 +249,7 @@ const MOST_COPIED: usize = 5000;
 fn copies(
     names: &[&Word],
     cwd: &Path,
-    roots: &[PathBuf],
+    roots: Roots<'_>,
     deep: bool,
     moved: &mut Vec<PathBuf>,
 ) -> bool {
@@ -249,26 +317,39 @@ fn guarded(name: &str) -> bool {
 }
 
 /// Where a word points, if that is inside one of `roots`, links followed, and nothing guarded.
-fn inside(w: &Word, cwd: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+fn inside(w: &Word, cwd: &Path, roots: Roots<'_>) -> Option<PathBuf> {
     if w.dynamic || w.text.is_empty() || w.text.starts_with('~') || w.text.contains('\0') {
         return None;
     }
     let at = resolve(&cwd.join(&w.text))?;
-    let root = roots
-        .iter()
-        .find_map(|r| at.strip_prefix(resolve(r)?).ok().map(Path::to_owned))?;
-    let own = root
+    let of = |r: &PathBuf| {
+        let r = resolve(r)?;
+        Some((at.strip_prefix(&r).ok()?.to_owned(), r))
+    };
+    let (rest, root) = roots.all.iter().find_map(of)?;
+    let own = rest
         .components()
         .any(|c| guarded(&c.as_os_str().to_string_lossy()));
+    let home = resolve(roots.home).filter(|h| h.starts_with(&root));
+    let personal = home
+        .and_then(|h| at.strip_prefix(h).ok()?.components().next())
+        .is_some_and(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            name.starts_with('.') || ["bin", "library"].contains(&&*name.to_lowercase())
+        });
     // A pattern could fit a guarded name, or a link that leads out.
     let open = w.glob && {
         let (dir, _) = w.text.rsplit_once('/').unwrap_or_default();
         w.text.starts_with('.')
             || w.text.contains("/.")
             || dir.contains(['*', '?', '['])
-            || at.parent().is_some_and(|d| links_in(d) == Some(true))
+            || at.parent().is_some_and(|d| {
+                let name = loosen(w.text.rsplit('/').next().unwrap_or_default());
+                let fit = |g: &&&str| !g.starts_with('.') && fits(&name, g) && d.join(g).exists();
+                links_in(d) == Some(true) || GUARDED.iter().any(|g| fit(&g))
+            })
     };
-    (!own && !open).then_some(at)
+    (!own && !personal && !open).then_some(at)
 }
 
 /// The path without `..` and links; what isn't there yet stays as it is.
@@ -469,6 +550,8 @@ mod tests {
             "cp /etc/hosts src/hosts",
             "rm -f a",
             "cd src && touch y ../z",
+            "mkdir -p a/b && cd a/b && touch c",
+            "(cd src && touch y); touch z",
             "printf '%s' \"$X\" | tee src/v",
             "ls",
             "for i in a b; do echo $i; done > list",
@@ -551,6 +634,27 @@ mod tests {
             "mkdir objects refs; echo 'ref: refs/heads/x' > HEAD",
             "echo 'nodejs path:./x' > .tool-versions",
             "echo 'path = \"/x\"' > rust-toolchain.toml",
+            "touch .zlogin",
+            "echo x > .idea/workspace.xml",
+            // What the shell does for `cd` it does in the folder before.
+            "cd src > ~/.bashrc",
+            "cd src 2>> ../other/x",
+            "cd . > key",
+            "PATH=. cd src",
+            // It may stay where it is.
+            "cd no/where; touch ../../x",
+            "cd no/where && touch y; touch ../../x",
+            "(cd src/in); touch ../../x",
+            "cd src/in | true; touch ../../x",
+            "false && cd src/in; touch ../../x",
+            "cd src; touch ../z",
+            "for i in a b; do touch ../x; cd src/in; done",
+            // The pattern finds a file whose name is an option.
+            "echo '1e touch X' > ./-fx; sed -i -e p *",
+            "echo '1e touch X' > -fx; sed -i -e p *",
+            "echo '1e touch X' > '-fx'; sed -i -e p [-]*",
+            "touch ./--target-directory=..; cp ?* t",
+            "cp src/* t; cd t; sed -i -e p *",
             // The shell opens these before the command runs.
             "touch a < /dev/tcp/example.com/80",
             "tee a < /dev/tcp/example.com/80",
@@ -564,5 +668,59 @@ mod tests {
         ] {
             assert!(!ok(s), "{s}");
         }
+    }
+
+    #[test]
+    fn a_pattern_may_find_an_option() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap().join("p");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("a"), "").unwrap();
+        let here = Here {
+            cwd: &root,
+            home: t.path(),
+            own: Path::new(""),
+            path: "",
+            ripgreprc: "",
+            look: Look::kept(),
+            trusted: true,
+        };
+        let ok = |s: &str| only_edits(&parse(s), here, std::slice::from_ref(&root));
+        let all = [
+            "sed -i -e p *",
+            "cp * src",
+            "rm -f *",
+            "sed -i s/a/b/ [a-z]*",
+        ];
+        for s in all {
+            assert!(ok(s), "{s}");
+        }
+        assert!(ok("mkdir out && cp * src"));
+        fs::write(root.join("-fx"), "1e touch X").unwrap();
+        for s in all {
+            assert!(!ok(s), "{s}");
+        }
+        assert!(ok("sed -i -e p a*") && ok("rm -f src/*"));
+        fs::remove_file(root.join("-fx")).unwrap();
+        // It would say which compiler runs.
+        fs::write(root.join("rust-toolchain.toml"), "").unwrap();
+        assert!(!ok("sed -i s/a/b/ *") && !ok("echo x > rust*") && ok("rm -f a*"));
+    }
+
+    #[test]
+    fn the_folder_of_the_user_is_no_project() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        fs::create_dir(home.join(".config")).unwrap();
+        let inside = |p: &str| changes_inside(p, &home, &home, std::slice::from_ref(&home));
+        for p in [
+            ".config/fish/config.fish",
+            ".local/bin/ls",
+            "bin/ls",
+            "Library/x",
+        ] {
+            assert!(!inside(p), "{p}");
+        }
+        assert!(inside("notes.txt") && inside("work/p/.config/x") && inside("work/bin/x"));
     }
 }
