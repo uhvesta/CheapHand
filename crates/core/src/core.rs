@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
-pub(crate) use events::{PROVIDER_NAME, plain_model};
+pub(crate) use events::{PROVIDER_NAME, plain_model, tool_line};
 pub(crate) use intent::{Beside, intent_skill};
 pub use intent::{keep_draft, said_path};
 pub use item::item_path;
@@ -169,6 +169,11 @@ pub(crate) enum Work {
         vars: Vec<(String, String)>,
     },
     File(FileCall),
+    /// A look into other sessions.
+    Look {
+        find: String,
+        session: String,
+    },
 }
 
 /// Whose command it is.
@@ -659,6 +664,9 @@ impl Core {
         let o = &self.opts;
         self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
         self.tools.sessions = o.sessions;
+        if o.child {
+            self.tools.without(&Doer::Sessions);
+        }
         self.tools.serve(o.item);
         if o.free_effort && !p.effort.is_empty() {
             self.effort.clone_from(&p.effort);
@@ -1236,6 +1244,30 @@ impl Core {
                     background: args.flag("background"),
                     session,
                 });
+            }
+            Doer::Sessions => {
+                let word = |k: &str| args.text(k).trim().to_owned();
+                let (find, session) = (word("find"), word("session"));
+                // How it is right now is known to whoever runs it.
+                if find.is_empty()
+                    && self.opts.sessions
+                    && let Ok(s) = find_session(&self.opts.home, &self.session, &session)
+                    && !session.is_empty()
+                {
+                    return fx.agents.push(AgentSpec {
+                        call,
+                        session: s.id,
+                        ..AgentSpec::default()
+                    });
+                }
+                JobSpec {
+                    call,
+                    work: Work::Look { find, session },
+                    command: String::new(),
+                    timeout: 0,
+                    runner: Runner::Model,
+                    background: false,
+                }
             }
             Doer::Ask => return self.ask_user(call, args, fx),
             Doer::Item => return fx.items.push((call, args.clone())),

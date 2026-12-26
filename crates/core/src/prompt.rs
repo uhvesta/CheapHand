@@ -17,7 +17,14 @@ pub(crate) const BASH: &str = "Run a bash command in the working directory, in a
 
 pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context in the same folder. It sees only the task text, and you get its last reply. Several calls in one step run at the same time.";
 
-pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a session of its own that takes the task, or the title or id of one to tell it the task, or without a task to read it";
+pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a session of its own that takes the task, or the title or id of one to tell it the task";
+
+pub(crate) const SESSIONS: &str =
+    "Search or read the user's other sessions, also those of Copilot CLI.";
+
+pub(crate) const FIND: &str = "words said there; also in:FOLDER, after:DATE";
+
+pub(crate) const PLACE: &str = "to read: ID#N as found, an id or a title";
 
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 

@@ -45,6 +45,9 @@ impl FromStr for RuleText {
         // The names that other tools have for it.
         let tool = if tool.eq_ignore_ascii_case("bash") || tool == "shell" {
             "bash"
+        } else if tool == "sessions" {
+            // Looking into one and telling it something go by the same name.
+            "session"
         } else {
             tool
         };

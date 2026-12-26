@@ -18,7 +18,7 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Opening a session of 3,000 turns again, until its end shows | 4 s | 0.5 s |
 | Memory of the server then | 35 MB | 21 MB |
 | A key after an `@`, in a project of 100,000 files | 16 ms | 3 to 12 ms |
-| Prompt and tools in the first request | 2,600 bytes, about 650 tokens | 2,573 bytes, about 620 tokens |
+| Prompt and tools in the first request | 2,900 bytes, about 710 tokens | 2,819 bytes, about 700 tokens |
 
 In a session of 1,000 turns:
 

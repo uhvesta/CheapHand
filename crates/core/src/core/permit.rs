@@ -29,6 +29,8 @@ pub(super) struct Pending {
     judged: bool,
     /// It is about another session, on the word of one that isn't the user.
     guest: bool,
+    /// It only looks into other sessions, which goes as reading a file does.
+    look: bool,
 }
 
 /// How much of the user's own words a second model gets to see.
@@ -98,6 +100,7 @@ impl Core {
             must_ask: self.locked || r.flag("managedApprovalRequired"),
             judged: false,
             guest: false,
+            look: false,
             tool,
         };
         // Handing a task to a sub-agent does nothing by itself: each of its commands is asked about.
@@ -115,6 +118,18 @@ impl Core {
                         return;
                     }
                 }
+            }
+            Some(Doer::Sessions) => {
+                let args = r.at("args");
+                let (find, session) = (args.text("find").trim(), args.text("session").trim());
+                p.detail = match (find, session) {
+                    ("", "") => "Lists your other sessions".to_owned(),
+                    (_, "") => format!("Looks for this in your other sessions: {find}"),
+                    ("", _) => format!("Reads what was said in the session {session}"),
+                    _ => format!("Looks for this in the session {session}: {find}"),
+                };
+                "session".clone_into(&mut p.tool);
+                (p.look, p.guest) = (true, self.guest);
             }
             Some(Doer::Agent | Doer::Ask | Doer::Item) => {
                 fx.permits.push((p.id, true, String::new()));
@@ -163,7 +178,19 @@ impl Core {
             file: p.file.as_ref().map(|(f, writes)| (f.as_str(), *writes)),
             must_ask: p.must_ask,
         };
-        let j = self.rules.judge(call, self.mode, permissions, &self.ground);
+        let j = match self.rules.judge(call, self.mode, permissions, &self.ground) {
+            // The rules have been asked, and no mode is against reading.
+            j if p.look => {
+                match self
+                    .rules
+                    .judge(call, AgentMode::Chat, Permissions::All, &self.ground)
+                {
+                    Judgement::Ask { .. } | Judgement::Refuse { .. } => j,
+                    run => run,
+                }
+            }
+            j => j,
+        };
         if !p.guest || !matches!(j, Judgement::Run | Judgement::Judge { .. }) {
             return j;
         }

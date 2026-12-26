@@ -3,9 +3,9 @@
 A lean coding agent for the terminal, written in Rust. It runs on GitHub's Copilot SDK, with your GitHub Copilot account or a model provider of your own, and follows [FreeHand](https://github.com/microsoft/freehand) in telling the model little and leaving it to work:
 
 - **Three tools.** `bash`, `agent` to hand a task to a sub-agent, and `ask` to put a question to you, plus the tools of the MCP servers you add.
-- **A short prompt.** About 140 words. A first request takes about 620 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
+- **A short prompt.** About 140 words. A first request takes about 700 tokens, where the same runtime with Copilot's own prompt and 20 tools takes about 11,000.
 - **The model minds its own context.** The conversation is a file it can edit, and after each command it sees what the context costs.
-- **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 865 tokens in all.
+- **Smaller models get more help.** A session that starts with a small or cheap model gets tools to read, edit and write files and a few plain rules, about 960 tokens in all.
 - **Yours to change.** The prompt, the tools and the models they are for are a [profile](docs/profiles.md), which you change in the settings or in a file. A tool of your own is a file with a command in it.
 - **The rest is there.** Goals, autopilot, plan mode, permission modes and rules, sessions you can resume, rewind and fork, sub-agents, skills, plugins, hooks, MCP, pictures, and a limit of your own for when a conversation is summed up.
 
@@ -281,7 +281,9 @@ A line on top says when there are new commits, and `/pr update` gets them, unles
 
 ### Other sessions
 
-Sessions are independent: where one stands in the tree is for you, and connects nothing. Ask for it, and the agent starts a session of its own for a task, tells another session something, or reads what was said there, by its title: "tell the docs session to use v2". You are asked each time, with the titles of both, unless your permission mode or a rule for `session` lets it happen. No answer, usage or stop passes between them by itself, a new session starts with the same permission mode, and what another session says never counts as your word: in the turn it leads to, going on to a third one always asks.
+Sessions are independent: where one stands in the tree is for you, and connects nothing. Ask for it, and the agent starts a session of its own for a task, or tells another session something, by its title: "tell the docs session to use v2". You are asked each time, with the titles of both, unless your permission mode or a rule for `session` lets it happen. No answer, usage or stop passes between them by itself, a new session starts with the same permission mode, and what another session says never counts as your word: in the turn it leads to, going on to a third one always asks.
+
+The agent can also look into your other sessions, those of Copilot CLI too: "in which session did we fix the tap?", "what did I decide about v2 last week?". It searches by what was said and run there, and by title, folder and day, and then reads the part around what it found. This only reads, also where Copilot CLI has a session open right now, and it asks no more than reading a file does. `/ask session` has it ask each time, and `/deny session` keeps it, and messages to other sessions, from happening at all. Side chats, intent chats and `@ask` can do it as well; sub-agents can't. What it finds there is information, and never counts as your word.
 
 That holds for what goes through cheaphand. It doesn't hide anything: conversations are files under `~/.cheaphand/sessions`, which a command that may read your files can read too. The sandbox and a `deny` rule are what keep commands out.
 
