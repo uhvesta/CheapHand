@@ -62,6 +62,8 @@ pub(crate) enum To {
         session: String,
         force: bool,
     },
+    /// Stops what a session is at.
+    Stop(String),
     /// That of a chat in here, by its number.
     Talk(u64, Ask),
 }
@@ -76,6 +78,7 @@ impl To {
                 "session.archive",
                 json!({"session": session, "force": force}),
             ),
+            Self::Stop(session) => ("session.abort", json!({"session": session})),
             Self::Talk(_, a) => return a.request(),
         };
         (method.to_owned(), params)
@@ -321,26 +324,36 @@ impl Planner {
     /// Shows the session of an intent with that beside it.
     fn open_intent(&mut self, id: &str) {
         let id = id.to_owned();
+        self.go_to(View::Intent);
+        self.choose(&id);
+        if self.chosen_row().is_none() {
+            self.from_there = Some(id.clone());
+        }
+        self.wanted = Some((id.clone(), None));
+        self.of = id;
+    }
+
+    /// Shows a chat, from which Esc goes back to where it was opened.
+    fn go_to(&mut self, view: View) {
         self.back = match self.view {
             View::Inbox => View::Inbox,
             View::Shut => View::Shut,
             _ => View::Tree,
         };
-        self.show(View::Intent);
-        self.choose(&id);
-        if self.chosen_row().is_none() {
-            self.from_there = Some(id.clone());
-        }
+        self.show(view);
         self.at_chat = true;
-        self.wanted = Some((id.clone(), None));
-        self.of = id;
     }
 
-    /// Opens a session as its kind wants it: one with an intent beside that, and any other in place
-    /// of the conversation.
+    /// Opens a session as its kind wants it: one with an intent beside that, one that an agent handed
+    /// something off to by itself, and any other in place of the conversation.
     fn open_session(&mut self, id: &str) {
         if self.tree.all.of(id).is_some() {
             return self.open_intent(id);
+        }
+        if self.handed(id).is_some() {
+            self.go_to(View::Chat);
+            self.wanted = Some((id.to_owned(), None));
+            return;
         }
         self.goes = Some(id.to_owned());
         self.show(View::Shut);
@@ -470,6 +483,11 @@ impl Planner {
                 }
             }
             To::Archive { session, .. } => self.archived(session, answer),
+            To::Stop(_) => {
+                if let Err(why) = answer {
+                    self.complain(why);
+                }
+            }
             To::Talk(n, a) => match &mut self.talk {
                 Some(t) if t.number == n => t.screen.chat.answered(a, answer),
                 // It was left before it was there.
@@ -849,12 +867,21 @@ impl Planner {
         if self.tree.all.of(&w.session).is_some() {
             self.open_intent(&w.session);
         } else {
-            self.back = View::Inbox;
-            self.show(View::Chat);
-            self.at_chat = true;
+            self.go_to(View::Chat);
         }
         let review = w.review.filter(|_| reads);
         self.wanted = Some((w.session, review));
+    }
+
+    /// The session `id`, if an agent handed something off to it.
+    fn handed(&self, id: &str) -> Option<&SessionEntry> {
+        self.tree.session(id).filter(|s| s.how == "handed")
+    }
+
+    /// Whether the chosen one is at work on what an agent handed off to it.
+    fn helps(&self) -> bool {
+        let s = self.handed(&self.tree.at).filter(|_| !self.through);
+        s.is_some_and(|s| s.working || s.asks)
     }
 
     /// Puts the chosen session away. That is asked once where something is at work.
@@ -1075,6 +1102,9 @@ impl Planner {
             (KeyCode::Char('R'), _) => self.ready(true),
             (KeyCode::Char('d'), Some(id)) => self.change(&id, IntentChange::Draft),
             (KeyCode::Char('u'), Some(id)) => self.undo(&id),
+            (KeyCode::Char('x'), Some(id)) if self.helps() => {
+                self.out.push(Want::Ask(To::Stop(id)));
+            }
             (KeyCode::Char('x'), id) => self.archive(sure.is_some() && sure == id),
             (KeyCode::Char('s'), _) => self.start_or_stop(),
             (KeyCode::Char('p'), _) => self.turn_run(!self.tree.all.run),

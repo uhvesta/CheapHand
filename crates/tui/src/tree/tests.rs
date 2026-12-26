@@ -859,6 +859,34 @@ fn an_ordinary_session_takes_the_place_of_the_conversation() {
 }
 
 #[test]
+fn a_hand_off_is_talked_to_and_stopped_from_the_tree() {
+    let mut t = T::shop();
+    t.go_to("Read the bank's API");
+    assert!(t.has("x stops it"));
+    t.press(KeyCode::Enter);
+    assert_eq!(t.last("session.open")["resume"], "read the bank's api");
+    assert!(t.p.view == View::Chat && t.main.chat.session == "main");
+    t.write("only the new one");
+    t.press(KeyCode::Enter);
+    assert_eq!(t.last("session.prompt")["text"], "only the new one");
+    t.press(KeyCode::Esc);
+    assert_eq!(t.p.view, View::Tree);
+    t.press(KeyCode::Char('x'));
+    assert_eq!(
+        *t.last("session.abort"),
+        json!({"session": "read the bank's api"})
+    );
+    // Once it is through it is put away like any other.
+    t.sessions[1].working = false;
+    t.sessions[1].about.unread = 1;
+    t.p.happened("", &Event::Sessions.into());
+    t.serve();
+    assert!(!t.has("x stops it"));
+    t.press(KeyCode::Char('x'));
+    assert_eq!(t.last("session.archive")["session"], "read the bank's api");
+}
+
+#[test]
 fn hand_offs_that_are_done_are_one_line_that_unfolds() {
     let mut t = T::shop();
     t.size = (100, 34);

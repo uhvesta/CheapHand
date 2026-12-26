@@ -78,6 +78,8 @@ impl Planner {
             out.push(key(KeyCode::Enter, "Enter", "opens it"));
             if !i.plain {
                 self.intent_keys(i, &mut out);
+            } else if self.helps() {
+                out.push(key(c('x'), "x", "stops it"));
             }
         }
         out.push(key(c('a'), "a", "new"));
@@ -104,7 +106,9 @@ impl Planner {
             if !i.plain {
                 out.push(seldom(KeyCode::Null, "Shift-arrows", "move it"));
             }
-            out.push(seldom(c('x'), "x", "archive"));
+            if !self.helps() {
+                out.push(seldom(c('x'), "x", "archive"));
+            }
         }
         out
     }
