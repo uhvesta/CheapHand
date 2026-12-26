@@ -509,7 +509,7 @@ async fn an_agent_puts_away_what_it_handed_off() {
     };
     let o = archive("look around.").await;
     let said = "\"Look around.\" goes to the archive, unless it is at work.\n";
-    assert_eq!(text(&o.stdout), said, "{}", text(&o.stderr));
+    assert_eq!(text(&o.stderr), said);
     assert_eq!(take_away(&sends), [child.id.as_str()]);
     let o = archive("elsewhere").await;
     assert!(text(&o.stderr).contains("No session is called that"));
