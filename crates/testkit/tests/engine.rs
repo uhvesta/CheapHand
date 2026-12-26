@@ -2335,6 +2335,35 @@ async fn the_part_of_an_answer_that_was_stopped_is_kept() {
     assert!(w.model.last("user", None).contains("The first part of it."));
 }
 
+/// The copy goes on as the session did, also by the instructions that it has for itself.
+#[tokio::test]
+async fn a_fork_keeps_the_instructions_of_its_session() {
+    let w = world!(Script::new([says("Yes."), says("Yes, too.")]));
+    let mut s = w.open().await;
+    let prompt = cheaphand_protocol::OwnPrompt::new("Say please.", false, true).unwrap();
+    let about = cheaphand_protocol::About {
+        prompt,
+        ..Default::default()
+    };
+    cheaphand_core::save_about(&w.path("home"), &s.agent.id, &about).unwrap();
+    s.turn("go").await;
+    s.tell(Command::Fork { at: String::new() });
+    let to = match s.until(|e| matches!(e, Event::Moved { .. })).await.event {
+        Event::Moved { to, .. } => to,
+        _ => unreachable!(),
+    };
+    let mut copy = w
+        .open_with(Start {
+            resume: to,
+            ..w.begin()
+        })
+        .await;
+    copy.turn("and now?").await;
+    let asked = w.model.asked().pop().unwrap().to_string();
+    assert!(asked.contains("Say please."), "{asked}");
+    assert!(!asked.contains("don't hold any more"), "{asked}");
+}
+
 #[tokio::test]
 async fn what_was_at_work_when_its_session_ended_can_go_on() {
     let w = world!(

@@ -595,6 +595,19 @@ impl Engine {
         }
     }
 
+    /// The instructions for this session hold for a copy of it as well.
+    fn instruct_too(&self, to: &str) {
+        let home = &self.core.opts.home;
+        let prompt = load_about(home, &self.core.session).prompt;
+        if !prompt.is_none() {
+            let about = About {
+                prompt,
+                ..load_about(home, to)
+            };
+            let _ = save_about(home, to, &about);
+        }
+    }
+
     /// The copy is made: it gets what cheaphand knows of the conversation.
     pub(super) fn branched(&mut self, b: Branched) {
         let core = &self.core;
@@ -658,6 +671,8 @@ impl Engine {
         let _ = std::fs::copy(intent(&core.session), intent(&b.id));
         if b.rewind {
             self.hand_over(&b.id);
+        } else {
+            self.instruct_too(&b.id);
         }
         if let Some(start) = &b.start {
             let _ = std::fs::create_dir_all(&to);
