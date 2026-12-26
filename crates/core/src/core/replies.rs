@@ -4,7 +4,7 @@ use cheaphand_protocol::{Event, LONG, ModelInfo, Quota, Way};
 use serde_json::{Value, json};
 
 use super::events::{explain, plain_model};
-use super::{Ask, Branched, Core, Fx, cost_of, parts_of, tier_of};
+use super::{Ask, Branched, Core, Fx, cost_of, name_of, parts_of, tier_of};
 use crate::between::conversation_path;
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
@@ -164,7 +164,7 @@ impl Core {
     /// One in which nothing was said has its name from nobody else.
     pub fn name_again(&self, fx: &mut Fx) {
         if self.named && self.is_new() {
-            let name = self.of(json!({"name": self.title}));
+            let name = self.of(json!({"name": name_of(&self.title)}));
             fx.call("session.name.set", name, Ask::Other);
         }
     }
@@ -327,7 +327,7 @@ impl Core {
                 let Some(start) = self.up_to(r, &at) else {
                     return fx.error("There is no such message to go back to.");
                 };
-                let p = self.of(json!({"toEventId": self.first, "name": title}));
+                let p = self.of(json!({"toEventId": self.first, "name": name_of(&title)}));
                 let ask = Ask::Branch {
                     at,
                     title,

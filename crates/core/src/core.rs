@@ -926,7 +926,7 @@ impl Core {
     pub fn is_called(&mut self, title: &str, fx: &mut Fx) {
         self.title = first_line(title, 80);
         self.named = true;
-        let name = self.of(json!({"name": self.title}));
+        let name = self.of(json!({"name": name_of(&self.title)}));
         fx.call("session.name.set", name, Ask::Other);
         fx.events.push(Event::Title {
             text: self.title.clone(),
@@ -1463,7 +1463,7 @@ impl Core {
             return fx.call("session.getMessages", self.of(json!({})), ask);
         }
         let mut p = self.of(json!({}));
-        for (key, value) in [("toEventId", at), ("name", title)] {
+        for (key, value) in [("toEventId", at), ("name", &name_of(title))] {
             if !value.is_empty() {
                 p[key] = json!(value);
             }
@@ -1793,6 +1793,11 @@ impl Core {
             list: self.tasks.clone(),
         });
     }
+}
+
+/// A title as the runtime takes it, which refuses quotes and what doesn't show.
+fn name_of(title: &str) -> String {
+    title.replace('"', "'").replace(char::is_control, " ")
 }
 
 /// How something ended that the user stopped, while the turn that it is of goes on.

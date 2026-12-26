@@ -1070,6 +1070,32 @@ async fn long_texts_that_are_pasted() {
     assert_eq!(texts(&u), [first, second]);
 }
 
+/// The runtime refuses a name with quotes, and most titles are what was said first.
+#[tokio::test]
+async fn a_session_with_quotes_in_its_title_is_copied_like_any_other() {
+    let w = world!(Script::new([says("a"), says("b")]));
+    let mut s = w.open().await;
+    s.turn("Why does \"npm\ttest\" fail?").await;
+    s.turn("two").await;
+    s.tell(Command::Points);
+    let Event::Points { list, .. } = s.until(|e| matches!(e, Event::Points { .. })).await.event
+    else {
+        unreachable!()
+    };
+    let back = Command::Rewind {
+        at: list[1].id.clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    for c in [Command::Fork { at: String::new() }, back] {
+        s.tell(c);
+        let is = |e: &Event| matches!(e, Event::Moved { .. } | Event::Error { .. });
+        let e = s.until(is).await.event;
+        assert!(matches!(e, Event::Moved { .. }), "{e:?}");
+    }
+}
+
 /// Kills the runtime of this session, and not those of the tests beside it.
 const KILL: &str = r#"for p in $(pgrep -P $PPID copilot); do ps eww $p | grep -q "CHEAPHAND_HOME=$CHEAPHAND_HOME " && kill -9 $p; done; sleep 20"#;
 
