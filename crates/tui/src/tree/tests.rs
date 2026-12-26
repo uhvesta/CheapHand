@@ -12,7 +12,7 @@ use super::*;
 
 struct T {
     p: Planner,
-    main: Screen,
+    both: Both,
     /// What the server has.
     all: Intents,
     sessions: Vec<SessionEntry>,
@@ -43,7 +43,7 @@ impl T {
         c.session = "main".into();
         let mut t = Self {
             p: Planner::new(BTreeMap::new()),
-            main: Screen::new(c, Theme::dark(true)),
+            both: Both::new(Screen::new(c, Theme::dark(true))),
             all,
             sessions: Vec::new(),
             busy: Vec::new(),
@@ -73,8 +73,8 @@ impl T {
 
     fn serve(&mut self) {
         loop {
-            let mut wants = self.p.wants(&mut self.main);
-            for e in self.main.effects() {
+            let mut wants = self.p.wants(&mut self.both);
+            for e in self.both.main.effects() {
                 if let Effect::Ask(Ask::Close(s)) = &e
                     && self.p.goes_on(s)
                 {
@@ -106,7 +106,7 @@ impl T {
             _ => json!({}),
         };
         self.asked.push((format!("main {method}"), v));
-        self.main.chat.answered(a, Ok(answer));
+        self.both.main.chat.answered(a, Ok(answer));
     }
 
     fn answer(&mut self, to: To) {
@@ -179,7 +179,19 @@ impl T {
         self.key(code, KeyModifiers::NONE);
     }
 
+    /// Long enough after what was there before to be meant.
     fn key(&mut self, code: KeyCode, m: KeyModifiers) {
+        self.later(700);
+        self.strike(code, m);
+    }
+
+    fn later(&mut self, by: u64) {
+        self.draw();
+        self.p.set_now(self.p.now + by);
+    }
+
+    /// At once.
+    fn strike(&mut self, code: KeyCode, m: KeyModifiers) {
         self.p.key(KeyEvent::new(code, m));
         self.serve();
         self.draw();
@@ -192,6 +204,7 @@ impl T {
     }
 
     fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) {
+        self.later(700);
         self.p.mouse(MouseEvent {
             kind,
             column,
@@ -214,7 +227,7 @@ impl T {
 
     fn draw(&mut self) -> (Buffer, Option<Position>) {
         let mut b = Buffer::empty(Rect::new(0, 0, self.size.0, self.size.1));
-        let at = self.p.draw(&mut b, &self.main.theme);
+        let at = self.p.draw(&mut b, &self.both.main.theme);
         if let Some(p) = at {
             assert!(p.x < self.size.0 && p.y < self.size.1, "{p:?}");
         }
@@ -850,7 +863,7 @@ fn an_ordinary_session_takes_the_place_of_the_conversation() {
     t.go_to("Release notes");
     t.press(KeyCode::Enter);
     assert!(!t.p.is_open());
-    assert_eq!(t.main.chat.session, "release notes");
+    assert_eq!(t.both.main.chat.session, "release notes");
     assert_eq!(*t.last("left"), "main", "the one before it goes on");
     // The one that is here already is only gone back to.
     t.p.wish(Wish::Show, "release notes");
@@ -867,7 +880,7 @@ fn a_hand_off_is_talked_to_and_stopped_from_the_tree() {
     assert!(t.has("x stops it"));
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.open")["resume"], "read the bank's api");
-    assert!(t.p.view == View::Chat && t.main.chat.session == "main");
+    assert!(t.p.view == View::Chat && t.both.main.chat.session == "main");
     t.write("only the new one");
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.prompt")["text"], "only the new one");
@@ -1025,7 +1038,7 @@ fn what_waits_in_the_conversation_itself_shows_there() {
 #[test]
 fn the_intent_of_the_conversation_itself_shows_beside_it() {
     let mut t = T::shop();
-    t.main.chat.session = "Refunds".into();
+    t.both.main.chat.session = "Refunds".into();
     t.p.wish(Wish::Show, "Refunds");
     t.serve();
     assert_eq!(t.p.tree.at, "Refunds");
@@ -1132,11 +1145,11 @@ fn it_goes_on_after_the_connection_was_lost() {
 fn the_line_over_the_message_box_tells_only_when_something_waits() {
     let mut t = T::new(Intents::default());
     let line = |s: &mut Screen| s.over(60).text();
-    assert!(!line(&mut t.main).contains("wait"));
-    t.main.waiting = 3;
-    assert!(line(&mut t.main).ends_with("3 wait for you, /inbox"));
-    t.main.waiting = 1;
-    assert!(line(&mut t.main).ends_with("1 waits for you, /inbox"));
+    assert!(!line(&mut t.both.main).contains("wait"));
+    t.both.main.waiting = 3;
+    assert!(line(&mut t.both.main).ends_with("3 wait for you, /inbox"));
+    t.both.main.waiting = 1;
+    assert!(line(&mut t.both.main).ends_with("1 waits for you, /inbox"));
 }
 
 #[test]
@@ -1186,4 +1199,108 @@ fn one_that_stopped_too_early_goes_on() {
     t.press(KeyCode::Enter);
     t.click("[Go on]");
     assert_eq!(t.last("intents.start")["session"], "Refunds");
+}
+
+fn permission(id: &str) -> Happened {
+    Event::Permission {
+        id: id.into(),
+        call: "c".into(),
+        tool: "bash".into(),
+        detail: "rm -r out".into(),
+        why: String::new(),
+        suggest: Vec::new(),
+        edits: false,
+    }
+    .into()
+}
+
+#[test]
+fn what_is_asked_behind_the_tree_takes_no_answer_unseen() {
+    let mut t = T::shop();
+    let enter = || KeyEvent::from(KeyCode::Enter);
+    t.both.happened("main", permission("q"));
+    t.serve();
+    t.press(KeyCode::Esc);
+    assert!(!t.p.is_open());
+    // The Enter that comes right after the one that led there.
+    let mut b = Buffer::empty(Rect::new(0, 0, 72, 24));
+    let now = t.p.now;
+    for later in [0, 250, 280] {
+        t.both.set_now(now + later);
+        t.both.draw(&mut b);
+        t.both.key(enter());
+    }
+    t.serve();
+    assert!(!t.asked.iter().any(|a| a.0 == "main session.answer"));
+    t.both.set_now(now + 1600);
+    t.both.key(enter());
+    t.serve();
+    assert_eq!(t.last("main session.answer")["decision"], "once");
+}
+
+#[test]
+fn a_question_takes_no_number_before_it_shows() {
+    let mut t = T::new(shop());
+    t.p.open_inbox();
+    t.serve();
+    t.later(700);
+    t.all.inbox = vec![Waiting {
+        session: "refunds".into(),
+        why: Why {
+            kind: WhyKind::Permission,
+            id: "q1".into(),
+            text: "rm -r out".into(),
+            ..Why::default()
+        },
+        ..Waiting::default()
+    }];
+    t.changed();
+    t.serve();
+    let one = KeyCode::Char('1');
+    t.strike(one, KeyModifiers::NONE);
+    t.later(300);
+    t.strike(one, KeyModifiers::NONE);
+    assert!(!t.asked.iter().any(|a| a.0 == "session.answer"));
+    // Nor where there is no room for it.
+    for (size, shows) in [((72, 24), true), ((40, 5), false), ((10, 2), false)] {
+        t.size = size;
+        t.later(700);
+        assert_eq!(t.has("Too small"), !shows);
+        if !shows {
+            t.press(one);
+            assert!(!t.asked.iter().any(|a| a.0 == "session.answer"));
+        }
+    }
+    t.size = (72, 24);
+    t.press(one);
+    assert_eq!(t.last("session.answer")["decision"], "once");
+}
+
+#[test]
+fn a_key_does_nothing_to_what_only_just_came_under_it() {
+    let mut t = T::shop();
+    // Held, `x` puts one away and not all that come up after it.
+    for title in ["Release notes", "Old", "Older"] {
+        t.sessions.push(SessionEntry {
+            id: title.to_lowercase(),
+            title: title.into(),
+            ..SessionEntry::default()
+        });
+    }
+    let sessions = t.sessions.clone();
+    t.p.tree.with(&sessions);
+    t.p.lay();
+    t.go_to("Old");
+    t.press(KeyCode::Char('x'));
+    t.p.tree.with(&t.sessions.clone());
+    let left = t.sessions.len();
+    t.later(500);
+    for _ in 0..30 {
+        t.strike(KeyCode::Char('x'), KeyModifiers::NONE);
+        t.later(30);
+    }
+    assert_eq!(t.sessions.len(), left, "{:?}", t.rows());
+    assert!(t.has("Press the key again if you mean it."));
+    t.press(KeyCode::Char('x'));
+    assert_eq!(t.sessions.len(), left - 1);
 }

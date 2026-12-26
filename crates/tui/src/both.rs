@@ -117,6 +117,13 @@ impl Both {
         }
     }
 
+    /// Something else has the window. What is asked meanwhile takes no answer before it is seen.
+    pub fn hide_questions(&mut self) {
+        self.main.chat.shows_question(false);
+        self.panes()
+            .for_each(|p| p.screen.chat.shows_question(false));
+    }
+
     pub fn recolor(&mut self, theme: &Theme) {
         self.screens().for_each(|s| s.theme = *theme);
     }

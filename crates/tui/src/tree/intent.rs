@@ -195,6 +195,7 @@ impl Planner {
             return b.or(a.filter(|_| self.at_chat && self.entry.is_none()));
         }
         if !self.at_chat || self.entry.is_some() {
+            self.hide_question();
             return self.draw_about(buf, area, theme, &i);
         }
         // In a narrow window the chat has the most of it, and in a low one all of it.

@@ -17,7 +17,9 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 use serde_json::{Value, json};
 
+use crate::both::{Both, put};
 use crate::keys::Act;
+use crate::line::{Line, QUIET};
 use crate::screen::Screen;
 use crate::theme::Theme;
 
@@ -27,15 +29,18 @@ mod inbox;
 mod intent;
 mod page;
 mod rows;
+mod seen;
 #[cfg(test)]
 mod tests;
 
 use entry::{Entry, Of};
 pub(crate) use inbox::wait_line;
 use page::Hit;
+use seen::Seen;
 
 /// How long a word about what was done stays, in milliseconds.
 const SAYS: u64 = 5000;
+const TOO_SOON: &str = "That only just came up. Press the key again if you mean it.";
 
 /// What is in view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -135,6 +140,8 @@ pub(crate) struct Planner {
     at: usize,
     /// More belongs to the question in view than shows.
     cut: bool,
+    /// What the keys are about, and since when that is in view.
+    seen: Seen,
     /// The next `x` puts this session away.
     sure: Option<String>,
     /// All keys show.
@@ -183,6 +190,7 @@ impl Planner {
             talk: None,
             wanted: None,
             cut: false,
+            seen: Seen::default(),
             talks: 0,
             at_chat: false,
             entry: None,
@@ -319,6 +327,7 @@ impl Planner {
     fn show(&mut self, view: View) {
         self.drop_talk();
         self.view = view;
+        self.seen.by_user = true;
         self.entry = None;
         self.sure = None;
         self.down = 0;
@@ -609,8 +618,11 @@ impl Planner {
     }
 
     /// What is left to do for the program around this.
-    pub fn wants(&mut self, main: &mut Screen) -> Vec<Want> {
-        self.begin(main);
+    pub fn wants(&mut self, both: &mut Both) -> Vec<Want> {
+        self.begin(&mut both.main);
+        if self.is_open() {
+            both.hide_questions();
+        }
         self.do_effects();
         if let Some(t) = &mut self.talk
             && t.screen.chat.ready
@@ -683,6 +695,7 @@ impl Planner {
 
     fn choose_row(&mut self, n: usize) {
         self.from_there = None;
+        self.seen.by_user = true;
         if let Some(r) = self.rows.get(n.min(self.rows.len().saturating_sub(1))) {
             self.tree.at.clone_from(&r.id);
             self.through = r.through > 0;
@@ -721,12 +734,21 @@ impl Planner {
         } {
             return self.choose(&id);
         }
-        let Some((id, n)) = was else { return };
+        let Some((id, n)) = was else {
+            // Until the one that is waited for is there, the keys are about the first.
+            if self.view == View::Tree && self.chosen_row().is_none() {
+                let there = self.from_there.take();
+                self.choose_row(0);
+                self.from_there = there;
+            }
+            return;
+        };
         self.tree.at = id;
         if self.chosen_row().is_none() {
             let follow = self.follow;
             self.choose_row(n);
             self.follow = follow;
+            self.seen.by_user = false;
         }
     }
 
@@ -768,6 +790,7 @@ impl Planner {
         }
         self.lay();
         self.follow = true;
+        self.seen.by_user = true;
         let session = id.to_owned();
         self.ask(IntentAsk::Change { session, change });
     }
@@ -1046,7 +1069,7 @@ impl Planner {
         if k.kind == KeyEventKind::Release {
             return Act::Nothing;
         }
-        self.says = None;
+        let said = self.says.take();
         if self.entry.is_some() {
             self.entry_key(k);
             return Act::Nothing;
@@ -1078,6 +1101,13 @@ impl Planner {
                 KeyCode::Char('c') => self.go_back(),
                 KeyCode::Char('x') => self.begun = true,
                 _ => {}
+            }
+            return Act::Nothing;
+        }
+        if self.acts(k.code) && !self.is_meant() {
+            self.says = said.filter(|_| self.sure.is_some());
+            if self.says.is_none() {
+                self.say(TOO_SOON);
             }
             return Act::Nothing;
         }
@@ -1171,6 +1201,7 @@ impl Planner {
 
     fn choose_waiting(&mut self, to: usize) {
         self.at = to.min(self.waiting().saturating_sub(1));
+        self.seen.by_user = true;
         self.follow = true;
         self.down = 0;
     }
@@ -1258,8 +1289,14 @@ impl Planner {
         self.chat_area = Rect::ZERO;
         let area = buf.area;
         if area.width < 12 || area.height < 6 {
+            if self.is_open() {
+                put(buf, area, &Line::of("Too small", QUIET), theme);
+                self.seen = Seen::default();
+                self.hide_question();
+            }
             return None;
         }
+        self.notice();
         match self.view {
             View::Shut => None,
             View::Tree => self.draw_tree(buf, area, theme),
