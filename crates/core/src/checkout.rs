@@ -1,7 +1,9 @@
 //! All that a checkout changed since its branch left the main one, with what isn't committed.
 
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use cheaphand_protocol::{Commit, Reviewed};
 
@@ -217,17 +219,25 @@ pub fn count_changes(diff: &str) -> (u64, u64, u64) {
     (files, add, del)
 }
 
-/// Runs `git diff`, which says with 1 that there are differences where no repository is asked.
 fn diff(at: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_in(at)
-        .args(["-c", "core.quotepath=off"])
+    diff_by(git_in(at), args)
+}
+
+fn diff_by(mut git: Command, args: &[&str]) -> Result<String, String> {
+    git.args(["-c", "core.quotepath=off"])
         .args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"])
         // A look into a repository within goes by the settings of that one.
         .arg("--ignore-submodules=dirty")
-        .args(args)
+        .args(args);
+    told_by(git)
+}
+
+/// What Git says, or why it says nothing.
+fn told_by(mut git: Command) -> Result<String, String> {
+    let out = git
         .output()
         .map_err(|e| format!("Git can't be started: {e}."))?;
-    if matches!(out.status.code(), Some(0 | 1)) {
+    if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let said = String::from_utf8_lossy(&out.stderr);
@@ -244,10 +254,49 @@ fn changes_since(at: &Path, from: &str) -> Result<String, String> {
         let m = fs::symlink_metadata(at.join(f));
         !f.is_empty() && m.is_ok_and(|m| m.is_file() && m.len() <= LARGE)
     };
-    for f in new.split('\0').filter(small).take(NEW) {
-        out.push_str(&diff(at, &["--no-index", "--", "/dev/null", f])?);
+    let new: Vec<_> = new.split('\0').filter(small).take(NEW).collect();
+    if !new.is_empty() {
+        out.push_str(&new_files(at, &new)?);
     }
     Ok(out)
+}
+
+/// The diff of files that Git doesn't have yet. It is told that they are to come, in an index that
+/// is nobody's, so that one look shows them all and the repository stays as it is.
+fn new_files(at: &Path, files: &[&str]) -> Result<String, String> {
+    let apart = Apart::new().map_err(|e| format!("No temporary folder can be made: {e}."))?;
+    let git = || {
+        let mut c = git_in(at);
+        // A split index would leave a part of itself in the repository.
+        c.args(["-c", "core.splitIndex=false"])
+            .env("GIT_INDEX_FILE", apart.0.join("index"))
+            .env("GIT_OBJECT_DIRECTORY", &apart.0)
+            .env("GIT_LITERAL_PATHSPECS", "1");
+        c
+    };
+    let mut add = git();
+    add.args(["add", "--intent-to-add", "--force", "--"])
+        .args(files);
+    told_by(add)?;
+    diff_by(git(), &["--"])
+}
+
+/// A folder that goes when this does.
+struct Apart(PathBuf);
+
+impl Apart {
+    fn new() -> std::io::Result<Self> {
+        let name = format!("cheaphand-{}", uuid::Uuid::new_v4().simple());
+        let at = std::env::temp_dir().join(name);
+        fs::DirBuilder::new().mode(0o700).create(&at)?;
+        Ok(Self(at))
+    }
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[cfg(test)]
@@ -362,6 +411,46 @@ mod tests {
         assert!(d.contains("new é.txt"), "{d}");
         assert_eq!(checkouts(t.path()), std::slice::from_ref(&at));
         assert_eq!(checkouts(&at).len(), 1);
+    }
+
+    #[test]
+    fn many_new_files_are_shown_by_one_look() {
+        let t = tempfile::tempdir().unwrap();
+        let at = t.path().join("shop");
+        fs::create_dir_all(at.join("deep")).unwrap();
+        run(&at, &["init", "-q", "-b", "main"]);
+        fs::write(at.join("a"), "one\n").unwrap();
+        run(&at, &["add", "a"]);
+        run(&at, &["commit", "-qm", "1"]);
+        for i in 0..NEW {
+            fs::write(at.join(format!("deep/new {i:03}")), format!("{i}\n")).unwrap();
+        }
+        // A name that Git would take for a pattern.
+        fs::write(at.join("deep/a*"), "star\nmore").unwrap();
+        fs::write(at.join("deep/large"), vec![b'x'; LARGE as usize + 1]).unwrap();
+        run(&at, &["config", "core.splitIndex", "true"]);
+        let held = || {
+            let files = fs::read_dir(at.join(".git")).unwrap().count();
+            let all = git(&at, &["count-objects", "-v"]).unwrap();
+            format!("{files} {all}") + &git(&at, &["status", "--porcelain"]).unwrap()
+        };
+        let before = held();
+        let from = std::time::Instant::now();
+        for _ in 0..5 {
+            diff(&at, &["HEAD", "--"]).unwrap();
+        }
+        let look = from.elapsed() / 5;
+        let from = std::time::Instant::now();
+        let d = review(&at, "", "").unwrap().diff;
+        let took = from.elapsed();
+        println!("{NEW} new files took {took:.1?}, and one look {look:.1?}");
+        assert!(took < look * 50, "{took:?}, and one look {look:?}");
+        assert_eq!(count_changes(&d), (NEW as u64, NEW as u64 + 1, 0));
+        let one = "diff --git a/deep/a* b/deep/a*\nnew file mode 100644\nindex 0000000..";
+        assert!(d.starts_with(one), "{}", &d[..200]);
+        let text = "\n--- /dev/null\n+++ b/deep/a*\n@@ -0,0 +1,2 @@\n+star\n+more\n\\ No newline at end of file\n";
+        assert!(d.contains(text), "{}", &d[..300]);
+        assert_eq!(held(), before);
     }
 
     #[test]
