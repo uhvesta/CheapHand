@@ -247,6 +247,8 @@ pub struct Chat {
     /// The answer that Enter would give, and since when the question is in view.
     pub answer_at: usize,
     asked_since: u64,
+    /// When an answer last came too soon to be meant.
+    pressed_early: u64,
     /// How long that holds, where it is a choice.
     answer_scope: usize,
     /// What is typed goes with that answer.
@@ -415,6 +417,7 @@ impl Chat {
             questions: Vec::new(),
             answer_at: 0,
             asked_since: 0,
+            pressed_early: 0,
             answer_scope: 0,
             amends: false,
             held: String::new(),

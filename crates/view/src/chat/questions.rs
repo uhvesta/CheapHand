@@ -9,8 +9,10 @@ use super::{Chat, NoticeKind};
 use crate::entry::CallState;
 
 /// How long a question has to be in view before a key or a click answers it, so that one meant for
-/// what was there before doesn't. In milliseconds.
-const SETTLED: u64 = 600;
+/// what was there before doesn't. In milliseconds. A key that is held repeats after 660 at the latest.
+const SETTLED: u64 = 700;
+/// Keys that come faster than this after each other are one that is held.
+const HELD: u64 = 150;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Subject {
@@ -274,7 +276,18 @@ impl Chat {
 
     /// Whether the question in view has been there long enough for a key to mean it.
     pub fn takes_answers(&self) -> bool {
-        !self.questions.is_empty() && self.now >= self.asked_since.saturating_add(SETTLED)
+        !self.questions.is_empty()
+            && self.now >= self.asked_since.saturating_add(SETTLED)
+            && self.now >= self.pressed_early.saturating_add(HELD)
+    }
+
+    /// Whether an answer that comes now is meant for the question in view.
+    fn is_meant(&mut self) -> bool {
+        let meant = self.takes_answers();
+        if !meant {
+            self.pressed_early = self.now;
+        }
+        meant
     }
 
     /// Says whether the first question shows, for a front end that has no room for it at times or
@@ -518,7 +531,7 @@ impl Chat {
     /// Enter: gives the chosen answer, with what is written.
     pub(super) fn answer_written(&mut self) {
         let at = self.typed_answer();
-        if !self.takes_answers() {
+        if !self.is_meant() {
             return self.flash("That was only just asked. Enter again answers it.");
         }
         if let Some(at) = at {
@@ -531,7 +544,7 @@ impl Chat {
 
     /// Gives the answer at `at`. `false` when there is none, or it is too soon.
     pub fn answer(&mut self, at: usize) -> bool {
-        if !self.takes_answers() {
+        if !self.is_meant() {
             return false;
         }
         let all = self.answers();

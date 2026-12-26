@@ -318,6 +318,27 @@ fn what_was_being_written_waits_for_the_question() {
 }
 
 #[test]
+fn a_key_that_is_held_answers_one_question() {
+    let mut t = T::new();
+    t.permission("q1");
+    t.permission("q2");
+    t.0.now += 1000;
+    t.0.submit(false);
+    assert_eq!(method(&t.asks()), ["session.answer"]);
+    // The first repeat comes after a while, and then one after the other.
+    t.0.now += 660;
+    for _ in 0..60 {
+        t.0.submit(false);
+        assert!(!t.0.answer_key('1'));
+        t.0.now += 33;
+    }
+    assert!(t.asks().is_empty() && t.0.questions.len() == 1);
+    t.0.now += 200;
+    t.0.submit(false);
+    assert_eq!(method(&t.asks()), ["session.answer"]);
+}
+
+#[test]
 fn an_answer_given_elsewhere_settles_the_question_here() {
     let mut t = T::new();
     t.permission("q1");
