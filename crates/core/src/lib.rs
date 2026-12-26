@@ -100,4 +100,6 @@ pub use store::{
 };
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
 pub use unlisted::keep_all_out;
-pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree, repository_of};
+pub use worktree::{
+    Worktree, WorktreeError, main_repository, on_github, open_worktree, repository_of,
+};

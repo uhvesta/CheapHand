@@ -289,6 +289,8 @@ const TYPED: &[&str] = &[
     "/pr nonsense",
     "/pr update",
     "/pair",
+    "/app",
+    "/app Fix it & go",
     "/intents",
     "/intents Take coupon codes",
     "/inbox",

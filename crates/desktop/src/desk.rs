@@ -14,7 +14,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_view::{
     Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
-    Which,
+    Which, app_link,
 };
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
@@ -350,6 +350,8 @@ pub enum Action {
         machine: String,
         answer: Result<Value, String>,
     },
+    /// Opens a session, or the pull request that it is about, in the GitHub Copilot app.
+    App(String),
     Deleted(Result<Value, String>),
     /// Time went by.
     Tick,
@@ -1107,6 +1109,16 @@ impl Desking {
                 } else {
                     Effect::none()
                 };
+            }
+            Action::App(session) => {
+                let pull = d.about(&session).pull.as_ref().map(|p| p.name.clone());
+                let link = app_link(&session, pull.as_deref());
+                let title = d.title_of(&session);
+                let c = &mut d.in_view_mut().chat;
+                match self.world.desktop.open_app(&link) {
+                    Ok(()) => c.flash(format!("Opening \"{title}\" in the GitHub Copilot app.")),
+                    Err(why) => c.note(why),
+                }
             }
             Action::Deleted(r) => {
                 if let Err(why) = r {
@@ -2150,6 +2162,10 @@ impl Desking {
                         session: t.chat.session.clone(),
                         wish,
                     })),
+                    Wish::App { link, says } => {
+                        let opened = desktop.open_app(&link);
+                        t.chat.note(opened.map_or_else(|why| why, |()| says));
+                    }
                     Wish::Inbox => pulls.push(Action::Intents(Deed::Inbox)),
                 }
             }

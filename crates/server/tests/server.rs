@@ -1966,13 +1966,14 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
     // Nobody hears of them who doesn't ask.
     assert_eq!(list(&f, json!({})).await.sessions, []);
     let l = list(&f, json!({"elsewhere": true})).await;
-    // One that can't be read says why.
-    let bad = l.sessions.iter().find(|s| s.id == "broken").unwrap();
-    assert!(!bad.cant.is_empty() && l.sessions.len() == 2, "{l:?}");
+    assert_eq!(l.sessions.len(), 1, "{l:?}");
     let s = l.sessions.iter().find(|s| s.id == id).unwrap();
     assert_eq!((s.near, &*s.cant), (0, ""));
     let near = list(&f, json!({"cwd": "", "elsewhere": true, "near": work})).await;
     assert!(near.sessions.iter().any(|s| s.id == id && s.near == 2));
+    // One that can't be read says why.
+    let bad = near.sessions.iter().find(|s| s.id == "broken").unwrap();
+    assert!(!bad.cant.is_empty(), "{near:?}");
     let find = json!({"text": "comes off twice"});
     let found = f.client.call("session.find", find).await.unwrap();
     assert_eq!(found["sessions"][0]["id"], id, "{found}");
@@ -2023,7 +2024,7 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
         let first = text.lines().next().unwrap_or_default();
         first.contains("\"detachedFromSpawningParentSessionId\":\"cheaphand\"")
     };
-    let since = Instant::now();
+    let since = std::time::Instant::now();
     while !marked() {
         assert!(
             since.elapsed() < Duration::from_secs(9),

@@ -189,6 +189,10 @@ impl Desktop for LiveDesktop {
         let _ = self.chores.send(Chore::Copy(text));
     }
 
+    fn open_app(&self, link: &str) -> Result<(), String> {
+        cheaphand_client::open_app(link)
+    }
+
     fn notify(&self, talk: u64, notice: Notice) {
         let _ = self.chores.send(Chore::Notify(talk, notice));
     }

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::Chat;
+use super::app::OnGitHub;
 use super::kinds::KindWish;
 use crate::menu::{HERE, Item, Pick};
 
@@ -43,6 +44,11 @@ pub enum Ask {
     },
     Files {
         cwd: String,
+    },
+    /// Where the folder is on GitHub, to begin a session there with these words.
+    OnGitHub {
+        cwd: String,
+        words: String,
     },
     /// All saved sessions, as seen from a folder.
     Sessions {
@@ -210,6 +216,7 @@ impl Ask {
                 "session.list",
                 json!({"cwd": "", "near": near, "elsewhere": true}),
             ),
+            Self::OnGitHub { cwd, .. } => ("folder.github", json!({"cwd": cwd})),
             Self::Said { text } => ("session.find", json!({"text": text})),
             Self::Beside { session, .. } => ("session.list", json!({"beside": session})),
             Self::Archived | Self::Links | Self::Places | Self::Reviews => {
@@ -411,6 +418,10 @@ impl Chat {
             Ask::Sessions { .. } => {
                 let list: SessionList = read(v)?;
                 self.offer_sessions(&list.sessions);
+            }
+            Ask::OnGitHub { words, .. } => {
+                let at: OnGitHub = read(v)?;
+                self.app_begins(&at, &words);
             }
             Ask::Said { text } => {
                 let all: Vec<SaidIn> = read(v["sessions"].clone()).unwrap_or_default();

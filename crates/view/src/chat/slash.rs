@@ -532,6 +532,7 @@ impl Chat {
             }),
             "pr" => self.name_pull(rest),
             "pair" => self.effects.push(Effect::Pair),
+            "app" => self.go_to_app(rest),
             "intents" => self.effects.push(Effect::Intents(Wish::read(rest))),
             "inbox" => self.effects.push(Effect::Inbox),
             "links" => self.ask(Ask::Links),

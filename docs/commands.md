@@ -34,6 +34,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/diff` | What the last turn changed in the files |
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
+| `/app [MESSAGE]` | Open this session, or the pull request that it is about, in the GitHub Copilot app. With a message, a new session there, in this repository and branch, that begins with it |
 | `/review [WHAT]` | Look for bugs in the changes here |
 | `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one. Those in review-base have their address |
 | `/init` | Write an AGENTS.md for this project |

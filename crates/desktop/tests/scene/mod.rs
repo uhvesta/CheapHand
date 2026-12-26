@@ -423,6 +423,11 @@ impl Desktop for Seen {
         whole(&self.copied).push(text);
     }
 
+    fn open_app(&self, link: &str) -> Result<(), String> {
+        whole(&self.copied).push(link.to_owned());
+        Ok(())
+    }
+
     fn notify(&self, talk: u64, notice: Notice) {
         whole(&self.told).push((talk, notice));
     }

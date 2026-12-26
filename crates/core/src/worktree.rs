@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 
 use thiserror::Error;
 
+use crate::checkout::branch_at;
+
 #[derive(Debug, Error)]
 pub enum WorktreeError {
     #[error("{0} isn't in a Git repository, so there is no worktree to make")]
@@ -47,9 +49,31 @@ pub fn main_repository(root: &Path) -> PathBuf {
 /// The repository that a folder is in, by a name that all its clones and worktrees share if it is on
 /// a server: `github.com/OWNER/REPO`. Otherwise it is its folder, and outside of any it is empty.
 pub fn repository_of(cwd: &Path) -> String {
-    let Some(root) = cwd.ancestors().find(|a| a.join(".git").exists()) else {
-        return String::new();
+    match address_of(cwd) {
+        Some((_, Some(address))) => address.to_lowercase(),
+        Some((main, None)) => main.display().to_string(),
+        None => String::new(),
+    }
+}
+
+/// Where a folder is on GitHub: `OWNER/REPO`, and the branch that is checked out if it was seen
+/// there. Both are empty for one that isn't.
+pub fn on_github(cwd: &Path) -> (String, String) {
+    let address = address_of(cwd).and_then(|(_, a)| a).unwrap_or_default();
+    let repo = match address.split_once('/') {
+        Some((host, repo)) if host.eq_ignore_ascii_case("github.com") => repo.to_owned(),
+        _ => return Default::default(),
     };
+    let branch = branch_at(cwd);
+    let there = format!("refs/remotes/origin/{branch}");
+    let there = !branch.is_empty() && git(cwd, &["rev-parse", "--verify", "-q", &there]).is_ok();
+    (repo, if there { branch } else { String::new() })
+}
+
+/// The main folder of the repository that a folder is in, and its address on a server as
+/// `HOST/OWNER/REPO` if it has one.
+fn address_of(cwd: &Path) -> Option<(PathBuf, Option<String>)> {
+    let root = cwd.ancestors().find(|a| a.join(".git").exists())?;
     let main = main_repository(root);
     let config = fs::read_to_string(main.join(".git/config")).unwrap_or_default();
     let mut lines = config.lines().map(str::trim);
@@ -62,14 +86,14 @@ pub fn repository_of(cwd: &Path) -> String {
         })
         .and_then(|l| l.trim_start().strip_prefix('='));
     let Some(url) = url.map(str::trim).filter(|u| !u.is_empty()) else {
-        return main.display().to_string();
+        return Some((main, None));
     };
     // `git@HOST:OWNER/REPO.git`, `ssh://git@HOST/OWNER/REPO` and `https://HOST/OWNER/REPO` are one.
     let bare = url.split_once("://").map_or(url, |(_, rest)| rest);
     let bare = bare.rsplit_once('@').map_or(bare, |(_, rest)| rest);
     let bare = bare.trim_end_matches('/');
     let bare = bare.strip_suffix(".git").unwrap_or(bare);
-    bare.replacen(':', "/", 1).to_lowercase()
+    Some((main, Some(bare.replacen(':', "/", 1))))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {

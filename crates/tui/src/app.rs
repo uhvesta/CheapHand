@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use cheaphand_client::{
     Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, Stop, Told,
+    open_app,
 };
 use cheaphand_protocol::{Haul, Leg, OpenSession};
 use cheaphand_view::{Ask, CarryWish, Chat, Effect, HERE, History, Leaving, MachineWish};
@@ -941,6 +942,13 @@ impl App {
                     self.tree.wish(w, &by);
                 }
                 Effect::Inbox => self.tree.open_inbox(),
+                Effect::App { link, says } => {
+                    let opened = open_app(&link);
+                    self.both
+                        .main
+                        .chat
+                        .note(opened.map_or_else(|why| why, |()| says));
+                }
             }
         }
         for w in self.tree.wants(&mut self.both.main) {

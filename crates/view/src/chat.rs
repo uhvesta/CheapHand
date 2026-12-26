@@ -1,6 +1,7 @@
 //! One session as a front end sees it: what was said and done, what it waits for, and what the
 //! user is about to do.
 
+mod app;
 pub(crate) mod ask;
 mod beside;
 pub(crate) mod carry;
@@ -21,6 +22,7 @@ mod tree;
 mod unread;
 pub(crate) mod work;
 
+pub use app::app_link;
 pub use resume::since;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -91,6 +93,11 @@ pub enum Effect {
     Intents(Wish),
     /// Show what waits for the user.
     Inbox,
+    /// Open this link in the GitHub Copilot app, and say this once it is on its way.
+    App {
+        link: String,
+        says: String,
+    },
     /// Something for moving a session to another machine.
     Carry(CarryWish),
     /// Open the conversation of the sub-agent that this call started.

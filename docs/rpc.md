@@ -32,6 +32,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
 | `file.put` | `name`, `data` in Base64 | `path`: where the file was put, `received/NAME` in cheaphand's folder. For a picture of another machine, to name it in a message. It stays for 30 days |
+| `folder.github` | `cwd` | `repo`, as `OWNER/REPO`, and `branch`, the one that is checked out if GitHub has it. Both are empty for a folder that is of no repository there |
 | `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles`, `kinds` (the profiles that are kinds of chats to open beside a session) and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (as in `plugin.list`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, those that it has before new ones, 100,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |

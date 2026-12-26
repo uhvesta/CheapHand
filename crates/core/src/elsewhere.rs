@@ -354,6 +354,7 @@ fn copy_events(from: &Path, to: &Path, id: &str, new: &str) -> io::Result<(Strin
             }
             if first && d.text("sessionId") == id {
                 v["data"]["sessionId"] = new.into();
+                v["data"][HIDDEN] = OURS.into();
                 line = serde_json::to_vec(&v)?;
                 line.push(b'\n');
             }
@@ -509,6 +510,7 @@ mod tests {
             "{events}"
         );
         assert_eq!(events.lines().count(), 2);
+        assert!(events.contains(HIDDEN), "the CLI has its own in its list");
         let record = fs::read_to_string(to.join("workspace.yaml")).unwrap();
         assert!(record.starts_with(&format!("id: {new}\n")), "{record}");
         assert!(record.contains("  id: x\n") && !record.contains("github"));

@@ -176,3 +176,14 @@ fn a_session_of_another_program_is_found_in_the_box() {
     let open = s.asked("session.open").last().cloned().unwrap();
     assert_eq!(open["resume"], "theirs", "{open}");
 }
+
+/// The menu of a session opens it in the GitHub Copilot app, by the link that GitHub documents.
+#[test]
+fn a_session_opens_in_the_github_app() {
+    let mut s = wide();
+    s.press("ctrl-0 down down space");
+    s.write("github");
+    s.press("enter");
+    let opened = s.outside.copied.lock().unwrap().clone();
+    assert_eq!(opened, ["ghapp://sessions/api"]);
+}

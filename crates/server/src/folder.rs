@@ -12,8 +12,9 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use cheaphand_core::{
     Config, Env, Kit, SessionInfo, add_kind, checkouts, describe_kinds, describe_settings,
-    find_said, list_foreign, list_sessions, load_about, markdown_of, now_ms, open_worktree,
-    project_files, remove_kind, repository_of, review, sessions_beside, set_kind, set_setting,
+    find_said, list_foreign, list_sessions, load_about, markdown_of, now_ms, on_github,
+    open_worktree, project_files, remove_kind, repository_of, review, sessions_beside, set_kind,
+    set_setting,
 };
 use cheaphand_protocol::{
     AboutChange, FolderFiles, FolderInfo, Happened, Intents, Kept, RpcError, SaidIn, SessionEntry,
@@ -64,6 +65,10 @@ pub(crate) enum Task {
         /// The folder that somebody asks from, or empty.
         near: String,
         open: Vec<Here>,
+    },
+    /// Where a folder is on GitHub.
+    GitHub {
+        cwd: String,
     },
     /// The sessions in which something was said.
     Find {
@@ -237,6 +242,10 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<Value, RpcError> {
                 nearness(&mut l.sessions, &near, repos);
             }
             json_of(l)
+        }
+        Task::GitHub { cwd } => {
+            let (repo, branch) = on_github(Path::new(&cwd));
+            json!({"repo": repo, "branch": branch})
         }
         Task::Find { text } => {
             let found = find_said(env, home, &text, FOUND).into_iter();
@@ -416,7 +425,6 @@ fn list(
     };
     SessionList {
         sessions: all.into_iter().filter(fits).map(entry).collect(),
-        ..SessionList::default()
     }
 }
 

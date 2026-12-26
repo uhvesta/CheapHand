@@ -761,6 +761,11 @@ impl Desk {
                         Action::Carry(Carrying::Where(id.clone())),
                     ),
                     (
+                        "Open in the GitHub Copilot app",
+                        "",
+                        Action::App(id.clone()),
+                    ),
+                    (
                         "Status",
                         "open, shelved or done",
                         Action::Palette(Some(Purpose::Stand)),
@@ -786,6 +791,10 @@ impl Desk {
                     .map(|(name, hint, go)| (*name, &**hint, go.clone()));
                 let went = self.entry_of(here).is_some_and(|s| s.about.went.is_some());
                 let mut out: Vec<_> = all;
+                // The app here sees no session of another machine, but every pull request.
+                if !on.is_empty() && self.about(here).pull.is_none() {
+                    out.retain(|a| !matches!(a.2, Action::App(_)));
+                }
                 if went || !self.can_move() {
                     out.retain(|a| !matches!(a.2, Action::Carry(_)));
                 }

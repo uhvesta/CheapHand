@@ -815,6 +815,7 @@ impl Hub {
                 }
             }
             "folder.files" => Task::Files { cwd: text("cwd") },
+            "folder.github" => Task::GitHub { cwd: text("cwd") },
             "folder.info" => Task::Folder {
                 cwd: text("cwd"),
                 trust: false,
