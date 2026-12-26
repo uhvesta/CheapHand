@@ -1081,6 +1081,28 @@ fn a_rewind_shows_what_it_would_do_first() {
 }
 
 #[test]
+fn the_way_back_from_a_copy_goes_to_what_was_forked() {
+    // What was there before it doesn't matter, and a rewind takes the place of its session.
+    for (how, back) in [("fork", S), ("rewind", "older")] {
+        let mut t = T::new();
+        t.on(Event::User { text: "go".into() });
+        t.0.before = Some("older".into());
+        t.0.fork(String::new());
+        t.on(Event::Moved {
+            to: "copy".into(),
+            how: how.into(),
+            text: String::new(),
+        });
+        t.0.session = "copy".into();
+        t.asks();
+        t.0.command("go -");
+        let asks = t.asks();
+        let opened = asks.iter().find(|a| a.0 == "session.open").unwrap();
+        assert_eq!(opened.1["resume"], back, "{how}");
+    }
+}
+
+#[test]
 fn a_rewind_that_another_front_end_asked_for_changes_nothing_here() {
     let mut t = T::new();
     t.on(Event::Moved {

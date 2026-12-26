@@ -342,6 +342,10 @@ impl Chat {
         }
         let from = std::mem::take(&mut self.title);
         let works = self.busy;
+        // Opening knows nothing of it once it is left. What was rewound is nowhere to go back to.
+        if how == "fork" {
+            self.before = Some(self.session.clone());
+        }
         // Others may still be watching the one that is left.
         self.leave_session();
         self.open(to);
@@ -351,7 +355,7 @@ impl Chat {
                 "This is a copy of the conversation as far as it had come. \"{from}\" goes on with its turn, and /go - goes back to it. Both work on the same files."
             ),
             "fork" => format!(
-                "This is a copy of the conversation. \"{from}\" is as it was, and /resume goes back to it. Both work on the same files."
+                "This is a copy of the conversation. \"{from}\" is as it was, and /go - goes back to it. Both work on the same files."
             ),
             "back" => "The rewind is taken back.".to_owned(),
             _ => "Rewound. Your message is in the box again, and /rewind can take this back."

@@ -273,7 +273,8 @@
     new, after two turns, while it works, while it asks, while it is summarized, side, intent, helper: · There is nowhere else to go yet.
     forked, rewound: [Go to: 0 lines, ]
 /go -
-    always: (There is no session to go back to yet.)
+    new, after two turns, while it works, while it asks, while it is summarized, rewound, side, intent, helper: (There is no session to go back to yet.)
+    forked: another session | › write numbers | › and now? | shows it
 /archived
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · There is nothing in the archive.
     side, intent, helper: (/archived is for a session, and this is a chat beside one.)
