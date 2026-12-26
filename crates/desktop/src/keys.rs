@@ -85,7 +85,10 @@ pub const KEYS: &[(&str, &[Key])] = &[
                 "Ctrl-Shift-A",
                 "the sub-agents; Ctrl-[ and Ctrl-] go from one to the next",
             ),
-            ("Ctrl-`", "a terminal in the session's folder"),
+            (
+                "Ctrl-`",
+                "a terminal in the session's folder; in there, keys without Shift are for what runs in it",
+            ),
             ("Ctrl-Shift-U", "marks the session as unread"),
         ],
     ),

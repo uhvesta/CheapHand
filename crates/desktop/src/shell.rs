@@ -175,9 +175,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Next, Some("Beside > Input")),
         KeyBinding::new("shift-tab", Before, Some("Beside > Input")),
         KeyBinding::new("escape", CloseBeside, Some("Intent > Input")),
-        // What runs there has its own use for them.
-        KeyBinding::new("tab", gpui::NoAction {}, Some("Terminal")),
-        KeyBinding::new("shift-tab", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("tab", Down, ASK),
         KeyBinding::new("shift-tab", Up, ASK),
         KeyBinding::new("up", Up, Some("Block")),
@@ -219,6 +216,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("w"), CloseWindow, SHELL),
         KeyBinding::new(with!("q"), Quit, None),
     ]);
+    // What runs in a terminal has its own use for these, whatever they do elsewhere: Ctrl-W takes a
+    // word away there, and Escape is half of vim.
+    #[rustfmt::skip]
+    let theirs = [
+        "escape", "tab", "shift-tab", "alt-left", "alt-p", "f12", "alt-f12", "ctrl--",
+        "ctrl-,", "ctrl-0", "ctrl-[", "ctrl-]", "ctrl-b", "ctrl-f", "ctrl-k", "ctrl-n", "ctrl-o",
+        "ctrl-q", "ctrl-r", "ctrl-w",
+    ];
+    cx.bind_keys(theirs.map(|k| KeyBinding::new(k, gpui::NoAction {}, Some("Terminal"))));
     // A text box has a use of its own for some of these, and they are the window's there as well.
     for at in [
         TALK,

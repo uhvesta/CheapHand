@@ -161,7 +161,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Shift-Enter | Sends your comments on the changes |
 | Ctrl-Shift-E | What the agent writes, as it writes it |
 | Ctrl-Shift-A | The sub-agents; Ctrl-[ and Ctrl-] go from one to the next |
-| Ctrl-<code>&#96;</code> | A terminal in the session's folder |
+| Ctrl-<code>&#96;</code> | A terminal in the session's folder. In there, keys without Shift are for what runs in it, but for this one and Ctrl-Tab |
 | Ctrl-Shift-U | Marks the session as unread |
 
 On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll; the box at its top looks through all of them. `/help` shows all this in the window.

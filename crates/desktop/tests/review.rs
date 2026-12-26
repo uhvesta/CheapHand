@@ -43,6 +43,18 @@ fn a_shell_is_asked_for_and_typed_into() {
         sent.collect::<Vec<_>>(),
         ["bA==", "cw==", "DQ==", "Aw==", "G1tB", "CQ==", "G1ta"]
     );
+    // Those of the window are for what runs there too: vim needs Escape, and a shell Ctrl-W.
+    let keys = "escape ctrl-w ctrl-r ctrl-k ctrl-n ctrl-q ctrl-[ alt-left";
+    let before = s.asked("shell.write").len();
+    s.press(keys);
+    let sent = s.asked("shell.write").split_off(before);
+    let sent = sent.iter().map(|p| p["data"].as_str().unwrap().to_owned());
+    assert_eq!(
+        sent.collect::<Vec<_>>(),
+        [
+            "Gw==", "Fw==", "Eg==", "Cw==", "Dg==", "EQ==", "Gw==", "G1sxOzNE"
+        ]
+    );
     let out = Event::ShellOutput {
         shell: "shell-1".into(),
         at: 5,
