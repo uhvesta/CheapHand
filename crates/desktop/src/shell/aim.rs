@@ -480,7 +480,9 @@ impl Shell {
                 });
                 let i = at.and_then(|at| all.of(&family.remove(at + 1)));
                 let gone = i.is_none();
-                let says = i.map_or_else(|| p.says.clone(), Intent::in_a_line);
+                let says = i
+                    .map_or_else(|| p.says.clone(), Intent::in_a_line)
+                    .replace('`', "");
                 let to = i.map(|i| i.id.clone());
                 let m = i.map_or(Mark::Draft, Mark::of);
                 rows.push(
