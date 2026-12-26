@@ -727,9 +727,13 @@ impl Desk {
                 if on.is_empty() && !self.todo.tree.items.iter().any(is) {
                     let go = Action::Todo(Todoing::Ask(Purpose::Adopt, id.clone()));
                     let hint = "an item in the tree, with this as its chat";
-                    // Who has no such tree finds it by its name.
-                    let at = if self.todo.is_there() { 6 } else { all.len() };
-                    all.insert(at, ("Make it a todo", hint, go));
+                    let todo = ("Make it a todo", hint, go);
+                    // Who has no such tree only finds it by its name.
+                    if self.todo.is_there() {
+                        all.insert(6, todo);
+                    } else if !want.is_empty() {
+                        all.push(todo);
+                    }
                 }
                 listed(all, &want)
             }
