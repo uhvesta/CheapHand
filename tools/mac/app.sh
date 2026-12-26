@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries /app in the terminal with the desktop app closed, open behind another one, and for an empty session.
 set -uo pipefail
-export CHEAPHAND_TEST_RUNTIME=~/rt/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime
+export CHEAPHAND_TEST_RUNTIME=~/rt/node_modules/@microsoft/copilot-sdk-darwin-x64/prebuilds/darwin-x64/copilot-runtime
 export PATH="$PWD/bin:$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
 export CHEAPHAND_BIN="$PWD/bin/cheaphand" CHEAPHAND="$PWD/bin/cheaphand"
 mkdir -p pictures
