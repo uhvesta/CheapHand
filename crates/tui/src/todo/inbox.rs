@@ -11,7 +11,7 @@ use super::foot::{choices, is_asked};
 use super::item::named;
 use super::page::{ACCENT, OK, Page, WARN, What, begin, chosen, ends};
 use crate::both::put;
-use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, wrap};
+use crate::line::{FAINT, Ink, Line, Look, QUIET, RULE, TEXT, fit, wrap};
 use crate::markdown::markdown;
 use crate::theme::Theme;
 
@@ -175,7 +175,7 @@ impl Planner {
             return caret;
         }
         let y = mid.y + shown + 1;
-        let rule = Line::of("─".repeat(width), FAINT);
+        let rule = Line::of("─".repeat(width), RULE);
         put(buf, Rect::new(mid.x, y, mid.width, 1), &rule, theme);
         let rest = Rect::new(mid.x, y + 2, mid.width, mid.bottom().saturating_sub(y + 2));
         let page = self.about_waiting(&w, width);

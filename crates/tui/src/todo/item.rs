@@ -10,7 +10,7 @@ use ratatui_core::layout::{Position, Rect};
 use super::page::{ACCENT, OK, Page, What, begin, chosen, ends};
 use super::{Planner, View, Wanted, Wish};
 use crate::both::{WIDE, put, within};
-use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, wrap};
+use crate::line::{FAINT, Ink, Line, Look, QUIET, RULE, TEXT, fit, wrap};
 use crate::theme::Theme;
 
 /// How wide the names before what they stand for are.
@@ -177,7 +177,7 @@ impl Planner {
         };
         if area.width >= WIDE {
             let left = area.width * 2 / 5;
-            let line = theme.style(FAINT);
+            let line = theme.style(RULE);
             for y in area.top()..area.bottom() {
                 buf.set_stringn(area.x + left, y, "│", 1, line);
             }

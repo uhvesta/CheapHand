@@ -7,7 +7,7 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
 use crate::both::put;
-use crate::line::{Ink, Line, Look, TEXT, width_of};
+use crate::line::{Ground, Ink, Line, Look, TEXT};
 use crate::theme::Theme;
 
 pub(super) const ACCENT: Look = Look::of(Ink::Accent);
@@ -123,11 +123,10 @@ pub(super) fn ends(left: Line, right: Line, width: usize) -> Line {
 
 /// The line that is chosen, marked from end to end.
 pub(super) fn chosen(l: &Line, width: usize) -> Line {
-    let text = l.text();
-    let pad = " ".repeat(width.saturating_sub(width_of(&text)));
-    let mut look = ACCENT;
-    look.reverse = true;
-    Line::of(text + &pad, look)
+    let mut l = l.clone();
+    l.add(" ".repeat(width.saturating_sub(l.width())), TEXT);
+    l.ground = Ground::Chosen;
+    l
 }
 
 /// Where a list of `len` lines begins so that line `at` is in view, which `from` is kept near.

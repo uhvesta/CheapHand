@@ -10,7 +10,7 @@ use ratatui_core::layout::{Position, Rect};
 use serde_json::Value;
 
 use crate::keys::Act;
-use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit};
+use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, RULE, TEXT, fit};
 use crate::pair::Beside;
 use crate::screen::Screen;
 use crate::theme::Theme;
@@ -396,7 +396,7 @@ impl Both {
         } else {
             self.draw_side(buf, side)
         };
-        let style = self.main.theme.style(FAINT);
+        let style = self.main.theme.style(RULE);
         for y in area.top()..area.bottom() {
             buf.set_stringn(area.x + left - 1, y, "│", 1, style);
         }
@@ -497,9 +497,15 @@ fn intent_line(c: &Chat, width: usize) -> Option<Line> {
 
 pub(crate) fn put(buf: &mut Buffer, area: Rect, l: &Line, theme: &Theme) {
     let mut x = area.x;
+    if let Some(style) = theme.ground(l.ground) {
+        buf.set_style(Rect::new(area.x, area.y, area.width, 1), style);
+    }
     for s in &l.spans {
         let left = area.right().saturating_sub(x) as usize;
-        (x, _) = buf.set_stringn(x, area.y, &s.text, left, theme.style(s.look));
+        let mut look = s.look;
+        // Without colors nothing else marks it.
+        look.reverse |= l.ground == Ground::Chosen && theme.is_plain();
+        (x, _) = buf.set_stringn(x, area.y, &s.text, left, theme.style(look));
     }
 }
 
