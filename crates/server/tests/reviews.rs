@@ -509,3 +509,85 @@ async fn the_real_review_base_can_be_asked() {
         "{got}"
     );
 }
+
+/// What the page of `rb web` sends to its server.
+async fn page_sends(port: u16, what: &str, body: &Value) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut tries = 0;
+    let mut s = loop {
+        match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+            Ok(s) => break s,
+            Err(e) if tries > 500 => panic!("{e}"),
+            Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+        tries += 1;
+    };
+    let body = body.to_string();
+    let len = body.len();
+    let head = format!(
+        "POST /api/{what} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}"
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    // It keeps the connection, so its end is no sign of anything.
+    let mut out = vec![0; 4096];
+    let n = s.read(&mut out).await.unwrap();
+    String::from_utf8_lossy(&out[..n]).into_owned()
+}
+
+/// The page of `rb web` writes comments itself, without the program, and `@ask` works there too.
+#[tokio::test]
+async fn the_page_of_review_base_can_be_asked_in() {
+    let Ok(rb) = std::env::var("CHEAPHAND_TEST_RB") else {
+        eprintln!("Not tested: $CHEAPHAND_TEST_RB isn't set.");
+        return;
+    };
+    let script = Script::new([bash(&begun()), cheaphand_testkit::says("Sent.")]).when(
+        "am reviewing",
+        [cheaphand_testkit::says("Because it follows one.")],
+    );
+    let bin = std::path::PathBuf::from(&rb);
+    let theirs = move |_: &World, mut env: Env| {
+        let path = format!("{}:{}", bin.parent().unwrap().display(), env["PATH"]);
+        env.insert("PATH".into(), path);
+        env
+    };
+    let Some(mut r) = Rig::with(script, theirs).await else {
+        return;
+    };
+    r.say("go").await;
+    for _ in 0..500 {
+        if r.w.path(".rb/state.json").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // One that is free, as its listener is gone at once.
+    let port = { std::net::TcpListener::bind("127.0.0.1:0") }
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    let mut web = tokio::process::Command::new(&rb)
+        .args(["web", "--no-open", "--port", &port.to_string()])
+        .current_dir(r.w.path("work"))
+        .env_clear()
+        .envs(r.w.env())
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let c = json!({"review": "work", "path": "a.txt", "line": 2, "body": "@ask why two?"});
+    let said = page_sends(port, "comment", &c).await;
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    for _ in 0..3000 {
+        if thread(&r).len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let want = [
+        "Jeff: @ask why two?",
+        "CheapHand @ask: Because it follows one.",
+    ];
+    assert_eq!(thread(&r), want);
+    web.kill().await.unwrap();
+}

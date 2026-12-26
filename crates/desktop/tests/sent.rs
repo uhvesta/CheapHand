@@ -6,7 +6,7 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_desktop::desk::Action;
-use cheaphand_protocol::{Event, Sent, Stands};
+use cheaphand_protocol::{Event, Said, Sent, Stands};
 use scene::{NOW, S, SAYS, Scene, answer, clock, end, permission, session, start, user};
 use serde_json::json;
 
@@ -149,4 +149,57 @@ fn a_pull_request_that_isnt_checked_out() {
     s.calm();
     press(&mut s, "code-button");
     s.check("sent-pull-editor");
+}
+
+/// The editor is VS Code's look on the same change, and a comment there goes the same way.
+#[test]
+fn a_question_and_a_comment_in_the_editor() {
+    let mut s = sent(1440., 900., "light", SAYS);
+    s.send(Action::Review(0));
+    s.calm();
+    press(&mut s, "tab-files");
+    press(&mut s, "viewed-src/cart.rs");
+    press(&mut s, "code-button");
+    s.point(672., 395.);
+    s.calm();
+    s.click(698., 395.);
+    s.calm();
+    s.write("@ask Can this go below zero?");
+    s.calm();
+    press(&mut s, "composer-send");
+    // It is asked at once, while a plain comment waits for its Send.
+    assert_eq!(s.notes(), [(1, Stands::Sent)]);
+    let change = &s.asked("notes.change")[0]["change"];
+    assert_eq!(
+        (
+            &change["at"]["file"],
+            &change["at"]["line"],
+            &change["text"]
+        ),
+        (
+            &json!("src/cart.rs"),
+            &json!(9),
+            &json!("@ask Can this go below zero?")
+        )
+    );
+    let mut threads = s.outside.notes.lock().unwrap().clone();
+    threads[0].stands = Stands::Answered;
+    threads[0].said.push(Said {
+        agent: true,
+        by: "ask".into(),
+        text: "No, `saturating_sub` stops at 0.".into(),
+        ..Said::default()
+    });
+    s.outside.notes.lock().unwrap().clone_from(&threads);
+    s.on_all(S, [Event::Notes { threads }]);
+    s.calm();
+    s.check("sent-editor-asked");
+    assert!(s.asked("notes.send").is_empty());
+    // A reply without the name is for the agent, which gets it as any other reply.
+    press(&mut s, "reply-button-1");
+    s.write("Then say so there.");
+    s.calm();
+    press(&mut s, "composer-send");
+    let sent = s.asked("notes.send");
+    assert_eq!((sent.len(), &sent[0]["only"]), (1, &json!(1)));
 }
