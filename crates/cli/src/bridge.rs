@@ -49,7 +49,7 @@ fn with_env(line: Vec<u8>, env: &Env) -> Vec<u8> {
     if v["method"] != "session.open" || !v["params"].is_object() || !v["params"]["env"].is_null() {
         return line;
     }
-    v["params"]["env"] = json!(env);
+    v["params"]["env"] = json!(**env);
     format!("{v}\n").into_bytes()
 }
 

@@ -299,7 +299,7 @@ impl Core {
     /// The intent as the agent has it in its conversation.
     fn heard_intent(&self) -> Option<String> {
         let (mut now, mut asked) = (None, false);
-        for i in &self.items {
+        for i in self.items.iter() {
             match i {
                 Item::User { text, .. } => {
                     asked = asks_for_intent(text);

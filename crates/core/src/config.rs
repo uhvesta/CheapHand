@@ -1,10 +1,12 @@
 //! Settings: `config.json` in cheaphand's own folder (`$CHEAPHAND_HOME`, or `~/.cheaphand`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map};
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Write};
+use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cheaphand_protocol::{AgentMode, Permissions};
@@ -18,7 +20,65 @@ use crate::profile::read_rules;
 use crate::settings::{self, Setting};
 
 /// The environment that a session's settings and sign-in come from: that of whoever started it.
-pub type Env = BTreeMap<String, String>;
+/// Sessions of one terminal, and all that a session keeps it for, share one until they change it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Env(Arc<BTreeMap<String, String>>);
+
+impl Deref for Env {
+    type Target = BTreeMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for Env {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl FromIterator<(String, String)> for Env {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(all: T) -> Self {
+        Self(Arc::new(all.into_iter().collect()))
+    }
+}
+
+impl From<BTreeMap<String, String>> for Env {
+    fn from(all: BTreeMap<String, String>) -> Self {
+        Self(Arc::new(all))
+    }
+}
+
+impl From<Env> for BTreeMap<String, String> {
+    fn from(env: Env) -> Self {
+        Arc::unwrap_or_clone(env.0)
+    }
+}
+
+impl<const N: usize> From<[(String, String); N]> for Env {
+    fn from(all: [(String, String); N]) -> Self {
+        all.into_iter().collect()
+    }
+}
+
+impl<'a> IntoIterator for &'a Env {
+    type Item = (&'a String, &'a String);
+    type IntoIter = btree_map::Iter<'a, String, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for Env {
+    type Item = (String, String);
+    type IntoIter = btree_map::IntoIter<String, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
 
 /// The variables of this process, but those that aren't UTF-8.
 pub fn own_env() -> Env {

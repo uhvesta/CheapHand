@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
-use cheaphand_core::{Bounds, Env, Word, now_ms};
+use cheaphand_core::{Bounds, Env, Pressed, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
+use serde_json::Value;
 use tokio::sync::mpsc::{self, error::SendError};
 
 use crate::handed::Handed;
@@ -35,7 +36,12 @@ pub(crate) struct Live {
     pub halted: bool,
     /// Without it the session ends.
     pub commands: Option<mpsc::UnboundedSender<Command>>,
+    /// What happened, the latest in `log` and all before that pressed, and how many that were.
     log: Vec<Happened>,
+    past: Vec<Pressed>,
+    passed: usize,
+    /// What ran in it without asking when it began.
+    begun: Option<Permissions>,
     /// The last word on what holds until it changes.
     state: BTreeMap<&'static str, Happened>,
     busy: bool,
@@ -128,6 +134,27 @@ fn momentary(e: &Event) -> bool {
     )
 }
 
+/// How much is kept as it is, in bytes.
+const MUCH: usize = 64 * 1024;
+
+fn happened(p: &Pressed) -> Vec<Happened> {
+    let read = |l: &str| Happened::from_params(serde_json::from_str(l).ok()?);
+    p.text().lines().filter_map(read).collect()
+}
+
+/// About how much memory it takes.
+fn size(h: &Happened) -> usize {
+    let text = match &h.event {
+        Event::ToolEnd { output: t, .. }
+        | Event::ToolStart { args: t, .. }
+        | Event::Answer { text: t }
+        | Event::Thinking { text: t }
+        | Event::User { text: t } => t.len(),
+        _ => 0,
+    };
+    text + size_of::<Happened>()
+}
+
 impl Live {
     pub fn new(
         cwd: String,
@@ -152,6 +179,9 @@ impl Live {
             halted: false,
             commands: Some(commands),
             log: Vec::new(),
+            past: Vec::new(),
+            passed: 0,
+            begun: None,
             state: BTreeMap::new(),
             busy: false,
             since: Instant::now(),
@@ -298,12 +328,32 @@ impl Live {
     }
 
     /// What a client that joins has to hear.
-    pub fn replay(&self) -> impl Iterator<Item = &Happened> {
-        self.log.iter().chain(self.state.values())
+    pub fn replay(&self) -> impl Iterator<Item = Happened> {
+        self.log().into_iter().chain(self.state.values().cloned())
     }
 
-    pub fn log(&self) -> &[Happened] {
-        &self.log
+    pub fn log(&self) -> Vec<Happened> {
+        let past = self.past.iter().flat_map(happened);
+        past.chain(self.log.iter().cloned()).collect()
+    }
+
+    /// Whether more is kept as it is than has to be.
+    pub fn is_much(&self) -> bool {
+        self.log.iter().map(size).sum::<usize>() > MUCH
+    }
+
+    /// Presses what is over and written down, once that is much.
+    pub fn press(&mut self) {
+        if self.busy || !self.is_much() || self.written != Some(self.passed + self.log.len()) {
+            return;
+        }
+        let line = |h: &Happened| Value::Object(h.to_params()).to_string() + "\n";
+        let Some(p) = Pressed::of(&self.log.iter().map(line).collect::<String>()) else {
+            return;
+        };
+        self.past.push(p);
+        self.passed += self.log.len();
+        self.log = Vec::new();
     }
 
     /// A message is on its way to it.
@@ -319,7 +369,8 @@ impl Live {
     /// What the file with its conversation lacks, and whether there is none of this run yet. While
     /// it works, what is still growing waits for the next time.
     pub fn unwritten(&mut self) -> (bool, &[Happened]) {
-        let from = self.written.unwrap_or(0);
+        let from = self.written.unwrap_or(0).saturating_sub(self.passed);
+        let from = from.min(self.log.len());
         let grows =
             |h: &Happened| matches!(h.event, Event::ToolOutput { .. } | Event::Delta { .. });
         let to = self.log[from..]
@@ -327,7 +378,7 @@ impl Live {
             .position(grows)
             .filter(|_| self.busy);
         let to = to.map_or(self.log.len(), |n| from + n);
-        let new = self.written.replace(to).is_none();
+        let new = self.written.replace(self.passed + to).is_none();
         (new, &self.log[from..to])
     }
 
@@ -340,7 +391,7 @@ impl Live {
             _ => None,
         };
         let now = self.state.get("mode").and_then(of);
-        now.or_else(|| self.log.iter().rev().find_map(of))
+        now.or(self.begun)
     }
 
     pub fn title(&self) -> String {
@@ -389,7 +440,9 @@ impl Live {
                 self.coming &= !self.busy;
             }
             // What came before was only shown again.
-            Event::Ready { .. } if main => self.began = None,
+            Event::Ready { permissions, .. } if main => {
+                (self.began, self.begun) = (None, Some(*permissions));
+            }
             Event::Error { .. } if main => (self.wrong, self.coming) = (true, false),
             Event::Tasks { list } if main => self.tasks = !list.is_empty(),
             Event::ToolStart { id, tool, .. } if tool == "!" => self.own.push(id.clone()),
@@ -403,6 +456,13 @@ impl Live {
             let is = |l: &Happened| {
                 l.agent == h.agent && matches!(&l.event, Event::User { text: t } if t == text)
             };
+            if !self.log.iter().any(is)
+                && let Some(p) = self.past.pop()
+            {
+                let all = happened(&p);
+                self.passed -= all.len();
+                self.log.splice(..0, all);
+            }
             if let Some(at) = self.log.iter().rposition(is) {
                 self.log.remove(at);
             }
@@ -513,7 +573,7 @@ mod tests {
             ms: 1,
         };
         let l = live([d("a"), d("b")]);
-        assert_eq!(l.log(), [d("ab").into()]);
+        assert_eq!(l.log, [d("ab").into()]);
         let answer = Event::Answer { text: "abc".into() };
         let l = live([
             d("a"),
@@ -524,7 +584,62 @@ mod tests {
             end.clone(),
             d("x"),
         ]);
-        assert_eq!(l.log(), [answer.into(), end.into(), d("x").into()]);
+        assert_eq!(l.log, [answer.into(), end.into(), d("x").into()]);
+    }
+
+    /// A long conversation takes little once it is over, and whoever joins hears all of it.
+    #[test]
+    fn what_is_over_is_pressed_and_told_as_it_was() {
+        let turn = |i: usize| {
+            [
+                Event::User {
+                    text: format!("go {i}"),
+                },
+                Event::Busy,
+                Event::ToolEnd {
+                    id: i.to_string(),
+                    ok: true,
+                    output: "one more line\n".repeat(1000),
+                    ms: 1,
+                },
+                Event::Answer {
+                    text: format!("done {i}"),
+                },
+                Event::Idle { aborted: false },
+            ]
+        };
+        let mut l = live([]);
+        let mut all = Vec::new();
+        for h in (0..100).flat_map(turn).map(Happened::from) {
+            l.remember(&h);
+            if matches!(h.event, Event::Idle { .. }) {
+                l.unwritten();
+                l.press();
+                assert!(l.log.len() < 40);
+            }
+            all.push(h);
+        }
+        assert!(l.past.len() > 10);
+        assert_eq!(l.replay().collect::<Vec<_>>(), all);
+        assert_eq!(l.unwritten().1, []);
+        // The last message is taken back though it was pressed by then.
+        let user = |h: &Happened| match &h.event {
+            Event::User { text } => Some(text.clone()),
+            _ => None,
+        };
+        let past = happened(l.past.last().unwrap());
+        let text = past.iter().rev().find_map(user);
+        let last = Event::User {
+            text: text.clone().unwrap(),
+        };
+        l.remember(
+            &Event::Unsaid {
+                text: text.unwrap(),
+            }
+            .into(),
+        );
+        assert_eq!(l.log().len(), all.len() - 1);
+        assert!(l.log().iter().all(|h| h.event != last));
     }
 
     #[test]
@@ -612,7 +727,7 @@ mod tests {
             id: "1".into(),
             text: piece.clone(),
         }));
-        let Event::ToolOutput { text, .. } = &l.log()[0].event else {
+        let Event::ToolOutput { text, .. } = &l.log[0].event else {
             panic!()
         };
         assert!(text.len() <= MOST_OUTPUT + piece.len() && text.len() > MOST_OUTPUT / 2);

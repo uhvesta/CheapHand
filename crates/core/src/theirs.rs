@@ -159,7 +159,7 @@ mod tests {
 
         /// The skills of each plugin that is found, with whose it is.
         fn found(&self) -> Vec<(&'static str, String, Vec<String>)> {
-            let theirs = Theirs::of(&Env::new(), self.0.path());
+            let theirs = Theirs::of(&Env::default(), self.0.path());
             let names = |p: &Plugin| p.skills.iter().map(|s| s.name.clone()).collect();
             let all = theirs.plugins(&self.0.path().join(".cheaphand"));
             all.iter()

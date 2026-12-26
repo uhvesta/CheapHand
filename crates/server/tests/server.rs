@@ -64,7 +64,7 @@ impl Rig {
         let cwd = self.w.path("work").display().to_string();
         OpenSession {
             cwd,
-            env: self.w.env(),
+            env: self.w.env().into(),
             ..OpenSession::default()
         }
     }
@@ -72,7 +72,7 @@ impl Rig {
     fn again(&self, id: &str) -> OpenSession {
         OpenSession {
             resume: id.into(),
-            env: self.w.env(),
+            env: self.w.env().into(),
             ..OpenSession::default()
         }
     }
@@ -1202,7 +1202,7 @@ async fn a_session_gets_a_folder_of_its_own() {
     };
     let mut f = r.front().await;
     let nowhere = || OpenSession {
-        env: r.w.env(),
+        env: r.w.env().into(),
         ..OpenSession::default()
     };
     // One that nothing is said in leaves nothing behind.
@@ -1453,7 +1453,7 @@ fn beside(r: &Rig, main: &str, side: &str) -> OpenSession {
     OpenSession {
         beside: main.into(),
         side: side.into(),
-        env: r.w.env(),
+        env: r.w.env().into(),
         ..OpenSession::default()
     }
 }

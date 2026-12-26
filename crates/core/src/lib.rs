@@ -26,6 +26,7 @@ mod past;
 mod picture;
 mod place;
 mod plugins;
+mod pressed;
 mod profile;
 mod prompt;
 mod review_base;
@@ -80,6 +81,7 @@ pub use mcp::{ServersOff, switch_server};
 pub use past::{FROM_PAST, LOOKS_FOR, Look, find_said, working_for};
 pub use place::Place;
 pub use plugins::Plugin;
+pub use pressed::Pressed;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};
 pub use prompt::system_prompt;
 pub use review_base::{

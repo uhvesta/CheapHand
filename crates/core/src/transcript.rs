@@ -2,23 +2,28 @@
 //! edit it: folded from session events, written as one JSON item per line, read back, checked and
 //! turned into the events that the runtime imports.
 
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::config::write_whole;
 use crate::json::Json;
 use crate::picture::{MOST_SENT, read_picture};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Item {
     /// `files` are its pictures, as the runtime has them.
     User {
@@ -33,6 +38,41 @@ pub(crate) enum Item {
         call: String,
         text: String,
     },
+}
+
+/// The file with the conversation as it was written: how long it is, and what tells it from others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Written(usize, [u8; 32]);
+
+impl Written {
+    fn of(text: &str) -> Self {
+        Self(text.len(), Sha256::digest(text).into())
+    }
+
+    pub fn is(&self, text: &str) -> bool {
+        self.0 == text.len() && *self == Self::of(text)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0
+    }
+
+    /// Makes `text` what the file at `path` holds, which `was` before. Where it only grew, no more
+    /// than that is written.
+    pub fn anew(path: &Path, text: &str, was: Option<Self>) -> io::Result<Self> {
+        let grew = was.filter(|w| {
+            let there = fs::metadata(path).is_ok_and(|m| m.len() == w.0 as u64);
+            there && text.get(..w.0).is_some_and(|t| w.is(t))
+        });
+        if let Some(Self(had, _)) = grew {
+            let mut file = File::options().append(true).open(path)?;
+            file.write_all(&text.as_bytes()[had..])?;
+        } else {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            write_whole(path, text)?;
+        }
+        Ok(Self::of(text))
+    }
 }
 
 /// The edited conversation can't be used. The text is for the model.

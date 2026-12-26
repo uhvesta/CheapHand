@@ -217,7 +217,7 @@ impl Hub {
         }
         // Without it the chat only knows less.
         let _ = match self.live.get(main) {
-            Some(l) => fs::write(at, told_in(l.log())),
+            Some(l) => fs::write(at, told_in(&l.log())),
             None => fs::copy(conversation_path(&self.s.home, main), at).map(|_| ()),
         };
     }

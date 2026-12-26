@@ -79,7 +79,7 @@ impl Front {
     async fn new_session(&mut self, w: &World) -> String {
         let o = OpenSession {
             cwd: w.path("work").display().to_string(),
-            env: w.env(),
+            env: w.env().into(),
             ..OpenSession::default()
         };
         let id = self.client.open(&o).await.unwrap().session;
@@ -90,7 +90,7 @@ impl Front {
     async fn open(&self, w: &World, id: &str) -> Opened {
         let o = OpenSession {
             resume: id.into(),
-            env: w.env(),
+            env: w.env().into(),
             ..OpenSession::default()
         };
         self.client.open(&o).await.unwrap()

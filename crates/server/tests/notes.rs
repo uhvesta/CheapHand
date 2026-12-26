@@ -34,7 +34,7 @@ impl Rig {
         let (client, events) = Self::front(&w).await;
         let open = OpenSession {
             cwd: w.path("work").display().to_string(),
-            env: w.env(),
+            env: w.env().into(),
             permissions: Some(Permissions::All),
             ..OpenSession::default()
         };
@@ -197,7 +197,7 @@ async fn each_comment_is_answered_in_its_thread() {
     assert!(why.unwrap_err().contains("isn't open"));
     let open = OpenSession {
         resume: r.session.clone(),
-        env: r.w.env(),
+        env: r.w.env().into(),
         ..OpenSession::default()
     };
     r.client.open(&open).await.unwrap();

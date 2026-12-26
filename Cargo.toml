@@ -24,6 +24,7 @@ clap = { version = "4.6", features = ["derive", "wrap_help"] }
 clap_complete = "4.6"
 copilot-sdk = { version = "=2.0.16", default-features = false }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false }
 knowledge-base-app = { git = "https://github.com/uhvesta/knowledge-base", rev = "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff" }
 review-names = { git = "https://github.com/uhvesta/knowledge-base", rev = "3b3a407d9c3b9c2fa6472a4c730e4ce0ceaf28ff" }

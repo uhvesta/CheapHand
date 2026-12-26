@@ -32,7 +32,7 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
-use rustix::process::{setsid, umask};
+use rustix::process::{Resource, getrlimit, setrlimit, setsid, umask};
 use thiserror::Error;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
@@ -172,6 +172,10 @@ fn sweep_received(home: &Path) {
     }
 }
 
+/// How many files may be open at once. Each command at work takes a few, and a Mac lets a program
+/// have 256 unless that asks for more, of which it gives as many as this.
+const MOST_FILES: u64 = 10_240;
+
 /// Serves until told to stop. The lock, not the socket file, says whether a server runs, so a file
 /// that a crash left behind is no obstacle.
 pub async fn serve(s: Serving) -> Result<(), ServeError> {
@@ -181,6 +185,11 @@ pub async fn serve(s: Serving) -> Result<(), ServeError> {
 /// The same with another environment than this program's, in which the user's folders are found.
 pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     make_home(&s.home);
+    let mut files = getrlimit(Resource::Nofile);
+    if files.current.is_some_and(|n| n < MOST_FILES) {
+        files.current = Some(files.maximum.map_or(MOST_FILES, |n| n.min(MOST_FILES)));
+        let _ = setrlimit(Resource::Nofile, files);
+    }
     if s.leave {
         // The terminal of the front end that started it isn't its own.
         let _ = setsid();

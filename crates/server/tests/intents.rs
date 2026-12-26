@@ -203,7 +203,7 @@ fn asked_of(w: &World, text: &str) -> Value {
 fn in_work(w: &World) -> OpenSession {
     OpenSession {
         cwd: w.path("work").display().to_string(),
-        env: w.env(),
+        env: w.env().into(),
         ..OpenSession::default()
     }
 }
@@ -1040,7 +1040,7 @@ async fn other_sessions_are_told_nothing_of_it() {
     let mut f = front(&w.path("home")).await;
     let o = || OpenSession {
         cwd: w.path("work").display().to_string(),
-        env: w.env(),
+        env: w.env().into(),
         ..OpenSession::default()
     };
     let s = f.client.open(&o()).await.unwrap().session;

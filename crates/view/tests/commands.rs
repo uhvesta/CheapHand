@@ -62,7 +62,7 @@ impl Front {
         };
         let (told, answers) = mpsc::channel();
         let opening = OpenSession {
-            env: w.env(),
+            env: w.env().into(),
             ..OpenSession::default()
         };
         let cwd = w.path("work").display().to_string();

@@ -65,7 +65,7 @@ impl Rig {
         };
         let open = OpenSession {
             cwd: w.path("work").display().to_string(),
-            env: theirs(&w, w.env()),
+            env: theirs(&w, w.env()).into(),
             permissions: Some(Permissions::All),
             ..OpenSession::default()
         };
@@ -646,7 +646,7 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
     let open = OpenSession {
         cwd: r.w.path("work").display().to_string(),
         parent: main.clone(),
-        env: r.w.env(),
+        env: r.w.env().into(),
         ..OpenSession::default()
     };
     let kid = r.client.open(&open).await.unwrap().session;
@@ -680,7 +680,7 @@ async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
     assert_eq!(r.read(id).await.unwrap().diff, was.diff);
     let again = OpenSession {
         resume: r.session.clone(),
-        env: r.w.env(),
+        env: r.w.env().into(),
         ..OpenSession::default()
     };
     r.client.open(&again).await.unwrap();

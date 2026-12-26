@@ -590,7 +590,8 @@ mod tests {
         }
         let quiet = |env: &Env| {
             let mut env = env.clone();
-            env.extend(quiet_git(&at, &env));
+            let own = quiet_git(&at, &env);
+            env.extend(own);
             env
         };
         let now = quiet(&env);

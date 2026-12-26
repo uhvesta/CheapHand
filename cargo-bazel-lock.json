@@ -1,5 +1,5 @@
 {
-  "checksum": "dc81f81780c3fb816fca9aea263de2dbb8c38d68c0c5fefcaac59015d8e3f262",
+  "checksum": "9a65952f4b89319f8ce8721c8fb3b40c4102b35813800631732fc52861ca6039",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -2411,6 +2411,7 @@
         "deps": [
           {"id": "base64 0.22.1", "target": "base64"},
           {"id": "copilot-sdk 2.0.16", "target": "copilot_sdk"},
+          {"id": "flate2 1.1.11", "target": "flate2"},
           {"id": "jiff 0.2.46", "target": "jiff"},
           {"id": "rustix 1.1.7", "target": "rustix"},
           {"id": "serde 1.0.230", "target": "serde"},
@@ -24028,6 +24029,7 @@
     "clap_complete 4.6.12",
     "copilot-sdk 2.0.16",
     "crossterm 0.29.0",
+    "flate2 1.1.11",
     "futures-util 0.3.34",
     "gpui-kit 0.13.0",
     "jiff 0.2.46",
@@ -24059,8 +24061,8 @@
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
     "cargo_lock": "sha256:b237006bf025f300eb472893aee64cdb1d0c20d1471ff4db91e46a3117b04d8c",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:e9bf7a238ed0685b3d99c18f8bf712fa85f5dfcef3c746805cbd5b69b6852f57",
-    "resolution": "sha256:e2873aa81838be8d0313a7269db61b9a6b31caba2df92753ca28533b2d7d57c3",
+    "manifests": "sha256:2a44eb3b5592d1a35d2052bfd1b0412cda1daf5865ac5a516639fd21a38363e9",
+    "resolution": "sha256:6cc19de9ce1f25e15e6bdd7d59946dff782f8bdf8cdcf4a1e3209e817cd9a5fc",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

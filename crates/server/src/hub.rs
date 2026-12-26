@@ -636,6 +636,14 @@ impl Hub {
                 l.commands = None;
             }
         }
+        // One that was opened again has more than its turns since.
+        let still = self
+            .live
+            .iter()
+            .filter(|(_, l)| !l.working() && l.is_much());
+        for id in still.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
+            self.write_down(&id);
+        }
         let peers = &self.peers;
         self.shells.sweep(|p| peers.contains_key(&p));
         self.sweep_moving();
@@ -1184,7 +1192,7 @@ impl Hub {
             }
             "export" => {
                 let path = p["path"].as_str().unwrap_or_default().to_owned();
-                let (title, log) = (l.title(), l.log().to_vec());
+                let (title, log) = (l.title(), l.log());
                 self.away(
                     peer,
                     id,
@@ -1259,7 +1267,7 @@ impl Hub {
                 // It is on its way out, and still writes its files.
                 return self.later.push((peer, id, o));
             }
-            let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, h)).collect();
+            let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, &h)).collect();
             self.reply(peer, &id, Ok(self.opened(&o.resume, Some(lines.len()))));
             lines.into_iter().for_each(|l| self.send(peer, l));
             self.send_notes(peer, &o.resume);
@@ -1275,11 +1283,23 @@ impl Hub {
         self.begin_with(peer, id, o, None);
     }
 
+    /// What the session has of whoever opens it. Those from one place share it.
+    pub(crate) fn env_of(&self, o: &OpenSession) -> Env {
+        if o.env.is_empty() {
+            return self.env.clone();
+        }
+        let mut env = Env::from(o.env.clone());
+        let home = self.s.home.display().to_string();
+        env.insert("CHEAPHAND_HOME".to_owned(), home);
+        let mut others = self.live.values().map(|l| &l.env);
+        others.find(|e| **e == env).cloned().unwrap_or(env)
+    }
+
     /// Goes on in a copy where the session is one that Copilot CLI keeps.
     fn taken_over(&self, mut o: OpenSession) -> Result<OpenSession, RpcError> {
-        let env = if o.env.is_empty() { &self.env } else { &o.env };
-        if !o.resume.is_empty() && is_foreign(env, &self.s.home, &o.resume) {
-            let copy = copy_foreign(env, &self.s.home, &o.resume);
+        let env = self.env_of(&o);
+        if !o.resume.is_empty() && is_foreign(&env, &self.s.home, &o.resume) {
+            let copy = copy_foreign(&env, &self.s.home, &o.resume);
             o.resume = copy.map_err(|e| RpcError::failed(e.to_string()))?;
         }
         Ok(o)
@@ -1472,17 +1492,8 @@ impl Hub {
             }
             cwd
         };
-        let mut env = if o.env.is_empty() {
-            self.env.clone()
-        } else {
-            o.env.clone()
-        };
-        env.insert(
-            "CHEAPHAND_HOME".to_owned(),
-            self.s.home.display().to_string(),
-        );
         Ok(Start {
-            env,
+            env: self.env_of(o),
             cwd: cwd.clone(),
             sessions: true,
             maker: o.beside.clone(),

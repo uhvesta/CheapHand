@@ -268,7 +268,8 @@ fn git<S: AsRef<OsStr>>(env: &Env, at: &Path, args: &[S]) -> Result<String, Stri
     // What the agent's commands wrote into the checkout's own settings may name programs, which
     // would run outside of its sandbox, and others for the user's sign-in to go to.
     let mut env = env.clone();
-    env.extend(quiet_git(at, &env));
+    let quiet = quiet_git(at, &env);
+    env.extend(quiet);
     // One that nothing comes over any more is given up after a minute.
     c.args(["-c", "http.lowSpeedLimit=1"])
         .args(["-c", "http.lowSpeedTime=60"])
@@ -574,11 +575,7 @@ impl Hub {
     pub(crate) fn open_pull(&mut self, peer: u64, id: Value, o: OpenSession) {
         self.pulls.last += 1;
         let (ticket, url) = (self.pulls.last, o.pull.clone());
-        let env = if o.env.is_empty() {
-            self.env.clone()
-        } else {
-            o.env.clone()
-        };
+        let env = self.env_of(&o);
         self.pulls.waiting.insert(ticket, (peer, id, o));
         let (home, notes) = (self.s.home.clone(), self.notes.clone());
         tokio::task::spawn_blocking(move || {

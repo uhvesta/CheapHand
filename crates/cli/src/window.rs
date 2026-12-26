@@ -65,7 +65,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     let dirs = t.dirs.iter().map(|d| cwd.join(d).display().to_string());
     let opening = OpenSession {
         dirs: dirs.collect(),
-        env: h.env.clone(),
+        env: h.env.clone().into(),
         ..opening_of(t)
     };
     let theme = h.config.raw["theme"].as_str().unwrap_or_default();

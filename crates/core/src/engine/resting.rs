@@ -11,7 +11,7 @@ use copilot_sdk::session::Session;
 use copilot_sdk::types::SessionEvent;
 use tokio::time::{Instant, timeout_at};
 
-use super::{Engine, Inbox};
+use super::{Engine, Inbox, give_back_soon};
 use crate::core::{BY_RUNTIME, Outgoing};
 use crate::elsewhere::kept_in;
 use crate::json::Json;
@@ -128,6 +128,9 @@ impl Engine {
         let kept = !self.full && !self.unkept && self.sessions.keys().all(lasts);
         if self.is_idle() && !self.rests.holds && kept {
             self.leave_runtime().await;
+            self.core.press();
+            self.subs.iter_mut().for_each(|s| s.core.press());
+            give_back_soon();
         }
     }
 

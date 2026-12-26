@@ -10,6 +10,7 @@ use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::config::Env;
+use crate::engine::give_back_soon;
 use crate::runtime::{Runtime, RuntimeError};
 use crate::store::open_log;
 
@@ -279,6 +280,7 @@ impl Runtimes {
         self.lock().list.retain(|o| !Arc::ptr_eq(o, &one));
         runtime.stop().await;
         one.gone.send_replace(true);
+        give_back_soon();
     }
 
     /// This session was at work on one that ended by itself.

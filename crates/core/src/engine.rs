@@ -13,6 +13,7 @@ mod writes;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use cheaphand_protocol::{
@@ -1723,6 +1724,18 @@ fn give_back() {
         }
         // SAFETY: as above. No zone means all of them, and no goal as much as there is.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+}
+
+/// The same once, a moment after the first of much that ends or rests at the same time.
+pub(crate) fn give_back_soon() {
+    static COMES: AtomicBool = AtomicBool::new(false);
+    if !COMES.swap(true, Ordering::Relaxed) {
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            COMES.store(false, Ordering::Relaxed);
+            let _ = tokio::task::spawn_blocking(give_back).await;
+        });
     }
 }
 

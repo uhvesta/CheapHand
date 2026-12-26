@@ -66,7 +66,7 @@ impl Front {
 
     async fn open(&mut self, o: OpenSession) -> Result<String, String> {
         let o = OpenSession {
-            env: self.env.clone(),
+            env: self.env.clone().into(),
             ..o
         };
         let r = self.client.open(&o).await;

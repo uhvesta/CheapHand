@@ -6,6 +6,7 @@ mod keeper;
 mod old;
 mod words;
 
+use std::collections::BTreeMap;
 use std::iter::once;
 use std::path::{Path, PathBuf};
 
@@ -146,8 +147,8 @@ impl Hub {
         name: &str,
         mut p: Value,
     ) -> Result<(), RpcError> {
-        if let Ok(env) = serde_json::from_value(p["env"].take()) {
-            self.intents.env = env;
+        if let Ok(env) = serde_json::from_value::<BTreeMap<_, _>>(p["env"].take()) {
+            self.intents.env = env.into();
         }
         let broken = self.intents.broken().map(RpcError::failed);
         if let Some(why) = broken.filter(|_| !matches!(name, "get" | "add")) {
@@ -293,7 +294,7 @@ impl Hub {
         if !self.live.contains_key(id) {
             let o = cheaphand_protocol::OpenSession {
                 resume: id.to_owned(),
-                env: self.intents.env.clone(),
+                env: self.intents.env.clone().into(),
                 ..Default::default()
             };
             let s = self.start(&o)?;

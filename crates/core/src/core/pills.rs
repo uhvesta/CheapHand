@@ -549,7 +549,7 @@ impl Core {
             back: false,
         };
         let kept = self.keep(&m);
-        self.items = items_of(&m.all);
+        self.items = items_of(&m.all).into();
         self.moving = Some(m);
         if let Err(why) = kept {
             // Nothing was touched yet.

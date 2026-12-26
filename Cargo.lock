@@ -1091,6 +1091,7 @@ dependencies = [
  "cheaphand-protocol",
  "cheaphand-text",
  "copilot-sdk",
+ "flate2",
  "jiff 0.2.46",
  "rustix",
  "serde",

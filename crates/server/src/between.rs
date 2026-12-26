@@ -48,7 +48,7 @@ impl Hub {
         }
     }
 
-    fn write_down(&mut self, session: &str) {
+    pub(crate) fn write_down(&mut self, session: &str) {
         let Some(l) = self.live.get_mut(session) else {
             return;
         };
@@ -62,6 +62,7 @@ impl Hub {
             let file = fs::File::options().append(true).open(at);
             file.and_then(|mut f| f.write_all(text.as_bytes()))
         };
+        l.press();
     }
 
     /// Does what the agent of session `by` wants of another one.

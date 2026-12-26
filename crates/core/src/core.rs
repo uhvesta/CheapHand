@@ -48,6 +48,7 @@ use crate::config::expand_home;
 use crate::filetools::{FileCall, Seen};
 use crate::json::Json;
 use crate::limits::CompactRules;
+use crate::pressed::Items;
 use crate::profile::{Profile, Profiles, Sizes, Unpicked};
 use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
@@ -56,7 +57,7 @@ use crate::spending::{Charge, For, Ledger};
 use crate::store::{Owed, no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, next_paste, one_line};
 use crate::toolset::{Doer, Toolset};
-use crate::transcript::{Item, encode, fold};
+use crate::transcript::{Item, Written, encode, fold};
 
 /// What a call to the runtime was for, so that its reply finds its way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,7 +467,7 @@ pub(crate) struct Core {
     own_after: String,
     old_points: Vec<Point>,
     /// The conversation as the model sees it.
-    items: Vec<Item>,
+    items: Items,
     /// What the user said, the latest last. Not from `items`: the model edits those, and what a
     /// sub-agent or a pill begins with is the model's own.
     words: Vec<String>,
@@ -487,8 +488,8 @@ pub(crate) struct Core {
     pill_no: u64,
     /// The summary is of a part, which is asked for as a question.
     wording: bool,
-    /// The context file as it was last written.
-    written: String,
+    /// The context file as it was last written, if it could be.
+    written: Option<Written>,
     edited: Option<Vec<Item>>,
     /// The context goes in as a summary.
     squeeze: bool,
@@ -840,6 +841,11 @@ impl Core {
             && self.unkept.is_none()
             && !self.login.is_open()
             && !self.servers.is_moving()
+    }
+
+    /// It isn't looked at for a while.
+    pub fn press(&mut self) {
+        self.items.press();
     }
 
     /// Nothing was said in it yet.
@@ -1606,13 +1612,11 @@ impl Core {
     fn write_context(&mut self, fx: &mut Fx) {
         let text = encode(&self.items);
         let path = self.context_path();
-        let wrote = std::fs::create_dir_all(session_dir(&self.opts.home, &self.session))
-            .and_then(|()| crate::config::write_whole(&path, &text));
-        self.written = match wrote {
-            Ok(()) => text,
+        self.written = match Written::anew(&path, &text, self.written.take()) {
+            Ok(w) => Some(w),
             Err(e) => {
                 fx.unwritten = Some((path, e.to_string()));
-                String::new()
+                None
             }
         };
     }

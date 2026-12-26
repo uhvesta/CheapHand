@@ -13,7 +13,7 @@ use super::{Ask, Core, Fx, said};
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::transcript::{
-    BadTranscript, Item, decode, encode, fold, import_events, mend, with_files,
+    BadTranscript, Item, Written, decode, encode, fold, import_events, mend, with_files,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -200,20 +200,25 @@ impl Core {
 
     /// Gives the model the result of one of cheaphand's own tools, unless its context changes first.
     pub(super) fn give_result(&mut self, call: &str, mut text: String, fx: &mut Fx) {
-        if self.edited.is_none() && !self.written.is_empty() {
+        if self.edited.is_none()
+            && let Some(was) = &self.written
+        {
             let file = std::fs::read_to_string(self.context_path()).unwrap_or_default();
-            if file != self.written {
+            if !was.is(&file) {
                 match read_edit(&file, &self.items) {
                     Ok(items) => {
                         self.edited = Some(items);
                         self.squeeze = false;
                     }
-                    Err(e) => text.push_str(&format!("\n[Your edit of the context was not used: {e}. The file will be written again.]")),
+                    Err(e) => {
+                        text.push_str(&format!("\n[Your edit of the context was not used: {e}. The file will be written again.]"));
+                        self.written = None;
+                    }
                 }
             }
         }
         if self.edited.is_none() && self.wants_summary() {
-            self.edited = Some(self.items.clone());
+            self.edited = Some(self.items.to_vec());
             self.squeeze = true;
         }
         if self.edited.is_none() {
@@ -263,12 +268,12 @@ impl Core {
         self.moving = Some(moving);
         if !self.squeeze {
             let (before, after) = (
-                self.written.len() as u64 / 4,
+                self.written.as_ref().map_or(0, Written::len) as u64 / 4,
                 encode(&next).len() as u64 / 4,
             );
             fx.events.push(Event::ContextEdited { before, after });
         }
-        self.items = next;
+        self.items = next.into();
         self.edited = None;
         self.withheld.clear();
         self.open_calls.clear();
@@ -450,7 +455,7 @@ impl Core {
         ));
         m.back = true;
         m.all = std::mem::take(&mut m.was);
-        self.items = items_of(&m.all);
+        self.items = items_of(&m.all).into();
         self.context = m.context;
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
@@ -478,7 +483,7 @@ impl Core {
                 "The conversation can't be put in place. It is kept in {}.",
                 at.display()
             ));
-            self.items = items_of(&has);
+            self.items = items_of(&has).into();
             return self.stayed(now, fx);
         };
         if asked(&has) == asked(&m.all) {
