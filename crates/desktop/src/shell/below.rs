@@ -217,7 +217,9 @@ impl Shell {
         } else {
             ("arrow-up", Do::Submit { queue: false }, l.on_accent)
         };
-        let empty = c.draft().trim().is_empty() && !stops;
+        // What is ticked goes on with it too.
+        let ticked = c.form().is_some_and(Form::has_answer);
+        let empty = c.draft().trim().is_empty() && !stops && !ticked;
         let u = c.usage;
         let near = u.near();
         let context = (u.limit > 0).then(|| {
@@ -327,7 +329,8 @@ impl Shell {
                                 l.faint
                             } else {
                                 color
-                            })),
+                            }))
+                            .test_support(),
                     ),
             )
     }

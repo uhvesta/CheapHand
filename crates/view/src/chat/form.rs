@@ -75,6 +75,11 @@ impl Form {
         all.map(|(i, f)| (f.title.as_str(), self.is_answered(i)))
     }
 
+    /// Whether what is asked now has an answer.
+    pub fn has_answer(&self) -> bool {
+        self.is_answered(self.at)
+    }
+
     fn is_answered(&self, at: usize) -> bool {
         !self.parts[at].picked.is_empty() || self.own_words(at).is_some()
     }

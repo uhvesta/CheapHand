@@ -203,6 +203,28 @@ fn several_questions_at_once() {
     assert!(s.asked("session.abort").is_empty());
 }
 
+/// Whoever answers with the mouse sees with what to go on.
+#[test]
+fn the_button_is_lit_for_an_answer_that_was_ticked() {
+    let mut s = Scene::ready();
+    asks_three(&mut s, "q");
+    let ground = |s: &mut Scene| {
+        s.calm();
+        let (x, y) = s.middle_of("send");
+        // Beside the arrow in it.
+        *s.image().get_pixel(x as u32 - 10, y as u32)
+    };
+    s.press("enter");
+    let before = ground(&mut s);
+    s.press("down space");
+    assert_ne!(ground(&mut s), before);
+    press(&mut s, "send");
+    s.write("Corner shop");
+    press(&mut s, "send");
+    let filled = json!({"1": ["SQLite"], "2": ["Invoice"], "3": ["Corner shop"]});
+    assert_eq!(last(&s, "session.reply")["filled"], filled);
+}
+
 #[test]
 fn one_question_is_a_list() {
     let mut s = Scene::sized(1180., 760., "light").readied();
