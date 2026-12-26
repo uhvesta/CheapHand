@@ -137,3 +137,15 @@ async fn an_editor_that_is_broken_off_takes_nothing_along() {
     t.press("\u{15}\u{4}");
     assert!(t.child.wait().unwrap().success());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn much_that_is_typed_at_once_is_there_at_once() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &[]);
+    t.sees("Ask for something");
+    // No terminal marks it as a paste.
+    t.press(&format!("{} the end", "word ".repeat(600)));
+    t.sees("word  the end");
+}
