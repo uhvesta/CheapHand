@@ -4,9 +4,11 @@ use cheaphand_view::{Chat, Waiting, When, Which};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div, px};
 
+use super::copying::code_row;
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::desk::Do;
+use crate::marks::{AreaId, Scroll};
 
 /// Most things that show, and most lines of one.
 const LINES: usize = 5;
@@ -29,6 +31,7 @@ impl Shell {
             return None;
         }
         let l = self.look;
+        let area = ("waits", u64::from(c.is_beside()));
         let more = all.len().saturating_sub(LINES);
         let rows = all.iter().take(LINES).enumerate().map(|(i, w)| {
             let when = match i {
@@ -36,7 +39,7 @@ impl Shell {
                 0 => "Waits",
                 _ => "Then",
             };
-            self.one_that_waits(when, w, cx)
+            self.one_that_waits(when, w, (area, i), cx)
         });
         let alt = if cfg!(target_os = "macos") {
             "Option"
@@ -69,6 +72,9 @@ impl Shell {
                 .reach(&l)
                 .child("Send now")
         });
+        let rows: Vec<_> = rows.collect();
+        self.marks.row(area, code_row(LINES));
+        let says = self.marks.words(says);
         let last = div()
             .pl_3()
             .pr_2()
@@ -79,20 +85,23 @@ impl Shell {
             .text_color(l.faint)
             .child(div().flex_1().min_w_0().child(says))
             .children(now);
-        let rows: Vec<_> = rows.collect();
-        Some(div().pb_1().children(rows).child(last).into_any_element())
+        let whole = div().pb_1().children(rows).child(last);
+        let whole = self.markable(area, Scroll::Nothing, whole, cx);
+        Some(whole.into_any_element())
     }
 
     fn one_that_waits(
         &self,
         when: &'static str,
         w: &Waiting,
+        (area, at): (AreaId, usize),
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let l = self.look;
         let all: Vec<_> = w.text.lines().filter(|t| !t.trim().is_empty()).collect();
         let left = all.len().saturating_sub(TALL);
         let shown = all.iter().take(TALL).enumerate();
+        self.marks.row(area, code_row(at));
         let text: Vec<_> = shown
             .map(|(i, t)| {
                 let line: String = t.chars().take(300).collect();
@@ -101,7 +110,7 @@ impl Shell {
                 } else {
                     line
                 };
-                div().truncate().child(line)
+                div().truncate().child(self.marks.words(line))
             })
             .collect();
         let n = number(w.which);

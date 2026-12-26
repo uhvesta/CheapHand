@@ -127,3 +127,28 @@ fn a_double_click_doesnt_stop_what_it_just_sent() {
     s.click(1113., 759.);
     assert_eq!(s.asked("session.abort").len(), 1);
 }
+
+#[test]
+fn what_waits_and_the_line_over_it_can_be_copied() {
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    let mut s = works();
+    s.on(queue(all(), false));
+    s.clicks(500., 666., 3);
+    s.press(copy);
+    assert_eq!(s.copied(), "Then make it faster");
+    s.drag((462., 640.), (860., 690.));
+    s.press(copy);
+    let all =
+        "the model quick with low effort\nThen make it faster\nWaits for the model's next step.";
+    assert!(s.copied().starts_with(all), "{}", s.copied());
+    // What goes on is said in a line that can be marked too, and its buttons still do something.
+    s.clicks(440., 522., 2);
+    s.press(copy);
+    assert_eq!(s.copied(), "Working");
+    s.click(1093., 690.);
+    assert_eq!(s.asked("session.force").len(), 1);
+}

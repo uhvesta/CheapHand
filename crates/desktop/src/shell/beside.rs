@@ -203,7 +203,7 @@ impl Shell {
                 .child(bar);
             // What it has to say for a moment, or while it can't be asked anything.
             let says = b.chat.flashed().is_some() || b.chat.compacting;
-            let state = says.then(|| div().flex_none().px(px(24.)).child(self.state(&b.chat)));
+            let state = says.then(|| div().flex_none().px(px(24.)).child(self.state(&b.chat, cx)));
             let intent = (b.what == What::Intent).then(|| self.draft_of_intent(b, cx));
             let inner = div()
                 // Its entries have the same numbers as those of the session.

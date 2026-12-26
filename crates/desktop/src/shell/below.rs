@@ -167,7 +167,7 @@ impl Shell {
         let l = self.look;
         let line = div().flex_1().min_w_0();
         if c.still_at_work().is_none() {
-            return line.child(self.state(c)).into_any_element();
+            return line.child(self.state(c, cx)).into_any_element();
         }
         let works = div()
             .id("still-at-work")
@@ -176,15 +176,25 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
             .on_click(self.does(Do::Slash("tasks".into()), cx))
-            .child(self.state(c))
+            .child(self.state(c, cx))
             .reach(&l);
         line.flex().child(works).into_any_element()
     }
 
     /// What goes on, in one line that always is there.
-    pub(super) fn state(&self, c: &Chat) -> impl IntoElement + use<> {
+    pub(super) fn state(&self, c: &Chat, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
         let (text, color, moves) = state_of(c, &l);
+        let area = ("state", u64::from(c.is_beside()));
+        self.marks.row(area, Row::default());
+        let text = self.marks.words(text);
+        // There a click lists what is at work.
+        let text = if c.still_at_work().is_some() {
+            text.leads()
+        } else {
+            text
+        };
+        let text = self.markable(area, Scroll::Nothing, text, cx);
         div()
             .h(px(26.))
             .px_1()
