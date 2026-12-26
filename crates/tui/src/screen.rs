@@ -11,7 +11,7 @@ use crate::below::ACCENT;
 use crate::below::WARN;
 use crate::blocks::Drawn;
 use crate::editor::Editor;
-use crate::line::{FAINT, Ground, Line, Look, QUIET, RULE, TEXT, fit, width_of};
+use crate::line::{FAINT, Ground, Line, QUIET, RULE, TEXT, fit, width_of};
 use crate::peek::Peek;
 use crate::select::low::{Low, Part};
 use crate::select::{Folded, Hit, Press, Selection, Tap, Target};
@@ -681,23 +681,28 @@ impl Screen {
         self.editor.view(width, &pills)
     }
 
-    /// The keys of a list or a question, or what there is to say right now.
+    /// The keys of a list or a question, after what there is to say right now.
     fn hint(&self, keys: &[(&'static str, &'static str)], width: usize) -> Line {
-        if let Some(t) = self.chat.flashed() {
-            let look = Look::of(crate::line::Ink::Accent);
-            return Line::of(fit(t, width - EDGE), look).after("  ", TEXT);
-        }
-        let mut l = Line::of(" ".repeat(EDGE), TEXT);
-        for (i, (key, does)) in keys.iter().enumerate() {
-            let gap = if i == 0 { "" } else { " · " };
-            if l.width() + width_of(key) + width_of(does) + 4 > width {
-                break;
+        let said = self.chat.flashed();
+        let mut keys = keys.to_vec();
+        loop {
+            let mut l = match said {
+                Some(t) => Line::of(fit(t, width - EDGE), ACCENT).after("  ", TEXT),
+                None => Line::of(" ".repeat(EDGE), TEXT),
+            };
+            for (i, (key, does)) in keys.iter().enumerate() {
+                let first = i == 0 && said.is_none();
+                l.add(if first { "" } else { " · " }, QUIET);
+                l.add(*key, QUIET.bold());
+                l.add(format!(" {does}"), QUIET);
             }
-            l.add(gap, QUIET);
-            l.add(*key, QUIET.bold());
-            l.add(format!(" {does}"), QUIET);
+            if l.width() <= width || keys.is_empty() {
+                return l;
+            }
+            // The way out is told, whatever else there is no room for.
+            let other = keys.iter().rposition(|k| !matches!(k.0, "Esc" | "Ctrl-C"));
+            keys.remove(other.unwrap_or(keys.len() - 1));
         }
-        l
     }
 
     fn draw_transcript(&self, buf: &mut Buffer, end: usize) {

@@ -144,9 +144,9 @@ impl Screen {
             left.push(turns(part(c.permissions), c.next.permissions.map(part)));
         }
         left.extend(state);
-        // What goes on keeps most of the line.
+        // What goes on and which key stops it come first: it is news, and the facts are there again.
         let room = width.saturating_sub(MARGIN + 1);
-        let right = self.facts(room.saturating_sub(wide(&left).min(room * 2 / 3) + 2));
+        let right = self.facts(room.saturating_sub(wide(&left) + 2));
         let mut l = apart(&left, &right, width);
         // The keys take what is left between the two.
         let free = room.saturating_sub(wide(&left) + wide(&right) + 2);

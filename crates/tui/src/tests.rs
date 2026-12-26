@@ -421,6 +421,43 @@ fn a_change_hides_nothing_from_who_approves_it() {
 }
 
 #[test]
+fn the_way_out_of_a_list_is_always_told() {
+    let mut t = T::new();
+    t.say("/resume");
+    let under = |t: &mut T, width| {
+        t.size = (width, 24);
+        t.rows().pop().unwrap()
+    };
+    for width in [40, 60, 80, 120] {
+        let row = under(&mut t, width);
+        assert!(
+            row.trim_start().starts_with("Enter opens it \u{b7} "),
+            "{row}"
+        );
+        assert!(row.contains("Esc closes"), "{row}");
+    }
+    // What was just done doesn't hide it.
+    t.s.chat.flash("The server is another one now.");
+    let row = under(&mut t, 80);
+    let keys = "The server is another one now. \u{b7} Enter opens it";
+    assert!(row.contains(keys) && row.contains("Esc closes"), "{row}");
+}
+
+#[test]
+fn what_stops_it_is_told_before_what_it_took() {
+    let mut t = T::new();
+    t.size = (56, 24);
+    t.s.chat.permissions = Permissions::All;
+    t.on(Event::Busy);
+    let row = t.rows().pop().unwrap();
+    assert!(row.ends_with("Esc stops"), "{row}");
+    t.on(Event::Idle { aborted: false });
+    t.s.chat.flash("Won't ask again for exactly this command.");
+    let row = t.rows().pop().unwrap();
+    assert!(row.contains("exactly this command."), "{row}");
+}
+
+#[test]
 fn what_cant_be_seen_takes_no_answer() {
     let ask = |detail: &str| {
         let mut t = T::new();

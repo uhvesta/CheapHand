@@ -204,7 +204,7 @@ $ echo 0 …  asks
 ┃   2. Yes, and don't ask again for
 ┃      echo …  in this session
 ┃   3. No  or say what to do instead
-  Enter answers · Tab adds words
+  Enter answers · Esc stops
 
 === a long message
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -728,7 +728,7 @@ $ cargo test  4.2s · 30 lines
 ┃
 ┃   ID s2  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Enter opens it · ← → source · Tab sort: relevance
+  Enter opens it · ← → source · Tab sort: relevance · Esc closes
 
 === an error
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -910,7 +910,7 @@ $ cargo test  4.2s · 30 lines
 ┃
 ┃   ID s3  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Copied the session's ID.
+  Copied the session's ID. · Enter opens it · ← → source · Esc closes
 
 === messages wait for a sub-agent
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -962,7 +962,7 @@ $ cargo test  4.2s · 30 lines
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Chat · Asks first · ⠸ Working 0s, …  12.3k/160k
+  Chat · Asks first · ⠸ Working 0s, Esc stops
 
 === messages, a command and a model wait
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -1127,7 +1127,7 @@ $ touch a && …  asks
 ┃
 ┃   ID c2  Ctrl-Y copies it
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Enter opens it · ← → source · Tab sort: last updated
+  Enter opens it · ← → source · Tab sort: last updated · Esc closes
 
 === pictures in the message box
 ╭──────────────────────────────────────────────────────────────────────╮
