@@ -8,7 +8,7 @@ use super::beside::OF_A_SESSION;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, others, review, setting_of};
-use crate::entry::Body;
+use crate::entry::{Body, Call, CallState};
 use crate::intent::{Wanted, side_wanted};
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::show::code_blocks;
@@ -828,11 +828,18 @@ impl Chat {
                 };
                 answers.nth(n - 1).map(|t| (t, what))
             }
-            "output" => latest
-                .filter_map(|e| e.call())
-                .map(|c| crate::clean(c.result().0).into_owned())
-                .find(|t| !t.trim().is_empty())
-                .map(|t| (t, "the last output")),
+            "output" => {
+                let ended = |c: &Call| matches!(c.state, CallState::Done | CallState::Failed);
+                let mut all = latest
+                    .filter_map(|e| e.call())
+                    .map(|c| (ended(c), crate::clean(c.result().0).into_owned()));
+                let last = all.find(|(ended, t)| *ended || !t.trim().is_empty());
+                let text = last.map(|l| l.1);
+                if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
+                    return self.flash("The last command printed nothing.");
+                }
+                text.map(|t| (t, "the last output"))
+            }
             "command" => latest
                 .filter_map(|e| e.call())
                 .find(|c| c.is_shell())

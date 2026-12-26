@@ -1265,6 +1265,28 @@ fn a_break_stops_the_turn_first() {
 }
 
 #[test]
+fn only_the_output_of_the_last_command_is_copied() {
+    let mut t = T::new();
+    for (id, output) in [("a", "one\nexit 0"), ("b", "exit 0")] {
+        t.on(Event::ToolStart {
+            id: id.into(),
+            tool: "bash".into(),
+            args: "make".into(),
+        });
+        t.on(Event::ToolEnd {
+            id: id.into(),
+            ok: true,
+            output: output.into(),
+            ms: 1,
+        });
+        t.0.copy_named("output");
+        let copied = |e: &Effect| matches!(e, Effect::Copy(t) if t == "one");
+        assert_eq!(t.0.effects().iter().any(copied), id == "a");
+    }
+    assert_eq!(t.0.flashed(), Some("The last command printed nothing."));
+}
+
+#[test]
 fn names_from_elsewhere_do_what_they_do_there() {
     let mut t = T::new();
     t.say("/clear fix the build");
