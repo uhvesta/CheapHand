@@ -150,7 +150,7 @@ pub struct TodoItem {
     pub notes: String,
     pub mark: Mark,
     pub progress: Progress,
-    /// Why it is blocked, or stopped; in a few words.
+    /// Why it is blocked, in a few words; or what came of one that is done.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub why: String,
     /// The item that it waits for, or 0.

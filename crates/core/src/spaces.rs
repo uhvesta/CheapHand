@@ -85,6 +85,11 @@ pub fn make_space(home: &Path) -> io::Result<PathBuf> {
     unreachable!("the numbers don't end")
 }
 
+/// Where a folder with a name of its own is, or would be.
+pub fn space_at(home: &Path, name: &str) -> PathBuf {
+    spaces(home).join(name)
+}
+
 /// The space that `cwd` is, or is in.
 pub fn space_of(home: &Path, cwd: &Path) -> Option<PathBuf> {
     let all = spaces(home);
