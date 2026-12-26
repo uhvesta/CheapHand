@@ -289,10 +289,10 @@ pub(crate) fn wrote(home: &Path, id: &str) {
     let _ = save_about(home, id, &a);
 }
 
-/// Puts away what `id` handed off, with all under it, that gave its result before `began` and that
-/// nobody ever did anything with. `used` are those that somebody looks at, or that aren't done.
+/// Puts away what the sessions in `over` handed off, with all under it, that gave its result before
+/// the turn began that is over there, and that nobody ever did anything with. `used` are those that somebody looks at, or that aren't done.
 /// Whether there was any.
-pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
+pub(crate) fn tidy(home: &Path, over: &[(String, u64)], used: &[String]) -> bool {
     let _held = hold();
     let t = Tree::read(home);
     let idle = |s: &str| {
@@ -302,11 +302,11 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
         let commented = notes_path(home, s).exists();
         info.origin.how == HANDED && a.is_untouched() && !commented && !used.iter().any(|u| u == s)
     };
+    let began: HashMap<_, _> = over.iter().map(|(id, at)| (id, *at)).collect();
     let over = t.all.iter().filter(|(s, a)| {
         // One that somebody brought back stays.
-        s.origin.from == id
-            && s.origin.done
-            && s.used < began
+        s.origin.done
+            && began.get(&s.origin.from).is_some_and(|at| s.used < *at)
             && a.past.is_empty()
             && a.standing == Standing::Open
             && a.is_untouched()

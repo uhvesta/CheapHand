@@ -2,6 +2,8 @@
 //! own: what happens in it comes from that one's, and what is said to it goes there. Once it has given
 //! its result it is a session like any other for whoever opens it.
 
+use std::time::Duration;
+
 use cheaphand_core::{
     Errand, HANDED, Start, Word, conversation_path, load_about, load_session, sends_of, take_away,
     why_kept, with_handed,
@@ -12,6 +14,9 @@ use tokio::sync::mpsc;
 use crate::hub::{Hub, Note};
 use crate::live::{Live, is_theirs, says};
 use crate::tree;
+
+/// How long it isn't tidied up again.
+const TIDY: Duration = Duration::from_secs(1);
 
 /// Whose engine such a session is on.
 pub(crate) struct Handed {
@@ -386,12 +391,25 @@ impl Hub {
         let Some(began) = l.and_then(|l| l.began.take()) else {
             return;
         };
+        self.untidy.push((session.to_owned(), began));
+        self.tidy_up();
+    }
+
+    /// Does so for all that wait for it. That reads the whole tree, so it is done now and then.
+    pub(crate) fn tidy_up(&mut self) {
+        if self.untidy.is_empty() || self.tidies {
+            return;
+        }
+        self.tidies = true;
         let (home, used) = (self.s.home.clone(), self.in_use());
-        let (session, notes) = (session.to_owned(), self.notes.clone());
-        tokio::task::spawn_blocking(move || {
-            if tree::tidy(&home, &session, began, &used) {
+        let (over, notes) = (std::mem::take(&mut self.untidy), self.notes.clone());
+        tokio::spawn(async move {
+            let tidy = move || tree::tidy(&home, &over, &used);
+            if matches!(tokio::task::spawn_blocking(tidy).await, Ok(true)) {
                 let _ = notes.send(Note::Changed);
             }
+            tokio::time::sleep(TIDY).await;
+            let _ = notes.send(Note::Tidied);
         });
     }
 

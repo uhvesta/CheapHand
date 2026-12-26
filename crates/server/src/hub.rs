@@ -1,6 +1,7 @@
 //! The middle of the server: one task that owns every connection and every open session.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::iter::{from_fn, once};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +57,9 @@ fn rests_after(env: &Env) -> Duration {
         .unwrap_or(RESTS)
 }
 
+/// How long after something happened it is looked who has nothing left to do. That looks at all.
+const SOON: Duration = Duration::from_millis(50);
+
 /// How often those are let go of who never came back.
 const ROUNDS: Duration = Duration::from_secs(5);
 
@@ -103,6 +107,8 @@ pub(crate) enum Note {
         parcel: Option<String>,
     },
     Pull(Pull),
+    /// Those whose turn was over were tidied up after.
+    Tidied,
     /// These comments of a session are on GitHub.
     Posted {
         session: String,
@@ -156,6 +162,9 @@ pub(crate) struct Hub {
     /// The intents of sessions, and all that is asked in any session.
     pub(crate) intents: Keeper,
     pub(crate) waits: Vec<Wait>,
+    /// Whose turn is over, with when it began, to be tidied up after, and whether that is at work.
+    pub(crate) untidy: Vec<(String, u64)>,
+    pub(crate) tidies: bool,
     pub(crate) shells: Shells,
     pub(crate) pulls: Pulls,
     pub(crate) names: Arc<Names>,
@@ -219,6 +228,8 @@ pub(crate) async fn run(
         rests,
         intents: Keeper::load(&s.home, env.clone()),
         waits: Vec::new(),
+        untidy: Vec::new(),
+        tidies: false,
         servers_off,
         most_credits,
         env,
@@ -247,6 +258,7 @@ pub(crate) async fn run(
     let port = port.map(|p| p.listener);
     let mut rounds = interval(ROUNDS);
     let mut alone = Instant::now();
+    let mut sweeps = None;
     h.mind_tree();
     while !h.stopping {
         if !h.peers.is_empty() || !h.live.is_empty() {
@@ -254,11 +266,21 @@ pub(crate) async fn run(
         }
         tokio::select! {
             Some(n) = inbox.recv() => {
-                h.take(n);
+                let mut asked = false;
                 // What has come meanwhile is dealt with before anyone is let go of.
-                while let Ok(n) = inbox.try_recv() {
+                for n in once(n).chain(from_fn(|| inbox.try_recv().ok())) {
+                    asked |= !matches!(n, Note::Happened { .. });
                     h.take(n);
                 }
+                if asked {
+                    sweeps = None;
+                    h.sweep();
+                } else {
+                    sweeps.get_or_insert_with(|| Instant::now() + SOON);
+                }
+            }
+            () = sleep_until(sweeps.unwrap_or(alone)), if sweeps.is_some() => {
+                sweeps = None;
                 h.sweep();
             }
             Ok((socket, _)) = listener.accept() => {
@@ -276,6 +298,7 @@ pub(crate) async fn run(
                 if h.peers.len() < before {
                     h.sweep();
                 }
+                h.press();
                 h.look_at_servers();
                 h.look_at_pulls();
                 h.look_at_rb();
@@ -334,6 +357,10 @@ impl Hub {
                 if self.peers.get_mut(&peer).is_some_and(|p| !p.cut()) {
                     self.peers.remove(&peer);
                 }
+            }
+            Note::Tidied => {
+                self.tidies = false;
+                self.tidy_up();
             }
             Note::Changed => {
                 self.intents.news = true;
@@ -612,6 +639,13 @@ impl Hub {
         }
     }
 
+    /// One that was opened again has all that was said before, and no turn ends that would press it.
+    fn press(&mut self) {
+        let much = |(_, l): &(&String, &Live)| !l.working() && l.is_much();
+        let all: Vec<_> = self.live.iter().filter(much).map(|l| l.0.clone()).collect();
+        all.iter().for_each(|id| self.write_down(id));
+    }
+
     /// Ends the sessions that nobody watches and that have nothing left to do.
     fn sweep(&mut self) {
         let watched: Vec<_> = self
@@ -641,14 +675,6 @@ impl Hub {
             if l.is_through() && !watched.contains(&id) && !needed.contains(id) {
                 l.commands = None;
             }
-        }
-        // One that was opened again has more than its turns since.
-        let still = self
-            .live
-            .iter()
-            .filter(|(_, l)| !l.working() && l.is_much());
-        for id in still.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
-            self.write_down(&id);
         }
         let peers = &self.peers;
         self.shells.sweep(|p| peers.contains_key(&p));
