@@ -113,41 +113,35 @@
     side, helper: (/intent is for a session, and this is a chat beside one.)
     intent: › /intent
 /intent pin
-    new, after two turns, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    while it works: · There is no intent to pin yet. /intent opens a chat to work it out, and /intent pin TEXT pins your own words.
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · There is no intent to pin yet. /intent opens a chat to work it out, and /intent pin TEXT pins your own words.
     side, intent, helper: 
 /intent pin What: a shop
-    new, after two turns, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    while it works, side, intent, helper: 
+    always: 
 /goal intent
-    new, after two turns, while it asks, while it is summarized, forked, rewound: ! There is no intent to make a goal of. /intent works one out.
-    while it works: ! The server is gone.
+    new, after two turns, while it asks, forked, rewound: · Working toward this goal, checked after each turn: What: a shop | › What: a shop | · The goal is paused. (the script is over) /goal resume goes on.
+    while it works, while it is summarized: waits at the next step: What: a shop | · Working toward this goal, checked after each turn: What: a shop
     side, intent, helper: (/goal is for a session, and this is a chat beside one.)
 /btw what is this?
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side: › what is this?
     intent, helper: (/btw is for a session, and this is a chat beside one.)
 /context
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: context in 3 parts
+    always: context in 3 parts
 /usage
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent: used: Conversation 100, Conversation 400
-    helper: used: Conversation 100, Conversation 300
+    new, forked: used: Conversation 300, Checks ?, Together 300, Conversation 300, Checks ?, Together 300
+    after two turns, rewound: used: Conversation 300, Checks ?, Together 300, Conversation 600, Checks ?, Together 600
+    while it works, side, intent: used: Conversation 100, Conversation 400
+    while it asks: used: Conversation 300, Checks ?, Together 300, Conversation 800, Checks ?, Together 800
+    while it is summarized, helper: used: Conversation 100, Conversation 300
 /status
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · This session: | ! The server is gone.
-    side, intent, helper: · This session:
+    always: · This session:
 /cd
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · This session works in ~/work.
     side, intent, helper: (/cd is for a session, and this is a chat beside one.)
 /copy
-    new: ! The server is gone. | (There is nothing to copy yet.)
-    after two turns, while it works, while it is summarized, forked: copied "They are still there." | ! The server is gone. | (Copied the last answer.)
-    while it asks: copied "(the script is over)" | ! The server is gone. | (Copied the last answer.)
-    rewound: copied "Three numbers:\n```\n1 2 3\n```" | ! The server is gone. | (Copied the last answer.)
+    new, after two turns, while it asks, forked, rewound, intent: copied "(the script is over)" | (Copied the last answer.)
+    while it works, while it is summarized, helper: copied "They are still there." | (Copied the last answer.)
     side: copied "A test." | (Copied the last answer.)
-    intent: copied "(the script is over)" | (Copied the last answer.)
-    helper: copied "They are still there." | (Copied the last answer.)
 /copy code
     new: (No answer has a code block.)
     after two turns, while it works, while it asks, while it is summarized, forked, rewound, side, intent, helper: copied "1 2 3" | (Copied the code block.)
@@ -160,9 +154,9 @@
     while it works: copied "sleep 60" | (Copied the last command.)
     while it asks: copied "touch asked" | (Copied the last command.)
 /copy 2
-    new, rewound: (There is nothing to copy yet.)
-    after two turns, while it works, while it is summarized, forked, helper: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
-    while it asks, side, intent: copied "They are still there." | (Copied an earlier answer.)
+    new, after two turns, while it asks, forked, rewound: copied "(the script is over)" | (Copied an earlier answer.)
+    while it works, while it is summarized, helper: copied "Three numbers:\n```\n1 2 3\n```" | (Copied an earlier answer.)
+    side, intent: copied "They are still there." | (Copied an earlier answer.)
 /copy that
     always: ! /copy takes code, output or command, a number for an earlier answer, or nothing for the last one.
 /find zebra
@@ -172,117 +166,105 @@
     after two turns, while it works, while it asks, while it is summarized, rewound, side, intent, helper: (1 of 3 from the end. Ctrl-F goes to the one before.)
     forked: (1 of 4 from the end. Ctrl-F goes to the one before.)
 /rename
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! Give it a name: /rename NAME. | ! The server is gone.
-    side, intent, helper: ! Give it a name: /rename NAME.
+    always: ! Give it a name: /rename NAME.
 /rename A name
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: · This session is called "A name" now.
+    always: · This session is called "A name" now.
 /export
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: · Wrote the conversation to ~/work/A-name.md.
+    always: · Wrote the conversation to ~/work/A-name.md.
 /tasks
-    always: · Nothing is at work. Sub-agents, tool calls and commands in the background show here while they are.
+    new, after two turns, while it asks, while it is summarized, forked, rewound, side, intent, helper: · Nothing is at work. Sub-agents, tool calls and commands in the background show here while they are.
+    while it works: [At work: 1 lines, sleep 60]
 /every 10m look
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: · Every 10m it is sent, while this session is open: look
+    always: · Every 10m it is sent, while this session is open: look
 /every look
     always: ! Say when and what: /every 10m MESSAGE. Times are like 90s, 10m, 2h or 1h30m.
 /schedules
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · Nothing is scheduled. /every 10m MESSAGE sends one again and again, and /after 10m MESSAGE once. | ! The server is gone.
-    side, intent, helper: [Scheduled messages: 1 lines, look]
+    always: [Scheduled messages: 1 lines, look]
 /queue
     always: · Nothing waits. While the model works, what you send waits for its next step, and with Ctrl-Q for the end of the turn.
 /add-dir
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! Name a folder: /add-dir FOLDER. | ! The server is gone.
-    side, intent, helper: ! Name a folder: /add-dir FOLDER.
+    always: ! Name a folder: /add-dir FOLDER.
 /add-dir /nowhere
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: ! There is no folder /nowhere.
+    always: ! There is no folder /nowhere.
 /skills
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: [3 skills. The model uses them by itself, or run one with /NAME: 4 lines, /intent]
+    always: [3 skills. The model uses them by itself, or run one with /NAME: 4 lines, /intent]
 /agents
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · There are no named agents here. The model can still hand tasks to plain sub-agents.
     side, intent, helper: (/agents is for a session, and this is a chat beside one.)
 /profile
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · Profiles, each a prompt with its tools (/profile NAME starts a new session with one):
     side, intent, helper: (/profile is for a session, and this is a chat beside one.)
 /profile none
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! There is no profile none here. /profile lists them.
     side, intent, helper: (/profile is for a session, and this is a chat beside one.)
 /kinds
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: [Kinds of chats: 7 lines, Sessions]
+    always: [Kinds of chats: 7 lines, Sessions]
 /kinds ask
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [@ask: 6 lines, Model]
+    always: [@ask: 6 lines, Model]
 /kinds side tools
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [Tools: Side chats: 10 lines, ✓ read]
+    always: [Tools: Side chats: 10 lines, ✓ read]
 /kinds side effort low
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [Side chats: 7 lines, Model]
+    always: [Side chats: 7 lines, Model]
 /kinds side effort
     always: (Say what effort is to be, or default.)
 /kinds side effort default
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [Side chats: 6 lines, Model]
+    always: [Side chats: 6 lines, Model]
 /kinds nobody
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: ! There is no kind of chat called nobody. /kinds lists them.
+    always: ! There is no kind of chat called nobody. /kinds lists them.
 /kinds add ask of side
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: ! There is one called ask already.
+    always: ! There is one called ask already.
 /skills tidy
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [/tidy: 3 lines, Run it]
+    always: [/tidy: 3 lines, Run it]
 /skills off nothing
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: ! There is no skill nothing here. /skills lists them, and /skills add SOURCE adds some.
+    always: ! There is no skill nothing here. /skills lists them, and /skills add SOURCE adds some.
 /plugins
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: [1 plugin: 2 lines, kit]
+    always: [1 plugin: 2 lines, kit]
 /plugins kit
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone.
-    side, intent, helper: [kit: 2 lines, Turn it off]
+    always: [kit: 2 lines, Turn it off]
 /plugins on kit
-    always: ! The server is gone.
+    always: (kit is on already.)
 /plugins on
     always: ! Say which one: /plugins on NAME.
 /plugins add
     always: ! Say what: /plugins add SOURCE, which is a folder, OWNER/REPO on GitHub, a Git address, or NAME@ and a marketplace.
 /plugins add /nowhere
-    always: ! The server is gone.
+    always: ! There is no folder /nowhere.
 /plugins frobnicate it
     always: ! /plugins takes add SOURCE, update, remove NAME, on NAME, off NAME or reload, and nothing for the list.
 /mcp
-    always: ! The server is gone. | ! The server is gone.
+    always: · No MCP servers are set up here. Add one under "mcp_servers" in ~/home/config.json, or in a terminal with cheaphand mcp add NAME COMMAND.
 /mcp off
     always: ! Say which one: /mcp off NAME, or /mcp off all.
 /mcp frobnicate it
     always: ! /mcp takes on NAME, off NAME or login NAME, and nothing for the list. NAME may be all.
 /trust
-    new, after two turns, while it asks, while it is summarized, forked, rewound: · This folder is trusted already. | ! The server is gone.
-    while it works: · The model is working; stop it first. | ! The server is gone.
-    side, intent, helper: ! The server is gone. | (/trust is for a session, and this is a chat beside one.)
+    new, after two turns, while it asks, while it is summarized, forked, rewound: · This folder is trusted already.
+    while it works: · The model is working; stop it first.
+    side, intent, helper: (/trust is for a session, and this is a chat beside one.)
 /resume
-    always: ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized: [This folder has no other sessions: 1 lines, Sessions of every folder]
+    forked, rewound: [1 other session in this folder: 2 lines, write numbers]
+    side, intent, helper: (There are no earlier ones. /clear begins another.)
 /resume zebra
-    always: ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized: · There are no other sessions.
+    forked, rewound: [1 other session: 0 lines, ]
+    side, intent, helper: (There are no earlier ones. /clear begins another.)
 /links
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: ! The server is gone. | (/links is for a session, and this is a chat beside one.)
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · Status: Open
+    side, intent, helper: (/links is for a session, and this is a chat beside one.)
 /reviews
-    always: ! The server is gone.
+    always: · The agent of this session has sent you nothing to review. /send-review asks it to.
 /go
-    always: ! The server is gone. | ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized, side, intent, helper: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 1 lines, write numbers]
 /go zebra
-    always: ! The server is gone.
+    new, after two turns, while it works, while it asks, while it is summarized, side, intent, helper: · There is nowhere else to go yet.
+    forked, rewound: [Go to: 0 lines, ]
 /go -
     always: (There is no session to go back to yet.)
 /archived
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone.
-    side, intent, helper: ! The server is gone. | (/archived is for a session, and this is a chat beside one.)
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · There is nothing in the archive.
+    side, intent, helper: (/archived is for a session, and this is a chat beside one.)
 /machine
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: machines: Show("")
     side, intent, helper: (/machine is for a session, and this is a chat beside one.)
@@ -296,9 +278,9 @@
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: (Moving sessions is off. /settings move_sessions on turns it on.)
     side, intent, helper: (/move is for a session, and this is a chat beside one.)
 /unread
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The server is gone. | ! The server is gone. | (Marked as unread, until you come back to it.)
-    side, intent, helper: ! The server is gone. | (/unread is for a session, and this is a chat beside one.)
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: (Marked as unread, until you come back to it.)
+    side, intent, helper: (/unread is for a session, and this is a chat beside one.)
 /vim plain
-    always: ! The server is gone.
+    always: (editor_mode is plain from now on.)
 /nope
-    always: ! There is no command /nope. /help lists them. | ! The server is gone.
+    always: ! There is no command /nope. /help lists them.
