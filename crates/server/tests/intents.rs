@@ -680,6 +680,41 @@ async fn a_damaged_file_is_said_and_kept() {
 }
 
 #[tokio::test]
+async fn one_that_cant_be_taken_leaves_no_session() {
+    let w = world!(Script::new([]));
+    serve(&w);
+    let f = front(&w.path("home")).await;
+    let long = "x".repeat(1 << 20);
+    let why = f.call("intents.add", json!({"title": "a", "text": long}));
+    assert!(why.await.unwrap_err().contains("too long"));
+    assert!(f.list().await.sessions.is_empty());
+    let id = f.add(&format!("two\nlines {long}"), "It works", "").await;
+    let of = |t: &Intents| t.intents.iter().find(|i| i.id == id).unwrap().title.clone();
+    let title = of(&f.intents().await);
+    assert!(title.starts_with("two lines x") && title.len() == 200);
+    assert_eq!(f.list().await.sessions[0].title, title);
+    let text = format!("other\n{long}");
+    f.change(&id, IntentChange::Title { text }).await;
+    assert_eq!(f.list().await.sessions[0].title, of(&f.intents().await));
+}
+
+#[tokio::test]
+async fn one_that_cant_be_kept_leaves_no_session() {
+    let w = world!(Script::new([]));
+    // It can be begun again there once the folder is back.
+    let at = w.path("home/intents.json");
+    std::os::unix::fs::symlink(w.path("home/disk/i.json"), at).unwrap();
+    serve(&w);
+    let f = front(&w.path("home")).await;
+    let why = f.call("intents.add", json!({"title": "a", "text": "b"}));
+    assert!(why.await.unwrap_err().contains("can't be saved"));
+    assert!(f.list().await.sessions.is_empty() && f.intents().await.intents.is_empty());
+    std::fs::create_dir(w.path("home/disk")).unwrap();
+    let id = f.add("a", "b", "").await;
+    assert_eq!(f.intents().await.intents[0].id, id);
+}
+
+#[tokio::test]
 async fn other_sessions_are_told_nothing_of_it() {
     let w = world!(Script::new([says("a"), says("b"), says("c")]));
     serve(&w);

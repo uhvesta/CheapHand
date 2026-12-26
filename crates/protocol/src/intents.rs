@@ -141,9 +141,9 @@ impl Intent {
     /// What there is to say of it in a line: what done means, or else what is to be found out.
     pub fn in_a_line(&self) -> String {
         let parts = parts_of(&self.text);
-        let part = |name: &str| parts.iter().find(|p| p.0 == name).map(|p| line(&p.1));
+        let part = |name: &str| parts.iter().find(|p| p.0 == name).map(|p| title_line(&p.1));
         let done = part("Done when").map(|t| format!("Done when: {t}"));
-        let open = || (!self.open.is_empty()).then(|| format!("Open: {}", line(&self.open)));
+        let open = || (!self.open.is_empty()).then(|| format!("Open: {}", title_line(&self.open)));
         done.or_else(|| part("What"))
             .or_else(open)
             .unwrap_or_default()
@@ -273,7 +273,8 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-fn line(text: &str) -> String {
+/// `text` in one line, as long as a title may be.
+pub fn title_line(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     text.chars().take(MOST_TITLE).collect()
 }
@@ -287,6 +288,21 @@ fn words(text: &str) -> Result<String, String> {
 }
 
 const GONE: &str = "The session is gone.";
+
+impl NewIntent {
+    /// As it is kept: with a title of one line, and nothing around its texts.
+    ///
+    /// # Errors
+    /// Says what is too long.
+    pub fn trimmed(self) -> Result<Self, String> {
+        Ok(Self {
+            title: title_line(&self.title),
+            text: words(&self.text)?,
+            open: words(&self.open)?,
+            ..self
+        })
+    }
+}
 
 impl Intents {
     pub fn get(&self, id: &str) -> Option<&Intent> {
@@ -427,11 +443,12 @@ impl Intents {
     /// # Errors
     /// Says why it can't be, to whoever adds it.
     pub fn add(&mut self, id: &str, n: NewIntent, now: u64) -> Result<(), String> {
+        let n = n.trimmed()?;
         let i = Intent {
             id: id.to_owned(),
-            title: line(&n.title),
-            text: words(&n.text)?,
-            open: words(&n.open)?,
+            title: n.title,
+            text: n.text,
+            open: n.open,
             draft: true,
             parent: n.parent,
             made: now,
@@ -450,7 +467,7 @@ impl Intents {
     pub fn add_later(&mut self, by: &str, id: &str, n: NewIntent, now: u64) -> Result<(), String> {
         let own = self.get(by).ok_or(GONE)?;
         let parent = own.parent.clone();
-        if line(&n.title).is_empty() {
+        if title_line(&n.title).is_empty() {
             return Err("It has no title.".to_owned());
         }
         // Behind those that were noted before it.
@@ -482,7 +499,7 @@ impl Intents {
         let i = self.of(id).ok_or(GONE)?;
         match c {
             IntentChange::Title { text } => {
-                let text = line(&text);
+                let text = title_line(&text);
                 if text.is_empty() {
                     return Err("It needs a title.".to_owned());
                 }

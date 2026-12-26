@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Intent, Intents, NewIntent, Stage, line, words};
+use super::{Intent, Intents, NewIntent, Stage, title_line, words};
 
 /// One of them as the agent gives it, with those under it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +65,7 @@ impl Laid {
             return Err("There is nothing in it.".to_owned());
         }
         for l in all_of(&list) {
-            let title = line(&l.title);
+            let title = title_line(&l.title);
             if l.id.is_empty() && title.is_empty() {
                 return Err("A new one needs a title.".to_owned());
             }
@@ -202,7 +202,7 @@ impl Intents {
                         *at = text;
                     }
                 };
-                new(&mut i.title, line(&l.title));
+                new(&mut i.title, title_line(&l.title));
                 new(&mut i.text, l.intent.trim().to_owned());
                 new(&mut i.open, l.open.trim().to_owned());
                 if *i != was || splits && !i.draft {

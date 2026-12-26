@@ -18,7 +18,7 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::{
     About, AboutChange, Command, Event, GoalState, Happened, IntentChange, IntentTo, Intents, Laid,
-    NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why, WhyKind, parts_of,
+    NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why, WhyKind, parts_of, title_line,
 };
 
 use serde::Deserialize;
@@ -189,11 +189,26 @@ impl Hub {
                     .to_owned(),
             );
         }
+        // What is refused leaves no session behind.
+        let n = n.trimmed()?;
         self.intents.hold(&n.parent);
         let id = write_new(&self.s.home, &n.title, &n.parent)?;
-        self.intents.change(|t| t.add(&id, n, now_ms()))?;
+        let done = self.intents.change(|t| t.add(&id, n, now_ms()));
+        self.or_drop(std::slice::from_ref(&id), done)?;
         self.announce();
         Ok(id)
+    }
+
+    /// Takes the sessions `new` away again where their intents can't be kept, which whoever wanted them
+    /// hears.
+    fn or_drop(&mut self, new: &[String], done: Result<(), String>) -> Result<(), String> {
+        if done.is_err() {
+            for id in new {
+                let _ = drop_session(&self.s.home, id);
+            }
+            self.intents.refresh();
+        }
+        done
     }
 
     fn run_intents(&mut self, on: Option<bool>, at_once: Option<u64>) -> Result<(), RpcError> {
@@ -406,7 +421,7 @@ impl Hub {
     }
 
     fn rename(&mut self, id: &str, title: &str) {
-        let title = title.trim().to_owned();
+        let title = title_line(title);
         if title.is_empty() {
             return;
         }
@@ -534,10 +549,11 @@ impl Hub {
         let (new, changed) = (lot.added.len(), lot.changed.len());
         let needs = lot.added.iter().filter_map(|id| t.get(id));
         let needs = needs.filter(|i| i.needs_intent()).count();
-        self.intents.change(|all| {
+        let done = self.intents.change(|all| {
             *all = t;
             Ok(())
-        })?;
+        });
+        self.or_drop(&lot.added, done)?;
         self.intents.laid(by, lot);
         let mut said = Vec::new();
         if new > 0 {
@@ -646,10 +662,11 @@ impl Hub {
     pub(crate) fn drive_intents(&mut self) {
         loop {
             let t = self.intents.all();
-            if !t.run || t.working() as u64 >= t.at_once {
+            if self.intents.at_rest || !t.run || t.working() as u64 >= t.at_once {
                 return;
             }
             let Some(id) = t.next().map(|i| i.id.clone()) else {
+                self.intents.at_rest = true;
                 return;
             };
             if let Err(e) = self.take_up(&id, BEGIN.to_owned()) {
@@ -724,18 +741,20 @@ impl Hub {
     }
 
     fn note_later(&mut self, by: &str, l: Later) -> Result<(), String> {
-        if l.title.trim().is_empty() {
-            return Err("It has no title.".to_owned());
-        }
-        let parent = self.intents.all().get(by).map(|i| i.parent.clone());
-        let id = write_new(&self.s.home, &l.title, &parent.unwrap_or_default())?;
         let n = NewIntent {
             title: l.title,
             text: l.intent,
             open: l.open,
             ..NewIntent::default()
         };
-        self.intents.change(|t| t.add_later(by, &id, n, now_ms()))?;
+        let n = n.trimmed()?;
+        if n.title.is_empty() {
+            return Err("It has no title.".to_owned());
+        }
+        let parent = self.intents.all().get(by).map(|i| i.parent.clone());
+        let id = write_new(&self.s.home, &n.title, &parent.unwrap_or_default())?;
+        let done = self.intents.change(|t| t.add_later(by, &id, n, now_ms()));
+        self.or_drop(&[id], done)?;
         self.announce();
         Ok(())
     }
