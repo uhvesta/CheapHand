@@ -185,6 +185,30 @@ fn a_side_chat() {
     s.check("side");
 }
 
+/// Whoever writes while a list of the pane beside is open wants no more of it, in either box.
+#[test]
+fn writing_leaves_a_list_that_was_open_beside() {
+    let mut s = scene("Rework the payment API");
+    s.write("/btw");
+    s.press("enter");
+    s.on_all(SIDE, [scene::ready()]);
+    let was = s.asked("session.mode").len();
+    for (x, y, to) in [(1000., 739., SIDE), (450., 728., S)] {
+        s.send(Action::DoBeside(Do::Slash("allow".into())));
+        s.on_all(SIDE, [Event::Rules { list: Vec::new() }]);
+        s.press("down");
+        s.click(x, y);
+        s.write("go on");
+        s.press("enter");
+        let said = s.asked("session.prompt").pop().unwrap();
+        assert_eq!(
+            (&said["session"], &said["text"]),
+            (&to.into(), &"go on".into())
+        );
+    }
+    assert_eq!(s.asked("session.mode").len(), was, "nothing is picked");
+}
+
 fn chat(id: &str, title: &str, ago: u64) -> SessionEntry {
     let mut c = session(id, "work", title, ago);
     c.how = "side".into();

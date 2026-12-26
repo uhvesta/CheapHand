@@ -920,7 +920,13 @@ impl Shell {
                 }
             }
             _ if was.is_some_and(|w| !w.1) => {
-                if std::mem::take(&mut self.menu_beside) {
+                let boxes = [&self.message, &self.words].map(|b| b.read(cx).focus_handle(cx));
+                let beside = std::mem::take(&mut self.menu_beside);
+                // Whoever left the list by writing goes on in that box.
+                if boxes.iter().any(|b| b.is_focused(window)) {
+                    return;
+                }
+                if beside {
                     self.words.read(cx).focus_handle(cx).focus(window, cx);
                 } else {
                     self.write_on(window, cx);

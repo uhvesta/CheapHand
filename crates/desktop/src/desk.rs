@@ -1655,10 +1655,12 @@ impl Desking {
                 do_beside(d.in_view_mut(), it);
             }
             Action::Do(it) => {
-                if matches!(it, Do::Typed { .. })
-                    && let Some(b) = &mut d.in_view_mut().beside
-                {
-                    b.chat.menu.take_if(|m| m.typed);
+                if let Do::Typed { text, .. } = &it {
+                    let t = d.in_view_mut();
+                    let new = t.chat.draft() != text;
+                    if let Some(b) = &mut t.beside {
+                        b.chat.menu.take_if(|m| m.typed || new);
+                    }
                 }
                 self.do_it(d, it);
             }
@@ -2526,10 +2528,6 @@ impl Desking {
         let c = &mut d.in_view_mut().chat;
         match it {
             Do::Typed { text, caret } => {
-                // Enter is for what is written now, and no more for a list that was open before.
-                if c.draft() != text {
-                    c.menu.take_if(|m| !m.typed);
-                }
                 if typed(c, &text, caret) {
                     d.in_view_mut().refill += 1;
                 }
@@ -2701,6 +2699,10 @@ fn at_question(c: &mut Chat, it: &Do) {
 
 /// What is in a message box changed. Whether the box has to hold something else now.
 fn typed(c: &mut Chat, text: &str, caret: usize) -> bool {
+    // Enter is for what is written now, and no more for a list that was open before.
+    if c.draft() != text {
+        c.menu.take_if(|m| !m.typed);
+    }
     c.typed(text, caret).is_some_and(|(t, _)| t != text)
 }
 
