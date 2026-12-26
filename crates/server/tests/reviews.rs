@@ -591,3 +591,89 @@ async fn the_page_of_review_base_can_be_asked_in() {
     assert_eq!(thread(&r), want);
     web.kill().await.unwrap();
 }
+
+/// A rewind goes on as another session, which has the reviews, the comments on them, and the
+/// sessions that stood under the one it left.
+#[tokio::test]
+async fn reviews_and_what_stands_under_a_session_go_along_with_a_rewind() {
+    let begin = format!(
+        "git init -qb main && git add . && {GIT} commit -qm begin && git switch -qc b && echo two >> a.txt"
+    );
+    let script = Script::new([
+        bash(&begin),
+        bash(&send("Count on", "", 1)),
+        says("There."),
+        says("Under it."),
+        says("More."),
+    ]);
+    let Some(mut r) = Rig::new(script).await else {
+        return;
+    };
+    r.say("go").await;
+    let id = r.attached(|a| !a.is_empty()).await[0].id;
+    let was = r.read(id).await.unwrap();
+    let main = r.session.clone();
+    let note = json!({"do": "add", "root": r.w.path("work"), "at": {"file": "a.txt", "side": "new", "line": 2}, "code": "two", "text": "why?"});
+    let note = json!({"session": main, "change": note});
+    let told: Result<Value, _> = r.client.call("notes.change", note).await;
+    told.unwrap();
+    let open = OpenSession {
+        cwd: r.w.path("work").display().to_string(),
+        parent: main.clone(),
+        env: r.w.env(),
+        ..OpenSession::default()
+    };
+    let kid = r.client.open(&open).await.unwrap().session;
+    r.session.clone_from(&kid);
+    r.until(|e| matches!(e, Event::Ready { .. })).await;
+    r.say("hello").await;
+    r.session.clone_from(&main);
+    r.say("again").await;
+
+    r.client.command(&main, &Command::Points).await.unwrap();
+    let list = loop {
+        let (_, h) = r.events.recv().await.expect("a server");
+        if let Event::Points { list, .. } = h.event {
+            break list;
+        }
+    };
+    let back = Command::Rewind {
+        at: { list.iter() }
+            .find(|p| p.text == "again")
+            .unwrap()
+            .id
+            .clone(),
+        talk: true,
+        files: false,
+        mine: false,
+    };
+    r.client.command(&main, &back).await.unwrap();
+    r.session = loop {
+        let (_, h) = r.events.recv().await.expect("a server");
+        if let Event::Moved { to, .. } = h.event {
+            break to;
+        }
+    };
+    assert_ne!(r.session, main);
+    let all = r.attached(|a| !a.is_empty()).await;
+    assert_eq!((all[0].id, &*all[0].name), (id, "Count on"));
+    assert_eq!(r.read(id).await.unwrap().diff, was.diff);
+    let again = OpenSession {
+        resume: r.session.clone(),
+        env: r.w.env(),
+        ..OpenSession::default()
+    };
+    r.client.open(&again).await.unwrap();
+    loop {
+        let (s, h) = r.events.recv().await.expect("a server");
+        if let Event::Notes { threads } = h.event
+            && s == r.session
+        {
+            assert_eq!(threads[0].said[0].text, "why?");
+            break;
+        }
+    }
+    let list = r.client.sessions("").await.unwrap().sessions;
+    let kid = list.iter().find(|s| s.id == kid).unwrap();
+    assert_eq!(kid.about.parent, r.session);
+}

@@ -15,8 +15,8 @@ use cheaphand_core::{
     remove_kind, review, sessions_beside, set_kind, set_setting,
 };
 use cheaphand_protocol::{
-    AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry, SessionList,
-    Todo, Waiting,
+    About, AboutChange, FolderFiles, FolderInfo, Happened, Kept, RpcError, SessionEntry,
+    SessionList, Todo, Waiting,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -347,7 +347,16 @@ fn list(
     let now = now_ms();
     let of = |s: &SessionInfo| s.origin.rewound().map(str::to_owned);
     let left: Vec<_> = all.iter().filter_map(of).collect();
-    let entry = |s: SessionInfo| {
+    let next = tree::rewound(&all);
+    let under = |s: &SessionInfo| {
+        let mut about = load_about(home, &s.id);
+        if let Some(now) = tree::moved(&next, s, &about) {
+            now.clone_into(&mut about.parent);
+        }
+        about
+    };
+    let abouts: Vec<_> = all.iter().filter(|s| fits(s)).map(under).collect();
+    let entry = |(s, about): (SessionInfo, About)| {
         let here = open.iter().find(|h| h.id == s.id);
         SessionEntry {
             cwd: s.cwd.display().to_string(),
@@ -364,14 +373,17 @@ fn list(
             working: here.is_some_and(|h| h.working),
             asks: here.is_some_and(|h| h.asks),
             failed: here.is_some_and(|h| h.failed),
-            about: load_about(home, &s.id),
+            about,
             item: items.iter().find(|i| i.0 == s.id).map_or(0, |i| i.1),
             id: s.id,
             ..SessionEntry::default()
         }
     };
     SessionList {
-        sessions: all.into_iter().filter(fits).map(entry).collect(),
+        sessions: { all.into_iter().filter(fits) }
+            .zip(abouts)
+            .map(entry)
+            .collect(),
         ..SessionList::default()
     }
 }
