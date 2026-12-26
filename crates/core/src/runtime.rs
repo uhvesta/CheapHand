@@ -34,6 +34,7 @@ use uuid::Uuid;
 use crate::config::{Config, Env};
 use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
+use crate::picture::read_picture;
 use crate::text::is_image;
 use crate::toolset::Toolset;
 
@@ -42,9 +43,9 @@ pub const RUNTIME_VERSION: &str = "2.0.16";
 /// How long the runtime may take to say hello, and to write its files at the end.
 const HELLO: Duration = Duration::from_secs(30);
 const GOODBYE: Duration = Duration::from_secs(3);
-/// How long after its last word its end may come.
 /// How old a folder has to be to be taken for one that is left over.
 const SETTLED: Duration = Duration::from_secs(60);
+/// How long after its last word its end may come.
 const LAST_BREATH: Duration = Duration::from_secs(1);
 /// With more tools than this the model gets those of MCP servers by their names only, and a tool
 /// to look their schemas up with. Below it the look-up would cost more than it spares.
@@ -336,7 +337,7 @@ impl ToolHandler for Asks {
         // The engine lets go of it when the turn is stopped.
         Ok(answer
             .await
-            .unwrap_or_else(|_| tool_result("stopped", false)))
+            .unwrap_or_else(|_| tool_result("stopped", false, Path::new(""))))
     }
 }
 
@@ -362,45 +363,39 @@ impl PermissionHandler for Asks {
     }
 }
 
-pub(crate) fn tool_result(text: &str, ok: bool) -> ToolResult {
-    ToolResult::Expanded(
-        ToolResultExpanded::new(text, if ok { "success" } else { "failure" })
-            .with_skip_large_output_processing(true),
-    )
-}
-
 /// Most pictures of one result, and most bytes of one, that go to the model.
 const MOST_PICTURES: usize = 4;
 pub(crate) const MOST_PICTURE: u64 = 5 * 1_048_576;
 
-/// The result with the pictures that its text names in lines such as `image:shot.png`.
-pub(crate) fn with_pictures(r: ToolResult, text: &str, cwd: &Path) -> ToolResult {
-    let ToolResult::Expanded(e) = r else { return r };
-    let picture = |l: &str| {
+/// What a tool answers, with the pictures that its text names in lines such as `image:shot.png`, or
+/// why one of them can't be shown.
+pub(crate) fn tool_result(text: &str, ok: bool, cwd: &Path) -> ToolResult {
+    let (mut found, mut why) = (Vec::new(), String::new());
+    let names = text.lines().filter_map(|l| {
         let name = l.trim().strip_prefix("image:")?.trim();
-        let path = cwd.join(name);
-        let fits = is_image(name) && path.metadata().ok()?.len() <= MOST_PICTURE;
-        let bytes = fits.then(|| std::fs::read(&path).ok())??;
-        let kind = match name.rsplit('.').next()?.to_lowercase().as_str() {
-            "jpg" => "jpeg".to_owned(),
-            other => other.to_owned(),
-        };
-        Some(ToolBinaryResult {
-            data: BASE64_STANDARD.encode(bytes),
-            mime_type: format!("image/{kind}"),
-            r#type: "image".to_owned(),
-            description: Some(name.to_owned()),
-        })
-    };
-    let found: Vec<_> = text
-        .lines()
-        .filter_map(picture)
-        .take(MOST_PICTURES)
-        .collect();
+        // It may only look like one.
+        (is_image(name) && cwd.join(name).exists()).then_some(name)
+    });
+    for name in names.take(MOST_PICTURES) {
+        match read_picture(&cwd.join(name), MOST_PICTURE) {
+            Ok((bytes, kind)) => found.push(ToolBinaryResult {
+                data: BASE64_STANDARD.encode(bytes),
+                mime_type: kind.to_owned(),
+                r#type: "image".to_owned(),
+                description: Some(name.to_owned()),
+            }),
+            Err(e) => why.push_str(&format!("\n[{name} isn't shown: it {e}]")),
+        }
+    }
+    let result = ToolResultExpanded::new(
+        format!("{text}{why}"),
+        if ok { "success" } else { "failure" },
+    )
+    .with_skip_large_output_processing(true);
     ToolResult::Expanded(if found.is_empty() {
-        e
+        result
     } else {
-        e.with_binary_results(found)
+        result.with_binary_results(found)
     })
 }
 

@@ -2,11 +2,14 @@
 //! edit it: folded from session events, written as one JSON item per line, read back, checked and
 //! turned into the events that the runtime imports.
 
+use std::path::Path;
+
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::json::Json;
+use crate::picture::{MOST_SENT, read_picture};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ToolCall {
@@ -129,7 +132,7 @@ pub(crate) fn decode(text: &str) -> Result<Vec<Item>, BadTranscript> {
     {
         let v: Value =
             serde_json::from_str(line).map_err(|e| BadTranscript::Json(n, e.to_string()))?;
-        let text = v.text("content").to_owned();
+        let text = v.text("content").replace('\0', "\u{FFFD}");
         out.push(match v.text("role") {
             "user" => Item::User {
                 text,
@@ -236,15 +239,11 @@ pub(crate) fn pictures(files: &[Value]) -> Vec<Value> {
             );
         }
         let path = a.text("path");
-        let kind = match path.rsplit('.').next()?.to_lowercase().as_str() {
-            "jpg" => "jpeg".to_owned(),
-            k @ ("png" | "jpeg" | "gif" | "webp") => k.to_owned(),
-            _ => return None,
-        };
-        let bytes = std::fs::read(path).ok()?;
+        // It may be another file by now.
+        let (bytes, kind) = read_picture(Path::new(path), MOST_SENT).ok()?;
         let name = path.rsplit('/').next().unwrap_or_default();
         Some(
-            json!({"type": "blob", "data": BASE64_STANDARD.encode(bytes), "mimeType": format!("image/{kind}"), "displayName": name}),
+            json!({"type": "blob", "data": BASE64_STANDARD.encode(bytes), "mimeType": kind, "displayName": name}),
         )
     };
     files.iter().filter_map(blob).collect()
@@ -256,6 +255,12 @@ pub(crate) const SUMMARY: &str = "Summary of the conversation so far:";
 /// The records that `session.history.importConversation` takes.
 pub(crate) fn import_events(items: &[Item]) -> Vec<Value> {
     let record = |kind: &str, data: Value| json!({"type": kind, "data": data});
+    // Providers refuse every request with a call that has anything else.
+    let object = |a: &Value| match a {
+        Value::Object(_) => a.clone(),
+        Value::Null => json!({}),
+        a => json!({"input": a}),
+    };
     let mut out = Vec::new();
     for (n, it) in items.iter().enumerate() {
         match it {
@@ -266,13 +271,13 @@ pub(crate) fn import_events(items: &[Item]) -> Vec<Value> {
             Item::Assistant { text, calls } => {
                 let reqs: Vec<_> = calls
                     .iter()
-                    .map(|c| json!({"toolCallId": c.id, "name": c.name, "arguments": c.arguments}))
+                    .map(|c| json!({"toolCallId": c.id, "name": c.name, "arguments": object(&c.arguments)}))
                     .collect();
                 out.push(record("assistant.message", json!({"messageId": format!("cheaphand-{}", n + 1), "content": text, "toolRequests": reqs})));
                 for c in calls {
                     out.push(record(
                         "tool.execution_start",
-                        json!({"toolCallId": c.id, "toolName": c.name, "arguments": c.arguments}),
+                        json!({"toolCallId": c.id, "toolName": c.name, "arguments": object(&c.arguments)}),
                     ));
                 }
             }
@@ -310,6 +315,25 @@ mod tests {
         Item::Tool {
             call: c.into(),
             text: t.into(),
+        }
+    }
+
+    #[test]
+    fn an_edit_holds_nothing_that_a_provider_refuses() {
+        let line = |a: Value| {
+            let c = json!([{"id": "c", "name": "bash", "arguments": a}]);
+            json!({"role": "assistant", "content": "a\0b", "tool_calls": c}).to_string()
+        };
+        for (given, want) in [
+            (json!("ls"), json!({"input": "ls"})),
+            (Value::Null, json!({})),
+            (json!({"command": "ls"}), json!({"command": "ls"})),
+        ] {
+            let all = import_events(&decode(&line(given)).unwrap());
+            let said = all[0].at("data");
+            assert_eq!(said.text("content"), "a\u{FFFD}b");
+            assert_eq!(said.list("toolRequests")[0].at("arguments"), &want);
+            assert_eq!(all[1].at("data").at("arguments"), &want);
         }
     }
 

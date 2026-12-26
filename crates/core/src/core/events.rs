@@ -273,7 +273,7 @@ pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
         (hint, Way::Retry)
     } else if code == "request_too_large"
         || status == 413
-        || has(&["too long", "context length", "too large"])
+        || has(&["too long", "context length", "too large", "prompt budget"])
     {
         let hint = "Make room with /compact, then go on with /retry. Or go back with /rewind.";
         (hint, Way::Compact)

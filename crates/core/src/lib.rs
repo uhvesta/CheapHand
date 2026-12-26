@@ -21,6 +21,7 @@ mod kit;
 mod leftover;
 mod limits;
 mod mcp;
+mod picture;
 mod place;
 mod plugins;
 mod profile;

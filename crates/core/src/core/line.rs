@@ -124,6 +124,8 @@ struct Given {
 
 impl Say {
     pub fn new(text: String) -> Self {
+        // As in what a command writes.
+        let text = text.replace('\0', "\u{FFFD}");
         let shown = text.clone();
         Self {
             parts: vec![Part { text, shown }],

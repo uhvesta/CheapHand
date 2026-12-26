@@ -43,12 +43,13 @@ use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
 use crate::kit::Kit;
 use crate::mcp::switch_server;
+use crate::picture::{MOST_SENT, read_picture};
 use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
     CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, own_temp, permission_result,
-    plain, provider_of, tool_result, with_pictures,
+    plain, provider_of, tool_result,
 };
 use crate::sandbox;
 use crate::sending::name_program;
@@ -1053,16 +1054,16 @@ impl Engine {
                 .ground
                 .cwd
                 .join(expand_home(&name, &self.c.user_home));
-            if path.exists() {
-                self.core.images.insert(name, path);
+            let why = if !path.exists() {
+                format!("There is no picture {}", path.display())
+            } else if let Err(why) = read_picture(&path, MOST_SENT) {
+                format!("{} {why}", path.display())
             } else {
-                self.tell(Event::Note {
-                    text: format!(
-                        "There is no picture {}, so only its name was sent.",
-                        path.display()
-                    ),
-                });
-            }
+                self.core.images.insert(name, path);
+                continue;
+            };
+            let text = format!("{why}, so only its name was sent.");
+            self.tell(Event::Note { text });
         }
     }
 
@@ -1098,10 +1099,8 @@ impl Engine {
                 .answer(who, id, permission_result(allow, &feedback));
         }
         for (call, text, ok) in fx.results {
-            let result = tool_result(&text, ok);
-            let cwd = &self.core.ground.cwd;
-            self.tools
-                .answer(who, call, with_pictures(result, &text, cwd));
+            let result = tool_result(&text, ok, &self.core.ground.cwd);
+            self.tools.answer(who, call, result);
         }
         if mine && has(|e| matches!(e, Event::Busy)) {
             self.begin_turn();
