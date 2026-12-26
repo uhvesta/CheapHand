@@ -573,6 +573,7 @@ impl Chat {
             Event::Busy => {
                 if !self.busy {
                     self.since = self.now;
+                    self.turn_from = self.entries.last().map_or(0, |e| e.key);
                 }
                 self.way_changes();
                 self.way = None;
@@ -764,6 +765,10 @@ impl Chat {
                 self.ready = false;
                 self.compacting = false;
                 self.nothing_asked();
+                if std::mem::take(&mut self.catches_up) {
+                    self.give_back();
+                }
+                self.stands_in = None;
                 self.way_changes();
                 // An error may have said what to do.
                 if self.way.is_none() {
@@ -779,6 +784,9 @@ impl Chat {
 
     fn is_ready(&mut self) {
         self.ready = true;
+        self.catches_up = false;
+        self.past_comes();
+        self.mend_cut_off();
         // A call that was cut off in an earlier run never got its end.
         for e in &mut self.entries {
             if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {

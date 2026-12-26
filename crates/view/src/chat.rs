@@ -145,6 +145,14 @@ const FLASH: u64 = 3000;
 /// How long after a first Escape or Ctrl-C a second one counts with it.
 const TWICE: u64 = 1500;
 
+/// What was going on when the connection was lost, and is nowhere else.
+#[derive(Default)]
+struct CutOff {
+    said: Vec<String>,
+    waited: Vec<String>,
+    answer: String,
+}
+
 pub struct Chat {
     /// Milliseconds of any clock that only goes forward. The front end sets it before it calls.
     pub now: u64,
@@ -263,6 +271,14 @@ pub struct Chat {
     first: Option<OpenSession>,
     /// Messages to send once the session takes them.
     after: Vec<Command>,
+    /// Its past isn't there yet, before which nothing new can stand.
+    catches_up: bool,
+    /// The entries up to this one are of the connection that is gone, and show until the past is
+    /// there.
+    stands_in: Option<u64>,
+    /// The last entry when the turn began.
+    turn_from: u64,
+    cut_off: CutOff,
     /// What to say once the session is open and its history is in view.
     later: Option<String>,
     /// What came before it was known which session is this one.
@@ -408,6 +424,10 @@ impl Chat {
                 }
             },
             after: Vec::new(),
+            catches_up: false,
+            stands_in: None,
+            turn_from: 0,
+            cut_off: CutOff::default(),
             later: None,
             early: Vec::new(),
             opens: false,
@@ -442,6 +462,9 @@ impl Chat {
     // ------------------------------------------------------------ small things
 
     fn add(&mut self, body: Body) -> &mut Entry {
+        if !matches!(body, Body::Note(_) | Body::Error(_)) {
+            self.past_comes();
+        }
         self.keys += 1;
         self.entries.push(Entry {
             key: self.keys,
@@ -627,6 +650,7 @@ impl Chat {
         self.close();
         self.clear();
         self.opens = true;
+        self.catches_up = !resume.is_empty();
         if resume.is_empty() && !self.is_beside() {
             self.add(Body::Hello);
         }
@@ -706,10 +730,21 @@ impl Chat {
         } else {
             String::new()
         };
-        self.effects.retain(|e| !matches!(e, Effect::Ask(_)));
+        // What was only just said didn't get there any more.
+        for e in std::mem::take(&mut self.effects) {
+            match e {
+                Effect::Ask(a) => self.unsent(a),
+                e => self.effects.push(e),
+            }
+        }
         self.gone = false;
         self.session.clear();
+        let shown = std::mem::take(&mut self.entries);
+        let title = std::mem::take(&mut self.title);
         self.open(&id);
+        if !id.is_empty() {
+            (self.entries, self.title, self.stands_in) = (shown, title, Some(self.keys));
+        }
         let text = match (id.is_empty(), self.host.as_str()) {
             (true, "") => "The server ended, so this is a new session.".to_owned(),
             (false, "") => {
@@ -721,10 +756,90 @@ impl Chat {
         self.later = Some(text);
     }
 
+    /// This never reached the server that is gone. What the user said waits for the next one.
+    pub fn unsent(&mut self, a: Ask) {
+        if let Ask::Command { command, .. } = a
+            && matches!(command, Command::Prompt { .. } | Command::Shell { .. })
+        {
+            self.after.push(command);
+        }
+    }
+
     /// The connection is lost.
     pub fn lost(&mut self) {
         self.gone = true;
+        if self.stands_in.is_none() {
+            self.keep_cut_off();
+        }
         self.busy = false;
+    }
+
+    /// What showed in its place goes.
+    fn past_comes(&mut self) {
+        if let Some(last) = self.stands_in.take() {
+            self.entries.retain(|e| e.key > last);
+        }
+    }
+
+    /// Keeps what the server has only in its memory of a turn that is going on.
+    fn keep_cut_off(&mut self) {
+        let mut cut = CutOff {
+            waited: self.queue.iter().map(|q| q.text.clone()).collect(),
+            ..CutOff::default()
+        };
+        let mut now = self.entries.iter().skip_while(|e| e.key < self.turn_from);
+        for e in now.by_ref().filter(|_| self.busy) {
+            match &e.body {
+                Body::User(text) => cut.said.push(text.clone()),
+                Body::Answer(text) if e.live => cut.answer.clone_from(text),
+                _ => {}
+            }
+        }
+        self.cut_off = cut;
+    }
+
+    /// Shows what the session doesn't know of the turn that was cut off, and gives back the messages
+    /// that never came to the model.
+    fn mend_cut_off(&mut self) {
+        let CutOff {
+            said,
+            waited,
+            answer,
+        } = std::mem::take(&mut self.cut_off);
+        let whole = answer.trim();
+        let has = |e: &Entry| matches!(&e.body, Body::Answer(t) if t.contains(whole));
+        if !whole.is_empty() && !self.entries.iter().any(has) {
+            self.add(Body::Answer(answer));
+        }
+        let users = self.entries.iter().filter_map(|e| match &e.body {
+            Body::User(t) => Some(t.as_str()),
+            _ => None,
+        });
+        let mut known: Vec<_> = users.collect();
+        let mut back: Vec<_> = said
+            .into_iter()
+            .filter(|t| match known.iter().rposition(|k| k == t) {
+                Some(at) => {
+                    known.remove(at);
+                    false
+                }
+                None => true,
+            })
+            .collect();
+        back.extend(waited);
+        if !back.is_empty() {
+            if let Some(why) = &mut self.later {
+                why.push_str(" What it hadn't come to is in the message box again.");
+            }
+            self.write_before(&back.join("\n\n"));
+        }
+    }
+
+    /// Puts something before what is in the message box.
+    fn write_before(&mut self, text: &str) {
+        let draft = self.pastes.whole(&self.draft);
+        let gap = if draft.trim().is_empty() { "" } else { "\n\n" };
+        self.write(&format!("{text}{gap}{draft}"));
     }
 
     pub fn close(&mut self) {
@@ -892,11 +1007,11 @@ impl Chat {
 
     /// Gives the session a command that is worth opening one for.
     fn send(&mut self, c: Command) {
-        if !self.session.is_empty() && !self.ended {
+        if !self.session.is_empty() && !self.ended && !self.catches_up {
             return self.tell(c);
         }
         self.after.push(c);
-        if !self.opens {
+        if !self.opens && !self.catches_up {
             // Tried again with each message, since what stood in the way may be dealt with.
             let id = if self.has_talk() {
                 self.session.clone()

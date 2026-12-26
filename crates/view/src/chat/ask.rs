@@ -282,6 +282,10 @@ impl Chat {
     /// The server answered.
     pub fn answered(&mut self, ask: Ask, answer: Result<Value, String>) {
         let opens = matches!(ask, Ask::Open(_));
+        let resumes = match &ask {
+            Ask::Open(o) => o.resume.clone(),
+            _ => String::new(),
+        };
         if let (Err(why), Ask::OpenPull(_)) = (&answer, &ask) {
             return self.fetched(Some(why.clone()));
         }
@@ -310,16 +314,22 @@ impl Chat {
                 return self.flash(why);
             }
             self.moving = false;
+            if opens && self.stands_in.take().is_some() {
+                // The next message tries again.
+                self.session.clone_from(&resumes);
+                self.ended = true;
+            }
             self.error(why);
             if opens {
                 self.opens = false;
+                self.catches_up = false;
                 self.give_back();
             }
         }
     }
 
     /// What couldn't be sent goes back to where it was typed.
-    fn give_back(&mut self) {
+    pub(super) fn give_back(&mut self) {
         let texts: Vec<_> = std::mem::take(&mut self.after)
             .into_iter()
             .filter_map(|c| match c {
@@ -330,8 +340,8 @@ impl Chat {
                 _ => None,
             })
             .collect();
-        if !texts.is_empty() && self.draft.is_empty() {
-            self.write(&texts.join("\n"));
+        if !texts.is_empty() {
+            self.write_before(&texts.join("\n"));
         }
     }
 

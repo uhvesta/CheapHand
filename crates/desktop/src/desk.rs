@@ -1949,7 +1949,15 @@ impl Desking {
                 if host.is_empty() {
                     d.linked = Linked::Starting;
                 }
-                d.held.retain(|h| h.1 != host);
+                let (gone, kept) = std::mem::take(&mut d.held)
+                    .into_iter()
+                    .partition(|h| h.1 == host);
+                d.held = kept;
+                for (id, _, ask) in gone {
+                    if let Some(t) = d.talks.iter_mut().find(|t| t.id == id) {
+                        t.chat.unsent(ask);
+                    }
+                }
                 if d.pair.host == host {
                     d.pair.session.clear();
                 }
