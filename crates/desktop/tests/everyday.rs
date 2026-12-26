@@ -9,7 +9,7 @@ use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_desktop::world::Link;
 use cheaphand_protocol::{Event, Happened, ModelInfo};
-use scene::{HOUR, S, Scene, answer, done, file, permission, session, start, user, wide};
+use scene::{HOUR, S, Scene, answer, delta, done, file, permission, session, start, user, wide};
 use serde_json::{Value, json};
 
 const PULL: &str = include_str!("pull.diff");
@@ -134,6 +134,23 @@ fn a_side_chat_names_the_folder_it_asks_about() {
     s.check("side-asks");
     s.write("1");
     assert_eq!(last(&s, "session.answer")["session"], "s2");
+}
+
+/// What is written where nobody looks is no reason to draw everything.
+#[test]
+fn a_session_out_of_view_draws_nothing() {
+    let mut s = Scene::ready();
+    s.all([user("Tell me"), Event::Busy, delta("Once ")]);
+    let was = s.drawings();
+    s.on(delta("upon "));
+    assert_ne!(s.drawings(), was);
+    s.send(Action::New(None));
+    s.happened("s2", scene::ready().into());
+    let was = s.drawings();
+    s.on(delta("a time"));
+    assert_eq!(s.drawings(), was);
+    s.on(Event::Idle { aborted: false });
+    assert_ne!(s.drawings(), was);
 }
 
 #[test]

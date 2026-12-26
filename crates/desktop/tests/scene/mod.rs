@@ -949,6 +949,24 @@ impl Scene {
             .update_window(self.window, |_, window, cx| {
                 window.draw(cx).clear(cx);
             })
+    pub fn copy_picture(&mut self, kind: gpui::ImageFormat, data: &[u8]) {
+        let i = gpui::Image::from_bytes(kind, data.to_vec());
+        let item = gpui::ClipboardItem::new_image(&i);
+        self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
+    /// Changes whenever the window is to be drawn again.
+    pub fn drawings(&mut self) -> u64 {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).drawings())
+    }
+
+    /// Whether the session in view works, or says something for a moment.
+    pub fn moves(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).moves())
+    }
+
             .unwrap();
     }
 

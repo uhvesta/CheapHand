@@ -143,7 +143,7 @@ pub struct Desk {
     pub closing: Option<(u64, String)>,
     /// What is kept about sessions that aren't saved yet.
     pub(crate) fresh: Vec<(String, About)>,
-    /// Changes with everything.
+    /// Changes with everything that may show.
     pub rev: u64,
     active: bool,
     /// The end of the conversation in view shows.
@@ -856,6 +856,26 @@ impl Desk {
         }
     }
 
+    /// Whether this only goes on with what is written in a session that isn't in view, so that
+    /// nothing has to be drawn.
+    fn is_unseen(&self, a: &Action) -> bool {
+        let (Action::Link(Link::Happened(session, h)) | Action::Far(_, News::Happened(session, h))) =
+            a
+        else {
+            return false;
+        };
+        let writes = matches!(
+            h.event,
+            Event::Delta { .. } | Event::Thinking { .. } | Event::ToolOutput { .. }
+        );
+        let t = self.in_view();
+        let beside = t.beside.as_ref().map(|b| &b.chat);
+        writes
+            && std::iter::once(&t.chat)
+                .chain(beside)
+                .all(|c| c.session != *session)
+    }
+
     /// Whether something in view moves by itself, so that it is to be drawn again soon.
     pub fn moves(&self) -> bool {
         // One that waits for its user stands still until it has its answer.
@@ -883,7 +903,9 @@ impl Reducer for Desking {
     type Action = Action;
 
     fn reduce(&self, d: &mut Desk, action: Action) -> Effect<Action> {
-        d.rev += 1;
+        if !d.is_unseen(&action) {
+            d.rev += 1;
+        }
         let now = self.world.desktop.now();
         for t in &mut d.talks {
             t.chat.now = now;

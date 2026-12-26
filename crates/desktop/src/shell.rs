@@ -731,6 +731,12 @@ impl Shell {
             Row::Sub(s) => s.title == title,
             Row::Machine { name, .. } => name == title,
             Row::Head { calls, .. } => calls.iter().any(|c| c.group.name() == title),
+    /// Changes whenever it is to be drawn again, for a test.
+    #[doc(hidden)]
+    pub fn drawings(&self) -> u64 {
+        self.store.with_state(|d| d.rev)
+    }
+
             _ => false,
         })
     }
