@@ -23,6 +23,8 @@ pub enum Wish {
     /// Take back what the agent of this session laid out last.
     Undo,
     Run(bool),
+    /// Run, with this many at once.
+    RunWith(u64),
     AtOnce(u64),
 }
 
@@ -33,7 +35,8 @@ impl Wish {
             "undo" => Self::Undo,
             "run" => Self::Run(true),
             "pause" => Self::Run(false),
-            w => match w.parse() {
+            w => match w.strip_prefix("run ").unwrap_or(w).trim().parse() {
+                Ok(n) if n > 0 && w.starts_with("run") => Self::RunWith(n),
                 Ok(n) if n > 0 => Self::AtOnce(n),
                 _ => Self::New(w.to_owned()),
             },
@@ -689,6 +692,7 @@ mod tests {
         assert_eq!(Wish::read("3"), Wish::AtOnce(3));
         assert_eq!(Wish::read("0"), Wish::New("0".into()));
         assert_eq!(Wish::read("pause"), Wish::Run(false));
+        assert_eq!(Wish::read("run 2"), Wish::RunWith(2));
         assert_eq!(Wish::read(" Run it all "), Wish::New("Run it all".into()));
     }
 }

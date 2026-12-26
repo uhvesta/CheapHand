@@ -262,6 +262,10 @@ impl Planner {
             }
             Wish::Undo => self.undo(by),
             Wish::Run(on) => self.turn_run(on),
+            Wish::RunWith(n) => {
+                self.allow_at_once(n);
+                self.turn_run(true);
+            }
             Wish::AtOnce(n) => self.allow_at_once(n),
         }
     }

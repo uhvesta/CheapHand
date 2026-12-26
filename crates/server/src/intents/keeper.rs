@@ -9,7 +9,7 @@ use cheaphand_core::{Env, load_about, load_session, stamp, write_whole};
 use cheaphand_protocol::{Intent, Intents, Lot, Stage, Standing, Way, Why, WhyKind};
 use serde::{Deserialize, Serialize};
 
-use super::old;
+use super::old::{self, Wrong};
 
 /// What there is in the file.
 #[derive(Default, Serialize, Deserialize)]
@@ -34,6 +34,9 @@ pub(crate) struct Keeper {
     kept: Kept,
     /// The file couldn't be read, and where it is now.
     broken: Option<String>,
+    /// There is a todo tree of an earlier version that couldn't be taken over yet. Until it is,
+    /// nothing is written, or it would never be.
+    waits: bool,
     /// What the agents said that they did, before their turns were over.
     pub said: HashMap<String, String>,
     /// Sessions whose agents were asked already why they stopped.
@@ -43,6 +46,8 @@ pub(crate) struct Keeper {
     pub last: HashMap<String, String>,
     /// The last one that failed may have met with what the next one would too.
     pub failing: bool,
+    /// Those that their user only asked something, though it isn't their turn yet.
+    pub only_asked: HashSet<String>,
     /// What to say to sessions that are just closing.
     pub later: Vec<(String, String)>,
     /// The environment of whoever had the agents run.
@@ -74,7 +79,7 @@ fn put_aside(at: &Path) -> io::Result<PathBuf> {
 }
 
 /// The session that one stands under, or empty.
-fn parent_of(home: &Path, id: &str) -> String {
+pub(super) fn parent_of(home: &Path, id: &str) -> String {
     match load_about(home, id).parent.as_str() {
         "-" => String::new(),
         "" => load_session(home, id).map_or_else(String::new, |s| s.origin.from),
@@ -85,14 +90,25 @@ fn parent_of(home: &Path, id: &str) -> String {
 impl Keeper {
     pub fn load(home: &Path, env: Env) -> Self {
         let at = home.join("intents.json");
-        let mut broken = None;
+        let (mut broken, mut waits) = (None, false);
         let earlier = !at.exists() && old::path(home).exists();
         let read = match fs::read(&at) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| Wrong::Damaged(e.to_string())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => old::taken_over(home),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(Wrong::Damaged(e.to_string())),
         };
         let mut kept = read.unwrap_or_else(|why| {
+            let why = match why {
+                Wrong::Damaged(why) => why,
+                Wrong::Now(e) => {
+                    waits = true;
+                    broken = Some(format!(
+                        "The todo items of an earlier version can't be taken over: {e}. They are all still in {}. It is tried again when the server starts.",
+                        old::path(home).display()
+                    ));
+                    return Kept::default();
+                }
+            };
             let was = if at.exists() { at.clone() } else { old::path(home) };
             let now = put_aside(&was).unwrap_or(was);
             broken = Some(format!(
@@ -111,8 +127,10 @@ impl Keeper {
             at,
             kept,
             broken,
+            waits,
             said: HashMap::new(),
             nudged: HashSet::new(),
+            only_asked: HashSet::new(),
             wrong: HashMap::new(),
             last: HashMap::new(),
             failing: false,
@@ -144,6 +162,9 @@ impl Keeper {
         &mut self,
         c: impl FnOnce(&mut Intents) -> Result<T, String>,
     ) -> Result<T, String> {
+        if let Some(why) = self.broken.as_ref().filter(|_| self.waits) {
+            return Err(why.clone());
+        }
         let done = c(&mut self.kept.all)?;
         self.broken = None;
         self.save()?;
@@ -161,6 +182,9 @@ impl Keeper {
     }
 
     fn save(&mut self) -> Result<(), String> {
+        if self.waits {
+            return Ok(());
+        }
         self.news = true;
         let t = &self.kept.all;
         self.kept.laid.retain(|id, _| t.get(id).is_some());

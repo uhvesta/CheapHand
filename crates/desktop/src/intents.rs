@@ -462,6 +462,10 @@ impl Desking {
                 return Effect::none();
             }
             Wish::Run(on) => return self.with_intents(d, Deed::Run(on)),
+            Wish::RunWith(n) => {
+                let many = self.with_intents(d, Deed::Ask(IntentAsk::AtOnce(n)));
+                return Effect::merge([many, self.with_intents(d, Deed::Run(true))]);
+            }
             Wish::New(title) => IntentAsk::Add(NewIntent {
                 title,
                 ..NewIntent::default()

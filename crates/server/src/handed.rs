@@ -3,15 +3,15 @@
 //! its result it is a session like any other for whoever opens it.
 
 use cheaphand_core::{
-    HANDED, Start, Word, conversation_path, load_about, load_session, sends_of, take_away,
+    Errand, HANDED, Start, Word, conversation_path, load_about, load_session, sends_of, take_away,
     why_kept, with_handed,
 };
-use cheaphand_protocol::{Command, Event, Happened, RpcError};
+use cheaphand_protocol::{Command, Event, Happened, RpcError, Verdict};
 use tokio::sync::mpsc;
 
 use crate::between::end_of;
 use crate::hub::{Hub, Note};
-use crate::live::{Live, says};
+use crate::live::{Live, is_theirs, says};
 use crate::tree;
 
 /// Whose engine such a session is on.
@@ -191,7 +191,7 @@ impl Hub {
 
     /// Passes on what a client says to a session, wherever that one's engine is.
     pub(crate) fn give(&mut self, peer: u64, id: &str, c: Command) -> Result<(), RpcError> {
-        if says(&c) && self.live.get(id).is_some_and(|l| l.made) {
+        if is_theirs(&c) && self.live.get(id).is_some_and(|l| l.made) {
             tree::wrote(&self.s.home, id);
         }
         if let Command::Say { agent, .. } = &c
@@ -280,7 +280,7 @@ impl Hub {
         })?;
         let up = self.above(&s.origin.from);
         let to = up.last().unwrap_or(&s.origin.from).clone();
-        self.wake(&to, None)?;
+        self.wake(&to, None, None)?;
         if let Some(l) = self.live.get_mut(&to) {
             l.told();
         }
@@ -311,6 +311,7 @@ impl Hub {
         &mut self,
         id: &str,
         env: Option<cheaphand_core::Env>,
+        by: Option<&Errand>,
     ) -> Result<(), RpcError> {
         match self.live.get(id) {
             Some(l) if l.open() => return Ok(()),
@@ -319,11 +320,18 @@ impl Hub {
         }
         let known = load_session(&self.s.home, id);
         let known = known.ok_or_else(|| RpcError::failed("That session is gone."))?;
+        // One that an agent made and nobody took over may do no more than whoever wants something
+        // of it now.
+        let made = matches!(known.origin.how.as_str(), HANDED | "agent");
+        let by = by.filter(|_| made && !load_about(&self.s.home, id).wrote);
         self.launch(Start {
             env: env.unwrap_or_else(|| self.env.clone()),
             cwd: known.cwd,
             resume: id.to_owned(),
             sessions: true,
+            at_most: by.map(|e| e.permissions),
+            ask: by.map(|e| e.rules_that(Verdict::Ask)).unwrap_or_default(),
+            deny: by.map(|e| e.rules_that(Verdict::Deny)).unwrap_or_default(),
             ..Start::default()
         })?;
         Ok(())

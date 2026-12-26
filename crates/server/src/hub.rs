@@ -709,6 +709,7 @@ impl Hub {
             }
             "about.change" => {
                 let session = text("session");
+                self.is_minded(&session);
                 Task::About {
                     live: self.live.contains_key(&session),
                     session,

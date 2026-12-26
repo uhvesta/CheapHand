@@ -136,10 +136,6 @@ impl Hub {
             return Err(RpcError::failed("The session is closing."));
         };
         let (env, cwd) = (l.env.clone(), l.cwd.clone());
-        let rules = |v: Verdict| {
-            let fits = e.rules.iter().filter(move |r| r.verdict == v);
-            fits.map(|r| r.rule.clone()).collect::<Vec<_>>()
-        };
         // A named agent may bring a model of its own.
         let own = |t: &str| if e.agent.is_empty() { t } else { "" }.to_owned();
         let id = self.launch(Start {
@@ -151,8 +147,8 @@ impl Hub {
                 _ => AgentMode::Chat,
             }),
             at_most: Some(e.permissions),
-            ask: rules(Verdict::Ask),
-            deny: rules(Verdict::Deny),
+            ask: e.rules_that(Verdict::Ask),
+            deny: e.rules_that(Verdict::Deny),
             agent: e.agent.clone(),
             sessions: true,
             maker: by.to_owned(),
@@ -181,7 +177,7 @@ impl Hub {
             )));
         }
         let env = self.live.get(by).map(|l| l.env.clone());
-        self.wake(&e.to, env)?;
+        self.wake(&e.to, env, Some(&e))?;
         let title = self.title_of(&e.to);
         self.say_to(&e.to, by, e.text);
         Ok(format!(

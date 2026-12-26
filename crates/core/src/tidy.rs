@@ -10,12 +10,15 @@ use cheaphand_protocol::About;
 use crate::between::{conversation_path, find_session};
 use crate::config::write_whole;
 use crate::spaces::losses;
-use crate::store::{HANDED, SessionInfo, list_sessions, load_about, load_session, now_ms};
+use crate::store::{
+    HANDED, SessionInfo, list_sessions, load_about, load_session, notes_path, now_ms,
+};
 use crate::text::cut;
 
 /// Whether an agent handed this off and nobody else ever did anything with it.
 pub fn is_agents_own(home: &Path, s: &SessionInfo) -> bool {
-    s.origin.how == HANDED && load_about(home, &s.id).is_untouched()
+    let commented = || notes_path(home, &s.id).exists();
+    s.origin.how == HANDED && load_about(home, &s.id).is_untouched() && !commented()
 }
 
 /// Those of `ids` and all sessions that were handed off from them or from one another in turn, as
@@ -35,6 +38,15 @@ pub fn with_handed(home: &Path, ids: Vec<String>) -> Vec<String> {
         at += 1;
     }
     out
+}
+
+/// The session that this one stands under, wherever it came from.
+fn stands_under(home: &Path, s: &SessionInfo) -> String {
+    match load_about(home, &s.id).parent.as_str() {
+        "-" => String::new(),
+        "" => s.origin.from.clone(),
+        p => p.to_owned(),
+    }
 }
 
 /// Whether the user wrote in a session that an agent made.
@@ -64,7 +76,7 @@ fn kept(home: &Path, by: &SessionInfo, s: &SessionInfo) -> Option<String> {
         "what it sent for review is there"
     } else if a.unread != 0 || a.says.is_some() {
         "the user hasn't read yet what it says"
-    } else if !a.is_untouched() {
+    } else if !a.is_untouched() || notes_path(home, &s.id).exists() {
         "the user keeps something with it"
     } else {
         ""
@@ -83,12 +95,22 @@ fn kept(home: &Path, by: &SessionInfo, s: &SessionInfo) -> Option<String> {
 
 /// Why the agent of session `by` can't put `id` away with all that stands under it.
 pub fn why_kept(home: &Path, by: &str, id: &str) -> Option<String> {
-    let all = list_sessions(home);
-    let by = all.iter().find(|s| s.id == by)?;
+    const NONE: &str = "no agent of yours made it";
+    let all: Vec<_> = list_sessions(home)
+        .into_iter()
+        .map(|s| (stands_under(home, &s), s))
+        .collect();
+    let find = |id: &str| all.iter().map(|s| &s.1).find(|s| s.id == id);
+    // A chat beside a session made none of those in the list.
+    let Some(by) = find(by) else {
+        return Some(NONE.to_owned());
+    };
     let mut under = vec![id.to_owned()];
     let mut at = 0;
     while let Some(id) = under.get(at) {
-        let s = all.iter().find(|s| s.id == *id)?;
+        let Some(s) = find(id) else {
+            return Some(NONE.to_owned());
+        };
         if let Some(why) = kept(home, by, s) {
             let which = if at == 0 {
                 String::new()
@@ -97,9 +119,9 @@ pub fn why_kept(home: &Path, by: &str, id: &str) -> Option<String> {
             };
             return Some(which + &why);
         }
-        let of = all.iter().filter(|o| o.origin.from == *id);
+        let of = all.iter().filter(|o| o.0 == *id);
         let new: Vec<_> = of
-            .map(|o| o.id.clone())
+            .map(|o| o.1.id.clone())
             .filter(|o| !under.contains(o))
             .collect();
         under.extend(new);
@@ -229,5 +251,33 @@ mod tests {
         };
         save_about(home, "c", &about).unwrap();
         assert_eq!(with_handed(home, vec!["main".into()]), ["main", "a", "b"]);
+    }
+
+    #[test]
+    fn what_the_user_put_under_one_keeps_it() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        made(home, "main", "", "");
+        made(home, "child", "main", HANDED);
+        made(home, "mine", "", "");
+        made(home, "aside", "main", "side");
+        let why = away(home, "aside", "mine").unwrap_err();
+        assert!(why.contains("no agent of yours"), "{why}");
+        let about = About {
+            parent: "child".into(),
+            ..About::default()
+        };
+        save_about(home, "mine", &about).unwrap();
+        let why = away(home, "main", "child").unwrap_err();
+        assert!(why.contains("\"the mine\" under it stays"), "{why}");
+        let about = About {
+            parent: "-".into(),
+            ..About::default()
+        };
+        save_about(home, "mine", &about).unwrap();
+        fs::write(notes_path(home, "child"), "[]").unwrap();
+        let why = away(home, "main", "child").unwrap_err();
+        assert!(why.contains("the user keeps something"), "{why}");
+        assert_eq!(with_handed(home, vec!["main".into()]), ["main"]);
     }
 }

@@ -389,24 +389,39 @@ async fn a_session_lays_out_a_goal_under_itself_and_takes_it_back() {
 
 #[tokio::test]
 async fn what_the_user_had_to_do_with_stays_when_the_rest_is_taken_back() {
-    let goal = json!([{"title": "A", "intent": "a"}, {"title": "B", "intent": "b"}]);
+    let goal = json!([
+        {"title": "A", "intent": "a"},
+        {"title": "B", "intent": "b"},
+        {"title": "C", "intent": "c"},
+        {"title": "D", "intent": "d"}
+    ]);
     let again = |id: &str| json!({"id": id, "intent": "else"});
     let w = world!(
         Script::new([lay(&goal), says("There."), lay(&again("zz")), says("Oh.")])
             .when("Title: B", [says("Hm.")])
+            .when("Something else", [says("Yes?")])
     );
     serve(&w);
     let mut f = front(&w.path("home")).await;
     let s = f.client.open(&in_work(&w)).await.unwrap().session;
     f.turn(&s, "Make a tree").await;
-    let t = f.until(|t| t.intents.len() == 3).await;
-    let b = t
-        .intents
-        .iter()
-        .find(|i| i.title == "B")
-        .unwrap()
-        .id
-        .clone();
+    let t = f.until(|t| t.intents.len() == 5).await;
+    let of = |title: &str| {
+        let i = t.intents.iter().find(|i| i.title == title);
+        i.unwrap().id.clone()
+    };
+    let (b, c, d) = (of("B"), of("C"), of("D"));
+    // A tag, and a session of its own under one, are something too.
+    let tag = json!({"do": "tag", "tag": "soon", "on": true});
+    f.call("about.change", json!({"session": c, "change": tag}))
+        .await
+        .unwrap();
+    let other = f.client.open(&in_work(&w)).await.unwrap().session;
+    f.turn(&other, "Something else").await;
+    let under = json!({"do": "move", "parent": d});
+    f.call("about.change", json!({"session": other, "change": under}))
+        .await
+        .unwrap();
     f.open(&b).await;
     f.turn(&b, "Is that all?").await;
     // What can't be done is told to the agent, and nothing of it is.
@@ -419,7 +434,7 @@ async fn what_the_user_had_to_do_with_stays_when_the_rest_is_taken_back() {
     let said = f.call("intents.undo", json!({"session": s})).await.unwrap();
     assert_eq!(
         said["said"],
-        "Took back 1 draft. 1 stays, since you had to do with it."
+        "Took back 1 draft. 3 stay, since you had to do with them."
     );
     assert!(f.intents().await.get(&b).is_some());
     f.client.stop(true).await.unwrap();
@@ -813,9 +828,8 @@ async fn one_is_begun_by_hand_changed_taken_back_and_rewound() {
     let s = roof.clone();
     // What its user writes themselves is no reason to ask why the agent stopped.
     f.turn(&s, "What do you need?").await;
-    let t = f.until(|t| is(t, &roof, Stage::NeedsYou)).await;
-    let slate = (WhyKind::Stopped, "Slate or tiles?");
-    assert_eq!(why(t.get(&roof).unwrap()), slate);
+    // It is still ready, for when its turn comes.
+    f.until(|t| is(t, &roof, Stage::Open)).await;
     assert_eq!(w.model.asked().len(), 1);
 
     let go = Command::Prompt {

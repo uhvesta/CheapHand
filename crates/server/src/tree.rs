@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    HANDED, SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about,
-    spaces_left,
+    HANDED, SessionInfo, list_sessions, load_about, load_session, losses, notes_path, now_ms,
+    save_about, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -238,7 +238,7 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
         let Some((info, a)) = t.get(s) else {
             return false;
         };
-        let commented = crate::notes::path(home, s).exists();
+        let commented = notes_path(home, s).exists();
         info.origin.how == HANDED && a.is_untouched() && !commented && !used.iter().any(|u| u == s)
     };
     let over = t.all.iter().filter(|(s, a)| {

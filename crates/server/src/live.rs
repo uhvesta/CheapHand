@@ -74,6 +74,18 @@ pub(crate) fn says(c: &Command) -> bool {
     )
 }
 
+/// Whether its user makes the session theirs with this, if an agent made it.
+pub(crate) fn is_theirs(c: &Command) -> bool {
+    let sets = matches!(
+        c,
+        Command::Goal { .. }
+            | Command::Schedule { .. }
+            | Command::Rename { .. }
+            | Command::Compact { .. }
+    );
+    sets || says(c)
+}
+
 /// Whether it was only an answer to whoever asked for it.
 fn momentary(e: &Event) -> bool {
     matches!(

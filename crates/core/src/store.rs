@@ -200,6 +200,11 @@ pub fn write_session(home: &Path, title: &str, cwd: &Path, hears: &str) -> io::R
     save_session(home, &s).map(|()| id)
 }
 
+/// Where the comments on what a session did are.
+pub fn notes_path(home: &Path, id: &str) -> PathBuf {
+    session_dir(home, id).join("notes.json")
+}
+
 /// Changes the record of a session that isn't open: an open one writes its own.
 pub fn edit_session(
     home: &Path,

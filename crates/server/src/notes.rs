@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheaphand_core::{Config, Place, change_near, load_session, now_ms, session_dir};
+use cheaphand_core::{Config, Place, change_near, load_session, notes_path, now_ms};
 use cheaphand_protocol::{
     Command, Event, Happened, NoteChange, PullNote, RpcError, Said, Side, Spot, Stands, Thread,
     note_ids, note_message, read_answers, read_notes,
@@ -36,13 +36,9 @@ pub(crate) struct Notes {
     answered: HashSet<String>,
 }
 
-pub(crate) fn path(home: &Path, session: &str) -> PathBuf {
-    session_dir(home, session).join("notes.json")
-}
-
 impl Notes {
     fn load(home: &Path, session: &str, root: PathBuf) -> Self {
-        let kept = fs::read(path(home, session)).unwrap_or_default();
+        let kept = fs::read(notes_path(home, session)).unwrap_or_default();
         let mut threads: Vec<Thread> = serde_json::from_slice(&kept).unwrap_or_default();
         // The turn that had them ended with the server.
         for t in &mut threads {
@@ -484,7 +480,7 @@ impl Hub {
         let Some(n) = self.reviews.get(session) else {
             return Ok(());
         };
-        let at = path(&self.s.home, session);
+        let at = notes_path(&self.s.home, session);
         let text = serde_json::to_vec(&n.threads).unwrap_or_default();
         if n.threads.is_empty() && !at.exists() {
             return Ok(());
@@ -530,7 +526,7 @@ impl Hub {
     /// The comments for a client that opens a session, if there are any.
     pub(crate) fn notes_for(&mut self, session: &str) -> Option<Event> {
         let known = self.reviews.contains_key(session);
-        if !known && !path(&self.s.home, session).exists() {
+        if !known && !notes_path(&self.s.home, session).exists() {
             return None;
         }
         let n = self.notes_of(session).ok()?;

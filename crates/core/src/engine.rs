@@ -260,6 +260,8 @@ struct Engine {
     subs: Vec<Sub>,
     /// Those that wait for a place, each with the session that asked for it.
     waiting_subs: Vec<(String, AgentSpec)>,
+    /// The sessions that were let go of, some of which are still being closed.
+    parting: HashSet<String>,
     /// What is wanted of other sessions right now.
     errands: Vec<AgentSpec>,
     wants: mpsc::UnboundedSender<Want>,
@@ -666,6 +668,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             jobs: HashMap::new(),
             subs: Vec::new(),
             waiting_subs: Vec::new(),
+            parting: HashSet::new(),
             errands: Vec::new(),
             wants,
             count: 0,

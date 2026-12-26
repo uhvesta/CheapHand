@@ -138,6 +138,27 @@ fn one_that_holds_others_asks_once_they_are_over() {
 }
 
 #[test]
+fn a_goal_that_is_done_doesnt_begin_again_once_its_pieces_are_put_away() {
+    let mut t = tree("a\n  b\n");
+    act(&mut t, "b", IntentChange::Agree);
+    let asked = |t: &Intents| t.get("a").unwrap().stage == Stage::NeedsYou;
+    assert!(asked(&t));
+    t.get_mut("b").unwrap().archived = true;
+    t.settle(3);
+    assert!(asked(&t) && next(&t).is_none());
+}
+
+#[test]
+fn without_words_it_is_a_draft_that_nobody_works_on() {
+    let mut t = tree("a\n");
+    t.get_mut("a").unwrap().stage = Stage::Working;
+    let text = String::new();
+    act(&mut t, "a", IntentChange::Text { text });
+    let a = t.get("a").unwrap();
+    assert!(a.draft && a.stage == Stage::Open);
+}
+
+#[test]
 fn what_is_noted_for_later_waits_as_a_draft_beside_it() {
     let mut t = tree("a\n  b\n  c\n");
     let n = |title: &str| NewIntent {

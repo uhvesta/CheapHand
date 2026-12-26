@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use cheaphand_core::{
-    Origin, edit_session, load_about, load_session, now_ms, put_beside, save_about,
-    sessions_beside, write_session,
+    Origin, drop_session, edit_session, load_about, load_session, now_ms, put_beside, save_about,
+    sessions_beside, write_session, write_whole,
 };
 use cheaphand_protocol::{AboutChange, Attachment, Intent, Intents, Stage, Standing, Step, Why};
 use serde::Deserialize;
@@ -68,6 +68,21 @@ struct Proposed {
     under: Option<usize>,
 }
 
+/// Why the todo tree couldn't be taken over.
+#[derive(Debug)]
+pub(super) enum Wrong {
+    /// Its file makes no sense.
+    Damaged(String),
+    /// Something can't be read or written now, which may be over the next time.
+    Now(io::Error),
+}
+
+impl From<io::Error> for Wrong {
+    fn from(e: io::Error) -> Self {
+        Self::Now(e)
+    }
+}
+
 pub(super) fn path(home: &Path) -> PathBuf {
     home.join("todo.json")
 }
@@ -75,19 +90,25 @@ pub(super) fn path(home: &Path) -> PathBuf {
 /// Puts the old file away once the new one is written.
 pub(super) fn put_away(home: &Path) {
     let _ = fs::rename(path(home), home.join("todo.json.old"));
+    let _ = fs::remove_file(taken(home));
+}
+
+/// Which sessions the items get, while they are taken over.
+fn taken(home: &Path) -> PathBuf {
+    home.join("todo.json.taken")
 }
 
 /// What there was in the todo tree, as intents.
 ///
 /// # Errors
-/// If its file can't be read.
-pub(super) fn taken_over(home: &Path) -> Result<Kept, String> {
+/// If its file can't be read, or a session for one can't be written. What was done until then is
+/// done again the next time.
+pub(super) fn taken_over(home: &Path) -> Result<Kept, Wrong> {
     let old: Old = match fs::read(path(home)) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string())?,
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| Wrong::Damaged(e.to_string()))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Kept::default()),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(e.into()),
     };
-    let wrong = |e: io::Error| format!("a session can't be written for it: {e}");
     let mut t = old.todo;
     with_proposals(&mut t);
     let mut plans: HashMap<u64, Vec<String>> = HashMap::new();
@@ -97,12 +118,10 @@ pub(super) fn taken_over(home: &Path) -> Result<Kept, String> {
             plans.entry(n).or_default().push(s.id);
         }
     }
-    let mut ids: HashMap<u64, String> = HashMap::new();
+    let ids = sessions_of(home, &t.items, &old.folders, &plans)?;
     for i in &t.items {
-        let folder = old.folders.get(&i.id);
         let plans = plans.remove(&i.id).unwrap_or_default();
-        let id = session_of(home, i, folder, plans).map_err(wrong)?;
-        ids.insert(i.id, id);
+        take_in(home, i, old.folders.get(&i.id), &ids[&i.id], plans)?;
     }
     let id = |n: u64| ids.get(&n).cloned().unwrap_or_default();
     let mut all = Vec::with_capacity(t.items.len());
@@ -128,7 +147,7 @@ pub(super) fn taken_over(home: &Path) -> Result<Kept, String> {
             // It said what it is about when it was attached.
             let _ = about.apply(c, now_ms(), |_| String::new());
         }
-        save_about(home, &id(i.id), &about).map_err(wrong)?;
+        save_about(home, &id(i.id), &about)?;
         all.push(Intent {
             id: id(i.id),
             text: i.outcome,
@@ -187,33 +206,75 @@ fn with_proposals(t: &mut Todo) {
     t.items.extend(new);
 }
 
-/// The session of an item: the one that works on it, or else its planning chat, or a new one. Other
-/// chats that it was planned in stand beside that.
-fn session_of(
+/// The session of each item: the one that works on it, or else its planning chat, or a new one. That
+/// is written down before anything else is done, so that no item gets two if this is cut off.
+fn sessions_of(
+    home: &Path,
+    items: &[Item],
+    folders: &BTreeMap<u64, PathBuf>,
+    plans: &HashMap<u64, Vec<String>>,
+) -> io::Result<HashMap<u64, String>> {
+    let known = fs::read(taken(home)).ok();
+    let mut ids: HashMap<u64, String> = known
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let mut new = Vec::new();
+    let mut all = || {
+        for i in items {
+            if ids
+                .get(&i.id)
+                .is_some_and(|id| load_session(home, id).is_some())
+            {
+                continue;
+            }
+            let works = load_session(home, &i.session).map(|s| s.id);
+            let plan = || plans.get(&i.id).and_then(|p| p.first().cloned());
+            let id = if let Some(id) = works.or_else(plan) {
+                id
+            } else {
+                let none = PathBuf::new();
+                let folder = folders.get(&i.id).unwrap_or(&none);
+                let id = write_session(home, &i.title, folder, HEARS)?;
+                new.push(id.clone());
+                id
+            };
+            ids.insert(i.id, id);
+        }
+        write_whole(&taken(home), &serde_json::to_string(&ids)?)
+    };
+    let done = all();
+    if done.is_err() {
+        for id in new {
+            let _ = drop_session(home, &id);
+        }
+    }
+    done.map(|()| ids)
+}
+
+/// Makes `id` the session of an item. The chats that it was planned in stand beside that.
+fn take_in(
     home: &Path,
     i: &Item,
     folder: Option<&PathBuf>,
+    id: &str,
     plans: Vec<String>,
-) -> io::Result<String> {
-    let mut plans = plans.into_iter();
-    let works = load_session(home, &i.session).map(|s| s.id);
-    let id = match works.or_else(|| plans.next()) {
-        Some(id) => id,
-        None => {
-            let none = PathBuf::new();
-            return write_session(home, &i.title, folder.unwrap_or(&none), HEARS);
-        }
-    };
-    edit_session(home, &id, |s| {
+) -> io::Result<()> {
+    let planned = plans.iter().any(|p| p == id);
+    edit_session(home, id, |s| {
         s.origin = Origin::default();
+        if planned {
+            // A planning chat was in the folder of the session that the item came from, and work is
+            // done in one of its own, which is made if there is none yet.
+            s.cwd = folder.cloned().unwrap_or_default();
+        }
         if !i.title.is_empty() {
             (s.title, s.named) = (i.title.clone(), true);
         }
     })?;
-    for p in plans {
-        put_beside(home, &p, &id)?;
+    for p in plans.iter().filter(|p| *p != id) {
+        put_beside(home, p, id)?;
     }
-    Ok(id)
+    Ok(())
 }
 
 /// The session that an item came from, if that is still there.
@@ -286,7 +347,10 @@ mod tests {
             load_session(home, &shop.id).unwrap().cwd,
             Path::new("/h/spaces/shop")
         );
-        assert!(!load_session(home, &plan).unwrap().origin.is_beside());
+        let plan = load_session(home, &plan).unwrap();
+        assert!(!plan.origin.is_beside());
+        // It is worked on in a folder of its own, and not where it was planned.
+        assert_eq!(plan.cwd, Path::new(""));
         // What was only proposed is a draft like others.
         assert_eq!((ship.text.as_str(), ship.draft), ("Parcels go out", true));
         assert_eq!(
@@ -313,5 +377,29 @@ mod tests {
             k.broken()
         );
         assert!(d.path().join("todo.json.damaged").exists());
+    }
+
+    #[test]
+    fn what_cant_be_written_now_is_taken_over_the_next_time() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        earlier(home);
+        let before = sessions_beside(home).len() + cheaphand_core::list_sessions(home).len();
+        fs::create_dir(taken(home)).unwrap();
+        let mut k = super::super::Keeper::load(home, Default::default());
+        assert!(k.broken().unwrap().contains("tried again"));
+        assert!(k.change(|_| Ok(())).is_err());
+        assert!(path(home).exists() && !home.join("intents.json").exists());
+        let after = sessions_beside(home).len() + cheaphand_core::list_sessions(home).len();
+        assert_eq!(before, after);
+
+        fs::remove_dir(taken(home)).unwrap();
+        // It was cut off once it was written down which sessions there are.
+        assert!(taken_over(home).is_ok());
+        let k = super::super::Keeper::load(home, Default::default());
+        let t = k.all();
+        assert_eq!(t.intents.iter().filter(|i| i.title == "Shop").count(), 1);
+        assert_eq!(cheaphand_core::list_sessions(home).len(), t.intents.len());
+        assert!(!path(home).exists() && !taken(home).exists());
     }
 }

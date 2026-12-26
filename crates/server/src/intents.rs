@@ -30,7 +30,7 @@ use crate::live::Live;
 use crate::tree;
 
 pub(crate) use keeper::Keeper;
-use keeper::{asks, at_work};
+use keeper::{asks, at_work, parent_of};
 use words::write_words;
 
 /// What the agent of a session hears first that was made with an intent.
@@ -102,6 +102,18 @@ fn put_under(home: &Path, id: &str, parent: &str) -> std::io::Result<()> {
         ..load_about(home, id)
     };
     save_about(home, id, &about)
+}
+
+/// Why nothing is done in this one now.
+fn held(t: &Intents, id: &str) -> Option<String> {
+    if t.of(id)?.draft {
+        return Some("It is a draft. Say what done means, and mark it as ready.".to_owned());
+    }
+    let above = t.held_by(id)?;
+    Some(format!(
+        "\"{}\" above it isn't ready, so nothing in it starts.",
+        above.title
+    ))
 }
 
 impl Hub {
@@ -211,14 +223,10 @@ impl Hub {
         if at_work(i) {
             return Err(RpcError::failed("An agent is at it already."));
         }
-        let why = if i.draft {
-            "It is a draft. Say what done means, and mark it as ready."
-        } else if let Some(h) = t.held_by(id) {
-            return Err(RpcError::failed(format!(
-                "\"{}\" above it isn't ready, so nothing in it starts.",
-                h.title
-            )));
-        } else if t.holds_others(id) {
+        if let Some(why) = held(t, id) {
+            return Err(RpcError::failed(why));
+        }
+        let why = if t.holds_others(id) {
             "It is done by doing what stands under it."
         } else if i.is_over() {
             "It is over. Open it again first."
@@ -248,6 +256,7 @@ impl Hub {
         self.intents.nudged.remove(id);
         self.intents.said.remove(id);
         self.intents.wrong.remove(id);
+        self.intents.only_asked.remove(id);
         self.intents.set(id, Stage::Working, None);
         self.write_intent(id);
         self.say_in(id, says);
@@ -302,15 +311,7 @@ impl Hub {
     pub(crate) fn before_message(&mut self, session: &str) {
         if self.intents.all().of(session).is_some() {
             self.write_intent(session);
-            // Its user has something to do with it now.
-            if self.intents.all().of(session).is_some_and(|i| i.laid) {
-                let _ = self.intents.change(|t| {
-                    if let Some(i) = t.get_mut(session) {
-                        i.laid = false;
-                    }
-                    Ok(())
-                });
-            }
+            self.is_minded(session);
         }
         if self.intents.is_news_to(session) {
             let under = self.intents.all().words_under(session);
@@ -322,6 +323,18 @@ impl Hub {
                 )
             };
             self.hears(session, text);
+        }
+    }
+
+    /// Its user has something to do with it now, so it isn't only laid out any more.
+    pub(crate) fn is_minded(&mut self, session: &str) {
+        if self.intents.all().of(session).is_some_and(|i| i.laid) {
+            let _ = self.intents.change(|t| {
+                if let Some(i) = t.get_mut(session) {
+                    i.laid = false;
+                }
+                Ok(())
+            });
         }
     }
 
@@ -338,6 +351,11 @@ impl Hub {
             on.map(|i| i.id.clone()).collect()
         };
         let before = at(self.intents.all());
+        if matches!(c, IntentChange::NotYet { .. })
+            && let Some(why) = held(self.intents.all(), id)
+        {
+            return Err(RpcError::failed(why));
+        }
         match &c {
             IntentChange::Move { parent, .. } => self.move_session(id, parent)?,
             IntentChange::Title { text } => self.rename(id, text),
@@ -444,6 +462,7 @@ impl Hub {
             let _ = self.intents.change(|t| {
                 if let Some(i) = t.get_mut(session) {
                     title.clone_into(&mut i.title);
+                    i.laid = false;
                 }
                 Ok(())
             });
@@ -461,9 +480,13 @@ impl Hub {
                 Ok(text) => text,
                 Err(why) => why,
             };
-            if let Some(l) = self.live.get(session) {
-                let _ = l.words.send(Word::Came { text });
-            }
+            // For one that works for another here, the agent of that hears it.
+            let up = self.above(session).pop();
+            let text = match &up {
+                Some(_) => format!("What `{}` laid out: {text}", self.title_of(session)),
+                None => text,
+            };
+            self.tell(up.as_deref().unwrap_or(session), Word::Came { text });
         }
     }
 
@@ -547,6 +570,21 @@ impl Hub {
             return Err(RpcError::failed(
                 "Nothing was laid out here that could be taken back.",
             ));
+        }
+        // One that is open, or that something else stands under, stays too.
+        let holds: Vec<_> = list_sessions(&self.s.home)
+            .iter()
+            .map(|s| parent_of(&self.s.home, &s.id))
+            .collect();
+        let open = |id: &str| self.live.contains_key(id);
+        let kept = |id: &&String| {
+            let t = self.intents.all();
+            let own = t.under(id).filter(|i| !i.plain).count();
+            open(id) || holds.iter().filter(|h| h == id).count() > own
+        };
+        let kept: Vec<_> = lot.added.iter().filter(kept).cloned().collect();
+        for id in kept {
+            self.is_minded(&id);
         }
         let mut done = Default::default();
         let took = self.intents.change(|t| {
@@ -632,6 +670,10 @@ impl Hub {
     /// Goes on with those whose sessions were just closing.
     pub(crate) fn take_up_later(&mut self) {
         for (id, says) in std::mem::take(&mut self.intents.later) {
+            // Its user may have taken it back meanwhile.
+            if !self.intents.all().of(&id).is_some_and(at_work) {
+                continue;
+            }
             if let Err(e) = self.take_up(&id, says) {
                 self.stand_still(&id, WhyKind::Failed, e.message);
             }
@@ -797,6 +839,7 @@ impl Hub {
         };
         let (over, waited, draft) = (i.is_over(), asks(i.why.as_ref()), i.draft);
         let was_at_work = at_work(i);
+        let untouched = i.stage == Stage::Open && i.steps.is_empty();
         let did = i.why.as_ref().filter(|w| w.kind == WhyKind::SaysDone);
         let did = did.map(|w| w.text.clone());
         match &h.event {
@@ -807,6 +850,8 @@ impl Hub {
                     self.intents.nudged.insert(id.to_owned());
                     if let Some(did) = did {
                         self.intents.said.insert(id.to_owned(), did);
+                    } else if untouched {
+                        self.intents.only_asked.insert(id.to_owned());
                     }
                     self.intents.set(id, Stage::Working, None);
                 }
@@ -857,6 +902,7 @@ impl Hub {
 
     /// The turn of an item's agent ended.
     fn turn_over(&mut self, id: &str, aborted: bool) {
+        let only_asked = self.intents.only_asked.remove(id);
         if let Some(text) = self.intents.said.remove(id) {
             return self.stand_still(id, WhyKind::SaysDone, text);
         }
@@ -880,6 +926,16 @@ impl Hub {
             return self.say_in(id, NUDGE.to_owned());
         }
         let last = self.intents.last.remove(id).unwrap_or_default();
+        if only_asked
+            && self
+                .intents
+                .all()
+                .of(id)
+                .is_some_and(|i| i.steps.is_empty())
+        {
+            // Its turn is still to come.
+            return self.intents.set(id, Stage::Open, None);
+        }
         self.stand_still(id, WhyKind::Stopped, last);
     }
 
@@ -915,6 +971,9 @@ impl Hub {
 
     /// Something under one of them came or went.
     pub(crate) fn settle_intents(&mut self) {
+        if self.intents.broken().is_some() {
+            return;
+        }
         let _ = self.intents.change(|t| {
             t.settle(now_ms());
             Ok(())

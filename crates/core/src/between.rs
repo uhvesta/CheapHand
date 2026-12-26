@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{AgentMode, Permissions, Rule};
+use cheaphand_protocol::{AgentMode, Permissions, Rule, Verdict};
 use serde_json::Value;
 
 use crate::store::{SessionInfo, list_sessions, session_dir};
@@ -27,6 +27,14 @@ pub struct Errand {
     pub rules: Vec<Rule>,
     /// In place of all that: how far it is with its own intent, as the model wrote it.
     pub progress: Option<Value>,
+}
+
+impl Errand {
+    /// Those of the rules that go with it which say `v`.
+    pub fn rules_that(&self, v: Verdict) -> Vec<String> {
+        let fits = self.rules.iter().filter(|r| r.verdict == v);
+        fits.map(|r| r.rule.clone()).collect()
+    }
 }
 
 /// What a session's engine has for whoever runs it.

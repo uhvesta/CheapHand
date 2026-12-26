@@ -98,6 +98,7 @@ impl Engine {
     /// that failed before it said anything is forgotten.
     pub(super) fn part_with(&mut self, s: &Sub) {
         let who = s.core.session.clone();
+        self.parting.insert(who.clone());
         self.rest(&who);
         self.keep_sub(s);
         let (empty, busy) = (s.failed && !s.said, s.core.busy);
@@ -124,6 +125,8 @@ impl Engine {
     pub(super) fn release(&mut self, session: String) {
         match self.subs.iter_mut().find(|s| s.core.session == session) {
             Some(s) => s.leaves = true,
+            // It is told once that is over.
+            None if self.parting.contains(&session) => {}
             None => drop(self.wants.send(Want::Gone { session })),
         }
     }

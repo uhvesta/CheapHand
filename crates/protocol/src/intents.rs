@@ -382,12 +382,16 @@ impl Intents {
     /// What an agent takes next: the first from the top that may start.
     pub fn next(&self) -> Option<&Intent> {
         let rows = self.rows().into_iter();
-        rows.map(|r| r.0).find(|i| self.may_start(&i.id))
+        let mut open = rows
+            .map(|r| r.0)
+            .filter(|i| i.stage == Stage::Open && !i.draft && !i.plain && !i.archived);
+        open.find(|i| self.may_start(&i.id))
     }
 
     /// How many may start.
     pub fn ready(&self) -> usize {
-        let on = |i: &&Intent| self.may_start(&i.id);
+        let open = |i: &&Intent| i.stage == Stage::Open && !i.draft && !i.plain && !i.archived;
+        let on = |i: &&Intent| open(i) && self.may_start(&i.id);
         self.intents.iter().filter(on).count()
     }
 
@@ -487,7 +491,12 @@ impl Intents {
             IntentChange::Text { text } => {
                 let text = words(&text)?;
                 let i = self.get_mut(id).ok_or(GONE)?;
-                i.draft |= text.is_empty();
+                if text.is_empty() {
+                    i.draft = true;
+                    if !i.is_over() {
+                        (i.stage, i.why) = (Stage::Open, None);
+                    }
+                }
                 i.text = text;
             }
             IntentChange::Ready { under } => {
@@ -560,6 +569,8 @@ impl Intents {
             }
         }
         for i in self.intents.iter_mut().filter(|i| !i.plain) {
+            // With nothing left under it, it is still asked for: what was done there is done.
+            let none = !over.contains_key(&i.id);
             let over = over.get(&i.id).copied().unwrap_or(false);
             let asked = i.why.as_ref().is_some_and(|w| w.kind == WhyKind::AllDone);
             if over && i.stage == Stage::Open && !i.draft && !i.archived {
@@ -569,7 +580,7 @@ impl Intents {
                     at: now,
                     ..Why::default()
                 });
-            } else if asked && !over {
+            } else if asked && !over && !none {
                 (i.stage, i.why) = (Stage::Open, None);
             }
         }
