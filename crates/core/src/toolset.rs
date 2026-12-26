@@ -16,6 +16,8 @@ pub(crate) enum Doer {
     Bash,
     Agent,
     Ask,
+    /// It says how the item of the todo tree stands that the session works on.
+    Todo,
     File,
     Custom(Arc<CustomTool>),
 }
@@ -85,6 +87,11 @@ impl Toolset {
         }
     }
 
+    /// Whatever the profile says, since the work can't be handed in without it.
+    pub fn add_todo(&mut self) {
+        self.add("todo", Doer::Todo);
+    }
+
     pub fn doer(&self, name: &str) -> Option<&Doer> {
         self.own.iter().find(|(n, _)| n == name).map(|(_, d)| d)
     }
@@ -139,6 +146,7 @@ impl Toolset {
                 (_, Doer::Bash) => "run commands, such as ls, rg, git and the tests".to_owned(),
                 (_, Doer::Agent) => "hand a separate task to a sub-agent".to_owned(),
                 (_, Doer::Ask) => "ask the user something that is theirs to decide".to_owned(),
+                (_, Doer::Todo) => "say how your item of the todo list stands".to_owned(),
                 ("read", _) => "see what is in a file, or look at a picture".to_owned(),
                 ("edit", _) => "replace exact text in a file".to_owned(),
                 _ => "make a new file, or replace all of one".to_owned(),
@@ -188,6 +196,15 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             json!({"question": text(), "choices": {"type": "array", "items": text()}}),
             &["question"],
         ),
+        (_, Doer::Todo) => {
+            let step = json!({"type": "object", "properties": {"text": text(), "done": {"type": "boolean"}}});
+            let new = json!({"type": "object", "properties": {"title": text(), "done_when": text(), "notes": text()}});
+            (
+                prompt::TODO,
+                json!({"steps": {"type": "array", "items": step}, "link": text(), "follow_up": new, "done": text()}),
+                &[],
+            )
+        }
         ("read", _) => (
             prompt::READ,
             json!({"path": text(), "offset": number("the first line, from 1"), "limit": number("how many lines")}),

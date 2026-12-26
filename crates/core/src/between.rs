@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{AgentMode, Permissions, Rule};
+use cheaphand_protocol::{AgentMode, Permissions, Rule, TodoNew, TodoStep};
+use serde_json::Value;
 
+use crate::json::Json;
 use crate::store::{SessionInfo, list_sessions, session_dir};
 use crate::text::{cut, one_line};
 
@@ -24,6 +26,62 @@ pub struct Errand {
     pub permissions: Permissions,
     /// The rules of the session that asks which let less happen.
     pub rules: Vec<Rule>,
+    /// It is about the item of the todo tree that the session works on, and not about another
+    /// session.
+    pub todo: Option<TodoCall>,
+}
+
+/// What an agent says of the item that it works on. More than this it can't do to the todo tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TodoCall {
+    /// All of its steps, as they are now.
+    pub steps: Option<Vec<TodoStep>>,
+    pub links: Vec<String>,
+    pub follow_up: Option<TodoNew>,
+    /// It says that the item is done, and how it knows.
+    pub done: Option<String>,
+}
+
+impl TodoCall {
+    pub(crate) fn read(args: &Value) -> Result<Self, String> {
+        let step = |v: &Value| match v {
+            Value::String(s) => TodoStep {
+                text: s.clone(),
+                done: false,
+            },
+            _ => TodoStep {
+                text: v.text("text").to_owned(),
+                done: v.flag("done"),
+            },
+        };
+        let steps = args.get("steps").and_then(Value::as_array).map(|all| {
+            let all = all.iter().map(step);
+            all.filter(|s| !s.text.trim().is_empty()).collect()
+        });
+        let link = args.text("link").trim();
+        let f = args.at("follow_up");
+        let title = match f {
+            Value::String(s) => s.as_str(),
+            _ => f.text("title"),
+        };
+        let follow_up = (!title.trim().is_empty()).then(|| TodoNew {
+            title: one_line(title),
+            done_when: f.text("done_when").trim().to_owned(),
+            notes: f.text("notes").trim().to_owned(),
+            ..TodoNew::default()
+        });
+        let done = args.text("done").trim();
+        let c = Self {
+            steps,
+            links: { link.split_whitespace() }.map(str::to_owned).collect(),
+            follow_up,
+            done: (!done.is_empty()).then(|| done.to_owned()),
+        };
+        if c == Self::default() {
+            return Err("todo: say one of steps, link, follow_up or done".to_owned());
+        }
+        Ok(c)
+    }
 }
 
 /// What a session hears from others.
@@ -121,8 +179,38 @@ pub fn conversation_path(home: &Path, id: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::store::save_session;
+
+    #[test]
+    fn what_an_agent_says_of_its_item() {
+        let read = |v| TodoCall::read(&v);
+        for nothing in [json!({}), json!({"done": " "}), json!({"follow_up": {}})] {
+            assert!(read(nothing).is_err());
+        }
+        let c = read(json!({
+            "steps": ["look", {"text": "fix", "done": true}, " "],
+            "link": "https://a.b/1",
+            "follow_up": {"title": "Later\nit", "done_when": "x"},
+            "mark": "ready",
+        }));
+        let c = c.unwrap();
+        let steps: Vec<_> = { c.steps.unwrap().into_iter() }
+            .map(|s| (s.text, s.done))
+            .collect();
+        assert_eq!(
+            steps,
+            [("look".to_owned(), false), ("fix".to_owned(), true)]
+        );
+        assert_eq!(c.links, ["https://a.b/1"]);
+        let f = c.follow_up.unwrap();
+        assert_eq!((f.title.as_str(), f.done_when.as_str()), ("Later it", "x"));
+        let one = read(json!({"follow_up": "Only a title"})).unwrap();
+        assert_eq!(one.follow_up.unwrap().title, "Only a title");
+        assert_eq!(read(json!({"steps": []})).unwrap().steps, Some(Vec::new()));
+    }
 
     #[test]
     fn a_message_from_another_session_is_known_again() {

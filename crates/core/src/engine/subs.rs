@@ -56,6 +56,9 @@ impl Engine {
             let text = "The credits for this are used up.".to_owned();
             return self.refuse_sub(parent, &spec, text).await;
         }
+        if spec.todo.is_some() && parent == self.core.session {
+            return self.reach(spec);
+        }
         if !spec.session.is_empty() {
             if parent != self.core.session || !self.core.opts.sessions {
                 let text = "Only a sub-agent can be started here.".to_owned();
@@ -82,6 +85,7 @@ impl Engine {
             agents: nests,
             questions: false,
             sessions: false,
+            todo: false,
             child: true,
             shared_tokens: Vec::new(),
             ..self.core.opts.clone()

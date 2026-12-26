@@ -21,6 +21,8 @@ pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a 
 
 pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
 
+pub(crate) const TODO: &str = "Say how your item of the user's todo list stands. steps: all of your steps, each time one changes. link: an address that belongs to it, such as a pull request. follow_up: something for later that you came across and that isn't needed now; it is written down and you don't do it. done: what you did and how you checked it, once it is done as asked; the user looks at it, so end your turn then.";
+
 pub(crate) const READ: &str = "Read a file: its text, or a picture to look at. Of a long file you get the first lines and are told how to go on.";
 
 pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file once, as it is there, with enough of the lines around it to be the only one. All are looked for in the file as it was before this call.";

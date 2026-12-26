@@ -14,6 +14,7 @@ impl Engine {
         let less =
             |r: &cheaphand_protocol::Rule| r.keep == Keep::Session && r.verdict != Verdict::Allow;
         let e = Errand {
+            todo: spec.todo.clone(),
             call: spec.call.clone(),
             to: Some(&spec.session)
                 .filter(|s| *s != "new")

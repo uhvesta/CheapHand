@@ -109,6 +109,8 @@ pub struct Start {
     /// with that. Such a session is worth keeping though nothing was said in it.
     pub title: String,
     pub hears: String,
+    /// It is the chat of an item in the todo tree, whose agent says how that stands.
+    pub todo: bool,
     /// `side` or `intent` for a chat beside the session `maker`. One that is resumed knows.
     pub side: String,
 }
@@ -409,6 +411,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         builtins: c.tools.clone(),
         agents: c.agents,
         sessions: s.sessions,
+        todo: s.todo && !beside,
         questions: c.questions && !s.unattended,
         child: false,
         own_provider: provider.is_some(),
