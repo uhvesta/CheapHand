@@ -100,7 +100,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
 | Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
-| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
+| `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer. Only the word yes or ok by itself is a yes |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
