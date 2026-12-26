@@ -200,5 +200,5 @@ fn an_intent_is_read_by_its_parts() {
         text: text.into(),
         ..Intent::default()
     };
-    assert_eq!(i.in_a_line(), format!("Done when: {}", line(done)));
+    assert_eq!(i.in_a_line(), format!("Done when: {}", title_line(done)));
 }

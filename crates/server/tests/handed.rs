@@ -7,7 +7,7 @@ use cheaphand_client::{Client, Events, connect};
 use cheaphand_core::{SessionInfo, list_sessions, sends_of};
 use cheaphand_protocol::{
     Command, Decision, Event, Happened, Keep, OpenSession, Opened, Permissions, SessionEntry,
-    Standing,
+    Standing, Verdict,
 };
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Say, Script, World, bash, call, says};
@@ -464,4 +464,104 @@ async fn the_end_of_the_one_above_stops_it_and_it_can_go_on() {
         "{last}"
     );
     assert_eq!(of_task(&w, "Count.").permissions, Some(Permissions::All));
+}
+
+#[tokio::test]
+async fn what_the_user_said_to_it_waits_there_when_the_one_above_ends() {
+    let w = world!(
+        Script::new([hand_on("Count."), says("I was stopped.")])
+            .when(CHILD, [bash("echo 7; sleep 20"), says("In blue it is.")])
+    );
+    serve(&w);
+    let mut f = front(&w).await;
+    let main = f.new_session(&w).await;
+    f.say(&main, "split it").await;
+    f.until(&main, |h| matches!(h.event, Event::ToolOutput { .. }))
+        .await;
+    let child = of_task(&w, "Count.").id;
+    f.open(&w, &child).await;
+    f.say(&child, "count in blue").await;
+    f.own(
+        &child,
+        |e| matches!(e, Event::User { text } if text == "count in blue"),
+    )
+    .await;
+    // The record says so already, should the server be killed.
+    let waits = || of_task(&w, "Count.").owed.waits;
+    for _ in 0..300 {
+        if !waits().is_empty() {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(waits(), ["count in blue"]);
+    f.client.close(&main).await.unwrap();
+    f.own(&child, |e| matches!(e, Event::Stopped)).await;
+    f.open(&w, &child).await;
+    f.own(
+        &child,
+        |e| matches!(e, Event::Queue { list, held: true } if list[0].text == "count in blue"),
+    )
+    .await;
+    f.turn(&child, "go on").await;
+    let heard = w.model.last("user", None);
+    assert!(heard.contains("count in blue\ngo on"), "{heard}");
+    assert!(waits().is_empty());
+}
+
+#[tokio::test]
+async fn one_that_never_began_can_be_opened() {
+    let w = world!(Script::new([hand_on("Count."), says("Seven.")]));
+    serve(&w);
+    let mut f = front(&w).await;
+    let main = f.new_session(&w).await;
+    f.say(&main, "split it").await;
+    f.own(&main, |e| matches!(e, Event::Child { .. })).await;
+    // It is still being opened.
+    let child = of_task(&w, "Count.").id;
+    f.open(&w, &child).await;
+    f.client.close(&main).await.unwrap();
+    f.own(&child, |e| matches!(e, Event::Stopped)).await;
+    assert!(!of_task(&w, "Count.").hears.is_empty());
+    f.open(&w, &child).await;
+    f.own(&child, |e| matches!(e, Event::Ready { .. })).await;
+    f.turn(&child, "go on").await;
+    let heard = w.model.last("user", None);
+    assert!(
+        heard.contains("Count.\ngo on") && heard.contains("handed off by another session"),
+        "{heard}"
+    );
+}
+
+#[tokio::test]
+async fn what_is_forbidden_later_is_so_in_what_was_handed_off() {
+    let w = world!(
+        Script::new([hand_on("Count."), says("Done.")])
+            .when("count again", [bash("touch counted"), says("I tried.")])
+            .when(CHILD, [says("Counted.")])
+    );
+    serve(&w);
+    let mut f = front(&w).await;
+    let main = f.new_session(&w).await;
+    f.turn(&main, "split it").await;
+    let child = of_task(&w, "Count.").id;
+    // It goes its own way from here on.
+    f.open(&w, &child).await;
+    f.own(&child, |e| matches!(e, Event::Ready { .. })).await;
+    f.client.close(&child).await.unwrap();
+    f.own(&child, |e| matches!(e, Event::Stopped)).await;
+    let forbid = Command::Rule {
+        verdict: Verdict::Deny,
+        rule: "bash(touch:*)".into(),
+        keep: Keep::Session,
+        remove: false,
+    };
+    f.client.command(&main, &forbid).await.unwrap();
+    f.own(&main, |e| matches!(e, Event::Rules { .. })).await;
+    f.client.close(&main).await.unwrap();
+    f.own(&main, |e| matches!(e, Event::Stopped)).await;
+    f.open(&w, &child).await;
+    f.turn(&child, "count again").await;
+    assert!(w.model.last("tool", None).contains("touch"));
+    assert!(!w.path("work/counted").exists());
 }

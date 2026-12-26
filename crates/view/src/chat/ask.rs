@@ -325,8 +325,12 @@ impl Chat {
         {
             return;
         }
-        // A list that nobody asked for is no news.
-        if answer.is_err() && matches!(ask, Ask::Beside { show: false, .. }) {
+        // Nor is a list that nobody asked for, or the end of a session that nothing more is wanted of.
+        let unasked = matches!(
+            ask,
+            Ask::Beside { show: false, .. } | Ask::Pair { on: false, .. }
+        );
+        if answer.is_err() && unasked {
             return;
         }
         // An older server can't look into the conversations, and the names are there all the same.
@@ -632,6 +636,8 @@ pub(super) fn origin_of(s: &SessionEntry) -> String {
         _ if s.left => format!("before a rewind, {ago}"),
         "" => ago,
         "rewind" => format!("rewound, {ago}{before}"),
+        "handed" => format!("handed off by an agent, {ago}"),
+        "agent" => format!("begun by an agent, {ago}"),
         _ => format!("fork, {ago}{before}"),
     }
 }

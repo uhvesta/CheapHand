@@ -38,7 +38,7 @@ pub use event::{
 pub use form::{Field, FieldKind, Filled, Reaction};
 pub use intents::{
     Intent, IntentChange, Intents, Laid, Lot, NewIntent, Stage, Step, StepState, Waiting, Why,
-    WhyKind, parts_of,
+    WhyKind, parts_of, title_line,
 };
 pub use kinds::{KindView, KindsView, ToolView};
 pub use modes::{AgentMode, GoalState, IntentState, NoSuchMode, Permissions, Verdict};

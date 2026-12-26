@@ -958,7 +958,7 @@ impl App {
                 }
             }
         }
-        for w in self.tree.wants(&mut self.both.main) {
+        for w in self.tree.wants(&mut self.both) {
             match w {
                 Want::Ask(to) => self.plan(to),
                 Want::Say(text, false) => self.both.main.chat.flash(text),

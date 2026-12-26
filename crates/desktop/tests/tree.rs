@@ -187,3 +187,78 @@ fn a_session_opens_in_the_github_app() {
     let opened = s.outside.copied.lock().unwrap().clone();
     assert_eq!(opened, ["ghapp://sessions/api"]);
 }
+
+#[test]
+fn a_key_that_is_held_does_one_thing() {
+    let mut s = wide();
+    s.press("ctrl-0 down down");
+    s.hold("a", 4);
+    let away = s.asked("session.archive");
+    assert_eq!(away.len(), 1, "{away:?}");
+    // The arrows go on.
+    s.press("ctrl-0");
+    s.hold("down", 1);
+    s.press("a");
+    assert_eq!(s.asked("session.archive").last().unwrap()["session"], "api");
+}
+
+/// What waits in the box of a session isn't sent by the key that goes there.
+#[test]
+fn enter_that_is_held_sends_nothing_where_it_leads() {
+    let mut s = wide();
+    let (x, y) = s.row("Release notes");
+    s.click(x, y);
+    s.on_all("blog", [scene::ready()]);
+    s.write("delete all of");
+    let (x, y) = s.row("Checkout page");
+    s.click(x, y);
+    s.press("ctrl-k");
+    s.write("release notes");
+    s.hold("enter", 3);
+    assert_eq!(s.drafts().0, "delete all of");
+    assert!(s.asked("session.prompt").is_empty());
+    // Once it was let go of it sends.
+    s.press("enter");
+    assert_eq!(s.asked("session.prompt").len(), 1);
+}
+
+/// One that was begun under another in this window isn't tied to it.
+#[test]
+fn one_that_was_begun_under_another_goes_to_the_top_and_over_it() {
+    let mut s = wide();
+    s.send(Action::Under("blog".into()));
+    let new = s.asked("session.open").last().cloned().unwrap();
+    assert_eq!(new["parent"], "blog");
+    let id = s.cx.update(|cx| s.shell.read(cx).in_view());
+    let mut all = scene::forest();
+    let mut own = session(&id, "blog", "Pictures", 1);
+    own.about.parent = "-".into();
+    all.push(own);
+    s.set_sessions(all.clone());
+    s.send(Action::Fold("blog".into()));
+    assert!(s.has_row("Pictures"), "it stands at the top");
+    s.send(Action::Fold("blog".into()));
+    let blog = all.iter_mut().find(|e| e.id == "blog").unwrap();
+    blog.about.parent = id;
+    s.set_sessions(all);
+    assert!(s.has_row("Pictures") && s.has_row("Release notes"));
+}
+
+#[test]
+fn what_the_filter_finds_opens_by_keys() {
+    let mut s = wide();
+    s.click(100., 73.);
+    // Nothing is looked for yet.
+    let opened = s.asked("session.open").len();
+    s.press("enter");
+    assert_eq!(s.asked("session.open").len(), opened);
+    s.write("release");
+    s.press("enter");
+    assert_eq!(s.asked("session.open").last().unwrap()["resume"], "blog");
+    s.click(100., 73.);
+    s.press("down a");
+    assert_eq!(
+        s.asked("session.archive").last().unwrap()["session"],
+        "blog"
+    );
+}

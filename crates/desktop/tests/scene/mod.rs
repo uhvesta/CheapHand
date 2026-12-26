@@ -22,9 +22,10 @@ use cheaphand_protocol::{
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyUpEvent, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, PlatformTextSystem, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, point,
+    px, size,
 };
 use image::RgbaImage;
 use serde_json::{Value, json};
@@ -365,7 +366,10 @@ impl Server for Seen {
     fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
         whole(&self.sent).push((machine.to_owned(), method.to_owned()));
         let why = whole(&self.refuses).clone();
-        let answer = if method == "intents.change" {
+        let refuses = method.starts_with("notes.") || method == "intents.change";
+        let answer = if refuses && !why.is_empty() {
+            Err(why)
+        } else if method == "intents.change" {
             let change = serde_json::from_value(params["change"].clone()).unwrap();
             let id = params["session"].as_str().unwrap().to_owned();
             let mut all = whole(&self.0.intents);
@@ -373,8 +377,6 @@ impl Server for Seen {
                 all.inbox.retain(|w| w.session != id);
             }
             all.change(&id, change, NOW).map(|()| json!({}))
-        } else if method.starts_with("notes.") && !why.is_empty() {
-            Err(why)
         } else {
             let mut v = self.0.answer(method, &params);
             if method == "session.list"
@@ -833,6 +835,26 @@ impl Scene {
             self.input(PlatformInput::KeyUp(up));
             self.draw();
         }
+    }
+
+    /// Holds a key down until it came `times` more.
+    pub fn hold(&mut self, key: &'static str, times: usize) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        let key_char = (key.len() == 1).then(|| key.to_owned());
+        let keystroke = Keystroke {
+            key_char,
+            ..keystroke
+        };
+        for n in 0..=times {
+            self.input(PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: n > 0,
+                prefer_character_input: false,
+            }));
+            self.draw();
+        }
+        self.input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+        self.draw();
     }
 
     pub fn write(&mut self, text: &str) {

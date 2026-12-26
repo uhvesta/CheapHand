@@ -97,6 +97,12 @@ impl Chat {
         parts.join(" and ")
     }
 
+    /// The same once the turn is over and agents go on. Then it stands for what the session does.
+    pub fn still_at_work(&self) -> Option<String> {
+        let rests = !self.busy && !self.compacting && self.questions.is_empty();
+        (rests && self.agents_at_work() > 0).then(|| format!("{} still at work", self.work_line()))
+    }
+
     fn so_long(&self, since: u64) -> String {
         match self.now.saturating_sub(since) / 1000 {
             s if since > 0 && s > 0 => so_long(s),

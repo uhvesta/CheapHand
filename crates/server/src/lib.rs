@@ -25,7 +25,7 @@ use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cheaphand_core::{
     Env, end_leftovers, keep_all_out, make_home, own_env, sweep_moves, sweep_output,
@@ -128,6 +128,29 @@ async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
     Ok(Port { listener, token })
 }
 
+/// Waits for the lock of a server that is on its way out, and `Err(None)` says that it stays. A
+/// server that just stopped can also have a command starting, whose process holds it for a moment.
+///
+/// It stands in line for it rather than looking now and then: a window of an earlier version starts
+/// its own server again as soon as that is gone, and nobody could come to a newer one.
+async fn its_turn(lock: File) -> Result<File, Option<io::Error>> {
+    match lock.try_lock() {
+        Ok(()) => return Ok(lock),
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(e)) => return Err(Some(e)),
+    }
+    let (tell, got) = tokio::sync::oneshot::channel();
+    // If it stays, this one waits until the program ends.
+    std::thread::spawn(move || {
+        let r = lock.lock();
+        let _ = tell.send(r.map(|()| lock));
+    });
+    match tokio::time::timeout(STILL_HELD, got).await {
+        Ok(Ok(r)) => r.map_err(Some),
+        _ => Err(None),
+    }
+}
+
 /// Files that clients sent stay for this long.
 const RECEIVED_STAYS: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long a lock may outlast its server.
@@ -163,20 +186,9 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
         let _ = setsid();
     }
     let path = s.home.join("server.lock");
-    let lock = File::create(&path).map_err(at(&path))?;
-    // A server that just stopped can have a command starting, whose process holds the lock too for
-    // a moment.
-    let since = Instant::now();
-    loop {
-        match lock.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) if since.elapsed() < STILL_HELD => {
-                tokio::time::sleep(Duration::from_millis(20)).await
-            }
-            Err(TryLockError::WouldBlock) => return Err(ServeError::Running),
-            Err(TryLockError::Error(e)) => return Err(at(&path)(e)),
-        }
-    }
+    let lock = its_turn(File::create(&path).map_err(at(&path))?)
+        .await
+        .map_err(|e| e.map_or(ServeError::Running, at(&path)))?;
     end_leftovers(&s.home);
     let path = socket_path(&s.home);
     match fs::remove_file(&path) {
@@ -227,4 +239,30 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     sweeps.abort();
     drop(lock);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An open window of an earlier version starts its own server as soon as the last one is gone.
+    #[tokio::test]
+    async fn the_server_that_waited_comes_before_one_that_starts_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = || File::create(dir.path().join("server.lock")).unwrap();
+        for _ in 0..5 {
+            let old = file();
+            old.lock().unwrap();
+            let next = tokio::spawn(its_turn(file()));
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            drop(old);
+            // A program starts no faster than that.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            assert!(file().try_lock().is_err());
+            next.await.unwrap().unwrap();
+        }
+        let stays = file();
+        stays.lock().unwrap();
+        assert!(matches!(its_turn(file()).await, Err(None)));
+    }
 }

@@ -2,6 +2,7 @@
 //! that handed it off it shares that one's engine and runtime. After that it stays as it is, and an
 //! engine of its own can go on with it.
 
+use std::path::Path;
 use std::time::Duration;
 
 use cheaphand_protocol::{Event, Happened};
@@ -11,7 +12,12 @@ use super::subs::Sub;
 use super::{Engine, SLOW};
 use crate::between::Want;
 use crate::core::Core;
-use crate::store::{HANDED, Origin, SessionInfo, forget_session, now_ms, save_session};
+use crate::store::{
+    HANDED, Origin, SessionInfo, forget_session, load_about, load_session, now_ms, save_session,
+};
+
+/// What the agent of a session hears first that ended before its conversation began.
+const NOT_BEGUN: &str = "This was handed off by another session, which ended before anything was done here. The user goes on with it.";
 
 /// How long a turn that is stopped may take to end before its session is closed all the same.
 const LAST_STEP: Duration = Duration::from_secs(2);
@@ -34,6 +40,21 @@ pub(super) fn record_of(core: &Core) -> SessionInfo {
         profile: core.profile_name().to_owned(),
         ..SessionInfo::default()
     }
+}
+
+/// Those that handed off a session that came about like this, the nearest first.
+pub(super) fn makers(home: &Path, origin: &Origin) -> Vec<SessionInfo> {
+    let mut out: Vec<SessionInfo> = Vec::new();
+    let mut at = Some(origin.clone());
+    while let Some(o) = at.take_if(|o| o.how == HANDED) {
+        let up = load_session(home, &o.from);
+        // Damaged records could go round.
+        if let Some(up) = up.filter(|up| out.iter().all(|s| s.id != up.id)) {
+            at = Some(up.origin.clone());
+            out.push(up);
+        }
+    }
+    out
 }
 
 impl Engine {
@@ -64,6 +85,12 @@ impl Engine {
                 done: s.done,
                 ..Origin::default()
             },
+            owed: s.core.owed(),
+            // Without a conversation in the runtime there is none to resume.
+            hears: match s.core.ready {
+                true => String::new(),
+                false => NOT_BEGUN.to_owned(),
+            },
             ..record_of(&s.core)
         };
         let _ = save_session(&s.core.opts.home, &info);
@@ -81,12 +108,16 @@ impl Engine {
                     | Event::Mode { .. }
             )
         };
-        if !events.iter().any(is) {
-            return;
-        }
         let Some(at) = self.subs.iter().position(|s| s.core.session == who) else {
             return;
         };
+        // What it hasn't heard is kept as that changes: nobody says when a server is killed.
+        let owed = self.subs[at].core.owed();
+        let news = owed != self.subs[at].owed;
+        self.subs[at].owed = owed;
+        if !news && !events.iter().any(is) {
+            return;
+        }
         let turn = |e: &Event| matches!(e, Event::Busy | Event::Idle { .. });
         if events.iter().any(turn) {
             self.subs[at].used = now_ms();
@@ -101,8 +132,10 @@ impl Engine {
         self.parting.insert(who.clone());
         self.rest(&who);
         self.keep_sub(s);
-        let (empty, busy) = (s.failed && !s.said, s.core.busy);
         let (client, home) = (self.runtime.client.clone(), s.core.opts.home.clone());
+        // What its user said to it is theirs.
+        let empty = s.failed && !s.said && !load_about(&home, &who).wrote;
+        let busy = s.core.busy;
         let (open, wants) = (self.sessions.remove(&who), self.wants.clone());
         tokio::spawn(async move {
             if let Some(open) = &open {

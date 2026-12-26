@@ -2,6 +2,7 @@
 //! more of it, and the page with a diff.
 
 use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use cheaphand_protocol::{
     About, AboutChange, Attachment, AttachmentKind, Commit, FileChange, NewIntent, Review,
@@ -254,8 +255,8 @@ pub enum Reading {
 
 /// Whether cheaphand made this folder for a session.
 pub fn is_space(cwd: &str) -> bool {
-    let up = cwd.rsplit_once('/').map_or("", |x| x.0);
-    up.ends_with("/spaces")
+    // One for a piece of another stands in that.
+    cwd.contains("/spaces/")
 }
 
 impl Desk {
@@ -275,15 +276,33 @@ impl Desk {
 
     /// The title of a session, as it shows.
     pub fn title_of(&self, session: &str) -> String {
-        let open = self.talks.iter().find(|t| t.chat.session == session);
-        let title = open.map_or("", |t| t.chat.title.as_str());
-        let saved = || self.entry_of(session).map(|s| s.title.as_str());
-        let title = if title.is_empty() {
-            saved().unwrap_or("New session")
-        } else {
-            title
-        };
+        let saved = || self.entry_of(session).map_or("", |s| s.title.as_str());
+        let title = self.open_title(session).unwrap_or_else(saved);
+        if title.trim().is_empty() {
+            return self.no_title(session).to_owned();
+        }
         one_line(title)
+    }
+
+    /// The title that the conversation of a session says, where that is open and has one.
+    fn open_title(&self, session: &str) -> Option<&str> {
+        let open = self.talks.iter().find(|t| t.chat.session == session);
+        let title = open.map(|t| t.chat.title.as_str());
+        title.filter(|t| !t.is_empty())
+    }
+
+    /// The title of one from the list, without looking for it there: there may be thousands.
+    fn title_in<'a>(&'a self, s: &'a SessionEntry) -> &'a str {
+        self.open_title(&s.id).unwrap_or(&s.title)
+    }
+
+    /// What a session is called before it has a title.
+    pub(crate) fn no_title(&self, session: &str) -> &'static str {
+        if self.plan.of(session).is_some() {
+            "New intent"
+        } else {
+            "New session"
+        }
     }
 
     /// The session that this one stands under.
@@ -293,7 +312,11 @@ impl Desk {
 
     /// The sessions over this one, the top one first.
     pub fn path_of(&self, session: &str) -> Vec<String> {
-        let up = parents(&self.sessions);
+        self.path_in(&parents(&self.sessions), session)
+    }
+
+    /// The same, for more than one.
+    pub(crate) fn path_in(&self, up: &HashMap<&str, &str>, session: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut at = up.get(session).copied();
         while let Some(p) = at {
@@ -310,29 +333,30 @@ impl Desk {
         let sought = self.archive.as_deref().unwrap_or_default();
         let sought = sought.trim();
         let up = parents(&self.sessions);
-        let away = |id: &str| {
-            let s = self.entry_of(id);
-            s.is_some_and(|s| s.about.standing == Standing::Archived)
-        };
+        let away = |s: &&SessionEntry| s.about.standing == Standing::Archived;
+        let gone = self.sessions.iter().filter(away);
+        let gone: HashSet<&str> = gone.map(|s| s.id.as_str()).collect();
+        let mut kids: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (kid, parent) in up.iter().filter(|(kid, _)| gone.contains(*kid)) {
+            kids.entry(parent).or_default().push(kid);
+        }
         let along = |s: &str| {
             let mut n = 0;
             let mut above = vec![s];
             while let Some(p) = above.pop() {
-                let kids = up.iter().filter(|(k, v)| **v == p && away(k));
-                for (k, _) in kids {
-                    n += 1;
-                    above.push(k);
-                }
+                let all = kids.get(p).map_or(&[][..], Vec::as_slice);
+                n += all.len();
+                above.extend(all);
             }
             n
         };
         let shows = |s: &&SessionEntry| {
-            let with_other = up.get(s.id.as_str()).is_some_and(|p| away(p));
-            away(&s.id)
+            let with_other = up.get(s.id.as_str()).is_some_and(|p| gone.contains(p));
+            gone.contains(s.id.as_str())
                 && if sought.is_empty() {
                     !with_other
                 } else {
-                    has_words(sought, &[&self.title_of(&s.id)])
+                    has_words(sought, &[self.title_in(s)])
                 }
         };
         let all = self.sessions.iter().filter(shows);
@@ -443,12 +467,12 @@ impl Desk {
     /// What tells a session from others of the same name that show: its folder, or else how long
     /// ago it was used. Nothing where its name does.
     pub fn apart(&self, s: &SessionEntry) -> String {
-        let title = self.title_of(&s.id);
+        let title = self.title_in(s);
         let same = |o: &&SessionEntry| {
+            let words = self.title_in(o).split_whitespace();
             o.id != s.id
                 && o.about.standing != Standing::Archived
-                && o.title.len() <= title.len() + 8
-                && self.title_of(&o.id) == title
+                && words.eq(title.split_whitespace())
         };
         let others: Vec<_> = self.sessions.iter().filter(same).collect();
         if others.is_empty() {
@@ -466,7 +490,10 @@ impl Desk {
     fn review_offers(&self, want: &str) -> Vec<Offer> {
         let open = self.sessions.iter();
         let open = open.filter(|s| s.about.standing != Standing::Archived);
-        let all = open.flat_map(|s| self.reviews_of(&s.id).map(move |(a, r)| (s, a, r)));
+        let all = open.flat_map(|s| {
+            let all = s.about.attachments.iter();
+            all.filter_map(move |a| Some((s, a, a.review.as_deref()?)))
+        });
         let fits = all.filter(|(_, a, r)| match want {
             "" => !r.done,
             _ => a.name.to_lowercase().contains(want),
@@ -542,13 +569,14 @@ impl Desk {
                     && s.about.standing != Standing::Archived
                     // What is kept about a session can only name others on its own machine.
                     && (p.purpose == Purpose::Go || s.host == *on)
-                    && has_words(&want, &[&self.title_of(&s.id), name_of(&s.cwd), &s.host])
+                    && has_words(&want, &[self.title_in(s), name_of(&s.cwd), &s.host])
             };
+            let up = parents(&self.sessions);
             let all = self.sessions.iter().filter(fits);
             let offer = |s: &SessionEntry| Offer {
                 label: self.title_of(&s.id),
                 hint: {
-                    let mut path = self.path_of(&s.id);
+                    let mut path = self.path_in(&up, &s.id);
                     if !s.host.is_empty() {
                         path.insert(0, format!("on {}", short(&s.host)));
                     }
@@ -566,11 +594,13 @@ impl Desk {
             // As in /resume: those of this folder first, then those of its repository.
             let others = self.of_others(&want);
             let mut all: Vec<_> = all
-                .map(|s| (self.nearness(s), s.ago, offer(s)))
-                .chain(others.map(|(s, o)| (s.near, s.ago, o)))
+                .map(|s| (self.nearness(s), s.ago, Err(s)))
+                .chain(others.map(|(s, o)| (s.near, s.ago, Ok(o))))
                 .collect();
             all.sort_by_key(|(near, ago, _)| (Reverse(*near), *ago));
-            all.into_iter().take(50).map(|x| x.2).collect()
+            // Only those that show are worth saying more of.
+            let shown = all.into_iter().take(50);
+            shown.map(|x| x.2.unwrap_or_else(offer)).collect()
         };
         match p.purpose {
             Purpose::Checkout => {

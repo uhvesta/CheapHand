@@ -88,7 +88,7 @@ impl Shell {
                             div()
                                 .flex()
                                 .items_center()
-                                .child(div().flex_1().min_w_0().child(self.state(c)))
+                                .child(self.state_or_works(c, cx))
                                 .children(self.at_work(c, cx)),
                         )
                         .children(over)
@@ -146,7 +146,7 @@ impl Shell {
     fn at_work(&self, c: &Chat, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let l = self.look;
         let works = c.work_line();
-        (!works.is_empty()).then(|| {
+        (!works.is_empty() && c.still_at_work().is_none()).then(|| {
             div()
                 .id("at-work")
                 .flex_none()
@@ -160,6 +160,25 @@ impl Shell {
                 .child(format!("{works} at work"))
                 .reach(&l)
         })
+    }
+
+    /// The same line. Where it says how much is at work, a click lists that.
+    fn state_or_works(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
+        let l = self.look;
+        let line = div().flex_1().min_w_0();
+        if c.still_at_work().is_none() {
+            return line.child(self.state(c)).into_any_element();
+        }
+        let works = div()
+            .id("still-at-work")
+            .min_w_0()
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(l.hover))
+            .on_click(self.does(Do::Slash("tasks".into()), cx))
+            .child(self.state(c))
+            .reach(&l);
+        line.flex().child(works).into_any_element()
     }
 
     /// What goes on, in one line that always is there.
@@ -1076,9 +1095,8 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
         return (format!("{what} {time}"), l.quiet, true);
     }
     // The turn is over, and they aren't.
-    if c.agents_at_work() > 0 {
-        let agents = plural(c.agents_at_work(), "agent");
-        return (format!("{agents} still at work"), l.quiet, true);
+    if let Some(works) = c.still_at_work() {
+        return (works, l.quiet, true);
     }
     if !c.session.is_empty() && !c.ready && !c.ended {
         return ("Starting the Copilot runtime".to_owned(), l.quiet, true);

@@ -2033,3 +2033,32 @@ fn a_turn_that_runs_already_counts_from_its_beginning() {
     c.happened(S, Event::Busy.into());
     assert_eq!(c.since, 100_000);
 }
+
+#[test]
+fn the_list_says_what_agents_began() {
+    let how = |how: &str| {
+        super::ask::origin_of(&SessionEntry {
+            from: "s1".into(),
+            how: how.into(),
+            ago: 3,
+            ..SessionEntry::default()
+        })
+    };
+    assert_eq!(how("handed"), "handed off by an agent, just now");
+    assert_eq!(how("agent"), "begun by an agent, just now");
+    assert_eq!(how("fork"), "fork, just now");
+}
+
+#[test]
+fn a_session_that_is_gone_owes_no_word_about_what_was_wanted_of_it() {
+    let mut t = T::new();
+    let all = t.0.entries.len();
+    let ask = |on| Ask::Pair {
+        session: "s0".into(),
+        on,
+    };
+    t.0.answered(ask(false), Err("The session s0 isn't open.".into()));
+    assert_eq!(t.0.entries.len(), all);
+    t.0.answered(ask(true), Err("No.".into()));
+    assert_eq!(t.0.entries.len(), all + 1);
+}

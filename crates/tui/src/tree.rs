@@ -9,7 +9,9 @@ use cheaphand_protocol::{
     SessionList, Stage, Waiting, Why, WhyKind,
 };
 use cheaphand_text::plural;
-use cheaphand_view::intents::{AT_ONCE, IntentAsk, Row, Tree, Wish, run_line, title_of};
+use cheaphand_view::intents::{
+    AT_ONCE, IntentAsk, Row, Tree, Wish, is_through, run_line, title_of,
+};
 use cheaphand_view::{Ask, Chat, Effect};
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -18,7 +20,9 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 use serde_json::{Value, json};
 
+use crate::both::{Both, put};
 use crate::keys::Act;
+use crate::line::{Line, QUIET};
 use crate::screen::Screen;
 use crate::theme::Theme;
 
@@ -28,15 +32,18 @@ mod inbox;
 mod intent;
 mod page;
 mod rows;
+mod seen;
 #[cfg(test)]
 mod tests;
 
 use entry::{Entry, Of};
 pub(crate) use inbox::wait_line;
 use page::Hit;
+use seen::Seen;
 
 /// How long a word about what was done stays, in milliseconds.
 const SAYS: u64 = 5000;
+const TOO_SOON: &str = "That only just came up. Press the key again if you mean it.";
 
 /// What is in view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,6 +106,8 @@ pub(crate) enum Want {
 struct Talk {
     /// Answers to an earlier one are told from its own by it.
     number: u64,
+    /// The one it was opened for.
+    session: String,
     screen: Screen,
     /// A review to show once the session is there.
     review: Option<Attachment>,
@@ -128,6 +137,10 @@ pub(crate) struct Planner {
     /// The session whose chat is wanted, and a review to show in it.
     wanted: Option<(String, Option<Attachment>)>,
     talks: u64,
+    /// What was written in chats and not sent, by their sessions.
+    drafts: BTreeMap<String, String>,
+    /// The chat was to begin anew, and is shown again as it is.
+    stays: bool,
     /// The keys go to the chat, and not to what stands beside it.
     at_chat: bool,
     /// What is being typed outside a chat.
@@ -136,13 +149,17 @@ pub(crate) struct Planner {
     at: usize,
     /// More belongs to the question in view than shows.
     cut: bool,
-    /// The next `x` puts this session away.
-    sure: Option<String>,
+    /// What the keys are about, and since when that is in view.
+    seen: Seen,
+    /// The next `x` puts this session away, and stops what is at work there if that was said too.
+    sure: Option<(String, bool)>,
     /// All keys show.
     all_keys: bool,
     /// Ctrl-X was pressed, and the next key says what for.
     begun: bool,
     says: Option<(String, u64)>,
+    /// What keeps the server from being asked anything.
+    away: Option<String>,
     /// The first line in view, and whether the chosen one has to be.
     from: usize,
     follow: bool,
@@ -184,7 +201,10 @@ impl Planner {
             talk: None,
             wanted: None,
             cut: false,
+            seen: Seen::default(),
             talks: 0,
+            drafts: BTreeMap::new(),
+            stays: false,
             at_chat: false,
             entry: None,
             at: 0,
@@ -192,6 +212,7 @@ impl Planner {
             all_keys: false,
             begun: false,
             says: None,
+            away: None,
             from: 0,
             follow: true,
             down: 0,
@@ -284,7 +305,9 @@ impl Planner {
             _ => return false,
         };
         if self.tree.all.of(by).is_none() {
-            return false;
+            // It would be an odd title for a new one.
+            self.say("This session has no intent. /intents shows those that have one.");
+            return true;
         }
         if self.view != View::Intent || self.of != by {
             self.open_intent(by);
@@ -320,6 +343,7 @@ impl Planner {
     fn show(&mut self, view: View) {
         self.drop_talk();
         self.view = view;
+        self.seen.by_user = true;
         self.entry = None;
         self.sure = None;
         self.down = 0;
@@ -388,9 +412,12 @@ impl Planner {
     fn drop_talk(&mut self) {
         self.wanted = None;
         self.at_chat = false;
-        if let Some(t) = self.talk.take()
-            && !t.screen.chat.session.is_empty()
-        {
+        let Some(t) = self.talk.take() else { return };
+        let text = t.screen.chat.message().into_owned();
+        if !text.trim().is_empty() {
+            self.drafts.insert(t.session, text);
+        }
+        if !t.screen.chat.session.is_empty() {
             self.leave(t.number, t.screen.chat.session.clone());
         }
     }
@@ -431,9 +458,16 @@ impl Planner {
         // It takes the place of one that lost its connection.
         if let Some(had) = &self.talk {
             screen.fill(&had.screen.chat.message());
+        } else if let Some(text) = self.drafts.remove(&session) {
+            screen.fill(&text);
+        }
+        if std::mem::take(&mut self.stays) {
+            let c = &mut screen.chat;
+            c.flash("This chat stays with its session. /compact makes it shorter.");
         }
         self.talk = Some(Talk {
             number: self.talks,
+            session,
             screen,
             review,
         });
@@ -467,12 +501,13 @@ impl Planner {
 
     /// Whether what happened is only for this.
     pub fn happened(&mut self, session: &str, h: &Happened) -> bool {
-        match h.event {
+        match &h.event {
             Event::Intents => {
                 self.get();
                 return true;
             }
             Event::Sessions if self.is_open() => self.list(),
+            Event::Moved { to, how, .. } => self.moved(session, to, how, h),
             Event::Writing { .. } | Event::Wrote { .. } => {}
             _ => {
                 if let Some(t) = &mut self.talk {
@@ -481,6 +516,22 @@ impl Planner {
             }
         }
         false
+    }
+
+    /// After a rewind a session goes on as another one, with its intent.
+    fn moved(&mut self, session: &str, to: &str, how: &str, h: &Happened) {
+        let Some(t) = &mut self.talk else { return };
+        let was_here = t.screen.chat.session == session;
+        t.screen.chat.happened(session, h.clone());
+        if !was_here || how == "fork" || t.screen.chat.session == session {
+            return;
+        }
+        to.clone_into(&mut t.session);
+        if self.view == View::Intent {
+            to.clone_into(&mut self.of);
+            self.from_there = Some(to.to_owned());
+            self.fresh = true;
+        }
     }
 
     pub fn answered(&mut self, to: To, answer: Result<Value, String>) {
@@ -583,6 +634,8 @@ impl Planner {
             self.fresh &= !there;
             if !there && !self.fresh {
                 self.go_back();
+                // Whoever wrote there writes on for a moment, and it would be keys of the tree.
+                self.seen.by_user = false;
                 self.say("It is gone.");
             }
         }
@@ -610,8 +663,15 @@ impl Planner {
     }
 
     /// What is left to do for the program around this.
-    pub fn wants(&mut self, main: &mut Screen) -> Vec<Want> {
-        self.begin(main);
+    pub fn wants(&mut self, both: &mut Both) -> Vec<Want> {
+        self.begin(&mut both.main);
+        if self.is_open() {
+            both.hide_questions();
+        }
+        self.away = both.main.away();
+        if let Some(t) = &mut self.talk {
+            t.screen.chat.cut.clone_from(&both.main.chat.cut);
+        }
         self.do_effects();
         if let Some(t) = &mut self.talk
             && t.screen.chat.ready
@@ -633,6 +693,16 @@ impl Planner {
             match e {
                 // Work goes on where nobody watches it.
                 Effect::Ask(Ask::Close(s)) => self.leave(number, s),
+                Effect::Ask(Ask::Open(o)) if o.resume != t.session => {
+                    self.stays = o.resume.is_empty();
+                    if self.stays {
+                        self.wanted = Some((t.session.clone(), None));
+                    } else {
+                        // It isn't what stands beside it any more.
+                        self.open_session(&o.resume);
+                    }
+                    return;
+                }
                 Effect::Ask(a) => self.out.push(Want::Ask(To::Talk(number, a))),
                 Effect::Copy(text) => self.out.push(Want::Copy(text)),
                 Effect::Review(id) => c.read_review(id),
@@ -653,7 +723,7 @@ impl Planner {
                 | Effect::Carry(_)
                 | Effect::Pull(_)
                 | Effect::KindPrompt(_)
-                | Effect::Pair => c.flash("That is for your conversation. Esc goes back to it."),
+                | Effect::Pair => c.flash("That only works in your conversation. Esc goes back."),
                 Effect::Notify(_) | Effect::Remember(_) | Effect::Draft(_) | Effect::Put { .. } => {
                 }
             }
@@ -687,6 +757,7 @@ impl Planner {
 
     fn choose_row(&mut self, n: usize) {
         self.from_there = None;
+        self.seen.by_user = true;
         if let Some(r) = self.rows.get(n.min(self.rows.len().saturating_sub(1))) {
             self.tree.at.clone_from(&r.id);
             self.through = r.through > 0;
@@ -725,12 +796,21 @@ impl Planner {
         } {
             return self.choose(&id);
         }
-        let Some((id, n)) = was else { return };
+        let Some((id, n)) = was else {
+            // Until the one that is waited for is there, the keys are about the first.
+            if self.view == View::Tree && self.chosen_row().is_none() {
+                let there = self.from_there.take();
+                self.choose_row(0);
+                self.from_there = there;
+            }
+            return;
+        };
         self.tree.at = id;
         if self.chosen_row().is_none() {
             let follow = self.follow;
             self.choose_row(n);
             self.follow = follow;
+            self.seen.by_user = false;
         }
     }
 
@@ -772,6 +852,7 @@ impl Planner {
         }
         self.lay();
         self.follow = true;
+        self.seen.by_user = true;
         let session = id.to_owned();
         self.ask(IntentAsk::Change { session, change });
     }
@@ -913,17 +994,27 @@ impl Planner {
         s.is_some_and(|s| s.working || s.asks)
     }
 
-    /// Puts the chosen session away. That is asked once where something is at work.
-    fn archive(&mut self, sure: bool) {
-        let Some(id) = self.chosen().map(|i| i.id.clone()) else {
-            return;
-        };
+    /// Puts a session away. That is asked once where others go with it, and where something is at
+    /// work; `sure` is there if it was asked, and says whether about that.
+    fn archive(&mut self, id: String, sure: Option<bool>) {
         if id == self.main {
             return self.say("You are in this session. /archive there puts it away.");
         }
+        let shows = |i: &&String| {
+            let i = self.tree.all.get(i).filter(|i| !i.archived);
+            i.is_some_and(|i| !i.plain || !self.tree.session(&i.id).is_some_and(is_through))
+        };
+        let under = self.tree.all.family(&id)[1..].iter().filter(shows).count();
+        if under > 0 && sure.is_none() {
+            let under = plural(under, "session");
+            self.say(format!("x again puts it away, with {under} under it."));
+            self.at_chat &= self.view != View::Intent;
+            self.sure = Some((id, false));
+            return;
+        }
         self.out.push(Want::Ask(To::Archive {
             session: id,
-            force: sure,
+            force: sure == Some(true),
         }));
     }
 
@@ -942,7 +1033,7 @@ impl Planner {
             if self.at_chat && self.view == View::Intent {
                 self.at_chat = false;
             }
-            self.sure = Some(session);
+            self.sure = Some((session, true));
             return;
         }
         if self.view == View::Intent && self.of == session {
@@ -1050,7 +1141,7 @@ impl Planner {
         if k.kind == KeyEventKind::Release {
             return Act::Nothing;
         }
-        self.says = None;
+        let said = self.says.take();
         if self.entry.is_some() {
             self.entry_key(k);
             return Act::Nothing;
@@ -1085,6 +1176,13 @@ impl Planner {
             }
             return Act::Nothing;
         }
+        if self.acts(k.code) && !self.is_meant() {
+            self.says = said.filter(|_| self.sure.is_some());
+            if self.says.is_none() {
+                self.say(TOO_SOON);
+            }
+            return Act::Nothing;
+        }
         let sure = self.sure.take();
         if k.modifiers.contains(KeyModifiers::SHIFT)
             && let KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right = k.code
@@ -1104,7 +1202,7 @@ impl Planner {
 
     /// Does what one of the keys at the foot stands for. `sure` is the session that was asked about
     /// before it was put away.
-    fn act(&mut self, k: KeyCode, sure: Option<String>) {
+    fn act(&mut self, k: KeyCode, sure: Option<(String, bool)>) {
         let id = self.chosen().map(|i| i.id.clone());
         match (k, id) {
             (KeyCode::Esc, _) => self.go_back(),
@@ -1135,7 +1233,9 @@ impl Planner {
             (KeyCode::Char('x'), Some(id)) if self.helps() => {
                 self.out.push(Want::Ask(To::Stop(id)));
             }
-            (KeyCode::Char('x'), id) => self.archive(sure.is_some() && sure == id),
+            (KeyCode::Char('x'), Some(id)) => {
+                self.archive(id.clone(), sure.filter(|s| s.0 == id).map(|s| s.1));
+            }
             (KeyCode::Char('s'), _) => self.start_or_stop(),
             (KeyCode::Char('p'), _) => self.turn_run(!self.tree.all.run),
             (KeyCode::Char('+' | '='), _) => self.allow_at_once(self.tree.all.at_once + 1),
@@ -1175,6 +1275,7 @@ impl Planner {
 
     fn choose_waiting(&mut self, to: usize) {
         self.at = to.min(self.waiting().saturating_sub(1));
+        self.seen.by_user = true;
         self.follow = true;
         self.down = 0;
     }
@@ -1262,8 +1363,14 @@ impl Planner {
         self.chat_area = Rect::ZERO;
         let area = buf.area;
         if area.width < 12 || area.height < 6 {
+            if self.is_open() {
+                put(buf, area, &Line::of("Too small", QUIET), theme);
+                self.seen = Seen::default();
+                self.hide_question();
+            }
             return None;
         }
+        self.notice();
         match self.view {
             View::Shut => None,
             View::Tree => self.draw_tree(buf, area, theme),

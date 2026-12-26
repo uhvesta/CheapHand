@@ -119,6 +119,14 @@ fn all_that_is_at_work_is_listed_and_kept_fresh() {
         "{now:?}"
     );
     assert_eq!(t.0.work_line(), "1 agent and 1 command");
+    // Once the turn is over it stands alone, for what the session does.
+    t.0.busy = true;
+    assert_eq!(t.0.still_at_work(), None);
+    t.0.busy = false;
+    assert_eq!(
+        t.0.still_at_work().unwrap(),
+        "1 agent and 1 command still at work"
+    );
 }
 
 #[test]

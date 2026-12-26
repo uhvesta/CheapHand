@@ -303,9 +303,20 @@ pub(crate) fn save_session(home: &Path, s: &SessionInfo) -> io::Result<()> {
 /// with the first message.
 pub fn write_session(home: &Path, title: &str, cwd: &Path, hears: &str) -> io::Result<String> {
     let id = Uuid::new_v4().to_string();
+    write_session_as(home, &id, title, cwd, hears).map(|()| id)
+}
+
+/// The same with an id that was given to it before.
+pub fn write_session_as(
+    home: &Path,
+    id: &str,
+    title: &str,
+    cwd: &Path,
+    hears: &str,
+) -> io::Result<()> {
     let now = now_ms();
     let s = SessionInfo {
-        id: id.clone(),
+        id: id.to_owned(),
         title: title.to_owned(),
         named: !title.is_empty(),
         cwd: cwd.to_owned(),
@@ -314,7 +325,7 @@ pub fn write_session(home: &Path, title: &str, cwd: &Path, hears: &str) -> io::R
         created: now,
         ..SessionInfo::default()
     };
-    save_session(home, &s).map(|()| id)
+    save_session(home, &s)
 }
 
 /// Where the comments on what a session did are.
@@ -464,6 +475,17 @@ pub fn read_about(home: &Path, id: &str) -> io::Result<About> {
         let bytes = read_if_there(&path)?.unwrap_or_default();
         Ok(serde_json::from_slice(&bytes).unwrap_or_default())
     })
+}
+
+/// The same, or `None` where there is something that can't be read or is damaged.
+pub(crate) fn about_of(home: &Path, id: &str) -> Option<About> {
+    if !is_name(id) {
+        return Some(About::default());
+    }
+    match read_if_there(&session_dir(home, id).join(ABOUT)).ok()? {
+        Some(b) => serde_json::from_slice(&b).ok(),
+        None => Some(About::default()),
+    }
 }
 
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {

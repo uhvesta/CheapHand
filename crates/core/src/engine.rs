@@ -29,7 +29,7 @@ use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use self::files::Files;
-use self::handed::record_of;
+use self::handed::{makers, record_of};
 use self::jobs::Running;
 use self::subs::Sub;
 use self::writes::Writes;
@@ -586,6 +586,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             core.rules
                 .add(verdict, rule, Keep::Session)
                 .map_err(|e| CantStart(format!("The rule {rule:?} can't be read: {e}.")))?;
+        }
+    }
+    // What is forbidden in a session, or asked about, is so in what it handed off, also where that
+    // came later.
+    for r in makers(&c.home, &old.origin).iter().flat_map(|m| &m.rules) {
+        if r.verdict != Verdict::Allow {
+            let _ = core.rules.add(r.verdict, &r.rule, Keep::Session);
         }
     }
     // What was allowed for this session holds as long as there is this session.

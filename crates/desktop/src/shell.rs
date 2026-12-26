@@ -158,6 +158,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", Less, TALK),
         KeyBinding::new("right", More, TALK),
         KeyBinding::new("escape", Escape, TALK),
+        KeyBinding::new("enter", Send, Some("Tree > Input")),
+        KeyBinding::new("down", Down, Some("Tree > Input")),
         KeyBinding::new("enter", Send, PICK),
         KeyBinding::new("up", Up, PICK),
         KeyBinding::new("down", Down, PICK),
@@ -323,11 +325,16 @@ pub struct Shell {
     /// there: a line that moves away under the hand is hit by mistake.
     held: Vec<At>,
     side_list: UniformListScrollHandle,
+    away_list: UniformListScrollHandle,
     /// The keys are on the tree, and at which session.
     tree: gpui::FocusHandle,
     tree_at: Option<At>,
     /// A session is dragged, and there are machines that it can go to.
     drags: Rc<Cell<bool>>,
+    /// Which line that was when it was there last.
+    tree_was: Option<usize>,
+    /// Whether that line is marked.
+    tree_shows: bool,
     /// The sub-agent that is open beside the conversation.
     agent: Option<String>,
     /// What is drawn right now belongs to the conversation beside the main one.
@@ -352,6 +359,10 @@ pub struct Shell {
     colored: entries::Colored,
     /// The keys came to where they are by Tab.
     by_tab: bool,
+    /// Until when Enter is still down from the press before, unless it is let go of.
+    enter: u64,
+    /// How far the wheel turned over the box over the window, short of a line.
+    wheel: f32,
     /// What lies over the conversation for want of room, and what was in view with it.
     drawer: Option<Drawer>,
     drawn_at: (u64, bool, Option<bool>),
@@ -569,9 +580,12 @@ impl Shell {
             rows_of: 0,
             held: Vec::new(),
             side_list: UniformListScrollHandle::new(),
+            away_list: UniformListScrollHandle::new(),
             tree: cx.focus_handle().tab_stop(true),
             tree_at: None,
             drags: Rc::default(),
+            tree_was: None,
+            tree_shows: false,
             agent: None,
             at_beside: false,
             at_side: false,
@@ -584,6 +598,8 @@ impl Shell {
             drawn: RefCell::new(None),
             colored: entries::Colored::default(),
             by_tab: false,
+            enter: 0,
+            wheel: 0.,
             drawer: None,
             drawn_at: (0, false, None),
             hidden: false,
@@ -1182,9 +1198,29 @@ impl Shell {
         self.menu.is_some()
     }
 
+    /// Whether this Enter only comes because it is held. It did what it was for already, and where
+    /// that led there may be something that it would send or choose unseen.
+    fn enter_repeats(&mut self) -> bool {
+        const FIRST: u64 = 700;
+        const NEXT: u64 = 150;
+        let now = self.desktop.now();
+        let repeats = now < self.enter;
+        self.enter = self.enter.max(now + if repeats { NEXT } else { FIRST });
+        repeats
+    }
+
     fn on_send(&mut self, _: &Send, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enter_repeats() {
+            return;
+        }
         if let Some(at) = self.store.with_state(|d| d.palette.as_ref().map(|p| p.at)) {
             return self.send(Action::Take(at), window, cx);
+        }
+        if let reach::At::Sessions(sought) = self.at(window, cx) {
+            if sought {
+                self.leave_filter(true, window, cx);
+            }
+            return;
         }
         let it = if self.has_menu() {
             Do::Choose
@@ -1303,6 +1339,9 @@ impl Shell {
     fn on_step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.asked.is_some() {
             return self.send(Action::StepOffer { back }, window, cx);
+        }
+        if matches!(self.at(window, cx), reach::At::Sessions(_)) {
+            return self.leave_filter(false, window, cx);
         }
         if self.has_menu() {
             return self.act(Do::Step { back }, window, cx);
@@ -1426,6 +1465,11 @@ impl Render for Shell {
                     this.send(it, window, cx);
                 }
             }))
+            .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, _, _| {
+                if e.keystroke.key == "enter" {
+                    this.enter = 0;
+                }
+            }))
             .capture_any_mouse_down(cx.listener(|this, e, window, cx| {
                 this.marks.before_press();
                 if this.open_again(e, window, cx) {
@@ -1481,6 +1525,9 @@ impl Render for Shell {
                 this.send(Action::Palette(Some(Purpose::Agents)), window, cx);
             }))
             .on_action(cx.listener(|this, _: &SendBeside, window, cx| {
+                if this.enter_repeats() {
+                    return;
+                }
                 let it = if this.store.with_state(Desk::picks_beside) {
                     Do::Choose
                 } else {

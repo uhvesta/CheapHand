@@ -9,7 +9,7 @@ use super::Engine;
 use crate::core::{AgentSpec, BY_USER, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
-use crate::store::now_ms;
+use crate::store::{Owed, now_ms};
 use crate::text::first_line;
 
 /// Most sub-agents at work at once, on every level together. Others wait. One that only waits for
@@ -45,12 +45,14 @@ pub(super) struct Sub {
     pub leaves: bool,
     /// The user stops it.
     halted: bool,
+    /// What its record says that it hasn't heard.
+    pub owed: Owed,
     /// Its name among what runs in the background, if whoever started it goes on meanwhile.
     pub task: Option<String>,
 }
 
 impl Sub {
-    fn works(&self) -> bool {
+    pub fn works(&self) -> bool {
         !self.told || self.core.busy
     }
 }
@@ -151,6 +153,7 @@ impl Engine {
             done: false,
             leaves: false,
             halted: false,
+            owed: Owed::default(),
             task: None,
         };
         self.hand_off(&sub);

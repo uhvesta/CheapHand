@@ -40,6 +40,8 @@ pub(super) enum Of {
 pub(super) struct Entry {
     pub of: Of,
     pub editor: Editor,
+    /// The text that Esc was pressed at, after which another one lets go of it.
+    leaves: Option<String>,
     /// How wide it was drawn last.
     pub width: usize,
 }
@@ -50,6 +52,7 @@ impl Entry {
         editor.set(text);
         Self {
             of,
+            leaves: Some(editor.text().to_owned()),
             editor,
             width: 60,
         }
@@ -129,8 +132,8 @@ impl Planner {
         let new_line = k.code == KeyCode::Enter && !k.modifiers.is_empty()
             || ctrl && k.code == KeyCode::Char('j');
         match k.code {
-            KeyCode::Esc => self.end_entry(),
-            KeyCode::Char('c') if ctrl => self.end_entry(),
+            KeyCode::Esc => self.leave_entry(),
+            KeyCode::Char('c') if ctrl => self.leave_entry(),
             KeyCode::Up | KeyCode::Down if finds => self.step(k.code == KeyCode::Up),
             _ if new_line && !e.is_title() => e.editor.insert("\n"),
             KeyCode::Enter => self.keep_entry(),
@@ -144,6 +147,18 @@ impl Planner {
                 self.mind_search();
             }
         }
+    }
+
+    /// Nobody loses more than a line by one key.
+    fn leave_entry(&mut self) {
+        if let Some(e) = self.entry.as_mut().filter(|e| !e.is_title()) {
+            let text = e.editor.text().to_owned();
+            if !text.trim().is_empty() && e.leaves.as_ref() != Some(&text) {
+                e.leaves = Some(text);
+                return self.say("Esc again leaves it, and what you wrote is gone.");
+            }
+        }
+        self.end_entry();
     }
 
     /// Leaves everything as it was before it was typed.

@@ -12,9 +12,9 @@ use crate::settings::capital;
 
 /// How long a question has to be in view before a key or a click answers it, so that one meant for
 /// what was there before doesn't. In milliseconds. A key that is held repeats after 660 at the latest.
-const SETTLED: u64 = 700;
+pub const SETTLED: u64 = 700;
 /// Keys that come faster than this after each other are one that is held.
-const HELD: u64 = 150;
+pub const HELD: u64 = 150;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Subject {

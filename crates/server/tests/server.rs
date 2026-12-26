@@ -485,7 +485,12 @@ async fn sessions_are_deleted_and_branches_get_a_folder() {
     let g = r.front().await;
     assert!(g.client.open(&r.again(&a)).await.unwrap().joined);
     let e = f.client.call("session.delete", delete.clone()).await;
-    assert!(e.unwrap_err().message.contains("is open"));
+    let e = e.unwrap_err().message;
+    assert!(
+        e.ends_with("is open in another window. Close it there first."),
+        "{e}"
+    );
+    assert!(!e.contains(&a), "{e}");
     g.client.leave(&a).await.unwrap();
     f.client.call("session.delete", delete).await.unwrap();
     assert!(f.client.sessions("").await.unwrap().sessions.is_empty());

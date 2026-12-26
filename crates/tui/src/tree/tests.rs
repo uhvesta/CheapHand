@@ -12,7 +12,7 @@ use super::*;
 
 struct T {
     p: Planner,
-    main: Screen,
+    both: Both,
     /// What the server has.
     all: Intents,
     sessions: Vec<SessionEntry>,
@@ -43,7 +43,7 @@ impl T {
         c.session = "main".into();
         let mut t = Self {
             p: Planner::new(BTreeMap::new()),
-            main: Screen::new(c, Theme::dark(true)),
+            both: Both::new(Screen::new(c, Theme::dark(true))),
             all,
             sessions: Vec::new(),
             busy: Vec::new(),
@@ -73,8 +73,8 @@ impl T {
 
     fn serve(&mut self) {
         loop {
-            let mut wants = self.p.wants(&mut self.main);
-            for e in self.main.effects() {
+            let mut wants = self.p.wants(&mut self.both);
+            for e in self.both.main.effects() {
                 if let Effect::Ask(Ask::Close(s)) = &e
                     && self.p.goes_on(s)
                 {
@@ -106,7 +106,7 @@ impl T {
             _ => json!({}),
         };
         self.asked.push((format!("main {method}"), v));
-        self.main.chat.answered(a, Ok(answer));
+        self.both.main.chat.answered(a, Ok(answer));
     }
 
     fn answer(&mut self, to: To) {
@@ -179,7 +179,19 @@ impl T {
         self.key(code, KeyModifiers::NONE);
     }
 
+    /// Long enough after what was there before to be meant.
     fn key(&mut self, code: KeyCode, m: KeyModifiers) {
+        self.later(700);
+        self.strike(code, m);
+    }
+
+    fn later(&mut self, by: u64) {
+        self.draw();
+        self.p.set_now(self.p.now + by);
+    }
+
+    /// At once.
+    fn strike(&mut self, code: KeyCode, m: KeyModifiers) {
         self.p.key(KeyEvent::new(code, m));
         self.serve();
         self.draw();
@@ -192,6 +204,7 @@ impl T {
     }
 
     fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) {
+        self.later(700);
         self.p.mouse(MouseEvent {
             kind,
             column,
@@ -214,7 +227,7 @@ impl T {
 
     fn draw(&mut self) -> (Buffer, Option<Position>) {
         let mut b = Buffer::empty(Rect::new(0, 0, self.size.0, self.size.1));
-        let at = self.p.draw(&mut b, &self.main.theme);
+        let at = self.p.draw(&mut b, &self.both.main.theme);
         if let Some(p) = at {
             assert!(p.x < self.size.0 && p.y < self.size.1, "{p:?}");
         }
@@ -551,6 +564,9 @@ fn the_words_after_the_command_do_what_they_say_from_the_conversation() {
     assert_eq!((t.all.run, t.all.at_once), (true, 4));
     t.wish(Wish::Run(false));
     t.wish(Wish::Undo);
+    // What is done to an intent makes none where there is none.
+    t.wish(Wish::New("done".into()));
+    assert_eq!(t.all.intents.len(), 1);
     assert_eq!(
         t.said.iter().filter(|s| !s.is_empty()).collect::<Vec<_>>(),
         [
@@ -558,6 +574,7 @@ fn the_words_after_the_command_do_what_they_say_from_the_conversation() {
             "4 at once: how many intents agents work on at the same time.",
             "No agent takes another intent. Those at work finish.",
             "Nothing was laid out here that could be taken back.",
+            "This session has no intent. /intents shows those that have one.",
         ]
     );
     assert!(!t.p.is_open(), "the conversation stays in view");
@@ -678,11 +695,16 @@ fn what_is_at_work_is_only_put_away_when_that_is_meant() {
     let mut t = T::shop();
     t.busy = vec!["Coupon codes".into()];
     t.go_to("Coupon codes");
-    t.press(KeyCode::Char('x'));
-    assert!(t.has("x again puts it away, though"));
+    let x = KeyCode::Char('x');
+    t.press(x);
+    let asks = t.asked.len();
+    assert!(t.has("x again puts it away, with 1 session under it."));
+    t.press(x);
+    assert!(t.has("x again puts it away, though") && t.asked.len() > asks);
     t.press(KeyCode::Up);
     t.press(KeyCode::Down);
-    t.press(KeyCode::Char('x'));
+    t.press(x);
+    t.press(x);
     assert!(!t.intent("Coupon codes").archived, "asked anew");
     t.press(KeyCode::Char('x'));
     assert!(t.intent("Coupon codes").archived);
@@ -847,7 +869,7 @@ fn an_ordinary_session_takes_the_place_of_the_conversation() {
     t.go_to("Release notes");
     t.press(KeyCode::Enter);
     assert!(!t.p.is_open());
-    assert_eq!(t.main.chat.session, "release notes");
+    assert_eq!(t.both.main.chat.session, "release notes");
     assert_eq!(*t.last("left"), "main", "the one before it goes on");
     // The one that is here already is only gone back to.
     t.p.wish(Wish::Show, "release notes");
@@ -864,7 +886,23 @@ fn a_hand_off_is_talked_to_and_stopped_from_the_tree() {
     assert!(t.has("x stops it"));
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.open")["resume"], "read the bank's api");
-    assert!(t.p.view == View::Chat && t.main.chat.session == "main");
+    assert!(t.p.view == View::Chat && t.both.main.chat.session == "main");
+    assert!(t.has("Say something to it"));
+    // Esc goes back from here, so it isn't what stops.
+    t.p.happened("read the bank's api", &Event::Busy.into());
+    assert!(t.has("Ctrl-C stops") && !t.has("Esc stops"));
+    t.p.happened("read the bank's api", &permission("q"));
+    t.press(KeyCode::Null);
+    assert!(t.has("Ctrl-C stops") && !t.has("Esc stops"));
+    let over = Event::Settled {
+        id: "q".into(),
+        allowed: false,
+    };
+    t.p.happened("read the bank's api", &over.into());
+    t.p.happened(
+        "read the bank's api",
+        &Event::Idle { aborted: false }.into(),
+    );
     t.write("only the new one");
     t.press(KeyCode::Enter);
     assert_eq!(t.last("session.prompt")["text"], "only the new one");
@@ -1022,7 +1060,7 @@ fn what_waits_in_the_conversation_itself_shows_there() {
 #[test]
 fn the_intent_of_the_conversation_itself_shows_beside_it() {
     let mut t = T::shop();
-    t.main.chat.session = "Refunds".into();
+    t.both.main.chat.session = "Refunds".into();
     t.p.wish(Wish::Show, "Refunds");
     t.serve();
     assert_eq!(t.p.tree.at, "Refunds");
@@ -1116,8 +1154,16 @@ fn it_goes_on_after_the_connection_was_lost() {
     for method in ["intents.get", "session.list", "session.open"] {
         assert!(again.contains(&method), "{again:?}");
     }
-    // A chat that was left before it was there is left once it is.
+    // As long as there is none, nothing looks as if it was done.
+    t.both.main.chat.cut = Some("The server can't be started.".into());
+    t.serve();
+    assert!(t.has("The server can't be started"), "{:?}", t.rows());
     t.press(KeyCode::Esc);
+    assert!(t.has("The server can't be started"), "{:?}", t.rows());
+    t.both.main.chat.cut = None;
+    t.serve();
+    assert!(!t.has("The server can't be started"));
+    // A chat that was left before it was there is left once it is.
     t.press(KeyCode::Enter);
     let open = To::Talk(1, Ask::Open(Box::default()));
     t.p.answered(open, Ok(json!({"session": "late"})));
@@ -1129,11 +1175,11 @@ fn it_goes_on_after_the_connection_was_lost() {
 fn the_line_over_the_message_box_tells_only_when_something_waits() {
     let mut t = T::new(Intents::default());
     let line = |s: &mut Screen| s.over(60).text();
-    assert!(!line(&mut t.main).contains("wait"));
-    t.main.waiting = 3;
-    assert!(line(&mut t.main).ends_with("3 wait for you, /inbox"));
-    t.main.waiting = 1;
-    assert!(line(&mut t.main).ends_with("1 waits for you, /inbox"));
+    assert!(!line(&mut t.both.main).contains("wait"));
+    t.both.main.waiting = 3;
+    assert!(line(&mut t.both.main).ends_with("3 wait for you, /inbox"));
+    t.both.main.waiting = 1;
+    assert!(line(&mut t.both.main).ends_with("1 waits for you, /inbox"));
 }
 
 #[test]
@@ -1183,4 +1229,229 @@ fn one_that_stopped_too_early_goes_on() {
     t.press(KeyCode::Enter);
     t.click("[Go on]");
     assert_eq!(t.last("intents.start")["session"], "Refunds");
+}
+
+fn permission(id: &str) -> Happened {
+    Event::Permission {
+        id: id.into(),
+        call: "c".into(),
+        tool: "bash".into(),
+        detail: "rm -r out".into(),
+        why: String::new(),
+        suggest: Vec::new(),
+        edits: false,
+    }
+    .into()
+}
+
+#[test]
+fn what_is_asked_behind_the_tree_takes_no_answer_unseen() {
+    let mut t = T::shop();
+    let enter = || KeyEvent::from(KeyCode::Enter);
+    t.both.happened("main", permission("q"));
+    t.serve();
+    t.press(KeyCode::Esc);
+    assert!(!t.p.is_open());
+    // The Enter that comes right after the one that led there.
+    let mut b = Buffer::empty(Rect::new(0, 0, 72, 24));
+    let now = t.p.now;
+    for later in [0, 250, 280] {
+        t.both.set_now(now + later);
+        t.both.draw(&mut b);
+        t.both.key(enter());
+    }
+    t.serve();
+    assert!(!t.asked.iter().any(|a| a.0 == "main session.answer"));
+    t.both.set_now(now + 1600);
+    t.both.key(enter());
+    t.serve();
+    assert_eq!(t.last("main session.answer")["decision"], "once");
+}
+
+#[test]
+fn a_question_takes_no_number_before_it_shows() {
+    let mut t = T::new(shop());
+    t.p.open_inbox();
+    t.serve();
+    t.later(700);
+    t.all.inbox = vec![Waiting {
+        session: "refunds".into(),
+        why: Why {
+            kind: WhyKind::Permission,
+            id: "q1".into(),
+            text: "rm -r out".into(),
+            ..Why::default()
+        },
+        ..Waiting::default()
+    }];
+    t.changed();
+    t.serve();
+    let one = KeyCode::Char('1');
+    t.strike(one, KeyModifiers::NONE);
+    t.later(300);
+    t.strike(one, KeyModifiers::NONE);
+    assert!(!t.asked.iter().any(|a| a.0 == "session.answer"));
+    // Nor where there is no room for it.
+    for (size, shows) in [((72, 24), true), ((40, 5), false), ((10, 2), false)] {
+        t.size = size;
+        t.later(700);
+        assert_eq!(t.has("Too small"), !shows);
+        if !shows {
+            t.press(one);
+            assert!(!t.asked.iter().any(|a| a.0 == "session.answer"));
+        }
+    }
+    t.size = (72, 24);
+    t.press(one);
+    assert_eq!(t.last("session.answer")["decision"], "once");
+}
+
+#[test]
+fn a_key_does_nothing_to_what_only_just_came_under_it() {
+    let mut t = T::shop();
+    // Held, `x` puts one away and not all that come up after it.
+    for title in ["Release notes", "Old", "Older"] {
+        t.sessions.push(SessionEntry {
+            id: title.to_lowercase(),
+            title: title.into(),
+            ..SessionEntry::default()
+        });
+    }
+    let sessions = t.sessions.clone();
+    t.p.tree.with(&sessions);
+    t.p.lay();
+    t.go_to("Old");
+    t.press(KeyCode::Char('x'));
+    t.p.tree.with(&t.sessions.clone());
+    let left = t.sessions.len();
+    t.later(500);
+    for _ in 0..30 {
+        t.strike(KeyCode::Char('x'), KeyModifiers::NONE);
+        t.later(30);
+    }
+    assert_eq!(t.sessions.len(), left, "{:?}", t.rows());
+    assert!(t.has("Press the key again if you mean it."));
+    t.press(KeyCode::Char('x'));
+    assert_eq!(t.sessions.len(), left - 1);
+}
+
+#[test]
+fn the_chat_of_an_intent_stays_with_it() {
+    let mut t = T::shop();
+    t.go_to("Coupon codes");
+    t.press(KeyCode::Enter);
+    let of = t.p.of.clone();
+    let c = &mut t.p.talk.as_mut().unwrap().screen.chat;
+    c.happened(&of, Event::Busy.into());
+    c.happened(&of, Event::Idle { aborted: false }.into());
+    // What would begin another session there would have it stand beside the wrong intent.
+    t.write("/clear");
+    t.press(KeyCode::Enter);
+    assert_eq!(t.last("session.open")["resume"], json!(of));
+    assert!(t.has("This chat stays with its session."), "{:?}", t.rows());
+    // After a rewind it is another session with the same intent.
+    t.write("/fork");
+    t.press(KeyCode::Enter);
+    let points = Event::Points {
+        list: vec![cheaphand_protocol::Point {
+            id: "m1".into(),
+            text: "hello".into(),
+            files: Vec::new(),
+        }],
+        back: String::new(),
+        why: String::new(),
+    };
+    t.p.happened(&of, &points.into());
+    t.press(KeyCode::Enter);
+    let to = Event::Moved {
+        to: "again".into(),
+        how: "rewind".into(),
+        text: String::new(),
+    };
+    t.intent("Coupon codes").id = "again".into();
+    t.p.happened(&of, &to.into());
+    t.changed();
+    t.serve();
+    assert_eq!(t.last("session.open")["resume"], "again");
+    assert!(t.p.view == View::Intent && t.p.of == "again");
+    assert!(!t.has("It is gone"));
+    // One that is picked from the list is opened as what it is.
+    let c = &mut t.p.talk.as_mut().unwrap().screen.chat;
+    c.open("release notes");
+    t.serve();
+    assert!(!t.p.is_open());
+    assert_eq!(t.both.main.chat.session, "release notes");
+}
+
+#[test]
+fn nothing_that_was_written_is_lost_by_one_key() {
+    let mut t = T::shop();
+    t.go_to("Coupon codes");
+    t.press(KeyCode::Char('e'));
+    // What is as it was is left at once.
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_none());
+    t.press(KeyCode::Char('e'));
+    t.write(" and more");
+    t.press(KeyCode::Esc);
+    assert!(t.has("Esc again leaves it") && t.has("and more"));
+    t.write("!");
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_some(), "it is another text by now");
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_none() && t.p.view == View::Tree);
+    // What was begun in a chat is there again when that is.
+    t.press(KeyCode::Enter);
+    t.write("not sent yet");
+    t.key(KeyCode::Char('x'), CTRL);
+    t.press(KeyCode::Char('o'));
+    t.press(KeyCode::Esc);
+    assert_eq!(t.p.view, View::Tree);
+    t.press(KeyCode::Enter);
+    assert!(t.has("not sent yet"));
+}
+
+#[test]
+fn what_went_wrong_keeps_its_lines_in_the_inbox() {
+    let mut t = T::new(shop());
+    t.all.inbox = vec![Waiting {
+        session: "refunds".into(),
+        why: Why {
+            kind: WhyKind::Failed,
+            text: "The provider refused: no credits\nGo on with /retry.".into(),
+            ..Why::default()
+        },
+        ..Waiting::default()
+    }];
+    t.changed();
+    t.serve();
+    t.p.open_inbox();
+    t.serve();
+    let rows = t.rows();
+    assert!(
+        rows.iter().any(|r| r.trim() == "Go on with /retry."),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn what_is_written_when_a_chat_goes_away_is_no_key_of_the_tree() {
+    let mut t = T::shop();
+    t.go_to("Product photos");
+    t.press(KeyCode::Enter);
+    t.write("drop");
+    let id = t.id("Product photos");
+    t.all.intents.retain(|i| i.id != id);
+    t.changed();
+    t.serve();
+    assert!(t.p.view == View::Tree && t.has("It is gone"));
+    let had = t.asked.len();
+    for c in "s dry".chars() {
+        t.later(100);
+        t.strike(KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    t.strike(KeyCode::Char('p'), KeyModifiers::NONE);
+    assert_eq!(t.asked.len(), had, "{:?}", &t.asked[had..]);
+    t.press(KeyCode::Char('p'));
+    assert!(t.asked.len() > had);
 }

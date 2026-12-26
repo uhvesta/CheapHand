@@ -350,6 +350,11 @@ impl Screen {
             keys: c.answer_keys(),
             framed: None,
         };
+        if !self.hint.is_empty() {
+            for k in p.keys.iter_mut().filter(|k| **k == ("Esc", "stops")) {
+                k.0 = "Ctrl-C";
+            }
+        }
         let labels = all.iter().filter(|a| !a.about.is_empty());
         // What the model wrote may have marks in it, and a rule is what it says.
         let wide = widest(labels, false);

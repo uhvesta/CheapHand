@@ -1204,7 +1204,8 @@ impl Core {
             .filter(own);
         // Its mode is told anew.
         let lasts = |n: &&String| !drive::is_mode(n);
-        let mut notices: Vec<_> = self.notices.iter().filter(lasts).cloned().collect();
+        let all = self.notices_given().chain(&self.notices);
+        let mut notices: Vec<_> = all.filter(lasts).cloned().collect();
         notices.extend(self.tasks.iter().map(|t| {
             let log = match t.log.as_str() {
                 "" => String::new(),
@@ -1651,12 +1652,15 @@ impl Core {
         };
         let t = self.tasks.remove(at);
         self.push_tasks(fx);
-        fx.note(format!(
-            "In the background, `{}` ended: {}, after {}.",
-            first_line(&t.command, 60),
-            d.status,
-            duration(d.ms)
-        ));
+        // The line of a sub-agent says so itself.
+        if !t.log.is_empty() {
+            fx.note(format!(
+                "In the background, `{}` ended: {}, after {}.",
+                first_line(&t.command, 60),
+                d.status,
+                duration(d.ms)
+            ));
+        }
         let body = d.text.trim_end();
         let last = if body.is_empty() {
             String::new()

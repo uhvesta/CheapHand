@@ -94,7 +94,7 @@ impl Screen {
             right.push((format!("on {}", c.host), TEXT));
         }
         let works = c.work_line();
-        if !works.is_empty() && !c.of_agent {
+        if !works.is_empty() && !c.of_agent && c.still_at_work().is_none() {
             right.push((format!("{works} at work, /tasks"), QUIET));
         }
         if !c.schedules.is_empty() {
@@ -183,6 +183,22 @@ impl Screen {
         }
     }
 
+    /// What keeps the server from being asked anything.
+    pub(crate) fn away(&self) -> Option<String> {
+        let c = &self.chat;
+        let Some(why) = &c.cut else {
+            return c.gone.then(|| "The server is gone".to_owned());
+        };
+        let why = why.trim_end_matches('.');
+        Some(if c.host.is_empty() {
+            why.to_owned()
+        } else if why.is_empty() {
+            format!("Connecting to {} again", c.host)
+        } else {
+            format!("Connecting to {} again: {why}", c.host)
+        })
+    }
+
     /// What goes on, and whether that has the line to itself.
     fn state(&self) -> (Option<(String, Look)>, bool) {
         let c = &self.chat;
@@ -193,19 +209,8 @@ impl Screen {
         if c.warned() {
             return (Some(("Ctrl-C again leaves".into(), WARN)), true);
         }
-        if let Some(why) = &c.cut {
-            let why = why.trim_end_matches('.');
-            let text = if c.host.is_empty() {
-                why.to_owned()
-            } else if why.is_empty() {
-                format!("Connecting to {} again", c.host)
-            } else {
-                format!("Connecting to {} again: {why}", c.host)
-            };
+        if let Some(text) = self.away() {
             return (Some((text, WARN)), true);
-        }
-        if c.gone {
-            return (Some(("The server is gone".into(), WARN)), true);
         }
         if let Some(t) = c.flashed() {
             return (Some((t.into(), ACCENT)), true);
@@ -230,13 +235,18 @@ impl Screen {
             return (Some((text, ACCENT)), false);
         }
         if c.runs_own() {
-            let text = format!("{} Your command runs, Esc stops it", spin());
+            let key = if self.hint.is_empty() {
+                "Esc"
+            } else {
+                "Ctrl-C"
+            };
+            let text = format!("{} Your command runs, {key} stops it", spin());
             return (Some((text, ACCENT)), false);
         }
         // The turn is over, and they aren't.
-        if c.agents_at_work() > 0 {
-            let agents = plural(c.agents_at_work(), "agent");
-            let text = format!("{} {agents} still at work", spin());
+        if let Some(works) = c.still_at_work() {
+            let list = if c.of_agent { "" } else { ", /tasks" };
+            let text = format!("{} {works}{list}", spin());
             return (Some((text, ACCENT)), false);
         }
         if !c.session.is_empty() && !c.ready && !c.ended {

@@ -92,6 +92,7 @@ pub(crate) fn is_theirs(c: &Command) -> bool {
         Command::Goal { .. }
             | Command::Schedule { .. }
             | Command::Rename { .. }
+            | Command::Intent { .. }
             | Command::Compact { .. }
     );
     sets || says(c)
@@ -238,6 +239,12 @@ impl Live {
         out
     }
 
+    /// Whether messages wait in it, be it for its user to go on.
+    fn has_waiting(&self) -> bool {
+        let is = |h: &Happened| matches!(&h.event, Event::Queue { list, .. } if !list.is_empty());
+        self.state.get("queue").is_some_and(is)
+    }
+
     /// Whether something runs on after its turns.
     pub fn has_tasks(&self) -> bool {
         self.tasks
@@ -333,7 +340,11 @@ impl Live {
                 }
                 (self.busy, self.coming) = (true, false);
             }
-            Event::Idle { .. } if main => self.busy = false,
+            Event::Idle { aborted } if main => {
+                self.busy = false;
+                // What came during a turn that was stopped is held there, and begins none.
+                self.coming &= !(*aborted && self.has_waiting());
+            }
             Event::User { .. } | Event::Told { .. } if main => {
                 self.wrong = false;
                 if !self.busy && matches!(h.event, Event::User { .. }) {
@@ -427,6 +438,8 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
+    use cheaphand_protocol::Queued;
+
     use super::*;
 
     fn live(events: impl IntoIterator<Item = Event>) -> Live {
@@ -511,6 +524,25 @@ mod tests {
         };
         assert!(live([Event::Compacting]).working());
         assert!(!live([Event::Compacting, done]).working());
+    }
+
+    #[test]
+    fn one_that_was_stopped_with_a_message_on_its_way_rests() {
+        let queue = |held| Event::Queue {
+            list: vec![Queued::default()],
+            held,
+        };
+        let mut l = live([Event::Busy]);
+        l.told();
+        l.remember(&queue(false).into());
+        l.remember(&Event::Idle { aborted: true }.into());
+        l.remember(&queue(true).into());
+        assert!(!l.working());
+        // One that comes only after that is still on its way.
+        let mut l = live([Event::Busy]);
+        l.told();
+        l.remember(&Event::Idle { aborted: true }.into());
+        assert!(l.working());
     }
 
     #[test]

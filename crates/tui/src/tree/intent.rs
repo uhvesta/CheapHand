@@ -195,6 +195,7 @@ impl Planner {
             return b.or(a.filter(|_| self.at_chat && self.entry.is_none()));
         }
         if !self.at_chat || self.entry.is_some() {
+            self.hide_question();
             return self.draw_about(buf, area, theme, &i);
         }
         // In a narrow window the chat has the most of it, and in a low one all of it.
@@ -252,13 +253,11 @@ impl Planner {
             _ if draft => "Nothing starts while it is a draft",
             _ => "",
         };
-        if view == View::Intent {
-            t.screen.hint = if draft || fresh {
-                "Ask, or say what you're after"
-            } else {
-                "Say what to change"
-            };
-        }
+        t.screen.hint = match view {
+            View::Chat => "Say something to it",
+            _ if draft || fresh => "Ask, or say what you're after",
+            _ => "Say what to change",
+        };
         let mut l = Line::of("  Chat", if at_chat { ACCENT.bold() } else { QUIET.bold() });
         let press = match view {
             View::Chat => vec![(KeyCode::Esc, "Esc", "back")],

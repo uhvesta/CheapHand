@@ -117,7 +117,12 @@ impl Planner {
         };
         if !text.trim().is_empty() {
             p.lines.push(Line::default());
-            p.take(body(text, width), 0);
+            if w.why.kind == WhyKind::Failed {
+                // Nobody wrote it as Markdown, and its lines are apart for a reason.
+                p.lines.extend(wrap(text.trim(), width, TEXT));
+            } else {
+                p.take(body(text, width), 0);
+            }
         }
         if w.why.kind == WhyKind::Permission {
             p.lines.push(Line::default());

@@ -8,6 +8,7 @@ use cheaphand_protocol::{About, Command, Event, FileChange, Point};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
+use super::subs::Sub;
 use super::{Engine, Inbox};
 use crate::config::Config;
 use crate::core::{Branched, Fx, START, save_own};
@@ -709,10 +710,16 @@ impl Engine {
             Command::Diff { turn, since } => return self.copy(What::Diff { turn, since }),
             _ => {}
         }
-        if self.core.busy || !self.subs.is_empty() {
-            return self.tell(Event::Note {
-                text: "The model is working. Stop it first, with Esc.".to_owned(),
-            });
+        let why = if self.core.busy {
+            "The model is working. Stop it first, with Esc."
+        } else if self.subs.iter().any(Sub::works) {
+            "An agent still works on something that was handed off here. Stop it first, or wait until it is done."
+        } else {
+            ""
+        };
+        if !why.is_empty() {
+            let text = why.to_owned();
+            return self.tell(Event::Note { text });
         }
         if !self.core.ready {
             return self.tell(Event::Note {

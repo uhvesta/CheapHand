@@ -14,11 +14,16 @@ use crate::desk::{Action, Desk, Desking};
 /// How long after the last key the words of an intent go to the server.
 const WRITES: Duration = Duration::from_millis(400);
 
+/// How long something has to be there before what is pressed there is meant for it, in milliseconds.
+const SETTLED: u64 = 700;
+
 /// What tells an entry of the inbox from the others.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Key {
     session: String,
     kind: WhyKind,
+    /// Which question it is, or which review.
+    question: String,
     review: u64,
 }
 
@@ -27,6 +32,7 @@ impl Key {
         Self {
             session: w.session.clone(),
             kind: w.why.kind,
+            question: w.why.id.clone(),
             review: w.review.as_ref().map_or(0, |r| r.id),
         }
     }
@@ -58,6 +64,8 @@ pub struct Plan {
     pub counts: bool,
     /// How often the keys were to go to the tree.
     pub to_tree: u64,
+    /// When what is in view gave way to something else by itself.
+    turned: Option<u64>,
 }
 
 /// An intent as it is being written.
@@ -83,6 +91,9 @@ pub enum Deed {
     Inbox,
     Got(Result<Value, String>),
     Ask(IntentAsk),
+    /// The same as what it holds, said to what is in view. It isn't meant for one that came there
+    /// under the hand.
+    Say(Box<Deed>),
     Did {
         ask: Box<IntentAsk>,
         answer: Result<Value, String>,
@@ -234,6 +245,19 @@ impl Desk {
         self.plan.of(&t.chat.session).filter(|_| here)
     }
 
+    /// What the buttons on the page are about: an entry of the inbox, or how an intent stands.
+    fn asks_in_view(&self) -> Option<(Key, Option<Mark>)> {
+        if self.plan.inbox {
+            return self.plan.chosen().map(|c| (Key::of(c.1), None));
+        }
+        let i = self.intent_in_view()?;
+        let key = Key {
+            session: i.id.clone(),
+            ..Key::default()
+        };
+        Some((key, Some(Mark::of(i))))
+    }
+
     /// The entries of the inbox and the intents, where there are any, and what makes one.
     pub(crate) fn intent_deeds(&self) -> Vec<(&'static str, &'static str, &'static str, Action)> {
         let mut out = vec![(
@@ -378,7 +402,11 @@ impl Desking {
             }
             Deed::Got(Ok(v)) => {
                 if let Ok(all) = serde_json::from_value(v) {
+                    let was = d.asks_in_view();
                     d.plan.take(all);
+                    if was.is_some() && d.asks_in_view() != was {
+                        d.plan.turned = Some(self.world.desktop.now());
+                    }
                 }
             }
             // A server that has no such thing.
@@ -387,6 +415,12 @@ impl Desking {
                 // What was written before it comes before it.
                 let words = self.save_words(d);
                 return Effect::merge([words, self.ask_intents(ask)]);
+            }
+            Deed::Say(it) => {
+                let now = self.world.desktop.now();
+                if d.plan.turned.is_none_or(|t| now >= t + SETTLED) {
+                    return self.with_intents(d, *it);
+                }
             }
             Deed::Did { ask, answer } => return self.intents_did(d, *ask, answer),
             Deed::Wish { session, wish } => return self.wish(d, session, wish),
@@ -426,7 +460,7 @@ impl Desking {
                 };
                 let to = to.and_then(|at| d.plan.all.inbox.get(at));
                 if let Some(key) = to.map(Key::of) {
-                    d.plan.entry = Some(key);
+                    (d.plan.entry, d.plan.turned) = (Some(key), None);
                 }
             }
             Deed::Shift(session, how) => {
@@ -438,7 +472,7 @@ impl Desking {
             Deed::Entry(key) => {
                 d.plan.picked = key.is_some();
                 if key.is_some() {
-                    d.plan.entry = key;
+                    (d.plan.entry, d.plan.turned) = (key, None);
                 }
             }
             Deed::Review(w) => return self.open_review(d, *w),
@@ -486,7 +520,13 @@ impl Desking {
             && let IntentChange::Text { text } = change
         {
             let own = |m: &Mine| m.id == *session && m.text == *text;
-            d.plan.mine.retain(|m| !own(m));
+            if answer.is_ok() {
+                d.plan.mine.retain(|m| !own(m));
+            }
+            // It stays as it was written, and goes with the next change or to the next server.
+            for m in d.plan.mine.iter_mut().filter(|m| own(m)) {
+                m.sent = false;
+            }
         }
         match (ask, answer) {
             (_, Err(why)) => d.in_view_mut().chat.flash(why),
@@ -515,7 +555,7 @@ impl Desking {
         self.get_intents()
     }
 
-    fn save_words(&self, d: &mut Desk) -> Effect<Action> {
+    pub(crate) fn save_words(&self, d: &mut Desk) -> Effect<Action> {
         let mut out = Vec::new();
         for m in d.plan.mine.iter_mut().filter(|m| !m.sent) {
             m.sent = true;

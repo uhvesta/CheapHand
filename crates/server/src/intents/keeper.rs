@@ -37,6 +37,8 @@ pub(crate) struct Keeper {
     /// There is a todo tree of an earlier version that couldn't be taken over yet. Until it is,
     /// nothing is written, or it would never be.
     waits: bool,
+    /// There is one that was taken over, and nothing of it is written down yet.
+    earlier: bool,
     /// What the agents said that they did, before their turns were over.
     pub said: HashMap<String, String>,
     /// Sessions whose agents were asked already why they stopped.
@@ -54,6 +56,8 @@ pub(crate) struct Keeper {
     pub env: Env,
     /// Something is different since the clients heard of it.
     pub news: bool,
+    /// None of them may start, as long as they stay as they are.
+    pub at_rest: bool,
 }
 
 /// Whether it goes on by itself once its user has answered.
@@ -66,13 +70,13 @@ pub(super) fn at_work(i: &Intent) -> bool {
     i.stage == Stage::Working || i.stage == Stage::NeedsYou && asks(i.why.as_ref())
 }
 
-/// Puts a file that can't be read aside, under a name that is free.
-fn put_aside(at: &Path) -> io::Result<PathBuf> {
-    let mut to = at.with_extension("json.damaged");
+/// Puts a file aside, under a name that is free and says why.
+pub(super) fn move_to_free(at: &Path, why: &str) -> io::Result<PathBuf> {
+    let mut to = at.with_extension(format!("json.{why}"));
     let mut n = 1;
     while to.exists() {
         n += 1;
-        to = at.with_extension(format!("json.damaged-{n}"));
+        to = at.with_extension(format!("json.{why}-{n}"));
     }
     fs::rename(at, &to)?;
     Ok(to)
@@ -91,7 +95,7 @@ impl Keeper {
     pub fn load(home: &Path, env: Env) -> Self {
         let at = home.join("intents.json");
         let (mut broken, mut waits) = (None, false);
-        let earlier = !at.exists() && old::path(home).exists();
+        let mut earlier = old::path(home).exists();
         let read = match fs::read(&at) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| Wrong::Damaged(e.to_string())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => old::taken_over(home),
@@ -110,13 +114,25 @@ impl Keeper {
                 }
             };
             let was = if at.exists() { at.clone() } else { old::path(home) };
-            let now = put_aside(&was).unwrap_or(was);
+            let now = move_to_free(&was, "damaged").unwrap_or(was);
             broken = Some(format!(
                 "The intents can't be read: {why}. Their file is kept as {}. The sessions are all there. The next new intent begins a new file.",
                 now.display()
             ));
             Kept::default()
         });
+        if earlier && broken.is_none() && at.exists() {
+            // An earlier version was used in between. What can't be read now is tried again when the
+            // server starts, and nothing here waits for it.
+            match old::taken_over(home) {
+                Ok(more) => {
+                    let new = more.all.intents.into_iter();
+                    let new: Vec<_> = new.filter(|i| kept.all.get(&i.id).is_none()).collect();
+                    kept.all.intents.extend(new);
+                }
+                Err(_) => earlier = false,
+            }
+        }
         kept.all.at_once = kept.all.at_once.max(1);
         for i in kept.all.intents.iter_mut().filter(|i| at_work(i)) {
             // Its session ended with the server. It is taken up again in its turn.
@@ -128,6 +144,7 @@ impl Keeper {
             kept,
             broken,
             waits,
+            earlier: false,
             said: HashMap::new(),
             nudged: HashSet::new(),
             only_asked: HashSet::new(),
@@ -137,10 +154,12 @@ impl Keeper {
             later: Vec::new(),
             env,
             news: false,
+            at_rest: false,
         };
         k.refresh();
-        if earlier && k.broken.is_none() && k.save().is_ok() {
-            old::put_away(home);
+        if earlier && k.broken.is_none() {
+            k.earlier = true;
+            let _ = k.save();
         }
         k
     }
@@ -185,11 +204,15 @@ impl Keeper {
         if self.waits {
             return Ok(());
         }
-        self.news = true;
+        (self.news, self.at_rest) = (true, false);
         let t = &self.kept.all;
         self.kept.laid.retain(|id, _| t.get(id).is_some());
         let text = serde_json::to_string(&self.kept).map_err(|e| e.to_string())?;
-        write_whole(&self.at, &text).map_err(|e| format!("The intents can't be saved: {e}."))
+        write_whole(&self.at, &text).map_err(|e| format!("The intents can't be saved: {e}."))?;
+        if std::mem::take(&mut self.earlier) {
+            old::put_away(&self.home);
+        }
+        Ok(())
     }
 
     /// Reads from the sessions where they stand. Some may be gone, and others may stand between.
@@ -208,7 +231,7 @@ impl Keeper {
         }
         self.kept.all.intents = all;
         self.climb();
-        self.news = true;
+        (self.news, self.at_rest) = (true, false);
     }
 
     /// Adds the sessions without an intent that others stand under.

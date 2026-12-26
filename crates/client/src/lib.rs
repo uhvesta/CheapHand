@@ -62,6 +62,11 @@ pub enum NoServer {
         "Another version of cheaphand runs the sessions here now. Close this window and start it anew."
     )]
     Replaced,
+    /// A window that was there before put its own in the place of this one's.
+    #[error(
+        "An open window of cheaphand {0} started its own server again, and this is {VERSION}. Close that window, then start this one anew."
+    )]
+    Back(String),
     #[error(
         "The server is there and doesn't answer. If that stays so, end it with `cheaphand stop`."
     )]
@@ -305,10 +310,16 @@ async fn reach_as(
             // Another window may have been faster with its own.
             match client.info().await {
                 Ok(i) if i.protocol == PROTOCOL => {
-                    client.says = says;
+                    let own = i.version == VERSION;
+                    client.says = if own {
+                        says
+                    } else {
+                        other_version(&i.version, true)
+                    };
                     return Ok((client, events));
                 }
-                Ok(_) => return Err(NoServer::Replaced),
+                Ok(_) if again => return Err(NoServer::Replaced),
+                Ok(i) => return Err(NoServer::Back(i.version)),
                 Err(_) => {}
             }
         }

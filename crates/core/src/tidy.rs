@@ -11,14 +11,16 @@ use crate::between::{conversation_path, find_session};
 use crate::config::write_whole;
 use crate::spaces::losses;
 use crate::store::{
-    HANDED, SessionInfo, list_sessions, load_about, load_session, notes_path, now_ms,
+    HANDED, SessionInfo, about_of, list_sessions, load_about, load_session, notes_path, now_ms,
 };
 use crate::text::cut;
 
 /// Whether an agent handed this off and nobody else ever did anything with it.
 pub fn is_agents_own(home: &Path, s: &SessionInfo) -> bool {
     let commented = || notes_path(home, &s.id).exists();
-    s.origin.how == HANDED && load_about(home, &s.id).is_untouched() && !commented()
+    // What can't be read may say otherwise.
+    let untouched = || about_of(home, &s.id).is_some_and(|a| a.is_untouched());
+    s.origin.how == HANDED && untouched() && !commented()
 }
 
 /// Those of `ids` and all sessions that were handed off from them or from one another in turn, as
@@ -69,7 +71,9 @@ fn kept(home: &Path, by: &SessionInfo, s: &SessionInfo) -> Option<String> {
     if above.is_none() || s.id == by.id {
         return Some("no agent of yours made it".to_owned());
     }
-    let a = load_about(home, &s.id);
+    let Some(a) = about_of(home, &s.id) else {
+        return Some("what the user keeps about it can't be read".to_owned());
+    };
     let why = if wrote_in(home, s, &a) {
         "the user wrote in it"
     } else if a.attachments.iter().any(|a| a.review.is_some()) {
@@ -171,7 +175,7 @@ pub fn take_away(from: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{Origin, save_about, save_session};
+    use crate::store::{Origin, save_about, save_session, session_dir};
 
     fn made(home: &Path, id: &str, from: &str, how: &str) {
         let s = SessionInfo {
@@ -279,5 +283,17 @@ mod tests {
         let why = away(home, "main", "child").unwrap_err();
         assert!(why.contains("the user keeps something"), "{why}");
         assert_eq!(with_handed(home, vec!["main".into()]), ["main"]);
+
+        // Nobody knows what a damaged one said, so it counts as theirs, and isn't written over.
+        fs::remove_file(notes_path(home, "child")).unwrap();
+        assert_eq!(with_handed(home, vec!["main".into()]), ["main", "child"]);
+        let at = session_dir(home, "child").join("about.json");
+        fs::write(&at, "{\"wrote\": tr").unwrap();
+        assert_eq!(with_handed(home, vec!["main".into()]), ["main"]);
+        let why = away(home, "main", "child").unwrap_err();
+        assert!(why.contains("can't be read"), "{why}");
+        save_about(home, "child", &About::default()).unwrap();
+        let kept = fs::read_to_string(at.with_file_name("about.json.damaged"));
+        assert_eq!(kept.unwrap(), "{\"wrote\": tr");
     }
 }
