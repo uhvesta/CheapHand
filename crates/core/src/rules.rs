@@ -183,6 +183,8 @@ pub struct Ground {
     pub home: PathBuf,
     /// Where the session keeps its own things, in that folder.
     pub kept: PathBuf,
+    /// The folders of the skills there are.
+    pub skills: Vec<PathBuf>,
     /// Where commands look for programs: what `PATH` holds.
     pub path: String,
     /// The file with options for every `rg`: what `RIPGREP_CONFIG_PATH` holds.
@@ -205,6 +207,11 @@ impl Ground {
             look,
             trusted: self.trusted && (self.about.is_none() || about.is_some()),
         }
+    }
+
+    /// Whether the file is there for the model to read, wherever it lies.
+    fn is_page(&self, path: &str) -> bool {
+        shell::is_page(path, &self.kept) || shell::is_of_skill(path, &self.skills)
     }
 
     /// Whether `path`, counted from the folder of the session, is inside the project.
@@ -338,7 +345,7 @@ impl Rules {
         }
         // A tool for files may do what a command could with the same file.
         if let Some((path, writes)) = call.file {
-            let page = !writes && shell::is_page(path, &ground.kept);
+            let page = !writes && ground.is_page(path);
             let secret = !page && shell::opens_secret(path, ground.here(&Look::default(), path));
             if !writes {
                 return if secret {
@@ -487,7 +494,7 @@ impl Rules {
         if open && shell::only_reads(s, here) {
             return true;
         }
-        if let Some((s, whole)) = shell::without_pages(s, whole, &ground.kept)
+        if let Some((s, whole)) = shell::without_pages(s, whole, |t| ground.is_page(t))
             && !shell::names_secrets(&s, &whole)
             && shell::only_reads(&s, here)
         {

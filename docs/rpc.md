@@ -70,7 +70,7 @@ What these change holds for the sessions that are opened from then on. An open o
 | `plugin.update` | `name`, or nothing for all | the names of those that were `updated` and of those that are the `same`, and `failed`: why the others are as they were |
 | `plugin.remove` | `name` | |
 | `plugin.switch` | `name`, `on` | |
-| `skill.list` | `cwd` | `skills`, those that are switched off too: `name`, `description`, `path`, `on`, `told` (the model is told of it), `named` (the user can run it by name), `from` (`user`, `project` or `plugin`) and the name of that `plugin` |
+| `skill.list` | `cwd` | `skills`, those that are switched off too: `name`, `description`, `path`, `on`, `told` (the model is told of it), `named` (the user can run it by name), `from` (`user`, `project`, `plugin`, `cheaphand`, or the program that the user has its plugin in, such as `Claude Code`) and the name of that `plugin` |
 | `skill.switch` | `name`, `on` | |
 
 Skills are added with `plugin.add`, for a folder with skills and nothing else is a plugin, and removed with their plugin.

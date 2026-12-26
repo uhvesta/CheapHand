@@ -255,7 +255,8 @@ pub struct SkillEntry {
     pub told: bool,
     /// The user can run it by its name.
     pub named: bool,
-    /// `user`, `project`, `cheaphand` for one that comes with it, or `plugin`, and the name of that.
+    /// `user`, `project`, `cheaphand` for one that comes with it, `plugin`, and the name of that, or
+    /// the program that the user has its plugin in, such as `Claude Code`.
     pub from: String,
     pub plugin: String,
 }

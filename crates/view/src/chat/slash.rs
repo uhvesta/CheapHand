@@ -80,13 +80,20 @@ impl Chat {
         kinds.chain(files).collect()
     }
 
-    fn commands_for(&self) -> Vec<Item> {
+    fn commands_for(&mut self) -> Vec<Item> {
         let Some(word) = self.draft.strip_prefix('/') else {
             return Vec::new();
         };
         if word.contains(char::is_whitespace) {
             return Vec::new();
         }
+        // Skills come and go while a session is open.
+        if self.folder_since.is_none_or(|t| self.now > t + FILES) && !self.cwd.is_empty() {
+            self.folder_since = Some(self.now);
+            let cwd = self.cwd.clone();
+            self.ask(Ask::Folder { cwd, says: None });
+        }
+        let word = self.draft.strip_prefix('/').unwrap_or_default();
         let item = |name: &str, about: &str| {
             Item::new(
                 format!("/{name}"),
@@ -100,7 +107,16 @@ impl Chat {
         let kept = kept.map(|k| (k.name.as_str(), k.description.as_str()));
         let mut first = Vec::new();
         let mut rest = Vec::new();
-        for (name, about) in own.chain(kept) {
+        let mut all: Vec<_> = own.collect();
+        // Before anything is written, what the user has added stands where it is seen, after the one
+        // that Enter would take. A list of all commands is long.
+        let at = if word.is_empty() {
+            all.len().min(1)
+        } else {
+            all.len()
+        };
+        all.splice(at..at, kept);
+        for (name, about) in all {
             if name.starts_with(word) {
                 first.push(item(name, about));
             } else if word.len() > 1 && name.contains(word) {

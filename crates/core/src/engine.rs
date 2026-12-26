@@ -498,6 +498,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         trusted: kit.place.trusted,
         home: c.home.clone(),
         kept: session_dir(&c.home, &id),
+        skills: kit.skill_dirs(),
         path: s.env.get("PATH").cloned().unwrap_or_default(),
         ripgreprc: s
             .env

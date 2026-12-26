@@ -55,6 +55,7 @@ pub(crate) fn skills(k: &Kit) -> SkillList {
             SkillFrom::Project => ("project", ""),
             SkillFrom::Own => ("cheaphand", ""),
             SkillFrom::Plugin(name) => ("plugin", name.as_str()),
+            SkillFrom::Theirs(whose) => (*whose, ""),
         };
         SkillEntry {
             name: s.name.clone(),

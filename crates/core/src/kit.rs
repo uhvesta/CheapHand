@@ -18,6 +18,7 @@ use crate::plugins::{
 use crate::profile::Profiles;
 use crate::sending::own_skills;
 use crate::skills::{Skill, SkillFrom, find_skills, names_in};
+use crate::theirs::Theirs;
 
 #[derive(Debug, Clone)]
 pub struct Kit {
@@ -70,16 +71,17 @@ impl Kit {
         let (plugins, plugins_off): (Vec<_>, Vec<_>) = find_plugins(c, base, powers, &mut notes)
             .into_iter()
             .partition(|p| !off(&c.plugins_off, &p.name));
-        let mut skills = find_skills(c, cwd, base, place.trusted);
+        let theirs = Theirs::of(env, &c.user_home);
+        let mut skills = find_skills(c, &theirs, cwd, base, place.trusted);
         let (mut agents, mut prompts) = (Vec::new(), Vec::new());
         let mut own = vec![c.home.clone()];
         let mut own_hooks = Vec::new();
         collect_agents(&c.home.join("agents"), &mut agents);
         collect_prompts(&c.home.join("commands"), &mut prompts);
-        for d in [".copilot/agents", ".claude/agents"] {
-            collect_agents(&c.user_home.join(d), &mut agents);
+        for d in [&theirs.copilot, &theirs.claude] {
+            collect_agents(&d.join("agents"), &mut agents);
         }
-        collect_prompts(&c.user_home.join(".claude/commands"), &mut prompts);
+        collect_prompts(&theirs.claude.join("commands"), &mut prompts);
         if powers {
             own.push(base.join(".cheaphand"));
             own_hooks
@@ -100,6 +102,24 @@ impl Kit {
                 ..s
             });
             add_new(&mut skills, &theirs.collect::<Vec<_>>(), |s| &s.name);
+            add_new(&mut agents, &p.agents, |a| &a.name);
+            add_new(&mut prompts, &p.prompts, |q| &q.name);
+        }
+        // One that is here too, on or off, is the user's word on it.
+        let known = |p: &Plugin| {
+            let mut all = plugins.iter().chain(&plugins_off);
+            all.any(|x| x.name == p.name)
+        };
+        for (whose, p) in theirs.plugins(&c.home) {
+            if known(&p) || off(&c.plugins_off, &p.name) {
+                continue;
+            }
+            let from = |s: Skill| Skill {
+                from: SkillFrom::Theirs(whose),
+                ..s
+            };
+            let own: Vec<_> = p.skills.into_iter().map(from).collect();
+            add_new(&mut skills, &own, |s| &s.name);
             add_new(&mut agents, &p.agents, |a| &a.name);
             add_new(&mut prompts, &p.prompts, |q| &q.name);
         }
@@ -154,6 +174,12 @@ impl Kit {
             }
         }
         Ok(out)
+    }
+
+    /// The folders that skills are in.
+    pub(crate) fn skill_dirs(&self) -> Vec<PathBuf> {
+        let dirs = self.skills.iter().filter_map(|s| s.path.parent());
+        dirs.map(Path::to_owned).collect()
     }
 
     /// The folders with the programs of plugins, for the `PATH` of commands.

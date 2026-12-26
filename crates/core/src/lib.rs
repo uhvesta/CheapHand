@@ -35,6 +35,7 @@ mod snapshot;
 mod spaces;
 mod spending;
 mod store;
+mod theirs;
 mod toolset;
 mod transcript;
 mod trust;

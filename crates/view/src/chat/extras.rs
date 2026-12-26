@@ -348,7 +348,8 @@ impl Chat {
                     "plugin" => format!(", of {}", s.plugin),
                     "project" => ", this project's".to_owned(),
                     "cheaphand" => ", comes with cheaphand".to_owned(),
-                    _ => String::new(),
+                    "" | "user" => String::new(),
+                    other => format!(", from {other}"),
                 };
                 let only = match (s.told, s.named) {
                     (false, _) => ", only when you run it",

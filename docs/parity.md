@@ -72,7 +72,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 
 | | Here | How, or why not |
 |---|---|---|
-| Skills | Yes | The usual folders of both and the shared `.agents/skills`; the model gets one line for each. `/skills` adds and switches them |
+| Skills | Yes | The usual folders of both, the shared `.agents/skills`, and the plugins that are on in either; the model gets one line for each. `/skills` adds and switches them |
 | Slash commands of your own | Yes | Markdown files with `$ARGUMENTS` and `$1` |
 | Sub-agents that start their own | Yes | Three levels, or up to 5 with `agent_depth`; they share the six places |
 | Named agents | Yes | As sub-agents, or for the whole session with `--agent` or `/agents NAME` |

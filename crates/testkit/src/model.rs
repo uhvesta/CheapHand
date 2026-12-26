@@ -309,6 +309,13 @@ async fn answer(
             let said = words.into_iter().find(|w| w.ends_with("/said.md"));
             args["command"] = c.replace("$SAID", said.unwrap_or_default()).into();
         }
+        // The file of the skill that somebody is told to use.
+        for key in ["command", "path"] {
+            if let Some(c) = args[key].as_str().filter(|c| c.contains("$SKILL")) {
+                let file = body.split(['(', ')']).rfind(|w| w.ends_with("/SKILL.md"));
+                args[key] = c.replace("$SKILL", file.unwrap_or_default()).into();
+            }
+        }
         // And for a file with a long text that was pasted.
         if let Some(c) = args["command"].as_str().filter(|c| c.contains("$PASTE")) {
             let mut words = body.split(['"', '\\']);

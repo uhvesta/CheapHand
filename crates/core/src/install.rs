@@ -364,7 +364,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The folder `path` of `work`. A path in it, or a link, must not lead out of it.
-fn inside(work: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn inside(work: &Path, path: &str) -> Option<PathBuf> {
     let work = fs::canonicalize(work).ok()?;
     let at = fs::canonicalize(work.join(path.trim_start_matches('/'))).ok()?;
     (at.is_dir() && at.starts_with(&work)).then_some(at)
@@ -448,8 +448,19 @@ fn write_manifest(root: &Path, m: &Value) -> Result<(), InstallError> {
     write().map_err(|e| InstallError::Write(at.clone(), e))
 }
 
+/// Where in the marketplace `list` the plugin of an entry is, unless it is somewhere else.
+pub(crate) fn placed_at(list: &Value, offer: &Value) -> Option<String> {
+    let path = offer.at("source").as_str()?;
+    let base = list.at("metadata").text("pluginRoot");
+    Some(if base.is_empty() || path.contains('/') || path == "." {
+        path.to_owned()
+    } else {
+        format!("{base}/{path}")
+    })
+}
+
 /// The list of the marketplace at `root`.
-fn market(root: &Path) -> Value {
+pub(crate) fn market(root: &Path) -> Value {
     let read = |f: &&str| fs::read_to_string(root.join(f)).ok();
     let text = MARKETS.iter().find_map(read).unwrap_or_default();
     serde_json::from_str(&text).unwrap_or_default()
@@ -480,13 +491,7 @@ fn from_market(
         .find(|o| o.text("name") == name)
         .ok_or_else(none)?;
     let source = offer.at("source");
-    let (at, whole) = if let Some(path) = source.as_str() {
-        let base = list.at("metadata").text("pluginRoot");
-        let path = if base.is_empty() || path.contains('/') || path == "." {
-            path.to_owned()
-        } else {
-            format!("{base}/{path}")
-        };
+    let (at, whole) = if let Some(path) = placed_at(&list, offer) {
         let at = inside(root, &path).ok_or_else(none)?;
         let whole = fs::canonicalize(root).is_ok_and(|r| r == at);
         (at, whole)
