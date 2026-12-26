@@ -422,7 +422,9 @@ impl Planner {
         let Some(t) = self.talk.take() else { return };
         let text = t.screen.chat.message().into_owned();
         if !text.trim().is_empty() {
-            self.drafts.insert(t.session, text);
+            let d = self.drafts.entry(t.session.clone()).or_default();
+            // Something may have been kept for it meanwhile.
+            *d = [text.as_str(), d.as_str()].join("\n").trim_end().to_owned();
         }
         if !t.screen.chat.session.is_empty() {
             self.leave(t.number, t.screen.chat.session.clone());
@@ -619,6 +621,7 @@ impl Planner {
             }
             (_, Ok(_)) => {}
             (_, Err(why)) => {
+                let why = self.refused(a, why);
                 self.complain(why);
                 // What was shown as done at once wasn't.
                 if *a != IntentAsk::Get {
@@ -643,6 +646,11 @@ impl Planner {
             let there = self.tree.all.of(&self.of).is_some_and(|i| !i.archived);
             self.fresh &= !there;
             if !there && !self.fresh {
+                let typed = self.entry.take().filter(|e| !e.is_title());
+                let typed = typed.map(|e| e.editor.text().trim().to_owned());
+                if let Some(text) = typed.filter(|t| !t.is_empty()) {
+                    self.keep_words(self.of.clone(), &text);
+                }
                 self.go_back();
                 // Whoever wrote there writes on for a moment, and it would be keys of the tree.
                 self.seen.by_user = false;
@@ -682,6 +690,36 @@ impl Planner {
         }
     }
 
+    /// What was written for a session and had no effect waits in its chat.
+    fn keep_words(&mut self, session: String, text: &str) {
+        let here = self.talk.as_mut().filter(|t| t.session == session);
+        if let Some(t) = here.filter(|t| t.screen.chat.message().trim().is_empty()) {
+            return t.screen.fill(text);
+        }
+        let d = self.drafts.entry(session).or_default();
+        if !d.is_empty() {
+            d.push('\n');
+        }
+        d.push_str(text);
+    }
+
+    /// Keeps what was written for something that isn't done, and gives what to say of it.
+    fn refused(&mut self, a: &IntentAsk, why: String) -> String {
+        let (IntentAsk::Reply { session, text, .. }
+        | IntentAsk::Change {
+            session,
+            change: IntentChange::Text { text } | IntentChange::NotYet { text },
+        }) = a
+        else {
+            return why;
+        };
+        if text.trim().is_empty() {
+            return why;
+        }
+        self.keep_words(session.clone(), text);
+        format!("{why} What you wrote waits in the chat of that session.")
+    }
+
     /// The server that is gone never said that it did this.
     fn undone(&mut self, to: To) {
         match to {
@@ -695,17 +733,7 @@ impl Planner {
                     change: IntentChange::NotYet { text },
                 },
             ) => {
-                let here = self.talk.as_mut().filter(|t| t.session == session);
-                match here.filter(|t| t.screen.chat.message().trim().is_empty()) {
-                    Some(t) => t.screen.fill(&text),
-                    None => {
-                        let d = self.drafts.entry(session).or_default();
-                        if !d.is_empty() {
-                            d.push('\n');
-                        }
-                        d.push_str(&text);
-                    }
-                }
+                self.keep_words(session, &text);
                 self.say("The server ended before it had your words. They wait in the chat of that session.");
             }
             // Doing it twice changes nothing, or adds a draft that can be put away.
@@ -915,13 +943,14 @@ impl Planner {
     /// Makes a change that shows at once. The server has the last word.
     fn change(&mut self, id: &str, change: IntentChange) {
         let now = self.now;
+        let session = id.to_owned();
         if let Err(why) = self.tree.all.change(id, change.clone(), now) {
+            let why = self.refused(&IntentAsk::Change { session, change }, why);
             return self.say(why);
         }
         self.lay();
         self.follow = true;
         self.seen.by_user = true;
-        let session = id.to_owned();
         self.ask(IntentAsk::Change { session, change });
     }
 

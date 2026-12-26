@@ -1040,6 +1040,44 @@ fn what_was_said_when_the_server_died_is_said_to_the_next_one() {
     assert!(t.has("The server ended before that was done."));
 }
 
+#[test]
+fn what_was_written_for_what_is_over_waits_in_the_chat() {
+    let mut t = T::shop();
+    let id = t.id("Refunds");
+    t.go_to("Refunds");
+    t.press(KeyCode::Char('3'));
+    t.write("a year");
+    // Another window answered it.
+    let to = To::Intents(IntentAsk::Reply {
+        session: id.clone(),
+        question: "q1".into(),
+        text: "a year".into(),
+    });
+    t.p.key(KeyCode::Enter.into());
+    t.p.wants(&mut t.both);
+    t.p.answered(to, Err("Nobody asks that any more.".into()));
+    t.serve();
+    assert!(t.has("What you wrote waits in the chat"));
+    t.press(KeyCode::Enter);
+    assert!(t.has("a year"));
+    // It goes away while its intent is written.
+    t.key(KeyCode::Char('x'), CTRL);
+    t.press(KeyCode::Char('o'));
+    t.press(KeyCode::Char('e'));
+    t.write("Money goes back");
+    let had = t.all.clone();
+    t.all.intents.retain(|i| i.id != id);
+    t.changed();
+    t.serve();
+    assert!(t.has("It is gone"));
+    t.all = had;
+    t.changed();
+    t.serve();
+    t.go_to("Refunds");
+    t.press(KeyCode::Enter);
+    assert!(t.has("Money goes back"));
+}
+
 /// The inbox with these commands that wait to be allowed.
 fn commands(all: &[&str]) -> T {
     let mut t = T::new(shop());
