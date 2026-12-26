@@ -1,0 +1,19 @@
+name: Mac switch
+on:
+  push:
+    branches: [switch-mac]
+permissions:
+  contents: read
+jobs:
+  keys:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+          cargo test --locked -p cheaphand-desktop --test snap
