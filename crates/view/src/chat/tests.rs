@@ -1530,6 +1530,13 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
         ("/deny Bash", "bash", "session"),
         ("/allow tool deploy", "deploy", "session"),
         ("/allow scripts/test", "bash(scripts/test:*)", "session"),
+        ("/deny \"rm -rf\"", "bash(rm -rf:*)", "session"),
+        ("/deny npm run 'a b'", "bash(npm run a b:*)", "session"),
+        (
+            "/allow grep 'a|b' \"it's\"",
+            "bash(grep a|b it's:*)",
+            "session",
+        ),
     ] {
         let a = t.say(line);
         assert_eq!(method(&a), ["session.rule"], "{line}: no list comes up");
@@ -1538,11 +1545,18 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
             (&json!(rule), &json!(keep))
         );
     }
-    for line in ["/allow *", "/allow everywhere :*", "/allow project"] {
-        assert!(
-            t.say(line).is_empty(),
-            "{line} isn't every command there is"
-        );
+    // None of these would ever fit a command.
+    for line in [
+        "/allow a && b",
+        "/deny echo $(x)",
+        "/ask \"a",
+        "/allow X=1 make",
+        "/allow tool",
+        "/allow *",
+        "/allow everywhere :*",
+        "/allow project",
+    ] {
+        assert!(t.say(line).is_empty(), "{line}");
     }
     t.say("/allow");
     t.on(Event::Rules {
