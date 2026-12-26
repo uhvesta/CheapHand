@@ -284,6 +284,18 @@ impl Live {
             self.state.insert(name, h.clone());
             return;
         }
+        if h.event == Event::Again {
+            // It is written anew, with the thoughts that came between.
+            for at in (0..self.log.len()).rev().take(NEAR) {
+                match &self.log[at] {
+                    l if l.agent != h.agent => {}
+                    l if matches!(l.event, Event::Delta { .. }) => drop(self.log.remove(at)),
+                    l if matches!(l.event, Event::Thinking { .. }) => {}
+                    _ => break,
+                }
+            }
+            return;
+        }
         // Several may write at the same time.
         let near = self.log.iter_mut().rev().take(NEAR);
         if let Some(last) = { near }.find(|l| l.agent == h.agent) {
@@ -301,13 +313,6 @@ impl Live {
                     if had.len() > MOST_OUTPUT {
                         let from = had.ceil_char_boundary(had.len() - MOST_OUTPUT / 2);
                         had.drain(..from);
-                    }
-                    return;
-                }
-                (Event::Delta { .. }, Event::Again) => {
-                    let near = |l: &Happened| l.agent == h.agent;
-                    if let Some(at) = self.log.iter().rposition(near) {
-                        self.log.remove(at);
                     }
                     return;
                 }

@@ -314,8 +314,40 @@ impl Chat {
             }
         }
         self.written();
+        let answer = matches!(body, Body::Answer(_));
         self.add(body).live = true;
+        if answer {
+            self.pieces.push(self.keys);
+        }
         self.stands_after(at);
+    }
+
+    /// The whole of an answer stands where its pieces do. A model may think in between, so there
+    /// may be several, and a thought after the last.
+    fn whole_answer(&mut self, text: String) {
+        let pieces = std::mem::take(&mut self.pieces);
+        let is = |e: &Entry| pieces.contains(&e.key) && matches!(e.body, Body::Answer(_));
+        let at = self.at_work();
+        self.written();
+        let Some(last) = self.entries.iter().rposition(is) else {
+            self.add(Body::Answer(text));
+            return self.stands_after(at);
+        };
+        let mut rest = Some(text.as_str());
+        for e in self.entries[..last].iter().filter(|e| is(e)) {
+            if let Body::Answer(had) = &e.body {
+                rest = rest.and_then(|r| r.trim_start().strip_prefix(had.trim()));
+            }
+        }
+        let rest = rest.map(str::trim_start).filter(|r| !r.is_empty());
+        let split = rest.is_some();
+        let rest = rest.map_or_else(|| text.clone(), str::to_owned);
+        let e = &mut self.entries[last];
+        (e.body, e.rev) = (Body::Answer(rest), e.rev + 1);
+        if !split {
+            let key = e.key;
+            self.entries.retain(|e| e.key == key || !is(e));
+        }
     }
 
     /// A piece of an answer whose draft of an intent shows elsewhere.
@@ -462,29 +494,17 @@ impl Chat {
             Event::Thinking { text } => self.piece(Body::Thinking(text)),
             Event::Answer { text } => {
                 let Some(mut text) = self.but_answers(text) else {
+                    self.pieces.clear();
                     return self.written();
                 };
                 if self.drafts_apart {
                     text = but_draft(&text, false);
                 }
-                let at = self.at_work();
-                if let Some(Entry {
-                    rev,
-                    body: Body::Answer(had),
-                    ..
-                }) = at.map(|at| &mut self.entries[at])
-                {
-                    *had = text;
-                    *rev += 1;
-                    self.written();
-                } else {
-                    self.written();
-                    self.add(Body::Answer(text));
-                    self.stands_after(at);
-                }
+                self.whole_answer(text);
             }
             Event::ToolStart { id, tool, args } => {
                 self.written();
+                self.pieces.clear();
                 if self.call_at(&id).is_none() {
                     self.add(Body::Call(Call {
                         id,
@@ -756,10 +776,8 @@ impl Chat {
                 self.note(text);
             }
             Event::Again => {
-                let half = |at: &usize| matches!(self.entries[*at].body, Body::Answer(_));
-                if let Some(at) = self.at_work().filter(half) {
-                    self.entries.remove(at);
-                }
+                let half = std::mem::take(&mut self.pieces);
+                self.entries.retain(|e| !half.contains(&e.key));
             }
             Event::Error { text, way } => {
                 // What was said to be done wasn't.
@@ -874,6 +892,7 @@ impl Chat {
     fn idle(&mut self, aborted: bool) {
         self.way_changes();
         self.written();
+        self.pieces.clear();
         self.noted.clear();
         if self.busy && !aborted {
             let body = match self.entries.last().map(|e| &e.body) {

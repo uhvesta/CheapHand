@@ -1341,6 +1341,41 @@ fn a_search_gives_back_what_was_being_written() {
 }
 
 #[test]
+fn a_thought_after_an_answer_began_doesnt_double_it() {
+    let piece = |s: &str| Event::Delta { text: s.into() };
+    let hm = || Event::Thinking { text: "hm".into() };
+    let whole = |s: &str| Event::Answer { text: s.into() };
+    let shows = |events: Vec<Event>| {
+        let mut t = T::new();
+        t.on(Event::User { text: "go".into() });
+        t.on(Event::Busy);
+        events.into_iter().for_each(|e| t.on(e));
+        let mut said = Vec::new();
+        for e in &t.0.entries {
+            if let Body::Answer(s) | Body::Thinking(s) = &e.body {
+                said.push(s.clone());
+            }
+        }
+        said
+    };
+    let one = [
+        piece("I'll "),
+        piece("fix it."),
+        hm(),
+        whole("I'll fix it."),
+    ];
+    assert_eq!(shows(one.to_vec()), ["I'll fix it.", "hm"]);
+    let two = [piece("One."), hm(), piece("Tw"), whole("One.\n\nTwo.")];
+    assert_eq!(shows(two.to_vec()), ["One.", "hm", "Two."]);
+    let other = [piece("One."), hm(), piece("Tw"), whole("Else.")];
+    assert_eq!(shows(other.to_vec()), ["hm", "Else."]);
+    let next = [whole("One."), hm(), whole("One.")];
+    assert_eq!(shows(next.to_vec()), ["One.", "hm", "One."]);
+    let anew = [piece("On"), hm(), piece("e"), Event::Again, whole("One.")];
+    assert_eq!(shows(anew.to_vec()), ["hm", "One."]);
+}
+
+#[test]
 fn what_is_said_during_an_answer_stands_behind_it() {
     let mut t = T::new();
     let piece = |s: &str| Event::Delta { text: s.into() };

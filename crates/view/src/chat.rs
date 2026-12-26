@@ -279,6 +279,8 @@ pub struct Chat {
     pub drafts_apart: bool,
     /// The answer that is being written, with its draft.
     whole: String,
+    /// What the pieces of the answer that is being written stand in.
+    pieces: Vec<u64>,
     /// When the folder was last looked at for what it brings.
     folder_since: Option<u64>,
 
@@ -439,6 +441,7 @@ impl Chat {
             files_since: None,
             drafts_apart: false,
             whole: String::new(),
+            pieces: Vec::new(),
             folder_since: None,
             draft: String::new(),
             caret: 0,
