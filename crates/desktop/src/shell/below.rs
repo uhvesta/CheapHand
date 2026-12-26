@@ -528,11 +528,24 @@ impl Shell {
             }
             Subject::Question { text, .. } => (text.clone(), "", false),
         };
-        let area = ("asked", u64::from(self.at_beside));
+        let at = usize::from(self.at_beside);
+        let area = ("asked", at as u64);
         self.marks.row(area, Row::default());
         let body = self.markable(area, Scroll::Nothing, self.marks.words(body), cx);
+        // What the frame around a command takes is no room for it.
+        let room = px(if code { ASKED - 18. } else { ASKED });
         let body = div()
-            .id("asked-body")
+            .on_children_prepainted({
+                let long = self.asked_long[at].clone();
+                move |all, window, _| {
+                    let is = all.iter().any(|b| b.size.height > room);
+                    if long.replace(is) != is {
+                        window.refresh();
+                    }
+                }
+            })
+            // Each begins at its top, however far the last one was scrolled.
+            .id(gpui::ElementId::Name(format!("asked-{}", q.id).into()))
             .max_h(px(ASKED))
             .overflow_y_scroll()
             .when(code, |e| {
@@ -547,6 +560,13 @@ impl Shell {
                     .line_height(px(19.))
             })
             .child(body);
+        // Nothing else would show that there is more to what is approved.
+        let long = self.asked_long[at].get().then(|| {
+            div()
+                .text_size(px(12.))
+                .text_color(l.warn)
+                .child("It is longer than what shows here. Scroll to see the rest.")
+        });
         let marked = Some(c.answer_at);
         let scope = c.answers().iter().map(|a| a.scope).max().unwrap_or(0);
         let choices = q
@@ -662,6 +682,7 @@ impl Shell {
                 )
             })
             .child(body)
+            .children(long)
             .child(div().flex().flex_col().children(choices))
             .child(self.key_line(c.answer_keys()))
             .into_any_element()

@@ -971,6 +971,16 @@ impl Reducer for Desking {
                     Some(_) => t.chat.answers_comments(),
                 };
             t.chat.sees(shows && t.id == d.front);
+            // What only now comes into view takes no key or click that was for what was there.
+            let there = t.id == d.front;
+            let bare = d.page.is_none() && d.settings.is_none() && d.archive.is_none();
+            t.chat.shows_question(there && bare);
+            if let Some(b) = &mut t.beside {
+                b.chat.shows_question(there);
+            }
+            for b in &mut t.kept {
+                b.chat.shows_question(false);
+            }
         }
         d.mind_place();
         d.mind_changed();

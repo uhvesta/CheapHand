@@ -29,7 +29,7 @@ mod talk;
 mod terminal;
 mod todo;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -349,6 +349,8 @@ pub struct Shell {
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
     beside: (u64, u64),
+    /// Not all of what is asked shows at once, here and in the chat beside.
+    asked_long: [Rc<Cell<bool>>; 2],
     code_list: UniformListScrollHandle,
     pair_moved: u64,
     terminal: terminal::Held,
@@ -573,6 +575,7 @@ impl Shell {
             words,
             intent,
             beside: (0, 0),
+            asked_long: Default::default(),
             code_list: UniformListScrollHandle::new(),
             pair_moved: 0,
             terminal: terminal::Held::new(cx),
