@@ -27,7 +27,7 @@ pub(crate) const FIND: &str = "words said there; also in:FOLDER, after:DATE";
 
 pub(crate) const PLACE: &str = "to read: ID#N as found, an id or a title";
 
-pub(crate) const ASK: &str = "Ask the user, and wait for the answer. For decisions that are theirs, not for what you can find out.";
+pub(crate) const ASK: &str = "Ask the user what only they can decide, and wait.";
 
 pub(crate) const PROGRESS: &str = "Say how far you are with the intent of this session. steps: all of them each time, short, as you go. link: a page, pull request or file that belongs to it. later: work you come across that isn't part of it; it is noted for the user, so leave it alone. done: once all of what done means holds, what you did, in a sentence or two; then end your turn. The user has the last word on that.";
 

@@ -193,6 +193,18 @@ fn script() -> Script {
         talk(call("ask", json!({"question": "Which database should the shop use?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]}))),
         talk(says("Good, I'll use that.")),
     ])
+    .when("ask me about the shop", [
+        talk(call("ask", json!({"question": "Three things about the shop before I begin.", "questions": [
+            {"title": "Database", "question": "Where are the orders kept?", "choices": [{"label": "SQLite", "about": "one file, nothing to run"}, {"label": "Postgres", "about": "for more than one server"}]},
+            {"title": "Payments", "question": "Which ways to pay does it take?", "choices": ["Card", "Invoice", "Cash"], "pickMany": true},
+            {"title": "Name", "question": "What do customers call it?"},
+        ]}))),
+        talk(says("Good, I'll begin with that.")),
+    ])
+    .when("a number from 1", [
+        talk(call("ask", json!({"question": "Pick a number from 1 to 5.", "choices": ["1", "2", "3", "4", "5"]}))),
+        talk(says("Good, I'll go by that.")),
+    ])
     .when("plan the", [talk(says("1. Keep the coupon in one place, `src/cart.rs`\n2. Give `total` a test for a coupon that is worth more than the cart\n3. Run the tests\n\nShould the coupon also have a date after which it isn't taken?"))])
 }
 

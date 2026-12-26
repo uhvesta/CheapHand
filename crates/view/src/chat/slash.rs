@@ -261,6 +261,8 @@ impl Chat {
                 self.menu = None;
                 self.pick_model(id, i.size > 0);
             }
+            // The list stays for another one.
+            Pick::Cant(why) => self.flash(why),
             pick => self.pick(pick),
         }
     }
@@ -294,7 +296,8 @@ impl Chat {
             Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
             Pick::Review(id) => self.effects.push(Effect::Review(id)),
             Pick::ReviewIn(session, a) => self.go_to_review(&session, *a),
-            Pick::AllSessions => self.ask(Ask::Sessions { cwd: String::new() }),
+            Pick::AllSessions => self.ask_sessions(),
+            Pick::Cant(why) => self.error(why),
             Pick::Copy(text) => self.copy(text, "the code block"),
             Pick::Setting(key) => self.pick_setting(&key),
             Pick::Write(key) => self.write_setting(&key),
@@ -495,13 +498,7 @@ impl Chat {
             "move" => self.wants_to_move(rest.trim()),
             "resume" => {
                 rest.clone_into(&mut self.seeks);
-                // One that is named may be of any folder.
-                let cwd = if rest.is_empty() {
-                    self.cwd.clone()
-                } else {
-                    String::new()
-                };
-                self.ask(Ask::Sessions { cwd });
+                self.ask_sessions();
             }
             "rewind" => self.travel(Trip::Rewind),
             "undo" => self.travel(Trip::Undo),
@@ -535,6 +532,7 @@ impl Chat {
             }),
             "pr" => self.name_pull(rest),
             "pair" => self.effects.push(Effect::Pair),
+            "app" => self.go_to_app(rest),
             "intents" => self.effects.push(Effect::Intents(Wish::read(rest))),
             "inbox" => self.effects.push(Effect::Inbox),
             "links" => self.ask(Ask::Links),

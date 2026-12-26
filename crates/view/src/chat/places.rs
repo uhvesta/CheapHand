@@ -30,7 +30,7 @@ impl Chat {
             items.extend(self.items_under(s, "", |_| true));
         }
         for s in others {
-            items.push(self.session_item(s, false));
+            items.push(self.session_item(s));
             items.extend(self.items_under(s, "  ", |new| new));
         }
         if items.is_empty() {

@@ -11,14 +11,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use copilot_sdk::handler::{PermissionHandler, PermissionResult};
+use cheaphand_protocol::Reaction;
+use copilot_sdk::handler::{ElicitationHandler, PermissionHandler, PermissionResult};
 use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
 use copilot_sdk::tool::ToolHandler;
 use copilot_sdk::types::{
-    CreateSessionInstructionOptions, CreateSessionOptions, InfiniteSessionConfig, McpServerConfig,
-    NamedProviderConfig, PermissionRequestData, RequestId, ResumeSessionOptions,
-    SessionEventOptions, SessionHookOptions, SessionId, SessionInferenceOptions, SessionMcpOptions,
+    CreateSessionInstructionOptions, CreateSessionOptions, ElicitationRequest, ElicitationResult,
+    InfiniteSessionConfig, McpServerConfig, NamedProviderConfig, PermissionRequestData, RequestId,
+    ResumeSessionOptions, SessionEventOptions, SessionHookOptions, SessionId,
+    SessionInferenceOptions, SessionInteractionOptions, SessionMcpOptions,
     SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig,
     ToolBinaryResult, ToolInvocation, ToolResultExpanded, ToolSearchConfig,
 };
@@ -316,6 +318,11 @@ pub(crate) enum Wanted {
         id: String,
         back: oneshot::Sender<PermissionResult>,
     },
+    /// What an MCP server wants filled in.
+    Form {
+        id: String,
+        back: oneshot::Sender<ElicitationResult>,
+    },
 }
 
 struct Asks {
@@ -360,6 +367,41 @@ impl PermissionHandler for Asks {
         answer
             .await
             .unwrap_or_else(|_| PermissionResult::user_not_available())
+    }
+}
+
+#[async_trait]
+impl ElicitationHandler for Asks {
+    async fn handle(
+        &self,
+        _: SessionId,
+        id: RequestId,
+        _: ElicitationRequest,
+    ) -> ElicitationResult {
+        let (back, answer) = oneshot::channel();
+        let _ = self.to.send((
+            self.session.clone(),
+            Wanted::Form {
+                id: id.to_string(),
+                back,
+            },
+        ));
+        answer
+            .await
+            .unwrap_or_else(|_| form_result(Reaction::Cancel, None))
+    }
+}
+
+/// What an MCP server hears of what the user did with its question.
+pub(crate) fn form_result(how: Reaction, content: Option<Value>) -> ElicitationResult {
+    let action = match how {
+        Reaction::Answer => "accept",
+        Reaction::Decline => "decline",
+        Reaction::Cancel => "cancel",
+    };
+    ElicitationResult {
+        action: action.to_owned(),
+        content,
     }
 }
 
@@ -563,6 +605,8 @@ impl SessionSetup {
         let mcp = SessionMcpOptions::new()
             .with_servers(servers)
             .with_disabled_servers(self.mcp_off);
+        let interaction =
+            SessionInteractionOptions::new().with_on_elicitation_request(asks.clone());
         let permissions = SessionPermissionOptions::new().with_on_request(asks);
         let hooks = SessionHookOptions::new()
             .with_directories(self.hook_dirs)
@@ -583,6 +627,7 @@ impl SessionSetup {
                 o.tools = tools;
                 o.mcp = mcp;
                 o.permissions = permissions;
+                o.interaction = interaction;
                 o.hooks = hooks;
                 o.events = events;
                 o.state = state;

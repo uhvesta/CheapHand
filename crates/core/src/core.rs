@@ -5,6 +5,7 @@
 mod aim;
 mod drive;
 mod events;
+mod form;
 mod intent;
 mod line;
 mod login;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 
 use cheaphand_protocol::{
     AgentMode, Command, ContextPart, Event, FileChange, Keep, LONG, ModelInfo, Permissions, Point,
-    Rule, Schedule, Tally, TaskInfo, Verdict, Way,
+    Reaction, Rule, Schedule, Tally, TaskInfo, Verdict, Way,
 };
 use serde_json::{Value, json};
 
@@ -30,6 +31,7 @@ pub use aim::{BEGUN, DRAFT, above_path, aim_path};
 pub(crate) use drive::Goal;
 use drive::{Landing, Timer};
 pub(crate) use events::{PROVIDER_NAME, plain_model, tool_line};
+use form::Question;
 pub(crate) use intent::{Beside, intent_skill};
 pub use intent::{keep_draft, said_path};
 use line::{Line, Say};
@@ -294,6 +296,8 @@ pub(crate) struct Fx {
     pub results: Vec<(String, String, bool)>,
     /// Answers to permission requests: the request, the answer, and what to say with a no.
     pub permits: Vec<(String, bool, String)>,
+    /// Answers to what MCP servers ask: the request, what the user did, and what is filled in.
+    pub filled: Vec<(String, Reaction, Option<Value>)>,
     /// End every command that isn't in the background.
     pub kill: bool,
     pub kill_tasks: Vec<String>,
@@ -365,6 +369,8 @@ pub(crate) struct CoreOptions {
     /// Offer the model the tools `agent` and `ask`.
     pub agents: bool,
     pub questions: bool,
+    /// Nobody is there to answer anything.
+    pub unattended: bool,
     /// The tool `agent` can start sessions too.
     pub sessions: bool,
     /// The session has an intent in the tree of them.
@@ -493,7 +499,7 @@ pub(crate) struct Core {
     open_calls: Vec<String>,
     ended: Vec<String>,
     pending: Vec<Pending>,
-    questions: Vec<String>,
+    questions: Vec<Question>,
     /// What the user said that hasn't happened yet.
     line: Line,
     /// The turn is over for an agent that goes on by itself, once this is done: another model, or a
@@ -847,7 +853,12 @@ impl Core {
                 rule,
                 keep,
             } => self.answer(&id, decision, &feedback, &rule, keep, fx),
-            Command::Reply { id, text } => self.reply_to_question(&id, &text, fx),
+            Command::Reply {
+                id,
+                text,
+                filled,
+                how,
+            } => self.reply_to_question(&id, &text, filled, how, fx),
             Command::Abort => {
                 self.force_no_more();
                 if self.busy || self.compacting {
@@ -1121,9 +1132,9 @@ impl Core {
             self.unsent = Some(before.chain(own).collect::<Vec<_>>().join("\n\n"));
         }
         self.parked.clear();
-        for id in std::mem::take(&mut self.questions) {
+        for q in std::mem::take(&mut self.questions) {
             fx.events.push(Event::Answered {
-                id,
+                id: q.id,
                 text: String::new(),
             });
         }

@@ -62,6 +62,8 @@ pub trait Desktop: Send + Sync {
     /// Milliseconds of a clock that only goes forward.
     fn now(&self) -> u64;
     fn copy(&self, text: String);
+    /// Opens a link in the GitHub Copilot app, or says why it can't be.
+    fn open_app(&self, link: &str) -> Result<(), String>;
     fn notify(&self, talk: u64, notice: Notice);
     /// The messages that were sent from a folder, the oldest first.
     fn said(&self, cwd: &str) -> Vec<String>;

@@ -1,6 +1,7 @@
 //! Talks to the server of a cheaphand folder, here or on another machine, and starts it where none
 //! runs. Every front end is such a client.
 
+mod app;
 mod asks;
 mod carry;
 mod copies;
@@ -35,6 +36,7 @@ use crate::copies::other_version;
 use crate::far::{After, Asks, Lost};
 use crate::wire::{Link, Shared, Wire, run_far, run_here};
 
+pub use app::open_app;
 pub use asks::{ASKS, Asking, Hush, Kind as Asked, Question, pass_on};
 pub use carry::{Arrived, NotMoved, Stop};
 pub use copies::{compare, copies, fitting, version_at};

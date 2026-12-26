@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cheaphand_client::open_app;
 use cheaphand_protocol::{
     Archived, Attachment, Event, Happened, Intent, IntentChange, Intents, NewIntent, SessionEntry,
     SessionList, Stage, Waiting, Why, WhyKind,
@@ -643,6 +644,9 @@ impl Planner {
                 }
                 Effect::Inbox => self.open_inbox(),
                 Effect::Agent { call, .. } => c.go_to_call(&call),
+                Effect::App { link, says } => {
+                    c.note(open_app(&link).map_or_else(|why| why, |()| says));
+                }
                 Effect::Beside(_)
                 | Effect::Elsewhere { .. }
                 | Effect::Machine(_)

@@ -545,6 +545,21 @@ impl Shell {
                 )
                 .child(about)
         };
+        let way = |sign: &'static str, does: &'static str, line: &'static str| {
+            div()
+                .id(line)
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(13.))
+                .text_color(l.quiet)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(l.accent))
+                .on_click(self.sends(move || Action::Do(Do::Slash(line.to_owned())), cx))
+                .reach(&l)
+                .child(icon(sign, 14.).text_color(l.faint))
+                .child(does)
+        };
         div()
             .absolute()
             .inset_0()
@@ -601,19 +616,12 @@ impl Shell {
             )
             .child(
                 div()
-                    .id("hello-pull")
                     .mt_4()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap_2()
-                    .text_size(px(13.))
-                    .text_color(l.quiet)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(l.accent))
-                    .on_click(self.sends(|| Action::Do(Do::Slash("pr".to_owned())), cx))
-                    .reach(&l)
-                    .child(icon("pull", 14.).text_color(l.faint))
-                    .child("Open a pull request"),
+                    .child(way("pull", "Open a pull request", "pr"))
+                    .child(way("session", "Go on with an earlier session", "resume")),
             )
     }
 

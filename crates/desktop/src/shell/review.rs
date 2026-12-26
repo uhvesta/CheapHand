@@ -2,7 +2,6 @@
 //! it, which leads back, and says what the page can't know.
 
 use cheaphand_text::one_line;
-use cheaphand_view::Subject;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div, px};
 
@@ -68,11 +67,11 @@ impl Shell {
                     Reading::Failed(why) => Some(why.clone()),
                 },
                 unsent_why: t.unsent_why.clone(),
-                asks: t.chat.questions.first().map(|q| match &q.subject {
-                    Subject::Permission { tool, detail, .. } if detail.is_empty() => one_line(tool),
-                    Subject::Permission { detail, .. } => one_line(detail),
-                    Subject::Question { text, .. } => one_line(text),
-                }),
+                asks: t
+                    .chat
+                    .questions
+                    .first()
+                    .map(|q| one_line(&q.subject.in_a_line())),
                 clean: match (&p.of, &p.state) {
                     (PageOf::Checkout(root), Reading::There(_)) if none => Some(root.clone()),
                     _ => None,

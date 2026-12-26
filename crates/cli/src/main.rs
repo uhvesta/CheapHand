@@ -275,7 +275,7 @@ pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop
         let known = all.iter().map(|s| s.id.as_str());
         if known.clone().all(|id| !id.starts_with(start.as_str())) {
             // Copilot CLI may have it, and then this goes on in a copy.
-            let (theirs, _) = list_foreign(&h.env, &h.config.home, &all);
+            let theirs = list_foreign(&h.env, &h.config.home, &all);
             let of = theirs.iter().filter(|f| f.id.starts_with(start.as_str()));
             if of.clone().count() > 0 {
                 let id = one_of(of.map(|f| f.id.as_str()), start)?;

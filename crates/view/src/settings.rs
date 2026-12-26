@@ -538,7 +538,7 @@ fn context_of(c: &Chat, s: &SettingView, name: &str, about: &str) -> Option<Line
     })
 }
 
-fn capital(t: &str) -> String {
+pub(crate) fn capital(t: &str) -> String {
     let mut c = t.chars();
     let first = c.next().map(char::to_uppercase);
     first.into_iter().flatten().chain(c).collect()

@@ -88,7 +88,10 @@ impl Desk {
         let open = |t: &&crate::desk::Talk| !session.is_empty() && t.chat.session == session;
         let open = self.talks.iter().find(open).map(|t| t.chat.host.clone());
         let known = || self.entry_of(session).map(|s| s.host.clone());
-        open.or_else(known).unwrap_or_default()
+        let other = || self.everywhere.iter().find(|s| s.id == session);
+        open.or_else(known)
+            .or_else(|| other().map(|s| s.host.clone()))
+            .unwrap_or_default()
     }
 
     /// The machine of the conversation in view.

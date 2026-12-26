@@ -394,10 +394,7 @@ fn sessions() -> Vec<SessionEntry> {
 }
 
 fn asks(text: &str, choices: &[&str]) -> Why {
-    let choice = |c: &&str| Choice {
-        label: (*c).to_owned(),
-        about: String::new(),
-    };
+    let choice = |c: &&str| Choice::new(*c, "");
     Why {
         kind: WhyKind::Question,
         text: text.into(),

@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    AgentMode, Command, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally, Thread,
-    Verdict,
+    AgentMode, Command, Field, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally,
+    Thread, Verdict,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +179,32 @@ impl Way {
 pub struct Choice {
     pub label: String,
     pub about: String,
+    /// What the answer is where that isn't the label.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub value: String,
+}
+
+impl Choice {
+    pub fn new(label: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            about: about.into(),
+            value: String::new(),
+        }
+    }
+
+    /// What the answer is when this is picked.
+    pub fn given(&self) -> &str {
+        if self.value.is_empty() {
+            &self.label
+        } else {
+            &self.value
+        }
+    }
+
+    pub(crate) fn is(&self, given: &str) -> bool {
+        self.given() == given
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,11 +269,18 @@ pub enum Event {
         id: String,
         allowed: bool,
     },
-    /// The model asks the user something, and the turn waits for a [`crate::Command::Reply`].
+    /// The model asks the user something, or an MCP server does, and the turn waits for a
+    /// [`crate::Command::Reply`].
     Question {
         id: String,
         text: String,
         choices: Vec<Choice>,
+        /// What is asked where that is more than one thing with some choices.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<Field>,
+        /// The MCP server that asks, or nothing for the model.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        server: String,
     },
     Answered {
         id: String,
@@ -507,6 +540,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Way::is_none")]
         way: Way,
     },
+    /// The message before this was sent then, in milliseconds of Unix time.
+    Sent {
+        at: u64,
+    },
     /// The message before this is for the sub-agent's turn at work, and the model hasn't read it yet.
     /// What waits for the session itself is in [`Event::Queue`].
     Waits,
@@ -598,6 +635,21 @@ impl Event {
         Self::Error {
             text: text.into(),
             way: Way::None,
+        }
+    }
+
+    /// A question of the model's with some choices.
+    pub fn question(
+        id: impl Into<String>,
+        text: impl Into<String>,
+        choices: impl IntoIterator<Item = Choice>,
+    ) -> Self {
+        Self::Question {
+            id: id.into(),
+            text: text.into(),
+            choices: choices.into_iter().collect(),
+            fields: Vec::new(),
+            server: String::new(),
         }
     }
 }

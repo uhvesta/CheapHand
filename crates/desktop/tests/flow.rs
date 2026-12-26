@@ -4,7 +4,7 @@ extern crate gpui_kit as gpui;
 
 mod scene;
 
-use cheaphand_protocol::{Event, LinkTo, SessionEntry, Standing};
+use cheaphand_protocol::{Choice, Event, LinkTo, SessionEntry, Standing};
 use scene::{HOUR, NOW, S, Scene, answer, end, file, permission, session, start, usage, user};
 
 const PULL: &str = include_str!("pull.diff");
@@ -201,20 +201,14 @@ fn a_day_of_work() {
     );
     s.happened(
         "a",
-        Event::Question {
-            id: "q".into(),
-            text: "How should half a cent be rounded?".into(),
-            choices: vec![
-                cheaphand_protocol::Choice {
-                    label: "Up".into(),
-                    about: "as the receipts do now".into(),
-                },
-                cheaphand_protocol::Choice {
-                    label: "To the even cent".into(),
-                    about: "as the bank does".into(),
-                },
+        Event::question(
+            "q",
+            "How should half a cent be rounded?",
+            [
+                Choice::new("Up", "as the receipts do now"),
+                Choice::new("To the even cent", "as the bank does"),
             ],
-        }
+        )
         .into(),
     );
     s.check("flow-10-next");

@@ -47,6 +47,7 @@ mod toolset;
 mod transcript;
 mod trust;
 mod turns;
+mod unlisted;
 mod worktree;
 
 pub use crate::core::{BEGUN, DRAFT, above_path, aim_path, keep_draft, said_path};
@@ -97,9 +98,12 @@ pub use spaces::{
     spaces_left,
 };
 pub use store::{
-    HANDED, Origin, SessionInfo, drop_session, edit_session, goes_on_in, left_for, list_sessions,
-    load_about, load_session, log_path, notes_path, now_ms, open_log, put_beside, read_about,
-    save_about, session_dir, sessions_beside, sweep_output, time_of, write_session,
+    HANDED, Origin, SessionInfo, clock, drop_session, edit_session, goes_on_in, left_for,
+    list_sessions, load_about, load_session, log_path, notes_path, now_ms, open_log, put_beside,
+    read_about, save_about, session_dir, sessions_beside, sweep_output, time_of, write_session,
 };
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
-pub use worktree::{Worktree, WorktreeError, main_repository, open_worktree};
+pub use unlisted::keep_all_out;
+pub use worktree::{
+    Worktree, WorktreeError, main_repository, on_github, open_worktree, repository_of,
+};

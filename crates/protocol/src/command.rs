@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{AgentMode, Permissions, Verdict};
+use crate::{AgentMode, Filled, Permissions, Reaction, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -114,7 +114,13 @@ pub enum Command {
     /// Answers [`crate::Event::Question`].
     Reply {
         id: String,
+        /// The answer in words. For a question with fields it is what is said of all of them.
+        #[serde(default)]
         text: String,
+        #[serde(default, skip_serializing_if = "Filled::is_empty")]
+        filled: Filled,
+        #[serde(default, skip_serializing_if = "Reaction::is_answer")]
+        how: Reaction,
     },
     /// Stops the turn, and every command it runs but those in the background.
     Abort,
@@ -302,6 +308,16 @@ pub enum BadCommand {
 }
 
 impl Command {
+    /// An answer in words alone.
+    pub fn reply(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::Reply {
+            id: id.into(),
+            text: text.into(),
+            filled: Filled::new(),
+            how: Reaction::Answer,
+        }
+    }
+
     /// The command's name, and its fields as JSON.
     pub fn to_params(&self) -> (String, Value) {
         let mut v = serde_json::to_value(self).unwrap_or_default();

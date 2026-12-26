@@ -18,8 +18,8 @@ use gpui::base::text::{CaretAffinity, TextViewState};
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText,
-    TextLayout, TextStyleRefinement, UniformListScrollHandle, Window, fill, point, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString,
+    StyledText, TextLayout, TextStyleRefinement, UniformListScrollHandle, Window, fill, point, px,
 };
 
 /// How far the mouse goes before a press is more than a click.
@@ -363,6 +363,10 @@ struct Inner {
     piece: usize,
     /// Texts are only asked what they say.
     asked: Option<Vec<Said>>,
+    /// Something was marked when the button went down last.
+    cleared: bool,
+    /// A press on what isn't drawn yet, and whether the button is up again.
+    later: Option<(AreaId, MouseDownEvent, bool)>,
 }
 
 /// What a mouse button that moved or went up has changed.
@@ -611,6 +615,44 @@ impl Marks {
         Some([spot(r.start), spot(r.end)])
     }
 
+    /// The button is about to go down somewhere in the window.
+    pub fn before_press(&self) {
+        let some = self.area().is_some();
+        let mut m = self.0.borrow_mut();
+        (m.cleared, m.later) = (some, None);
+    }
+
+    /// Whether that took away what was marked.
+    pub fn took_away(&self) -> bool {
+        self.0.borrow().cleared
+    }
+
+    /// The button went down in an area where something else is about to stand, which is what the
+    /// press is on.
+    pub fn press_later(&self, area: AreaId, e: &MouseDownEvent) {
+        self.0.borrow_mut().later = Some((area, e.clone(), false));
+    }
+
+    /// The button went up anywhere.
+    pub fn after_press(&self) {
+        if let Some(later) = &mut self.0.borrow_mut().later {
+            later.2 = true;
+        }
+    }
+
+    /// Does what waited until the area was drawn. Whether there was anything.
+    fn press_now(&self, area: AreaId, cx: &App) -> bool {
+        let later = self.0.borrow_mut().later.take_if(|l| l.0 == area);
+        let Some((_, e, up)) = later else {
+            return false;
+        };
+        self.press(area, &e, cx);
+        if up {
+            self.release();
+        }
+        true
+    }
+
     /// The left button went down in an area.
     pub fn press(&self, area: AreaId, e: &MouseDownEvent, cx: &App) {
         let was = self.0.borrow().marked.filter(|m| m.area == area);
@@ -643,6 +685,13 @@ impl Marks {
     fn is_held(&self, area: AreaId) -> bool {
         let m = self.0.borrow();
         m.held.is_some() && m.marked.is_some_and(|m| m.area == area)
+    }
+
+    /// What is under the mouse was scrolled with the button down, so that is no click anymore.
+    fn slide(&self) {
+        if let Some(h) = &mut self.0.borrow_mut().held {
+            h.moved = true;
+        }
     }
 
     /// The mouse went somewhere with the button down.
@@ -1167,6 +1216,16 @@ impl Element for Area {
             self.tell.clone(),
             hitbox.clone(),
         );
+        if marks.press_now(id, cx) {
+            let tell = tell.clone();
+            window.defer(cx, move |window, cx| tell(Hand::Pressed, window, cx));
+        }
+        let held = marks.clone();
+        window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
+            if phase.capture() && held.is_held(id) {
+                held.slide();
+            }
+        });
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
             let here = h.is_hovered(window);
             if phase.capture() {

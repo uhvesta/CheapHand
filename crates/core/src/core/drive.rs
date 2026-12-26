@@ -1,13 +1,12 @@
 //! What happens when a turn ends: autopilot goes on, a goal is checked, a queued message is sent.
 //! Also what comes by itself: scheduled messages.
 
-use cheaphand_protocol::{AgentMode, Choice, Event, GoalState};
-use serde_json::{Value, json};
+use cheaphand_protocol::{AgentMode, Event, GoalState};
+use serde_json::json;
 
 use super::line::Say;
 use super::swap::Stage;
 use super::{Ask, Core, Fx, Using, aside, schedule_of};
-use crate::json::Json;
 use crate::spending::Ledger;
 use crate::text::{first_line, span};
 
@@ -59,8 +58,6 @@ const LANDED: &str = "Is the task done and checked? If not, go on with it. If it
 const SPENT: &str = "The credits for this are used up. Stop here and say where things stand.";
 const FAILED: &str = "The model failed.";
 const AGAIN: &str = "You were cut off by an error that had nothing to do with the task. Go on from where the conversation stands. What was done is done: look before you do anything again.";
-const NOBODY: &str = "Nobody is there to answer. Decide it yourself, and say what you assumed.";
-
 /// Whether this only says which mode the session is in.
 pub(super) fn is_mode(notice: &str) -> bool {
     notice.contains(PLAN) || notice.contains(AUTOPILOT)
@@ -584,55 +581,6 @@ impl Core {
         self.busy = false;
         fx.events.push(Event::Idle { aborted: false });
         self.serve(now, fx);
-    }
-
-    // ------------------------------------------------------------ questions
-
-    pub(super) fn ask_user(&mut self, call: String, args: &Value, fx: &mut Fx) {
-        if self.mode == AgentMode::Autopilot {
-            fx.results.push((call, NOBODY.to_owned(), true));
-            return;
-        }
-        let choice = |c: &Value| match c.as_str() {
-            Some(label) => Choice {
-                label: label.to_owned(),
-                about: String::new(),
-            },
-            None => Choice {
-                label: c.text("label").to_owned(),
-                about: c.text("about").to_owned(),
-            },
-        };
-        let choices = args
-            .list("choices")
-            .iter()
-            .map(choice)
-            .filter(|c| !c.label.is_empty())
-            .collect();
-        fx.events.push(Event::Question {
-            id: call.clone(),
-            text: args.text("question").to_owned(),
-            choices,
-        });
-        self.questions.push(call);
-    }
-
-    pub(super) fn reply_to_question(&mut self, id: &str, text: &str, fx: &mut Fx) {
-        let Some(at) = self.questions.iter().position(|q| q == id) else {
-            return;
-        };
-        self.questions.remove(at);
-        self.guest = false;
-        fx.events.push(Event::Answered {
-            id: id.to_owned(),
-            text: text.to_owned(),
-        });
-        let said = if text.trim().is_empty() {
-            "The user gave no answer.".to_owned()
-        } else {
-            format!("The user answered: {}", self.put_down(text))
-        };
-        fx.results.push((id.to_owned(), said, true));
     }
 
     // ------------------------------------------------------------ messages on a schedule

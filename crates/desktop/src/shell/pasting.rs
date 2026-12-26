@@ -545,7 +545,8 @@ impl Shell {
                     );
                     if open {
                         ends(&mut line, &mut out);
-                        out.push(self.pasted_text(key * 1000 + n, t));
+                        let t = self.pasted_text(key * 1000 + n, t);
+                        out.push(self.closes((key, n), t, cx));
                     }
                 }
             }

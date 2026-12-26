@@ -9,6 +9,7 @@ use super::swap::Stage;
 use super::{Ask, Core, CoreOptions, Fx, said};
 use crate::json::Json;
 use crate::spending::{For, tally_of};
+use crate::store::time_of;
 use crate::text::{first_line, one_line};
 use crate::transcript::fold;
 
@@ -114,7 +115,7 @@ fn of_call(tool: &str, args: &Value) -> String {
     match tool {
         "bash" if !args.text("command").is_empty() => args.text("command").to_owned(),
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
-        "ask" => args.text("question").to_owned(),
+        "ask" => super::form::asked_in(args),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
         "progress" if args.is_object() => of_progress(args),
         "sessions" if args.is_object() => {
@@ -411,6 +412,7 @@ impl Core {
                 } else if !text.is_empty() {
                     let text = self.picked_up(&text);
                     fx.events.push(Event::User { text });
+                    sent_at(e, fx);
                 }
             }
             "session.compaction_complete" if data.flag("success") => {
@@ -517,6 +519,8 @@ impl Core {
             }
             "external_tool.requested" => self.run_tool(data, fx),
             "permission.requested" => self.ask_permission(data, fx),
+            "elicitation.requested" => self.server_asks(data, fx),
+            "elicitation.completed" => self.server_asked(data.text("requestId"), fx),
             "permission.completed" => {
                 let allowed = data.at("result").text("kind").starts_with("approved");
                 self.settled(data.text("requestId"), allowed, fx);
@@ -625,6 +629,14 @@ impl Core {
         } else {
             self.summarized(Err(data.text("error")), now, fx);
         }
+    }
+}
+
+/// Says when the message `e` was sent, where that is known.
+pub(super) fn sent_at(e: &Value, fx: &mut Fx) {
+    let at = time_of(e.text("timestamp"));
+    if at > 0 {
+        fx.events.push(Event::Sent { at });
     }
 }
 

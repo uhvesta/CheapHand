@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use cheaphand_client::{
     Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, Stop, Told,
+    open_app,
 };
 use cheaphand_protocol::{Haul, Leg, OpenSession};
 use cheaphand_view::{Ask, CarryWish, Chat, Effect, HERE, History, Leaving, MachineWish};
@@ -64,6 +65,8 @@ pub struct Start {
     pub resume: String,
     /// The first message, or empty. It may be a slash command.
     pub message: String,
+    /// How a time, in milliseconds of Unix time, is written on this machine.
+    pub clock: fn(u64) -> String,
     /// `dark` or `light`; anything else goes by the terminal's background.
     pub theme: String,
     /// It has a background of its own, and not the terminal's.
@@ -318,6 +321,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     give(theme.backdrop())?;
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
+    chat.clock = Some(st.clock);
     let said = history_of(&st.home, &mut chat);
     chat.keys_help = help();
     chat.open(&st.resume);
@@ -654,6 +658,7 @@ impl App {
         chat.host = short(to);
         chat.now = old.now;
         chat.settings = old.settings.clone();
+        chat.clock = Some(self.st.clock);
         chat.keys_help = help();
         self.said = history_of(&self.st.home, &mut chat);
         chat.go_on_telling(old);
@@ -944,6 +949,13 @@ impl App {
                     self.tree.wish(w, &by);
                 }
                 Effect::Inbox => self.tree.open_inbox(),
+                Effect::App { link, says } => {
+                    let opened = open_app(&link);
+                    self.both
+                        .main
+                        .chat
+                        .note(opened.map_or_else(|why| why, |()| says));
+                }
             }
         }
         for w in self.tree.wants(&mut self.both.main) {
@@ -984,7 +996,7 @@ impl App {
         let answer = self.fleet.call(&self.on, &method, params);
         let answer = async move { answer.await.map_err(|e| e.message) };
         let (back, on) = (self.answers.clone(), self.on.clone());
-        if matches!(&a, Ask::Sessions { cwd } if cwd.is_empty()) {
+        if matches!(&a, Ask::Sessions { .. }) {
             let all = self.machines.sessions(&self.fleet, &on, answer);
             tokio::spawn(async move {
                 let _ = back.send((who, on, a, all.await));

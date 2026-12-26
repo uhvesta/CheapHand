@@ -6,6 +6,7 @@ mod api;
 mod carry;
 mod command;
 mod event;
+mod form;
 mod intents;
 mod kinds;
 pub mod link;
@@ -22,8 +23,8 @@ pub use about::{
 pub use api::{
     Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,
     PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
-    PullNote, Pulled, Reviewed, ServerInfo, SessionEntry, SessionList, ShellInfo, SkillEntry,
-    SkillList,
+    PullNote, Pulled, Reviewed, SaidIn, ServerInfo, SessionEntry, SessionList, ShellInfo,
+    SkillEntry, SkillList,
 };
 pub use carry::{
     Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,
@@ -34,6 +35,7 @@ pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
     Rule, Schedule, TaskInfo, Waits, Way,
 };
+pub use form::{Field, FieldKind, Filled, Reaction};
 pub use intents::{
     Intent, IntentChange, Intents, Laid, Lot, NewIntent, Stage, Step, StepState, Waiting, Why,
     WhyKind, parts_of,

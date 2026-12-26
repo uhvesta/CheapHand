@@ -84,6 +84,7 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
         resume,
         message: first_message(t),
         theme: theme.to_owned(),
+        clock: cheaphand_core::clock,
         own_ground: h.config.raw["background"] != "terminal",
         colorblind: h.config.raw["colorblind"] == true,
     })

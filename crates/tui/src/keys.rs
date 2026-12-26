@@ -70,8 +70,9 @@ const HELP: Keys = &[
             ("Ctrl-T", "opens the thoughts"),
             (
                 "Tab",
-                "goes from block to block: Enter opens one, Ctrl-Y copies it; so does a click",
+                "goes from block to block: Enter opens one, Ctrl-Y copies it",
             ),
+            ("Click", "opens a block, and closes it from anywhere in it"),
             ("Ctrl-Y", "copies the last answer"),
             (
                 "Drag",
@@ -128,6 +129,9 @@ pub(crate) enum Act {
     /// Go along with the agent again.
     Follow,
 }
+
+/// How far PageUp and PageDown go in a table.
+const PAGE: usize = 10;
 
 impl Screen {
     pub fn paste(&mut self, text: &str) {
@@ -186,6 +190,9 @@ impl Screen {
             }
             match c {
                 'c' => self.chat.interrupt(),
+                'd' if self.chat.form().is_some() && self.chat.answers_now() => {
+                    self.chat.decline();
+                }
                 'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
                 'f' => self.chat.find(""),
                 'o' => self.show_all(),
@@ -214,7 +221,9 @@ impl Screen {
             {
                 return Act::Nothing;
             }
-            KeyCode::PageUp | KeyCode::PageDown => {
+            KeyCode::PageUp | KeyCode::PageDown
+                if self.chat.menu.as_ref().is_none_or(|m| m.table.is_none()) =>
+            {
                 let page = self.page.saturating_sub(2).max(1);
                 self.scroll(page, k.code == KeyCode::PageUp);
                 return Act::Nothing;
@@ -222,7 +231,7 @@ impl Screen {
             KeyCode::BackTab => {
                 if !self.chat.answers_now() {
                     self.chat.next_mode();
-                } else if !self.chat.allow_edits() {
+                } else if !self.chat.turn_page(true) && !self.chat.allow_edits() {
                     self.chat.step_answer(true);
                 }
                 return Act::Nothing;
@@ -374,11 +383,15 @@ impl Screen {
         match k.code {
             KeyCode::Up => m.step(true),
             KeyCode::Down => m.step(false),
+            KeyCode::PageUp if m.table.is_some() => m.leap(PAGE, true),
+            KeyCode::PageDown if m.table.is_some() => m.leap(PAGE, false),
+            KeyCode::Home if m.table.is_some() => m.leap(usize::MAX, true),
+            KeyCode::End if m.table.is_some() => m.leap(usize::MAX, false),
             KeyCode::Esc => self.chat.escape(),
             KeyCode::Enter if k.modifiers.is_empty() => self.chat.choose(),
             KeyCode::Char('x' | 'X') if m.works => drop(self.chat.stop_chosen()),
             KeyCode::Tab if m.typed => self.chat.complete(),
-            KeyCode::Tab if m.turn_size() => {}
+            KeyCode::Tab if m.turn_size() || m.turn_sort() => {}
             KeyCode::Tab if m.any_levels() => {
                 if let Some(i) = m.chosen() {
                     let text = format!("{} has one size of context.", i.label);
@@ -393,8 +406,8 @@ impl Screen {
             {
                 self.chat.choose();
             }
-            KeyCode::Left if m.turn(true) => {}
-            KeyCode::Right if m.turn(false) => {}
+            KeyCode::Left if m.turn(true) || m.turn_source(true) => {}
+            KeyCode::Right if m.turn(false) || m.turn_source(false) => {}
             KeyCode::Char(c) if m.seek(Some(c)) => {}
             KeyCode::Backspace if m.sought.is_some() => {
                 if !m.seek(None) {
@@ -446,11 +459,16 @@ impl Screen {
                     self.chat.step_answer(up);
                 }
             }
+            KeyCode::Tab if self.chat.turn_page(false) => {}
             KeyCode::Tab => self.chat.amend(),
             KeyCode::Enter if k.modifiers.is_empty() && (empty || !writes) => self.submit(false),
             KeyCode::Left | KeyCode::Right if !writes => {
-                self.chat.turn_answer(k.code == KeyCode::Left);
+                let back = k.code == KeyCode::Left;
+                if !self.chat.turn_page(back) {
+                    self.chat.turn_answer(back);
+                }
             }
+            KeyCode::Char(' ') if !writes && self.chat.tick_answer() => {}
             KeyCode::Backspace if empty => self.chat.no_words(),
             // Only a digit and Enter answer.
             KeyCode::Char(c) if !writes && empty => return self.chat.answer_key(c) || c == ' ',

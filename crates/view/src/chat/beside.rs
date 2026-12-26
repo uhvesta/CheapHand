@@ -14,7 +14,7 @@ use crate::menu::{Item, Menu, Pick};
 pub(super) const OF_A_SESSION: &[&str] = &[
     "sub", "cd", "archive", "archived", "links", "unread", "detach", "quit", "machine", "move",
     "intent", "side", "btw", "agents", "profile", "trust", "goal", "pr", "pair", "intents",
-    "inbox",
+    "inbox", "app",
 ];
 
 impl Chat {

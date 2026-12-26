@@ -19,6 +19,7 @@ use cheaphand_protocol::{
 };
 use copilot_sdk::handler::PermissionResult;
 use copilot_sdk::session::Session;
+use copilot_sdk::types::ElicitationResult;
 use copilot_sdk::types::{NamedProviderConfig, SessionEvent};
 use copilot_sdk::{Client, ToolResult};
 use serde_json::{Map, Value};
@@ -50,8 +51,8 @@ use crate::profile::{FIRST, load_sizes, save_sizes};
 use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
-    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, own_temp, permission_result,
-    plain, provider_of, tool_result,
+    CantOpen, Runtime, SessionSetup, Wanted, compaction, find_runtime, form_result, own_temp,
+    permission_result, plain, provider_of, tool_result,
 };
 use crate::sandbox;
 use crate::sending::name_program;
@@ -65,6 +66,7 @@ use crate::store::{
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
+use crate::unlisted::keep_out;
 
 /// How long a new session waits for Copilot's list of models.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -271,6 +273,7 @@ struct Engine {
     sessions: HashMap<String, Box<Session>>,
     tools: Meeting<ToolResult>,
     permits: Meeting<PermissionResult>,
+    forms: Meeting<ElicitationResult>,
     jobs: HashMap<u64, Running>,
     subs: Vec<Sub>,
     /// Those that wait for a place, each with the session that asked for it.
@@ -504,6 +507,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         sessions: s.sessions,
         questions: c.questions && !s.unattended,
         intent: s.intent,
+        unattended: s.unattended,
         child: false,
         own_provider: provider.is_some(),
         vision: c.provider.at("vision") != &Value::Bool(false),
@@ -697,6 +701,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             sessions: HashMap::new(),
             tools: Meeting::new(),
             permits: Meeting::new(),
+            forms: Meeting::new(),
             jobs: HashMap::new(),
             subs: Vec::new(),
             waiting_subs: Vec::new(),
@@ -762,6 +767,7 @@ impl Engine {
                 Some((who, w)) = asks.recv() => match w {
                     Wanted::Tool { call, back } => self.tools.asked(who, call, back),
                     Wanted::Permit { id, back } => self.permits.asked(who, id, back),
+                    Wanted::Form { id, back } => self.forms.asked(who, id, back),
                 },
                 Some(m) = inbox.recv() => self.take(m).await,
                 // What it is to know before a message comes before that.
@@ -856,6 +862,13 @@ impl Engine {
                     "assistant.turn_start" | "permission.requested"
                 ) {
                     self.look_at_servers().await;
+                }
+                if matches!(
+                    event.event_type.as_str(),
+                    "assistant.turn_start" | "session.idle"
+                ) {
+                    let (env, id) = (self.env.clone(), who.clone());
+                    tokio::task::spawn_blocking(move || keep_out(&env, &id));
                 }
                 if self.writing(&who, &event) {
                     return;
@@ -982,6 +995,14 @@ impl Engine {
                     )
                 })
                 .await;
+            }
+            Command::Reply { ref id, .. } => {
+                // A tool of a sub-agent may have asked.
+                let sub = self.subs.iter().find(|s| s.core.asks_user(id));
+                let who = sub.map_or(&self.core.session, |s| &s.core.session);
+                let who = who.clone();
+                self.with(&who, |core, now, fx| core.command(c, now, fx))
+                    .await;
             }
             Command::Usage => {
                 let c = &self.core;
@@ -1127,6 +1148,7 @@ impl Engine {
                     | Event::Rules { .. }
             )
         });
+        let past = has(|e| matches!(e, Event::Sent { .. } | Event::Ready { .. }));
         let (idle, stopped) = (
             has(|e| matches!(e, Event::Idle { .. })),
             has(|e| matches!(e, Event::Stopped)),
@@ -1142,6 +1164,9 @@ impl Engine {
         for (id, allow, feedback) in fx.permits {
             self.permits
                 .answer(who, id, permission_result(allow, &feedback));
+        }
+        for (id, how, content) in fx.filled {
+            self.forms.answer(who, id, form_result(how, content));
         }
         for (call, text, ok) in fx.results {
             let result = tool_result(&text, ok, &self.core.ground.cwd);
@@ -1176,7 +1201,12 @@ impl Engine {
             {
                 self.look_for_changes(who);
             }
+            // A message that was only now sent says no time of its own.
+            let new = matches!(e, Event::User { .. }) && !past;
             self.show(who, e);
+            if new && mine {
+                self.tell(Event::Sent { at: now_ms() });
+            }
         }
         if mine && !fx.charges.is_empty() {
             self.core.ledger.save(&self.c.home, who);
@@ -1272,6 +1302,7 @@ impl Engine {
         if idle {
             self.tools.clear(who);
             self.permits.clear(who);
+            self.forms.clear(who);
         }
         if mine && !fx.start_without.is_empty() {
             Box::pin(self.start_again(&fx.start_without)).await;

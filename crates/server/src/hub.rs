@@ -734,9 +734,11 @@ impl Hub {
                 Task::List {
                     cwd: text("cwd"),
                     elsewhere: p["elsewhere"] == true,
+                    near: text("near"),
                     open: open.map(|(i, l)| self.here(i, l)).collect(),
                 }
             }
+            "session.find" => Task::Find { text: text("text") },
             "session.delete" => {
                 let ids: Vec<String> = serde_json::from_value(p["sessions"].take())
                     .map_err(|e| RpcError::bad(format!("session.delete: \"sessions\": {e}.")))?;
@@ -825,6 +827,7 @@ impl Hub {
                 }
             }
             "folder.files" => Task::Files { cwd: text("cwd") },
+            "folder.github" => Task::GitHub { cwd: text("cwd") },
             "folder.info" => Task::Folder {
                 cwd: text("cwd"),
                 trust: false,

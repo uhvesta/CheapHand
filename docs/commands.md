@@ -23,7 +23,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/new [MESSAGE]` | Start afresh in this folder, as `/clear` does; `/resume` has this session |
 | `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |
 | `/cd [FOLDER]` | Start a new session in another folder |
-| `/resume [WORDS]` | Go on with an earlier session, also with one of Copilot CLI, in a copy |
+| `/resume [WORDS]` | Every earlier session, those of Copilot CLI too, of all folders with this one first. Type to search names, folders and what was said |
 | `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |
 | `/machine [USER@BOX]` | Sessions on other computers, over ssh: see, add, sign in, remove |
 | `/move [MACHINE\|stop]` | Move this session to another machine, with those under it, its whole conversation and its code. It says first what goes and what stays. Only there with the setting `move_sessions`. [How that works](../README.md#moving-a-session) |
@@ -34,6 +34,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/diff` | What the last turn changed in the files |
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
+| `/app [MESSAGE]` | Open this session, or the pull request that it is about, in the GitHub Copilot app. With a message, a new session there, in this repository and branch, that begins with it |
 | `/review [WHAT]` | Look for bugs in the changes here |
 | `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one. Those in review-base have their address |
 | `/init` | Write an AGENTS.md for this project |

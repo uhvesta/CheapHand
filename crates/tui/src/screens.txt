@@ -110,6 +110,32 @@ $ npm run build  running
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
+=== a form of a server, with a number that doesn't fit
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+● Asked you Three things before I begin.                             4s
+  │ Database: Postgres
+  │ Payments: Card, Vouchers
+  └ Name: Corner shop
+────────────────────────────────────────────────────────────────────────
+  shop asks you
+  How big is it?
+
+  Tills:  a whole number from 1 to 5
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   › 9
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  This takes a whole number from 1 to 5.
+
+  ↑ ↓ counts · Enter accepts · Ctrl-D declines · Esc clears
+────────────────────────────────────────────────────────────────────────
+
 === a long command in a small window
 Ctrl-P     what runs without asking
 
@@ -403,16 +429,16 @@ $ rm -rf build && git push origin main  asks
 
 
 
+────────────────────────────────────────────────────────────────────────
+  A question for you
+  Which database should the shop use?
 
-  ~/shop
-╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-┃   Which database should the shop use?
-┃
-┃ › 1. SQLite          one file, nothing to run
-┃   2. Postgres        for more than one server
-┃   3. Something else  in your own words
-╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Enter answers · Esc stops
+  › SQLite    one file, nothing to run
+    Postgres  for more than one server
+    Other (type your answer)
+
+  ↑ ↓ moves · Enter accepts · Ctrl-D declines · Esc cancels
+────────────────────────────────────────────────────────────────────────
 
 === a question, answered in own words
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -426,19 +452,19 @@ $ rm -rf build && git push origin main  asks
 
 
 
+────────────────────────────────────────────────────────────────────────
+  A question for you
+  Which database should the shop use?
 
+    SQLite    one file, nothing to run
+    Postgres  for more than one server
+  › Other (type your answer below)
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   › 2 files
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 
-
-
-  ~/shop
-╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-┃   Which database should the shop use?
-┃
-┃   1. SQLite          one file, nothing to run
-┃   2. Postgres        for more than one server
-┃ › 3. 2 files
-╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Enter answers · Esc stops
+  ↑ ↓ moves · Enter accepts · Ctrl-D declines · Esc clears
+────────────────────────────────────────────────────────────────────────
 
 === a refusal
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -626,6 +652,32 @@ $ cargo test  4.2s · 30 lines
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
+=== all sessions, those of this folder first
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  type to search names, folders and what was said
+┃   Source: [All] This folder  cheaphand  Copilot CLI
+┃
+┃   Session                     Last updated From         Location
+┃ › Write docs                  1m ago       cheaphand    ~/shop
+┃   Look into the slow start    8d ago       Copilot CLI  ~/shop
+┃   Bread that rises            1m ago       cheaphand    ~/bakery
+┃   Half a session              9d ago       Copilot CLI  ~/old
+┃
+┃
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter opens it · ← → source · Tab sort: relevance
+
 === an error
 ╭──────────────────────────────────────────────────────────────────────╮
 │                   │  /          commands, and /help for all of it    │
@@ -781,6 +833,32 @@ $ cargo test  4.2s · 30 lines
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
+
+=== found by what was said in it
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  yeast                                             1 session
+┃   Source: [All] This folder  cheaphand  Copilot CLI
+┃
+┃   Session                     Last updated Created   Location
+┃ › Bread that rises            1m ago       18m ago   ~/bakery
+┃
+┃   Said in it: …put the yeast in warm water first…
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Its record is damaged.
 
 === messages wait for a sub-agent
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -973,6 +1051,32 @@ $ touch a && …  asks
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys       12.3k/160k · gpt-x high
 
+=== only Copilot CLI's, by when they were used, one that can't be opened chosen
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Sessions  type to search names, folders and what was said
+┃   Source:  All  This folder  cheaphand [Copilot CLI]
+┃
+┃   Session                     Last updated From         Location
+┃   Look into the slow start    8d ago       Copilot CLI  ~/shop
+┃ › Half a session              9d ago       Copilot CLI  ~/old
+┃
+┃   Its record is damaged.
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Enter opens it · ← → source · Tab sort: last updated
+
 === settings
 │                   │  Shift-Tab  chat, plan or autopilot              │
 │                   │  Ctrl-P     what runs without asking             │
@@ -1024,6 +1128,110 @@ $ touch a && …  asks
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Enter changes it · Esc closes
+
+=== several questions, answered
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+● Asked you Three things before I begin.                             4s
+  │ Database: Postgres
+  │ Payments: Card, Vouchers
+  └ Name: Corner shop
+
+
+
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠦ Working 4s, Esc stops   12.3k/160k · gpt-x high
+
+=== several questions, back at the first
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+○ Asking you Three things before I begin.                            4s
+
+────────────────────────────────────────────────────────────────────────
+  3 questions for you
+  Three things before I begin.
+
+   ✓ Database   ✓ Payments   ✓ Name
+
+  Database:
+  Where are orders kept?
+    SQLite
+  › Postgres
+    Other (type your answer)
+
+  ↑ ↓ moves · Enter accepts · Tab next · Ctrl-D declines · Esc cancels
+────────────────────────────────────────────────────────────────────────
+
+=== several questions, more than one picked
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+○ Asking you Three things before I begin.                            4s
+────────────────────────────────────────────────────────────────────────
+  3 questions for you
+  Three things before I begin.
+
+   ✓ Database   ✓ Payments   Name
+
+  Payments:
+  Which does it take?
+    ✓ Card
+    • Cash
+  › ✓ Other (type your answer below)
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   › Vouchers
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+  ↑ ↓ moves · Enter accepts · Tab next · Ctrl-D declines · Esc clears
+────────────────────────────────────────────────────────────────────────
+
+=== several questions, the first
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+○ Asking you Three things before I begin.                            4s
+
+────────────────────────────────────────────────────────────────────────
+  3 questions for you
+  Three things before I begin.
+
+   Database   Payments   Name
+
+  Database:
+  Where are orders kept?
+  › SQLite
+    Postgres
+    Other (type your answer)
+
+  ↑ ↓ moves · Enter accepts · Tab next · Ctrl-D declines · Esc cancels
+────────────────────────────────────────────────────────────────────────
 
 === the keys
 ╭──────────────────────────────────────────────────────────────────────╮

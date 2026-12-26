@@ -87,6 +87,8 @@ Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, 
 
 A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run, which are changes of the project's files: one elsewhere, or of what Git and hooks run, still asks.
 
+Where the agent has something to ask you, it can ask one thing or several at once, each with a tab of its own, and let you pick one answer or tick a few. An MCP server that needs something from you asks the same way: words, a number, yes or no, or choices. You can always write an answer of your own where one makes sense. To decline tells the agent to go on without it; to cancel only puts the question away. Neither ends the turn.
+
 What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder, nor a program that an option names, as in `git push --receive-pack=…`.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
@@ -98,10 +100,11 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
-| Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it, and a click on it closes it too |
+| Esc | Closes what you opened, while nothing runs. The first line of that stays at the top while you scroll in it. A click anywhere in it closes it too |
 | Esc, Ctrl-C | Stop the model, or a command that you run with `!`. What waits is held, and goes along with your next message. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer. Only the word yes or ok by itself is a yes |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
+| Tab, Space and Ctrl-D where the agent asks you something | The next question, with Shift-Tab back; tick an answer; decline. Escape cancels |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
 | `!make`, `!!make` | Run a command yourself, and show it to the model or not |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
@@ -112,7 +115,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Up, Ctrl-R | Take back what waits, then earlier messages of this folder, one by one; or search them |
 | `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
-| Click | Open a command or a thought, and fold it with a click on its first line; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
+| Click | Open a command, a change or a thought, and close it with a click anywhere in it; open a sub-agent, to follow it and talk to it, until Esc; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
 | Ctrl-Y, `/copy` | Copy the last answer. `/copy code`, `/copy output` and `/copy command` take a part, and `/copy 2` the answer before. While you write, Ctrl-Y puts back what Ctrl-U, Ctrl-K or Ctrl-W cut |
 | Ctrl-F, `/find WORDS` | Go to where the conversation says it, the last place first. What you were writing comes back after it |
@@ -146,7 +149,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | --- | --- |
 | **In the message box** |  |
 | Enter | Sends; Shift-Enter starts a line, Ctrl-Enter sends once the turn is over |
-| Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it, and a click on it closes that too |
+| Esc | Stops the turn, or closes what you opened; twice it goes back to an earlier message. The first line of what is open stays at the top while you scroll in it. A click anywhere in it closes it too, and a drag marks text |
 | Up, Ctrl-R | Takes back what waits, then earlier messages, one by one; or searches them |
 | Alt-M | Sends what is typed and what waits right now, without waiting for the turn (Option-M on a Mac) |
 | Shift-Tab, Ctrl-Shift-P | Chat, plan or autopilot; what runs without asking |
@@ -154,6 +157,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-F | Finds words in the conversation |
 | Ctrl-Shift-B | Puts the command that runs into the background |
 | 1, 2, 3 | Answer a question, and so do Up, Down and Enter. Tab adds words, Left and Right say for how long it holds |
+| Tab, Space, Ctrl-D | Where the agent asks you something: the next question, with Shift-Tab back; ticks an answer; declines. Escape cancels |
 | Left, Right, Tab | In the list of models: how hard it thinks, and how much context it gets |
 | **Around** |  |
 | Ctrl-K | Goes to a session, a review, a command or a setting |
@@ -180,7 +184,9 @@ On the page with the settings the arrows go from one to the next, Left and Right
 ## Going back, branching off and summing up
 
 - **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
-- **`/resume`** has the sessions that you held in Copilot CLI too, marked as such. Picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. They are looked for in `~/.copilot`, or in `COPILOT_HOME`.
+- **`/resume`** has every session in one table, whatever folder it is of: those of the folder you are in come first, then those of the same repository, and in each the last used. Type to find one by its name, its folder or what was said in it. Left and Right go through the sources, such as this folder, cheaphand, Copilot CLI and your other machines, and Tab orders them by when they were used or created.
+  - The sessions of Copilot CLI, and of other programs that keep theirs in `~/.copilot` or `COPILOT_HOME`, are among them from the start, and in the desktop app's Ctrl-K too. Nothing has to be imported: picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. One that can't be opened says why. The other way round, `copilot` leaves cheaphand's sessions out of its own list; `copilot --resume=ID` opens one all the same.
+- **`/app`** opens what you are in in the GitHub Copilot app: the pull request, or else the session itself. `/app MESSAGE` begins a new session there, in the same repository and branch, once you say yes to it in the app. In the desktop window it is in the menu of each session too. Go on in one of the two at a time.
 - **`/rewind`** goes back to before one of your messages: the conversation, the files, or both. It first shows what would happen to the files. The conversation goes on in a copy, which takes the reviews and the sessions under it along. The one you left is still in `/resume`, and the next `/rewind` offers to take the rewind back, files included.
 - **`/undo`** puts back the files that the last turn changed and keeps the conversation. **`/diff`** shows what it changed; so does a click on the line under each turn.
 - **`/fork`** goes on in a copy, from here or from an earlier message. Both work on the same files.

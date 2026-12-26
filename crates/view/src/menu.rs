@@ -1,5 +1,8 @@
 //! Lists to pick from.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use cheaphand_protocol::{AgentMode, Attachment, Permissions, Rule, Schedule, pull_of};
 
 use crate::{Ask, CarryPick, KindPick, Which, has_words};
@@ -39,6 +42,8 @@ pub enum Pick {
     Chat(String),
     /// The sessions of every folder.
     AllSessions,
+    /// A session that can't be opened, and why.
+    Cant(String),
     Copy(String),
     Setting(String),
     /// Writes this setting, though it has values to pick from.
@@ -149,6 +154,61 @@ pub enum MachineWish {
     Mend(String),
 }
 
+/// A line of a table of sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row {
+    /// When it was used and begun, in milliseconds of Unix time, and in words.
+    pub used: u64,
+    pub created: u64,
+    pub used_said: String,
+    pub created_said: String,
+    /// The program or the machine that has it, or empty for cheaphand here.
+    pub from: String,
+    /// Its folder.
+    pub place: String,
+    /// 2 for one of the folder that is asked from, 1 for its repository.
+    pub near: u8,
+    /// All that it is found by, in small letters.
+    pub(crate) finds: String,
+}
+
+/// What a table is ordered by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// This folder first, then its repository, and in each the last used.
+    #[default]
+    Relevance,
+    Used,
+    Created,
+}
+
+impl Sort {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Used => "last updated",
+            Self::Created => "created",
+        }
+    }
+}
+
+/// What a list of sessions has beside its lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionTable {
+    /// Where sessions can be from, the first being all.
+    pub sources: Vec<String>,
+    pub source: usize,
+    pub sort: Sort,
+    /// What was looked for in the conversations, and where that is, by the id of a session.
+    pub(crate) looked: String,
+    pub(crate) said: HashMap<String, String>,
+    pub(crate) looks: bool,
+}
+
+/// The source with the sessions of the folder that is asked from.
+pub(crate) const THIS_FOLDER: &str = "This folder";
+pub const OURS: &str = "cheaphand";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
@@ -170,6 +230,8 @@ pub struct Item {
     pub plain: bool,
     /// Something in it is unread.
     pub unread: bool,
+    /// What a table shows of it.
+    pub row: Option<Box<Row>>,
 }
 
 impl Item {
@@ -187,7 +249,14 @@ impl Item {
             about: String::new(),
             plain: false,
             unread: false,
+            row: None,
         }
+    }
+
+    pub(crate) fn in_table(mut self, mut row: Row) -> Self {
+        row.finds = format!("{}\n{}\n{}", self.label, row.place, row.from).to_lowercase();
+        self.row = Some(Box::new(row));
+        self
     }
 
     pub fn level(&self) -> &str {
@@ -223,6 +292,8 @@ pub struct Menu {
     pub works: bool,
     /// What the user stopped in it.
     pub(crate) halted: Vec<Pick>,
+    /// It is a table of sessions.
+    pub table: Option<SessionTable>,
 }
 
 impl Menu {
@@ -273,6 +344,121 @@ impl Menu {
         self.sought = Some(text);
     }
 
+    /// One of sessions, with where they are from.
+    pub(crate) fn tabled(mut self, sources: Vec<String>) -> Self {
+        self.table = Some(SessionTable {
+            sources,
+            ..SessionTable::default()
+        });
+        self
+    }
+
+    /// The lines of a table that go with its source and with what was typed. Those with the words
+    /// in their name or folder come before those in which they were only said.
+    fn in_table<'a>(&'a self, t: &SessionTable, want: &str) -> Vec<&'a Item> {
+        let source = t.sources.get(t.source).map(String::as_str);
+        let of = |r: &Row| match source {
+            _ if t.source == 0 => true,
+            Some(THIS_FOLDER) => r.near == 2,
+            Some(OURS) => r.from.is_empty(),
+            Some(s) => r.from == s,
+            None => true,
+        };
+        let words: Vec<_> = want.split_whitespace().collect();
+        let mut out: Vec<_> = { self.items.iter() }
+            .filter_map(|i| {
+                let r = i.row.as_deref().filter(|r| of(r))?;
+                let named = words.iter().all(|w| r.finds.contains(w));
+                let said =
+                    || matches!(&i.pick, Pick::Session { id, .. } if t.said.contains_key(id));
+                let near = if t.sort == Sort::Relevance { r.near } else { 0 };
+                let time = if t.sort == Sort::Created {
+                    r.created
+                } else {
+                    r.used
+                };
+                (named || said()).then_some(((!named, Reverse((near, time))), i))
+            })
+            .collect();
+        out.sort_by_key(|(k, _)| *k);
+        out.into_iter().map(|(_, i)| i).collect()
+    }
+
+    /// The next source, or the one before. `false` where there is none to change.
+    pub fn turn_source(&mut self, back: bool) -> bool {
+        let Some(t) = &mut self.table else {
+            return false;
+        };
+        let n = t.sources.len();
+        t.source = (t.source + if back { n - 1 } else { 1 }) % n;
+        self.at = 0;
+        true
+    }
+
+    pub fn set_source(&mut self, at: usize) {
+        if let Some(t) = &mut self.table {
+            t.source = at.min(t.sources.len() - 1);
+            self.at = 0;
+        }
+    }
+
+    /// Orders a table by the next thing. `false` in any other list.
+    pub fn turn_sort(&mut self) -> bool {
+        let Some(t) = &mut self.table else {
+            return false;
+        };
+        t.sort = match t.sort {
+            Sort::Relevance => Sort::Used,
+            Sort::Used => Sort::Created,
+            Sort::Created => Sort::Relevance,
+        };
+        self.at = 0;
+        true
+    }
+
+    /// What is to be looked for in the conversations now, if that wasn't done and isn't under way.
+    pub(crate) fn look_up(&mut self) -> Option<String> {
+        /// Shorter words are in every one of them.
+        const LEAST: usize = 3;
+        let want = self.sought.as_deref()?.trim();
+        let t = self.table.as_mut().filter(|t| !t.looks)?;
+        if t.looked == want {
+            return None;
+        }
+        want.clone_into(&mut t.looked);
+        t.said.clear();
+        if want.chars().count() < LEAST {
+            return None;
+        }
+        t.looks = true;
+        Some(want.to_owned())
+    }
+
+    /// Those sessions are where it was said. The line that is chosen stays so.
+    pub(crate) fn said_in(&mut self, text: &str, all: HashMap<String, String>) {
+        let at = self.chosen().map(|i| i.pick.clone());
+        let Some(t) = &mut self.table else { return };
+        t.looks = false;
+        if t.looked != text {
+            return;
+        }
+        t.said = all;
+        if let Some(at) = at
+            && let Some(i) = self.shown().iter().position(|i| i.pick == at)
+        {
+            self.at = i;
+        }
+    }
+
+    /// Where in the chosen session it was said what is looked for.
+    pub fn said(&self) -> Option<&str> {
+        let t = self.table.as_ref().filter(|t| !t.said.is_empty())?;
+        let Pick::Session { id, .. } = &self.chosen()?.pick else {
+            return None;
+        };
+        t.said.get(id).map(String::as_str)
+    }
+
     pub(crate) fn completing(items: Vec<Item>, at: usize) -> Self {
         Self {
             typed: true,
@@ -318,6 +504,9 @@ impl Menu {
     /// The lines that go with what was typed.
     pub fn shown(&self) -> Vec<&Item> {
         let want = self.sought.as_deref().unwrap_or_default();
+        if let Some(t) = &self.table {
+            return self.in_table(t, &want.trim().to_lowercase());
+        }
         let fits = |i: &&Item| has_words(want, &[&i.label, &i.hint, &i.also, i.group]);
         self.items.iter().filter(fits).collect()
     }
@@ -383,9 +572,11 @@ impl Menu {
     }
 
     pub fn has_sessions(&self) -> bool {
-        self.items
-            .iter()
-            .any(|i| matches!(i.pick, Pick::Session { .. }))
+        self.table.is_some()
+            || self
+                .items
+                .iter()
+                .any(|i| matches!(i.pick, Pick::Session { .. }))
     }
 
     /// Marks the chosen session as unread, or as read. Answers which session, and what it is now.
@@ -451,6 +642,21 @@ impl Menu {
         } else {
             "picks"
         };
+        if let Some(t) = &self.table {
+            out.push(("Enter", does));
+            out.push(("\u{2190} \u{2192}", "source"));
+            out.push((
+                "Tab",
+                match t.sort {
+                    Sort::Relevance => "sort: relevance",
+                    Sort::Used => "sort: last updated",
+                    Sort::Created => "sort: created",
+                },
+            ));
+            out.push(("Ctrl-T", "unread or read"));
+            out.push(("Esc", "closes"));
+            return out;
+        }
         out.push(("Enter", does));
         if self.works && self.chosen().is_some_and(|i| !i.plain) {
             out.push(("x", "stops it"));
@@ -472,6 +678,16 @@ impl Menu {
             self.at.checked_sub(1).unwrap_or(n - 1)
         } else {
             (self.at + 1) % n
+        };
+    }
+
+    /// Goes on by some lines at once, no farther than the first or the last.
+    pub fn leap(&mut self, by: usize, back: bool) {
+        let last = self.shown().len().saturating_sub(1);
+        self.at = if back {
+            self.at.saturating_sub(by)
+        } else {
+            self.at.saturating_add(by).min(last)
         };
     }
 

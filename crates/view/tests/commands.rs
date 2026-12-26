@@ -289,6 +289,8 @@ const TYPED: &[&str] = &[
     "/pr nonsense",
     "/pr update",
     "/pair",
+    "/app",
+    "/app Fix it & go",
     "/intents",
     "/intents Take coupon codes",
     "/inbox",
@@ -804,7 +806,7 @@ async fn sessions_are_put_away_and_deleted() {
             .map(|i| i.label.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(titles(&f), ["first", "Sessions of every folder"]);
+    assert_eq!(titles(&f), ["first"]);
     f.chat.escape();
     f.submit("/archived");
     f.until(|c| c.menu.is_some()).await;
@@ -828,7 +830,7 @@ async fn sessions_are_put_away_and_deleted() {
     f.settle().await;
     f.submit("/resume");
     f.until(|c| c.menu.is_some()).await;
-    assert_eq!(titles(&f), ["first", "Sessions of every folder"]);
+    assert_eq!(titles(&f), ["first"]);
 }
 
 /// What goes back, copies, begins anew, makes shorter or runs a skill does so in every kind of chat

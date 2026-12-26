@@ -1,12 +1,14 @@
 //! What waits for the user's word.
 
-use cheaphand_protocol::{Choice as Offer, Command, Decision, Keep, Permissions};
+use cheaphand_protocol::{Command, Decision, FieldKind, Keep, Permissions};
 use cheaphand_text::{first_line, without_pastes};
 
 use super::events::is_chat;
+use super::form::Form;
 use super::lists::OWN_FOLDER;
 use super::{Chat, NoticeKind};
 use crate::entry::CallState;
+use crate::settings::capital;
 
 /// How long a question has to be in view before a key or a click answers it, so that one meant for
 /// what was there before doesn't. In milliseconds. A key that is held repeats after 660 at the latest.
@@ -28,8 +30,13 @@ pub enum Subject {
         /// It only changes files of the project.
         edits: bool,
     },
-    /// Something the model wants to know.
-    Question { text: String, choices: Vec<Offer> },
+    /// Something the model wants to know, or an MCP server.
+    Question {
+        text: String,
+        /// The server, or nothing for the model.
+        server: String,
+        form: Form,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +45,8 @@ pub struct Asked {
     /// The call that started the sub-agent which asks.
     pub agent: Option<String>,
     pub subject: Subject,
+    /// Since when it waits.
+    pub since: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +73,12 @@ pub struct Choice {
     /// How long it can hold, where that is a choice, and which of them it is.
     pub scopes: Vec<String>,
     pub scope: usize,
+    /// Whether it is picked already.
+    pub ticked: bool,
+    /// It is one of those of which several can be picked.
+    pub several: bool,
+    /// What can be written for it.
+    hint: String,
     answers: Vec<Answer>,
 }
 
@@ -76,6 +91,9 @@ impl Choice {
             writes: !matches!(answer, Answer::Offer(_)),
             scopes: Vec::new(),
             scope: 0,
+            ticked: false,
+            several: false,
+            hint: String::new(),
             answers: vec![answer],
         }
     }
@@ -107,9 +125,9 @@ impl Choice {
     }
 
     /// What can be written there.
-    pub fn asks_for(&self) -> &'static str {
+    pub fn asks_for(&self) -> &str {
         match self.answer() {
-            Answer::Own => "Write your answer",
+            Answer::Own => &self.hint,
             Answer::Deny => "say what to do instead",
             _ => "and say what else to do",
         }
@@ -146,6 +164,18 @@ fn kept_in(covers: &str) -> &str {
     }
 }
 
+impl Subject {
+    /// What it is about, for where there is one line for it.
+    pub fn in_a_line(&self) -> String {
+        match self {
+            Self::Permission { tool, detail, .. } if detail.is_empty() => tool.clone(),
+            Self::Permission { detail, .. } => detail.clone(),
+            Self::Question { text, form, .. } if text.is_empty() => form.names(),
+            Self::Question { text, .. } => text.clone(),
+        }
+    }
+}
+
 impl Asked {
     /// What is asked, in a few words. `on` is the machine, where that is another one.
     pub fn title(&self, on: &str) -> String {
@@ -154,8 +184,15 @@ impl Asked {
         } else {
             format!(" on {on}")
         };
-        let Subject::Permission { tool, edits, .. } = &self.subject else {
-            return format!("A question for you{on}");
+        let (tool, edits) = match &self.subject {
+            Subject::Permission { tool, edits, .. } => (tool, edits),
+            Subject::Question { server, form, .. } => {
+                return match (server.as_str(), form.fields.len()) {
+                    ("", 1) => format!("A question for you{on}"),
+                    ("", n) => format!("{n} questions for you{on}"),
+                    (server, _) => format!("{server} asks you{on}"),
+                };
+            }
         };
         match tool.as_str() {
             "sign-in" => "Allow this?".to_owned(),
@@ -207,15 +244,42 @@ impl Asked {
                 "or say what to do instead".clone_into(&mut no.about);
                 out.push(no);
             }
-            Subject::Question { choices, .. } => {
-                for (i, c) in choices.iter().enumerate() {
+            Subject::Question { form, .. } => {
+                let f = form.field();
+                let several = f.kind == FieldKind::Several;
+                for (i, c) in f.choices.iter().enumerate() {
                     let mut c2 = Choice::new(&c.label, Answer::Offer(i));
                     c2.about.clone_from(&c.about);
+                    c2.ticked = form.is_picked(i);
+                    c2.several = several;
                     out.push(c2);
                 }
-                let mut own = Choice::new("Something else", Answer::Own);
-                "in your own words".clone_into(&mut own.about);
-                out.push(own);
+                if form.takes_words() {
+                    let mut own = Choice::new("Other", Answer::Own);
+                    "type your answer".clone_into(&mut own.about);
+                    own.ticked = form.has_words();
+                    own.several = several;
+                    own.hint = match f.takes() {
+                        takes if takes.is_empty() || !f.choices.is_empty() => {
+                            "Type your answer".to_owned()
+                        }
+                        takes => capital(&takes),
+                    };
+                    out.push(own);
+                }
+                // A digit that is one of the choices stands for that.
+                let digit = |c: &Choice| {
+                    let mut all = c.label.chars();
+                    all.next()
+                        .filter(char::is_ascii_digit)
+                        .filter(|_| all.next().is_none())
+                };
+                if out.iter().any(|c| digit(c).is_some()) {
+                    for c in &mut out {
+                        c.key = digit(c);
+                    }
+                    return out;
+                }
             }
         }
         for (i, c) in out.iter_mut().enumerate().take(9) {
@@ -224,15 +288,18 @@ impl Asked {
         out
     }
 
-    /// The answer that words go to by themselves.
-    fn words_at(&self) -> usize {
-        self.choices("").len() - 1
+    /// The answer that words go to by themselves, if any takes them.
+    fn words_at(&self) -> Option<usize> {
+        match &self.subject {
+            Subject::Permission { .. } => Some(self.choices("").len() - 1),
+            Subject::Question { form, .. } => form.words_at(),
+        }
     }
 }
 
 impl Chat {
     /// Something waits for the user, who is told so in the words of `said`.
-    pub(super) fn asked(&mut self, q: Asked, said: &str) {
+    pub(super) fn asked(&mut self, mut q: Asked, said: &str) {
         let first = self.questions.is_empty();
         if let Subject::Permission { call, .. } = &q.subject {
             let call = call.clone();
@@ -243,6 +310,7 @@ impl Chat {
                 CallState::Asking,
             );
         }
+        q.since = self.now;
         self.questions.push(q);
         if first {
             self.notify(NoticeKind::Question, said);
@@ -263,7 +331,7 @@ impl Chat {
         self.answer_scope = 0;
         self.amends = false;
         match self.questions.first() {
-            Some(q) => self.amends = q.words_at() == 0,
+            Some(_) => self.show_page(),
             None if self.held.is_empty() => {}
             None => {
                 let held = std::mem::take(&mut self.held);
@@ -316,7 +384,7 @@ impl Chat {
     }
 
     /// What is typed is a command and nothing for the question.
-    fn commands(&self) -> bool {
+    pub(super) fn commands(&self) -> bool {
         self.draft.starts_with(['/', '!'])
     }
 
@@ -343,10 +411,21 @@ impl Chat {
             }
             return self.write("");
         }
+        let to = q.words_at();
+        if let Some(f) = self.form_mut() {
+            f.wrong.clear();
+        }
         if was_empty && !self.amends && !self.commands() {
-            self.answer_at = q.words_at();
+            let Some(to) = to else {
+                if let Some(f) = self.form_mut() {
+                    f.wrong = "Pick one of these.".to_owned();
+                }
+                return self.write("");
+            };
+            self.answer_at = to;
             self.amends = true;
         }
+        self.keep_page();
     }
 
     /// Writes something to go with the chosen answer, or goes on to the next where nothing can.
@@ -390,6 +469,10 @@ impl Chat {
     pub(super) fn take_question(&mut self, id: &str) -> Option<Asked> {
         let at = self.questions.iter().position(|q| q.id == id)?;
         let q = self.questions.remove(at);
+        let took = self.now.saturating_sub(q.since);
+        if matches!(q.subject, Subject::Question { .. }) && q.agent.is_none() {
+            self.change_call(id, |c| c.ms = took);
+        }
         if at == 0 {
             self.no_draft();
             self.now_asks();
@@ -411,11 +494,17 @@ impl Chat {
         if all.is_empty() {
             return;
         }
+        if self.count_on(back) {
+            return;
+        }
         let n = all.len();
         self.stand_at((self.answer_at + if back { n - 1 } else { 1 }) % n, &all);
     }
 
     fn stand_at(&mut self, at: usize, all: &[Choice]) {
+        if self.form().is_some() {
+            return self.stand_on(at);
+        }
         self.answer_at = at;
         // What is written goes along, where it can.
         self.amends = all[at].is_own() || (all[at].writes && !self.draft.is_empty());
@@ -461,7 +550,7 @@ impl Chat {
     /// The answer that is written as a word, where whether a tool may run is asked.
     fn typed_answer(&self) -> Option<usize> {
         let q = self.questions.first()?;
-        let at = q.words_at();
+        let at = q.words_at()?;
         if !matches!(q.subject, Subject::Permission { .. }) || self.answer_at != at {
             return None;
         }
@@ -477,10 +566,10 @@ impl Chat {
     pub fn box_is_for(&self) -> Option<String> {
         let q = self.questions.first()?;
         let all = self.answers();
-        let c = if self.amends {
-            all.get(self.answer_at)?
-        } else {
-            &all[q.words_at()]
+        let c = match q.words_at() {
+            _ if self.amends => all.get(self.answer_at)?,
+            Some(at) => &all[at],
+            None => return Some("Pick one of these".to_owned()),
         };
         Some(format!("{}{}", c.with_words(), c.asks_for()))
     }
@@ -491,6 +580,29 @@ impl Chat {
         let Some(c) = all.get(self.answer_at) else {
             return Vec::new();
         };
+        if let Some(f) = self.form() {
+            let kind = f.field().kind;
+            let mut out = Vec::new();
+            if all.len() > 1 {
+                out.push(("\u{2191} \u{2193}", "moves"));
+            } else if f.field().is_number() {
+                out.push(("\u{2191} \u{2193}", "counts"));
+            }
+            if kind == FieldKind::Several && !self.amends() {
+                out.push(("Space", "ticks"));
+            }
+            out.push(("Enter", "accepts"));
+            if f.has_pages() {
+                out.push(("Tab", "next"));
+            }
+            out.push(("Ctrl-D", "declines"));
+            let clears = self.amends() && !self.draft.is_empty();
+            out.push(("Esc", if clears { "clears" } else { "cancels" }));
+            if f.has_pages() {
+                out.push(("Shift-Tab", "back"));
+            }
+            return out;
+        }
         let mut out = vec![("Enter", "answers")];
         if self.amends() && !c.is_own() {
             out.push(("Esc", "takes the words back"));
@@ -520,6 +632,7 @@ impl Chat {
         }
         self.write("");
         self.amends = own;
+        self.keep_page();
         true
     }
 
@@ -537,6 +650,8 @@ impl Chat {
         if let Some(at) = at {
             self.write("");
             self.answer(at);
+        } else if self.form().is_some() {
+            self.fill_in(self.answer_at, true);
         } else {
             self.answer(self.answer_at);
         }
@@ -551,15 +666,15 @@ impl Chat {
         let Some(c) = all.get(at) else {
             return false;
         };
+        if self.form().is_some() {
+            self.fill_in(at, false);
+            return true;
+        }
         let words = if self.amends() && c.writes {
             self.pastes.whole(self.draft.trim())
         } else {
             String::new()
         };
-        if c.is_own() && words.is_empty() {
-            self.stand_at(at, &all);
-            return true;
-        }
         self.no_draft();
         match c.answer() {
             Answer::Deny => return self.refuse(&words),
@@ -571,10 +686,9 @@ impl Chat {
                     mode: Permissions::Edits,
                 });
             }
-            Answer::Offer(_) => self.reply(&c.label),
-            Answer::Own => self.reply(&words),
+            Answer::Offer(_) | Answer::Own => {}
         }
-        if c.writes && !c.is_own() && !words.is_empty() {
+        if c.writes && !words.is_empty() {
             // It reaches the model with what the call gives.
             self.tell(Command::Prompt {
                 text: words,
@@ -640,17 +754,6 @@ impl Chat {
                 String::new()
             },
             keep,
-        });
-    }
-
-    fn reply(&mut self, text: &str) {
-        let Some(id) = self.questions.first().map(|q| q.id.clone()) else {
-            return;
-        };
-        self.take_question(&id);
-        self.tell(Command::Reply {
-            id,
-            text: text.to_owned(),
         });
     }
 }

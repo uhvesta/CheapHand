@@ -14,7 +14,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_view::{
     Ask, Body, Chat, Effect as Wish, History, KindPick, KindWish, Leaving, Menu, Pick, Wanted,
-    Which,
+    Which, app_link,
 };
 use serde_json::{Value, json};
 use tca::{Effect, Reducer};
@@ -121,6 +121,9 @@ pub struct Desk {
     /// Changes with those.
     pub folds: u64,
     pub palette: Option<Palette>,
+    /// Every session of the machine in view, those of other programs too, as they were when the box
+    /// was opened. Only the box shows them.
+    pub everywhere: Vec<SessionEntry>,
     /// What is looked for among the archived sessions, while those are in view.
     pub archive: Option<String>,
     /// A session on its way to another machine, and the one that it is to stand under there.
@@ -229,6 +232,8 @@ pub enum Do {
     TurnSize,
     /// Stops what this line of the list of what is at work is about, or the chosen one.
     StopOne(Option<usize>),
+    /// Shows the sessions of one source.
+    Source(usize),
     Step {
         back: bool,
     },
@@ -258,6 +263,15 @@ pub enum Do {
         at: usize,
         scope: usize,
     },
+    /// The next of several questions that are asked at once, or the one before.
+    TurnPage {
+        back: bool,
+    },
+    GoToPage(usize),
+    /// Ticks the chosen answer, where several can be.
+    Tick,
+    /// Gives no answer, and says so.
+    Decline,
     /// Opens or folds the entry with this key.
     Fold(u64),
     NextMode,
@@ -293,6 +307,7 @@ impl Do {
                 | Self::SetSize { .. }
                 | Self::Turn { .. }
                 | Self::TurnSize
+                | Self::Source(_)
                 | Self::Step { .. }
                 | Self::Seek(_)
                 | Self::Escape
@@ -335,10 +350,17 @@ pub enum Action {
         session: String,
         on: bool,
     },
+    /// All sessions of a machine, for the box over the window.
+    Everywhere {
+        machine: String,
+        answer: Result<Value, String>,
+    },
     Listed {
         machine: String,
         answer: Result<Value, String>,
     },
+    /// Opens a session, or the pull request that it is about, in the GitHub Copilot app.
+    App(String),
     Deleted(Result<Value, String>),
     /// Time went by.
     Tick,
@@ -598,6 +620,7 @@ impl Desk {
             folded: HashSet::new(),
             folds: 0,
             palette: None,
+            everywhere: Vec::new(),
             archive: None,
             lands_under: None,
             own: Vec::new(),
@@ -1109,6 +1132,16 @@ impl Desking {
                     Effect::none()
                 };
             }
+            Action::App(session) => {
+                let pull = d.about(&session).pull.as_ref().map(|p| p.name.clone());
+                let link = app_link(&session, pull.as_deref());
+                let title = d.title_of(&session);
+                let c = &mut d.in_view_mut().chat;
+                match self.world.desktop.open_app(&link) {
+                    Ok(()) => c.flash(format!("Opening \"{title}\" in the GitHub Copilot app.")),
+                    Err(why) => c.note(why),
+                }
+            }
             Action::Deleted(r) => {
                 if let Err(why) = r {
                     d.in_view_mut().chat.error(why);
@@ -1282,12 +1315,24 @@ impl Desking {
             }
             Action::Palette(purpose) => {
                 let of = d.palette.take().map(|p| p.of).unwrap_or_default();
+                let goes = purpose == Some(Purpose::Go);
                 d.palette = purpose.map(|purpose| Palette {
                     purpose,
                     of,
                     text: String::new(),
                     at: 0,
                 });
+                if goes {
+                    return self.list_everywhere(d);
+                }
+            }
+            Action::Everywhere { machine, answer } => {
+                if let Some(mut all) = answer.ok().and_then(read_list) {
+                    for s in &mut all {
+                        machine.clone_into(&mut s.host);
+                    }
+                    d.everywhere = all;
+                }
             }
             Action::Words(text) => {
                 if let Some(p) = &mut d.palette
@@ -2142,6 +2187,10 @@ impl Desking {
                         session: t.chat.session.clone(),
                         wish,
                     })),
+                    Wish::App { link, says } => {
+                        let opened = desktop.open_app(&link);
+                        t.chat.note(opened.map_or_else(|why| why, |()| says));
+                    }
                     Wish::Inbox => pulls.push(Action::Intents(Deed::Inbox)),
                 }
             }
@@ -2239,6 +2288,24 @@ impl Desking {
             }
         };
         Effect::future(listed).cancellable(id, true)
+    }
+
+    /// Asks for the sessions of other programs too, and how near all of them are to the folder of
+    /// the session in view.
+    fn list_everywhere(&self, d: &Desk) -> Effect<Action> {
+        let c = &d.in_view().chat;
+        let machine = c.host.clone();
+        if !d.is_up(&machine) {
+            return Effect::none();
+        }
+        let of = json!({"cwd": "", "elsewhere": true, "near": c.cwd});
+        let answer = self.call(&machine, "session.list", of);
+        Effect::future(async move {
+            Action::Everywhere {
+                machine,
+                answer: answer.await,
+            }
+        })
     }
 
     pub(crate) fn list_all(&self, d: &Desk) -> Effect<Action> {
@@ -2566,9 +2633,11 @@ impl Desking {
                 c.submit(queue);
             }
             Do::Complete => c.complete(),
-            Do::Turn { .. } | Do::TurnSize | Do::SetLevel { .. } | Do::SetSize { .. } => {
-                at_menu(c, it);
-            }
+            Do::Turn { .. }
+            | Do::TurnSize
+            | Do::Source(_)
+            | Do::SetLevel { .. }
+            | Do::SetSize { .. } => at_menu(c, it),
             Do::Choose => self.choose(d),
             Do::PickAt(at) => {
                 if let Some(m) = &mut c.menu {
@@ -2602,9 +2671,14 @@ impl Desking {
             Do::Answer(at) => {
                 c.answer(at);
             }
-            Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
-                at_question(c, &it);
-            }
+            Do::StepAnswer { .. }
+            | Do::Amend
+            | Do::TurnAnswer { .. }
+            | Do::SetScope { .. }
+            | Do::TurnPage { .. }
+            | Do::GoToPage(_)
+            | Do::Tick
+            | Do::Decline => at_question(c, &it),
             Do::Fold(key) => {
                 if let Some(at) = c.entries.iter().position(|e| e.key == key) {
                     c.fold(at, false);
@@ -2613,7 +2687,7 @@ impl Desking {
                 }
             }
             Do::NextMode if c.answers_now() => {
-                if !c.allow_edits() {
+                if !c.turn_page(true) && !c.allow_edits() {
                     c.step_answer(true);
                 }
             }
@@ -2674,8 +2748,9 @@ fn at_menu(c: &mut Chat, it: Do) {
     let Some(m) = &mut c.menu else { return };
     match it {
         Do::Step { back } => m.step(back),
-        Do::Turn { back } => drop(m.turn(back)),
-        Do::TurnSize => drop(m.turn_size()),
+        Do::Turn { back } => drop(m.turn(back) || m.turn_source(back)),
+        Do::TurnSize => drop(m.turn_size() || m.turn_sort()),
+        Do::Source(at) => m.set_source(at),
         Do::SetLevel { at, level } => m.set_level(at, level),
         Do::SetSize { at, size } => m.set_size(at, size),
         Do::PickAt(at) => m.at = at,
@@ -2689,13 +2764,19 @@ fn at_menu(c: &mut Chat, it: Do) {
     }
 }
 
-/// Does something with the question in view, which waits on.
+/// Does something with the question in view.
 fn at_question(c: &mut Chat, it: &Do) {
     match *it {
         Do::StepAnswer { back } => c.step_answer(back),
+        // Tab and the arrows go from one question to the next, where several are asked at once.
+        Do::Amend if c.turn_page(false) => {}
         Do::Amend => c.amend(),
-        Do::TurnAnswer { back } => drop(c.turn_answer(back)),
+        Do::TurnAnswer { back } => drop(c.turn_page(back) || c.turn_answer(back)),
         Do::SetScope { at, scope } => c.set_scope(at, scope),
+        Do::TurnPage { back } => drop(c.turn_page(back)),
+        Do::GoToPage(at) => c.go_to_page(at),
+        Do::Tick => drop(c.tick_answer()),
+        Do::Decline => drop(c.decline()),
         _ => {}
     }
 }
@@ -2770,9 +2851,14 @@ fn do_beside(t: &mut Talk, it: Do) {
             c.complete();
             b.refill += 1;
         }
-        Do::StepAnswer { .. } | Do::Amend | Do::TurnAnswer { .. } | Do::SetScope { .. } => {
-            at_question(c, &it);
-        }
+        Do::StepAnswer { .. }
+        | Do::Amend
+        | Do::TurnAnswer { .. }
+        | Do::SetScope { .. }
+        | Do::TurnPage { .. }
+        | Do::GoToPage(_)
+        | Do::Tick
+        | Do::Decline => at_question(c, &it),
         Do::PickAt(_) => {
             at_menu(c, it);
             c.choose();

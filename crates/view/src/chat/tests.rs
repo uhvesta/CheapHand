@@ -1,6 +1,6 @@
 use cheaphand_protocol::{
-    Choice as Offer, Decision, Event, FileChange, Keep, Kept, McpServer, Point, SettingKind,
-    SettingView, Tally, Verdict,
+    Choice as Offer, Decision, Event, Field, FieldKind, FileChange, Keep, Kept, McpServer, Point,
+    SettingKind, SettingView, Tally, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -277,15 +277,8 @@ fn words_refuse_a_command_and_answer_a_question() {
     assert_eq!(method(&t.asks()), ["session.abort"]);
     t.0.answer_key('3');
     t.asks();
-    let offers = ["red", "blue"].map(|l| Offer {
-        label: l.into(),
-        about: String::new(),
-    });
-    let ask = Event::Question {
-        id: "q2".into(),
-        text: "Which?".into(),
-        choices: offers.to_vec(),
-    };
+    let offers = ["red", "blue"].map(|l| Offer::new(l, ""));
+    let ask = Event::question("q2", "Which?", offers);
     t.on(ask.clone());
     t.0.now += 1000;
     assert_eq!(t.say("2 greens")[0].1["text"], "2 greens");
@@ -299,6 +292,160 @@ fn words_refuse_a_command_and_answer_a_question() {
     // The last line is for words, and digits are some there.
     assert!(t.0.answer_key('3') && t.0.amends() && t.asks().is_empty());
     assert!(!t.0.answer_key('1'));
+}
+
+fn field(key: &str, choices: &[&str]) -> Field {
+    Field {
+        key: key.into(),
+        title: key.to_uppercase(),
+        choices: choices.iter().map(|c| Offer::new(*c, "")).collect(),
+        own: true,
+        ..Field::default()
+    }
+}
+
+impl T {
+    fn form(&mut self, fields: impl IntoIterator<Item = Field>) {
+        self.on(Event::Question {
+            id: "f".into(),
+            text: "About it".into(),
+            choices: Vec::new(),
+            fields: fields.into_iter().collect(),
+            server: String::new(),
+        });
+        self.0.now += 1000;
+    }
+
+    fn at_page(&self) -> usize {
+        self.0.form().unwrap().at
+    }
+}
+
+#[test]
+fn several_questions_are_answered_page_by_page() {
+    let mut t = T::new();
+    let three = || ["a", "b", "c"].map(|k| field(k, &["1", "2", "3"]));
+    t.form(three());
+    // A digit takes what it says, Enter the line that is chosen, and each goes on to the next.
+    t.0.answer_key('2');
+    assert_eq!(t.at_page(), 1);
+    t.0.step_answer(false);
+    t.0.step_answer(false);
+    t.0.submit(false);
+    assert_eq!(t.at_page(), 2);
+    // What was picked is there when one goes back.
+    assert!(t.0.turn_page(true) && t.0.turn_page(true));
+    assert_eq!((t.at_page(), t.0.answer_at), (0, 1));
+    assert!(t.0.answers()[1].ticked);
+    let pages: Vec<_> = t.0.form().unwrap().pages().map(|p| p.1).collect();
+    assert_eq!(pages, [true, true, false]);
+    // What is written stays with its page.
+    t.0.go_to_page(2);
+    t.0.typed("sev", 3);
+    t.0.turn_page(true);
+    assert_eq!(t.0.draft(), "");
+    t.0.turn_page(false);
+    assert_eq!((t.0.draft(), t.0.answer_at), ("sev", 3));
+    t.0.typed("seven", 5);
+    t.0.submit(false);
+    let sent = &t.asks()[0].1;
+    assert_eq!(
+        sent["filled"],
+        json!({"a": ["2"], "b": ["3"], "c": ["seven"]})
+    );
+    assert!(t.0.questions.is_empty() && t.0.draft().is_empty());
+
+    // One that was passed over is come back to, once.
+    t.form(three());
+    t.0.turn_page(false);
+    t.0.answer_key('1');
+    t.0.answer_key('1');
+    assert_eq!(t.at_page(), 0);
+    assert!(t.0.form().unwrap().wrong.starts_with("No answer here yet"));
+    t.0.go_to_page(2);
+    t.0.submit(false);
+    assert_eq!(t.asks()[0].1["filled"], json!({"b": ["1"], "c": ["1"]}));
+}
+
+#[test]
+fn a_question_is_declined_or_cancelled_and_that_is_not_the_same() {
+    let mut t = T::new();
+    t.on(Event::Busy);
+    t.form([field("a", &["x"])]);
+    assert!(t.0.decline());
+    assert_eq!(t.asks()[0].1["how"], "decline");
+    t.form([field("a", &["x"])]);
+    t.0.typed("wo", 2);
+    // Escape takes the words back first. The turn goes on after the second.
+    t.0.escape();
+    assert!(t.0.draft().is_empty() && t.asks().is_empty());
+    t.0.escape();
+    let asks = t.asks();
+    assert_eq!(
+        (method(&asks), &asks[0].1["how"]),
+        (vec!["session.reply"], &json!("cancel"))
+    );
+    // One that only just came isn't what Escape was for.
+    t.form([field("a", &["x"])]);
+    t.0.questions.clear();
+    t.on(Event::question("q", "Which?", [Offer::new("x", "")]));
+    t.0.escape();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+}
+
+#[test]
+fn every_kind_of_field_takes_what_it_is_for() {
+    let mut t = T::new();
+    let many = Field {
+        kind: FieldKind::Several,
+        preset: vec!["x".into()],
+        ..field("many", &["x", "y", "z"])
+    };
+    let count = Field {
+        kind: FieldKind::Whole,
+        least: Some(1.into()),
+        most: Some(5.into()),
+        must: true,
+        own: false,
+        ..field("count", &[])
+    };
+    let strict = Field {
+        own: false,
+        choices: vec![Offer {
+            value: "true".into(),
+            ..Offer::new("Yes", "")
+        }],
+        ..field("strict", &[])
+    };
+    t.form([many, count, strict]);
+    // Ticks: the last can be taken away again, and own words go along.
+    assert!(t.0.answers()[0].ticked);
+    t.0.step_answer(false);
+    assert!(t.0.tick_answer());
+    t.0.answer_at = 0;
+    assert!(t.0.tick_answer() && !t.0.form().unwrap().is_picked(0));
+    t.0.typed("w", 1);
+    assert_eq!(t.0.answer_at, 3);
+    t.0.submit(false);
+    // A number is written or counted, and one that doesn't fit stays.
+    assert_eq!((t.at_page(), t.0.draft()), (1, ""));
+    t.0.submit(false);
+    assert_eq!(t.0.form().unwrap().wrong, "This one needs an answer.");
+    t.0.typed("9", 1);
+    t.0.submit(false);
+    let wrong = &t.0.form().unwrap().wrong;
+    assert_eq!(wrong, "This takes a whole number from 1 to 5.");
+    t.0.step_answer(true);
+    assert_eq!(t.0.draft(), "5");
+    t.0.step_answer(false);
+    t.0.submit(false);
+    // Nothing else can be written where there is a choice alone.
+    t.0.typed("n", 1);
+    assert_eq!(t.0.draft(), "");
+    assert_eq!(t.0.answers().len(), 1);
+    t.0.submit(false);
+    let want = json!({"many": ["y", "w"], "count": ["4"], "strict": ["true"]});
+    assert_eq!(t.asks()[0].1["filled"], want);
 }
 
 #[test]
@@ -1386,6 +1533,8 @@ fn a_draft_is_back_when_another_window_answers_a_chat() {
         id: "q".into(),
         text: "Why?".into(),
         choices: Vec::new(),
+        fields: Vec::new(),
+        server: String::new(),
     };
     t.by("a", ask);
     assert_eq!(t.0.draft, "");

@@ -1,5 +1,7 @@
 //! The shaded part of the window that takes what is typed, with a line at its left.
 
+use std::ops::Range;
+
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Color;
@@ -46,6 +48,25 @@ pub(crate) fn behind(buf: &mut Buffer, area: Rect, y: u16, theme: &Theme, g: Gro
     for x in area.left() + from..to {
         if let Some(c) = color {
             buf[(x, y)].bg = c;
+        }
+    }
+}
+
+/// Shades some rows of the columns of `area` for what is typed there, with half a row more over and
+/// under them where the window is `airy`.
+pub(crate) fn shade(buf: &mut Buffer, area: Rect, rows: Range<usize>, theme: &Theme, airy: bool) {
+    let (whole, half) = (theme.ground(Ground::Sheet), theme.half(Ground::Sheet));
+    let (Some(whole), Some(half)) = (whole, half) else {
+        return;
+    };
+    for x in area.left()..area.right() {
+        for y in rows.clone() {
+            buf[(x, y as u16)].set_style(whole);
+        }
+        if airy {
+            for (y, fill) in [(rows.start - 1, "▄"), (rows.end, "▀")] {
+                buf[(x, y as u16)].set_symbol(fill).set_style(half);
+            }
         }
     }
 }

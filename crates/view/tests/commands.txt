@@ -1,5 +1,5 @@
 /help
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 65 lines, /help]
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 66 lines, /help]
     side, intent: [Keys and commands: 46 lines, /help]
     helper: [Keys and commands: 45 lines, /help]
 /model
@@ -99,6 +99,13 @@
 /pair
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/pair is for a session, and this is a chat beside one.)
+/app
+    new: ! Nothing was said here yet, and this folder isn't of a repository on GitHub, so there is nothing to open in the GitHub Copilot app.
+    after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
+    side, intent, helper: (/app is for a session, and this is a chat beside one.)
+/app Fix it & go
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: ! The GitHub Copilot app begins a session only in a repository on GitHub, and this folder isn't of one. /app alone opens this session there.
+    side, intent, helper: (/app is for a session, and this is a chat beside one.)
 /intents
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: 
     side, intent, helper: (/intents is for a session, and this is a chat beside one.)
@@ -243,12 +250,12 @@
     while it works: · The model is working; stop it first.
     side, intent, helper: (/trust is for a session, and this is a chat beside one.)
 /resume
-    new, after two turns, while it works, while it asks, while it is summarized: [This folder has no other sessions: 1 lines, Sessions of every folder]
-    forked, rewound: [1 other session in this folder: 2 lines, write numbers]
+    new, after two turns, while it works, while it asks, while it is summarized: · There are no other sessions.
+    forked, rewound: [Sessions: 1 lines, write numbers]
     side, intent, helper: (There are no earlier ones. /clear begins another.)
 /resume zebra
     new, after two turns, while it works, while it asks, while it is summarized: · There are no other sessions.
-    forked, rewound: [1 other session: 0 lines, ]
+    forked, rewound: [Sessions: 0 lines, ]
     side, intent, helper: (There are no earlier ones. /clear begins another.)
 /links
     new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: · Status: Open

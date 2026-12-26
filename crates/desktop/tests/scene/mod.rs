@@ -121,7 +121,11 @@ impl Outside {
             "session.list" if params["beside"].is_string() => {
                 json!({"sessions": *whole(&self.chats)})
             }
-            "session.list" => json!({"sessions": *whole(&self.sessions)}),
+            "session.list" => {
+                let mut all = whole(&self.sessions).clone();
+                all.retain(|s| s.kept_by.is_empty() || params["elsewhere"] == true);
+                json!({"sessions": all})
+            }
             "shell.open" => json!({"id": "shell-1"}),
             "shell.list" => json!({"shells": [{"id": "shell-1", "runs": "cargo"}]}),
             "file.read" => {
@@ -417,6 +421,11 @@ impl Desktop for Seen {
 
     fn copy(&self, text: String) {
         whole(&self.copied).push(text);
+    }
+
+    fn open_app(&self, link: &str) -> Result<(), String> {
+        whole(&self.copied).push(link.to_owned());
+        Ok(())
     }
 
     fn notify(&self, talk: u64, notice: Notice) {

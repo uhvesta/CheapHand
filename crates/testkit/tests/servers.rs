@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use cheaphand_core::{Config, Start, add_plugin, switch_server};
-use cheaphand_protocol::{Command, Event, Happened, McpServer};
+use cheaphand_protocol::{AgentMode, Command, Event, Filled, Happened, McpServer, Reaction};
 use cheaphand_testkit::{Script, Session, World, bash, call, says};
 use serde_json::{Value, json};
 
@@ -350,4 +350,84 @@ async fn a_call_to_one_that_was_turned_off_does_nothing() {
     s.idle().await;
     assert!(!w.model.last("tool", None).contains("sum="), "{}", s.told());
     assert_eq!(starts(&w, "ran"), 1);
+}
+
+/// A server may ask the user for a few things while its tool runs.
+#[tokio::test]
+async fn what_a_server_asks_for_is_filled_in() {
+    let ask = || call("sums-add", json!({"a": 15, "b": 1}));
+    let script = [
+        ask(),
+        says("one"),
+        ask(),
+        says("two"),
+        ask(),
+        says("three"),
+        ask(),
+        says("four"),
+    ];
+    let mut w = world!(Script::new(script));
+    let def = sums(&w, "ran", "");
+    w.set("mcp_servers", json!({"sums": def}));
+    w.set("permissions", json!("all"));
+    let mut s = w.open().await;
+    let given = |all: &[(&str, &str)]| -> Filled {
+        let one = |(k, v): &(&str, &str)| ((*k).to_owned(), vec![(*v).to_owned()]);
+        all.iter().map(one).collect()
+    };
+    let right = given(&[
+        ("way", "even"),
+        ("of", "Broken"),
+        ("exact", "false"),
+        ("digits", "2"),
+    ]);
+    for (filled, how, want) in [
+        (
+            right,
+            Reaction::Answer,
+            json!({"action": "accept", "content": {"way": "even", "of": ["Broken"], "exact": false, "digits": 2}}),
+        ),
+        (
+            Filled::new(),
+            Reaction::Decline,
+            json!({"action": "decline"}),
+        ),
+        (Filled::new(), Reaction::Cancel, json!({"action": "cancel"})),
+    ] {
+        s.say("go");
+        let asked = s.until(|e| matches!(e, Event::Question { .. })).await.event;
+        let Event::Question {
+            id,
+            text,
+            fields,
+            server,
+            ..
+        } = asked
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (text.as_str(), server.as_str()),
+            ("How are the sums to be made?", "sums")
+        );
+        let keys: Vec<_> = fields.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["way", "of", "exact", "digits", "name"]);
+        s.tell(Command::Reply {
+            id,
+            text: String::new(),
+            filled,
+            how,
+        });
+        s.idle().await;
+        let told = w.model.last("tool", None);
+        let got = told.split_once("got ").map(|t| t.1).unwrap_or(&told);
+        let mut de = serde_json::Deserializer::from_str(got).into_iter::<Value>();
+        assert_eq!(de.next().and_then(Result::ok), Some(want), "{told}");
+    }
+    // On autopilot nobody is there to ask.
+    s.tell(Command::Mode {
+        mode: AgentMode::Autopilot,
+    });
+    s.turn("go").await;
+    assert!(w.model.last("tool", None).contains("cancel"));
 }

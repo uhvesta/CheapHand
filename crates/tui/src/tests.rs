@@ -2,9 +2,9 @@
 //! [`crate::kept`] writes anew after a change that is meant.
 
 use cheaphand_protocol::{
-    AgentMode, AgentUse, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo,
-    ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse, SettingKind, SettingView,
-    SettingsView, Spending, Tally, Waits, Way,
+    AgentMode, AgentUse, Choice, ContextPart, Event, Field, FieldKind, FileChange, GoalState,
+    Happened, ModelInfo, ModelUse, OpenSession, Parts, Permissions, Queued, SessionUse,
+    SettingKind, SettingView, SettingsView, Spending, Tally, Waits, Way,
 };
 use cheaphand_view::{Ask, Chat, Effect, Next};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -127,7 +127,13 @@ impl T {
                         }
                         Ask::Sessions { .. } => json!({"sessions": [
                             {"id": "s1", "cwd": "/home/me/shop", "title": "Fix the cart", "ago": 60_000},
-                            {"id": "s2", "cwd": "/home/me/shop", "title": "Write docs", "ago": 90_000},
+                            {"id": "s2", "cwd": "/home/me/shop", "title": "Write docs", "ago": 90_000, "used": 900_000_000, "created": 100_000_000, "near": 2},
+                            {"id": "s3", "cwd": "/home/me/bakery", "title": "Bread that rises", "ago": 60_000, "used": 900_030_000, "created": 899_000_000},
+                            {"id": "c1", "cwd": "/home/me/shop", "title": "Look into the slow start", "ago": 700_000_000, "used": 200_000_000, "created": 1, "near": 2, "kept_by": "Copilot CLI"},
+                            {"id": "c2", "cwd": "/home/me/old", "title": "Half a session", "ago": 800_000_000, "used": 100_000_000, "kept_by": "Copilot CLI", "cant": "Its record is damaged."},
+                        ]}),
+                        Ask::Said { text } if text == "yeast" => json!({"sessions": [
+                            {"id": "s3", "text": "\u{2026}put the yeast in warm water first\u{2026}"},
                         ]}),
                         _ => json!({}),
                     };
@@ -463,21 +469,12 @@ fn what_cant_be_seen_takes_no_answer() {
 #[test]
 fn a_question_of_the_models() {
     let mut t = T::new();
-    let choice = |label: &str, about: &str| Choice {
-        label: label.into(),
-        about: about.into(),
-    };
-    t.all([
-        Event::Busy,
-        Event::Question {
-            id: "q".into(),
-            text: "Which database should the shop use?".into(),
-            choices: vec![
-                choice("SQLite", "one file, nothing to run"),
-                choice("Postgres", "for more than one server"),
-            ],
-        },
-    ]);
+    let choices = [
+        Choice::new("SQLite", "one file, nothing to run"),
+        Choice::new("Postgres", "for more than one server"),
+    ];
+    let text = "Which database should the shop use?";
+    t.all([Event::Busy, Event::question("q", text, choices)]);
     t.check("a question");
     t.s.chat.now += 1000;
     t.press(KeyCode::Char('3'));
@@ -489,11 +486,100 @@ fn a_question_of_the_models() {
     assert_eq!(t.s.editor.text(), "");
 }
 
+/// Three at once, with a tab for each; and a form of an MCP server, which has other fields too.
+#[test]
+fn several_questions_at_once() {
+    let mut t = T::new();
+    let field = |title: &str, about: &str, choices: &[&str]| Field {
+        key: title.into(),
+        title: title.into(),
+        about: about.into(),
+        choices: choices.iter().map(|c| Choice::new(*c, "")).collect(),
+        own: true,
+        ..Field::default()
+    };
+    let ask = |text: &str, server: &str, fields: Vec<Field>| Event::Question {
+        id: "q".into(),
+        text: text.into(),
+        choices: Vec::new(),
+        fields,
+        server: server.into(),
+    };
+    let pay = Field {
+        kind: FieldKind::Several,
+        ..field("Payments", "Which does it take?", &["Card", "Cash"])
+    };
+    let three = vec![
+        field(
+            "Database",
+            "Where are orders kept?",
+            &["SQLite", "Postgres"],
+        ),
+        pay,
+        field("Name", "What do customers call it?", &[]),
+    ];
+    let start = Event::ToolStart {
+        id: "q".into(),
+        tool: "ask".into(),
+        args: "Three things before I begin.".into(),
+    };
+    t.all([
+        Event::Busy,
+        start,
+        ask("Three things before I begin.", "", three),
+    ]);
+    t.s.chat.now += 4000;
+    t.check("several questions, the first");
+    t.press(KeyCode::Down);
+    t.press(KeyCode::Enter);
+    t.press(KeyCode::Char(' '));
+    t.write("Vouchers");
+    t.check("several questions, more than one picked");
+    t.press(KeyCode::Tab);
+    t.write("Corner shop");
+    // Back to the first by a click on its tab, where the pick still is.
+    let row = t.row_with("Payments");
+    t.click(3, row);
+    t.check("several questions, back at the first");
+    t.press(KeyCode::BackTab);
+    t.press(KeyCode::Enter);
+    let want = json!({"Database": ["Postgres"], "Payments": ["Card", "Vouchers"], "Name": ["Corner shop"]});
+    assert_eq!(t.asked.last().unwrap().1["filled"], want);
+    t.on(Event::ToolEnd {
+        id: "q".into(),
+        ok: true,
+        output:
+            "The user answered:\nDatabase: Postgres\nPayments: Card, Vouchers\nName: Corner shop"
+                .into(),
+        ms: 0,
+    });
+    t.check("several questions, answered");
+
+    let count = Field {
+        kind: FieldKind::Whole,
+        own: false,
+        must: true,
+        least: Some(1.into()),
+        most: Some(5.into()),
+        ..field("Tills", "", &[])
+    };
+    t.on(ask("How big is it?", "shop", vec![count]));
+    t.s.chat.now += 1000;
+    t.write("9");
+    t.press(KeyCode::Enter);
+    t.check("a form of a server, with a number that doesn't fit");
+    // Ctrl-D declines, and doesn't leave.
+    t.ctrl('d');
+    assert_eq!(t.asked.last().unwrap().1["how"], "decline");
+    assert!(t.s.chat.questions.is_empty());
+}
+
 #[test]
 fn the_marks_in_a_question_are_what_they_mean() {
     let choice = |label: &str, about: &str| Choice {
         label: label.into(),
         about: about.into(),
+        value: String::new(),
     };
     let mut t = T::new();
     t.on(Event::Question {
@@ -505,6 +591,8 @@ fn the_marks_in_a_question_are_what_they_mean() {
             choice("Only **/*.rs", ""),
             choice("1. first", "# 1"),
         ],
+        fields: Vec::new(),
+        server: String::new(),
     });
     let seen = t.rows().join("\n");
     for l in [
@@ -531,11 +619,14 @@ fn the_chosen_answer_is_in_view_in_a_low_window() {
     let choice = |n: usize| Choice {
         label: format!("choice {n}."),
         about: String::new(),
+        value: String::new(),
     };
     t.on(Event::Question {
         id: "q".into(),
         text: "Which?".into(),
         choices: (1..=12).map(choice).collect(),
+        fields: Vec::new(),
+        server: String::new(),
     });
     t.draw();
     t.s.chat.now += 1000;
@@ -874,6 +965,45 @@ fn the_list_of_sessions_takes_the_keys_of_a_line() {
     t.ctrl('u');
     assert_eq!(menu(&t).0, "");
     assert!(menu(&t).1.len() >= 2 && t.asked.is_empty());
+}
+
+#[test]
+fn the_table_of_sessions() {
+    let mut t = T::new();
+    t.write("/resume");
+    t.press(KeyCode::Enter);
+    t.check("all sessions, those of this folder first");
+    let first = |t: &T| t.s.chat.menu.as_ref().unwrap().shown()[0].label.clone();
+    assert_eq!(first(&t), "Write docs");
+    t.press(KeyCode::PageDown);
+    assert_eq!(t.s.chat.menu.as_ref().unwrap().at, 3);
+    t.press(KeyCode::Home);
+    t.press(KeyCode::Tab);
+    assert_eq!(first(&t), "Bread that rises");
+    for _ in 0..3 {
+        t.press(KeyCode::Right);
+    }
+    t.press(KeyCode::Down);
+    t.check("only Copilot CLI's, by when they were used, one that can't be opened chosen");
+    t.press(KeyCode::Enter);
+    assert!(t.s.chat.menu.is_some(), "it can't be opened");
+    t.press(KeyCode::Right);
+    t.write("yeast");
+    t.check("found by what was said in it");
+    let row = t.row_with("This folder");
+    let col = t.rows()[row as usize].find("This folder").unwrap();
+    t.click(col as u16 + 1, row);
+    assert_eq!(
+        t.s.chat
+            .menu
+            .as_ref()
+            .unwrap()
+            .table
+            .as_ref()
+            .unwrap()
+            .source,
+        1
+    );
 }
 
 #[test]
@@ -1909,4 +2039,111 @@ fn what_is_open_closes_from_anywhere_in_it() {
     t.mouse(MouseEventKind::Drag(LEFT), 9, 6);
     t.mouse(MouseEventKind::Up(LEFT), 9, 6);
     assert!(t.rows().join("\n").contains("row 50"));
+}
+
+#[test]
+fn a_click_closes_what_is_open_from_anywhere_in_it() {
+    let mut t = T::new();
+    t.on(Event::Answer { text: numbered(20) });
+    t.on(bash("a", "cat long.txt"));
+    let long: String = (0..80).map(|n| format!("row {n} of it\n")).collect();
+    t.on(end("a", true, &long, 9));
+    t.on(Event::Answer { text: numbered(20) });
+    let call = t.s.chat.entries.len() - 2;
+    t.draw();
+    let open = |t: &mut T, up: usize| {
+        t.s.chat.now += 1000;
+        if !t.s.is_open(call) {
+            t.s.fold(call);
+        }
+        t.s.up = up;
+        t.draw();
+    };
+    // With its first line in view, that stays where it is.
+    open(&mut t, 106);
+    let line = t.row_with("$ cat long.txt");
+    assert!(line > 0);
+    let row = t.row_with("row 5 of it");
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.draw();
+    assert!(t.s.is_open(call), "it waits until the button is up");
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(!t.s.is_open(call));
+    assert_eq!(t.row_with("Read long.txt"), line);
+    // With that further up it is at the top then, where the eyes find it.
+    open(&mut t, 60);
+    tap(&mut t, 6, 9, 1);
+    assert!(!t.s.is_open(call));
+    let seen = t.rows().join("\n");
+    assert!(
+        seen.contains("Read long.txt") && !seen.contains("row 50"),
+        "{seen}"
+    );
+    // Two clicks take a word and three the line, and it is open as before.
+    open(&mut t, 60);
+    let row = t.row_with("row 50 of it");
+    let before = t.rows();
+    tap(&mut t, 6, row, 2);
+    assert_eq!(t.copied.pop().unwrap(), "50");
+    assert!(t.s.is_open(call));
+    assert_eq!(t.row_with("row 50 of it"), row);
+    assert_eq!(t.rows()[..8], before[..8]);
+    // The next click only takes that away, and the one after it closes.
+    tap(&mut t, 6, row, 1);
+    assert!(t.s.is_open(call) && t.s.selection.is_none());
+    tap(&mut t, 6, row, 1);
+    assert!(!t.s.is_open(call));
+    open(&mut t, 60);
+    tap(&mut t, 6, row, 3);
+    assert_eq!(t.copied.pop().unwrap(), "row 50 of it");
+    assert!(t.s.is_open(call));
+    tap(&mut t, 6, row, 1);
+    // A drag marks, also one that comes back to where it began, and so does nothing else.
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 2, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 9, row);
+    t.mouse(MouseEventKind::Up(LEFT), 9, row);
+    assert_eq!(t.copied.pop().unwrap(), "row 50 o");
+    tap(&mut t, 6, row, 1);
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 2, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 9, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 2, row);
+    t.mouse(MouseEventKind::Up(LEFT), 2, row);
+    assert!(t.s.is_open(call));
+    // Nor does the wheel with the button down.
+    t.s.chat.now += 1000;
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.mouse(MouseEventKind::ScrollUp, 6, row);
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(t.s.is_open(call));
+    // A drag that some terminals tell of within the same cell is a click.
+    open(&mut t, 60);
+    tap(&mut t, 6, row, 1);
+    open(&mut t, 60);
+    t.mouse(MouseEventKind::Down(LEFT), 6, row);
+    t.mouse(MouseEventKind::Drag(LEFT), 6, row);
+    t.mouse(MouseEventKind::Up(LEFT), 6, row);
+    assert!(!t.s.is_open(call));
+}
+
+#[test]
+fn a_file_of_the_folder_is_named_from_there() {
+    let mut t = T::new();
+    t.s.chat.cwd = "/home/me/real".into();
+    let edit = Event::ToolStart {
+        id: "a".into(),
+        tool: "edit".into(),
+        args: "/home/me/real/game/main.blood".into(),
+    };
+    t.on(edit);
+    t.on(end("a", true, "@@ -1,2 +1,3 @@\n a\n+b\n c", 9));
+    assert!(t.rows()[t.row_with("main.blood") as usize].contains("Edited game/main.blood"));
+    let at = t.s.chat.entries.len() - 1;
+    t.s.fold(at);
+    let seen = t.rows().join("\n");
+    assert!(
+        seen.contains(" edit game/main.blood") && !seen.contains("/home/me"),
+        "{seen}"
+    );
 }

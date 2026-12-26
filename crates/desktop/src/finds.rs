@@ -4,7 +4,7 @@
 use cheaphand_view::builtins;
 
 use crate::aside::{Offer, Purpose};
-use crate::desk::{Action, Desk};
+use crate::desk::{Action, Desk, Do};
 use crate::keys::named;
 use crate::pair::Pairing;
 use cheaphand_view::settings::{How, Line, parts};
@@ -18,6 +18,12 @@ fn deeds() -> Vec<(&'static str, &'static str, &'static str, Action)> {
             "open directory project",
             "Ctrl-O",
             Action::Browse(true),
+        ),
+        (
+            "All sessions, Copilot CLI's too",
+            "resume history past import other folders earlier",
+            "",
+            Action::Do(Do::Slash("resume".to_owned())),
         ),
         (
             "Settings",

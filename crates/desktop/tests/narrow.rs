@@ -180,11 +180,14 @@ fn a_low_window_has_room_for_a_question_and_for_lists() {
     let choices = (0..12).map(|i| cheaphand_protocol::Choice {
         label: format!("The way with number {i}"),
         about: "It has a reason".into(),
+        value: String::new(),
     });
     s.on(Event::Question {
         id: "q".into(),
         text: "Which way?".into(),
         choices: choices.collect(),
+        fields: Vec::new(),
+        server: String::new(),
     });
     s.press("up up up");
     s.calm();

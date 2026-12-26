@@ -8,8 +8,12 @@ use std::rc::Rc;
 use cheaphand_text::first_line;
 use cheaphand_view::{Body, Chat, Entry, Shown, clean};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ListOffset, Pixels, Window, canvas, div, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, ListOffset, MouseButton, MouseDownEvent, Pixels, SharedString,
+    Window, canvas, div, px,
+};
 
+use super::copying::talk_area;
 use super::entries::picture_of;
 use super::talk::{Pane, WIDE};
 use super::{Shell, icon};
@@ -31,6 +35,15 @@ struct Stuck {
     /// Its row in the list, and how far down in that it begins.
     row: usize,
     top: Pixels,
+}
+
+/// What a click in it folded, and where the conversation was scrolled to. A second click, which
+/// picks a word there, opens it again.
+pub(super) struct Folded {
+    pane: u64,
+    key: u64,
+    beside: bool,
+    top: ListOffset,
 }
 
 /// What stands on the line.
@@ -170,6 +183,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(l.hover))
             .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
                 this.fold_from(pane, key, beside, window, cx);
             }))
             .child(icon(h.picture, 16.).text_color(l.faint).ml(px(4.)))
@@ -200,6 +214,65 @@ impl Shell {
                 .child(div().w_full().max_w(px(WIDE)).px(px(24.)).child(line))
                 .into_any_element(),
         )
+    }
+
+    /// What shows of something open under its first line: a click anywhere in it folds that, when
+    /// the button is up again. Not one that marks something, or takes away what is marked.
+    pub(super) fn closes(
+        &self,
+        (key, part): (u64, u64),
+        body: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let beside = self.at_beside;
+        div()
+            .id(SharedString::from(format!("opened-{key}-{part}")))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if e.click_count() != 1 || this.marks.took_away() {
+                    return;
+                }
+                let pane = this.store.with_state(|d| {
+                    let t = d.in_view();
+                    let b = t.beside.as_ref().filter(|_| beside);
+                    b.map_or(t.id, |b| b.id)
+                });
+                let top = this.panes.get(&pane).map(|p| p.list.logical_scroll_top());
+                this.fold_from(pane, key, beside, window, cx);
+                this.folded = top.map(|top| Folded {
+                    pane,
+                    key,
+                    beside,
+                    top,
+                });
+            }))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A second click where the first one folded something means a word of that. Whether it was one.
+    pub(super) fn open_again(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let second = e.click_count == 2 && e.button == MouseButton::Left;
+        let Some(f) = self.folded.take().filter(|_| second) else {
+            return false;
+        };
+        let it = Do::Fold(f.key);
+        let a = if f.beside {
+            Action::DoBeside(it)
+        } else {
+            Action::Do(it)
+        };
+        self.send(a, window, cx);
+        if let Some(p) = self.panes.get(&f.pane) {
+            p.list.scroll_to(f.top);
+        }
+        self.marks.press_later(talk_area(f.pane), e);
+        true
     }
 
     /// Folds something open. Where it begins above the window, its line comes to the top.

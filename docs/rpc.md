@@ -32,6 +32,7 @@ A command such as `session.prompt` is answered with `{}` as soon as it is taken.
 | `server.info` | | `version`, `build`, `protocol`, `pid`, `sessions` (how many are open) |
 | `server.stop` | `force` | `stopped`: without `force` it is `false`, and the server stays, while a session is at work |
 | `file.put` | `name`, `data` in Base64 | `path`: where the file was put, `received/NAME` in cheaphand's folder. For a picture of another machine, to name it in a message. It stays for 30 days |
+| `folder.github` | `cwd` | `repo`, as `OWNER/REPO`, and `branch`, the one that is checked out if GitHub has it. Both are empty for a folder that is of no repository there |
 | `folder.info` | `cwd` | `root`, `trusted`, `has_files` (whether trust would load anything), `skills`, `agents`, `profiles`, `kinds` (the profiles that are kinds of chats to open beside a session) and `commands` (each with `name`, `description`, `path`, which is empty for a profile that is built in), `plugins` (as in `plugin.list`), `mcp_servers` (names), `notes` (what could not be loaded) |
 | `folder.files` | `cwd` | `files`: the paths in it that Git doesn't ignore, those that it has before new ones, 100,000 at most |
 | `settings.get` | | `path`, and `settings`: for each its `key`, `kind` (`text`, `flag`, `number`, `list`, `object`), `value` as text, `default`, whether it is `set` in the file, `choices` to offer, and `about`. Keys of a provider aren't in it |
@@ -141,7 +142,8 @@ Any number of sessions can be open, each with its own runtime process. A client 
 
 | Method | Parameters | Result |
 |---|---|---|
-| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has). With `elsewhere` true it has the sessions of Copilot CLI too | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork`, `rewind`, `agent` or `handed`) and `at` (the message it stops before). For one that was `handed` off, `call` is the call that did. `left` marks one that a rewind left. One of Copilot CLI's has `kept_by`, and a copy of one has `how` `copilot`. `unreadable` is how many of Copilot CLI's couldn't be read |
+| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has). With `elsewhere` true it has the sessions of Copilot CLI and other programs too. With `near`, a folder, each says how near it is to that | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork`, `rewind`, `agent` or `handed`) and `at` (the message it stops before). For one that was `handed` off, `call` is the call that did. `left` marks one that a rewind left. One of another program has `kept_by`, the name of that, and a copy of one has `how` `copilot`. `cant` says why one can't be opened. `near` is 2 for one of the folder asked from and 1 for one of its repository |
+| `session.find` | `text` | `sessions` in which that was said, at most 50, the last used first: `id`, and `text`, the place in one line |
 | `session.delete` | `sessions`, a list of ids and optionally `force` | Deletes them with all that was said in them, and with the folder that was made for them once nobody else works there. Without `force` it says no, and what would be lost, if something in that folder is nowhere else. One that is at work or that somebody else has open can't be |
 | `session.losses` | `sessions` | `folders`: those that would go with them, and `losses`: what is in them and nowhere else |
 | `session.archive` | `session`, `on` (default true), `force` | `sessions`: all that were put away with it, or came back. Nothing is done, and `busy` has their titles, if some are at work or wait for an answer and there is no `force` |
@@ -180,7 +182,7 @@ Commands all take `session`:
 | `session.force` | | Goes on with what waits right now: the turn is stopped with its commands, and so is a summary that is being written. Sub-agents go on in the background |
 | `session.run` | `name`, `args` | Sends the message that a command of `folder.info` stands for. `intent` in a chat of that kind starts the skill of that name: its answer has the spec, which becomes the `draft` of the session's intent. In a session that has an [intent](#intents) it becomes that |
 | `session.answer` | `id`, `decision` (`once`, `always`, `deny`), `feedback`, `rule`, `keep` | Answers a `permission` event. `feedback` goes to the model with a refusal. With `always`, `rule` is what runs without asking from now on, one rule on each line, and `keep` says for how long: `session`, `project` or `user` |
-| `session.reply` | `id`, `text` | Answers a `question` event |
+| `session.reply` | `id`, and `text`, or `filled` where the question has `fields`: by the `key` of each its answers, as a list of texts. `how` is `decline` or `cancel` where there is no answer; the agent hears which | Answers a `question` event |
 | `session.abort` | | Stops the turn and every command it runs, but those in the background |
 | `session.shell` | `command`, `share` | Runs a command for the user. With `share` the model gets it and its output with the next message |
 | `session.background` | `call` | Moves the command of this tool call into the background |
@@ -225,6 +227,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 |---|---|---|
 | `ready` | `model`, `effort`, `mode`, `permissions`, `cwd`, `resumed` | The session takes messages |
 | `user` | `text` | A message was sent, by any client |
+| `sent` | `at` | When that was, in milliseconds of Unix time |
 | `busy`, `idle` | `aborted` (of `idle`) | The model's turn begins and ends |
 | `delta`, `thinking` | `text` | Pieces of the answer and of the model's reasoning |
 | `answer` | `text` | The whole message that the `delta`s before it made |
@@ -234,7 +237,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `tool_end` | `id`, `ok`, `output`, `ms` | Its result, whole, in place of the pieces |
 | `permission` | `id`, `call`, `tool`, `detail`, `why`, `suggest`, `edits` | The turn waits for `session.answer` with this `id`. `call` is the tool call's id, `why` says why this is asked where it isn't plain, and `suggest` are rules that together would let it through. `edits` is true when it only changes files of the project, which the mode `edits` lets run |
 | `settled` | `id`, `allowed` | That question is answered, perhaps by another client |
-| `question` | `id`, `text`, `choices` (each a `label` and `about`) | The model asks the user something, and the turn waits for `session.reply` |
+| `question` | `id`, `text`, `choices` (each a `label` and `about`, and a `value` where that is what to answer with). Several at once, or one that takes more than words or one choice, has `fields` in place of `choices`, each with `key`, `title`, `about`, `kind` (`text`, `several`, `yes_no`, `number` or `whole`), `choices`, `own` (something else can be written too), `must`, `preset`, `least`, `most` and `format`. `server` is the MCP server that asks, if it isn't the model | The model or a server asks the user something, and the turn waits for `session.reply` |
 | `answered` | `id`, `text` | That question is answered |
 | `usage` | `context`, `limit`, `compact_at`, `input`, `output`, `cached`, `millicredits`, `requests`, `untold` | Tokens in the context now, the most it can hold, where it is summarized, and this session's totals. `millicredits` are thousandths of an AI credit, as far as Copilot told them: of so many `requests`, `untold` had no cost told |
 | `spent` | `turn`, `used` (a tally) | What was used since the message `turn` of the user's. It comes again when more is used, by work in the background too |

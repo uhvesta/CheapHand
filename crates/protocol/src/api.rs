@@ -55,11 +55,17 @@ pub struct SessionEntry {
     /// it makes a copy to go on in.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kept_by: String,
+    /// Why such a one can't be opened, or empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cant: String,
+    /// How near it is to the folder that was asked from: 2 for that folder, 1 for its repository.
+    #[serde(skip_serializing_if = "is_far")]
+    pub near: u8,
     #[serde(skip_serializing_if = "About::is_empty")]
     pub about: About,
 }
 
-fn is_zero(n: &usize) -> bool {
+fn is_far(n: &u8) -> bool {
     *n == 0
 }
 
@@ -67,9 +73,15 @@ fn is_zero(n: &usize) -> bool {
 #[serde(default)]
 pub struct SessionList {
     pub sessions: Vec<SessionEntry>,
-    /// How many sessions of other programs there are that can't be read.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub unreadable: usize,
+}
+
+/// A session in which something was said that was looked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SaidIn {
+    pub id: String,
+    /// The place that shows it, in one line.
+    pub text: String,
 }
 
 /// A file as `file.read` gives it, and what came of `file.write`.

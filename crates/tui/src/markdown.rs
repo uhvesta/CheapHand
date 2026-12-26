@@ -12,9 +12,9 @@ pub(crate) fn markdown(text: &str, width: usize) -> Vec<Line> {
     lay(text, width, TEXT, false)
 }
 
-/// The same for a question, which stands out and keeps the lines that it was written in.
-pub(crate) fn asked(text: &str, width: usize) -> Vec<Line> {
-    lay(text, width, TEXT.bold(), true)
+/// The same for a question, which keeps the lines that it was written in.
+pub(crate) fn asked(text: &str, width: usize, look: Look) -> Vec<Line> {
+    lay(text, width, look, true)
 }
 
 /// The same for words within a line, whatever they begin with.

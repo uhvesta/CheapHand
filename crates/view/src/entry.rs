@@ -145,6 +145,17 @@ pub struct Made {
 }
 
 impl Call {
+    /// What came of a question to the user. The model was told so in other words.
+    fn told(&self) -> &str {
+        let said = &self.output;
+        match said.strip_prefix("The user answered:") {
+            Some(answer) => answer.trim_start(),
+            None if said.starts_with("The user doesn't want to") => "You declined to answer.",
+            None if said.starts_with("The user cancelled") => "You cancelled the question.",
+            None => said,
+        }
+    }
+
     pub fn is_shell(&self) -> bool {
         self.tool == "bash" || self.tool == "!"
     }
@@ -168,10 +179,13 @@ impl Call {
         self.short.as_ref().unwrap_or(&self.args)
     }
 
-    /// The command, or the tool and what it is given.
+    /// The command, or the tool and what it is given: all of it, but for the folder that a file of
+    /// the session's own is in.
     pub fn head(&self) -> String {
         let known = self.is_shell() || self.is_agent() || self.tool == "ask";
-        match (known, self.args.trim_end()) {
+        let file = matches!(self.tool.as_str(), "read" | "edit" | "write");
+        let args = if file { self.said() } else { &self.args };
+        match (known, args.trim_end()) {
             (true, args) if !args.is_empty() => args.to_owned(),
             (_, "") => self.tool.clone(),
             (_, args) => format!("{} {args}", self.tool),
@@ -195,9 +209,7 @@ impl Call {
             String::new()
         };
         if self.tool == "ask" {
-            // What the model was told. The reader knows who answered, and how long they took.
-            let said = self.output.strip_prefix("The user answered: ");
-            return (said.unwrap_or(&self.output), String::new());
+            return (self.told(), String::new());
         }
         if !(self.is_shell() || self.is_agent()) {
             let failed =
@@ -317,6 +329,8 @@ pub struct Entry {
     pub(crate) parts: Vec<Part>,
     /// A message for the turn at work that the model hasn't read yet.
     pub waits: bool,
+    /// When it was sent, as the user reads it.
+    pub sent: String,
     /// What the turn took that ends here.
     pub cost: Option<Tally>,
     pub body: Body,

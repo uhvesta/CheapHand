@@ -24,6 +24,7 @@ mod pasting;
 mod reach;
 mod review;
 mod room;
+mod sessions;
 mod settings;
 mod side;
 mod talk;
@@ -35,13 +36,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cheaphand_view::{Body, Entry, Menu};
+use cheaphand_view::{Body, Chat, Entry, Form, Menu};
 use gpui::base::input::{InputEvent, InputState, Paste, SelectAll, TextareaState};
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
-    MouseUpEvent, PathPromptOptions, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window, WindowAppearance, actions, div, px, svg,
+    MouseUpEvent, PathPromptOptions, ScrollHandle, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, WindowAppearance, actions, div, px, svg,
 };
 use tca::LocalStore;
 use tokio::runtime::Handle;
@@ -302,6 +303,8 @@ pub struct Shell {
     box_is_for: String,
     words_are_for: String,
     list: UniformListScrollHandle,
+    /// The choices of a question, in the conversation and beside it, and which was chosen there.
+    offers: [(ScrollHandle, Cell<usize>); 2],
     /// The list that was in view when everything was last put in step.
     menu: Option<(String, bool)>,
     /// It belongs to the pane beside the conversation.
@@ -341,6 +344,8 @@ pub struct Shell {
     /// scrolls.
     pub(crate) marks: Marks,
     scrolls: bool,
+    /// What the last click folded, from inside it.
+    folded: Option<heads::Folded>,
     /// What the block that is drawn right now has the keys by.
     drawn: RefCell<Option<FocusHandle>>,
     /// The colors of the code that shows, kept until it or they change.
@@ -552,6 +557,7 @@ impl Shell {
             box_is_for: MESSAGE.to_owned(),
             words_are_for: String::new(),
             list: UniformListScrollHandle::new(),
+            offers: Default::default(),
             menu: None,
             menu_beside: false,
             filled: (0, 0),
@@ -574,6 +580,7 @@ impl Shell {
             high: 800.,
             marks: Marks::default(),
             scrolls: false,
+            folded: None,
             drawn: RefCell::new(None),
             colored: entries::Colored::default(),
             by_tab: false,
@@ -971,6 +978,7 @@ impl Shell {
     /// A button that was pressed with the mouse doesn't keep the keys, so that Enter doesn't press it
     /// again. Nor does the tree: who clicks a session wants to write in it.
     fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.marks.after_press();
         let Some(was) = window.focused(cx) else {
             return;
         };
@@ -1087,16 +1095,35 @@ impl Shell {
         })
     }
 
+    /// Whether several questions are asked at once, in the conversation or in the pane beside it.
+    fn has_pages(&self, beside: bool) -> bool {
+        let pages = |c: &Chat| c.answers_now() && c.form().is_some_and(Form::has_pages);
+        self.store.with_state(|d| {
+            let t = d.in_view();
+            match (beside, t.beside.as_ref()) {
+                (true, b) => b.is_some_and(|b| pages(&b.chat)),
+                (false, _) => pages(&t.chat) && !self.hidden,
+            }
+        })
+    }
+
     /// What a single key answers, where a question is in view and nothing is written yet. It is for
     /// the box that the keys are in; any other letter goes there.
     fn answer_by(&self, e: &KeyDownEvent, window: &Window, cx: &Context<Self>) -> Option<Action> {
         let k = &e.keystroke;
         let m = k.modifiers;
-        if e.is_held || m.control || m.alt || m.platform || self.asked.is_some() {
+        if e.is_held || m.alt || m.platform || self.asked.is_some() {
             return None;
         }
-        let mut chars = k.key_char.as_ref()?.chars();
-        let key = chars.next().filter(|_| chars.next().is_none())?;
+        let declines = m.control && !m.shift && k.key == "d";
+        let key = if declines {
+            None
+        } else if m.control {
+            return None;
+        } else {
+            let mut chars = k.key_char.as_ref()?.chars();
+            Some(chars.next().filter(|_| chars.next().is_none())?)
+        };
         let asks = |d: &Desk| {
             let t = d.in_view();
             let beside = t.beside.as_ref();
@@ -1120,10 +1147,15 @@ impl Shell {
             let q = c.questions.first()?;
             // One of a sub-agent that is open stands beside, and is answered there.
             let there = !beside && b.is_some_and(|b| b.chat.questions.iter().any(|o| o.id == q.id));
-            if there || c.menu.is_some() || !c.draft().is_empty() || !c.takes_answers() {
+            if there || c.menu.is_some() || !c.takes_answers() {
                 return None;
             }
-            let it = Do::Answer(c.answer_of(key)?);
+            let it = match key {
+                None => c.form().filter(|_| c.answers_now()).map(|_| Do::Decline)?,
+                _ if !c.draft().is_empty() => return None,
+                Some(' ') if c.ticks() => Do::Tick,
+                Some(key) => Do::Answer(c.answer_of(key)?),
+            };
             Some(if beside {
                 Action::DoBeside(it)
             } else {
@@ -1199,14 +1231,17 @@ impl Shell {
 
     fn on_complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_menu() {
-            let sizes = |d: &Desk| d.picking().menu.as_ref().is_some_and(Menu::any_levels);
+            let sizes = |d: &Desk| {
+                let m = d.picking().menu.as_ref();
+                m.is_some_and(|m| m.any_levels() || m.table.is_some())
+            };
             let it = if self.store.with_state(sizes) {
                 Do::TurnSize
             } else {
                 Do::Complete
             };
             self.act(it, window, cx);
-        } else if self.is_answering() {
+        } else if self.is_answering() || self.has_pages(false) {
             self.act(Do::Amend, window, cx);
         } else if !self.open_paste_here(window, cx) {
             self.on_tab(false, window, cx);
@@ -1218,7 +1253,7 @@ impl Shell {
     fn on_turn(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let turns = |d: &Desk| {
             let m = d.picking().menu.as_ref();
-            m.is_some_and(|m| m.chosen().is_some_and(|i| i.levels.len() > 1))
+            m.is_some_and(|m| m.table.is_some() || m.chosen().is_some_and(|i| i.levels.len() > 1))
         };
         if self.store.with_state(turns) {
             self.act(Do::Turn { back }, window, cx);
@@ -1391,7 +1426,11 @@ impl Render for Shell {
                     this.send(it, window, cx);
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, e, window, cx| {
+                this.marks.before_press();
+                if this.open_again(e, window, cx) {
+                    return cx.stop_propagation();
+                }
                 this.calm();
                 this.unmark_review(cx);
             }))
@@ -1417,14 +1456,21 @@ impl Render for Shell {
                 if this.writes_beside(window, cx) && this.store.with_state(Desk::picks_beside) {
                     return this.send(Action::DoBeside(Do::Complete), window, cx);
                 }
-                if this.asks_beside(window, cx) {
+                let pages = this.writes_beside(window, cx) && this.has_pages(true);
+                if pages || this.asks_beside(window, cx) {
                     return this.send(Action::DoBeside(Do::Amend), window, cx);
                 }
                 if !this.open_paste_here(window, cx) {
                     this.on_tab(false, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Before, window, cx| this.on_tab(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Before, window, cx| {
+                if this.writes_beside(window, cx) && this.has_pages(true) {
+                    let it = Do::TurnPage { back: true };
+                    return this.send(Action::DoBeside(it), window, cx);
+                }
+                this.on_tab(true, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &AgentBefore, window, cx| {
                 this.send(Action::NextTo { back: true }, window, cx);
             }))

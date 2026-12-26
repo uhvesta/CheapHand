@@ -1,11 +1,13 @@
 //! One session as a front end sees it: what was said and done, what it waits for, and what the
 //! user is about to do.
 
+mod app;
 pub(crate) mod ask;
 mod beside;
 pub(crate) mod carry;
 mod events;
 mod extras;
+pub(crate) mod form;
 pub(crate) mod kinds;
 mod line;
 mod lists;
@@ -14,12 +16,15 @@ mod pasting;
 mod places;
 mod pulls;
 pub(crate) mod questions;
+mod resume;
 mod slash;
 mod travel;
 mod tree;
 mod unread;
 pub(crate) mod work;
 
+pub use app::app_link;
+pub use resume::since;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -89,6 +94,11 @@ pub enum Effect {
     Intents(Wish),
     /// Show what waits for the user.
     Inbox,
+    /// Open this link in the GitHub Copilot app, and say this once it is on its way.
+    App {
+        link: String,
+        says: String,
+    },
     /// Something for moving a session to another machine.
     Carry(CarryWish),
     /// Open the conversation of the sub-agent that this call started.
@@ -367,6 +377,8 @@ pub struct Chat {
     pub keys_help: Vec<Item>,
     /// It is the conversation of a sub-agent, and what is said goes to that alone.
     pub of_agent: bool,
+    /// How a time is written here, where the front end can tell.
+    pub clock: Option<fn(u64) -> String>,
     /// It has a page for the settings, so that no list of them has to come up.
     pub has_page: bool,
 
@@ -522,6 +534,7 @@ impl Chat {
             reveal: None,
             keys_help: Vec::new(),
             unfolded: Vec::new(),
+            clock: None,
             has_page: false,
             haul: None,
             trek: None,
@@ -533,6 +546,7 @@ impl Chat {
     /// What there is to do since the last time, in order.
     pub fn effects(&mut self) -> Vec<Effect> {
         self.is_it_done();
+        self.look_up();
         std::mem::take(&mut self.effects)
     }
 
@@ -552,6 +566,7 @@ impl Chat {
             apart: false,
             parts: Part::all(&body),
             waits: false,
+            sent: String::new(),
             cost: None,
             body,
         });
@@ -719,6 +734,7 @@ impl Chat {
         c.settings = self.settings.clone();
         c.host = self.host.clone();
         c.has_page = self.has_page;
+        c.clock = self.clock;
         c.keys_help = self.keys_help.clone();
         (c.model, c.effort) = (self.model.clone(), self.effort.clone());
         c
@@ -1163,7 +1179,7 @@ impl Chat {
         if self.finds() {
             return self.emptied();
         }
-        if self.unamend() {
+        if self.unamend() || self.cancel_question() {
             return;
         }
         // A sub-agent works on while its user goes back.

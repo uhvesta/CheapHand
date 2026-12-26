@@ -149,14 +149,8 @@ fn inbox() -> Vec<Waiting> {
             why: Why {
                 id: "q1".into(),
                 choices: vec![
-                    Choice {
-                        label: "By name".into(),
-                        about: "As in products.json".into(),
-                    },
-                    Choice {
-                        label: "The cheapest first".into(),
-                        about: String::new(),
-                    },
+                    Choice::new("By name", "As in products.json"),
+                    Choice::new("The cheapest first", ""),
                 ],
                 ..why(WhyKind::Question, "In which order?", 20)
             },

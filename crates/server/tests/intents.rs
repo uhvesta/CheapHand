@@ -487,10 +487,7 @@ async fn two_are_at_work_at_once_and_a_question_is_answered_from_the_inbox() {
         .await
         .unwrap();
 
-    let c = Command::Reply {
-        id: q.why.id,
-        text: "B".into(),
-    };
+    let c = Command::reply(q.why.id, "B");
     f.client.command(&q.session, &c).await.unwrap();
     let c = Command::Answer {
         id: p.why.id,

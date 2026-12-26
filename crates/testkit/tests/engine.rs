@@ -425,10 +425,7 @@ async fn the_model_asks_the_user() {
         unreachable!()
     };
     assert_eq!(choices.len(), 2);
-    s.tell(Command::Reply {
-        id,
-        text: "blue".into(),
-    });
+    s.tell(Command::reply(id, "blue"));
     s.idle().await;
     assert!(w.model.last("tool", None).contains("blue"));
 }
@@ -1765,7 +1762,8 @@ async fn a_conversation_becomes_a_pill_and_comes_back() {
     else {
         unreachable!()
     };
-    assert_eq!(events.len(), 6);
+    // Two turns, each with what was said, when, and what came of it.
+    assert_eq!(events.len(), 8, "{events:#?}");
 
     s.tell(Command::Uncompact { id });
     s.until(|e| matches!(e, Event::PillGone { .. })).await;
