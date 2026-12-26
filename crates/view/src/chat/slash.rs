@@ -10,6 +10,7 @@ use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{INIT, builtins, known, others, review, setting_of};
 use crate::entry::Body;
 use crate::intent::{Wanted, side_wanted};
+use crate::intents::Wish;
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::show::code_blocks;
 
@@ -430,6 +431,8 @@ impl Chat {
             }
             "retry" => self.send(Command::Retry),
             "intent" if self.wants_side(&format!("/{line}")).is_none() => self.name_intent(rest),
+            // It is found out in the session itself.
+            "intent" if self.in_tree => self.write_intent(rest),
             "side" | "btw" | "intent" => {
                 let w = self.wants_side(&format!("/{line}"));
                 self.effects.extend(w.map(Effect::Beside));
@@ -536,7 +539,7 @@ impl Chat {
             }),
             "pr" => self.name_pull(rest),
             "pair" => self.effects.push(Effect::Pair),
-            "todo" => self.effects.push(Effect::Todo(rest.trim().to_owned())),
+            "intents" => self.effects.push(Effect::Intents(Wish::read(rest))),
             "inbox" => self.effects.push(Effect::Inbox),
             "links" => self.ask(Ask::Links),
             "archive" => self.archive(),

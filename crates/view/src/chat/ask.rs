@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::Chat;
 use super::kinds::KindWish;
+use crate::intents::is_through;
 use crate::menu::{HERE, Item, Menu, Pick};
 
 /// What to tell of the folder once it is known.
@@ -350,6 +351,7 @@ impl Chat {
             Ask::Open(_) => {
                 let o: Opened = read(v)?;
                 self.session = o.session;
+                self.in_tree = o.intent;
                 self.opens = false;
                 self.first = None;
                 self.opened_with(o.past, o.turns);
@@ -565,8 +567,8 @@ impl Chat {
         let mut items: Vec<_> = all
             .iter()
             .filter(|s| s.id != self.session && s.about.standing != Standing::Archived)
-            // The todo tree has those that work on its items.
-            .filter(|s| s.item == 0)
+            // What is through with what it was handed shows under the one that did.
+            .filter(|s| !is_through(s))
             .map(|s| self.session_item(s, here))
             .collect();
         let count = items.len();

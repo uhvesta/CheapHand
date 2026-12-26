@@ -11,13 +11,13 @@ mod args;
 mod bridge;
 mod doctor;
 mod far;
+mod intents;
 mod plugin;
 mod print;
 mod secrets;
 mod server;
 mod setup;
 mod show;
-mod todo;
 mod window;
 
 use std::borrow::Cow;
@@ -143,13 +143,13 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
     // These have to work with settings that don't.
     match cli.verb {
         Some(Verb::Doctor) => return Ok(doctor::run(&env, &cwd).await),
-        Some(Verb::Todo {
-            change: Some(OfTodo::Lay { .. }),
+        Some(Verb::Intents {
+            change: Some(OfIntents::Lay { .. }),
             ..
         }) => {
             let to = env.get(SENDS).ok_or_else(|| {
                 Stop::usage(
-                    "This is for the agent of a session. Ask it to lay out a goal in your todo tree",
+                    "This is for the agent of a session. Ask it to lay out a goal as sessions with intents",
                 )
             })?;
             let text = std::io::read_to_string(std::io::stdin())?;
@@ -220,7 +220,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         Some(Verb::Skills { change }) => plugin::change(&h, change, true)?,
         Some(Verb::Plugin { change }) => plugin::change(&h, change, false)?,
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,
-        Some(Verb::Todo { json, .. }) => todo::print(&h, json).await?,
+        Some(Verb::Intents { json, .. }) => intents::print(&h, json).await?,
         Some(Verb::Models) => return show::models(&h).await,
         Some(Verb::Prompt { profile }) => show::prompt(&h, &profile)?,
         Some(Verb::Profiles { name }) => show::profiles(&h, name.as_deref())?,

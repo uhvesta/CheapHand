@@ -11,12 +11,12 @@ mod entry;
 mod find;
 mod history;
 mod intent;
+pub mod intents;
 mod menu;
 pub mod pair;
 pub mod settings;
 mod show;
 mod spending;
-pub mod todo;
 
 pub use brief::Brief;
 pub use chat::{Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage};

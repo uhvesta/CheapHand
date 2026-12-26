@@ -1,0 +1,41 @@
+# Intents and the inbox
+
+Your sessions are a tree: any session can have others under it. Each can have an **intent**, which says what it is for. Agents work through those that are ready, and what they need from you comes to the inbox. Until a session has an intent, nothing shows of either.
+
+## Intents
+
+- An intent says what is to be done, why, and what done means ("Done when").
+- A new one is a **draft**. Once it says what done means you can mark it as **ready**. Nothing starts in a draft, however deep.
+- One that has others with intents under it is done by doing those.
+- They can be moved at any time, and `Draft` takes one back, which stops its agent.
+
+**Finding out.** A session with an intent is a chat like any other. You find out there with its agent what there is to know: it reads, tries and talks things through. Once you know enough, `/intent` has it write the intent. The same agent then does the work, in the same session, so it knows all that was said.
+
+**A tree at once.** Ask the agent of a session to lay out a goal, or start its skill `intents`. It makes a draft under that session for each piece of the goal. Those that nobody can describe yet say what is open, and wait for you to find that out there. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
+
+A session that was never opened costs nothing: it has no process and asks no model.
+
+## Agents
+
+With **Run**, an agent takes the first ready one from the top, then the next one. **Pause** starts nothing new, and lets those at work finish.
+
+- How many intents agents work on at the same time stands beside `Run`, and you change it there or with `/intents 3`. If more are at work than you allow, those finish first.
+- Each intent has a folder of its own under `~/.cheaphand/spaces`, and its agent fetches what it needs there.
+- The agent is told the intent and those above it. It keeps a list of steps, attaches what it makes, and notes work it comes across as a draft behind its own.
+- If a sign-in or credits are missing, or the model's provider is in trouble twice in a row, it pauses by itself and says why.
+- When the server ends, what was at work is taken up again in the same session.
+
+Only you say that an intent is done, or that it isn't yet and what is missing. When all under one is done, you are asked about that one.
+
+## The inbox
+
+All that waits for you, the latest first, from every session:
+
+- questions, and commands that need your permission, of sessions that you aren't looking at
+- changes that an agent sent you for review
+- sessions whose agents say that their intent is done, that stopped or that failed
+- what a goal or autopilot came to while you were elsewhere
+
+## Where it is kept
+
+In `~/.cheaphand/intents.json`. If that file can't be read, it is kept under another name, the server says so, and nothing is written over it. The items of the todo tree that there was before become sessions with intents by themselves, and their file stays as `todo.json.old`. `cheaphand intents` prints the tree, and with `--json` all that is known of it. [rpc.md](rpc.md) has what a front end asks for.

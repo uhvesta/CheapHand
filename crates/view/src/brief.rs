@@ -1,6 +1,7 @@
 //! A tool call in one line: what it did, and how it ended.
 
-use cheaphand_text::first_line;
+use cheaphand_protocol::{Intent, Laid};
+use cheaphand_text::{first_line, plural};
 
 use crate::code::lang_of;
 use crate::entry::{Call, CallState};
@@ -17,6 +18,37 @@ pub struct Brief {
     pub change: Option<(usize, usize)>,
     /// How it goes, how it ended, or what it said if that is short.
     pub note: String,
+}
+
+/// One of the sessions that an agent laid out with an intent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Piece {
+    pub deep: usize,
+    pub title: String,
+    /// What done means, or what is to be found out first.
+    pub says: String,
+    /// It has to be found out first.
+    pub needs: bool,
+}
+
+fn pieces(list: &[Laid], deep: usize, out: &mut Vec<Piece>) {
+    for l in list {
+        let i = Intent {
+            text: l.intent.clone(),
+            open: l.open.clone(),
+            ..Intent::default()
+        };
+        out.push(Piece {
+            deep,
+            title: match l.title.as_str() {
+                "" => format!("({})", l.id),
+                t => first_line(t, LONG),
+            },
+            says: i.in_a_line(),
+            needs: l.intent.is_empty() && !l.open.is_empty(),
+        });
+        pieces(&l.under, deep + 1, out);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +105,13 @@ impl Call {
                 ..Brief::default()
             };
         }
+        if let Some(all) = self.laid() {
+            return Brief {
+                verb: "Laid out",
+                what: plural(all.len(), "session"),
+                ..Brief::default()
+            };
+        }
         let named = named(&self.tool, &self.args, self.state);
         let change = self.is_diff().then(|| changed_lines(&self.output));
         let (verb, what) = match named {
@@ -100,6 +139,19 @@ impl Call {
         } else {
             String::new()
         }
+    }
+
+    /// What it laid out as sessions with intents, line by line as it stands below each other.
+    pub fn laid(&self) -> Option<Vec<Piece>> {
+        if self.tool != "bash" || self.state != CallState::Done {
+            return None;
+        }
+        let told = self.args.split_once("intents lay")?.1;
+        let list = told.get(told.find(['[', '{'])?..=told.rfind([']', '}'])?)?;
+        self.output.contains("Laid out.").then_some(())?;
+        let mut out = Vec::new();
+        pieces(&Laid::read(list).ok()?, 0, &mut out);
+        Some(out)
     }
 
     /// The title of the change that it sent the user for review, and how many lines came and went.
@@ -627,6 +679,33 @@ mod tests {
             ..Call::default()
         }
         .brief()
+    }
+
+    #[test]
+    fn what_was_laid_out_is_listed() {
+        let mut c = Call {
+            tool: "bash".into(),
+            args: "cheaphand intents lay - <<'EOF'\n[{\"title\": \"Pay\", \"open\": \"Which [bank]?\", \"under\": [{\"title\": \"Look\", \"intent\": \"What: x\\nDone when: A table\"}]}]\nEOF".into(),
+            state: CallState::Done,
+            output: "Laid out. What came of it is told to you next.\nexit 0".into(),
+            ..Call::default()
+        };
+        let all = c.laid().unwrap();
+        let line = |p: &Piece| (p.deep, p.title.clone(), p.says.clone(), p.needs);
+        assert_eq!(
+            line(&all[0]),
+            (0, "Pay".into(), "Open: Which [bank]?".into(), true)
+        );
+        assert_eq!(
+            line(&all[1]),
+            (1, "Look".into(), "Done when: A table".into(), false)
+        );
+        assert_eq!(
+            (c.brief().verb, c.brief().what),
+            ("Laid out", "2 sessions".into())
+        );
+        c.output = "It can't be read".into();
+        assert_eq!(c.laid(), None);
     }
 
     #[test]

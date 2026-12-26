@@ -10,7 +10,7 @@ use crate::profile::{CustomTool, Profile};
 use crate::prompt;
 use crate::text::cut;
 
-/// The tools of a session that works on an item of the todo tree, and of one that plans it.
+/// The tool with which the agent of a session that has an intent says how far it is.
 const PROGRESS: &str = "progress";
 
 /// Who does what the model asks for.

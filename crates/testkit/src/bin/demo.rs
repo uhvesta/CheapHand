@@ -48,18 +48,21 @@ fn helps(s: Say) -> Say {
     s.tokens(2_100).costs(45)
 }
 
-/// What the planning chat of an item in the todo tree comes to.
-fn proposal() -> Say {
-    let items = json!([
-        {"title": "Take a code at checkout", "outcome": "20 with a code for 5 makes 15, and `test.sh` shows it"},
-        {"title": "Say when a code ran out", "outcome": "An old code takes nothing off, and the customer reads why", "under": "Take a code at checkout"},
-        {"title": "Send codes by e-mail", "outcome": "Each customer gets one code"},
-    ]);
-    let outcome = "Customers pay less with a code, once";
-    call("propose", json!({"outcome": outcome, "items": items}))
-}
+/// Lays a goal out as sessions under the one it is asked in.
+const LAY: &str = r#"cheaphand intents lay - <<'EOF'
+[
+  {"title": "Take a code at checkout", "intent": "What: A field for a code at checkout\nDone when: 20 with a code for 5 makes 15, and `test.sh` shows it"},
+  {"title": "Say when a code ran out", "intent": "What: Codes that end\nWhy: Old ones still take money off\nDone when: An old code takes nothing off, and the customer reads why"},
+  {"title": "Send codes by e-mail", "open": "Who gets one, and when? The shop sends no mail yet.", "under": [
+    {"title": "Pick who sends the mail", "open": "Is there an account with a provider?"}
+  ]}
+]
+EOF"#;
 
-/// The steps of an agent that works on an item, of which it is at one.
+/// What a session with a draft comes to.
+const FOUND: &str = "That is all I need to know.\n\n```intent\nWhat: Each customer gets one code by e-mail\nWhy: They come back sooner with one\nDone when: A customer who paid has one mail with a code, and paying again sends no other\nFound: The shop knows the address since `src/coupon.rs`\n```";
+
+/// The steps of an agent that works on an intent, of which it is at one.
 fn steps(at: usize) -> Say {
     let all = ["Read the cart", "Take the code off once", "Test it"];
     let state = |n: usize| match n.cmp(&at) {
@@ -69,7 +72,7 @@ fn steps(at: usize) -> Say {
     };
     let step = |(n, text): (usize, &&str)| json!({"text": text, "state": state(n)});
     let all: Vec<_> = all.iter().enumerate().map(step).collect();
-    call("todo", json!({"steps": all}))
+    call("progress", json!({"steps": all}))
 }
 
 fn script() -> Script {
@@ -88,28 +91,37 @@ fn script() -> Script {
         talk(bash(tests)),
         talk(says(FIXED)),
     ])
-    // The todo tree: the planning chat of an item, and those that work on what comes of it.
-    .when("which agents work through later", [
-        talk(says("Should a code come off before the shipping or after it?")),
-        proposal(),
-        talk(says("I put it into three pieces. Take what fits.")),
+    // The tree of intents: one that lays it out, one that is found out first, and those worked on.
+    .when("lay out", [
+        talk(bash("cat src/coupon.rs")),
+        talk(bash(LAY)),
+        talk(says("Four pieces. Two are clear, and agents can begin with them once you mark them as ready. Who gets a code by e-mail has to be found out first, in the chats of those two.")),
+        talk(says("Is it for all customers, or only for new ones?")),
     ])
-    .when("# Say when a code ran out", [
+    .when("Title: Say when a code ran out", [
         talk(steps(0)),
         talk(bash("cat src/coupon.rs")).after(Duration::from_secs(4)),
         talk(call("ask", json!({"question": "How long should a code be good for?", "choices": [{"label": "30 days"}, {"label": "A year"}]}))),
         talk(steps(2)).after(Duration::from_secs(4)),
-        talk(call("todo", json!({"done": "A code is good for as long as you said, and the customer reads why it isn't any more."}))),
+        talk(call("progress", json!({"done": "A code is good for as long as you said, and the customer reads why it isn't any more."}))),
         talk(says("It is done.")),
     ])
-    .when("# Send codes by e-mail", [
+    .when("Title: Take a code at checkout", [
         talk(steps(1)),
         // It has a folder of its own, in which there is nothing yet.
         talk(bash(&format!("git clone -q ~/work shop && cd shop && {CHANGE}"))).after(Duration::from_secs(4)),
         talk(bash(&format!("cd shop && {SEND}"))),
-        talk(call("todo", json!({"later": {"title": "Codes for one customer only"}}))),
-        talk(call("todo", json!({"done": "Each customer gets one code."}))),
+        talk(call("progress", json!({"later": {"title": "Codes for one customer only"}}))),
+        talk(call("progress", json!({"done": "20 with a code for 5 makes 15."}))),
         talk(says("It is there for you to review.")),
+    ])
+    .when("Title: Send codes by e-mail", [
+        talk(says("`src/coupon.rs` has nothing that says who a code is for, and the shop has no e-mail yet. Should everybody get a code who paid once, or only new customers?")),
+        talk(says(FOUND)),
+        talk(steps(1)),
+        talk(bash("ls")).after(Duration::from_secs(20)),
+        talk(call("progress", json!({"done": "Each customer gets one code."}))),
+        talk(says("It is done.")),
     ])
     // The chats beside a session.
     .when("The user started the skill intent", [

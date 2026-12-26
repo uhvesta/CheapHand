@@ -321,12 +321,12 @@ async fn a_branch_of_its_own_and_a_session_found_from_elsewhere() {
 }
 
 #[tokio::test]
-async fn the_todo_tree_is_printed() {
+async fn the_tree_of_intents_is_printed() {
     let w = World::new(Script::new([])).await;
     let Some(w) = w else { return };
-    let o = cheaphand(&w, &["todo"]).await;
+    let o = cheaphand(&w, &["intents"]).await;
     assert!(
-        text(&o.stderr).contains("nothing in the todo tree yet"),
+        text(&o.stderr).contains("No session has an intent yet"),
         "{}",
         text(&o.stderr)
     );
@@ -337,14 +337,14 @@ async fn the_todo_tree_is_printed() {
     ]);
     let kept = json!({"todo": {"items": items}});
     w.write("home/todo.json", &kept.to_string());
-    let o = cheaphand(&w, &["todo"]).await;
+    let o = cheaphand(&w, &["intents"]).await;
     assert_eq!(
         text(&o.stdout),
         "Shop  (Ready: 0 of 1 done)\n  Pay  (Draft)\n"
     );
-    let o = cheaphand(&w, &["todo", "--json"]).await;
+    let o = cheaphand(&w, &["intents", "--json"]).await;
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["items"][1]["title"], "Pay");
+    assert_eq!(v["intents"][1]["title"], "Pay");
     cheaphand(&w, &["stop"]).await;
 }
 

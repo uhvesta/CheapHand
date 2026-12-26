@@ -66,7 +66,7 @@ Shift-Tab or `/mode` switches between three ways of working. The last line of th
 
 Meanwhile you can steer: a message sent while it works reaches it at its next step, and Ctrl-Q keeps one until the turn is over. `/btw QUESTION` asks something in a chat beside the session, which the conversation never sees and `/side` opens again. That chat has a model of its own (`/model` there, or `side_model` for all of them), and `/clear` and `/compact` there leave the session alone; each one is kept, and `/resume` there finds the earlier ones. `/intent` opens one to find out what to build, before anything is built: it looks things up, tries them and talks them through with you. Once you both know enough, `/intent` there, or its button, makes a short spec of the whole conversation. Change it, talk on and run it again to bring it up to date, or pin it: then the session goes by it, and it holds through every summary until you change it. `/every 10m MESSAGE` and `/after 1h MESSAGE` send messages later, while the session is open.
 
-**The [todo tree](docs/todo.md)** holds what you want done. `/todo` opens it, or adds an item, `/inbox` shows all that waits for you, and `cheaphand todo` prints the tree. An item says what done means, and agents work through those you marked as ready, each in a session of its own.
+**[Intents](docs/intents.md)** say what a session is for and what done means. Your sessions are a tree, any of them can have an intent and more sessions under it, and agents work through those that you marked as ready, each in its own session. `/intents` opens the tree or makes one, `/inbox` shows all that waits for you, and `cheaphand intents` prints it.
 
 ## What runs without asking
 

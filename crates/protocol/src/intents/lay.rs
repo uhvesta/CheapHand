@@ -88,6 +88,15 @@ impl Intent {
 }
 
 impl Intents {
+    /// Whether something that was laid out under a session is still as it was, so that it can be
+    /// taken back.
+    pub fn can_undo(&self, by: &str) -> bool {
+        let below = self.family(by).into_iter().skip(1);
+        below
+            .filter_map(|i| self.of(&i))
+            .any(|i| i.is_untouched() && !i.archived)
+    }
+
     /// Lays out what the agent of the session `by` wants under that, all of it or nothing. A new one
     /// gets the session that `new` names.
     ///

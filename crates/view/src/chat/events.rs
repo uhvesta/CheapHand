@@ -410,7 +410,7 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Sessions | Event::Settings | Event::Todo => {}
+            Event::Sessions | Event::Settings | Event::Intents => {}
             Event::Child {
                 call,
                 child: session,

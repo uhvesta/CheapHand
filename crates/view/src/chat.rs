@@ -36,6 +36,7 @@ use crate::entry::{Body, Call, CallState, Entry, Part, Shown, Step};
 use crate::find::Found;
 use crate::history::History;
 use crate::intent::{Intent, Side, Wanted};
+use crate::intents::Wish;
 use crate::menu::{Item, MachineWish, Menu, Pick};
 use crate::spending::figure;
 
@@ -78,8 +79,8 @@ pub enum Effect {
     KindPrompt(String),
     /// Open what goes along with the agent's writing, or close it.
     Pair,
-    /// Show the todo tree, with a new item of this title if there is one.
-    Todo(String),
+    /// Something about the tree of sessions and their intents.
+    Intents(Wish),
     /// Show what waits for the user.
     Inbox,
 }
@@ -261,6 +262,8 @@ pub struct Chat {
     files_since: Option<u64>,
     /// The draft of an intent shows in a place of its own, and not in the answer that holds it.
     pub drafts_apart: bool,
+    /// The session has an intent in the tree of them, which is found out and worked on right here.
+    pub in_tree: bool,
     /// The answer that is being written, with its draft.
     whole: String,
     /// When the folder was last looked at for what it brings.
@@ -416,6 +419,7 @@ impl Chat {
             files: Vec::new(),
             files_since: None,
             drafts_apart: false,
+            in_tree: false,
             whole: String::new(),
             folder_since: None,
             draft: String::new(),
@@ -432,7 +436,6 @@ impl Chat {
                 OpenSession {
                     env: opening.env,
                     dirs: opening.dirs,
-                    item: opening.item,
                     ..OpenSession::default()
                 }
             } else {
@@ -683,7 +686,6 @@ impl Chat {
             o.parent.clone_from(&self.under);
         } else {
             resume.clone_into(&mut o.resume);
-            o.item = 0;
             // For one that nobody knows the folder of.
             o.cwd.clone_from(&self.cwd);
             if self.is_beside() {

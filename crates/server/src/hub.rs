@@ -1056,6 +1056,7 @@ impl Hub {
             joined: past.is_some(),
             past: past.unwrap_or(0) as u64,
             turns: load_about(&self.s.home, session).turns,
+            intent: self.intents.all().of(session).is_some(),
         };
         serde_json::to_value(o).unwrap_or_default()
     }

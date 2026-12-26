@@ -357,9 +357,13 @@ impl Intents {
         above.into_iter().rev().find(|i| i.draft || i.is_over())
     }
 
-    /// Whether an intent stands under it that isn't put away.
+    /// Whether an intent stands under it that isn't put away, however deep below ordinary sessions.
     pub fn holds_others(&self, id: &str) -> bool {
-        self.under(id).any(|i| !i.archived)
+        let counts = |i: &Intent| !i.archived && !i.plain;
+        self.under(id).any(|i| {
+            let below = || self.family(&i.id).into_iter().skip(1);
+            counts(i) || i.plain && !i.archived && below().any(|b| self.get(&b).is_some_and(counts))
+        })
     }
 
     /// Whether an agent may begin it. This is the only place that says so.

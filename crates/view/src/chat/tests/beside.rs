@@ -250,18 +250,33 @@ fn a_side_chat_offers_only_what_it_can_do() {
 }
 
 #[test]
-fn a_chat_that_plans_an_item_leads_to_the_tree() {
-    let mut t = side(&T::new());
-    let after = |t: &mut T, line: &str| {
+fn an_intent_in_the_tree_is_found_out_in_its_own_session() {
+    let mut t = T::new();
+    t.0.in_tree = true;
+    let asks = t.say("/intent and be brief");
+    assert_eq!(asks[0].0, "session.run");
+    assert_eq!(asks[0].1["args"], "and be brief");
+    assert!(t.0.effects().is_empty());
+    // Its own words go there as well.
+    let asks = t.say("/intent pin It works");
+    assert_eq!(
+        (asks[0].0.as_str(), &asks[0].1["text"]),
+        ("session.intent", &json!("It works"))
+    );
+}
+
+#[test]
+fn the_tree_is_asked_for_by_what_it_is_called_now_or_was() {
+    let mut t = T::new();
+    for (line, wish) in [
+        ("/intents", Wish::Show),
+        ("/todo Gift cards", Wish::New("Gift cards".into())),
+        ("/intents undo", Wish::Undo),
+    ] {
         t.0.typed(line, line.len());
         t.0.submit(false);
-        t.0.effects()
-    };
-    assert!(!after(&mut t, "/inbox").contains(&Effect::Inbox));
-    t.0.opening.beside = "item-3".into();
-    let to = after(&mut t, "/todo Gift cards");
-    assert!(to.contains(&Effect::Todo("Gift cards".into())), "{to:?}");
-    assert!(after(&mut t, "/inbox").contains(&Effect::Inbox));
+        assert!(t.0.effects().contains(&Effect::Intents(wish)), "{line}");
+    }
 }
 
 /// All of it may be put aside, and it is still the conversation that is taken up again.
