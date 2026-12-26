@@ -1,13 +1,13 @@
 //! What can be done with what is chosen: the keys at the foot, and the question above them.
 
-use cheaphand_protocol::{Item, Stage, Why, WhyKind};
-use cheaphand_view::todo::title_of;
+use cheaphand_protocol::{Intent, Stage, Why, WhyKind};
+use cheaphand_view::intents::title_of;
 use crossterm::event::KeyCode;
 
 use super::entry::{Entry, Of};
-use super::page::{ACCENT, OK, Page, WARN, What, framed};
-use super::{Planner, View, is_planned};
-use crate::line::{FAINT, Ink, Line, Look, QUIET, TEXT, fit, width_of, wrap};
+use super::page::{ACCENT, OK, Page, WARN, What, barred, keys};
+use super::{Planner, View};
+use crate::line::{FAINT, Ink, Line, Look, TEXT, fit, width_of, wrap};
 
 /// Most lines of what an agent says in the box above the keys.
 const SAID: usize = 4;
@@ -45,21 +45,14 @@ impl Planner {
         let mut out = match self.view {
             View::Shut | View::Chat => Vec::new(),
             View::Inbox => self.inbox_keys(),
-            View::Item(_) if self.picks.is_some() => self.proposal_keys(),
-            View::Tree | View::Item(_) => {
+            View::Tree => self.tree_keys(),
+            View::Intent => {
                 let mut out = Vec::new();
-                match self.chosen() {
-                    Some(i) => self.item_keys(i, &mut out),
-                    None if self.view == View::Tree => out.push(key(c('a'), "a", "add")),
-                    None => {}
-                }
-                if self.view == View::Tree && self.tree.is_used() {
-                    let run = if self.tree.todo.run { "pause" } else { "run" };
-                    out.push(key(c('p'), "p", run));
-                    out.push(seldom(c('+'), "+", "more at once"));
-                    if self.tree.todo.at_once > 1 {
-                        out.push(seldom(c('-'), "-", "fewer at once"));
-                    }
+                if let Some(i) = self.chosen_intent() {
+                    out.push(key(KeyCode::Tab, "Tab", "chat"));
+                    self.intent_keys(i, &mut out);
+                    out.push(key(c('a'), "a", "new one under it"));
+                    out.push(seldom(c('x'), "x", "archive"));
                 }
                 out
             }
@@ -68,65 +61,81 @@ impl Planner {
             let does = if self.all_keys { "fewer" } else { "more" };
             out.push(key(c('?'), "?", does));
         }
-        out.push(key(KeyCode::Esc, "esc", "back"));
+        let back = if self.view == View::Intent && self.back != View::Shut {
+            "back"
+        } else {
+            "closes"
+        };
+        out.push(key(KeyCode::Esc, "Esc", back));
         out
     }
 
-    fn item_keys(&self, i: &Item, out: &mut Vec<Key>) {
-        let t = &self.tree.todo;
-        let (over, in_tree) = (i.stage.is_over(), self.view == View::Tree);
-        out.push(key(KeyCode::Enter, "enter", "chat"));
+    fn tree_keys(&self) -> Vec<Key> {
+        let mut out = Vec::new();
+        if self.through {
+            out.push(key(KeyCode::Enter, "Enter", "shows them"));
+        } else if let Some(i) = self.chosen() {
+            out.push(key(KeyCode::Enter, "Enter", "opens it"));
+            if !i.plain {
+                self.intent_keys(i, &mut out);
+            }
+        }
+        out.push(key(c('a'), "a", "new"));
+        if self.tree.is_used() {
+            let run = if self.tree.all.run { "pause" } else { "run" };
+            out.push(key(c('p'), "p", run));
+        }
+        if self.tree.all.can_undo(&self.tree.at) && !self.through {
+            out.push(key(c('u'), "u", "take back the drafts"));
+        }
+        if !self.rows.is_empty() {
+            out.push(key(c('/'), "/", "find"));
+        }
+        if self.waiting() > 0 {
+            out.push(key(c('i'), "i", "inbox"));
+        }
+        if self.tree.is_used() {
+            out.push(seldom(c('+'), "+", "more at once"));
+            if self.tree.all.at_once > 1 {
+                out.push(seldom(c('-'), "-", "fewer at once"));
+            }
+        }
+        if let Some(i) = self.chosen() {
+            if !i.plain {
+                out.push(seldom(KeyCode::Null, "Shift-arrows", "move it"));
+            }
+            out.push(seldom(c('x'), "x", "archive"));
+        }
+        out
+    }
+
+    /// What can be done with an intent.
+    fn intent_keys(&self, i: &Intent, out: &mut Vec<Key>) {
+        let t = &self.tree.all;
+        let done = i.stage == Stage::Done;
         if let Some(why) = i.why.as_ref().filter(|_| i.stage == Stage::NeedsYou) {
             judging_keys(why.kind, out);
         }
-        if in_tree {
-            out.push(key(c('a'), "a", "add"));
-        }
-        if over {
+        if done {
             out.push(key(c('r'), "r", "open again"));
         } else if i.draft {
             out.push(key(c('r'), "r", "ready"));
         } else {
             out.push(key(c('d'), "d", "draft"));
         }
-        let draft = |i: &u64| t.item(*i).is_some_and(|i| i.draft);
-        if !over && t.family(i.id)[1..].iter().any(draft) {
-            out.push(seldom(c('R'), "R", "ready with all in it"));
-        }
-        if !over && in_tree && !is_planned(i) {
-            out.push(key(c('i'), "i", "plan"));
-        }
         if i.stage == Stage::Working {
             out.push(key(c('s'), "s", "stop"));
-        } else if t.may_start(i.id) {
-            out.push(seldom(c('s'), "s", "start now"));
+        } else if t.may_start(&i.id) {
+            out.push(key(c('s'), "s", "start now"));
         }
-        if !over {
-            out.push(seldom(c('e'), "e", "done when"));
+        if !done {
+            out.push(key(c('e'), "e", "edit"));
+            let draft = |i: &String| t.of(i).is_some_and(|i| i.draft && !i.text.is_empty());
+            if t.family(&i.id)[1..].iter().any(draft) {
+                out.push(seldom(c('R'), "R", "ready with all under it"));
+            }
             out.push(seldom(c('t'), "t", "title"));
         }
-        out.push(seldom(c('x'), "x", if over { "delete" } else { "drop" }));
-        if in_tree {
-            out.push(seldom(KeyCode::Null, "shift-arrows", "move"));
-        }
-    }
-
-    fn proposal_keys(&self) -> Vec<Key> {
-        let Some(p) = &self.picks else {
-            return Vec::new();
-        };
-        let mut out = match p.count() {
-            0 => vec![key(KeyCode::Enter, "enter", "take it")],
-            n => vec![
-                key(KeyCode::Enter, "enter", format!("add {n} as ready")),
-                key(c('d'), "d", "add as drafts"),
-            ],
-        };
-        out.push(key(c(' '), "space", "tick"));
-        out.push(key(c('e'), "e", "change"));
-        out.push(key(c('n'), "n", "not now"));
-        out.push(key(KeyCode::Tab, "tab", "chat"));
-        out
     }
 
     fn inbox_keys(&self) -> Vec<Key> {
@@ -135,17 +144,32 @@ impl Planner {
         };
         let mut out = Vec::new();
         if w.review.is_some() {
-            out.push(key(KeyCode::Enter, "enter", "review"));
+            out.push(key(KeyCode::Enter, "Enter", "review"));
             out.push(key(c('c'), "c", "chat"));
         } else {
-            out.push(key(KeyCode::Enter, "enter", "chat"));
+            out.push(key(KeyCode::Enter, "Enter", "chat"));
         }
-        if w.item != 0 {
+        if self.chosen_intent().is_some() {
             judging_keys(w.why.kind, &mut out);
         } else if !is_asked(w.why.kind) {
             out.push(key(c('y'), "y", "done with it"));
         }
         out
+    }
+
+    /// The one thing that is most likely done next with an intent, which stands at its head.
+    pub(super) fn first_key(&self) -> Option<(KeyCode, &'static str)> {
+        let i = self.chosen_intent()?;
+        let why = i.why.as_ref().map(|w| w.kind);
+        match i.stage {
+            Stage::Open if i.draft && !i.text.is_empty() => Some((c('r'), "Ready")),
+            Stage::Open if self.tree.all.may_start(&i.id) => Some((c('s'), "Start")),
+            Stage::Working => Some((c('s'), "Stop")),
+            Stage::NeedsYou if why.is_some_and(|w| !is_asked(w)) => {
+                Some((c('y'), "Yes, it's done"))
+            }
+            _ => None,
+        }
     }
 
     /// Whether a key at the foot, or a number of the question in view, stands for something.
@@ -156,35 +180,19 @@ impl Planner {
         let same = |k: &Key| {
             k.code == code
                 || k.code == c('+') && code == c('=')
-                || k.code == KeyCode::Enter && code == c('r') && self.picks.is_some()
+                || self.view == View::Intent && k.code == KeyCode::Tab && code == KeyCode::Enter
         };
         self.keys().iter().any(same)
     }
 
     /// The keys, in as many lines as they take.
     pub(super) fn foot(&self, width: usize) -> Page {
-        let keys = self.entry.as_ref().map_or_else(|| self.keys(), entry_keys);
-        let mut out = Page::default();
-        let mut l = Line::default();
-        for k in keys.iter().filter(|k| self.all_keys || !k.seldom) {
-            let wide = width_of(k.name) + 1 + width_of(&k.does);
-            if l.width() > 0 && l.width() + 3 + wide > width {
-                out.lines.push(std::mem::take(&mut l));
-            }
-            if l.width() > 0 {
-                l.add("   ", TEXT);
-            }
-            let from = l.width();
-            l.add(k.name, ACCENT);
-            l.add(format!(" {}", k.does), QUIET);
-            out.hits
-                .push((out.lines.len(), from..l.width(), What::Key(k.code)));
-        }
-        out.lines.push(l);
-        out
+        let all = self.entry.as_ref().map_or_else(|| self.keys(), entry_keys);
+        let shown = all.iter().filter(|k| self.all_keys || !k.seldom);
+        keys(shown.map(|k| (k.code, k.name, k.does.as_str())), width)
     }
 
-    /// The box with what the chosen item waits for, in the tree and beside its chat.
+    /// The box with what the chosen intent waits for, in the tree and beside its chat.
     pub(super) fn asks(&self, width: usize) -> Option<Page> {
         let i = self.chosen().filter(|i| i.stage == Stage::NeedsYou)?;
         let why = i.why.as_ref()?;
@@ -193,19 +201,19 @@ impl Planner {
         } else {
             WARN
         };
-        let inner = width.saturating_sub(4).max(1);
+        let inner = width.saturating_sub(3).max(1);
         let does = match why.kind {
             WhyKind::Question => " asks",
             WhyKind::Permission => " wants to run",
             WhyKind::SaysDone | WhyKind::Review => " says it's done",
-            WhyKind::AllDone => ": all in it is done",
+            WhyKind::AllDone => ": all under it is done. Is it?",
             WhyKind::Stopped => " stopped before it was done",
             WhyKind::Failed => " failed",
         };
         let mut p = Page::default();
         let name = fit(title_of(i), inner.saturating_sub(does.len()));
         let head = format!("{name}{does}");
-        let mut l = Line::of(&head, look);
+        let mut l = Line::of(&head, look.bold());
         let text = why.text.trim();
         // A short one stands beside it.
         if !text.contains('\n') && width_of(&head) + width_of(text) < inner {
@@ -228,29 +236,34 @@ impl Planner {
             p.lines.extend(said);
         }
         p.take(choices(why, inner), 0);
-        Some(framed(p, width, look))
+        Some(barred(p, look))
     }
 }
 
 /// The keys while something is typed.
 fn entry_keys(e: &Entry) -> Vec<Key> {
     let mut out = Vec::new();
-    match e.of {
+    match &e.of {
         Of::Add { by, under } => {
-            out.push(key(KeyCode::Enter, "enter", "add"));
-            if under {
-                out.push(key(KeyCode::BackTab, "shift-tab", "beside it"));
-            } else if by != 0 {
-                out.push(key(KeyCode::Tab, "tab", "under it"));
+            out.push(key(KeyCode::Enter, "Enter", "adds it"));
+            if *under {
+                out.push(key(KeyCode::BackTab, "Shift-Tab", "beside it"));
+            } else if !by.is_empty() {
+                out.push(key(KeyCode::Tab, "Tab", "under it"));
             }
         }
-        Of::NotYet(_) | Of::Answer { .. } => out.push(key(KeyCode::Enter, "enter", "send")),
-        _ => out.push(key(KeyCode::Enter, "enter", "keep")),
+        Of::Find => {
+            out.push(key(KeyCode::Enter, "Enter", "opens it"));
+            out.push(key(KeyCode::Esc, "Esc", "shows all again"));
+            return out;
+        }
+        Of::NotYet(_) | Of::Answer { .. } => out.push(key(KeyCode::Enter, "Enter", "sends it")),
+        _ => out.push(key(KeyCode::Enter, "Enter", "keeps it")),
     }
     if !e.is_title() {
-        out.push(key(KeyCode::Null, "shift-enter", "new line"));
+        out.push(key(KeyCode::Null, "Shift-Enter", "new line"));
     }
-    out.push(key(KeyCode::Esc, "esc", "back"));
+    out.push(key(KeyCode::Esc, "Esc", "leaves it"));
     out
 }
 
@@ -259,10 +272,10 @@ pub(super) const fn is_asked(k: WhyKind) -> bool {
     matches!(k, WhyKind::Question | WhyKind::Permission)
 }
 
-/// The keys that say whether an item is done.
+/// The keys that say whether an intent is done.
 fn judging_keys(k: WhyKind, out: &mut Vec<Key>) {
     if !is_asked(k) {
-        out.push(key(c('y'), "y", "it's done"));
+        out.push(key(c('y'), "y", "yes, it's done"));
         if k != WhyKind::AllDone {
             out.push(key(c('n'), "n", "not yet"));
         }
@@ -275,14 +288,14 @@ pub(super) fn choices(why: &Why, width: usize) -> Page {
         WhyKind::Question => { why.choices.iter() }
             .map(|c| (c.label.clone(), c.about.as_str()))
             .collect(),
-        WhyKind::Permission => vec![("allow it once".to_owned(), ""), ("no".to_owned(), "")],
+        WhyKind::Permission => vec![("Allow it once".to_owned(), ""), ("No".to_owned(), "")],
         _ => return Page::default(),
     };
     if why.kind == WhyKind::Question {
         let own = if all.is_empty() {
-            "write an answer"
+            "Write an answer"
         } else {
-            "write something else"
+            "Something else"
         };
         all.push((own.to_owned(), ""));
     }

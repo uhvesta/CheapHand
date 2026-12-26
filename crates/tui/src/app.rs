@@ -40,7 +40,7 @@ use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
 use crate::theme::{Backdrop, Theme};
-use crate::todo::{Planner, To, Wish};
+use crate::tree::{Planner, To, Want};
 use crate::{clipboard, notify};
 
 /// What the window begins with.
@@ -81,7 +81,7 @@ pub enum CantShow {
 
 /// Whose question it was, the machine that was asked, the question and the answer.
 type Answered = (Who, String, Ask, Result<Value, String>);
-/// The same of what the todo tree asks.
+/// The same of what the tree asks.
 type Planned = (String, To, Result<Value, String>);
 type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 
@@ -206,8 +206,8 @@ fn theme_of(name: &str, colorblind: bool, background: Option<Backdrop>) -> Theme
 struct App {
     st: Start,
     both: Both,
-    /// The todo tree and the inbox, which come before the conversation while they are open.
-    todo: Planner,
+    /// The tree of sessions and the inbox, which come before the conversation while they are open.
+    tree: Planner,
     window: Window,
     said: Said,
     from: Instant,
@@ -283,7 +283,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let (answers, answered) = mpsc::unbounded_channel();
     let (plans, planned) = mpsc::unbounded_channel();
     let mut app = App {
-        todo: Planner::new(st.opening.env.clone()),
+        tree: Planner::new(st.opening.env.clone()),
         st,
         both: Both::new(Screen::new(chat, theme)),
         window,
@@ -442,7 +442,7 @@ impl App {
                 }
                 Some((of, to, answer)) = planned.recv() => {
                     if self.there && of == self.on {
-                        self.todo.answered(to, answer);
+                        self.tree.answered(to, answer);
                     }
                 }
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
@@ -469,12 +469,12 @@ impl App {
     fn set_now(&mut self) {
         let now = self.from.elapsed().as_millis() as u64;
         self.both.set_now(now);
-        self.todo.set_now(now);
+        self.tree.set_now(now);
     }
 
     /// Where the keys go.
     fn front(&mut self) -> &mut Screen {
-        match self.todo.front() {
+        match self.tree.front() {
             Some(s) => s,
             None => self.both.front(),
         }
@@ -516,7 +516,7 @@ impl App {
                 }
             }
             News::Happened(session, h) => {
-                if !self.todo.happened(&session, &h) {
+                if !self.tree.happened(&session, &h) {
                     self.both.happened(&session, h);
                 }
             }
@@ -534,7 +534,7 @@ impl App {
                 self.held.clear();
                 self.asked.clear();
                 self.both.renew();
-                self.todo.renew();
+                self.tree.renew();
             }
             // Without its first machine the window has nothing to show.
             News::Away(why) | News::Stuck(_, why)
@@ -582,7 +582,7 @@ impl App {
         if to.is_empty() {
             opening.env.clone_from(&self.st.opening.env);
         }
-        self.todo = Planner::new(opening.env.clone());
+        self.tree = Planner::new(opening.env.clone());
         self.asked.clear();
         let mut chat = Chat::new(cwd, &home, opening);
         chat.host = short(to);
@@ -697,7 +697,7 @@ impl App {
         self.st.colorblind = colorblind;
         let theme = theme_of(&self.st.theme, colorblind, self.background);
         self.both.recolor(&theme);
-        self.todo.recolor(&theme);
+        self.tree.recolor(&theme);
     }
 
     /// How soon the window changes by itself, if it does.
@@ -708,7 +708,7 @@ impl App {
         }
         let starts = !c.ready && !c.ended && !c.session.is_empty();
         let moves = self.both.is_moving()
-            || self.todo.is_moving()
+            || self.tree.is_moving()
             || c.busy
             || starts
             || c.compacting
@@ -726,9 +726,9 @@ impl App {
             return Act::Nothing;
         }
         match e {
-            Event::Key(k) if self.todo.is_open() => return self.todo.key(k),
-            Event::Mouse(m) if self.todo.is_open() => self.todo.mouse(m),
-            Event::Paste(t) if self.todo.is_open() => self.todo.paste(&t),
+            Event::Key(k) if self.tree.is_open() => return self.tree.key(k),
+            Event::Mouse(m) if self.tree.is_open() => self.tree.mouse(m),
+            Event::Paste(t) if self.tree.is_open() => self.tree.paste(&t),
             Event::Key(k) => return self.both.key(k),
             Event::Mouse(m) => self.both.mouse(m),
             Event::Paste(t) => self.both.front().paste(&t),
@@ -753,11 +753,11 @@ impl App {
             queue!(self.window.backend_mut(), SetTitle(shown))?;
             self.titled = title;
         }
-        let (screen, machines, todo) = (&mut self.both, &self.machines, &mut self.todo);
-        screen.main.waiting = todo.waiting();
+        let (screen, machines, tree) = (&mut self.both, &self.machines, &mut self.tree);
+        screen.main.waiting = tree.waiting();
         self.window.draw(|f| {
-            let mut at = if todo.is_open() {
-                todo.draw(f.buffer_mut(), &screen.main.theme)
+            let mut at = if tree.is_open() {
+                tree.draw(f.buffer_mut(), &screen.main.theme)
             } else {
                 screen.draw(f.buffer_mut())
             };
@@ -776,6 +776,9 @@ impl App {
     fn carry_out(&mut self) -> io::Result<()> {
         for (who, e) in self.both.effects() {
             match e {
+                Effect::Ask(Ask::Close(s)) if self.tree.goes_on(&s) => {
+                    self.send(who, Ask::Leave(s))
+                }
                 Effect::Ask(a) => self.send(who, a),
                 Effect::Copy(text) => {
                     if !clipboard::put(&text)? {
@@ -802,17 +805,22 @@ impl App {
                 | Effect::PullChanges
                 | Effect::Review(_)
                 | Effect::Pair => {}
-                Effect::Todo(title) => self.todo.open(&title),
-                Effect::Inbox => self.todo.open_inbox(),
+                Effect::Intents(w) => {
+                    let by = self.both.front().chat.session.clone();
+                    self.tree.wish(w, &by);
+                }
+                Effect::Inbox => self.tree.open_inbox(),
             }
         }
-        for w in self.todo.wishes(&mut self.both.main) {
+        for w in self.tree.wants(&mut self.both.main) {
             match w {
-                Wish::Ask(to) => self.plan(to),
-                Wish::Copy(text) => {
+                Want::Ask(to) => self.plan(to),
+                Want::Say(text, false) => self.both.main.chat.flash(text),
+                Want::Say(text, true) => self.both.main.chat.error(text),
+                Want::Copy(text) => {
                     if !clipboard::put(&text)? {
                         let text = "Sent to the terminal, which may not allow copying.";
-                        self.todo.say(text);
+                        self.tree.say(text);
                     }
                 }
             }
@@ -820,18 +828,12 @@ impl App {
         Ok(())
     }
 
-    /// Asks what the todo tree wants to know or have done.
+    /// Asks what the tree wants to know or have done.
     fn plan(&mut self, to: To) {
         if !self.there {
             return self.asked.push(to);
         }
-        let (method, params) = match &to {
-            To::Todo(a) => {
-                let (method, params) = a.request();
-                (method.to_owned(), params)
-            }
-            To::Talk(_, a) => a.request(),
-        };
+        let (method, params) = to.request();
         let answer = self.fleet.call(&self.on, &method, params);
         let (back, on) = (self.plans.clone(), self.on.clone());
         tokio::spawn(async move {
