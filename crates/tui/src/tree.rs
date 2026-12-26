@@ -165,6 +165,8 @@ pub(crate) struct Planner {
     follow: bool,
     /// The same for the text beside a chat, or under the inbox.
     down: usize,
+    /// How many lines of that show under the inbox.
+    room: usize,
     hits: Vec<Hit>,
     /// Where the chat was drawn.
     chat_area: Rect,
@@ -216,6 +218,7 @@ impl Planner {
             from: 0,
             follow: true,
             down: 0,
+            room: 1,
             hits: Vec::new(),
             chat_area: Rect::ZERO,
             asked: false,
@@ -907,8 +910,12 @@ impl Planner {
             return;
         };
         let (session, question) = (session.to_owned(), why.id.clone());
-        if why.kind == WhyKind::Permission && nth == 0 && self.cut {
-            // Nobody allows what they haven't seen all of.
+        // Nobody allows what they haven't seen all of, or picks what they can't see.
+        let unseen = match why.kind {
+            WhyKind::Permission => nth == 0,
+            _ => self.view == View::Inbox,
+        };
+        if unseen && self.cut {
             return match self.view {
                 View::Inbox => self.open_waiting(false),
                 _ => self.open_session(&session),
@@ -1326,6 +1333,11 @@ impl Planner {
 
     fn scroll(&mut self, by: usize, up: bool) {
         self.follow = false;
+        // No line of what waits is passed over unseen.
+        let by = match self.view {
+            View::Inbox => by.min(self.room.max(1)),
+            _ => by,
+        };
         let at = match self.view {
             View::Tree => &mut self.from,
             _ => &mut self.down,

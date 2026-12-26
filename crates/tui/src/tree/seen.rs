@@ -57,6 +57,10 @@ impl Planner {
         if now == self.seen.about {
             return;
         }
+        if self.view == View::Inbox && now.why != self.seen.about.why {
+            // Another one shows from its beginning.
+            self.down = 0;
+        }
         // A question has to be read, whoever brought it into view.
         let asks = self.why().is_some_and(|w| is_asked(w.0.kind));
         let at_once = by_user && !asks && now.sure.is_none();

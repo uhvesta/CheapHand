@@ -10,6 +10,8 @@ use cheaphand_protocol::{
 use cheaphand_text::{first_line, plural};
 use serde_json::{Value, json};
 
+use crate::show::{clean, plain_command};
+
 /// What stands for how many may be at work at the same time, wherever that can be changed.
 pub const AT_ONCE: &str = "How many intents agents work on at the same time";
 
@@ -206,7 +208,11 @@ pub fn title_of(i: &Intent) -> &str {
 }
 
 pub fn why_line(w: &Why) -> String {
-    let text = first_line(&w.text, 200);
+    let text = match w.kind {
+        // What the user allows has to be what runs.
+        WhyKind::Permission => first_line(&plain_command(&w.text), 200),
+        _ => first_line(&clean(&w.text), 200),
+    };
     match w.kind {
         WhyKind::Question if !text.is_empty() => text,
         WhyKind::Question => "It has a question".to_owned(),

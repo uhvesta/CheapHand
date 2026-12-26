@@ -996,6 +996,86 @@ fn the_inbox_as_it_is_drawn() {
     t.check("the inbox in a small window");
 }
 
+/// The inbox with these commands that wait to be allowed.
+fn commands(all: &[&str]) -> T {
+    let mut t = T::new(shop());
+    t.all.inbox = { all.iter().enumerate() }
+        .map(|(n, text)| Waiting {
+            session: format!("s{n}"),
+            why: Why {
+                kind: WhyKind::Permission,
+                id: format!("q{n}"),
+                text: (*text).into(),
+                ..Why::default()
+            },
+            ..Waiting::default()
+        })
+        .collect();
+    t.p.open_inbox();
+    t.changed();
+    t.serve();
+    t.draw();
+    t.later(700);
+    t
+}
+
+#[test]
+fn a_command_in_the_inbox_hides_nothing() {
+    let mut t = commands(&["rm -r out\r\u{1b}[2Kls \u{202e}x"]);
+    assert!(t.has("May it run rm -r out\\r\\e[2Kls \\u{202e}x"));
+    assert!(t.has("│ rm -r out\\r\\e[2Kls \\u{202e}x"));
+    t.turns("Refunds", |i| {
+        let why = i.why.as_mut().unwrap();
+        (why.kind, why.text) = (WhyKind::Permission, "rm a\u{a0}b\rls".into());
+    });
+    t.p.go_back();
+    t.wish(Wish::Show);
+    t.go_to("Refunds");
+    assert!(t.has("wants to run  rm a\\u{a0}b\\rls"));
+}
+
+#[test]
+fn a_long_command_in_the_inbox_is_seen_from_its_begin_to_its_end() {
+    let long: Vec<_> = (0..30).map(|n| format!("rm old/{n}.")).collect();
+    let long = long.join("\n");
+    let mut t = commands(&[&long, &long]);
+    let answers = |t: &T| t.asked.iter().filter(|a| a.0 == "session.answer").count();
+    let mut seen = 0;
+    while t.has("PgDn shows the rest") {
+        // Not a line is passed over.
+        while t.has(&format!("rm old/{seen}.")) {
+            seen += 1;
+        }
+        t.press(KeyCode::PageDown);
+        assert!(seen > 29 || t.has(&format!("rm old/{seen}.")), "{seen}");
+    }
+    t.press(KeyCode::Char('1'));
+    assert_eq!(answers(&t), 1);
+    // The next one begins at its beginning, and isn't allowed before it was seen.
+    t.serve();
+    assert!(t.has("rm old/0.") && t.has("PgDn shows the rest"));
+    t.later(700);
+    t.press(KeyCode::Char('1'));
+    assert_eq!(answers(&t), 1);
+    assert_eq!(t.last("session.open")["resume"], "s1");
+}
+
+#[test]
+fn a_question_in_a_low_inbox_is_answered_where_it_shows() {
+    let mut all = shop();
+    all.inbox = inbox();
+    all.inbox.remove(0);
+    let mut t = T::new(all);
+    t.p.open_inbox();
+    t.serve();
+    t.size.1 = 9;
+    t.draw();
+    t.later(700);
+    assert!(!t.has("14 days"));
+    t.press(KeyCode::Char('1'));
+    assert!(t.asked.iter().all(|a| a.0 != "session.reply"));
+}
+
 #[test]
 fn what_waits_is_dealt_with_from_the_inbox() {
     let mut all = shop();

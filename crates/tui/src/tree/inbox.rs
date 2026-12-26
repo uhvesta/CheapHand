@@ -1,8 +1,9 @@
 //! What waits for the user, from the tree and from any session.
 
 use cheaphand_protocol::{Waiting, WhyKind};
-use cheaphand_view::clean;
 use cheaphand_view::intents::{path_of, why_line};
+use cheaphand_view::{clean, plain_command};
+use crossterm::event::KeyCode;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
@@ -126,7 +127,8 @@ impl Planner {
         }
         if w.why.kind == WhyKind::Permission {
             p.lines.push(Line::default());
-            let lines = wrap(w.why.text.trim(), width.saturating_sub(2), TEXT);
+            let text = plain_command(w.why.text.trim());
+            let lines = wrap(&text, width.saturating_sub(2), TEXT);
             let lines = lines.into_iter().map(|l| l.after("│ ", FAINT));
             p.lines.extend(lines);
         }
@@ -184,10 +186,22 @@ impl Planner {
         let rest = Rect::new(mid.x, y + 2, mid.width, mid.bottom().saturating_sub(y + 2));
         let rest = inner(rest);
         let page = self.about_waiting(&w, rest.width as usize);
-        let room = rest.height as usize;
-        self.down = begin(self.down, None, page.len(), room);
-        self.cut = self.down + room < page.len();
-        self.hits.extend(page.draw(buf, rest, self.down, theme));
+        let mut shown = rest;
+        // What is to be allowed is never cut without a word on it.
+        let more = self.down.saturating_add(rest.height as usize) < page.len();
+        if more && is_asked(w.why.kind) {
+            shown.height -= 1;
+            let mut l = Line::of("PgDn", ACCENT.bold());
+            l.add(" shows the rest", QUIET);
+            let mut more = Page::default();
+            more.add(l, What::Key(KeyCode::PageDown));
+            let last = Rect::new(rest.x, shown.bottom(), rest.width, 1);
+            self.hits.extend(more.draw(buf, last, 0, theme));
+        }
+        self.room = shown.height as usize;
+        self.down = begin(self.down, None, page.len(), self.room);
+        self.cut = self.down + self.room < page.len();
+        self.hits.extend(page.draw(buf, shown, self.down, theme));
         caret
     }
 }

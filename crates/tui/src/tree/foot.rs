@@ -1,7 +1,9 @@
 //! What can be done with what is chosen: the keys at the foot, and the question above them.
 
 use cheaphand_protocol::{Intent, Stage, Why, WhyKind};
+use cheaphand_text::one_line;
 use cheaphand_view::intents::title_of;
+use cheaphand_view::{clean, plain_command};
 use crossterm::event::KeyCode;
 
 use super::entry::{Entry, Of};
@@ -237,10 +239,11 @@ impl Planner {
         let head = format!("{name}{does}");
         let mut l = Line::of(&head, look.bold());
         let text = match why.kind {
-            WhyKind::Permission => why.text.trim(),
+            WhyKind::Permission => plain_command(why.text.trim()),
             // A block of code is for the chat.
-            _ => why.text.split("```").next().unwrap_or_default().trim(),
+            _ => clean(why.text.split("```").next().unwrap_or_default().trim()),
         };
+        let text = &*text;
         // A short one stands beside it.
         if !text.contains('\n') && width_of(&head) + width_of(text) < inner {
             l.add(format!("  {text}"), TEXT);
@@ -327,7 +330,7 @@ fn judging_keys(k: WhyKind, out: &mut Vec<Key>) {
 pub(super) fn choices(why: &Why, width: usize) -> Page {
     let mut all: Vec<(String, &str)> = match why.kind {
         WhyKind::Question => { why.choices.iter() }
-            .map(|c| (c.label.clone(), c.about.as_str()))
+            .map(|c| (plain_command(&c.label).replace('\n', "↵"), c.about.as_str()))
             .collect(),
         WhyKind::Permission => vec![("Allow it once".to_owned(), ""), ("No".to_owned(), "")],
         _ => return Page::default(),
@@ -353,7 +356,7 @@ pub(super) fn choices(why: &Why, width: usize) -> Page {
         );
         if !about.is_empty() {
             let room = width.saturating_sub(l.width() + 2);
-            l.add(format!("  {}", fit(about, room)), FAINT);
+            l.add(format!("  {}", fit(&one_line(&clean(about)), room)), FAINT);
         }
         let press = What::Key(c(char::from(b'1' + n as u8)));
         p.hits.push((p.lines.len(), from..l.width(), press));
