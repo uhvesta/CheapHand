@@ -329,16 +329,21 @@ impl Shadow {
 
     /// Copies what changed since the last time, and names the tree of it all.
     pub fn take(&self) -> Result<Snap, SnapError> {
-        let listed = self.git(
-            &[
-                "ls-files",
-                "-z",
-                "--others",
-                "--modified",
-                "--exclude-standard",
-            ],
-            "",
-        )?;
+        let list = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--modified",
+            "--exclude-standard",
+        ];
+        let listed = self.git(&list, "").or_else(|e| {
+            // A crash can damage the index. It only spares work, and without one all is read anew.
+            let index = self.dir.join("index");
+            if matches!(e, SnapError::Git(..)) && fs::remove_file(index).is_ok() {
+                return self.git(&list, "");
+            }
+            Err(e)
+        })?;
         let (mut gone, mut there, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
         let mut links = HashMap::new();
         let mut bytes = 0;
@@ -886,6 +891,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn copies_go_on_after_a_crash_that_damaged_the_index() {
+        let y = Yard::new();
+        y.sh("echo a > a; echo b > b");
+        let s = Shadow::open(&y.home, &y.root).unwrap();
+        let before = s.take().unwrap();
+        for damaged in ["", "DIRC"] {
+            fs::write(s.dir.join("index"), damaged).unwrap();
+            assert_eq!(s.take().unwrap(), before);
+        }
+        y.sh("echo c > a");
+        let after = s.take().unwrap();
+        let changed = s.changes(&before.tree, &after.tree).unwrap();
+        assert_eq!(changed.len(), 1);
     }
 
     #[test]
