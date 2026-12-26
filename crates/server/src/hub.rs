@@ -959,9 +959,18 @@ impl Hub {
                     "This chat is open in another window. Close it there first.",
                 ));
             }
-            if l.open() && (l.working() || self.peers.iter().any(|p| watched(&p))) {
-                return Err(RpcError::failed(format!("The session {s} is open.")));
-            }
+            let why = match () {
+                () if !l.open() => continue,
+                () if l.working() => "is at work. Stop it first.",
+                () if self.peers.iter().any(|p| watched(&p)) => {
+                    "is open in another window. Close it there first."
+                }
+                () => continue,
+            };
+            let title = load_session(&self.s.home, s).map(|s| format!("\"{}\"", s.title));
+            let title = title.filter(|t| t.len() > 2);
+            let title = title.unwrap_or_else(|| "This session".to_owned());
+            return Err(RpcError::failed(format!("{title} {why}")));
         }
         if closing(self) {
             for s in &ids {
