@@ -504,7 +504,7 @@ fn a_new_one_is_typed_where_it_goes_and_opens_with_its_chat() {
     t.write("Gift cards");
     t.check("a new one");
     t.press(KeyCode::Tab);
-    assert!(t.has("            · Gift cards") && t.has("Shift-Tab beside it"));
+    assert!(t.has("          · Gift cards") && t.has("Shift-Tab beside it"));
     t.press(KeyCode::BackTab);
     t.press(KeyCode::Enter);
     let n = t.last("intents.add");
@@ -682,7 +682,7 @@ fn what_is_at_work_is_only_put_away_when_that_is_meant() {
     t.busy = vec!["Coupon codes".into()];
     t.go_to("Coupon codes");
     t.press(KeyCode::Char('x'));
-    assert!(t.has("x again puts it away all the same"));
+    assert!(t.has("x again puts it away, though"));
     t.press(KeyCode::Up);
     t.press(KeyCode::Down);
     t.press(KeyCode::Char('x'));
@@ -780,7 +780,6 @@ fn an_intent_shows_beside_its_chat() {
     let idle = Event::Idle { aborted: false };
     t.p.happened("Coupon codes", &idle.into());
     t.press(KeyCode::Esc);
-    t.press(KeyCode::Esc);
     assert_eq!(t.p.view, View::Tree);
     assert!(t.asked.iter().all(|a| a.0 != "session.abort"));
 }
@@ -824,8 +823,8 @@ fn an_ordinary_session_takes_the_place_of_the_conversation() {
     assert_eq!(t.main.chat.session, "release notes");
     assert_eq!(*t.last("left"), "main", "the one before it goes on");
     // The one that is here already is only gone back to.
-    t.p.main = "release notes".into();
-    t.wish(Wish::Show);
+    t.p.wish(Wish::Show, "release notes");
+    t.serve();
     let had = t.asked.len();
     t.press(KeyCode::Enter);
     assert!(!t.p.is_open() && t.asked.len() == had);
@@ -967,7 +966,8 @@ fn what_waits_in_the_conversation_itself_shows_there() {
 fn the_intent_of_the_conversation_itself_shows_beside_it() {
     let mut t = T::shop();
     t.main.chat.session = "Refunds".into();
-    t.wish(Wish::Show);
+    t.p.wish(Wish::Show, "Refunds");
+    t.serve();
     assert_eq!(t.p.tree.at, "Refunds");
     t.press(KeyCode::Enter);
     assert_eq!(t.p.view, View::Intent);

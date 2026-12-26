@@ -1,17 +1,15 @@
 === a chat in the inbox
- Inbox  2 wait for you
+  Inbox  2 wait for you
 
-  ± Take coupon codes at checkout                               review
-  ✓ Words for the 2.0 release notes                     says it's done
+  ± Take coupon codes at checkout  review
+› ✓ Words for the 2.0 release notes  says it's done
 
- ──────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────
 
- Words for the 2.0 release notes
- Chat › Words for the 2.0 release notes
+  Words for the 2.0 release notes
+  Words for the 2.0 release notes
 
- They are in NOTES.md, a page long.
-
-
+  They are in NOTES.md, a page long.
 
 
 
@@ -22,42 +20,126 @@
 
 
 
- enter chat   y done with it   esc back
-
-=== a new item
- Todo  running, 1 at once, 1 needs you
-
-  ▾ Open the shop                                          2 of 9 done
-    ▾ Checkout                                             2 of 6 done
-      ✓ Pay by card                                               done
-      ✓ Work out the shipping                                     done
-      ● Coupon codes                              working, step 3 of 4
-      · Gift cards
-      ? Refunds                                              needs you
-      ○ Receipts by e-mail                                        next
-      · Codes for one customer only                              draft
-    ▾ Customer accounts                                          draft
-      ○ Sign in with e-mail                waits for Customer accounts
-      · Wish lists                                               draft
-    · Product photos                                             draft
 
 
+  Enter chat · y done with it · Esc closes
+
+=== a draft
+  Chat  Nothing starts while it is a dra…  Ctrl-X O to the intent · Esc back  │  Open the shop › Customer accou…  draft  [Ready]
+                                                                              │
+                                                                              │  Wish lists
+                                                                              │
+                                                                              │  What       Lists
+                                                                              │
+                                                                              │  Done when  Others see them
+                                                                              │
+                                                                              │  Its agent begins once this is ready, in a
+                                                                              │  folder of its own, and goes on in this chat.
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  ~/shop                                                                      │
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄│
+┃ lists that others see                                                       │
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  Tab chat · r ready · e edit
+  Chat · Asks first · @ names a file                                    gpt-x │  a new one under it · ? more · Esc back
+
+=== a draft that needs an intent
+  Chat  Nothing starts while it is a dra…  Ctrl-X O to the intent · Esc back  │  Open the shop › Customer accounts  needs intent
+                                                                              │
+                                                                              │  Wish lists
+                                                                              │
+                                                                              │  Open       Who is it for?
+                                                                              │
+                                                                              │  Find it out in the chat, and /intent there
+                                                                              │  writes it down.
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  ~/shop                                                                      │
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄│
+┃ Ask, or say what you're after                                               │
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  Tab chat · r ready · e edit
+  Chat · Asks first · / commands · ? keys · Shift-Tab mode              gpt-x │  a new one under it · ? more · Esc back
+
+=== a new one
+  Sessions  1 working, 1 needs you
+
+  Pause  [−] 2 at once [+]  1 ready
+  How many intents agents work on at the same time
+
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+      ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+›       ? Refunds  How long can someone send things back?
+        · Gift cards
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+        · Wish lists  needs intent
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
 
 
 
 
 
 
- enter add   tab under it   esc back
 
-=== a new item with its chat
- Todo › Open the shop › Checkout                                  draft
+┃ Refunds asks How long can someone send things back?
+┃ 1 14 days   2 30 days   3 Something else
 
- Gift cards
+  Enter adds it · Tab under it · Esc leaves it
 
- Done when  Not said yet
+=== a new one with its chat
+  Open the shop › Checkout                                needs intent
 
- Planning chat  Nothing starts while it is a draft  Ctrl-X O, Esc
+  Gift cards
+
+  What done means isn't said yet.
+
+  Find it out in the chat, and /intent there writes it down.
+
+  Chat  Nothing starts while it is…  Ctrl-X O to the intent · Esc back
+
+
+
+
+
+
 
 
 
@@ -73,79 +155,26 @@
 
 
   ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Ask, or say what you're after
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
 === a permission in the inbox
- Inbox  2 wait for you
+  Inbox  2 wait for you
 
-  ± Take coupon codes at checkout                               review
-  ? May it run cargo publish …                              permission
+  ± Take coupon codes at checkout  review
+› ? May it run cargo publish …  permission
 
- ──────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────
 
- May it run this?
- Chat › Words for the 2.0 release notes
+  May it run this?
+  Words for the 2.0 release notes
 
- │ cargo publish
- │   --dry-run
+  │ cargo publish
+  │   --dry-run
 
- 1 allow it once   2 no
-
-
-
-
-
-
-
-
-
- enter chat   esc back
-
-=== a proposal
- Todo › Open the shop › Customer a…  3 proposed │ Planning chat  Nothing starts while it is a draft  Ctrl-X O, Esc
-                                                │
- Wish lists                                     │
-                                                │
- Done when  Someone can do it                   │
-                                                │
- Proposed                                       │
- [x] Done when                                  │
-     Someone can keep a list, and send it to    │
-     others.                                    │
- [x] Keep a list                                │
-     It is there after signing in again.        │
-   [x] Name it                                  │
-       It shows its name.                       │
- [x] Send it                                    │
-     Others see it without signing in.          │
-                                                │
-                                                │
-                                                │
-                                                │
-                                                │
-                                                │  ~/shop
-                                                │╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
- enter add 3 as ready   d add as drafts         │┃ Ask, or say what you're after
- space tick   e change   n not now   tab chat   │╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
- esc back                                       │  Chat · Asks first · / commands · ? keys · Shift-Tab mode       gpt-x
-
-=== a proposal in a narrow window
- Todo › Open the shop › Customer accounts        3 proposed
-
- Wish lists
-
- Done when  Someone can do it
-
- Proposed
- [x] Done when
-     Someone can keep a list, and send it to others.
- [x] Keep a list
-     It is there after signing in again.
-   [x] Name it
-       It shows its name.
- [x] Send it
-     Others see it without signing in.
+  1 Allow it once   2 No
 
 
 
@@ -155,24 +184,21 @@
 
 
 
- enter add 3 as ready   d add as drafts   space tick
- e change   n not now   tab chat   esc back
+  Enter chat · Esc closes
 
 === a question in the inbox
- Inbox  3 wait for you
+  Inbox  3 wait for you
 
-  ± Take coupon codes at checkout                               review
-  ? How long can someone send things back?                    question
-  ✓ Words for the 2.0 release notes                     says it's done
+  ± Take coupon codes at checkout  review
+› ? How long can someone send things back?  question
+  ✓ Words for the 2.0 release notes  says it's done
 
- ──────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────
 
- How long can someone send things back?
- Todo › Open the shop › Checkout › Refunds
+  How long can someone send things back?
+  Open the shop › Checkout › Refunds
 
- 1 14 days   2 30 days   3 write something else
-
-
+  1 14 days   2 30 days   3 Something else
 
 
 
@@ -182,15 +208,73 @@
 
 
 
- enter chat   esc back
+
+
+  Enter chat · Esc closes
+
+=== a question in the tree
+  Sessions  1 working, 1 needs you
+
+  Pause  [−] 2 at once [+]  1 ready
+  How many intents agents work on at the same time
+
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+      ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+›       ? Refunds  How long can someone send things back?
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+        · Wish lists  needs intent
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
+
+
+
+┃ Refunds asks How long can someone send things back?
+┃ 1 14 days   2 30 days   3 Something else
+
+  Enter opens it · d draft · e edit · a new · p pause · / find
+  ? more · Esc closes
+
+=== a tree without intents
+  Sessions
+
+    ● Fix the build  working
+›     Why the build takes long
+      Release notes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Enter opens it · a new · / find · ? more · Esc closes
 
 === an empty tree
- Todo
+  Sessions
 
- Nothing here yet. a adds the first item, and its chat works out what
- done means.
-
-
+  Nothing here yet. a adds a session with an intent, and what done
+  means is found out there.
 
 
 
@@ -208,57 +292,65 @@
 
 
 
- a add   esc back
 
-=== an item at work
- Todo › Open the shop › …  working, step 3 of 4 │ Its agent  Ctrl-X O, Esc
-                                                │╭─────────────────────────────────────────────────────────────────────╮
- Coupon codes                                   ││                   │  /          commands, and /help for all of it   │
-                                                ││  cheaphand 0.2.0  │  @          name a file                         │
- Done when  One code at checkout takes off what ││  ~/shop           │  !          run a command yourself              │
-            it says, once, and a check shows    ││                   │  Shift-Tab  chat, plan or autopilot             │
-            it.                                 ││                   │  Ctrl-P     what runs without asking            │
-                                                │╰─────────────────────────────────────────────────────────────────────╯
- Steps      ✓ Look at how the total is made     │
-            ✓ Keep the codes                    │
-            ● Take one off at checkout          │
-            ○ Test it                           │
-                                                │
- Links      shop.dev/coupons                    │
-            Take coupon codes at check…  +61 -9 │
-                                                │
-                                                │
-                                                │
-                                                │
-                                                │
-                                                │
-                                                │  ~/shop
-                                                │╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-                                                │┃ Steer it
-                                                │╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                                                │  Chat · Asks first · / commands · ? keys · Shift-Tab mode       gpt-x
 
-=== an item at work in a narrow window
- Todo › Open the shop › Checkout                   working, step 3 of 4
+  a new · Esc closes
 
- Coupon codes
+=== an intent at work
+  Chat                                     Ctrl-X O to the intent · Esc back  │  Open the shop…  step 3 of 4: Take one …  [Stop]
+                                                                              │
+                                                                              │  Coupon codes
+                                                                              │
+                                                                              │  What       Codes at checkout
+                                                                              │
+                                                                              │  Why        The newsletter gives them away
+                                                                              │
+                                                                              │  Done when  One code takes off what it says,
+                                                                              │             once, and a check shows it.
+                                                                              │
+                                                                              │  Steps      ✓ Look at how the total is made
+                                                                              │             ✓ Keep the codes
+                                                                              │             ● Take one off at checkout
+                                                                              │             ○ Test it
+                                                                              │
+                                                                              │  Links      shop.dev/coupons
+                                                                              │             Take coupon codes at checko…  +61 −9
+                                                                              │
+                                                                              │  Under it   ● Read the bank's API
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  ~/shop                                                                      │
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄│
+┃ Say what to change                                                          │
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  Tab chat · d draft · s stop · e edit
+  Chat · Asks first · / commands · ? keys · Shift-Tab mode              gpt-x │  a new one under it · ? more · Esc back
 
- Done when  One code at checkout takes off what it says, once, and a
-            check shows it.
+=== an intent at work in a narrow window
+  Open the shop › Checkout  step 3 of 4: Take one off at chec…  [Stop]
 
- Steps      ✓ Look at how the total is made
-            ✓ Keep the codes
-            ● Take one off at checkout
-            ○ Test it
+  Coupon codes
 
- Its agent  Ctrl-X O, Esc
-╭──────────────────────────────────────────────────────────────────────╮
-│                   │  /          commands, and /help for all of it    │
-│  cheaphand 0.2.0  │  @          name a file                          │
-│  ~/shop           │  !          run a command yourself               │
-│                   │  Shift-Tab  chat, plan or autopilot              │
-│                   │  Ctrl-P     what runs without asking             │
-╰──────────────────────────────────────────────────────────────────────╯
+  What       Codes at checkout
+
+  Why        The newsletter gives them away
+
+  Done when  One code takes off what it says, once, and a check shows
+             it.
+
+  Steps      ✓ Look at how the total is made
+
+  Chat                               Ctrl-X O to the intent · Esc back
+
+
+
+
+
+
+
+
 
 
 
@@ -267,220 +359,294 @@
 
 
   ~/shop
-┃ Steer it
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Say what to change
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · / commands · ? keys · Shift-Tab mode        gpt-x
 
-=== long and wide titles
- Todo  running, 1 at once, 1 needs you
+=== editing an intent
+  Sessions  1 working, 1 needs you
 
-  ▾ Open the shop                    2 of 9 done
-    ▾ Everything between the cart …  2 of 6 done
-      ✓ Pay by card                         done
-      ✓ Work out the shipping               done
-      ● Coupon codes        working, step 3 of 4
-      ? 返金はいつまでできますか、そ…  needs you
-      ○ Receipts by e-mail                  next
-      · 🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾…  draft
-    ▾ Customer accounts                    draft
-      ○ Sign in with e-ma…  waits for Customer …
- ╭──────────────────────────────────────────────╮
- │ 返金はいつまでできますか、そして誰が払… asks │
- │ How long can someone send things back?       │
- │ 1 14 days                                    │
- │ 2 30 days                                    │
- │ 3 write something else                       │
- ╰──────────────────────────────────────────────╯
+  Pause  [−] 2 at once [+]  1 ready
+  How many intents agents work on at the same time
 
- enter chat   a add   d draft   i plan   p pause
- ? more   esc back
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+      ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+        ? Refunds  How long can someone send things back?
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+›       ○ Wish lists  waits for Customer accounts
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
+
+
+
+
+
+┃ Intent
+┃ lists are kept
+┃ and shared
+
+  Enter keeps it · Shift-Enter new line · Esc leaves it
+
+=== long, wide and deep ones
+  Sessions
+
+  Pause  [−] 2 at once [+]  4 ready
+  How many intents agents work on at the same t…
+
+                  ▾ ○ Level 28  0 of 1 done
+                  ▾ ○ Level 29  0 of 1 done
+                  ▾ ○ Level 30  0 of 1 done
+                  ▾ ○ Level 31  0 of 1 done
+                  ▾ ○ Level 32  0 of 1 done
+                  ▾ ○ Level 33  0 of 1 done
+                  ▾ ○ Level 34  0 of 1 done
+                  ▾ ○ Level 35  0 of 1 done
+                  ▾ ○ Level 36  0 of 1 done
+                  ▾ ○ Level 37  0 of 1 done
+                  ▾ ○ Level 38  0 of 1 done
+                    ○ Level 39  next
+    ○ 返金はいつまでできますか、そして誰が払いま…
+    ○ Everything between the cart and the receip…
+›   ○ 🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾…  ready
+
+  Enter opens it · d draft · s start now
+  e edit · a new · p pause · / find · ? more
+  Esc closes
+
+=== looking for a session
+  Sessions  / LIST
+
+  Pause  [−] 2 at once [+]  1 ready
+  How many intents agents work on at the same time
+
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ · Customer accounts  0 of 2 done
+›       · Wish lists  needs intent
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Enter opens it · Esc shows all again
 
 === says it's done
- Todo  running, 1 at once, 1 needs you
+  Sessions  1 working, 1 needs you
 
-  ▾ Open the shop                                          2 of 9 done
-    ▾ Checkout                                             2 of 6 done
-      ✓ Pay by card                                               done
-      ✓ Work out the shipping                                     done
-      ● Coupon codes                              working, step 3 of 4
-      ? Refunds                                         says it's done
-      ○ Receipts by e-mail                                        next
-      · Codes for one customer only                              draft
-    ▾ Customer accounts                                          draft
-      ○ Sign in with e-mail                waits for Customer accounts
-      · Wish lists                                               draft
-    · Product photos                                             draft
- ╭────────────────────────────────────────────────────────────────────╮
- │ Refunds says it's done                                             │
- │ Codes come off once. Codes come off once. Codes come off once.     │
- │ Codes come off once. Codes come off once. Codes come off once.     │
- │ Codes come off once. Codes come off once. Codes come off once.     │
- │ Codes come off once. Codes come off once. Codes come off once.     │
- ╰────────────────────────────────────────────────────────────────────╯
+  Pause  [−] 2 at once [+]  1 ready
+  How many intents agents work on at the same time
 
- enter chat   y it's done   n not yet   a add   d draft   i plan
- p pause   ? more   esc back
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+      ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+›       ? Refunds  says it's done
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+        · Wish lists  needs intent
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
+
+
+
+
+┃ Refunds says it's done
+┃ Codes come off once. Codes come off once. Codes come off once. Codes
+┃ come off once. Codes come off once. Codes come off once. Codes come
+┃ off once. Codes come off once. Codes come off once. Codes come off
+┃ once. Codes come off once. Codes come off once.
+
+  Enter opens it · y yes, it's done · n not yet · d draft · e edit
+  a new · p pause · / find · ? more · Esc closes
 
 === the inbox
- Inbox  3 wait for you
+  Inbox  3 wait for you
 
-  ± Take coupon codes at checkout                               review
-  ? How long can someone send things back?                    question
-  ✓ Words for the 2.0 release notes                     says it's done
+› ± Take coupon codes at checkout  review
+  ? How long can someone send things back?  question
+  ✓ Words for the 2.0 release notes  says it's done
 
- ──────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────
 
- Take coupon codes at checkout  +61 -9
- Todo › Open the shop › Checkout › Coupon codes
+  Take coupon codes at checkout  +61 −9
+  Open the shop › Checkout › Coupon codes
 
- What       One code at checkout, and what it takes off.
- Why        Newsletter codes only worked by phone.
- Approach   Comes off in total(), before shipping.
- Tested     14 tests, also a code that ran out.
- Gotchas    Old orders have no code: read as none.
-
-
+  What       One code at checkout, and what it takes off.
+  Why        Newsletter codes only worked by phone.
+  Approach   Comes off in total(), before shipping.
+  Tested     14 tests, also a code that ran out.
+  Gotchas    Old orders have no code: read as none.
 
 
 
 
 
- enter review   c chat   y it's done   n not yet   esc back
+
+
+  Enter review · c chat · y yes, it's done · n not yet · Esc closes
 
 === the inbox in a small window
- Inbox  3 wait for you
+  Inbox  3 wait for you
 
-  ± Take coupon codes at… review
-  ? How long can someo… question
-  ✓ Words for th… says it's done
+› ± Take coupon codes a…  review
+  ? How long can some…  question
+  ✓ Words for the 2.…  says it'…
 
- ────────────────────────────────
+──────────────────────────────────
 
- Take coupon codes at checkout  +
- Todo › Open the shop › Checkout…
+  Take coupon codes at checkout
+  Open the shop › Checkout › Co…
 
- What
-   One code at checkout, and what
-   it takes off.
- Why
-   Newsletter codes only worked
+  What
+    One code at checkout, and
+    what it takes off.
+  Why
+    Newsletter codes only worked
 
- enter review   c chat
- y it's done   n not yet
- esc back
+  Enter review · c chat
+  y yes, it's done · n not yet
+  Esc closes
 
 === the tree
- Todo  running, 1 at once, 1 needs you
+  Sessions  1 working, 1 needs you
 
-  ▾ Open the shop                                          2 of 9 done
-    ▾ Checkout                                             2 of 6 done
-      ✓ Pay by card                                               done
-      ✓ Work out the shipping                                     done
-      ● Coupon codes                              working, step 3 of 4
-      ? Refunds                                              needs you
-      ○ Receipts by e-mail                                        next
-      · Codes for one customer only                              draft
-    ▾ Customer accounts                                          draft
-      ○ Sign in with e-mail                waits for Customer accounts
-      · Wish lists                                               draft
-    · Product photos                                             draft
+  Pause  [−] 2 at once [+]  1 ready               How many intents agents work on at the same time
+
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+›     ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+        ? Refunds  How long can someone send things back?
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+        · Wish lists  needs intent
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
 
 
 
 
- ╭────────────────────────────────────────────────────────────────────╮
- │ Refunds asks How long can someone send things back?                │
- │ 1 14 days   2 30 days   3 write something else                     │
- ╰────────────────────────────────────────────────────────────────────╯
 
- enter chat   a add   d draft   i plan   p pause   ? more   esc back
+
+
+
+
+
+
+
+  Enter opens it · d draft · s stop · e edit · a new · p pause · / find · ? more · Esc closes
 
 === the tree in a small window
- Todo  running, 1 at once, 1 needs you
+  Sessions  1 working, 1 needs you
 
-      ✓ Work out the shipping     done
-      ● Coupon codes   working, step …
-      ? Refunds              needs you
- ╭────────────────────────────────────╮
- │ Refunds asks                       │
- │ How long can someone send things   │
- │ back?                              │
- │ 1 14 days                          │
- │ 2 30 days                          │
- │ 3 write something else             │
- ╰────────────────────────────────────╯
+        ✓ Pay by card
+        ✓ Work out the shipping
+      ▾ ◐ Coupon codes  step 3 of 4: T…
+          ● Read the bank's A…  working
+        ▸ ✓ 2 hand-offs done
+›       ? Refunds  How long can someon…
+┃ Refunds asks
+┃ How long can someone send things
+┃ back?
+┃ 1 14 days
+┃ 2 30 days
+┃ 3 Something else
 
- enter chat   a add   d draft   i plan
- e done when   t title   x drop
- shift-arrows move   p pause
- + more at once   ? fewer   esc back
+  Enter opens it · d draft · e edit
+  a new · p pause · / find · ? more
+  Esc closes
 
 === the tree with all its keys
- Todo  running, 1 at once, 1 needs you
+  Sessions  1 working, 1 needs you
 
-  ▾ Open the shop                                          2 of 9 done
-    ▾ Checkout                                             2 of 6 done
-      ✓ Pay by card                                               done
-      ✓ Work out the shipping                                     done
-      ● Coupon codes                              working, step 3 of 4
-      ? Refunds                                              needs you
-      ○ Receipts by e-mail                                        next
-      · Codes for one customer only                              draft
-    ▾ Customer accounts                                          draft
-      ○ Sign in with e-mail                waits for Customer accounts
-      · Wish lists                                               draft
-    · Product photos                                             draft
+  Pause  [−] 2 at once [+]  1 ready               How many intents agents work on at the same time
 
-
-
- ╭────────────────────────────────────────────────────────────────────╮
- │ Refunds asks How long can someone send things back?                │
- │ 1 14 days   2 30 days   3 write something else                     │
- ╰────────────────────────────────────────────────────────────────────╯
-
- enter chat   a add   d draft   i plan   e done when   t title   x drop
- shift-arrows move   p pause   + more at once   ? fewer   esc back
-
-=== what done means
- Todo  running, 1 at once, 1 needs you
-
-  ▾ Open the shop                                          2 of 9 done
-    ▾ Checkout                                             2 of 6 done
-      ✓ Pay by card                                               done
-      ✓ Work out the shipping                                     done
-      ● Coupon codes                              working, step 3 of 4
-      ? Refunds                                              needs you
-      ○ Receipts by e-mail                                        next
-      · Codes for one customer only                              draft
-    ▾ Customer accounts                                          draft
-      ○ Sign in with e-mail                waits for Customer accounts
-      ○ Wish lists                         waits for Customer accounts
-    · Product photos                                             draft
+  ▾ ○ Open the shop  2 of 9 done
+    ▾ ○ Checkout  2 of 6 done
+        ✓ Pay by card
+        ✓ Work out the shipping
+›     ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
+          ● Read the bank's API  working
+        ▸ ✓ 2 hand-offs done
+        ? Refunds  How long can someone send things back?
+        ○ Receipts by e-mail  next
+        · Codes for one customer only
+    ▾ · Customer accounts  0 of 2 done
+        ○ Sign in with e-mail  waits for Customer accounts
+        · Wish lists  needs intent
+      · Product photos
+    ● Fix the build  working
+      Why the build takes long  you are here
+      Release notes
 
 
 
- ╭────────────────────────────────────────────────────────────────────╮
- │ Done when                                                          │
- │ lists are kept                                                     │
- │ and shared                                                         │
- ╰────────────────────────────────────────────────────────────────────╯
 
- enter keep   shift-enter new line   esc back
 
-=== what is known of an item
- Todo › Open the shop › Checkout                   working, step 3 of 4
 
- Coupon codes
 
- Done when  One code at checkout takes off what it says, once, and a
-            check shows it.
 
- Steps      ✓ Look at how the total is made
-            ✓ Keep the codes
-            ● Take one off at checkout
-            ○ Test it
 
- Links      shop.dev/coupons
-            Take coupon codes at checkout  +61 -9
+
+
+  Enter opens it · d draft · s stop · e edit · t title · a new · p pause · / find · + more at once
+  - fewer at once · Shift-arrows move it · x archive · ? fewer · Esc closes
+
+=== what is known of an intent
+  Open the shop › Checkout  step 3 of 4: Take one off at chec…  [Stop]
+
+  Coupon codes
+
+  What       Codes at checkout
+
+  Why        The newsletter gives them away
+
+  Done when  One code takes off what it says, once, and a check shows
+             it.
+
+  Steps      ✓ Look at how the total is made
+             ✓ Keep the codes
+             ● Take one off at checkout
+             ○ Test it
+
+  Links      shop.dev/coupons
+             Take coupon codes at checkout  +61 −9
+
+  Under it   ● Read the bank's API
 
 
 
@@ -493,8 +659,6 @@
 
 
 
-
-
-
- enter chat   d draft   s stop   ? more   esc back
+  Tab chat · d draft · s stop · e edit · a new one under it · ? more
+  Esc back
 

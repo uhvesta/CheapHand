@@ -274,7 +274,15 @@ impl Planner {
         if room > 12 && !about.is_empty() {
             l.add(format!("  {}", fit(&clean(about), room)), QUIET);
         }
+        let from = width.saturating_sub(end.lines[0].width());
         put(buf, area, &ends(l, end.lines[0].clone(), width), theme);
+        let mut keys = Page::default();
+        keys.lines.push(Line::default());
+        keys.hits = { end.hits.into_iter() }
+            .map(|(r, c, w)| (r, c.start + from..c.end + from, w))
+            .collect();
+        let row = Rect { height: 1, ..area };
+        self.hits.extend(keys.draw(buf, row, 0, theme));
         area.y += 1;
         area.height -= 1;
         self.chat_area = area;

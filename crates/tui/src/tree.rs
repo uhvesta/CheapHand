@@ -111,6 +111,8 @@ pub(crate) struct Planner {
     view: View,
     /// The session whose intent is in view.
     of: String,
+    /// The session that is to be chosen once it is in the tree, unless the user chooses another.
+    from_there: Option<String>,
     /// It was only just made, so the tree may not have it yet.
     fresh: bool,
     /// Where Esc goes from a chat.
@@ -165,6 +167,7 @@ impl Planner {
             through: false,
             view: View::Shut,
             of: String::new(),
+            from_there: None,
             fresh: false,
             back: View::Tree,
             talk: None,
@@ -240,10 +243,10 @@ impl Planner {
     /// Does what `/intents` asks for that was typed in the session `by`.
     pub fn wish(&mut self, w: Wish, by: &str) {
         match w {
-            Wish::Show => self.open(),
+            Wish::Show => self.open(by),
             Wish::New(word) if self.deed(&word, by) => {}
             Wish::New(title) => {
-                self.open();
+                self.open(by);
                 self.add(&title, "", "");
             }
             Wish::Undo => self.undo(by),
@@ -279,16 +282,15 @@ impl Planner {
         true
     }
 
-    fn open(&mut self) {
+    /// Shows the tree, with the session `by` chosen that the user comes from.
+    fn open(&mut self, by: &str) {
         self.show(View::Tree);
         self.get();
-        // The one that the user comes from.
-        if !self.main.is_empty() {
-            let main = self.main.clone();
-            self.choose(&main);
-        }
+        self.choose(by);
         if self.chosen_row().is_none() {
+            // It may be in the list of sessions that is on its way.
             self.step(false);
+            self.from_there = Some(by.to_owned());
         }
     }
 
@@ -323,6 +325,9 @@ impl Planner {
         };
         self.show(View::Intent);
         self.choose(&id);
+        if self.chosen_row().is_none() {
+            self.from_there = Some(id.clone());
+        }
         self.at_chat = true;
         self.wanted = Some((id.clone(), None));
         self.of = id;
@@ -389,9 +394,14 @@ impl Planner {
             return self.show(View::Shut);
         }
         self.talks += 1;
+        let mut screen = Screen::new(main.chat.of_session(&session), main.theme);
+        // It takes the place of one that lost its connection.
+        if let Some(had) = &self.talk {
+            screen.fill(&had.screen.chat.message());
+        }
         self.talk = Some(Talk {
             number: self.talks,
-            screen: Screen::new(main.chat.of_session(&session), main.theme),
+            screen,
             review,
         });
     }
@@ -546,8 +556,14 @@ impl Planner {
         (self.asked, self.stale) = (false, false);
         (self.lists, self.old_list) = (false, false);
         if let Some(t) = &mut self.talk {
-            t.screen.chat.lost();
-            t.screen.chat.reconnect();
+            if t.screen.chat.has_talk() {
+                t.screen.chat.lost();
+                t.screen.chat.reconnect();
+            } else if !t.screen.chat.session.is_empty() {
+                // One without a word in it would begin another session.
+                let session = t.screen.chat.session.clone();
+                self.wanted = Some((session, t.review.take()));
+            }
         }
         self.get();
         if self.is_open() {
@@ -620,6 +636,7 @@ impl Planner {
     }
 
     fn choose_row(&mut self, n: usize) {
+        self.from_there = None;
         if let Some(r) = self.rows.get(n.min(self.rows.len().saturating_sub(1))) {
             self.tree.at.clone_from(&r.id);
             self.through = r.through > 0;
@@ -652,6 +669,12 @@ impl Planner {
     /// After the tree changed the same line stays chosen, or the one that is in its place now.
     fn keep_place(&mut self, was: Option<(String, usize)>) {
         self.lay();
+        if let Some(id) = {
+            self.from_there
+                .take_if(|id| self.tree.all.get(id).is_some())
+        } {
+            return self.choose(&id);
+        }
         let Some((id, n)) = was else { return };
         self.tree.at = id;
         if self.chosen_row().is_none() {
@@ -845,12 +868,9 @@ impl Planner {
         if !a.busy.is_empty() {
             let who = match &a.busy[..] {
                 [one] => format!("\"{one}\" is at work or waits for you"),
-                all => format!(
-                    "{} are at work or wait for you",
-                    plural(all.len(), "session")
-                ),
+                all => format!("{} are at work or wait for you", all.len()),
             };
-            self.say(format!("{who}. x again puts it away all the same."));
+            self.say(format!("x again puts it away, though {who}."));
             if self.at_chat && self.view == View::Intent {
                 self.at_chat = false;
             }
