@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use cheaphand_core::{Env, load_about, load_session, stamp, write_whole};
+use cheaphand_core::{Env, load_about, load_session, now_ms, stamp, write_whole};
 use cheaphand_protocol::{Intent, Intents, Lot, Stage, Standing, Way, Why, WhyKind};
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,15 @@ pub(super) struct Kept {
     pub all: Intents,
     /// The sessions whose agents laid something out: what that was last, and what they know of it.
     pub laid: BTreeMap<String, Layer>,
+    /// The server ended as it should, though agents were at work.
+    pub ended: bool,
+    /// How often in a row it was killed while each of these was at work.
+    pub killed: BTreeMap<String, u64>,
 }
+
+/// So many times, and one that the server was killed with is left to its user. It may be what kills
+/// it, and each time costs what the agent does until then.
+const MOST_KILLED: u64 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,11 +71,6 @@ pub(crate) struct Keeper {
 /// Whether it goes on by itself once its user has answered.
 pub(super) fn asks(why: Option<&Why>) -> bool {
     why.is_some_and(|w| matches!(w.kind, WhyKind::Question | WhyKind::Permission))
-}
-
-/// Whether its agent is at something, be it that it waits for an answer.
-pub(super) fn at_work(i: &Intent) -> bool {
-    i.stage == Stage::Working || i.stage == Stage::NeedsYou && asks(i.why.as_ref())
 }
 
 /// Puts a file aside, under a name that is free and says why.
@@ -134,9 +137,27 @@ impl Keeper {
             }
         }
         kept.all.at_once = kept.all.at_once.max(1);
-        for i in kept.all.intents.iter_mut().filter(|i| at_work(i)) {
+        let killed = !std::mem::take(&mut kept.ended);
+        for i in kept.all.intents.iter_mut().filter(|i| i.at_work()) {
             // Its session ended with the server. It is taken up again in its turn.
             (i.stage, i.why) = (Stage::Open, None);
+            if !killed {
+                continue;
+            }
+            let times = kept.killed.entry(i.id.clone()).or_default();
+            *times += 1;
+            if *times >= MOST_KILLED {
+                kept.killed.remove(&i.id);
+                i.stage = Stage::NeedsYou;
+                i.why = Some(Why {
+                    kind: WhyKind::Failed,
+                    text: format!(
+                        "The server was killed {MOST_KILLED} times while this was at work. See what it did last before you start it again."
+                    ),
+                    at: now_ms(),
+                    ..Why::default()
+                });
+            }
         }
         let mut k = Self {
             home: home.to_owned(),
@@ -191,6 +212,9 @@ impl Keeper {
     }
 
     pub fn set(&mut self, id: &str, stage: Stage, why: Option<Why>) {
+        if stage != Stage::Working && !asks(why.as_ref()) {
+            self.kept.killed.remove(id);
+        }
         // What can't be written is in memory still, and is tried again with the next change.
         let _ = self.change(|t| {
             if let Some(i) = t.get_mut(id) {
@@ -198,6 +222,15 @@ impl Keeper {
             }
             Ok(())
         });
+    }
+
+    /// The server ends as it should, so nothing that is at work can be why.
+    pub fn ends(&mut self) {
+        if self.all().intents.iter().any(Intent::at_work) {
+            self.kept.ended = true;
+            self.kept.killed.clear();
+            let _ = self.save();
+        }
     }
 
     fn save(&mut self) -> Result<(), String> {
@@ -321,4 +354,52 @@ fn plain(home: &Path, id: &str) -> Option<Intent> {
         id: id.to_owned(),
         ..Intent::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cheaphand_core::write_session;
+    use cheaphand_protocol::NewIntent;
+
+    use super::*;
+
+    #[test]
+    fn one_that_the_server_is_killed_with_again_and_again_waits_for_its_user() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        let id = write_session(home, "Job", Path::new("/w"), "").unwrap();
+        let load = || Keeper::load(home, Env::default());
+        let stage = |k: &Keeper| k.all().get(&id).unwrap().stage;
+        let new = NewIntent {
+            title: "Job".into(),
+            text: "It works".into(),
+            ..NewIntent::default()
+        };
+        load().change(|t| t.add(&id, new, 1)).unwrap();
+        let begin = |k: &mut Keeper| k.set(&id, Stage::Working, None);
+
+        // Nobody minds how often a server ends as it should.
+        for _ in 0..4 {
+            let mut k = load();
+            assert_eq!(stage(&k), Stage::Open);
+            begin(&mut k);
+            k.ends();
+        }
+        for _ in 0..2 {
+            let mut k = load();
+            assert_eq!(stage(&k), Stage::Open);
+            begin(&mut k);
+        }
+        // What it asks is no way on: it would ask the same again.
+        let ask = Why {
+            kind: WhyKind::Permission,
+            ..Why::default()
+        };
+        load().set(&id, Stage::NeedsYou, Some(ask));
+        let k = load();
+        let i = k.all().get(&id).unwrap();
+        let why = i.why.as_ref().unwrap();
+        assert_eq!((i.stage, why.kind), (Stage::NeedsYou, WhyKind::Failed));
+        assert!(why.text.contains("killed 3 times"), "{}", why.text);
+    }
 }

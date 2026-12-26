@@ -60,6 +60,22 @@ fn nothing_starts_in_a_draft_however_deep() {
 }
 
 #[test]
+fn nothing_goes_on_under_one_that_was_taken_back() {
+    let mut t = tree("shop\n  pay\n    card\n  mail\nsite\n");
+    for id in ["card", "mail", "site"] {
+        t.get_mut(id).unwrap().stage = Stage::Working;
+    }
+    let stage = |t: &Intents, id: &str| t.get(id).unwrap().stage;
+    act(&mut t, "pay", IntentChange::Draft);
+    assert_eq!(stage(&t, "card"), Stage::Open);
+    assert_eq!((t.working(), stage(&t, "mail")), (2, Stage::Working));
+    act(&mut t, "shop", IntentChange::Draft);
+    assert_eq!(stage(&t, "mail"), Stage::Open);
+    put(&mut t, "site", "shop", "").unwrap();
+    assert_eq!((t.working(), next(&t)), (0, None));
+}
+
+#[test]
 fn a_session_without_one_holds_nothing_back() {
     let t = tree("chat~\n  pay\nshop*\n  chat2~\n    mail\n");
     assert_eq!((next(&t), t.ready()), (Some("pay"), 1));

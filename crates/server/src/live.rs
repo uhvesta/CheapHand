@@ -30,6 +30,9 @@ pub(crate) struct Live {
     pub reports: bool,
     /// When a turn began that its user asked for, until that is over.
     pub began: Option<u64>,
+    /// Its user stopped its agent from elsewhere, so that nothing but a message has it go on: what ends
+    /// in the background doesn't.
+    pub halted: bool,
     /// Without it the session ends.
     pub commands: Option<mpsc::UnboundedSender<Command>>,
     log: Vec<Happened>,
@@ -146,6 +149,7 @@ impl Live {
             coming: false,
             written: None,
             wrong: false,
+            halted: false,
             commands: Some(commands),
             log: Vec::new(),
             state: BTreeMap::new(),
@@ -164,6 +168,15 @@ impl Live {
     /// Passes on what a client says. If the session is ending, the client hears of it at the end.
     pub fn give(&mut self, peer: u64, c: Command) {
         let Some(to) = &self.commands else { return };
+        self.halted &= matches!(
+            c,
+            Command::Abort
+                | Command::Kill { .. }
+                | Command::Rename { .. }
+                | Command::Done { .. }
+                | Command::Gone { .. }
+                | Command::TakeBack { .. }
+        );
         if says(&c) {
             if self.said.len() == NEAR {
                 self.said.pop_front();
@@ -175,6 +188,18 @@ impl Live {
         {
             self.late.push((peer, c));
         }
+    }
+
+    /// Stops what its agent does, until somebody has something to say to it.
+    pub fn halt(&mut self) {
+        self.halted = true;
+        self.give(0, Command::Abort);
+    }
+
+    /// Whether it can go once nobody looks at it. What runs in the background doesn't keep one that was
+    /// stopped.
+    pub fn is_through(&self) -> bool {
+        !self.at_work() && (self.halted || !self.tasks)
     }
 
     /// Fills in for the client `who` what only the server knows, and keeps in mind that it is to do
@@ -283,7 +308,7 @@ impl Live {
 
     /// A message is on its way to it.
     pub fn told(&mut self) {
-        self.coming = true;
+        (self.coming, self.halted) = (true, false);
     }
 
     /// What was on its way came to it, and it was no message.

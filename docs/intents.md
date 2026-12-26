@@ -7,7 +7,7 @@ Your sessions are a tree: any session can have others under it. Each can have an
 - An intent says what is to be done, why, and what done means ("Done when").
 - A new one is a **draft**. Once it says what done means you can mark it as **ready**. Nothing starts in a draft, however deep.
 - One that has others with intents under it is done by doing those.
-- They can be moved at any time, and `Draft` takes one back, which stops its agent.
+- They can be moved at any time, and `Draft` takes one back, which stops its agent and those of all under it.
 
 **Finding out.** A session with an intent is a chat like any other. You find out there with its agent what there is to know: it reads, tries and talks things through. Once you know enough, `/intent` has it write the intent. The same agent then does the work, in the same session, so it knows all that was said.
 
@@ -42,7 +42,8 @@ With **Run**, an agent takes the first ready one from the top, then the next one
 - Each intent has a folder of its own under `~/.cheaphand/spaces`, and its agent fetches what it needs there.
 - The agent is told the intent and those above it. It keeps a list of steps, attaches what it makes, and notes work it comes across as a draft behind its own.
 - If a sign-in or credits are missing, or the model's provider is in trouble twice in a row, it pauses by itself and says why.
-- When the server ends, what was at work is taken up again in the same session.
+- When the server ends, what was at work is taken up again in the same session. One that it was killed with three times waits for you instead.
+- What you stop goes on only when you say so. Its commands in the background end with it, unless you have its chat open.
 
 Only you say that an intent is done, or that it isn't yet and what is missing. When all under one is done, you are asked about that one.
 

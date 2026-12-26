@@ -12,7 +12,7 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
-    About, AboutChange, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened,
+    About, AboutChange, Archived, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened,
     OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, VERSION, event_line, fault_line, pull_of,
     read_frame, reply_line, reply_text,
 };
@@ -120,6 +120,8 @@ pub(crate) enum Note {
     Changed,
     /// And this where sessions stand in the tree, or whether they are still there.
     Moved,
+    /// These sessions were put away though something was at work there.
+    PutAway(Vec<String>),
     /// And this what a setting is.
     Set,
     /// A shell of the user's wrote something, or is over.
@@ -282,6 +284,7 @@ pub(crate) async fn run(
     // go of, would wait for an answer, and not every system tells it when the door is taken away.
     drop((listener, port));
     h.stopping = true;
+    h.intents.ends();
     h.live.values_mut().for_each(|l| l.commands = None);
     let until = Instant::now() + GOODBYE;
     while !h.live.is_empty() {
@@ -336,6 +339,7 @@ impl Hub {
                 self.settle_intents();
                 self.announce();
             }
+            Note::PutAway(ids) => self.stop_away(&ids),
             Note::Took { session, any, says } => self.took(&session, any, says),
             Note::Rb(r) => self.heard_rb(r),
             Note::Set => {
@@ -379,6 +383,10 @@ impl Hub {
                     return l.missed(commands);
                 }
                 l.remember(&h);
+                if l.halted && h.agent.is_none() && matches!(h.event, Event::Busy) {
+                    // A command in the background ended, and woke the agent.
+                    l.give(0, Command::Abort);
+                }
                 if let Event::Due { to, id, .. } | Event::TakenBack { to, id, .. } = &h.event {
                     return self.tell_one(&session, *to, *id, &h);
                 }
@@ -624,7 +632,7 @@ impl Hub {
                 let mut all = peers.values();
                 all.any(|p| p.who == who && p.watching.contains(id))
             });
-            if !l.working() && !watched.contains(&id) && !needed.contains(id) {
+            if l.is_through() && !watched.contains(&id) && !needed.contains(id) {
                 l.commands = None;
             }
         }
@@ -1095,13 +1103,26 @@ impl Hub {
             _ => None,
         };
         let sets = matches!(t, Task::Set { .. });
+        let stops = matches!(
+            t,
+            Task::Archive {
+                on: true,
+                force: true,
+                ..
+            }
+        );
         let notes = self.notes.clone();
         tokio::task::spawn_blocking(move || {
             let r = work(&home, &env, t);
             let done = r.is_ok();
+            let away = r.as_ref().ok().filter(|_| stops);
+            let away = away.and_then(|t| serde_json::from_str::<Archived>(t).ok());
             if !id.is_null() {
                 let line = r.map_or_else(|e| fault_line(&id, &e), |t| reply_text(&id, &t));
                 p.send(&line.into());
+            }
+            if let Some(a) = away {
+                let _ = notes.send(Note::PutAway(a.sessions));
             }
             if moves && done {
                 let _ = notes.send(Note::Moved);

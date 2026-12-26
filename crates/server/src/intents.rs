@@ -17,9 +17,9 @@ use cheaphand_core::{
     write_session,
 };
 use cheaphand_protocol::{
-    About, AboutChange, Command, Event, FieldKind, GoalState, Happened, IntentChange, IntentTo,
-    Intents, Laid, NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why, WhyKind,
-    parts_of, title_line,
+    About, AboutChange, Command, Event, FieldKind, GoalState, Happened, Intent, IntentChange,
+    IntentTo, Intents, Laid, NewIntent, RpcError, Stage, Standing, Step, Waiting, Way, Why,
+    WhyKind, parts_of, title_line,
 };
 
 use serde::Deserialize;
@@ -32,7 +32,7 @@ use crate::live::Live;
 use crate::tree;
 
 pub(crate) use keeper::Keeper;
-use keeper::{asks, at_work, parent_of};
+use keeper::{asks, parent_of};
 use words::write_words;
 
 /// What the agent of a session hears first that was made with an intent.
@@ -258,7 +258,7 @@ impl Hub {
         self.known_intent(id)?;
         let t = self.intents.all();
         let Some(i) = t.of(id) else { return Ok(()) };
-        if at_work(i) {
+        if i.at_work() {
             return Err(RpcError::failed("An agent is at it already."));
         }
         if let Some(why) = held(t, id) {
@@ -385,7 +385,7 @@ impl Hub {
     fn change_intent(&mut self, id: &str, c: IntentChange) -> Result<(), RpcError> {
         self.known_intent(id)?;
         let at = |t: &Intents| -> Vec<String> {
-            let on = t.intents.iter().filter(|i| at_work(i));
+            let on = t.intents.iter().filter(|i| i.at_work());
             on.map(|i| i.id.clone()).collect()
         };
         let before = at(self.intents.all());
@@ -409,9 +409,7 @@ impl Hub {
         done.map_err(RpcError::failed)?;
         let after = at(self.intents.all());
         for session in before.iter().filter(|b| !after.contains(b)) {
-            if let Some(l) = self.live.get_mut(session) {
-                l.give(0, Command::Abort);
-            }
+            self.halt(session);
         }
         if agreed {
             tree::through(&self.s.home, id);
@@ -701,13 +699,30 @@ impl Hub {
     }
 
     fn stop_intent(&mut self, id: &str) {
-        if !self.intents.all().of(id).is_some_and(at_work) {
+        if !self.intents.all().of(id).is_some_and(Intent::at_work) {
             return;
         }
         self.stand_still(id, WhyKind::Stopped, BY_HAND.to_owned());
         self.intents.later.retain(|l| l.0 != id);
+        self.halt(id);
+    }
+
+    /// Stops the agent of a session, which nothing but a message has go on.
+    fn halt(&mut self, id: &str) {
         if let Some(l) = self.live.get_mut(id) {
-            l.give(0, Command::Abort);
+            l.halt();
+        }
+    }
+
+    /// These were put away though something is at work there, which their user was asked about.
+    pub(crate) fn stop_away(&mut self, ids: &[String]) {
+        for id in ids {
+            self.stop_intent(id);
+            if self.live.get(id).is_some_and(|l| l.handed.is_some()) {
+                let _ = self.give(0, id, Command::Abort);
+            } else {
+                self.halt(id);
+            }
         }
     }
 
@@ -753,7 +768,7 @@ impl Hub {
     pub(crate) fn take_up_later(&mut self) {
         for (id, says) in std::mem::take(&mut self.intents.later) {
             // Its user may have taken it back meanwhile.
-            if !self.intents.all().of(&id).is_some_and(at_work) {
+            if !self.intents.all().of(&id).is_some_and(Intent::at_work) {
                 continue;
             }
             if let Err(e) = self.take_up(&id, says) {
@@ -958,7 +973,7 @@ impl Hub {
             return;
         };
         let (over, waited, draft) = (i.is_over(), asks(i.why.as_ref()), i.draft);
-        let was_at_work = at_work(i);
+        let was_at_work = i.at_work();
         let untouched = i.stage == Stage::Open && i.steps.is_empty();
         let did = i.why.as_ref().filter(|w| w.kind == WhyKind::SaysDone);
         let did = did.map(|w| w.text.clone());

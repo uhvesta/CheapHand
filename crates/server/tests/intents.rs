@@ -855,6 +855,100 @@ async fn stopping_and_failing_leave_it_to_the_user() {
     f.client.stop(true).await.unwrap();
 }
 
+/// Has a command go on in the background until the file `end` is there, and then says something.
+fn left_running() -> Say {
+    let wait = "while ! test -e end; do sleep 0.05; done; echo > ended";
+    call("bash", json!({"command": wait, "background": true}))
+}
+
+#[tokio::test]
+async fn what_runs_in_the_background_has_no_stopped_agent_go_on() {
+    let w = world!(
+        Script::new([])
+            .when(
+                "Title: Watched",
+                [left_running(), bash("sleep 60"), says("I went on.")]
+            )
+            .when("Title: Alone", [left_running(), bash("sleep 60")])
+    );
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let watched = f.ready("Watched", "").await;
+    f.run(true, 2).await;
+    f.until(|t| is(t, &watched, Stage::Working)).await;
+    f.open(&watched).await;
+    let sleeps = |e: &Event| matches!(e, Event::ToolStart { args, .. } if args == "sleep 60");
+    f.event(sleeps).await;
+    f.call("intents.stop", json!({"session": watched}))
+        .await
+        .unwrap();
+    f.over(&watched).await;
+    let home = w.path("home");
+    let cwd = |id: &str| cheaphand_core::load_session(&home, id).unwrap().cwd;
+    std::fs::write(cwd(&watched).join("end"), "").unwrap();
+    f.event(|e| matches!(e, Event::Tasks { list } if list.is_empty()))
+        .await;
+    f.over(&watched).await;
+    let t = f.intents().await;
+    let stopped = (WhyKind::Stopped, "You stopped it.");
+    assert_eq!(why(t.get(&watched).unwrap()), stopped);
+
+    // Where nobody looks on, the command ends with it.
+    let alone = f.ready("Alone", "").await;
+    f.until(|t| is(t, &alone, Stage::Working)).await;
+    while !w.model.asked().iter().any(|r| {
+        let said = r["messages"].to_string();
+        said.contains("Title: Alone") && said.contains("in the background")
+    }) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    f.call("intents.stop", json!({"session": alone}))
+        .await
+        .unwrap();
+    let open = |l: &SessionList| l.sessions.iter().any(|s| s.id == alone && s.open);
+    for _ in 0..500 {
+        if !open(&f.list().await) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!open(&f.list().await), "it stays open for the command");
+    f.client.stop(true).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_is_put_away_at_work_is_stopped() {
+    let w = world!(
+        Script::new([bash("sleep 60"), says("I went on.")])
+            .when("Title: Job", [bash("sleep 60"), says("I went on.")])
+    );
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let job = f.ready("Job", "").await;
+    f.run(true, 1).await;
+    f.until(|t| is(t, &job, Stage::Working)).await;
+    f.open(&job).await;
+    let sleeps = |e: &Event| matches!(e, Event::ToolStart { args, .. } if args == "sleep 60");
+    f.event(sleeps).await;
+    let chat = f.client.open(&in_work(&w)).await.unwrap().session;
+    let go = Command::Prompt {
+        text: "go".into(),
+        queue: false,
+    };
+    f.client.command(&chat, &go).await.unwrap();
+    f.event(sleeps).await;
+    for id in [&job, &chat] {
+        let away = |force: bool| json!({"session": id, "force": force});
+        let a = f.call("session.archive", away(false)).await.unwrap();
+        assert_eq!(a["busy"].as_array().unwrap().len(), 1);
+        f.call("session.archive", away(true)).await.unwrap();
+        f.over(id).await;
+    }
+    let t = f.intents().await;
+    assert_eq!((t.working(), w.model.asked().len()), (0, 2));
+    f.client.stop(true).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_damaged_file_is_said_and_kept() {
     let w = world!(Script::new([]));

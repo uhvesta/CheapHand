@@ -136,6 +136,13 @@ impl Intent {
         self.archived || self.stage == Stage::Done
     }
 
+    /// Whether its agent is at something, be it that it waits for an answer.
+    pub fn at_work(&self) -> bool {
+        let asks = |w: &Why| matches!(w.kind, WhyKind::Question | WhyKind::Permission);
+        self.stage == Stage::Working
+            || self.stage == Stage::NeedsYou && self.why.as_ref().is_some_and(asks)
+    }
+
     /// Nobody can say yet what done means, so that has to be found out first, in its chat.
     pub fn needs_intent(&self) -> bool {
         self.draft && self.text.is_empty() && !self.is_over()
@@ -620,6 +627,13 @@ impl Intents {
         }
         if let Some(i) = self.get_mut(id) {
             i.laid = false;
+        }
+        // Nothing goes on under one that was taken back or is over.
+        let on = self.intents.iter().filter(|i| i.at_work());
+        let held = on.filter(|i| self.held_by(&i.id).is_some());
+        let held: Vec<_> = held.map(|i| i.id.clone()).collect();
+        for i in self.intents.iter_mut().filter(|i| held.contains(&i.id)) {
+            (i.stage, i.why) = (Stage::Open, None);
         }
         self.settle(now);
         Ok(())
