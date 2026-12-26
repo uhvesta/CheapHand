@@ -18,6 +18,8 @@ pub struct Say {
     status: u16,
     /// Tokens it claims to have read.
     tokens: u64,
+    /// How many of them it had in its cache.
+    cached: u64,
     /// Thousandths of an AI credit that it says it cost, as Copilot's do.
     cost: Option<u64>,
     after: Duration,
@@ -61,6 +63,10 @@ impl Say {
 
     pub fn tokens(self, tokens: u64) -> Self {
         Self { tokens, ..self }
+    }
+
+    pub fn cached(self, cached: u64) -> Self {
+        Self { cached, ..self }
     }
 
     /// Says what it cost, in thousandths of an AI credit.
@@ -153,7 +159,7 @@ impl Say {
                 "tool_calls"
             }),
         );
-        let usage = json!({"prompt_tokens": self.tokens, "completion_tokens": 10, "total_tokens": self.tokens + 10});
+        let usage = json!({"prompt_tokens": self.tokens, "completion_tokens": 10, "total_tokens": self.tokens + 10, "prompt_tokens_details": {"cached_tokens": self.cached}});
         let mut last = json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "scripted", "choices": [], "usage": usage});
         if let Some(milli) = self.cost {
             last["copilot_usage"] = json!({"total_nano_aiu": milli * 1_000_000});

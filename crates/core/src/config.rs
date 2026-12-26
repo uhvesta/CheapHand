@@ -90,6 +90,11 @@ pub fn own_env() -> Env {
 /// When a file was changed last, and which it was.
 pub type Stamp = (u64, u64, i64, i64);
 
+pub(crate) fn stamp_of(file: &Path) -> Option<Stamp> {
+    let m = fs::metadata(file).ok()?;
+    Some((m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+}
+
 /// The settings could not be read; `why` says what to fix.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -117,6 +122,8 @@ pub struct Config {
     pub goal_turns: u64,
     /// How many AI credits autopilot or a goal may use, 0 for no limit.
     pub most_credits: u64,
+    /// Have the provider keep what it cached of a conversation while the session's tools work.
+    pub keep_warm: bool,
     /// The model for plan mode; empty takes the session's.
     pub plan_model: String,
     /// The model that judges commands; empty takes the session's.
@@ -219,8 +226,7 @@ impl Config {
 
     /// What tells the file from one that was changed.
     pub fn stamp(&self) -> Option<Stamp> {
-        let m = fs::metadata(self.path()).ok()?;
-        Some((m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+        stamp_of(&self.path())
     }
 
     /// The settings as they are in the file by now.
@@ -351,6 +357,7 @@ impl Config {
             autopilot_turns: num("autopilot_turns", 0, 10_000),
             goal_turns: num("goal_turns", 0, 10_000),
             most_credits: num("most_credits", 0, 1_000_000),
+            keep_warm: flag("keep_warm"),
             plan_model: named("plan_model"),
             judge_model: named("judge_model"),
             questions: flag("questions"),

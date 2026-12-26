@@ -32,6 +32,12 @@ pub(super) struct Pending {
     guest: bool,
 }
 
+impl Pending {
+    pub fn is_for(&self, call: &str) -> bool {
+        self.call == call
+    }
+}
+
 /// How much of the user's own words a second model gets to see.
 const MOST_SAID: usize = 12;
 /// What a second model can look at whole. Of a longer call the end could say anything.

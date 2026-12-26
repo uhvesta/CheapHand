@@ -1066,6 +1066,7 @@ fn spending() -> Spending {
             agents: took(6, 430, 42_000, 1_800),
             compacting: took(1, 900, 88_000, 1_300),
             checks,
+            ..Parts::default()
         },
         beside: vec![SessionUse {
             how: "side".into(),

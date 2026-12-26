@@ -84,6 +84,33 @@ cargo test --release -p cheaphand --test many -- --nocapture
 SESSIONS=1000 cargo test --release -p cheaphand --test many -- --nocapture many_sessions
 ```
 
+## The prompt cache
+
+What a request costs depends most on how much of it the provider still has. A session's requests all begin with the very words of the one before, also after it rested or was opened again: by itself the Copilot runtime leaves out then what a GPT model thought before, and the cache would be lost with that.
+
+While tools work, [a tiny request](../README.md#keeping-the-cache-warm) keeps it. How long it stays through Copilot, as far as anybody has measured or said:
+
+| Models | It stays | By |
+|---|---|---|
+| Claude | 5 minutes | [Measured in Copilot CLI](https://github.com/github/copilot-cli/issues/5220) in October 2026; [another count](https://github.com/github/copilot-cli/issues/3808) has first losses 4 minutes after a request began and nothing left after 5 and a half. The runtime says 5 minutes too, and may say an hour |
+| GPT-5.6 and later | 30 minutes at least | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), December 2026, and the runtime |
+| MAI | 30 minutes | [What the runtime said](https://github.com/microsoft/copilot-sdk/issues/2934) in November 2026 |
+| Older GPT, Gemini, Grok, Kimi | Not known | |
+
+Each time it is read it stays that long again. GitHub's own pages speak of 24 hours for OpenAI's models and an hour for most others, which none of these measurements found.
+
+What that is worth, by [GitHub's prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing) of December 2026, for a conversation of 100,000 tokens in AI credits:
+
+| Model | To lose it | One request | So many cost the same | Which lasts |
+|---|---|---|---|---|
+| Claude Opus 5.5 | 48 | 2 | 24 | 1 hour 36 |
+| Claude Sonnet 5.5 | 24 | 1 | 24 | 1 hour 36 |
+| Claude Haiku 5.5 | 1.15 | 0.1 | 11 | 44 minutes |
+| GPT-6.2 Sol | 24 | 1 | 24 | 11 hours |
+| GPT-6 Sol | 23 | 2 | 11 | 5 hours |
+
+The answer to such a request comes on top, a few tokens. The copy that it goes out from takes 40 ms to make and is deleted right after, and no timer runs in a session where nothing works. That it finds the cache with a real account isn't tested yet; if it doesn't, the first one is the last, and `/usage` shows what it cost.
+
 ## The desktop app
 
 What it takes to lay the window out and paint it, up to the graphics card, measured on the same machine while it had other work. The limits are in [its tests](../crates/desktop/tests/speed.rs), and hold for a release build on Linux.

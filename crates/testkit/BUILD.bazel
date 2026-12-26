@@ -67,6 +67,20 @@ rust_test(
 )
 
 rust_test(
+    name = "warm",
+    srcs = ["tests/warm.rs"],
+    data = [":sums"],
+    rustc_env = {"CARGO_BIN_EXE_sums": "$(rootpath :sums)"},
+    # The Copilot runtime that these tests need. Without it they pass and do nothing.
+    env_inherit = ["CHEAPHAND_TEST_RUNTIME", "PATH"],
+    deps = all_crate_deps(normal = True, normal_dev = True) + [
+        ":testkit",
+        "//crates/core",
+        "//crates/protocol",
+    ],
+)
+
+rust_test(
     name = "waiting",
     srcs = ["tests/waiting.rs"],
     # The Copilot runtime that these tests need. Without it they pass and do nothing.

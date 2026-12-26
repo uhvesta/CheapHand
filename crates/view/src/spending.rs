@@ -138,6 +138,7 @@ impl Table {
                 ("Sub-agents", s.turn.agents),
                 ("Compacting", s.turn.compacting),
                 ("Checks", s.turn.checks),
+                ("Keeping the cache warm", s.turn.warming),
             ];
             rows.extend(
                 kinds
@@ -158,6 +159,7 @@ impl Table {
         for (name, t) in [
             ("Compacting", &s.session.compacting),
             ("Checks", &s.session.checks),
+            ("Keeping the cache warm", &s.session.warming),
         ] {
             if t.requests > 0 {
                 rows.push(row(name, 0, t));
@@ -304,6 +306,7 @@ mod tests {
             agents,
             compacting: told(3),
             checks: untold(),
+            ..Parts::default()
         };
         let s = Spending {
             turn: Parts {

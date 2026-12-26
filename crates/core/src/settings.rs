@@ -90,6 +90,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("autopilot_turns", Number, "5", &[], "How often autopilot goes on by itself before it stops for you. 0 is no limit."),
     setting("goal_turns", Number, "0", &[], "How many turns a goal may take before it pauses. 0 is no limit."),
     setting("most_credits", Number, "0", &[], "How many AI credits may be used after your last word, with all sub-agents: a message, a goal, or Run for all intents together. Then the agent wraps up and says so. 0 is no limit."),
+    setting("keep_warm", Flag, "true", &[], "Send a tiny request now and then while tools, commands or sub-agents work, so that the model's prompt cache lasts until they are done and the next request needn't pay for the whole conversation again. cache.toml beside this file has the times, by model."),
     setting("plan_model", Text, "", &[], "The model for plan mode; the session's own takes over again to carry the plan out. Empty plans with the session's."),
     setting("side_model", Text, "", &[], "The model that a new side chat begins with, alone or with how hard it thinks, such as NAME high. Empty takes the session's."),
     setting("judge_model", Text, "", &[], "The model that checks commands under auto. Empty takes the session's."),

@@ -260,6 +260,12 @@ const FEW: &[(&str, &[Said])] = &[
                     ("80%", "80%"),
                 ],
             ),
+            (
+                "keep_warm",
+                "Keep the prompt cache warm",
+                "With a tiny request now and then while tools or sub-agents work, so that the next message doesn't pay for all of it again. The times by model go into cache.toml, beside config.json.",
+                &[],
+            ),
         ],
     ),
 ];

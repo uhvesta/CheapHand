@@ -50,6 +50,7 @@ mod transcript;
 mod trust;
 mod turns;
 mod unlisted;
+mod warm;
 mod worktree;
 
 pub use crate::core::{BEGUN, DRAFT, WRITTEN, above_path, aim_path, keep_draft, said_path};

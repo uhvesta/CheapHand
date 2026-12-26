@@ -17,12 +17,13 @@ use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
 use copilot_sdk::tool::ToolHandler;
 use copilot_sdk::types::{
-    CreateSessionInstructionOptions, CreateSessionOptions, ElicitationRequest, ElicitationResult,
-    InfiniteSessionConfig, McpServerConfig, NamedProviderConfig, PermissionRequestData, RequestId,
-    ResumeSessionOptions, SessionEventOptions, SessionHookOptions, SessionId,
-    SessionInferenceOptions, SessionInteractionOptions, SessionMcpOptions,
-    SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig,
-    ToolBinaryResult, ToolInvocation, ToolResultExpanded, ToolSearchConfig,
+    CreateSessionInstructionOptions, CreateSessionOptions, DeferMode, ElicitationRequest,
+    ElicitationResult, InfiniteSessionConfig, McpServerConfig, NamedProviderConfig,
+    PermissionRequestData, RequestId, ResumeSessionOptions, SessionEventOptions,
+    SessionHookOptions, SessionId, SessionInferenceOptions, SessionInteractionOptions,
+    SessionMcpOptions, SessionPermissionOptions, SessionStateOptions, SessionToolOptions,
+    SystemMessageConfig, Tool, ToolBinaryResult, ToolInvocation, ToolNamespace, ToolResultExpanded,
+    ToolSearchConfig,
 };
 use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
 use serde_json::{Map, Value, json};
@@ -50,6 +51,10 @@ const GOODBYE: Duration = Duration::from_secs(3);
 const SETTLED: Duration = Duration::from_secs(60);
 /// How long after its last word its end may come.
 const LAST_BREATH: Duration = Duration::from_secs(1);
+/// Whether the runtime leaves out what a model of OpenAI's thought before a session was opened again.
+/// The conversation then isn't the one that the provider has cached, and is paid for in full. Where
+/// the provider won't take it any more, the runtime leaves it out by itself and asks once more.
+const STRIPS: &str = "COPILOT_STRIP_REASONING_ON_RESUME";
 /// With more tools than this the model gets those of MCP servers by their names only, and a tool
 /// to look their schemas up with. Below it the look-up would cost more than it spares.
 const MANY_TOOLS: u32 = 20;
@@ -225,6 +230,7 @@ impl Runtime {
             .env_clear()
             .envs(env)
             .envs(temp.as_ref().map(|t| ("TMPDIR", &t.0)))
+            .envs((!env.contains_key(STRIPS)).then_some((STRIPS, "false")))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(log.map_or_else(Stdio::null, Stdio::from))
@@ -480,6 +486,8 @@ pub(crate) struct SessionSetup {
     /// The provider's models take pictures.
     pub vision: bool,
     pub compact: Option<InfiniteSessionConfig>,
+    /// All tools as another session has them, whose MCP servers this one does without.
+    pub as_there: Vec<Value>,
 }
 
 /// What the runtime is told of a model it doesn't know.
@@ -523,7 +531,41 @@ pub(crate) enum CantOpen {
     Setup(String),
 }
 
+/// The tools `own` and those of MCP servers, as the runtime names them to the model in the session that
+/// `there` is of: what goes to the model is the same to the letter.
+fn in_their_order(mut own: Vec<Tool>, there: &[Value]) -> Vec<Tool> {
+    let one = |t: &Value| {
+        if let Some(at) = own.iter().position(|o| o.name == t.text("name")) {
+            return Some(own.swap_remove(at));
+        }
+        let server = Some(t.text("mcpServerName")).filter(|s| !s.is_empty())?;
+        let schema = match t.at("input_schema") {
+            Value::Null => json!({"type": "object", "properties": {}}),
+            s => s.clone(),
+        };
+        let mut o = Tool::new(t.text("name"))
+            .with_description(t.text("description"))
+            .with_parameters(schema)
+            .with_overrides_built_in_tool(true)
+            .with_defer(DeferMode::Never);
+        if t.flag("deferLoading") {
+            // Some models get those of a server together.
+            let about = format!("MCP server \"{server}\".");
+            o = o.with_defer(DeferMode::Auto);
+            o.namespace = Some(ToolNamespace::new(server).with_description(about));
+        }
+        Some(o)
+    };
+    there.iter().filter_map(one).collect()
+}
+
 impl SessionSetup {
+    /// A session that names the tools of MCP servers to the model and doesn't start them.
+    pub fn stands_in(&mut self, there: Vec<Value>) {
+        self.as_there = there;
+        self.mcp.clear();
+    }
+
     /// Whether the runtime has the tools that the profile wants of it. It would leave out others
     /// without a word.
     async fn look_for_tools(&self, client: &Client) -> Result<(), CantOpen> {
@@ -554,15 +596,17 @@ impl SessionSetup {
             session: self.id.clone(),
             to,
         });
-        let tools: Vec<_> = self
-            .tools
-            .declared(self.timeout)
+        let mut tools = self.tools.declared(self.timeout);
+        if !self.as_there.is_empty() {
+            tools = in_their_order(tools, &self.as_there);
+        }
+        let tools: Vec<_> = tools
             .into_iter()
             .map(|t| t.with_handler(asks.clone()))
             .collect();
         let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
         allowed.extend(self.tools.builtins().map(|b| format!("builtin:{b}")));
-        let search = !self.mcp.is_empty();
+        let search = !self.mcp.is_empty() || !self.as_there.is_empty();
         if search {
             allowed.push("builtin:tool_search_tool".to_owned());
         }

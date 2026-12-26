@@ -246,6 +246,7 @@ fn what_was_used() {
                     untold: 1,
                     ..took(2, 20, 2_100, 12)
                 },
+                ..Parts::default()
             },
             beside: vec![SessionUse {
                 how: "side".into(),

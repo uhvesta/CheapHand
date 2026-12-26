@@ -1,5 +1,5 @@
 {
-  "checksum": "9a65952f4b89319f8ce8721c8fb3b40c4102b35813800631732fc52861ca6039",
+  "checksum": "1f40382cfc2360d3bbfac9b8fffa3db443bcb6b82ceb089544c250c0563b0198",
   "crates": {
     "accesskit 0.24.1": {
       "common_attrs": {
@@ -2421,6 +2421,7 @@
           {"id": "similar 3.3.0", "target": "similar"},
           {"id": "thiserror 2.0.24", "target": "thiserror"},
           {"id": "tokio 1.55.0", "target": "tokio"},
+          {"id": "toml 1.2.3+spec-1.1.0", "target": "toml"},
           {"id": "uuid 1.30.0", "target": "uuid"}
         ],
         "deps_dev": [
@@ -24050,6 +24051,7 @@
     "terminal-colorsaurus 1.0.3",
     "thiserror 2.0.24",
     "tokio 1.55.0",
+    "toml 1.2.3+spec-1.1.0",
     "unicode-segmentation 1.14.0",
     "unicode-width 0.2.3",
     "uuid 1.30.0",
@@ -24061,8 +24063,8 @@
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
     "cargo_lock": "sha256:b237006bf025f300eb472893aee64cdb1d0c20d1471ff4db91e46a3117b04d8c",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "manifests": "sha256:2a44eb3b5592d1a35d2052bfd1b0412cda1daf5865ac5a516639fd21a38363e9",
-    "resolution": "sha256:6cc19de9ce1f25e15e6bdd7d59946dff782f8bdf8cdcf4a1e3209e817cd9a5fc",
+    "manifests": "sha256:56a4917c74b67144bdb4ebae1eddd3480f021a6415392c06d5e3a4be4b2a3c39",
+    "resolution": "sha256:7953c10e63fd9c277bcb3f0acae7531e5ce392ba845cd44274f8737f575400d2",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:9d38f8e0150d6d4a717fa55d3cc3a78c701902aa5583163b1644228c3b146805",
     "rustc_release": "1.100.1",

@@ -28,6 +28,11 @@ pub(super) struct Question {
 }
 
 impl Question {
+    /// Whether this call waits for the answer. An MCP server that asks doesn't say for which.
+    pub fn holds(&self, call: &str) -> bool {
+        self.id == call || !self.server.is_empty()
+    }
+
     fn event(&self) -> Event {
         Event::Question {
             id: self.id.clone(),

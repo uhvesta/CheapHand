@@ -67,6 +67,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | A provider of your own | Yes | `provider`: what speaks like OpenAI, Azure or Anthropic, through the runtime |
 | Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, `model` of a named agent, or name one when you ask for a sub-agent |
 | Credits and quota | Yes | The session's in the bottom line and each turn's at its end, which `show_credits` turns off; `/usage`, by turn, model, sub-agent and side chat; `most_credits` limits what each message, goal or Run may use |
+| Keeping the prompt cache during long tools | Yes | `keep_warm`, with the times by model in [cache.toml](../README.md#keeping-the-cache-warm) |
 | Changing the model when one is overloaded, second opinions, fused models | No | The runtime tries again. `/model` is a word away |
 
 ## What you can add

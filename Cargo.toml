@@ -45,6 +45,7 @@ tca-rust = { git = "https://github.com/uhvesta/tca-rs", rev = "555fa8622ec806aab
 tempfile = "3"
 terminal-colorsaurus = "1.0"
 thiserror = "2.0.21"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 unicode-segmentation = "1.14"
 unicode-width = "0.2.2"

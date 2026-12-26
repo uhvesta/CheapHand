@@ -830,6 +830,25 @@ impl Core {
         self.all_points().iter().any(|p| p.id == id)
     }
 
+    /// The tool calls that aren't done and don't wait for the user.
+    pub fn calls_at_work(&self) -> impl Iterator<Item = &String> {
+        let asks = |c: &String| {
+            self.pending.iter().any(|p| p.is_for(c)) || self.questions.iter().any(|q| q.holds(c))
+        };
+        self.open_calls.iter().filter(move |c| !asks(c))
+    }
+
+    /// It waits for the user, and for nothing else.
+    pub fn asks(&self) -> bool {
+        let waits = !self.pending.is_empty() || !self.questions.is_empty();
+        waits && self.calls_at_work().next().is_none()
+    }
+
+    /// Another conversation goes in, or a summary of it.
+    pub fn is_moving(&self) -> bool {
+        self.stage != Stage::None || self.moving.is_some() || self.compacting
+    }
+
     pub fn has_tasks(&self) -> bool {
         !self.tasks.is_empty()
     }

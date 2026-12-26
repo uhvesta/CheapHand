@@ -117,6 +117,7 @@ impl Engine {
     /// Nothing is at work here that the runtime has a part in.
     fn is_idle(&self) -> bool {
         self.rests.asked == 0
+            && !self.warmth.under_way
             && !self.rests.placing
             && self.rests.waking.is_empty()
             && self.core.is_idle()
@@ -157,6 +158,7 @@ impl Engine {
         let Some(lease) = self.runtime.take() else {
             return;
         };
+        self.warmth.setup = None;
         let open: Vec<(String, Box<Session>)> = self.sessions.drain().collect();
         self.rests.away.extend(open.iter().map(|o| o.0.clone()));
         let until = Instant::now() + GOODBYE;
@@ -228,6 +230,10 @@ impl Engine {
     pub(super) async fn is_awake(&mut self, who: String, r: Result<Box<Session>, CantOpen>) {
         self.rests.forget(&who);
         let theirs: Vec<_> = { self.rests.calls.extract_if(.., |c| c.0 == who) }.collect();
+        if who == self.core.session {
+            // One that waited for this goes out now.
+            self.warmth.waits = false;
+        }
         let why = match r {
             Ok(s) => {
                 self.sessions.insert(who.clone(), s);

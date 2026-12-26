@@ -8,6 +8,7 @@ mod named;
 mod others;
 mod resting;
 mod subs;
+mod warming;
 mod writes;
 
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,7 @@ use self::handed::{LAST_STEP, makers, record_of};
 use self::jobs::Running;
 use self::resting::Rests;
 use self::subs::Sub;
+use self::warming::Warmed;
 use self::writes::Writes;
 use crate::between::{Bounds, Want, Word};
 use crate::config::{Config, Env, Stamp, expand_home, make_home};
@@ -72,6 +74,7 @@ use crate::store::{
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
 use crate::unlisted::keep_out;
+use crate::warm::Warmth;
 
 /// How long a new session waits for Copilot's list of models.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -213,6 +216,7 @@ enum Inbox {
         work: u64,
         result: Result<Outcome, SnapError>,
     },
+    Warmed(Box<Warmed>),
     /// Copying the files takes too long for commands to wait.
     Late {
         turn: usize,
@@ -264,6 +268,7 @@ struct Engine {
     /// `None` while the session rests.
     runtime: Option<Lease>,
     rests: Rests,
+    warmth: Warmth,
     /// What every session on this runtime has.
     provider: Option<NamedProviderConfig>,
     mcp: Map<String, Value>,
@@ -726,6 +731,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             runtimes,
             runtime,
             rests,
+            warmth: Warmth::default(),
             provider,
             mcp: kit.mcp.clone(),
             // It may have changed since it was read.
@@ -821,6 +827,7 @@ impl Engine {
                 .map(|ms| self.from + Duration::from_millis(ms));
             let pieces = self.writes.due();
             let rests = self.rests_at();
+            let warms = self.warms_at();
             let mut rested = false;
             tokio::select! {
                 biased;
@@ -855,6 +862,7 @@ impl Engine {
                         break;
                     }
                 }
+                () = tokio::time::sleep_until(warms.unwrap_or(self.from)), if warms.is_some() => self.keep_warm().await,
                 () = tokio::time::sleep_until(rests.unwrap_or(self.from)), if rests.is_some() => {
                     self.rest_if_idle().await;
                     rested = true;
@@ -957,6 +965,12 @@ impl Engine {
                 if self.writing(&who, &event) {
                     return;
                 }
+                if who == self.core.session {
+                    let (kind, own) = (event.event_type.as_str(), self.provider.is_some());
+                    let now = self.now();
+                    self.warmth
+                        .heard(kind, &event.id, &event.data, own, now, now_ms());
+                }
                 self.with(&who, |c, now, fx| {
                     c.event(&event.event_type, &event.id, &event.data, now, fx)
                 })
@@ -996,6 +1010,7 @@ impl Engine {
                 .await;
                 self.with(&who, |c, _, fx| c.judged(&id, verdict, fx)).await
             }
+            Inbox::Warmed(w) => self.warmed(*w).await,
             Inbox::News { job, news } => self.job_news(job, news).await,
             Inbox::Copied { work, result } => self.copied(work, result).await,
             Inbox::Late { turn } => {
@@ -1193,9 +1208,12 @@ impl Engine {
             .await;
     }
 
-    /// Goes by what the settings say of MCP servers and of credits by now. Another session may have changed them, or
-    /// `cheaphand mcp`, or the user in the file.
+    /// Goes by what the settings say by now of MCP servers, of credits and of the cache. Another
+    /// session may have changed them, or `cheaphand mcp`, or the user in the file.
     async fn look_at_servers(&mut self) {
+        if let Some(why) = self.warmth.look(&self.c.home) {
+            self.tell(Event::Note { text: why });
+        }
         let now = self.c.stamp();
         if now == self.settings {
             return;
@@ -1205,6 +1223,7 @@ impl Engine {
             return;
         };
         self.settings = now;
+        self.warmth.on = c.keep_warm;
         if !self.own_limit {
             self.core.opts.most_credits = c.most_credits;
         }
@@ -1615,12 +1634,15 @@ impl Engine {
             provider: self.provider.clone(),
             vision: o.vision,
             compact: Some(compaction(&self.c)),
+            as_there: Vec::new(),
         };
+        let opened = setup.clone();
         // The runtime writes a session down with its first message, and knows of none before. Where
         // more was said it can't go on without that.
         let resume = core.resuming() || wakes && (core.is_begun() || self.is_written(who));
         self.rests.opens(who, resume);
         if who == self.core.session {
+            self.warmth.setup = Some(opened);
             self.core.servers.begin(names.into_iter());
         }
         let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());

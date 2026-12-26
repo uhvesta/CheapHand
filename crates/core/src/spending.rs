@@ -26,6 +26,8 @@ pub(crate) enum For {
     Talk,
     Compacting,
     Checks,
+    /// Keeping the conversation in the provider's cache.
+    Warming,
     /// The sub-agent that this call started, and the call of the one above it.
     Agent {
         call: String,
@@ -146,6 +148,7 @@ impl Ledger {
                 For::Talk => &mut p.talk,
                 For::Compacting => &mut p.compacting,
                 For::Checks => &mut p.checks,
+                For::Warming => &mut p.warming,
                 For::Agent { .. } => &mut p.agents,
             } += c.used;
         }

@@ -217,11 +217,37 @@ A rewind doesn't cover files Git ignores, repositories inside the project, files
 
 ## What it used
 
-`/usage` shows the AI credits and tokens of your last message, of the whole session, and of each model. Sub-agents stand under the one that started them, and what went into summaries, into checks of commands and goals, and into the side and intent chats has lines of its own. The sessions under this one in the tree count for themselves, so they stand below as one sum that isn't in the total. After that comes what your account has used, where Copilot says so.
+`/usage` shows the AI credits and tokens of your last message, of the whole session, and of each model. Sub-agents stand under the one that started them, and what went into summaries, into checks of commands and goals, into keeping the cache, and into the side and intent chats has lines of its own. The sessions under this one in the tree count for themselves, so they stand below as one sum that isn't in the total. After that comes what your account has used, where Copilot says so.
 
 Credits are only what Copilot told with each answer. Where it tells nothing, the line says `untold`, a sum with such a part has a `+` behind it, and nothing is guessed. A provider of your own has tokens and no credits.
 
 The numbers stay with the session. What was used before a rewind stays in them, since it was used, and a fork begins at nothing. The bottom line has the sum of the session, such as `1.84 credits`, and each turn ends with its own; where Copilot tells no cost they show the tokens in and out instead, and `1.84+ credits` means that some requests had none told. `"show_credits": false` hides both. The desktop app then shows a turn's when you point at its end. `cheaphand -p --output json` has all of it in `spending`.
+
+## Keeping the cache warm
+
+A provider keeps what it has read of a conversation for some minutes, and takes a tenth or less for reading it again. When a command or a sub-agent works for longer than that, the next request pays for the whole conversation anew. So while something works and the model waits, CheapHand sends a tiny request shortly before the time is up, and the cache stays. It goes out from a copy of the session, so the conversation and what the model sees later are as they were.
+
+None goes out while nothing works or only a question waits for you, where Copilot doesn't tell a cost by tokens, once your credit limit is reached, or for a model that nobody knows a time of. They stop once they have cost as much as the cache is worth, so a command that hangs over night costs no more than losing it once. If one finds no cache, it is the last. `/usage` has them as "Keeping the cache warm".
+
+`keep_warm` in the settings turns it off and on, also while a command runs. The times are in `~/.cheaphand/cache.toml`, which you make if you want others. All of it is optional, and a change holds from the next request to the model on:
+
+```toml
+before = "1m"        # how long before the end one goes out; else a fifth of the time, at most 2m
+most = 20            # how many in a row; else until they cost what the cache is worth
+min_tokens = 10000   # none for a smaller conversation; else 4096
+
+[models."claude-*"]  # * stands for any text, and the name that says most of the model wins
+lasts = "5m"         # how long the provider keeps it
+before = "75s"
+
+[models."gemini-*"]  # nothing is known of these, so none goes out until you say how long
+lasts = "10m"
+
+[models."gpt-6-luna"]
+on = false
+```
+
+Without the file it goes by what the Copilot runtime says with each answer, and otherwise by [what is known](docs/performance.md#the-prompt-cache): 5 minutes for Claude, 30 for GPT-5.6 and later and for MAI.
 
 ## Notifications
 
@@ -370,6 +396,7 @@ They are in `~/.cheaphand/config.json`, all optional. Lines you add yourself sta
 ```
 
 - `NAME:long` as the model means its long context, for one that has it. It costs more; `/model` shows how much it holds.
+- `keep_warm` `false` lets the prompt cache go while tools work, and `cache.toml` in the same folder has [its times](#keeping-the-cache-warm).
 - `paste_pill` is how many lines a pasted text may have before it shows as [one pill](#long-pastes).
 - `theme` is `auto`, `dark` or `light`. In the terminal CheapHand has a background of its own, a dark blue grey or white; `background` `terminal` leaves the one that your terminal has, and `NO_COLOR` leaves out all colors.
 - `editor_mode` `vim` gives the message box Vim's keys, `colorblind` replaces green and red with blue and orange, `show_credits` `false` hides [what the session and each turn took](#what-it-used), and `status_command` shows a line of your own at the bottom.

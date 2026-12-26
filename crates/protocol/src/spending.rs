@@ -61,6 +61,9 @@ pub struct Parts {
     /// The second model that looks at commands, and what asks whether a goal is met.
     #[serde(skip_serializing_if = "Tally::is_empty")]
     pub checks: Tally,
+    /// What kept the conversation in the provider's cache while tools worked.
+    #[serde(skip_serializing_if = "Tally::is_empty")]
+    pub warming: Tally,
 }
 
 impl Parts {
@@ -69,6 +72,7 @@ impl Parts {
         t += self.agents;
         t += self.compacting;
         t += self.checks;
+        t += self.warming;
         t
     }
 }

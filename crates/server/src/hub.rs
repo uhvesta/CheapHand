@@ -146,6 +146,7 @@ pub(crate) struct Hub {
     servers_off: Option<ServersOff>,
     /// How many AI credits may be used after the user's last word, by what they were told of last.
     pub(crate) most_credits: u64,
+    keep_warm: bool,
     pub(crate) peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
@@ -221,6 +222,7 @@ pub(crate) async fn run(
     env.insert("CHEAPHAND_HOME".to_owned(), s.home.display().to_string());
     let settings = Config::load(&env).ok();
     let most_credits = settings.as_ref().map_or(0, |c| c.most_credits);
+    let keep_warm = settings.as_ref().is_some_and(|c| c.keep_warm);
     let servers_off = settings.map(|c| c.servers_off);
     let rests = rests_after(&env);
     let mut h = Hub {
@@ -232,6 +234,7 @@ pub(crate) async fn run(
         tidies: false,
         servers_off,
         most_credits,
+        keep_warm,
         env,
         s,
         peers: HashMap::new(),
@@ -618,9 +621,9 @@ impl Hub {
         }
     }
 
-    /// Has every open session look which MCP servers the user turned off, if that isn't what it was. They
-    /// do so by themselves before each request to the model, and one that is only looked at would keep
-    /// them running.
+    /// Has every open session look which MCP servers the user turned off, how many credits it may use
+    /// and whether it keeps the cache warm, if that isn't what it was. They do so by themselves before
+    /// each request to the model, and one that is only looked at would keep the servers running.
     pub(crate) fn look_at_servers(&mut self) {
         if self.live.is_empty() {
             return;
@@ -629,11 +632,15 @@ impl Hub {
             return;
         };
         let most = std::mem::replace(&mut self.most_credits, c.most_credits);
+        let warm = std::mem::replace(&mut self.keep_warm, c.keep_warm);
         if self.live.is_empty() {
             return;
         }
         let before = self.servers_off.replace(c.servers_off.clone());
-        if before.is_none_or(|b| b == c.servers_off) && most == c.most_credits {
+        if before.is_none_or(|b| b == c.servers_off)
+            && most == c.most_credits
+            && warm == c.keep_warm
+        {
             return;
         }
         for l in self.live.values() {
