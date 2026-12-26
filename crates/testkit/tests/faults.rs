@@ -160,6 +160,36 @@ async fn a_rate_limit_that_lasts() {
 }
 
 #[tokio::test]
+async fn a_second_try_says_what_was_wrong_with_the_first() {
+    let w = world!(Script::new([
+        Say::fails(529, "Overloaded"),
+        says("The fence is green")
+    ]));
+    let mut s = w.open().await;
+    s.turn("Paint the fence").await;
+    assert_eq!(answers(&s), ["The fence is green"]);
+    assert!(
+        s.told()
+            .contains("The model is overloaded (529). Trying again…"),
+        "{}",
+        s.told()
+    );
+}
+
+#[tokio::test]
+async fn a_message_to_the_turn_at_work_is_heard_at_its_next_step() {
+    let w = world!(Script::new([bash("sleep 1"), says("Quickly then")]));
+    let mut s = w.open().await;
+    s.say("Paint the fence");
+    s.until(|e| matches!(e, Event::ToolStart { .. })).await;
+    s.say("be quick");
+    s.until(|e| matches!(e, Event::Heard)).await;
+    s.idle().await;
+    let heard = s.seen.iter().filter(|h| h.event == Event::Heard);
+    assert_eq!(heard.count(), 1);
+}
+
+#[tokio::test]
 async fn what_was_cut_off_is_not_said_twice() {
     let w = world!(Script::new([long().cut_after(20), says("The whole of it")]));
     let mut s = w.open().await;

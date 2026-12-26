@@ -148,6 +148,11 @@ impl Call {
         } else {
             String::new()
         };
+        if self.tool == "ask" {
+            // What the model was told. The reader knows who answered, and how long they took.
+            let said = self.output.strip_prefix("The user answered: ");
+            return (said.unwrap_or(&self.output), String::new());
+        }
         if !(self.is_shell() || self.is_agent()) {
             let failed =
                 took.is_empty() && self.state == CallState::Failed && self.output.trim().is_empty();
@@ -264,6 +269,8 @@ pub struct Entry {
     pub(crate) apart: bool,
     /// The parts of a message that a long text was pasted into, where that stands folded.
     pub(crate) parts: Vec<Part>,
+    /// A message for the turn at work that the model hasn't read yet.
+    pub waits: bool,
     /// What the turn took that ends here.
     pub cost: Option<Tally>,
     pub body: Body,

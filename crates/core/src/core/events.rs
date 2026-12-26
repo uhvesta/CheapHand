@@ -1,5 +1,7 @@
 //! What the runtime says happens in the session.
 
+use std::path::{Path, PathBuf};
+
 use cheaphand_protocol::{Event, McpServer, Point, Way};
 use serde_json::{Value, json};
 
@@ -183,6 +185,7 @@ fn plain(message: &str, status: u64) -> String {
         "reading a body",
         "error sending request",
         "connection closed",
+        "missing finish_reason",
     ];
     if status == 0 && broke.iter().any(|b| last.contains(b)) {
         return "The connection to the model broke off.".to_owned();
@@ -192,6 +195,10 @@ fn plain(message: &str, status: u64) -> String {
     }
     if last.contains("No space left") {
         return "The disk is full, so the conversation can't be kept. Make room on it.".to_owned();
+    }
+    if last.starts_with("Failed to persist") {
+        let why = last.rsplit(": ").next().unwrap_or_default();
+        return format!("The conversation can't be kept: {why}");
     }
     let lines: Vec<_> = last
         .lines()
@@ -217,6 +224,26 @@ fn plain(message: &str, status: u64) -> String {
         }
         _ if text.is_empty() => "The model failed.".to_owned(),
         _ => text.to_owned(),
+    }
+}
+
+/// Where the runtime couldn't write the conversation, and why.
+fn unkept(message: &str) -> Option<(PathBuf, String)> {
+    let (_, at) = message.split_once("JSONL file ")?;
+    let file = Path::new(at.split(": ").next()?);
+    Some((file.parent()?.to_owned(), plain(message, 0)))
+}
+
+/// Why the model is asked once more.
+fn again_since(reason: &str, (status, broke): &(u64, String)) -> String {
+    match (status, broke.as_str()) {
+        (429, _) => "The model is over its rate limit for now".to_owned(),
+        _ if reason == "rate_limit" => "The model is over its rate limit for now".to_owned(),
+        (503 | 529, _) => format!("The model is overloaded ({status})"),
+        (500.., _) => format!("The model's provider has trouble ({status})"),
+        (_, "timeout") => "The model took too long".to_owned(),
+        (_, "dns" | "tls" | "connection_reset") => "The connection to the model broke".to_owned(),
+        _ => "The model didn't answer".to_owned(),
     }
 }
 
@@ -419,6 +446,7 @@ impl Core {
                     return fx.events.push(pill);
                 }
                 let text = said(data.text("content"));
+                self.unfinished |= !text.is_empty();
                 if let Some((title, text)) = crate::between::read_from_other(&text) {
                     fx.events.push(Event::Told {
                         from: String::new(),
@@ -453,7 +481,16 @@ impl Core {
                     None => tool_start(data),
                 });
             }
-            _ => show(kind, data, fx),
+            _ => {
+                match kind {
+                    "assistant.message" => {
+                        self.unfinished = !data.list("toolRequests").is_empty();
+                    }
+                    "abort" => self.unfinished = false,
+                    _ => {}
+                }
+                show(kind, data, fx)
+            }
         }
     }
 
@@ -485,6 +522,17 @@ impl Core {
             fold(&mut self.items, kind, data);
         }
         match kind {
+            "user.message" => {
+                let text = data.text("content");
+                let before = self.steered.len();
+                self.steered.retain(|p| !text.contains(p.as_str()));
+                let read = before - self.steered.len();
+                fx.events.extend((0..read).map(|_| Event::Heard));
+            }
+            "model.call_failure" => {
+                let broke = data.text("transportErrorKind").to_owned();
+                self.failing = (data.num("statusCode"), broke);
+            }
             "assistant.turn_start" => {
                 self.begin(now, fx);
                 self.running = true;
@@ -519,7 +567,15 @@ impl Core {
                 self.limit = data.num("tokenLimit");
                 self.push_usage(fx);
             }
-            "session.idle" => self.turn_over(data.flag("aborted"), now, fx),
+            // One that ended for a failure wasn't stopped by the user.
+            "session.idle" => {
+                let steered = std::mem::take(&mut self.steered);
+                if data.flag("aborted") {
+                    self.not_heard(steered, fx);
+                }
+                let stopped = data.flag("aborted") && (self.stopping || !self.failed);
+                self.turn_over(stopped, now, fx)
+            }
             "session.title_changed"
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
@@ -533,7 +589,16 @@ impl Core {
                 self.writing = false;
                 let (text, way) = explain(data, &self.opts);
                 fx.failed(text, way);
+                // The runtime would leave the turn hanging, and all that is said to it after that.
+                if data.text("errorType") == "persistence" {
+                    self.unkept = unkept(data.text("message"));
+                    if self.running && !self.stopping {
+                        fx.kill = true;
+                        fx.call("session.abort", self.of(json!({})), Ask::Other);
+                    }
+                }
             }
+            "session.info" if data.text("infoType") == "persistence" => self.unkept = None,
             "assistant.turn_retry" => {
                 // What it wrote so far comes again, from the beginning.
                 if std::mem::take(&mut self.writing) {
@@ -543,12 +608,8 @@ impl Core {
                 if std::mem::replace(&mut self.retried, true) {
                     return;
                 }
-                let why = if data.text("reason") == "rate_limit" {
-                    "The model is over its rate limit for now."
-                } else {
-                    "The model didn't answer."
-                };
-                fx.note(format!("{why} Trying again…"));
+                let why = again_since(data.text("reason"), &std::mem::take(&mut self.failing));
+                fx.note(format!("{why}. Trying again…"));
             }
             "session.warning" if !data.text("message").is_empty() => {
                 fx.note(warning(data.text("message")));
@@ -712,6 +773,16 @@ mod tests {
             (
                 json!({"message": "Failed to append to JSONL file: No space left on device (os error 28)"}),
                 "The disk is full",
+                Way::Retry,
+            ),
+            (
+                json!({"message": "Failed to finalize chat-completions stream: missing finish_reason for choice 0"}),
+                "The connection to the model broke off.\nCheck the network",
+                Way::Retry,
+            ),
+            (
+                json!({"message": "Failed to persist session events: GenericFailure, Failed to append to JSONL file /c/events.jsonl: Permission denied (os error 13)", "errorType": "persistence"}),
+                "The conversation can't be kept: Permission denied (os error 13)\nGo on",
                 Way::Retry,
             ),
             (

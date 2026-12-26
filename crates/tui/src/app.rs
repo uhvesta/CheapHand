@@ -1,9 +1,10 @@
 //! Runs the window: waits for keys, for the server and for the clock, and draws what changed.
 
-use std::future::pending;
+use std::future::{pending, poll_fn};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use cheaphand_client::{Client, Events, Fleet, News, NoServer, Own, Place, Said, Told};
@@ -23,6 +24,7 @@ use crossterm::{execute, queue};
 use futures_util::StreamExt;
 use ratatui_core::terminal::Terminal;
 use ratatui_crossterm::CrosstermBackend;
+use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
 use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
 use thiserror::Error;
@@ -33,7 +35,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::both::{Both, Who};
-use crate::keys::{Act, HELP};
+use crate::keys::{Act, help};
 use crate::machines::{Machines, short};
 use crate::screen::Screen;
 use crate::status::Status;
@@ -85,6 +87,9 @@ type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 
 /// The eye needs no more pictures than this.
 const FRAME: Duration = Duration::from_millis(16);
+/// Of the time, drawing takes at most one part in this many while no key is pressed: a code block
+/// of thousands of lines is laid out anew with each piece of it.
+const SHARE: u32 = 5;
 /// How often what moves is drawn while nothing happens.
 const TICK: Duration = Duration::from_millis(120);
 /// Makes the terminal the window's.
@@ -119,6 +124,18 @@ fn leave() -> io::Result<()> {
 fn window() -> io::Result<Window> {
     let out = BufWriter::with_capacity(64 << 10, io::stdout());
     Terminal::new(CrosstermBackend::new(out))
+}
+
+/// The library takes 1,024 bytes at a time and is told of what is left only once more is typed, so
+/// the end of much that comes at once, as from `tmux send-keys`, would wait for the next key.
+/// Setting how the terminal works, to what it is, tells it again.
+fn read_on() {
+    let keys = rustix::stdio::stdin();
+    if rustix::io::ioctl_fionread(keys).is_ok_and(|n| n > 0)
+        && let Ok(how) = tcgetattr(keys)
+    {
+        let _ = tcsetattr(keys, OptionalActions::Now, &how);
+    }
 }
 
 /// The terminal is given back also where this ends with an error.
@@ -230,7 +247,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
     let said = history_of(&st.home, &mut chat);
-    chat.keys_help = HELP;
+    chat.keys_help = help();
     chat.open(&st.resume);
     if !st.message.is_empty() {
         chat.typed(&st.message, st.message.len());
@@ -309,9 +326,14 @@ impl App {
         let mut input = Some(EventStream::new());
         let mut hup = signal(SignalKind::hangup())?;
         let mut term = signal(SignalKind::terminate())?;
+        let mut int = signal(SignalKind::interrupt())?;
         let (says, mut tells) = mpsc::unbounded_channel();
         let mut dirty = true;
         let mut drawn = Instant::now() - FRAME;
+        let mut pace = FRAME;
+        // A key was pressed, and what came right after it.
+        let mut pressed = false;
+        let mut early = None;
         loop {
             self.set_now();
             self.carry_out()?;
@@ -326,14 +348,29 @@ impl App {
                 self.write_prompt(&name).await?;
                 input = Some(EventStream::new());
             }
-            if dirty && drawn.elapsed() >= FRAME {
+            // An answer to a key shows at once. Of keys that come faster than the eye sees, as in a
+            // paste that the terminal doesn't mark as one, not each gets a picture.
+            if let Some(i) = input.as_mut().filter(|_| pressed && early.is_none()) {
+                early = poll_fn(|cx| match i.poll_next_unpin(cx) {
+                    Poll::Ready(e) => Poll::Ready(Some(e)),
+                    Poll::Pending => Poll::Ready(None),
+                })
+                .await;
+                if early.is_none() {
+                    read_on();
+                }
+            }
+            if dirty && (pressed && early.is_none() || drawn.elapsed() >= pace) {
+                let from = Instant::now();
                 self.draw()?;
                 self.carry_out()?;
                 drawn = Instant::now();
+                pace = FRAME.max((drawn - from) * (SHARE - 1));
                 dirty = false;
+                pressed = false;
             }
             let wake = if dirty {
-                Some(drawn + FRAME)
+                Some(drawn + pace)
             } else {
                 self.next_tick().map(|t| drawn + t)
             };
@@ -344,9 +381,10 @@ impl App {
                 }
             };
             let keys = async {
-                match &mut input {
-                    Some(i) => i.next().await,
-                    None => pending().await,
+                match (early.take(), &mut input) {
+                    (Some(e), _) => e,
+                    (None, Some(i)) => i.next().await,
+                    (None, None) => pending().await,
                 }
             };
             tokio::select! {
@@ -355,13 +393,14 @@ impl App {
                     self.set_now();
                     let Some(e) = e else { break };
                     let act = self.input(e?);
-                    // An answer to a key shows at once.
-                    drawn = drawn.min(Instant::now() - FRAME);
+                    pressed = true;
                     if matches!(act, Act::Suspend | Act::Edit) {
                         // Nothing else may read the keys meanwhile.
                         drop(input.take());
                         self.aside(act).await?;
                         input = Some(EventStream::new());
+                        // Ctrl-C in the editor was for the editor.
+                        int = signal(SignalKind::interrupt())?;
                     } else if act == Act::Picture {
                         self.picture();
                     } else if act == Act::Repaint {
@@ -369,6 +408,8 @@ impl App {
                     }
                 }
                 Some(t) = told.recv() => {
+                    // A question counts from now, and the last thing may have happened long ago.
+                    self.set_now();
                     self.told(t)?;
                     // Much comes at once while an answer is written.
                     while let Ok(t) = told.try_recv() {
@@ -396,6 +437,7 @@ impl App {
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
+                _ = int.recv() => self.leaving = Some(Leaving::Close),
                 () = clock => {}
             }
             dirty = true;
@@ -535,7 +577,7 @@ impl App {
         chat.host = short(to);
         chat.now = old.now;
         chat.settings = old.settings.clone();
-        chat.keys_help = HELP;
+        chat.keys_help = help();
         self.said = history_of(&self.st.home, &mut chat);
         chat.open(session);
         to.clone_into(&mut self.on);
@@ -654,8 +696,12 @@ impl App {
             return Some(Duration::from_millis(60));
         }
         let starts = !c.ready && !c.ended && !c.session.is_empty();
-        let moves =
-            self.both.is_moving() || self.todo.is_moving() || c.busy || starts || c.compacting;
+        let moves = self.both.is_moving()
+            || self.todo.is_moving()
+            || c.busy
+            || starts
+            || c.compacting
+            || c.runs_own();
         (moves || c.flashed().is_some() || c.warned()).then_some(TICK)
     }
 
@@ -822,7 +868,7 @@ impl App {
                 Err(e) => self
                     .front()
                     .chat
-                    .error(format!("Your editor can't be opened: {e}.")),
+                    .error(format!("Nothing came back from your editor: {e}.")),
             }
         }
         enter()?;
@@ -886,6 +932,8 @@ async fn edited(home: &Path, text: &str) -> io::Result<String> {
             .open(&at)?;
         f.write_all(text.as_bytes())?;
     }
+    // The keys that end a program are for the editor, and reach this one too while it runs.
+    let _quiet = [SignalKind::interrupt(), SignalKind::quit()].map(signal);
     // The variable may hold arguments, such as `code --wait`.
     let ran = Command::new("sh")
         .args(["-c", &format!("{editor} \"$1\""), "sh"])

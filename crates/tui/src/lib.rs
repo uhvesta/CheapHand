@@ -26,3 +26,4 @@ mod todo;
 mod vim;
 
 pub use app::{CantShow, Left, Start, run};
+pub use cheaphand_view::clean;

@@ -275,7 +275,17 @@ impl Chat {
 
     /// Whether the question in view has been there long enough for a key to mean it.
     pub fn takes_answers(&self) -> bool {
-        !self.questions.is_empty() && self.now >= self.asked_since + SETTLED
+        !self.questions.is_empty() && self.now >= self.asked_since.saturating_add(SETTLED)
+    }
+
+    /// Says whether the first question shows, for a front end that has no room for it at times or
+    /// puts something over it. What can't be seen takes no answer.
+    pub fn shows_question(&mut self, shows: bool) {
+        if !shows {
+            self.asked_since = u64::MAX;
+        } else if self.asked_since == u64::MAX {
+            self.asked_since = self.now;
+        }
     }
 
     /// The answers to the question in view, as they are now.
@@ -308,14 +318,17 @@ impl Chat {
         let Some(q) = self.questions.first() else {
             return;
         };
-        if self.now < self.asked_since + SETTLED && !self.commands() {
+        if !self.takes_answers() && !self.commands() {
             // Fingers that were at the message when the question came are still at it. A digit was
             // for something else.
             let more = std::mem::take(&mut self.draft);
             if !more.chars().all(|c| c.is_ascii_digit()) {
                 self.held.push_str(&more);
             }
-            self.asked_since = self.now;
+            // One that doesn't show has yet to.
+            if self.asked_since != u64::MAX {
+                self.asked_since = self.now;
+            }
             return self.write("");
         }
         if was_empty && !self.amends && !self.commands() {

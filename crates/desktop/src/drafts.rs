@@ -69,7 +69,36 @@ impl Drafts {
         d
     }
 
-    pub fn save(&self, home: &Path) -> io::Result<()> {
+    /// Saves what is other than in `was`, and leaves what another window has written there since.
+    pub fn save_after(&self, was: &Self, home: &Path) -> io::Result<()> {
+        let mut all = Self::load(home);
+        let gone = was
+            .messages
+            .iter()
+            .filter(|m| self.message(&m.session).is_empty());
+        for m in gone {
+            all.messages.retain(|o| o.session != m.session);
+        }
+        for m in self.messages.iter().filter(|m| !was.messages.contains(m)) {
+            all.messages.retain(|o| o.session != m.session);
+            all.messages.push(m.clone());
+        }
+        for c in was
+            .comments
+            .iter()
+            .filter(|c| self.comment(&c.at).is_empty())
+        {
+            all.set_comment(&c.at, "");
+        }
+        for c in self.comments.iter().filter(|c| !was.comments.contains(c)) {
+            all.set_comment(&c.at, &c.text);
+        }
+        let old = all.messages.len().saturating_sub(MOST);
+        all.messages.drain(..old);
+        all.save(home)
+    }
+
+    fn save(&self, home: &Path) -> io::Result<()> {
         let at = file(home);
         if *self == Self::default() {
             return match fs::remove_file(at) {
@@ -203,6 +232,31 @@ mod tests {
         d.save(dir.path()).unwrap();
         fs::write(file(dir.path()), "{").unwrap();
         assert_eq!(Drafts::load(dir.path()), Drafts::default());
+    }
+
+    #[test]
+    fn two_windows_leave_each_other_what_they_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = |s: &str| Place {
+            session: s.into(),
+            ..Place::default()
+        };
+        let (mut a, mut b) = (Drafts::default(), Drafts::default());
+        let none = Drafts::default();
+        a.set_message("one", "half a", Vec::new());
+        a.set_comment(&place("one"), "why?");
+        a.save_after(&none, dir.path()).unwrap();
+        b.set_message("two", "another", Vec::new());
+        b.set_comment(&place("two"), "how?");
+        b.save_after(&none, dir.path()).unwrap();
+        let there = Drafts::load(dir.path());
+        assert_eq!((there.messages.len(), there.comments.len()), (2, 2));
+        // What was sent is gone, and what the other one has stays.
+        let was = a.clone();
+        a.set_message("one", "", Vec::new());
+        a.set_comment(&place("one"), "");
+        a.save_after(&was, dir.path()).unwrap();
+        assert_eq!(Drafts::load(dir.path()), b);
     }
 
     #[test]

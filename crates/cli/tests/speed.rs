@@ -254,6 +254,81 @@ async fn a_long_run_takes_no_more_and_more() {
     assert_eq!(r.broken, 0, "\n{}", r.text);
 }
 
+/// Opening a session of thousands of turns again, and what the server keeps of the megabytes that
+/// the runtime tells of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_session_is_soon_open_again() {
+    let Some(w) = World::new(Script::new([says("The end of it.")])).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &[]);
+    t.sees("scripted");
+    t.press("go\r");
+    t.sees("The end of it.");
+    let (client, _events) = connect(&w.path("home")).await.unwrap();
+    let id = client.sessions("").await.unwrap().sessions[0].id.clone();
+    client.stop(true).await.unwrap();
+    let _ = t.child.kill();
+    let ms = Duration::from_millis;
+    let from = Instant::now();
+    while connect(&w.path("home")).await.is_ok() {
+        assert!(from.elapsed() < ms(9000), "the server stays");
+        tokio::time::sleep(ms(20)).await;
+    }
+
+    // The turn again and again, each time with ids of its own.
+    let file = format!("copilot/session-state/{id}/events.jsonl");
+    let said = w.read(&file);
+    let turn: Vec<&str> = said
+        .lines()
+        .filter(|l| {
+            !["session.start", "session.shutdown", "system.message"]
+                .iter()
+                .any(|k| l.contains(k))
+        })
+        .collect();
+    let ids: Vec<_> = turn
+        .iter()
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let mut all = said.clone();
+    for n in 0..3000 {
+        for l in &turn {
+            let anew = |l: String, (i, id): (usize, &String)| {
+                l.replace(id, &format!("{n:08x}-0000-4000-8000-{i:012x}"))
+            };
+            all += &ids.iter().enumerate().fold((*l).to_owned(), anew);
+            all.push('\n');
+        }
+    }
+    println!("{} MB of events", all.len() >> 20);
+    w.write(&file, &all);
+
+    let mut r = Report::default();
+    let from = Instant::now();
+    let mut t = Window::open(&w, &["-c"]);
+    t.sees("The end of it.");
+    r.time(
+        "a session of 3,000 turns, until its end",
+        from.elapsed(),
+        ms(4000),
+    );
+    let (client, _events) = connect(&w.path("home")).await.unwrap();
+    let server = client.info().await.unwrap().pid;
+    let from = Instant::now();
+    while memory(server) > 35 * 1024 && from.elapsed() < ms(5000) {
+        std::thread::sleep(ms(50));
+    }
+    r.size("the server's memory then", memory(server), 35);
+    println!("{}", r.text);
+    assert_eq!(r.broken, 0, "\n{}", r.text);
+}
+
 /// Where names are defined in a checkout of 60,000 lines: the first time, again, and once a file
 /// has changed. `CODE=FOLDER` tells of another one, and `CODE_FILE` names a file in it.
 #[tokio::test(flavor = "multi_thread")]

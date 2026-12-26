@@ -1,8 +1,9 @@
 //! The program itself, with the real Copilot runtime where there is one and a scripted model.
 
-use std::process::Output;
+use std::process::{Output, Stdio};
+use std::time::Duration;
 
-use cheaphand_testkit::{Script, World, bash, call, says};
+use cheaphand_testkit::{Say, Script, World, bash, call, says};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
@@ -12,7 +13,7 @@ async fn cheaphand(w: &World, args: &[&str]) -> Output {
         .env_clear()
         .envs(w.env())
         .current_dir(w.path("work"));
-    c.stdin(std::process::Stdio::null()).output().await.unwrap()
+    c.stdin(Stdio::null()).output().await.unwrap()
 }
 
 fn text(b: &[u8]) -> String {
@@ -61,6 +62,92 @@ async fn one_task_prints_its_answer() {
     let line = text(&o.stdout);
     assert!(
         line.contains(v["session"].as_str().unwrap().get(..8).unwrap()) && line.contains("make it")
+    );
+}
+
+#[tokio::test]
+async fn ctrl_c_ends_the_task_and_its_command() {
+    let beats = "while :; do touch beat; sleep .05; done";
+    let Some(w) = World::new(Script::new([bash(beats)])).await else {
+        return;
+    };
+    let mut c = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_cheaphand")).unwrap());
+    c.args(["-p", "go on", "--yolo", "--output", "json"])
+        .env_clear()
+        .envs(w.env())
+        .current_dir(w.path("work"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let c = c.spawn().unwrap();
+    let beat = w.path("work/beat");
+    while !beat.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kill = ["-INT", &c.id().unwrap().to_string()].map(str::to_owned);
+    assert!(
+        Command::new("kill")
+            .args(kill)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    let o = c.wait_with_output().await.unwrap();
+    assert_eq!(o.status.code(), Some(130));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!((&v["ok"], &v["error"]), (&json!(false), &json!("stopped")));
+    std::fs::remove_file(&beat).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!beat.exists());
+}
+
+#[tokio::test]
+async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
+    let Some(w) = World::new(Script::new([says("Done."), says("Read.")])).await else {
+        return;
+    };
+    let program = std::path::absolute(env!("CARGO_BIN_EXE_cheaphand")).unwrap();
+    for line in ["config", "completions bash", "-p x"] {
+        // The end of the pipe is closed before anything is written.
+        let line = format!(
+            "{{ sleep .3; {} {line}; echo $? >&2; }} | true",
+            program.display()
+        );
+        let mut c = Command::new("sh");
+        c.args(["-c", &line]).env_clear().envs(w.env());
+        let o = c.current_dir(w.path("work")).output().await.unwrap();
+        let err = text(&o.stderr);
+        assert!(
+            err.ends_with("0\n") && !err.contains("panicked"),
+            "{line}: {err}"
+        );
+    }
+    if cfg!(target_os = "linux") {
+        let line = format!("{} config > /dev/full", program.display());
+        let mut c = Command::new("sh");
+        c.args(["-c", &line]).env_clear().envs(w.env());
+        let o = c.current_dir(w.path("work")).output().await.unwrap();
+        assert!(text(&o.stderr).contains("can't be written") && !o.status.success());
+    }
+    let line = format!("printf 'caf\\351' | {} -p -", program.display());
+    let mut c = Command::new("sh");
+    c.args(["-c", &line]).env_clear().envs(w.env());
+    let o = c.current_dir(w.path("work")).output().await.unwrap();
+    assert_eq!(text(&o.stdout), "Read.\n", "{}", text(&o.stderr));
+}
+
+#[tokio::test]
+async fn a_task_that_failed_says_where_to_go_on() {
+    let Some(w) = World::new(Script::new([Say::fails(400, "Not like that")])).await else {
+        return;
+    };
+    let o = cheaphand(&w, &["-p", "x"]).await;
+    let said = text(&o.stderr);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        said.contains("Go on with /retry.\ncheaphand -r ") && said.contains("opens the session"),
+        "{said}"
     );
 }
 

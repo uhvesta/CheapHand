@@ -447,6 +447,14 @@ impl Chat {
                     self.add(Body::User(text));
                 }
             }
+            Event::Waits => {
+                let mut back = self.entries.iter_mut().rev();
+                if let Some(e) = back.find(|e| matches!(e.body, Body::User(_))) {
+                    e.waits = true;
+                    e.rev += 1;
+                }
+            }
+            Event::Heard => self.heard(false),
             // Most of it goes into the threads, so it shows once it is known what doesn't.
             Event::Delta { .. } if !self.noted.is_empty() => {}
             Event::Delta { text } if self.drafts_apart => self.piece_apart(&text),
@@ -573,6 +581,7 @@ impl Chat {
             Event::Busy => {
                 if !self.busy {
                     self.since = self.now;
+                    self.turn_from = self.entries.last().map_or(0, |e| e.key);
                 }
                 self.way_changes();
                 self.way = None;
@@ -761,9 +770,15 @@ impl Chat {
                 self.written();
                 self.ended = true;
                 self.busy = false;
-                self.ready = false;
+                let began = std::mem::take(&mut self.ready);
                 self.compacting = false;
                 self.nothing_asked();
+                self.catches_up = false;
+                if !began {
+                    // Nothing would send what waits for it.
+                    self.give_back();
+                }
+                self.stands_in = None;
                 self.way_changes();
                 // An error may have said what to do.
                 if self.way.is_none() {
@@ -779,6 +794,9 @@ impl Chat {
 
     fn is_ready(&mut self) {
         self.ready = true;
+        self.catches_up = false;
+        self.past_comes();
+        self.mend_cut_off();
         // A call that was cut off in an earlier run never got its end.
         for e in &mut self.entries {
             if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {
@@ -824,6 +842,17 @@ impl Chat {
         (!rest.is_empty()).then_some(rest)
     }
 
+    /// The model has the first of the messages that wait for it, or there is no turn for `all` of
+    /// them any more.
+    fn heard(&mut self, all: bool) {
+        let some = if all { usize::MAX } else { 1 };
+        let waiting = self.entries.iter_mut().filter(|e| e.waits).take(some);
+        for e in waiting {
+            e.waits = false;
+            e.rev += 1;
+        }
+    }
+
     fn idle(&mut self, aborted: bool) {
         self.way_changes();
         self.written();
@@ -841,6 +870,7 @@ impl Chat {
         }
         self.busy = false;
         self.compacting = false;
+        self.heard(true);
         self.nothing_asked();
         if !aborted {
             self.over();

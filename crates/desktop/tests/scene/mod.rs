@@ -405,6 +405,13 @@ impl Desktop for Seen {
         whole(&self.said).push(text.to_owned());
     }
 
+    fn picture(&self, data: &[u8], kind: &str) -> std::io::Result<PathBuf> {
+        if data.is_empty() {
+            return Err(std::io::Error::other("it is empty"));
+        }
+        Ok(format!("/tmp/shot.{kind}").into())
+    }
+
     fn drafts(&self) -> Drafts {
         whole(&self.drafts).clone()
     }
@@ -940,7 +947,12 @@ impl Scene {
     }
 
     pub fn scroll(&mut self, lines: f32) {
-        let position = self.middle();
+        let at = self.middle();
+        self.scroll_at(at.x.into(), at.y.into(), lines);
+    }
+
+    pub fn scroll_at(&mut self, x: f32, y: f32, lines: f32) {
+        let position = point(px(x), px(y));
         self.input(PlatformInput::Scroll(ScrollEvent {
             position,
             delta: ScrollDelta::Lines(Point { x: 0., y: lines }),
@@ -969,6 +981,29 @@ impl Scene {
     pub fn copy(&mut self, text: &str) {
         let item = gpui::ClipboardItem::new_string(text.to_owned());
         self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
+    pub fn copy_picture(&mut self, kind: gpui::ImageFormat, data: &[u8]) {
+        let i = gpui::Image::from_bytes(kind, data.to_vec());
+        let item = gpui::ClipboardItem::new_image(&i);
+        self.cx.update(|cx| cx.write_to_clipboard(item));
+    }
+
+    /// Changes whenever the window is to be drawn again.
+    pub fn drawings(&mut self) -> u64 {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).drawings())
+    }
+
+    /// Whether the session in view works, or says something for a moment.
+    pub fn moves(&mut self) -> bool {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).moves())
+    }
+
+    /// Ends the program, after which nothing can be done with it.
+    pub fn quit(&mut self) {
+        self.cx.update(App::shutdown);
     }
 
     pub fn asked(&self, method: &str) -> Vec<Value> {

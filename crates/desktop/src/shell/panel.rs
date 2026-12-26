@@ -472,6 +472,8 @@ impl Shell {
                 );
             }
             AttachmentKind::Review => this.send(Action::Review(it.id), window, cx),
+            // Another machine may have named it.
+            AttachmentKind::Web if !it.target.starts_with("http") => {}
             AttachmentKind::Web => cx.open_url(&it.target),
             AttachmentKind::File => cx.open_with_system(std::path::Path::new(&it.target)),
         });

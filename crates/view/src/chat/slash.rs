@@ -868,16 +868,19 @@ impl Chat {
         }
     }
 
+    /// All keys and commands. It is a list, so that nothing of it stays in the conversation.
     fn help(&mut self) {
-        let mut text = self.keys_help.to_owned();
-        for b in builtins() {
-            let takes = if b.takes.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", b.takes)
-            };
-            text.push_str(&format!("\n  /{}{takes}  {}", b.name, b.about));
-        }
-        self.note(text);
+        let mut items = self.keys_help.clone();
+        items.extend(builtins().iter().map(|b| Item {
+            group: "Commands",
+            plain: true,
+            about: format!("/{} {}", b.name, b.takes).trim_end().to_owned(),
+            ..Item::new(
+                format!("/{}", b.name),
+                b.about,
+                Pick::Command(b.name.to_owned()),
+            )
+        }));
+        self.menu = Some(Menu::new("Keys and commands", items).searched());
     }
 }

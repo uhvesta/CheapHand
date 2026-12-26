@@ -10,6 +10,18 @@ use cheaphand_testkit::{Say, Script, World, bash, says};
 use pty::{Window, program};
 use serde_json::json;
 
+/// What a model says could set the clipboard or the title.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_does_nothing_to_the_terminal() {
+    let script = Script::new([says("a\u{1b}]52;c;ZXZpbA==\u{7}b\u{1b}]0;title\u{7}c.")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &["-p", "go"]);
+    t.sees("abc.");
+    assert!(!t.raw.contains(&0x1b), "{}", t.raw.escape_ascii());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_in_the_window() {
     let script = Script::new([
@@ -22,7 +34,8 @@ async fn a_task_in_the_window() {
     };
     w.set("permissions", json!("ask"));
     let mut t = Window::open(&w, &["count", "to", "forty"]);
-    t.sees("Change files with this command?");
+    // Whether it is taken for a change of files hangs on where the tests run.
+    t.sees("this command?");
     // A key that comes with the question isn't an answer to it.
     sleep(Duration::from_millis(700));
     t.press("1");
@@ -105,4 +118,51 @@ async fn errors_and_the_way_on() {
     t.press("\u{3}");
     t.press("/retry\r");
     t.sees("The second is done.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_that_is_broken_off_takes_nothing_along() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut c = Command::new(program());
+    c.current_dir(w.path("work"))
+        .env_clear()
+        .envs(w.env())
+        // What Ctrl-C does: all that the terminal shows gets the signal.
+        .env("VISUAL", "kill -INT $PPID; printf ' and more' >>");
+    let mut t = Window::of(c);
+    t.sees("Ask for something");
+    t.press("half a thought\u{7}");
+    t.sees("half a thought and more");
+    t.press("\u{15}\u{4}");
+    assert!(t.child.wait().unwrap().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn much_that_is_typed_at_once_is_there_at_once() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut t = Window::open(&w, &[]);
+    t.sees("Ask for something");
+    // No terminal marks it as a paste.
+    t.press(&format!("{} the end", "word ".repeat(600)));
+    t.sees("word  the end");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_d_installs_nothing() {
+    let Some(w) = World::new(Script::default()).await else {
+        return;
+    };
+    let mut c = Command::new(program());
+    c.current_dir(w.path("work"))
+        .env_clear()
+        .envs(w.env())
+        .env("CHEAPHAND_HOME", w.path("empty"));
+    let mut t = Window::of(c);
+    t.sees("[Y/n]");
+    t.press("\u{4}");
+    t.sees("Then install it with cheaphand setup");
 }

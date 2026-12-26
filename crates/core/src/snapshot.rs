@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, Metadata, Permissions};
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -135,7 +135,12 @@ impl Shadow {
             .as_secs()
             / PERIOD.as_secs();
         let dir = place.join(period.to_string());
-        fs::create_dir_all(&place).map_err(io(&place, "made"))?;
+        // It has copies of files that nobody else may be able to read where they are.
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&place)
+            .map_err(io(&place, "made"))?;
         let at = place.join("cheaphand.lock");
         let lock = File::create(&at).map_err(io(&at, "written"))?;
         lock.lock().map_err(io(&at, "locked"))?;
@@ -324,16 +329,21 @@ impl Shadow {
 
     /// Copies what changed since the last time, and names the tree of it all.
     pub fn take(&self) -> Result<Snap, SnapError> {
-        let listed = self.git(
-            &[
-                "ls-files",
-                "-z",
-                "--others",
-                "--modified",
-                "--exclude-standard",
-            ],
-            "",
-        )?;
+        let list = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--modified",
+            "--exclude-standard",
+        ];
+        let listed = self.git(&list, "").or_else(|e| {
+            // A crash can damage the index. It only spares work, and without one all is read anew.
+            let index = self.dir.join("index");
+            if matches!(e, SnapError::Git(..)) && fs::remove_file(index).is_ok() {
+                return self.git(&list, "");
+            }
+            Err(e)
+        })?;
         let (mut gone, mut there, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
         let mut links = HashMap::new();
         let mut bytes = 0;
@@ -743,6 +753,10 @@ mod tests {
         let s = y.shadow();
         let before = s.take().unwrap();
         assert!(before.skipped.is_empty());
+        let mode = fs::metadata(y.home.join("snapshots"))
+            .unwrap()
+            .permissions();
+        assert_eq!(mode.mode() & 0o777, 0o700);
         y.sh("printf 'one\\ntwo\\n' >a; rm -r d; mkdir new; echo n >new/f; echo more >>x.log; printf 'y\\n' >'odd name\n\"é'");
         let after = s.take().unwrap();
         let changes = s.changes(&before.tree, &after.tree).unwrap();
@@ -877,6 +891,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn copies_go_on_after_a_crash_that_damaged_the_index() {
+        let y = Yard::new();
+        y.sh("echo a > a; echo b > b");
+        let s = Shadow::open(&y.home, &y.root).unwrap();
+        let before = s.take().unwrap();
+        for damaged in ["", "DIRC"] {
+            fs::write(s.dir.join("index"), damaged).unwrap();
+            assert_eq!(s.take().unwrap(), before);
+        }
+        y.sh("echo c > a");
+        let after = s.take().unwrap();
+        let changed = s.changes(&before.tree, &after.tree).unwrap();
+        assert_eq!(changed.len(), 1);
     }
 
     #[test]

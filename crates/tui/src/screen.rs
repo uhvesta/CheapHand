@@ -5,6 +5,7 @@ use cheaphand_view::{Body, Chat, Effect, Shown};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
 
+use crate::below::WARN;
 use crate::blocks::Drawn;
 use crate::editor::Editor;
 use crate::line::{Line, Look, QUIET, fit, width_of};
@@ -437,7 +438,9 @@ impl Screen {
         let area = buf.area;
         let (width, height) = (area.width as usize, area.height as usize);
         self.hits.clear();
-        if width < 10 || height < 6 {
+        if width < 10 || height < 4 {
+            self.chat.shows_question(false);
+            self.put(buf, 0, &Line::of("Too small", QUIET));
             return None;
         }
         // A question is news: it is shown wherever the window was scrolled to.
@@ -493,6 +496,10 @@ impl Screen {
             self.hits.push(Hit::new(y, 0..width, Target::Down));
         }
         y += 1;
+        let first_answer = panel.as_ref().and_then(|p| {
+            let answers = |h: &&Hit| matches!(h.what, Target::Answer(_));
+            p.hits.iter().find(answers).map(|h| h.row)
+        });
         let caret = if let Some(p) = panel {
             for (i, l) in p.lines.iter().take(height - y - 1).enumerate() {
                 self.put(buf, y + i, l);
@@ -502,13 +509,23 @@ impl Screen {
                 h
             });
             self.hits.extend(hits.filter(|h| h.row + 1 < height));
+            // It shows once its first answer does, which stands under what is asked.
+            let asks = first_answer.is_some_and(|row| y + row + 1 < height);
+            self.chat.shows_question(asks);
+            let cramped = first_answer.is_some() && !asks;
             self.input = p.field.map_or(field, |f| Field {
                 row: f.row + y,
                 ..f
             });
-            self.put(buf, height - 1, &self.hint(&p.keys, width));
+            let hint = if cramped {
+                Line::of(fit("Too small to show the question", width), WARN)
+            } else {
+                self.hint(&p.keys, width)
+            };
+            self.put(buf, height - 1, &hint);
             p.caret.map(|(row, col)| (y + row, col))
         } else {
+            self.chat.shows_question(false);
             self.input = Field {
                 row: y,
                 first,

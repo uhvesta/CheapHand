@@ -18,6 +18,7 @@ mod judge;
 mod kept;
 mod kinds;
 mod kit;
+mod leftover;
 mod limits;
 mod mcp;
 mod place;
@@ -64,6 +65,7 @@ pub use install::{
 pub use instructions::{Instructions, find_instructions};
 pub use kinds::{add_kind, describe_kinds, remove_kind, set_kind};
 pub use kit::Kit;
+pub use leftover::end_leftovers;
 pub use place::Place;
 pub use plugins::Plugin;
 pub use profile::{Broken, CustomTool, Profile, Profiles, Ways};

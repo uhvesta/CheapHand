@@ -280,6 +280,8 @@ pub(crate) fn flow(spans: &[Span], width: usize) -> Vec<Line> {
             &one
         }
     };
+    // The span that the line before ended in, and where that begins in the text.
+    let (mut first, mut begins) = (0, 0);
     breaks(text, width)
         .into_iter()
         .map(|(r, join)| {
@@ -287,13 +289,17 @@ pub(crate) fn flow(spans: &[Span], width: usize) -> Vec<Line> {
                 join,
                 ..Line::default()
             };
-            let mut at = 0;
-            for s in spans {
-                let (a, b) = (r.start.max(at), r.end.min(at + s.text.len()));
+            while let Some(s) = spans.get(first) {
+                let end = begins + s.text.len();
+                let (a, b) = (r.start.max(begins), r.end.min(end));
                 if a < b {
-                    l.add(&s.text[a - at..b - at], s.look);
+                    l.add(&s.text[a - begins..b - begins], s.look);
                 }
-                at += s.text.len();
+                if end > r.end {
+                    break;
+                }
+                first += 1;
+                begins = end;
             }
             l
         })

@@ -162,6 +162,8 @@ enum Inbox {
         who: String,
         ask: Ask,
         result: Result<Value, String>,
+        /// It is all that was ever said.
+        whole: bool,
     },
     Judged {
         who: String,
@@ -234,6 +236,9 @@ struct Engine {
     origin: Origin,
     /// When it was begun.
     created: u64,
+    /// When something was last done in it. To open it and look isn't.
+    used: u64,
+    in_turn: bool,
     agent: String,
     from: Instant,
 
@@ -599,6 +604,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     } else {
         now_ms()
     };
+    let used = if known.is_some() { old.used } else { now_ms() };
     let origin = if s.maker.is_empty() {
         old.origin
     } else {
@@ -617,9 +623,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         let text = format!("{b}, so it isn't used.");
         let _ = out.send(Event::Note { text }.into());
     }
+    let signs_in = provider.is_none();
     tokio::spawn(async move {
         let log = open_log(&c.home, "runtime").ok();
-        let runtime = match Runtime::start(&program, &s.env, log).await {
+        let runtime = match Runtime::start(&program, &s.env, log, signs_in).await {
             Ok(r) => r,
             Err(e) => {
                 let _ = out.send(Event::error(e.to_string()).into());
@@ -640,6 +647,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             kit: Arc::new(kit),
             origin,
             created,
+            used,
+            in_turn: false,
             agent,
             from: Instant::now(),
             inbox,
@@ -709,7 +718,14 @@ impl Engine {
                 },
                 Some(m) = inbox.recv() => self.take(m).await,
                 c = commands.recv() => match c {
-                    Some(c) => self.command(c).await,
+                    Some(c) => {
+                        // For these, all that was put aside is read again.
+                        let whole = matches!(c, Command::Points | Command::ReadPill { .. });
+                        self.command(c).await;
+                        if whole {
+                            tokio::task::spawn_blocking(give_back);
+                        }
+                    }
                     None => break,
                 },
                 Some(w) = words.recv() => self.word(w).await,
@@ -797,9 +813,17 @@ impl Engine {
                     self.name_turn();
                 }
             }
-            Inbox::Reply { who, ask, result } => {
+            Inbox::Reply {
+                who,
+                ask,
+                result,
+                whole,
+            } => {
                 self.with(&who, |c, now, fx| c.reply(ask, result, now, fx))
-                    .await
+                    .await;
+                if whole {
+                    tokio::task::spawn_blocking(give_back);
+                }
             }
             Inbox::Judged {
                 who,
@@ -994,6 +1018,13 @@ impl Engine {
             has(|e| matches!(e, Event::Idle { .. })),
             has(|e| matches!(e, Event::Stopped)),
         );
+        if mine {
+            self.in_turn |= has(|e| matches!(e, Event::Busy));
+            if self.in_turn {
+                self.used = now_ms();
+            }
+            self.in_turn &= !idle;
+        }
         for (id, allow, feedback) in fx.permits {
             self.permits
                 .answer(who, id, permission_result(allow, &feedback));
@@ -1142,7 +1173,7 @@ impl Engine {
             permissions: Some(core.permissions),
             rules: core.own_rules(),
             goal: core.open_goal().to_owned(),
-            used: now_ms(),
+            used: self.used,
             created: self.created,
             named: core.named,
             hears: core.hears.clone(),
@@ -1186,6 +1217,7 @@ impl Engine {
             who.to_owned(),
         );
         let mut work = Box::pin(async move {
+            let whole = c.method == "session.getMessages";
             let asked = ask(&client, c.method, c.params);
             // A session waits for this one, and can do without.
             let result = if c.ask == Ask::Sizes {
@@ -1199,6 +1231,7 @@ impl Engine {
                 who,
                 ask: c.ask,
                 result,
+                whole,
             });
         });
         let done =
@@ -1333,6 +1366,7 @@ impl Engine {
             &self.program,
             &self.env,
             open_log(&self.c.home, "runtime").ok(),
+            true,
         )
         .await
         {
@@ -1357,6 +1391,19 @@ async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, Stri
         .map_err(|e| plain(&e))
 }
 
+/// A conversation as the runtime tells it takes many times its size for a moment, in small pieces,
+/// and the C library of Linux keeps that for good unless it is asked.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: it only gives pages back that hold nothing, and any thread may call it.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 /// Asks for something whose answer nobody waits for.
 fn ask_only(client: &Client, method: &'static str, session: &str) {
     let (client, params) = (client.clone(), json!({"sessionId": session}));
@@ -1373,7 +1420,8 @@ pub async fn delete_sessions(
     let program = find_runtime(c, env).ok_or_else(|| {
         CantStart("The Copilot runtime isn't installed, and it keeps the conversations.".to_owned())
     })?;
-    let runtime = Runtime::start(&program, env, open_log(&c.home, "runtime").ok())
+    let log = open_log(&c.home, "runtime").ok();
+    let runtime = Runtime::start(&program, env, log, c.provider.is_null())
         .await
         .map_err(|e| CantStart(e.to_string()))?;
     let mut left = Vec::new();

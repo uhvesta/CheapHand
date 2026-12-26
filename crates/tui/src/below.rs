@@ -136,6 +136,10 @@ impl Screen {
             let text = format!("{} {what} {time}{agents}{esc}", spin());
             return (Line::of(text, ACCENT), false);
         }
+        if c.runs_own() {
+            let text = format!("{} Your command runs, Esc stops it", spin());
+            return (Line::of(text, ACCENT), false);
+        }
         if !c.session.is_empty() && !c.ready && !c.ended {
             return (
                 Line::of(format!("{} Starting the Copilot runtime", spin()), ACCENT),

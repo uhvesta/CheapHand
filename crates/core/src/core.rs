@@ -47,7 +47,7 @@ use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::spending::{Charge, For, Ledger};
-use crate::store::{no_way_in, session_dir};
+use crate::store::{no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, images_in, next_paste, without_pastes};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
@@ -454,6 +454,11 @@ pub(crate) struct Core {
     waiting: Vec<String>,
     /// Prompts, as the model gets them, that wait for the summary.
     parked: Vec<String>,
+    /// Prompts for the running turn that the model hasn't come to. The runtime drops them where the
+    /// turn is stopped.
+    steered: Vec<String>,
+    /// Those that were dropped, which go along with the next one.
+    unheard: Vec<String>,
     queue: VecDeque<Queued>,
     timers: Vec<Timer>,
     tasks: Vec<TaskInfo>,
@@ -474,6 +479,8 @@ pub(crate) struct Core {
     model_asked: usize,
     /// The user was told that the model is being tried again.
     retried: bool,
+    /// Why the last call of the model failed: the status that came, or how the connection broke.
+    failing: (u64, String),
     turn_from: u64,
     /// What it used, and whether the user's next message begins another turn.
     pub ledger: Ledger,
@@ -494,6 +501,11 @@ pub(crate) struct Core {
     unsent: Option<String>,
     /// It goes on from an error as soon as it is open.
     again: bool,
+    /// The folder that the runtime can't write the conversation to, and why. It says so once, and
+    /// the next turn that runs something would hang.
+    unkept: Option<(PathBuf, String)>,
+    /// It was read back, and its last turn never came to an answer.
+    unfinished: bool,
     last_answer: String,
 }
 
@@ -903,6 +915,9 @@ impl Core {
         self.guest = false;
         self.heard(&text);
         fx.events.push(Event::User { text: text.clone() });
+        if self.busy {
+            fx.events.push(Event::Waits);
+        }
         if !self.ready
             || self.stage != Stage::None
             || self.login.looking
@@ -955,9 +970,16 @@ impl Core {
         });
     }
 
-    /// Whether the session's folder is gone, and then says so. One that was made for the session
-    /// is made again.
+    /// Whether the session's folder is gone, or the conversation can't be kept, and then says so. A
+    /// folder that was made for the session is made again.
     fn place_gone(&self, fx: &mut Fx) -> bool {
+        if let Some((dir, why)) = &self.unkept
+            && room_in(dir).is_err()
+        {
+            let text = format!("{why}\nNothing was sent. Go on with /retry after that.");
+            fx.failed(text, Way::Retry);
+            return true;
+        }
         let cwd = &self.ground.cwd;
         let why = match no_way_in(cwd) {
             Some(why) if !self.opts.child => why,
@@ -1026,7 +1048,11 @@ impl Core {
     }
 
     /// Gives the model a prompt: to the running turn if there is one.
-    fn deliver(&mut self, prompt: String, fx: &mut Fx) {
+    fn deliver(&mut self, mut prompt: String, fx: &mut Fx) {
+        if !self.running && !self.unheard.is_empty() {
+            self.unheard.push(prompt);
+            prompt = std::mem::take(&mut self.unheard).join("\n\n");
+        }
         if self.compacting {
             return self.parked.push(prompt);
         }
@@ -1041,6 +1067,9 @@ impl Core {
             None => prompt,
         };
         self.sent.clone_from(&prompt);
+        if steer {
+            self.steered.push(prompt.clone());
+        }
         let named = images_in(&without_pastes(&said(&prompt)));
         let files: Vec<_> = named
             .iter()
@@ -1060,6 +1089,12 @@ impl Core {
         if std::mem::take(&mut self.again) && self.waiting.is_empty() {
             return self.retry(now, fx);
         }
+        if std::mem::take(&mut self.unfinished) && self.waiting.is_empty() && !self.opts.child {
+            fx.failed(
+                "The last turn wasn't finished.\nGo on with /retry.",
+                Way::Retry,
+            );
+        }
         for t in std::mem::take(&mut self.waiting) {
             self.send(&t, now, fx);
         }
@@ -1070,7 +1105,8 @@ impl Core {
         if self.busy {
             self.stopping = true;
         }
-        self.parked.clear();
+        let parked = std::mem::take(&mut self.parked);
+        self.not_heard(parked, fx);
         for id in std::mem::take(&mut self.questions) {
             fx.events.push(Event::Answered {
                 id,
@@ -1085,6 +1121,17 @@ impl Core {
         } else {
             // A goal is being checked or a summary written, and no turn runs that could end.
             self.turn_over(true, self.turn_from, fx);
+        }
+    }
+
+    /// Keeps what the user said and the model never got.
+    pub(super) fn not_heard(&mut self, mut prompts: Vec<String>, fx: &mut Fx) {
+        prompts.retain(|p| !said(p).is_empty());
+        if !prompts.is_empty() {
+            fx.note(
+                "The model hadn't read your last message yet. It goes along with the next one.",
+            );
+            self.unheard.append(&mut prompts);
         }
     }
 

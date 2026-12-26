@@ -1,25 +1,104 @@
 //! What the keys do.
 
-use cheaphand_view::{Leaving, Pick};
+use cheaphand_view::{Item, Keys, Leaving, Pick, key_items};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::screen::Screen;
 use crate::vim::{Vim, Went};
 
-pub(crate) const HELP: &str = "Enter sends, Shift-Enter or Ctrl-J starts a new line, Up brings back earlier messages and Ctrl-R looks through them.
-Esc or Ctrl-C stops the model, and Esc twice goes back to an earlier message. A message sent while it works reaches it at its next step; Ctrl-Q sends one once the turn is over.
-Shift-Tab goes through chat, plan and autopilot. Ctrl-P switches what runs without asking.
-!COMMAND runs a command and shows it to the model with your next message; !!COMMAND keeps it to yourself. Ctrl-B moves the model's running command into the background.
-@ offers the project's files. A picture named that way is sent, and so is one that is dropped here or that Ctrl-V takes from the clipboard.
-Click a command or a thought to open or fold it, and drag over text to copy it. Tab goes from one to the next: Enter opens it, Ctrl-Y copies it. Ctrl-Y alone copies the last answer, and in a message puts back what Ctrl-U, Ctrl-K or Ctrl-W cut.
-Two clicks take a word and three a line. ? with nothing typed shows the keys.
-A long text that you paste is one pill: Tab or a click opens it, and Backspace takes it out. The setting paste_pill says what is long.
-Ctrl-S sets the message aside and brings it back, Ctrl-T opens the thoughts, and Alt-P picks the model.
-Ctrl-O shows everything in full, Ctrl-F finds the place before, PgUp, PgDn and the wheel scroll, and End goes back to the bottom.
-Ctrl-X G goes to a review or another session, and Ctrl-X L back to the one before.
-Beside a side chat or an intent, Ctrl-X O goes from one to the other, Ctrl-X S puts the last answer there into this message, and Esc closes it.
-Ctrl-X P shows what the agent writes beside the conversation, as it writes it. The wheel there leaves the agent, and Ctrl-X F goes along with it again.
-Ctrl-G opens your editor, Ctrl-Z puts cheaphand aside, and Ctrl-C twice or Ctrl-D leaves.";
+/// The keys, as `/help` tells of them.
+const HELP: Keys = &[
+    (
+        "The message",
+        &[
+            (
+                "Enter",
+                "sends; while the model works, it reads it at its next step",
+            ),
+            ("Shift-Enter, Ctrl-J", "starts a new line"),
+            ("Ctrl-Q", "sends once the turn is over"),
+            ("@", "names a file; a picture named that way is sent"),
+            (
+                "!",
+                "runs a command that the model sees, and !! one that it doesn't",
+            ),
+            ("Up, Ctrl-R", "earlier messages, one by one or to search"),
+            ("Ctrl-S", "sets the message aside, and brings it back"),
+            ("Ctrl-G", "writes in your editor"),
+            (
+                "Ctrl-V",
+                "takes a picture from the clipboard; one can be dropped here too",
+            ),
+            ("Ctrl-U, Ctrl-K, Ctrl-W", "cut, and Ctrl-Y puts it back"),
+            (
+                "Tab",
+                "opens a long text that you pasted, which is one pill; Backspace takes it out",
+            ),
+        ],
+    ),
+    (
+        "The turn",
+        &[
+            (
+                "Esc",
+                "stops the model, and twice goes back to an earlier message",
+            ),
+            (
+                "Shift-Tab",
+                "chat, plan or autopilot; at a question about an edit, allows them all",
+            ),
+            ("Ctrl-P", "what runs without asking"),
+            ("Alt-P", "picks the model"),
+            (
+                "1, 2, 3",
+                "answer a question, and so do Up, Down and Enter; Left and Right say for how long, Tab adds words",
+            ),
+            ("Ctrl-B", "puts the command that runs into the background"),
+        ],
+    ),
+    (
+        "The conversation",
+        &[
+            ("Ctrl-O", "opens everything, or folds it"),
+            ("Ctrl-T", "opens the thoughts"),
+            (
+                "Tab",
+                "goes from block to block: Enter opens one, Ctrl-Y copies it; so does a click",
+            ),
+            ("Ctrl-Y", "copies the last answer"),
+            (
+                "Drag",
+                "copies what you mark; two clicks take a word, three a line",
+            ),
+            ("Ctrl-F", "finds words"),
+            ("PgUp, PgDn, End", "scroll, and go to the bottom"),
+        ],
+    ),
+    (
+        "Around",
+        &[
+            (
+                "Ctrl-X G, Ctrl-X L",
+                "go to a review or a session, and back to the one before",
+            ),
+            (
+                "Ctrl-X O, Ctrl-X S",
+                "go to the side chat and back, and put its last answer into your message; Esc closes it",
+            ),
+            (
+                "Ctrl-X P, Ctrl-X F",
+                "show what the agent writes, and go along with it again after scrolling",
+            ),
+            ("?", "the keys at a glance, while nothing is typed"),
+            ("Ctrl-Z", "puts cheaphand aside"),
+            ("Ctrl-C twice, Ctrl-D", "leave"),
+        ],
+    ),
+];
+
+pub(crate) fn help() -> Vec<Item> {
+    key_items(HELP, str::to_owned)
+}
 
 /// What a key wants of the program around the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

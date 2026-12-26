@@ -63,7 +63,7 @@ impl T {
     fn new() -> Self {
         let mut c = Chat::new("/home/me/shop", "/home/me", OpenSession::default());
         c.now = 10_000;
-        c.keys_help = "The keys.";
+        c.keys_help = crate::keys::help();
         c.open("");
         let mut t = Self {
             s: Screen::new(c, Theme::dark(true)),
@@ -387,6 +387,55 @@ fn every_answer_is_in_view_in_a_small_window() {
     let row = t.row_with("3. No");
     t.click(4, row);
     assert_eq!(t.asked.last().unwrap().1["decision"], "deny");
+}
+
+#[test]
+fn what_cant_be_seen_takes_no_answer() {
+    let ask = |detail: &str| {
+        let mut t = T::new();
+        t.on(bash("a", detail));
+        t.on(Event::Permission {
+            id: "q".into(),
+            call: "a".into(),
+            tool: "bash".into(),
+            detail: detail.into(),
+            why: String::new(),
+            suggest: vec!["bash(rm:*)".into()],
+            edits: false,
+        });
+        t
+    };
+    let mut t = ask("touch a && rm -rf b");
+    for size in [(9, 30), (40, 3), (40, 5), (20, 7)] {
+        t.size = size;
+        t.draw();
+        t.s.chat.now += 1000;
+        t.press(KeyCode::Char('1'));
+        assert_eq!(t.s.chat.questions.len(), 1, "{size:?}");
+    }
+    t.check("no room for a question");
+    // It has to be there for a moment once it shows.
+    t.size = (40, 16);
+    t.draw();
+    t.press(KeyCode::Enter);
+    assert_eq!(t.s.chat.questions.len(), 1);
+    // A list over it hides it as well.
+    t.s.chat.now += 1000;
+    t.key(KeyCode::Char('p'), KeyModifiers::ALT);
+    t.on(Event::Models {
+        failed: String::new(),
+        list: vec![ModelInfo {
+            id: "m".into(),
+            ..ModelInfo::default()
+        }],
+    });
+    t.draw();
+    t.press(KeyCode::Esc);
+    t.press(KeyCode::Char('1'));
+    assert_eq!(t.s.chat.questions.len(), 1);
+    t.s.chat.now += 1000;
+    t.press(KeyCode::Char('1'));
+    assert!(t.s.chat.questions.is_empty());
 }
 
 #[test]
@@ -1376,6 +1425,18 @@ fn a_piece_of_a_long_answer_costs_no_more_than_one_of_a_short() {
     };
     let (short, long) = (piece(&mut answer(20)), piece(&mut answer(4000)));
     assert!(long < short * 6, "{short:?} and {long:?}");
+}
+
+#[test]
+fn a_long_paragraph_is_laid_out_once_over() {
+    let lay = |n: usize| {
+        let text = "see `this` and **that** ".repeat(n);
+        fastest(|| {
+            crate::markdown::markdown(&text, 80);
+        })
+    };
+    let (short, long) = (lay(500), lay(16_000));
+    assert!(long < short * 250, "{short:?} and {long:?}");
 }
 
 /// What the window takes in a session of a thousand turns, each with its limit. `cargo test

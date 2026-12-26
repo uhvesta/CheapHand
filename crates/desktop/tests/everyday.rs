@@ -9,7 +9,7 @@ use cheaphand_desktop::beside::What;
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_desktop::world::Link;
 use cheaphand_protocol::{Event, Happened, ModelInfo};
-use scene::{HOUR, S, Scene, answer, done, file, permission, session, start, user, wide};
+use scene::{HOUR, S, Scene, answer, delta, done, file, permission, session, start, user, wide};
 use serde_json::{Value, json};
 
 const PULL: &str = include_str!("pull.diff");
@@ -136,6 +136,23 @@ fn a_side_chat_names_the_folder_it_asks_about() {
     assert_eq!(last(&s, "session.answer")["session"], "s2");
 }
 
+/// What is written where nobody looks is no reason to draw everything.
+#[test]
+fn a_session_out_of_view_draws_nothing() {
+    let mut s = Scene::ready();
+    s.all([user("Tell me"), Event::Busy, delta("Once ")]);
+    let was = s.drawings();
+    s.on(delta("upon "));
+    assert_ne!(s.drawings(), was);
+    s.send(Action::New(None));
+    s.happened("s2", scene::ready().into());
+    let was = s.drawings();
+    s.on(delta("a time"));
+    assert_eq!(s.drawings(), was);
+    s.on(Event::Idle { aborted: false });
+    assert_ne!(s.drawings(), was);
+}
+
 #[test]
 fn a_session_says_which_folder_it_works_in() {
     let mut s = Scene::sized(1280., 800., "light").readied();
@@ -151,6 +168,16 @@ fn a_session_says_which_folder_it_works_in() {
     s.write("Fix the cart");
     s.send(Action::InFolder(Some("/home/me/notes".into())));
     assert_eq!(s.drafts().0, "Fix the cart");
+}
+
+/// Not even a moment lies between the last letter and the end.
+#[test]
+fn the_last_letter_is_kept_at_the_end() {
+    let mut s = Scene::ready();
+    s.write("half a thought");
+    s.quit();
+    let kept = s.outside.drafts.lock().unwrap().message("");
+    assert_eq!(kept, "half a thought");
 }
 
 #[test]
@@ -560,10 +587,29 @@ fn what_a_command_says_comes_into_view() {
     });
     assert!(at_end(&mut s));
     // One that is longer than the window begins at its top.
+    s.write("/context");
+    s.press("enter");
+    let part = |n| cheaphand_protocol::ContextPart {
+        name: format!("Part {n}"),
+        tokens: 1,
+    };
+    s.on(Event::Context {
+        parts: (0..60).map(part).collect(),
+        loaded: Vec::new(),
+        limit: 100,
+        compact_at: 0,
+        profile: "full".into(),
+    });
+    s.calm();
+    assert!(!at_end(&mut s));
+}
+
+#[test]
+fn the_keys_and_commands_are_a_list() {
+    let mut s = Scene::ready();
     s.write("/help");
     s.press("enter");
     s.calm();
-    assert!(!at_end(&mut s));
     s.check("help");
 }
 

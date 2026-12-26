@@ -11,13 +11,15 @@ use cheaphand_protocol::{Command, Decision, Event, Keep};
 
 use crate::{Here, Stop, say};
 
-/// Asks something at the terminal and waits for a line. Nobody there is the same as an empty one.
+/// Asks something at the terminal and waits for a line. Ctrl-D, or nobody there, is a no.
 pub(crate) fn ask(question: &str) -> String {
-    print!("{question} ");
+    let _ = write!(stdout(), "{question} ");
     let _ = stdout().flush();
     let mut line = String::new();
-    let _ = stdin().lock().read_line(&mut line);
-    line.trim().to_lowercase()
+    match stdin().lock().read_line(&mut line) {
+        Ok(0) | Err(_) => "n".to_owned(),
+        Ok(_) => line.trim().to_lowercase(),
+    }
 }
 
 /// Installs the official runtime package of the Copilot SDK under cheaphand's own folder.
@@ -45,9 +47,12 @@ pub(crate) async fn install(h: &Here) -> Result<(), Stop> {
         .await;
     let at = installed_runtime(&c.home);
     let done = match done {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => download_runtime(&dir).await,
         Ok(s) if s.success() => Ok(()),
-        _ => Err("npm didn't install the runtime".to_owned()),
+        // npm is missing, or said itself why it failed.
+        _ => {
+            let again = |why| format!("{why}. Run cheaphand setup to try again");
+            download_runtime(&dir).await.map_err(again)
+        }
     };
     if let Err(why) = done {
         return Err(Stop { code: 1, why });

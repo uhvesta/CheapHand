@@ -969,6 +969,118 @@ fn what_is_said_while_a_session_ends_is_not_lost() {
     assert_eq!(t.0.after.len(), 2);
 }
 
+/// The server is killed in the middle of a turn, and another one takes its place.
+#[test]
+fn a_server_that_is_killed_takes_nothing_along() {
+    let user = |t: &str| Event::User { text: t.into() };
+    let ready = Event::Ready {
+        model: "m1".into(),
+        effort: String::new(),
+        cwd: "/home/me/shop".into(),
+        resumed: true,
+        mode: AgentMode::Chat,
+        permissions: Permissions::Ask,
+    };
+    let mut t = T::new();
+    t.on(user("first"));
+    t.on(Event::Busy);
+    t.on(Event::Answer {
+        text: "done".into(),
+    });
+    t.on(Event::Idle { aborted: false });
+    t.on(user("second"));
+    t.on(Event::Busy);
+    t.on(Event::Delta {
+        text: "half an ans".into(),
+    });
+    t.on(user("and this"));
+    let list = vec![Queued {
+        id: 1,
+        text: "then that".into(),
+    }];
+    t.on(Event::Queue { list });
+    t.0.typed("not sent", 8);
+    t.0.lost();
+    t.0.reconnect();
+    // What was there shows until it is there again.
+    assert_eq!(t.0.entries.len(), 6);
+    t.0.typed("not sent!", 9);
+    t.serve();
+    assert_eq!(t.0.entries.len(), 6);
+    // Said while the past isn't there yet, it still comes after it.
+    let draft = std::mem::take(&mut t.0.draft);
+    t.0.typed("at once", 7);
+    t.0.submit(false);
+    assert!(t.asks().is_empty());
+    t.0.typed(&draft, 0);
+    for e in [
+        user("first"),
+        Event::Answer {
+            text: "done".into(),
+        },
+        user("second"),
+        ready.clone(),
+    ] {
+        t.on(e);
+    }
+    let said = t.0.entries.iter().map(|e| match &e.body {
+        Body::User(t) | Body::Answer(t) | Body::Note(t) => t.as_str(),
+        b => panic!("{b:?}"),
+    });
+    assert_eq!(
+        said.collect::<Vec<_>>()[..4],
+        ["first", "done", "second", "half an ans"]
+    );
+    assert_eq!(t.0.draft(), "and this\n\nthen that\n\nnot sent!");
+    assert_eq!(t.asks()[0].1["text"], "at once");
+
+    // It can't be opened again right away: the next message tries it, and goes there.
+    t.0.typed("", 0);
+    t.0.lost();
+    t.0.reconnect();
+    let open = t.0.effects().into_iter().find_map(|e| match e {
+        Effect::Ask(a @ Ask::Open(_)) => Some(a),
+        _ => None,
+    });
+    t.0.answered(open.unwrap(), Err("No room.".into()));
+    assert!(t.0.entries.len() > 4);
+    t.0.typed("again", 5);
+    t.0.submit(false);
+    let asks = t.asks();
+    let open = asks.iter().find(|a| a.0 == "session.open").unwrap();
+    assert_eq!(open.1["resume"], S);
+}
+
+/// A session that couldn't start gives back what waited for it, to be sent once that is mended.
+#[test]
+fn a_session_that_never_starts_keeps_no_message() {
+    let mut c = Chat::new("/w", "/h", OpenSession::default());
+    c.open("");
+    c.typed("first", 5);
+    c.submit(false);
+    let mut t = T(c);
+    t.serve();
+    t.on(Event::error("There is no runtime."));
+    t.0.typed("more", 4);
+    t.on(Event::Stopped);
+    assert_eq!(t.0.waiting().count(), 0);
+    assert_eq!(t.0.draft(), "first\n\nmore");
+    t.0.submit(false);
+    assert!(method(&t.asks()).contains(&"session.open"));
+}
+
+/// What was on its way to a server that is gone goes to the next one.
+#[test]
+fn what_was_on_its_way_is_sent_again() {
+    let mut t = T::new();
+    t.on(Event::User { text: "hi".into() });
+    t.0.typed("now", 3);
+    t.0.submit(false);
+    t.0.lost();
+    t.0.reconnect();
+    assert_eq!(t.0.waiting().collect::<Vec<_>>(), ["now"]);
+}
+
 #[test]
 fn the_first_session_alone_gets_what_the_command_line_asked_for() {
     let opening = OpenSession {
@@ -1355,4 +1467,50 @@ fn the_list_of_commands_begins_at_the_best() {
     // One that needs words is written out.
     t.0.pick(Pick::Command("rename".into()));
     assert_eq!(t.0.draft(), "/rename ");
+}
+
+#[test]
+fn a_command_of_the_users_own_can_be_stopped() {
+    let begin = || Event::ToolStart {
+        id: "own-1".into(),
+        tool: "!".into(),
+        args: "make watch".into(),
+    };
+    let end = || Event::ToolEnd {
+        id: "own-1".into(),
+        ok: false,
+        output: "stopped by the user".into(),
+        ms: 9,
+    };
+    let mut t = T::new();
+    t.on(begin());
+    t.0.escape();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+    t.on(end());
+    t.0.escape();
+    assert!(t.asks().is_empty());
+    let mut t = T::new();
+    t.on(begin());
+    t.0.interrupt();
+    assert_eq!(method(&t.asks()), ["session.abort"]);
+}
+
+#[test]
+fn a_message_to_the_turn_at_work_waits_until_it_is_read() {
+    let mut t = T::new();
+    let waits = |t: &T| t.0.entries.iter().filter(|e| e.waits).count();
+    let user = |s: &str| Event::User { text: s.into() };
+    t.on(user("Fix it"));
+    t.on(Event::Busy);
+    assert_eq!(waits(&t), 0);
+    for s in ["be quick", "and careful"] {
+        t.on(user(s));
+        t.on(Event::Waits);
+    }
+    assert_eq!(waits(&t), 2);
+    t.on(Event::Heard);
+    let left = t.0.entries.iter().find(|e| e.waits).unwrap();
+    assert_eq!(left.body, Body::User("and careful".into()));
+    t.on(Event::Idle { aborted: true });
+    assert_eq!(waits(&t), 0);
 }

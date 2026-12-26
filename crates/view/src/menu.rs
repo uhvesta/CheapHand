@@ -93,6 +93,31 @@ pub enum Pick {
     Nothing,
 }
 
+/// The keys of a front end under their headings, each with what it does.
+pub type Keys = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+
+/// Lines that tell of these keys.
+pub fn key_items(keys: Keys, named: impl Fn(&str) -> String) -> Vec<Item> {
+    let mut out = Vec::new();
+    for (group, keys) in keys {
+        for (key, what) in *keys {
+            let what = named(what);
+            out.push(Item {
+                group,
+                plain: true,
+                // The line itself has room for a short one.
+                about: if what.len() > 75 {
+                    what.clone()
+                } else {
+                    String::new()
+                },
+                ..Item::new(named(key), what, Pick::Nothing)
+            });
+        }
+    }
+    out
+}
+
 /// The name of the machine that the window runs on, where others are named. It is none that `ssh`
 /// takes.
 pub const HERE: &str = "-";

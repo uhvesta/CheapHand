@@ -16,11 +16,14 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::config::Env;
 use crate::core::JobDone;
+use crate::leftover::AtWork;
 use crate::sandbox::Sandbox;
 use crate::store::{is_full, no_way_in};
 
 /// Most a command may write before it is ended, so that a runaway one doesn't fill the disk.
 const MOST_LOG: u64 = 1_073_741_824;
+/// And how much of that stays then.
+const KEPT_LOG: u64 = 16_777_216;
 /// When output comes faster than it can be shown, the user sees its latest part.
 const MOST_NEWS: u64 = 65_536;
 /// How often its output is looked at.
@@ -36,6 +39,8 @@ pub(crate) struct Job {
     pub cwd: PathBuf,
     pub env: Env,
     pub log: PathBuf,
+    /// Cheaphand's folder.
+    pub home: PathBuf,
     /// Seconds it may take, 0 for no limit.
     pub timeout: u64,
     /// Most bytes of its output to hand on.
@@ -147,9 +152,11 @@ pub(crate) async fn run(
             return tell(News::Done(failed(why)));
         }
     };
+    let _at_work = group.0.id().map(|id| AtWork::new(&job.home, id));
     let deadline = from + Duration::from_secs(job.timeout.clamp(1, 365 * 86_400));
     let mut limited = job.timeout > 0 && !job.background;
     let mut background = job.background;
+    let mut too_long = false;
     let mut reader = Reader {
         log: &job.log,
         shown: 0,
@@ -184,7 +191,8 @@ pub(crate) async fn run(
                 let Ok(size) = fs::metadata(&job.log).map(|m| m.len()) else { continue };
                 if size > MOST_LOG {
                     group.kill();
-                    break ("killed, because it wrote more than 1 GB of output".to_owned(), false);
+                    too_long = true;
+                    break ("killed, because it wrote more than 1 GB of output, of which the file keeps the first 16 MB".to_owned(), false);
                 }
                 if !background && let Some(text) = reader.news(size) {
                     tell(News::Output(text));
@@ -206,6 +214,8 @@ pub(crate) async fn run(
     }
     if whole && !background {
         let _ = fs::remove_file(&job.log);
+    } else if too_long && let Ok(f) = File::options().write(true).open(&job.log) {
+        let _ = f.set_len(KEPT_LOG);
     }
     tell(News::Done(JobDone {
         text,
@@ -326,6 +336,7 @@ mod tests {
             cwd: dir.into(),
             env: crate::config::own_env(),
             log: dir.join("log"),
+            home: dir.into(),
             timeout: 20,
             limit: 1000,
             sandbox: None,
@@ -447,6 +458,21 @@ mod tests {
             ("a\n<detached a\n>", "a\nb\n", "exit 0")
         );
         assert!(t.path().join("log").exists());
+    }
+
+    #[tokio::test]
+    async fn output_without_end_is_ended_and_fills_no_disk() {
+        let t = tempfile::tempdir().unwrap();
+        // A file with a hole, which takes no room.
+        let j = job(
+            t.path(),
+            "echo a; dd if=/dev/zero bs=1 count=1 seek=1100000000 2>/dev/null; sleep 30",
+        );
+        let (_, d) = go(j, None).await;
+        assert!(d.status.contains("the first 16 MB"), "{}", d.status);
+        assert!(d.text.starts_with("a\n"));
+        assert_eq!(fs::metadata(t.path().join("log")).unwrap().len(), KEPT_LOG);
+        assert_eq!(fs::read_dir(t.path().join("running")).unwrap().count(), 0);
     }
 
     #[test]

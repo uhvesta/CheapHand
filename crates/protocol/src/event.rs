@@ -450,6 +450,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Way::is_none")]
         way: Way,
     },
+    /// The message before this is for the turn at work, and the model hasn't read it yet.
+    Waits,
+    /// The model reads the first of those messages now.
+    Heard,
     /// The model broke off and is asked again: what it had written of its answer is void.
     Again,
     /// The call `call` of the `agent` tool started the session `child`, which goes its own way.

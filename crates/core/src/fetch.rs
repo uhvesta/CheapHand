@@ -90,15 +90,38 @@ async fn download(dir: &Path, part: &Path) -> Result<(), String> {
     }
     run("tar", &["-xzf", &to, "-C", &into]).await?;
     let at = within.join(&name);
-    if at.exists() {
-        fs::rename(&at, part.join("old")).map_err(why)?;
+    put(&part.join("package"), &at, &part.join("old")).map_err(why)
+}
+
+/// Puts `new` in the place of `at`, whose earlier one stays there when that fails.
+fn put(new: &Path, at: &Path, old: &Path) -> std::io::Result<()> {
+    let before = at.exists();
+    if before {
+        fs::rename(at, old)?;
     }
-    fs::rename(part.join("package"), &at).map_err(why)
+    let done = fs::rename(new, at);
+    if done.is_err() && before {
+        fs::rename(old, at)?;
+    }
+    done
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_there_stays_when_the_new_one_cant_take_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let [new, at, old] = ["new", "at", "old"].map(|n| dir.path().join(n));
+        fs::write(&at, "one").unwrap();
+        assert!(put(&new, &at, &old).is_err());
+        assert_eq!(fs::read_to_string(&at).unwrap(), "one");
+        fs::write(&new, "two").unwrap();
+        put(&new, &at, &old).unwrap();
+        assert_eq!(fs::read_to_string(&at).unwrap(), "two");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "one");
+    }
 
     #[test]
     fn the_sums_are_those_of_the_version_that_is_fetched() {

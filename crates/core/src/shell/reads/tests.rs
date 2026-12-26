@@ -408,6 +408,9 @@ fn git_is_asked_about_where_the_repository_says_what_runs() {
     assert!(looks(&dir, false, "git status"));
     git(&dir, &["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
     assert!(!looks(&dir, false, "git status"));
+    // A split index keeps it in its other half.
+    git(&dir, &["update-index", "--split-index"]);
+    assert!(!looks(&dir, false, "git status"));
     let to = t.path().join("linked");
     fs::create_dir(&to).unwrap();
     symlink(dir.join(".git"), to.join(".git")).unwrap();

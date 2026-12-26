@@ -488,6 +488,10 @@ impl Shell {
     pub(super) fn tree_at_front(&mut self, cx: &mut Context<Self>) {
         let first = || (0..self.rows.len()).find(|i| self.stop_at(*i).is_some());
         let at = self.front_row().or_else(first);
+        if let Some(at) = at {
+            self.side_list
+                .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+        }
         self.tree_at = at.and_then(|at| self.stop_at(at));
         cx.notify();
     }

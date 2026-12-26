@@ -203,9 +203,13 @@ impl Both {
         for p in self.panes() {
             let side = p.side;
             let own = p.screen.effects().into_iter();
-            // It ends nothing, and what is said there is no news for the desktop.
-            let own = own
-                .filter(|e| matches!(e, Effect::Ask(_) | Effect::Copy(_) | Effect::KindPrompt(_)));
+            // What is said there is no news for the desktop.
+            let own = own.filter(|e| {
+                matches!(
+                    e,
+                    Effect::Ask(_) | Effect::Copy(_) | Effect::KindPrompt(_) | Effect::Leave(_)
+                )
+            });
             out.extend(own.map(|e| (Some(side), e)));
         }
         out
@@ -367,9 +371,14 @@ impl Both {
             return self.draw_main(buf, area);
         }
         if !wide {
+            // What the other one asks takes no key before it shows again.
             return if self.at_side {
+                self.main.chat.shows_question(false);
                 self.draw_side(buf, area)
             } else {
+                if let Some(p) = &mut self.pane {
+                    p.screen.chat.shows_question(false);
+                }
                 self.draw_main(buf, area)
             };
         }
@@ -408,6 +417,8 @@ impl Both {
     }
 
     fn draw_side(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
+        // Where one covers the other, only this line can say that the session needs its user.
+        let waits = self.split == 0 && !self.main.chat.questions.is_empty();
         let p = self.pane.as_mut()?;
         let name = p.side.title();
         let about = match p.side {
@@ -420,7 +431,12 @@ impl Both {
             n => format!("  {n} earlier, /resume"),
         };
         let room = (area.width as usize).saturating_sub(name.len() + 24 + earlier.len());
-        l.add(format!("  {}", fit(about, room)), QUIET);
+        if waits {
+            let text = fit("The session waits for you", room);
+            l.add(format!("  {text}"), Look::of(Ink::Warn));
+        } else {
+            l.add(format!("  {}", fit(about, room)), QUIET);
+        }
         l.add(earlier, QUIET);
         l.add("  Ctrl-X O, Esc", FAINT);
         put(buf, area, &l, &p.screen.theme);
@@ -631,6 +647,39 @@ mod tests {
     }
 
     #[test]
+    fn a_question_of_the_session_is_told_where_the_chat_covers_it() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        write(&mut b, "/side");
+        serve(&mut b);
+        assert!(window(&mut b, 70).contains("The session doesn't see it"));
+        let asks = Event::Permission {
+            id: "q".into(),
+            call: "c".into(),
+            tool: "bash".into(),
+            detail: "make".into(),
+            why: String::new(),
+            suggest: Vec::new(),
+            edits: false,
+        };
+        b.happened("main", asks.into());
+        let narrow = window(&mut b, 70);
+        assert!(
+            narrow.contains("The session waits for you") && !narrow.contains("make"),
+            "{narrow}"
+        );
+        // It takes no key before it was in view for a moment.
+        b.set_now(5000);
+        press(&mut b, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut b, KeyCode::Char('o'), KeyModifiers::NONE);
+        press(&mut b, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(b.main.chat.questions.len(), 1);
+        assert!(!window(&mut b, 120).contains("waits for you"));
+    }
+
+    #[test]
     fn earlier_chats_show_once_there_are_any() {
         let mut c = Chat::new("/w", "/", OpenSession::default());
         c.open("");
@@ -690,6 +739,27 @@ mod tests {
             "value": "quick", "default": "", "set": true, "choices": [], "about": ""}]});
         b.answered(Some(Side::Chat), set, Ok(now));
         assert_eq!(b.main.chat.setting("side_model"), "quick");
+    }
+
+    #[test]
+    fn a_chat_beside_the_session_can_be_left_with_the_program() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        write(&mut b, "/side");
+        serve(&mut b);
+        assert!(b.at_side);
+        b.effects();
+        let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let leaves = |b: &mut Both| {
+            let all = b.effects();
+            all.iter().any(|(_, e)| matches!(e, Effect::Leave(_)))
+        };
+        b.key(key);
+        assert!(!leaves(&mut b));
+        b.key(key);
+        assert!(leaves(&mut b));
     }
 
     #[test]

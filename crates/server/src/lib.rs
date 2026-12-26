@@ -25,7 +25,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cheaphand_core::{Env, make_home, own_env, sweep_output};
+use cheaphand_core::{Env, end_leftovers, make_home, own_env, sweep_output};
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
 use rustix::process::{setsid, umask};
@@ -170,6 +170,7 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
             Err(TryLockError::Error(e)) => return Err(at(&path)(e)),
         }
     }
+    end_leftovers(&s.home);
     let path = socket_path(&s.home);
     match fs::remove_file(&path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(&path)(e)),

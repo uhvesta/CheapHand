@@ -151,7 +151,7 @@ pub struct Desk {
     pub closing: Option<(u64, String)>,
     /// What is kept about sessions that aren't saved yet.
     pub(crate) fresh: Vec<(String, About)>,
-    /// Changes with everything.
+    /// Changes with everything that may show.
     pub rev: u64,
     active: bool,
     /// The end of the conversation in view shows.
@@ -889,6 +889,26 @@ impl Desk {
         }
     }
 
+    /// Whether this only goes on with what is written in a session that isn't in view, so that
+    /// nothing has to be drawn.
+    fn is_unseen(&self, a: &Action) -> bool {
+        let (Action::Link(Link::Happened(session, h)) | Action::Far(_, News::Happened(session, h))) =
+            a
+        else {
+            return false;
+        };
+        let writes = matches!(
+            h.event,
+            Event::Delta { .. } | Event::Thinking { .. } | Event::ToolOutput { .. }
+        );
+        let t = self.in_view();
+        let beside = t.beside.as_ref().map(|b| &b.chat);
+        writes
+            && std::iter::once(&t.chat)
+                .chain(beside)
+                .all(|c| c.session != *session)
+    }
+
     /// Whether something in view moves by itself, so that it is to be drawn again soon.
     pub fn moves(&self) -> bool {
         // One that waits for its user stands still until it has its answer.
@@ -916,7 +936,9 @@ impl Reducer for Desking {
     type Action = Action;
 
     fn reduce(&self, d: &mut Desk, action: Action) -> Effect<Action> {
-        d.rev += 1;
+        if !d.is_unseen(&action) {
+            d.rev += 1;
+        }
         let now = self.world.desktop.now();
         for t in &mut d.talks {
             t.chat.now = now;
@@ -2009,7 +2031,15 @@ impl Desking {
                 if host.is_empty() {
                     d.linked = Linked::Starting;
                 }
-                d.held.retain(|h| h.1 != host);
+                let (gone, kept) = std::mem::take(&mut d.held)
+                    .into_iter()
+                    .partition(|h| h.1 == host);
+                d.held = kept;
+                for (id, _, ask) in gone {
+                    if let Some(t) = d.talks.iter_mut().find(|t| t.id == id) {
+                        t.chat.unsent(ask);
+                    }
+                }
                 if d.pair.host == host {
                     d.pair.session.clear();
                 }
@@ -2693,6 +2723,11 @@ fn do_beside(t: &mut Talk, it: Do) {
 impl Desk {
     /// Keeps what isn't sent yet in step with the message boxes, and gives a box what it held the
     /// last time.
+    /// What isn't sent yet, if it is still to be written down.
+    pub fn unkept(&self) -> Option<&Drafts> {
+        self.jots.then_some(&self.drafts)
+    }
+
     fn mind_drafts(&mut self) -> Effect<Action> {
         let mut new = std::mem::take(&mut self.jotted);
         // Those that nothing was said in are gone with the window, so one place does for all.

@@ -61,6 +61,80 @@ pub(crate) fn available() -> Result<(), String> {
     }
 }
 
+/// Sockets by which a program outside does anything for whoever reaches it: it starts containers and
+/// services with the user's folders in them, or types into the user's terminals. Those that aren't
+/// there are left out.
+fn helpers(network: bool) -> Vec<PathBuf> {
+    let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let user = rustix::process::getuid().as_raw();
+    let own = var("XDG_RUNTIME_DIR").unwrap_or_else(|| format!("/run/user/{user}"));
+    let home = var("HOME").unwrap_or_default();
+    let tmp = var("TMUX_TMPDIR").unwrap_or_else(|| "/tmp".to_owned());
+    let names = |dir: &str, all: &[&str]| -> Vec<PathBuf> {
+        all.iter().map(|n| Path::new(dir).join(n)).collect()
+    };
+    let mut out = [
+        names(
+            &own,
+            &[
+                "bus",
+                "containerd",
+                "dbus-1",
+                "docker.sock",
+                "podman",
+                "systemd",
+            ],
+        ),
+        names(
+            &home,
+            &[
+                ".colima",
+                ".docker/desktop",
+                ".docker/run",
+                ".lima",
+                ".orbstack/run",
+                ".screen",
+            ],
+        ),
+        names(
+            "/run",
+            &[
+                "containerd",
+                "crio",
+                "dbus",
+                "docker.sock",
+                "libvirt",
+                "podman",
+                "screen",
+                "snapd.socket",
+                "systemd/private",
+            ],
+        ),
+        names(
+            "/var",
+            &[
+                "lib/incus/unix.socket",
+                "lib/lxd/unix.socket",
+                "run/docker.sock",
+                "snap/lxd/common/lxd/unix.socket",
+            ],
+        ),
+        names(&tmp, &[&format!("tmux-{user}")]),
+    ]
+    .concat();
+    // PATH,PROCESS,SESSION
+    out.extend(var("TMUX").and_then(|t| Some(t.split(',').next()?.into())));
+    let docker = var("DOCKER_HOST");
+    out.extend(docker.and_then(|d| Some(d.strip_prefix("unix://")?.into())));
+    // With the network a command may sign in elsewhere, as `git push` does.
+    out.extend(var("SSH_AUTH_SOCK").filter(|_| !network).map(PathBuf::from));
+    out.retain(|p| p.is_absolute() && fs::metadata(p).is_ok_and(|m| !m.is_file()));
+    let mut out: Vec<_> = out.iter().map(|p| real(p)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The path without links in it, which is how both kinds of sandbox see one.
 fn real(at: &Path) -> PathBuf {
     fs::canonicalize(at).unwrap_or_else(|_| at.to_owned())
@@ -113,6 +187,13 @@ impl Sandbox {
             for r in within {
                 c.arg("--bind-try").arg(&r).arg(&r);
             }
+            for h in helpers(self.network) {
+                if h.is_dir() {
+                    c.arg("--tmpfs").arg(&h);
+                } else {
+                    c.args(["--ro-bind-try", "/dev/null"]).arg(&h);
+                }
+            }
             if !self.network {
                 c.arg("--unshare-net");
             }
@@ -138,7 +219,12 @@ impl Sandbox {
         });
         // The last rule that fits holds.
         let hidden = [socket_path(&home), home.join(TOKEN)].map(|p| named("literal", &p));
-        let hidden = hidden.join(" ");
+        let helpers = helpers(self.network);
+        let helpers = helpers.iter().map(|p| {
+            let what = if p.is_dir() { "subpath" } else { "literal" };
+            named(what, p)
+        });
+        let hidden = helpers.chain(hidden).collect::<Vec<_>>().join(" ");
         let home = named("subpath", &home);
         let network = if self.network { "" } else { "(deny network*)" };
         let within = if within.is_empty() {
@@ -226,6 +312,32 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    /// tmux would type into another window what the sandbox doesn't let a command do.
+    #[tokio::test]
+    async fn other_programs_that_run_commands_are_out_of_reach() {
+        if let Err(why) = available() {
+            eprintln!("not tested here: {why}");
+            return;
+        }
+        let dir = PathBuf::from(format!("/tmp/tmux-{}", rustix::process::getuid().as_raw()));
+        let made = fs::create_dir(&dir).is_ok();
+        let at = dir.join(format!("test-{}", std::process::id()));
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        let s = Sandbox {
+            home: "/no/h".into(),
+            roots: vec![],
+            network: true,
+        };
+        let o = s.wrap(&format!("test -S {} && echo there; echo end", at.display()));
+        let o = { o }.output().await.unwrap();
+        drop(listener);
+        let _ = fs::remove_file(&at);
+        if made {
+            let _ = fs::remove_dir(&dir);
+        }
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "end\n", "{o:?}");
+    }
+
     #[test]
     fn the_profile_hides_the_server_last() {
         let s = Sandbox {
@@ -233,9 +345,16 @@ mod tests {
             roots: vec!["/no".into(), "/no/h/sessions/1".into()],
             network: true,
         };
-        assert!(s.profile().ends_with(
-            "(deny file-write* (subpath \"/no/h\"))(allow file-write* (subpath \"/no/h/sessions/1\"))(deny file* network-outbound (literal \"/no/h/server.sock\") (literal \"/no/h/token\"))"
-        ), "{}", s.profile());
+        let all = s.profile();
+        let (before, hidden) = all.split_once("(deny file* network-outbound ").unwrap();
+        assert!(
+            before.ends_with("(deny file-write* (subpath \"/no/h\"))(allow file-write* (subpath \"/no/h/sessions/1\"))"),
+            "{all}"
+        );
+        assert!(
+            hidden.ends_with("(literal \"/no/h/server.sock\") (literal \"/no/h/token\"))"),
+            "{all}"
+        );
     }
 
     #[test]

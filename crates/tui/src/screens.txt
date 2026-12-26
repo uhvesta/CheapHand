@@ -856,6 +856,15 @@ cheaphand 0.2.0
 ────────────────────────────────────────────────────────────────────────
 Chat · Asks first · ~/shop                       gpt-x high · 12.3k/160k
 
+=== no room for a question
+$ touch a && …  asks
+────────────────────
+Run this command?
+  touch a && rm -rf
+  b
+
+Too small to show t…
+
 === nothing is new any more
 cheaphand 0.2.0
 ~/shop

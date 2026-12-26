@@ -82,18 +82,18 @@ Ctrl-P switches the mode, `/allow` lists them, and `/allow all`, `/allow auto`, 
 
 A question has the answers that you mostly want: yes, yes without asking again for commands like this one, and no, each with words of yours if you like. Left and Right say whether the second holds for this session or always in this repository or folder. In a folder that was made for the session, always means in every session, since the next one has another folder. One about a change to files offers to let all edits run.
 
-What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder.
+What you allow for a session still holds when you come back to it, and a chat beside a session starts with the session's mode. What was allowed like that comes first in every mode, `all` included. `/allow npm test`, `/ask git push` and `/deny rm` do the same by hand, for all commands that begin like that; with `project` or `everywhere` before the command it is kept, and `/allow`, Exceptions, lists them. A tool goes by its name, such as `/deny SERVER/TOOL`. A command line is taken apart, so an allowed `npm test` doesn't let through what follows it after `&&`, nor the tests of another folder, nor a program that an option names, as in `git push --receive-pack=…`.
 
 What only reads is a short list: looking at files and folders (`cat`, `ls`, `head`, `tail`, `grep`, `rg`, `find`, `sed`, `sort`, `wc`, `diff`, `jq` and the like), at a Git repository (`status`, `log`, `diff`, `show`, `blame` and lists of branches, tags and the rest) and at GitHub (`gh pr view` and its kind), each with the options that are known to change nothing, and pipes and simple loops of those. Anything else is asked about, and so are places where keys are kept and Git in a folder you haven't trusted whose settings name programs to run. A file counts by what it is, so a link or a pattern that leads to a key is asked about too. A search through a project that would come past such a file, like its `.env`, doesn't run: the model is told which files these are and how to leave them out. Certificates, public halves of keys and the keys of tests don't count. If it needs one, it has to name it, and then you are asked. This holds in every mode but `all`, for searches and for lists of files that are read; what Git shows of earlier changes is not looked through.
 
-`"sandbox": true` runs the model's commands so that they can write only inside the project and the temporary folder, with bubblewrap on Linux and `sandbox-exec` on macOS. `"sandbox_network": false` takes the network away as well.
+`"sandbox": true` runs the model's commands so that they can write only inside the project and the temporary folder, with bubblewrap on Linux and `sandbox-exec` on macOS. The sockets of tmux, Docker, Podman and the session's bus are out of reach too, since what listens there runs outside of it. `"sandbox_network": false` takes the network away as well.
 
 ## In the window
 
 | | |
 |---|---|
 | Enter, Shift-Enter or Ctrl-J | Send, new line |
-| Esc, Ctrl-C | Stop the model. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
+| Esc, Ctrl-C | Stop the model, or a command that you run with `!`. A message that the model hadn't read yet goes along with your next one. Esc twice with nothing typed: go back to an earlier message; with something typed: empty the box, and Up brings it back |
 | `1`, `2`, `3`, or Up, Down and Enter | Answer a question. No letter does: what you type goes to the model with a no, or as your own answer |
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
@@ -102,7 +102,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Ctrl-Q | Send once the turn is over. Up takes it back |
 | Ctrl-B | Move the command that runs into the background |
 | Up, Ctrl-R | Earlier messages of this folder, one by one or to search |
-| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
+| `@` | Pick one of the project's files. A picture named this way is sent along; so is one that is dropped on the terminal or on the desktop's window, or that Ctrl-V takes from the clipboard. The model looks at one by itself when a command it runs prints `image:PATH` |
 | Drag | Select text and copy it. Hold the pointer at the top or bottom, or use the wheel, to go on past the edge. Two clicks take a word and three a line |
 | Click | Open a command, a sub-agent or a thought, and fold it with a click on its first line; pick from a list; answer a question |
 | Tab | Go from block to block. Enter opens or folds the block, Ctrl-Y copies it |
@@ -164,7 +164,7 @@ What it shows and does is the same as in the terminal, with the sessions as a tr
 | Ctrl-Shift-Enter | Sends your comments on the changes |
 | Ctrl-Shift-E | What the agent writes, as it writes it |
 | Ctrl-Shift-A | The sub-agents; Ctrl-[ and Ctrl-] go from one to the next |
-| Ctrl-<code>&#96;</code> | A terminal in the session's folder |
+| Ctrl-<code>&#96;</code> | A terminal in the session's folder. In there, keys without Shift are for what runs in it, but for this one and Ctrl-Tab |
 | Ctrl-Shift-U | Marks the session as unread |
 
 On the page with the settings the arrows go from one to the next, Left and Right through what there is to pick, Enter takes it, and PageUp and PageDown scroll; the box at its top looks through all of them. `/help` shows all this in the window.

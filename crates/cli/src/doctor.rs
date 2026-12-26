@@ -120,7 +120,7 @@ pub(crate) async fn run(env: &Env, cwd: &Path) -> ExitCode {
         "terminal: {term}, program {program}, color {color}{tmux}"
     ));
 
-    println!(
+    put!(
         "cheaphand {VERSION} on {}\n{}",
         platform(),
         r.lines.trim_end()
@@ -133,14 +133,14 @@ pub(crate) async fn run(env: &Env, cwd: &Path) -> ExitCode {
         let tail = without_secrets(&lines[lines.len().saturating_sub(8)..].join("\n"));
         if !tail.trim().is_empty() {
             let at = tilde(&path.display().to_string(), &r.me);
-            println!("\nThe end of {at}:\n{}", r.homeless(&tail));
+            put!("\nThe end of {at}:\n{}", r.homeless(&tail));
         }
     }
     if r.bad == 0 {
-        println!("\nEverything a session needs is here.");
+        put!("\nEverything a session needs is here.");
         ExitCode::SUCCESS
     } else {
-        println!("\n{} to fix, marked FIX.", r.bad);
+        put!("\n{} to fix, marked FIX.", r.bad);
         ExitCode::FAILURE
     }
 }

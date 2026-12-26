@@ -219,6 +219,9 @@ fn draw(e: &Entry, width: usize, shown: Shown, place: &str) -> Vec<Line> {
             for l in &mut ls {
                 l.ground = Ground::Said;
             }
+            if e.waits {
+                ls.push(Line::of("  read at the next step", FAINT));
+            }
             ls
         }
         Body::Answer(t) => marked("  ", TEXT, markdown(t, w)),

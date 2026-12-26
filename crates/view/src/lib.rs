@@ -26,7 +26,7 @@ pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step};
 pub use find::Found;
 pub use history::History;
 pub use intent::{Intent, Side, Wanted, side_wanted};
-pub use menu::{HERE, Item, MachineWish, Menu, Pick};
+pub use menu::{HERE, Item, Keys, MachineWish, Menu, Pick, key_items};
 pub use show::{clean, code_blocks, lines_of, plain_command, plain_text, tail_lines};
 pub use spending::{Spent, Table, turn_line};
 

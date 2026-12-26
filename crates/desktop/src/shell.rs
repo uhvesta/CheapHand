@@ -187,9 +187,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", Before, Some("Todo > Input")),
         KeyBinding::new("enter", inbox::SayIt, Some("Reply > Input")),
         KeyBinding::new("shift-enter", inbox::LineThere, Some("Reply > Input")),
-        // What runs there has its own use for them.
-        KeyBinding::new("tab", gpui::NoAction {}, Some("Terminal")),
-        KeyBinding::new("shift-tab", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("tab", Down, ASK),
         KeyBinding::new("shift-tab", Up, ASK),
         KeyBinding::new("up", Up, Some("Block")),
@@ -232,6 +229,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("w"), CloseWindow, SHELL),
         KeyBinding::new(with!("q"), Quit, None),
     ]);
+    // What runs in a terminal has its own use for these, whatever they do elsewhere: Ctrl-W takes a
+    // word away there, and Escape is half of vim.
+    #[rustfmt::skip]
+    let theirs = [
+        "escape", "tab", "shift-tab", "alt-left", "alt-p", "f12", "alt-f12", "ctrl--",
+        "ctrl-,", "ctrl-0", "ctrl-[", "ctrl-]", "ctrl-b", "ctrl-f", "ctrl-k", "ctrl-n", "ctrl-o",
+        "ctrl-q", "ctrl-r", "ctrl-w",
+    ];
+    cx.bind_keys(theirs.map(|k| KeyBinding::new(k, gpui::NoAction {}, Some("Terminal"))));
     // A text box has a use of its own for some of these, and they are the window's there as well.
     for at in [
         TALK,
@@ -331,6 +337,9 @@ pub struct Shell {
     /// What lies over the conversation for want of room, and what was in view with it.
     drawer: Option<Drawer>,
     drawn_at: (u64, bool, Option<Option<Sheet>>),
+    /// The message box isn't drawn, and the keys are to go there once it is.
+    hidden: bool,
+    to_message: bool,
     /// What is written there, the intent, and which ones the boxes were last filled with.
     words: Entity<TextareaState>,
     intent: Entity<TextareaState>,
@@ -348,6 +357,7 @@ pub struct Shell {
     /// The files that were looked at on the pages that were open, by page and session.
     seen: HashMap<(crate::aside::PageOf, String), crate::parts::Seen>,
     server: Arc<dyn crate::world::Server>,
+    desktop: Arc<dyn crate::world::Desktop>,
     tickets: u64,
     /// The last name whose definition the page was asked for.
     defined: u64,
@@ -384,7 +394,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let server = world.server.clone();
+        let (server, desktop) = (world.server.clone(), world.desktop.clone());
         let store = LocalStore::on(runtime, desk, Desking { world });
         let changed = Arc::new(Notify::new());
         let tell = changed.clone();
@@ -486,6 +496,10 @@ impl Shell {
             }),
             cx.observe_window_appearance(window, Self::keep_step),
             cx.on_focus_lost(window, Self::on_lost),
+            cx.on_app_quit(|this, _| {
+                this.keep_drafts();
+                async {}
+            }),
         ];
         let setting_box = cx.new(|cx| InputState::new(window, cx));
         let kind_box = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 24));
@@ -549,6 +563,8 @@ impl Shell {
             by_tab: false,
             drawer: None,
             drawn_at: (0, false, None),
+            hidden: false,
+            to_message: false,
             words,
             intent,
             beside: (0, 0),
@@ -561,6 +577,7 @@ impl Shell {
             shelf: Vec::new(),
             seen: HashMap::new(),
             server,
+            desktop,
             tickets: 0,
             defined: 0,
             browses: None,
@@ -573,6 +590,15 @@ impl Shell {
         this.message.read(cx).focus_handle(cx).focus(window, cx);
         this.send(Action::Start, window, cx);
         this
+    }
+
+    /// The program ends, and what was typed a moment ago isn't written down yet.
+    fn keep_drafts(&self) {
+        self.store.with_state(|d| {
+            if let Some(drafts) = d.unkept() {
+                self.desktop.keep(drafts);
+            }
+        });
     }
 
     /// Has the store do something, and the window show it.
@@ -719,6 +745,12 @@ impl Shell {
     #[doc(hidden)]
     pub fn moves(&self) -> bool {
         self.store.with_state(Desk::moves)
+    }
+
+    /// Changes whenever it is to be drawn again, for a test.
+    #[doc(hidden)]
+    pub fn drawings(&self) -> u64 {
+        self.store.with_state(|d| d.rev)
     }
 
     /// The intent in the box beside the conversation, for a test.
@@ -962,7 +994,7 @@ impl Shell {
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        if self.store.with_state(Self::has_message_box) {
+        if !self.hidden {
             cx.stop_propagation();
             self.write_on(window, cx);
             let k = k.clone();
@@ -974,7 +1006,7 @@ impl Shell {
 
     /// The same for what is pasted.
     fn on_stray_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.is_focused(window) && self.store.with_state(Self::has_message_box) {
+        if self.focus.is_focused(window) && !self.hidden {
             self.write_on(window, cx);
             window.defer(cx, |window, cx| {
                 window.dispatch_action(Box::new(Paste), cx);
@@ -982,10 +1014,6 @@ impl Shell {
         } else {
             cx.propagate();
         }
-    }
-
-    fn has_message_box(d: &Desk) -> bool {
-        d.page.is_none() && d.archive.is_none() && d.settings.is_none()
     }
 
     /// Draws again after a moment, while something moves by itself.
@@ -1033,7 +1061,7 @@ impl Shell {
     fn is_answering(&self) -> bool {
         self.store.with_state(|d| {
             let c = &d.in_view().chat;
-            c.answers_now() && c.draft().is_empty() && d.settings.is_none()
+            c.answers_now() && c.draft().is_empty() && !self.hidden
         })
     }
 
@@ -1061,12 +1089,10 @@ impl Shell {
         let main = matches!(self.at(window, cx), reach::At::Message | reach::At::Nowhere);
         self.store.with_state(|d| {
             let t = d.in_view();
-            let pages = d.page.is_some() || d.archive.is_some() || d.settings.is_some();
-            let pages = pages || d.plan.sheet.is_some();
             let b = t.beside.as_ref();
             let c = match b {
                 Some(b) if beside => &b.chat,
-                _ if main && !pages => &t.chat,
+                _ if main && !self.hidden => &t.chat,
                 _ => return None,
             };
             let q = c.questions.first()?;
@@ -1428,24 +1454,31 @@ impl Render for Shell {
                     .flex()
                     .when(sidebar, |e| e.child(self.sidebar(window, cx)))
                     .child({
-                        let sheet = self.store.with_state(|d| d.plan.sheet.is_some());
-                        let beside = (!sheet)
-                            .then(|| self.beside(window, cx).or_else(|| self.pair(cx)))
-                            .flatten();
-                        let main = if beside.is_some() && self.alone(window) {
+                        let alone = self.alone(window);
+                        // The agent writes nothing more there before it has its answer.
+                        let asks = |d: &Desk| !d.in_view().chat.questions.is_empty();
+                        let asks = alone && self.store.with_state(asks);
+                        let (sheet, words) = self.store.with_state(|d| {
+                            let words = d.plan.over_chat && d.item_in_view() != 0;
+                            (d.plan.sheet.is_some(), words && alone)
+                        });
+                        let beside = (!sheet).then(|| self.beside(window, cx)).flatten();
+                        let beside = beside.or_else(|| (!asks && !sheet).then(|| self.pair(cx))?);
+                        let covered = beside.is_some() && alone;
+                        let page = if covered {
                             None
                         } else {
-                            let main = self.settings(cx);
-                            let main = main.or_else(|| self.archive(window, cx));
-                            let main = main.or_else(|| self.sheet(window, cx));
-                            let main = main.or_else(|| self.review(window, cx));
-                            Some(main.unwrap_or_else(|| {
-                                if beside.is_some() {
-                                    self.talk(window, cx)
-                                } else {
-                                    self.with_item(Self::talk, window, cx)
-                                }
-                            }))
+                            let page = self.settings(cx);
+                            let page = page.or_else(|| self.archive(window, cx));
+                            let page = page.or_else(|| self.sheet(window, cx));
+                            page.or_else(|| self.review(window, cx))
+                        };
+                        self.mind_message(covered || page.is_some() || words, window, cx);
+                        let main = match page {
+                            None if covered => None,
+                            None if beside.is_some() => Some(self.talk(window, cx)),
+                            None => Some(self.with_item(Self::talk, window, cx)),
+                            page => page,
                         };
                         let both = div().flex_1().min_h_0().flex();
                         div()
@@ -1454,6 +1487,7 @@ impl Render for Shell {
                             .h_full()
                             .flex()
                             .flex_col()
+                            .on_drop(cx.listener(Self::on_files))
                             .child(both.children(main).children(beside))
                             .children(self.terminal(window, cx))
                     })

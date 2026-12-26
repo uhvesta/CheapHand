@@ -1,11 +1,9 @@
 //! The keys of the window, as `/help` tells of them. `README.md` has them all too.
 
-use std::sync::LazyLock;
+use cheaphand_view::{Item, Keys, key_items};
 
-/// What a key is called elsewhere than on a Mac, and what it does.
-type Key = (&'static str, &'static str);
-
-pub const KEYS: &[(&str, &[Key])] = &[
+/// They are named as elsewhere than on a Mac.
+pub const KEYS: Keys = &[
     (
         "In the message box",
         &[
@@ -89,7 +87,10 @@ pub const KEYS: &[(&str, &[Key])] = &[
                 "Ctrl-Shift-A",
                 "the sub-agents; Ctrl-[ and Ctrl-] go from one to the next",
             ),
-            ("Ctrl-`", "a terminal in the session's folder"),
+            (
+                "Ctrl-`",
+                "a terminal in the session's folder; in there, keys without Shift are for what runs in it",
+            ),
             ("Ctrl-Shift-U", "marks the session as unread"),
         ],
     ),
@@ -106,20 +107,9 @@ pub fn named(key: &str) -> String {
         .replace("Cmd-Shift-Tab", "Ctrl-Shift-Tab")
 }
 
-/// What `/help` says before the commands.
-pub fn help() -> &'static str {
-    static HELP: LazyLock<String> = LazyLock::new(|| {
-        let mut out = String::new();
-        for (name, keys) in KEYS {
-            out.push_str(&format!("{name}\n"));
-            for (key, what) in *keys {
-                out.push_str(&format!("  {}  {}\n", named(key), named(what)));
-            }
-            out.push('\n');
-        }
-        out + "Commands"
-    });
-    &HELP
+/// The keys for `/help`.
+pub fn help() -> Vec<Item> {
+    key_items(KEYS, named)
 }
 
 #[cfg(test)]

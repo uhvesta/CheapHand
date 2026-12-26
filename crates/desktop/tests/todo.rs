@@ -521,6 +521,10 @@ fn a_narrow_window_shows_one_at_a_time() {
     s.write("x");
     assert_eq!(s.drafts().0, "");
     s.press("escape");
+    // What the item says is in view again, and the box for messages once its chat is.
+    assert_eq!(s.keys_at(), "Nowhere");
+    s.click(415., 25.);
+    s.calm();
     assert_eq!(s.keys_at(), "Message");
 }
 

@@ -6,6 +6,7 @@ mod scene;
 
 use cheaphand_desktop::desk::{Action, Do};
 use cheaphand_text::paste_block;
+use gpui::ImageFormat;
 use scene::{Scene, answer, user};
 
 /// Where the pill is in a message of one line, and what is pressed under a text that is open.
@@ -68,6 +69,27 @@ fn a_long_paste_is_a_pill_from_the_box_to_the_conversation() {
     s.click(x, y);
     s.press("home");
     s.check("pasted-said-open");
+}
+
+/// A picture is named in the message, by which it is sent along.
+#[test]
+fn a_picture_goes_into_a_file() {
+    let mut s = Scene::ready();
+    // It says why nothing came.
+    for (kind, data) in [(ImageFormat::Tiff, &b"shot"[..]), (ImageFormat::Png, b"")] {
+        s.copy_picture(kind, data);
+        assert!(!s.moves());
+        s.press("ctrl-v");
+        assert_eq!(s.drafts().0, "");
+        assert!(s.moves());
+        s.pass(10_000);
+        s.send(Action::Tick);
+    }
+    s.copy_picture(ImageFormat::Png, b"shot");
+    s.write("What is ");
+    s.press("ctrl-v");
+    s.write("here?");
+    assert_eq!(sent(&mut s), "What is @/tmp/shot.png here?");
 }
 
 #[test]

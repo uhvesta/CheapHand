@@ -1,8 +1,9 @@
 //! The core driven with plain data, as the runtime and a user would.
 
-use cheaphand_protocol::{Decision, GoalState};
+use cheaphand_protocol::{Decision, GoalState, Way};
 
 use super::*;
+use crate::between::conversation_path;
 use crate::runtime::CantOpen;
 
 /// A session with the runtime played by the test.
@@ -358,6 +359,115 @@ fn autopilot_stops_at_a_blocker_its_limit_a_failure_and_the_user() {
 }
 
 #[test]
+fn a_turn_that_cant_be_written_down_ends_and_retry_goes_on() {
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.call_bash("c1", "ls");
+    p.event(
+        "session.error",
+        json!({"errorType": "persistence", "message": "Failed to append to JSONL file: No space left on device (os error 28)"}),
+    );
+    assert!(p.calls.iter().any(|c| c.method == "session.abort"));
+    p.tell(Command::Retry);
+    p.event("session.idle", json!({"aborted": true}));
+    assert!(p.events.contains(&Event::Idle { aborted: false }));
+    assert!(p.sent().contains("look before you do anything again"));
+
+    // It is told once only, and what is said meanwhile waits for the room.
+    p.event("session.idle", json!({}));
+    let dir = p.core.opts.home.join("gone");
+    let why = format!(
+        "Failed to persist session events: Failed to append to JSONL file {}/events.jsonl: No space left on device (os error 28)",
+        dir.display()
+    );
+    p.event(
+        "session.error",
+        json!({"errorType": "persistence", "message": why}),
+    );
+    p.say("more");
+    assert!(p.nothing_sent());
+    let full = p.last(|e| matches!(e, Event::Error { .. }));
+    assert!(matches!(full, Event::Error { text, .. } if text.contains("Nothing was sent")));
+    std::fs::create_dir(&dir).unwrap();
+    p.tell(Command::Retry);
+    assert_eq!(p.sent(), "more");
+}
+
+#[test]
+fn a_message_that_a_stop_overtook_goes_along_with_the_next_one() {
+    let mut p = Play::new(|_| {});
+    let stop = |p: &mut Play| {
+        p.tell(Command::Abort);
+        p.event("session.idle", json!({"aborted": true}));
+    };
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.say("in blue");
+    assert_eq!(p.sent(), "in blue");
+    stop(&mut p);
+    let note = p.last(|e| matches!(e, Event::Note { .. }));
+    assert!(matches!(note, Event::Note { text } if text.contains("goes along")));
+    p.say("and now");
+    assert_eq!(p.sent(), "in blue\n\nand now");
+    p.turn("in blue\n\nand now");
+    // One that the model has isn't told again.
+    p.say("faster");
+    p.sent();
+    p.turn("faster");
+    stop(&mut p);
+    p.say("next");
+    assert_eq!(p.sent(), "next");
+}
+
+#[test]
+fn a_session_whose_last_turn_was_cut_off_says_so_and_goes_on() {
+    let said = json!({"type": "user.message", "id": "u", "data": {"content": "go"}});
+    let bash = json!({"type": "assistant.message", "id": "a", "data": {"content": "", "toolRequests": [{"toolCallId": "c", "name": "bash", "arguments": {}}]}});
+    let done = json!({"type": "assistant.message", "id": "b", "data": {"content": "done"}});
+    let stopped = json!({"type": "abort", "id": "x", "data": {}});
+    let resumed = |events: Value| {
+        let mut p = Play::new(|_| {});
+        let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+        core.ground = p.core.ground.clone();
+        p.core = core;
+        p.calls.clear();
+        p.events.clear();
+        p.act(|c, _, fx| c.start(fx));
+        opened(&mut p, "byok/m");
+        p.reply(|a| *a == Ask::History, json!({"events": events}));
+        p.reply(|a| matches!(a, Ask::Tools { .. }), json!({}));
+        p.reply(|a| matches!(a, Ask::Room { .. }), json!({}));
+        p
+    };
+    let cut = |p: &Play| {
+        let retry = |e: &Event| matches!(e, Event::Error { way, .. } if *way == Way::Retry);
+        p.events.iter().any(retry)
+    };
+    let mut p = resumed(json!([said, bash]));
+    assert!(cut(&p));
+    p.tell(Command::Retry);
+    assert!(p.sent().contains("look before you do anything again"));
+    assert!(cut(&resumed(json!([said]))));
+    let mut p = Play::new(|_| {});
+    let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+    core.ground = p.core.ground.clone();
+    p.core = core;
+    p.fx = Fx::default();
+    let kept = conversation_path(&p.core.opts.home, "s");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "## You").unwrap();
+    p.act(|c, _, fx| c.opened(Err(CantOpen::Runtime("it is corrupted".into())), fx));
+    let e = p.last(|e| matches!(e, Event::Error { .. }));
+    assert!(matches!(e, Event::Error { text, .. } if text.contains("conversation.md")));
+    for whole in [json!([said, bash, done]), json!([said, bash, stopped])] {
+        assert!(!cut(&resumed(whole)));
+    }
+}
+
+#[test]
 fn a_goal_is_checked_after_each_turn_until_it_is_met() {
     let mut p = Play::new(|_| {});
     p.tell(Command::Goal {
@@ -651,6 +761,9 @@ fn the_models_edit_of_its_context_goes_in_once_every_result_is_there() {
     p.call_bash("2", "ls");
     p.run_bash("1", "edit");
     p.run_bash("2", "ls");
+    p.sent();
+    p.say("and that");
+    p.sent();
     std::fs::write(
         p.core.context_path(),
         "{\"role\":\"user\",\"content\":\"just this\"}\n",
@@ -675,6 +788,8 @@ fn the_models_edit_of_its_context_goes_in_once_every_result_is_there() {
             .collect::<Vec<_>>(),
         ["new-0"]
     );
+    // The runtime dropped it with the step.
+    assert_eq!(p.sent(), "and that");
     // A message sent meanwhile isn't lost.
     p.event("assistant.turn_start", json!({}));
     p.run_bash("3", "ls");
