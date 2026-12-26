@@ -27,8 +27,8 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::plural;
 use cheaphand_core::{
-    Config, Env, SENDS, copy_foreign, delete_sessions, list_foreign, list_sessions, now_ms,
-    open_worktree, own_env, send_review,
+    Config, Env, SENDS, copy_foreign, delete_sessions, list_foreign, list_sessions, load_about,
+    now_ms, open_worktree, own_env, send_review,
 };
 use clap::{CommandFactory, Parser};
 
@@ -275,7 +275,11 @@ pub(crate) fn pick_session(h: &Here, t: &Task) -> Result<(String, PathBuf), Stop
     }
     let damaged = all.iter().find(|s| s.damaged.is_some());
     let damaged = damaged.map(|s| s.id.clone());
-    let latest = all.into_iter().find(|s| s.cwd == h.cwd);
+    // One that was moved to another machine goes on there.
+    let is_here = |id: &str| load_about(&h.config.home, id).went.is_none();
+    let latest = all
+        .into_iter()
+        .find(|s| s.cwd == h.cwd && (!t.go_on || is_here(&s.id)));
     match latest {
         Some(s) if t.go_on => Ok((s.id, h.cwd.clone())),
         None if t.go_on => Err(Stop::usage(format!(
