@@ -10,6 +10,7 @@ mod secrets;
 mod server;
 mod setup;
 mod show;
+mod todo;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -148,6 +149,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
             change: Some(SessionsChange::Remove { id, older }),
             ..
         }) => remove_sessions(&h, &id, older).await?,
+        Some(Verb::Todo { does, json }) => todo::run(&h, does, json).await?,
         Some(Verb::Mcp {
             change: Some(McpChange::Import),
         }) => plugin::import_servers(&h)?,

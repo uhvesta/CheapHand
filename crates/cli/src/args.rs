@@ -206,6 +206,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         all: bool,
     },
+    /// The list of work that agents go through, one item after the other
+    Todo {
+        #[command(subcommand)]
+        does: Option<TodoDoes>,
+        /// All there is to know about it, as JSON
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// The skills there are here, on and off
     #[command(alias = "skill")]
     Skills {
@@ -280,6 +288,50 @@ pub(crate) enum SessionsChange {
         /// All that weren't used for so many days, in every folder
         #[arg(long, value_name = "DAYS", conflicts_with = "id")]
         older: Option<u64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum TodoDoes {
+    /// Put something on it. An agent only begins it once it says when it is done
+    Add {
+        #[arg(required = true)]
+        title: Vec<String>,
+        /// How to see that it is done
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "",
+            hide_default_value = true
+        )]
+        done_when: String,
+        /// What else its agent has to know
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "",
+            hide_default_value = true
+        )]
+        notes: String,
+        /// The number of the item that it is a part of
+        #[arg(
+            long = "in",
+            value_name = "ID",
+            default_value_t = 0,
+            hide_default_value = true
+        )]
+        within: u64,
+        /// No agent begins it yet
+        #[arg(long)]
+        draft: bool,
+    },
+    /// Let agents work on it until it is paused, or only on the item of this number
+    Run { id: Option<u64> },
+    /// Stop after the step that each agent is at
+    Pause {
+        /// Stop at once
+        #[arg(long)]
+        now: bool,
     },
 }
 
