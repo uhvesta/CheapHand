@@ -1,10 +1,5 @@
-//! Whole windows, driven by plain events and keys, and compared with `screens.txt`. After a change
-//! that is meant, `UPDATE_SCREENS=1 cargo test -p cheaphand-tui` writes that file anew; read its
-//! diff before you commit it.
-
-use std::collections::BTreeMap;
-use std::fmt::Write;
-use std::sync::Mutex;
+//! Whole windows, driven by plain events and keys, and compared with `screens.txt`, which
+//! [`crate::kept`] writes anew after a change that is meant.
 
 use cheaphand_protocol::{
     AgentMode, AgentUse, Choice, ContextPart, Event, FileChange, GoalState, Happened, ModelInfo,
@@ -191,23 +186,7 @@ impl T {
     }
 
     fn rows(&mut self) -> Vec<String> {
-        let b = self.draw();
-        (0..self.size.1)
-            .map(|y| {
-                let mut row = String::new();
-                let mut skip = 0;
-                for x in 0..self.size.0 {
-                    let c = b[(x, y)].symbol();
-                    if skip > 0 {
-                        skip -= 1;
-                        continue;
-                    }
-                    skip = crate::line::width_of(c).saturating_sub(1);
-                    row.push_str(c);
-                }
-                row.trim_end().to_owned()
-            })
-            .collect()
+        crate::kept::rows(&self.draw())
     }
 
     fn row_with(&mut self, text: &str) -> u16 {
@@ -219,38 +198,8 @@ impl T {
     /// Compares the window with the one kept under this name.
     fn check(&mut self, name: &str) {
         let now = self.rows().join("\n");
-        let kept = screens();
-        if std::env::var_os("UPDATE_SCREENS").is_some() {
-            return update(name, &now);
-        }
-        let was = kept.get(name).map_or("", String::as_str);
-        assert!(
-            was == now,
-            "the window {name:?} is another one now.\n--- it was\n{was}\n--- it is\n{now}"
-        );
+        crate::kept::check("screens.txt", include_str!("screens.txt"), name, &now);
     }
-}
-
-const MARK: &str = "=== ";
-
-fn screens() -> BTreeMap<String, String> {
-    let all = include_str!("screens.txt");
-    let parts = all.split(MARK).filter_map(|p| p.split_once('\n'));
-    parts
-        .map(|(n, t)| (n.to_owned(), t.trim_end_matches('\n').to_owned()))
-        .collect()
-}
-
-fn update(name: &str, now: &str) {
-    static ALL: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
-    let mut held = ALL.lock().unwrap();
-    let all = held.get_or_insert_default();
-    all.insert(name.to_owned(), now.trim_end_matches('\n').to_owned());
-    let mut out = String::new();
-    for (n, t) in &*all {
-        let _ = writeln!(out, "{MARK}{n}\n{t}\n");
-    }
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/screens.txt"), out).unwrap();
 }
 
 fn bash(id: &str, args: &str) -> Event {

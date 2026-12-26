@@ -23,6 +23,11 @@ pub(crate) struct Screen {
     pub vim: Vim,
     /// What the user's own command says of the session.
     pub status: Option<String>,
+    /// How many things wait for the user in the inbox.
+    pub waiting: usize,
+    /// What a message there is for, of a chat in the todo tree. From such a one Esc goes back, also
+    /// while the model is at work.
+    pub hint: &'static str,
     drawn: Vec<Drawn>,
 
     /// Lines between the end of the transcript and the bottom of the window.
@@ -81,6 +86,8 @@ impl Screen {
             theme,
             vim: Vim::default(),
             status: None,
+            waiting: 0,
+            hint: "",
             drawn: Vec::new(),
             up: 0,
             top: 0,
@@ -520,6 +527,8 @@ impl Screen {
         match c.questions.first().map(|q| &q.subject) {
             Some(cheaphand_view::Subject::Permission { .. }) => "Or say what to do instead",
             Some(cheaphand_view::Subject::Question { .. }) => "Or answer in your own words",
+            None if !self.hint.is_empty() && !c.busy => self.hint,
+            None if !self.hint.is_empty() => "Steer it, Ctrl-Q to queue, or Ctrl-C to stop",
             None if c.busy => "Steer it, Ctrl-Q to queue, or Esc to stop",
             None => "Ask for something, or / for commands",
         }

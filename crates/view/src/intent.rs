@@ -148,6 +148,17 @@ impl Chat {
         c.open("");
         c
     }
+
+    /// The chat of another session, to look into it without leaving this one.
+    pub fn of_session(&self, session: &str) -> Self {
+        let env = self.env().clone();
+        let mut c = self.like(OpenSession {
+            env,
+            ..OpenSession::default()
+        });
+        c.open(session);
+        c
+    }
 }
 
 #[cfg(test)]

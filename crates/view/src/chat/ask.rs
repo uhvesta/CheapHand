@@ -516,6 +516,8 @@ impl Chat {
         let mut items: Vec<_> = all
             .iter()
             .filter(|s| s.id != self.session && s.about.standing != Standing::Archived)
+            // The todo tree has those that work on its items.
+            .filter(|s| s.item == 0)
             .map(item)
             .collect();
         let count = items.len();

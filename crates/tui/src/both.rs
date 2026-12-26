@@ -16,7 +16,7 @@ use crate::screen::Screen;
 use crate::theme::Theme;
 
 /// How wide a window has to be for two chats.
-const WIDE: u16 = 110;
+pub(crate) const WIDE: u16 = 110;
 
 /// Whose something is: the session's, or that of the chat beside it.
 pub(crate) type Who = Option<Side>;
@@ -471,7 +471,7 @@ fn intent_line(c: &Chat, width: usize) -> Option<Line> {
     Some(l)
 }
 
-fn put(buf: &mut Buffer, area: Rect, l: &Line, theme: &Theme) {
+pub(crate) fn put(buf: &mut Buffer, area: Rect, l: &Line, theme: &Theme) {
     let mut x = area.x;
     for s in &l.spans {
         let left = area.right().saturating_sub(x) as usize;
@@ -480,7 +480,7 @@ fn put(buf: &mut Buffer, area: Rect, l: &Line, theme: &Theme) {
 }
 
 /// Draws a chat as if this part of the window were all of it.
-fn within(s: &mut Screen, buf: &mut Buffer, area: Rect) -> Option<Position> {
+pub(crate) fn within(s: &mut Screen, buf: &mut Buffer, area: Rect) -> Option<Position> {
     if area == buf.area {
         return s.draw(buf);
     }

@@ -6,6 +6,8 @@ mod blocks;
 mod both;
 mod clipboard;
 mod editor;
+#[cfg(test)]
+mod kept;
 mod keys;
 mod line;
 mod machines;
@@ -19,6 +21,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod todo;
 mod vim;
 
 pub use app::{CantShow, Left, Start, run};
