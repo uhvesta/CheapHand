@@ -1,5 +1,6 @@
 //! The sessions, as a tree.
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -20,7 +21,7 @@ use crate::aside::Purpose;
 use crate::carry::Carrying;
 use crate::desk::{Action, Desk, Do, Linked};
 use crate::intents::{Deed, Shift};
-use crate::look::Look;
+use crate::look::{Look, SANS};
 use crate::machines::{Fleet, short};
 use crate::subs::{Of, Sub, Turn};
 use crate::tree::{At, Calls, Group, Node, Row, rows};
@@ -62,6 +63,7 @@ impl Render for Carried {
             .bg(self.1.raised)
             .border_1()
             .border_color(self.1.line)
+            .font_family(SANS)
             .text_size(px(13.))
             .text_color(self.1.text)
             .child(self.0.clone());
@@ -97,17 +99,17 @@ impl Shell {
         let c = &d.in_view().chat;
         d.subs(&c.session, &c.cwd, &[]).hash(&mut h);
         let now = h.finish();
-        if self.rows_of != now {
-            self.rows_of = now;
-            self.rows = Rc::new(rows(d, &self.held));
+        if self.rows_of == now {
+            return;
         }
+        self.rows_of = now;
+        self.rows = Rc::new(rows(d, &self.held));
         if !self.held.is_empty() {
             // What came meanwhile stays too, so that nothing moves away from under the mouse.
-            for at in self.rows.iter().filter_map(Row::at) {
-                if !self.held.contains(&at) {
-                    self.held.push(at);
-                }
-            }
+            let had: HashSet<&At> = self.held.iter().collect();
+            let new = self.rows.iter().filter_map(Row::at);
+            let new: Vec<At> = new.filter(|at| !had.contains(at)).collect();
+            self.held.extend(new);
         }
     }
 
@@ -121,7 +123,9 @@ impl Shell {
         self.keep_step(window, cx);
     }
 
-    pub(super) fn sidebar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // What a line opens over the window gives them back.
+        self.tree_shows = self.tree.is_focused(window) || self.asked.is_some();
         let l = self.look;
         let linked = self.store.with_state(|d| d.linked.clone());
         let n = self.rows.len();
@@ -150,7 +154,10 @@ impl Shell {
                 let key = e.keystroke.key.as_str();
                 let alt = m.alt && !(m.control || m.platform || m.shift);
                 let on = this.tree.is_focused(window);
-                if on && !m.modified() && this.tree_key(key, window, cx)
+                // The arrows go on while they are held. Anything else would be done to the next one.
+                let moves = matches!(key, "up" | "down" | "left" | "right");
+                if on && e.is_held && !moves && (alt || !m.modified())
+                    || on && !m.modified() && this.tree_key(key, window, cx)
                     || on && alt && this.shift_key(key, window, cx)
                 {
                     cx.stop_propagation();
@@ -553,6 +560,25 @@ impl Shell {
         self.tree.focus(window, cx);
     }
 
+    /// Goes from the box that filters the sessions to the first that fits, and with `opens` into it.
+    pub(super) fn leave_filter(
+        &mut self,
+        opens: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.rows.iter().position(|r| r.at().is_some()) else {
+            return;
+        };
+        if opens {
+            let row = self.rows[at].clone();
+            return self.pick(&row, window, cx);
+        }
+        self.put_keys(at);
+        self.tree.focus(window, cx);
+        cx.notify();
+    }
+
     /// The keys, when they come to the tree, begin at the session in view.
     pub(super) fn tree_at_front(&mut self, cx: &mut Context<Self>) {
         let first = || (0..self.rows.len()).find(|i| self.stop_at(*i).is_some());
@@ -577,14 +603,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let all = self.rows.clone();
+        let stops = |i: &usize| all[*i].at().is_some();
         let Some(at) = self.tree_row() else {
-            if matches!(key, "up" | "down") {
+            // It was archived, or moved to where it doesn't show. The keys go on from there.
+            let was = self.tree_was.filter(|_| self.tree_at.is_some());
+            let n = self.rows.len();
+            let to = match (key, was) {
+                ("down", Some(at)) => (at.min(n)..n).find(stops),
+                ("up", Some(at)) => (0..at.min(n)).rev().find(stops),
+                ("up" | "down", None) => None,
+                _ => return false,
+            };
+            if let Some(to) = to {
+                self.put_keys(to);
+                cx.notify();
+            } else {
                 self.on_tree(window, cx);
-                return self.tree_at.is_some();
             }
-            return false;
+            return self.tree_at.is_some();
         };
-        let stops = |i: &usize| self.stop_at(*i).is_some();
+        self.tree_was = Some(at);
         let row = self.rows[at].clone();
         let mut to = None;
         match key {
@@ -596,12 +635,15 @@ impl Shell {
                 let over = |i: &usize| stops(i) && self.rows[*i].depth() < row.depth();
                 to = (0..at).rev().find(over);
             }
-            "enter" => self.pick(&row, window, cx),
+            "enter" => {
+                self.enter_repeats();
+                self.pick(&row, window, cx);
+            }
             "escape" => self.write_on(window, cx),
             _ => {
                 return match &row {
                     Row::Session(n) => self.session_key(key, at, n, window, cx),
-                    Row::Sub(s) => self.sub_key(key, s, window, cx),
+                    Row::Sub(s) => self.sub_key(key, at, s, window, cx),
                     _ => false,
                 };
             }
@@ -689,14 +731,29 @@ impl Shell {
 
     /// A key on something that belongs to a session. All that can be done with it is to be through
     /// with it.
-    fn sub_key(&mut self, key: &str, s: &Sub, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn sub_key(
+        &mut self,
+        key: &str,
+        at: usize,
+        s: &Sub,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Of::Review(id) = s.of else { return false };
         if !matches!(key, "a" | "delete" | "backspace") {
             return false;
         }
+        // The next one takes the keys, and not the session, which the same key would archive.
+        let own =
+            |i: &usize| matches!(self.rows.get(*i), Some(Row::Sub(o)) if o.session == s.session);
+        let next = [Some(at + 1), at.checked_sub(1)].into_iter().flatten();
+        let next = next.into_iter().find(own);
         let done = dealt(&s.session, id, s.turn != Turn::Done);
+        if let Some(to) = next {
+            self.put_keys(to);
+        }
         self.send(done, window, cx);
-        self.tree_at_front(cx);
+        cx.notify();
         true
     }
 
@@ -844,7 +901,7 @@ impl Shell {
         over: bool,
     ) -> gpui::Stateful<gpui::Div> {
         let l = self.look;
-        let keys = self.tree_at.is_some() && self.tree_at == row.at();
+        let keys = self.tree_shows && self.tree_at.is_some() && self.tree_at == row.at();
         line.gap(px(6.))
             .when(keys, |e| e.border_1().border_color(l.accent))
             .cursor_pointer()
@@ -1023,10 +1080,13 @@ impl Shell {
             })
             .child(
                 self.hover_button(("under", at), "plus", front)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.send(under.clone(), window, cx);
-                        this.write_on(window, cx);
+                        // A double click makes one all the same.
+                        if e.click_count() < 2 {
+                            this.send(under.clone(), window, cx);
+                            this.write_on(window, cx);
+                        }
                     })),
             )
             .when(n.forked, |e| {

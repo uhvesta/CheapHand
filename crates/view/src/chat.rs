@@ -640,6 +640,12 @@ impl Chat {
         self.pull.is_some() || self.entries.iter().any(said)
     }
 
+    /// Whether the server has it on disk, so that it can be opened again. One with an intent is
+    /// there from the moment it is made.
+    fn is_kept(&self) -> bool {
+        self.has_talk() || self.in_tree
+    }
+
     fn notify(&mut self, kind: NoticeKind, body: &str) {
         let when = self.setting("notify");
         if when == "off" || (when != "always" && self.focused == Some(true)) {
@@ -813,7 +819,7 @@ impl Chat {
 
     /// Takes the session up again on a new connection.
     pub fn reconnect(&mut self) {
-        let id = if self.has_talk() {
+        let id = if self.is_kept() {
             std::mem::take(&mut self.session)
         } else {
             String::new()
@@ -1110,7 +1116,7 @@ impl Chat {
         self.after.push(c);
         if !self.opens && !self.catches_up {
             // Tried again with each message, since what stood in the way may be dealt with.
-            let id = if self.has_talk() {
+            let id = if self.is_kept() {
                 self.session.clone()
             } else {
                 String::new()

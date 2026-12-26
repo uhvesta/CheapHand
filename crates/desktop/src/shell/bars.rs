@@ -66,7 +66,13 @@ impl Shell {
                 };
                 "Settings".to_owned()
             } else if d.archive.is_some() {
-                under = "Sessions that you put away. Nothing of them is deleted.".to_owned();
+                under = match c.flashed() {
+                    Some(t) => {
+                        color = l.text;
+                        t.to_owned()
+                    }
+                    None => "Sessions that you put away. Nothing of them is deleted.".to_owned(),
+                };
                 "Archive".to_owned()
             } else {
                 title
@@ -188,10 +194,7 @@ impl Shell {
                     let panel = self.split(window).1 || self.drawer == Some(Drawer::Panel);
                     let panel = self.button("panel", "panel-right", panel, cx, || Action::Panel);
                     buttons.push(panel.into_any_element());
-                    let mut under = self.crumbs(d, &i.id, cx);
-                    if let Some(t) = d.in_view().chat.flashed() {
-                        under = plain(t.to_owned());
-                    }
+                    let under = self.crumbs(d, &i.id, cx);
                     (title_of(i).to_owned(), under, buttons)
                 }
             })

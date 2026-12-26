@@ -11,7 +11,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use cheaphand_desktop::desk::Action;
-use cheaphand_protocol::{Event, SessionEntry};
+use cheaphand_protocol::{Event, Intent, Intents, SessionEntry};
 use scene::{HOUR, S, Scene, answer, end, file, session, start, usage, user};
 
 #[derive(Default)]
@@ -348,4 +348,92 @@ fn a_long_run_takes_no_more_and_more() {
     );
     let more = mb(at[2].saturating_sub(at[1]));
     assert!(more < 12., "{more:.1} MB for 200 turns");
+}
+
+/// So many sessions and intents, six levels deep, with the mouse over them.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "only a release build keeps the limits")]
+fn a_large_tree_of_intents() {
+    let mut r = Report::default();
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    let id = |i: usize| format!("{:08x}-{i}", i.wrapping_mul(2_654_435_761) as u32);
+    // Each family is a chain of six with some beside its ends.
+    let parent = |i: usize| match i % 10 {
+        0 => None,
+        n @ 1..=5 => Some(i - i % 10 + n - 1),
+        _ => Some(i - i % 10 + 4),
+    };
+    let mut all: Vec<SessionEntry> = (0..3000)
+        .map(|i| {
+            let title = format!("Session number {i}");
+            let mut e = session(&id(i), "work", &title, HOUR * i as u64);
+            e.about.parent = parent(i).map(id).unwrap_or_default();
+            e
+        })
+        .collect();
+    let intents = (0..500).map(|i| Intent {
+        id: id(i),
+        title: format!("Session number {i}"),
+        text: "Done when: it works".into(),
+        parent: parent(i).map(id).unwrap_or_default(),
+        draft: i % 3 == 0,
+        ..Intent::default()
+    });
+    let intents = Intents {
+        intents: intents.collect(),
+        at_once: 1,
+        ..Intents::default()
+    };
+    let from = Instant::now();
+    s.set_intents(intents, all.clone());
+    s.draw();
+    r.time(
+        "showing 3,000 sessions and 500 intents",
+        from.elapsed(),
+        200.,
+    );
+    r.each("a key", &mut s, 40, 16., |s, _| s.write("a"));
+    s.point(100., 400.);
+    r.each("a key, with the mouse there", &mut s, 40, 16., |s, _| {
+        s.write("a")
+    });
+    r.each("the mouse over it", &mut s, 40, 16., |s, i| {
+        s.point(100., 300. + 5. * i as f32)
+    });
+    r.each("a step of the wheel", &mut s, 40, 16., |s, _| {
+        s.scroll_at(100., 400., -3.)
+    });
+    r.each(
+        "a list that changed, with the mouse there",
+        &mut s,
+        10,
+        60.,
+        |s, i| {
+            all[7].title = format!("Another title {i}");
+            s.set_sessions(all.clone());
+        },
+    );
+    s.point(700., 400.);
+    s.press("ctrl-k");
+    r.each(
+        "a key in the box over the window",
+        &mut s,
+        9,
+        30.,
+        |s, i| s.write(&"number 29"[i..=i]),
+    );
+    s.press("escape");
+    for e in &mut all {
+        e.about.standing = cheaphand_protocol::Standing::Archived;
+    }
+    s.set_sessions(all);
+    s.send(Action::Archive);
+    r.each(
+        "a step of the wheel in the archive",
+        &mut s,
+        20,
+        16.,
+        |s, _| s.scroll(-3.),
+    );
+    r.over();
 }

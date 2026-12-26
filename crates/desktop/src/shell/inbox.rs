@@ -4,10 +4,13 @@
 use cheaphand_protocol::{IntentChange, Waiting, WhyKind};
 use cheaphand_text::plural;
 use cheaphand_view::intents::{IntentAsk, Mark, path_of, why_line};
+use cheaphand_view::plain_command;
 use gpui::base::text::{TextView, TextViewState};
 use gpui::base::{SelectableText, Textarea};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Window, actions, div, px};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, FontWeight, Window, actions, canvas, div, px,
+};
 
 use super::intents::mark;
 use super::panel::plus_minus;
@@ -54,11 +57,15 @@ const fn kind_of(w: &Waiting) -> &'static str {
 }
 
 fn title(w: &Waiting) -> String {
-    if w.title.is_empty() {
+    let title = if w.title.is_empty() {
         why_line(&w.why)
     } else {
         cheaphand_text::one_line(&w.title)
+    };
+    if w.why.kind == WhyKind::Permission {
+        return plain_command(&title).into_owned();
     }
+    title
 }
 
 impl Shell {
@@ -248,7 +255,11 @@ impl Shell {
                 .font_family(MONO)
                 .text_size(px(12.5))
                 .line_height(px(19.))
-                .child(SelectableText::new("entry-code", w.why.text.clone()))
+                .child(SelectableText::new(
+                    "entry-code",
+                    // As in a conversation: what the user allows has to be what runs.
+                    plain_command(&w.why.text).into_owned(),
+                ))
         } else {
             div().child(TextView::new(said))
         };
@@ -261,6 +272,14 @@ impl Shell {
                 .text_color(l.faint)
                 .child(plural(r.files as usize, "file"))
                 .child(plus_minus(r.add, r.del, &l))
+        });
+        // Nobody allows what they can't see without being told that there is more.
+        let more = is_code && self.plan.more;
+        let more = more.then(|| {
+            div()
+                .text_size(px(13.))
+                .text_color(l.warn)
+                .child("Scroll to see all of it")
         });
         div()
             .flex_1()
@@ -318,10 +337,26 @@ impl Shell {
                             .gap_2()
                             .children(self.entry_buttons(d, w, cx))
                             .child(div().flex_1())
+                            .children(more)
                             .children(foot),
                     ),
             )
+            .child(self.mind_more(cx))
             .into_any_element()
+    }
+
+    /// Looks whether there is more of the entry, once it is laid out.
+    fn mind_more(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (me, scroll) = (cx.weak_entity(), self.plan.scroll.clone());
+        let mind = move |_, _: &mut Window, cx: &mut App| {
+            let more = scroll.max_offset().y + scroll.offset().y > px(1.);
+            let _ = me.update(cx, |this, cx| {
+                if std::mem::replace(&mut this.plan.more, more) != more {
+                    cx.notify();
+                }
+            });
+        };
+        canvas(mind, |_, (), _, _| {}).absolute().size_0()
     }
 
     fn reply_box(&self) -> impl IntoElement + use<> {
@@ -354,8 +389,10 @@ impl Shell {
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(l.hover))
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                    this.answer_entry(&text, window, cx);
+                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    if e.click_count() < 2 {
+                        this.answer_entry(&text, window, cx);
+                    }
                 }))
                 .reach(&l)
                 .child(
@@ -449,8 +486,10 @@ impl Shell {
         };
         out.extend(word.map(|(word, main)| {
             self.push("entry-say", word, main)
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.say_it(window, cx);
+                .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                    if e.click_count() < 2 {
+                        this.say_it(window, cx);
+                    }
                 }))
                 .into_any_element()
         }));
@@ -490,7 +529,7 @@ impl Shell {
             })
         });
         if let Some(ask) = ask {
-            self.deed(Deed::Ask(ask), window, cx);
+            self.deed(Deed::Say(Box::new(Deed::Ask(ask))), window, cx);
             self.write_on(window, cx);
         }
     }
@@ -499,6 +538,7 @@ impl Shell {
     pub(super) fn inbox_key(
         &mut self,
         key: &str,
+        held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -511,7 +551,10 @@ impl Shell {
         };
         match key {
             "up" | "down" => self.deed(Deed::Step { back: key == "up" }, window, cx),
+            // Whatever it does was done when it was pressed.
+            _ if held => {}
             "enter" if w.why.kind == WhyKind::Review => {
+                self.enter_repeats();
                 self.deed(Deed::Review(Box::new(w)), window, cx);
             }
             "enter" if says => {
@@ -519,7 +562,10 @@ impl Shell {
                 let to = self.plan.reply.read(cx).focus_handle(cx);
                 to.focus(window, cx);
             }
-            "enter" => self.deed(Deed::Chatting(Box::new(w)), window, cx),
+            "enter" => {
+                self.enter_repeats();
+                self.deed(Deed::Chatting(Box::new(w)), window, cx);
+            }
             _ => {
                 let n = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
                 let choice = n.and_then(|n| w.why.choices.get(n));

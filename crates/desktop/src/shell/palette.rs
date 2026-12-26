@@ -2,7 +2,7 @@
 
 use gpui::base::Input;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window, div, px};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, ScrollEvent, Window, div, px};
 
 use super::side::{color_of, dot};
 use super::{Shell, icon};
@@ -11,9 +11,17 @@ use crate::desk::Action;
 
 const ROW: f32 = 34.;
 const SHOWN: usize = 9;
+/// What can be done with a session fits on it as a whole.
+const MOST: usize = 16;
+/// How high the window is without the lines.
+const BESIDE: f32 = 175.;
 
 impl Shell {
-    pub(super) fn palette(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
         let (palette, offers, why) =
@@ -27,9 +35,16 @@ impl Shell {
             why
         };
         // The one that is picked stays in view.
-        let from = (p.at + 1).saturating_sub(SHOWN);
-        let empty = offers.is_empty();
-        let lines = offers.into_iter().enumerate().skip(from).take(SHOWN);
+        let room = f32::from(window.viewport_size().height) - BESIDE;
+        let most = if p.purpose == Purpose::Row {
+            MOST
+        } else {
+            SHOWN
+        };
+        let shown = ((room / ROW) as usize).clamp(1, most);
+        let from = (p.at + 1).saturating_sub(shown);
+        let (empty, count) = (offers.is_empty(), offers.len());
+        let lines = offers.into_iter().enumerate().skip(from).take(shown);
         let lines = lines.map(|(i, o)| {
             let on = i == p.at;
             div()
@@ -83,6 +98,24 @@ impl Shell {
             .bg(l.ground)
             .shadow_2xl()
             .overflow_hidden()
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
+                let went = e.delta.pixel_delta(px(ROW)).y / px(ROW);
+                this.wheel = if this.wheel * went < 0. {
+                    went
+                } else {
+                    this.wheel + went
+                };
+                // It ends where the lines do.
+                while this.wheel.abs() >= 1. {
+                    let back = this.wheel > 0.;
+                    this.wheel -= this.wheel.signum();
+                    let at = this.store.with_state(|d| d.palette.as_ref().map(|p| p.at));
+                    let there = at.is_some_and(|at| if back { at > 0 } else { at + 1 < count });
+                    if there {
+                        this.send(Action::StepOffer { back }, window, cx);
+                    }
+                }
+            }))
             .child(
                 div()
                     .h(px(50.))

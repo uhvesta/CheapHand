@@ -23,6 +23,8 @@ pub(super) struct Boxes {
     /// The session whose intent is written, or empty.
     edits: String,
     entry: Option<Key>,
+    /// Answers that were begun and not given.
+    begun: Vec<(Key, String)>,
     inbox: bool,
     /// What the message box is for.
     hint: &'static str,
@@ -32,6 +34,8 @@ pub(super) struct Boxes {
     /// What has the keys on a page that has no box in use.
     pub focus: FocusHandle,
     pub scroll: gpui::ScrollHandle,
+    /// There is more of the entry below what shows.
+    pub more: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -58,12 +62,14 @@ impl Boxes {
             reply: text("Your answer", window, cx),
             edits: String::new(),
             entry: None,
+            begun: Vec::new(),
             inbox: false,
             hint: "",
             to_tree: 0,
             said: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: gpui::ScrollHandle::new(),
+            more: false,
             _subscriptions: subscriptions,
         }
     }
@@ -150,8 +156,14 @@ impl Shell {
         it: Deed,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let it = Deed::Say(Box::new(it));
         self.push(id, word, main)
-            .on_click(self.sends(move || Action::Intents(it.clone()), cx))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                // What a double click hits the second time is another button by then.
+                if e.click_count() < 2 {
+                    this.deed(it.clone(), window, cx);
+                }
+            }))
     }
 
     /// The same without what it does.
@@ -228,7 +240,11 @@ impl Shell {
             .text_color(l.accent)
             .cursor_pointer()
             .hover(gpui::Styled::underline)
-            .on_click(self.sends(move || Action::Intents(it.clone()), cx))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if e.click_count() < 2 {
+                    this.deed(it.clone(), window, cx);
+                }
+            }))
             .reach(&l)
             .child(icon(picture, 13.).text_color(l.accent))
             .child(word)
@@ -270,9 +286,11 @@ impl Shell {
             && self.plan.text.read(cx).value() != i.text
         {
             let text = i.text.clone();
-            self.plan
-                .text
-                .update(cx, |b, cx| b.set_value(text, window, cx));
+            self.plan.text.update(cx, |b, cx| {
+                let end = text.len();
+                b.set_value(text, window, cx);
+                b.set_selected_range(end..end, cx);
+            });
         }
         if turned && edits.is_some() {
             let to = self.plan.text.read(cx).focus_handle(cx);
@@ -286,11 +304,24 @@ impl Shell {
         }
         let entry = p.chosen().map(|c| Key::of(c.1));
         if self.plan.entry != entry {
-            self.plan.entry = entry;
+            let was = std::mem::replace(&mut self.plan.entry, entry);
             self.plan.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            // What was begun for another that still waits is there again with that one.
+            let words = self.plan.reply.read(cx).value().to_string();
+            if let Some(was) = was.filter(|_| !words.trim().is_empty()) {
+                self.plan.begun.push((was, words));
+            }
+            let waits = |k: &Key| p.all.inbox.iter().any(|w| Key::of(w) == *k);
+            self.plan.begun.retain(|b| waits(&b.0));
+            let here = |b: &(Key, String)| self.plan.entry.as_ref() == Some(&b.0);
+            let at = self.plan.begun.iter().position(here);
+            let words = at.map(|at| self.plan.begun.swap_remove(at).1);
+            let words = words.unwrap_or_default();
             let hint = p.chosen().map_or("", |c| super::inbox::hint(d, c.1));
             self.plan.reply.update(cx, |b, cx| {
-                b.set_value("", window, cx);
+                let end = words.len();
+                b.set_value(words, window, cx);
+                b.set_selected_range(end..end, cx);
                 b.set_placeholder(hint, window, cx);
             });
         }
@@ -339,14 +370,15 @@ impl Shell {
                     .text_size(px(12.))
                     .text_color(if on { l.on_accent } else { l.faint })
             };
-            let inbox = (waits > 0).then(|| {
+            // Once there are intents it stays, or the tree would go up and down under the mouse.
+            let inbox = (waits > 0 || used).then(|| {
                 line("inbox", on)
                     .cursor_pointer()
                     .on_click(self.sends(|| Action::Intents(Deed::Inbox), cx))
                     .reach_on(if on { l.on_accent } else { l.accent })
                     .child(icon("inbox", 15.).text_color(if on { l.on_accent } else { l.quiet }))
                     .child(div().flex_1().child("Inbox"))
-                    .child(quiet(on).child(waits.to_string()))
+                    .when(waits > 0, |e| e.child(quiet(on).child(waits.to_string())))
             });
             let run = all.run;
             let about = run_line(all);
@@ -480,7 +512,7 @@ impl Shell {
                 let plain = !e.keystroke.modifiers.modified();
                 if plain
                     && this.plan.focus.is_focused(window)
-                    && this.inbox_key(&e.keystroke.key, window, cx)
+                    && this.inbox_key(&e.keystroke.key, e.is_held, window, cx)
                 {
                     cx.stop_propagation();
                 }

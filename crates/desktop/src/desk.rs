@@ -2000,7 +2000,7 @@ impl Desking {
                 let asked = now.into_iter().map(|(talk, h, a)| self.send(talk, h, a));
                 let asked = Effect::merge(asked.collect::<Vec<_>>());
                 let intents = if host.is_empty() {
-                    self.get_intents()
+                    Effect::merge([self.save_words(d), self.get_intents()])
                 } else {
                     Effect::none()
                 };

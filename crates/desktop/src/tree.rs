@@ -324,10 +324,13 @@ pub fn rows(d: &Desk, held: &[At]) -> Vec<Row> {
     }
     tell_apart(d, &mut nodes);
     with_intents(d, &mut nodes);
+    let places: HashMap<&str, usize> = {
+        let all = held.iter().enumerate().rev();
+        all.map(|(i, h)| (h.session.as_str(), i)).collect()
+    };
     if !held.is_empty() {
-        let place = |n: &Node| held.iter().position(|h| h.session == n.session);
         // One that came meanwhile goes to the end, where it moves nothing.
-        nodes.sort_by_key(|n| place(&n.0).unwrap_or(usize::MAX));
+        nodes.sort_by_key(|n| places.get(n.0.session.as_str()).map_or(usize::MAX, |i| *i));
     }
     let mut out = Vec::new();
     let mut calls = Vec::new();
@@ -442,6 +445,11 @@ fn node(d: &Desk, s: Option<&SessionEntry>, t: Option<&Talk>) -> Node {
     let cwd = s.map_or_else(|| chat.map(|c| c.cwd.clone()), |s| Some(s.cwd.clone()));
     let session = session.unwrap_or_default();
     let title = one_line(title);
+    let title = if title.is_empty() {
+        d.no_title(&session).to_owned()
+    } else {
+        title
+    };
     // That it is a fork shows beside its title, which has no room to lose.
     let bare = title.rsplit_once(" (fork").map(|x| x.0.to_owned());
     let forked = bare.is_some() && s.is_some_and(|s| s.how == "fork");
@@ -501,8 +509,13 @@ fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, held: &[At], out: &mut Vec<Row>
         HashMap::new()
     } else {
         let mut up = parents(&d.sessions);
+        // One that isn't saved yet stands where it was begun, unless it was moved since.
         for t in d.talks.iter().filter(|t| !t.parent.is_empty()) {
-            up.entry(&t.chat.session).or_insert(&t.parent);
+            let id = t.chat.session.as_str();
+            let mut over = std::iter::successors(Some(t.parent.as_str()), |p| up.get(p).copied());
+            if d.about(id).parent.is_empty() && !over.any(|p| p == id) {
+                up.entry(id).or_insert(&t.parent);
+            }
         }
         up
     };
@@ -527,7 +540,8 @@ fn sessions(d: &Desk, nodes: Vec<(Node, usize)>, held: &[At], out: &mut Vec<Row>
     let subs = subs.map(|n| (n.session.as_str(), d.subs(&n.session, &n.cwd, held)));
     // Those that are through stand in one line behind the others.
     let mut through_with: HashMap<&str, bool> = HashMap::new();
-    let aside = |n: &&Node| n.through && !n.front && !held.iter().any(|h| h.session == n.session);
+    let held: HashSet<&str> = held.iter().map(|h| h.session.as_str()).collect();
+    let aside = |n: &&Node| n.through && !n.front && !held.contains(n.session.as_str());
     if !flat {
         for (p, kids) in &mut under {
             let (done, rest): (Vec<_>, _) = kids.iter().copied().partition(aside);
