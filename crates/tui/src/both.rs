@@ -516,13 +516,13 @@ pub(crate) fn within(s: &mut Screen, buf: &mut Buffer, area: Rect) -> Option<Pos
     }
     let own = Rect::new(0, 0, area.width, area.height);
     let mut part = Buffer::filled(own, Cell::default());
-    let at = s.draw(&mut part)?;
+    let at = s.draw(&mut part);
     for y in 0..area.height {
         for x in 0..area.width {
             buf[(area.x + x, area.y + y)] = part[(x, y)].clone();
         }
     }
-    Some(Position {
+    at.map(|at| Position {
         x: area.x + at.x,
         y: area.y + at.y,
     })
@@ -583,6 +583,35 @@ mod tests {
         let cells = buf.content.chunks(width as usize);
         let row = |r: &[Cell]| r.iter().map(Cell::symbol).collect::<String>();
         cells.map(|r| row(r) + "\n").collect()
+    }
+
+    fn open() -> Both {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        b
+    }
+
+    #[test]
+    fn what_has_no_caret_shows_beside_another_pane_too() {
+        for beside in ["/pair", "/side"] {
+            let mut b = open();
+            write(&mut b, beside);
+            serve(&mut b);
+            let ask = Event::Permission {
+                id: "p".into(),
+                call: "c".into(),
+                tool: "bash".into(),
+                detail: "touch x".into(),
+                why: String::new(),
+                suggest: Vec::new(),
+                edits: false,
+            };
+            b.happened("main", ask.into());
+            let seen = window(&mut b, 120);
+            assert!(seen.contains("Run this command?"), "{beside}: {seen}");
+        }
     }
 
     #[test]
