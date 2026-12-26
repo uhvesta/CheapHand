@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Core, Fx, aside};
+use crate::between::ForItem;
 use crate::config::write_whole;
 use crate::store::session_dir;
 use crate::transcript::Item;
@@ -19,7 +20,7 @@ use crate::transcript::Item;
 const BEGIN: &str = "<intent>";
 const END: &str = "</intent>";
 const CLEARED: &str = "The user cleared their intent for this session: it no longer holds. What they asked for in messages does.";
-const ORIENTED: &str = "This is a chat beside";
+pub(super) const ORIENTED: &str = "This is a chat beside";
 
 /// How much of the end of the other conversation a chat beside it begins with, in bytes.
 const TAIL: usize = 2_000;
@@ -261,6 +262,9 @@ impl Core {
     }
 
     fn word_beside(&mut self, b: &Beside) -> Option<String> {
+        if self.opts.item == ForItem::Plan {
+            return self.word_of_item();
+        }
         let mut out = Vec::new();
         let at = said_path(&self.opts.home, &self.session);
         let said = fs::read_to_string(&at).unwrap_or_default();

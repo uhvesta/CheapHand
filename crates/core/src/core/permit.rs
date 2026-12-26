@@ -109,7 +109,7 @@ impl Core {
                     }
                 }
             }
-            Some(Doer::Agent | Doer::Ask) => {
+            Some(Doer::Agent | Doer::Ask | Doer::Item) => {
                 fx.permits.push((p.id, true, String::new()));
                 return;
             }

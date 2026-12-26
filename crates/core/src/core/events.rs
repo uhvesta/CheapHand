@@ -34,6 +34,25 @@ fn of_file(args: &Value) -> String {
     }
 }
 
+/// What an agent says of its item of the todo tree, in a line.
+fn of_item(args: &Value) -> String {
+    let title = |v: &Value| v.text("title").to_owned();
+    let list = |key| args.at(key).as_array().map_or(&[][..], Vec::as_slice);
+    let now = list("steps").iter().find(|s| s.text("state") == "doing");
+    let items: Vec<_> = list("items").iter().map(title).collect();
+    let parts = [
+        args.text("done").to_owned(),
+        now.map(|s| s.text("text").to_owned()).unwrap_or_default(),
+        title(args.at("later")),
+        args.text("link").to_owned(),
+        title(args),
+        args.text("outcome").to_owned(),
+        items.join(", "),
+    ];
+    let said = parts.into_iter().filter(|p| !p.is_empty());
+    said.collect::<Vec<_>>().join("; ")
+}
+
 fn tool_start(data: &Value) -> Event {
     let tool = data.text("toolName");
     let args = data.at("arguments");
@@ -45,6 +64,7 @@ fn tool_start(data: &Value) -> Event {
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
         "ask" => args.text("question").to_owned(),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
+        "todo" | "propose" if args.is_object() => of_item(args),
         _ if args.is_null() => String::new(),
         _ => args.to_string(),
     };
