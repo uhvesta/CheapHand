@@ -66,6 +66,7 @@ impl Planner {
         let i = self.tree.all.get(&r.id);
         match r.mark {
             Mark::NeedsYou if i.is_some_and(says_done) => ("says it's done".to_owned(), OK),
+            Mark::Draft if r.settle => ("next to settle".to_owned(), QUIET),
             Mark::Draft if r.needs => ("needs intent".to_owned(), QUIET),
             Mark::Working if !r.says.is_empty() => (small(&r.says), look),
             Mark::Ready if r.next => ("next".to_owned(), QUIET),
@@ -86,8 +87,8 @@ impl Planner {
             Mark::NeedsYou if !i.is_some_and(says_done) && !r.says.is_empty() => {
                 (r.says.clone(), WARN)
             }
-            Mark::Draft | Mark::Ready if !r.says.is_empty() && !r.needs => (small(&r.says), FAINT),
-            Mark::Draft | Mark::Done if !on && !r.needs => (String::new(), FAINT),
+            Mark::Draft | Mark::Ready if !r.says.is_empty() && !r.needs && !r.settle => (small(&r.says), FAINT),
+            Mark::Draft | Mark::Done if !on && !r.needs && !r.settle => (String::new(), FAINT),
             Mark::Ready if !on && !r.next => (String::new(), FAINT),
             Mark::Chat if !r.says.is_empty() => (r.says.clone(), FAINT),
             _ => {

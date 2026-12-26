@@ -1,17 +1,21 @@
-//! What an agent lays out under its session because its user asked for that: a tree of drafts. What is
-//! clear says what done means, and what isn't says what has to be found out first. What its user
-//! touched since stays as it is, unless they said otherwise.
+//! What an agent lays out under its session because its user asked for that: a tree of drafts, from
+//! the top down. What falls under one is only laid out once that says what done means and nothing in
+//! it is open, unless the user told the agent to go on by itself. What they touched since stays as it
+//! is, unless they said otherwise.
 
 use serde::{Deserialize, Serialize};
 
-use super::{Intent, Intents, NewIntent, Stage, title_line, words};
+use super::{Intent, Intents, NewIntent, Stage, Unsettled, title_line, words};
+
+/// How an agent names the session that it is in itself.
+const THIS: &str = "this";
 
 /// One of them as the agent gives it, with those under it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Laid {
-    /// The beginning of the id of one that is there already, or empty for a new one. What isn't given
-    /// of it stays.
+    /// The beginning of the id of one that is there already, or its title; `this` for the session
+    /// itself, or empty for a new one. What isn't given of it stays.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -25,6 +29,9 @@ pub struct Laid {
     /// The user agreed to a change of something that is theirs by now.
     #[serde(skip_serializing_if = "super::is_false")]
     pub agreed: bool,
+    /// The user told the agent to go on by itself here and in all under it.
+    #[serde(skip_serializing_if = "super::is_false")]
+    pub by_yourself: bool,
 }
 
 /// What was laid out at once, to take it back.
@@ -113,22 +120,54 @@ impl Intents {
         let mut not = Vec::new();
         self.name_whole(by, &mut list, &mut not);
         if !not.is_empty() {
-            return Err(format!("Nothing was laid out.\n{}", not.join("\n")));
+            return Err(format!("Nothing was laid out. {}", not.join("\n")));
         }
+        let mut t = self.clone();
         let mut lot = Lot::default();
         for l in &list {
-            self.lay_one(by, l, &mut new, now, &mut lot)?;
+            // What stands under the session itself is what this is all about.
+            t.lay_one(by, by, l, false, &mut new, now, &mut lot)
+                .map_err(|e| format!("Nothing was laid out. {e}"))?;
         }
-        self.settle(now);
+        t.settle(now);
+        *self = t;
         Ok(lot)
+    }
+
+    /// Whether there may be new ones under `id` yet, as an agent goes through a tree with its user.
+    fn may_split(&self, by: &str, id: &str, lot: &Lot) -> Result<(), String> {
+        const FIRST: &str = "Settle that with the user first, and then what falls under it. Only if they told you to go on by yourself, give it with \"by_yourself\": true.";
+        let Some(i) = self.get(id) else { return Ok(()) };
+        let title = format!("\"{}\"", i.title);
+        if lot.added.iter().any(|a| a == id) {
+            return Err(format!("{title} is new itself. {FIRST}"));
+        }
+        let what = match i.unsettled() {
+            None => return Ok(()),
+            Some(Unsettled::Done) if id == by => {
+                "The goal of this session isn't written down yet, with what done means. Its id is \"this\"."
+                    .to_owned()
+            }
+            Some(Unsettled::Done) => format!("{title} doesn't say yet what done means."),
+            Some(Unsettled::Open(open)) => {
+                let title = if id == by { "The goal of this session" } else { &title };
+                format!("{title} still has something open: {}.", open.trim_end_matches('.'))
+            }
+        };
+        Err(format!("{what} {FIRST}"))
     }
 
     /// Gives those that are there already their whole ids, and says what can't be done with them.
     fn name_whole(&self, by: &str, list: &mut [Laid], not: &mut Vec<String>) {
         let known = self.family(by);
         for l in list {
-            if !l.id.is_empty() {
-                let fits: Vec<_> = known[1..].iter().filter(|k| k.starts_with(&l.id)).collect();
+            if l.id == THIS {
+                by.clone_into(&mut l.id);
+                not.extend(self.get(by).and_then(|i| keeps_goal(i, l).err()));
+            } else if !l.id.is_empty() {
+                let named = |k: &&String| self.get(k).is_some_and(|i| i.title == l.id);
+                let fits = known[1..].iter().filter(|k| k.starts_with(&l.id) || named(k));
+                let fits: Vec<_> = fits.collect();
                 match (fits.as_slice(), fits.first().and_then(|id| self.of(id))) {
                     ([id], Some(i)) => {
                         l.id = (*id).clone();
@@ -170,15 +209,22 @@ impl Intents {
         Ok(())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "it calls itself with them")]
     fn lay_one(
         &mut self,
+        by: &str,
         parent: &str,
         l: &Laid,
+        alone: bool,
         new: &mut impl FnMut() -> String,
         now: u64,
         lot: &mut Lot,
     ) -> Result<(), String> {
+        let alone = alone || l.by_yourself;
         let id = if l.id.is_empty() {
+            if !alone {
+                self.may_split(by, parent, lot)?;
+            }
             let id = new();
             let n = NewIntent {
                 title: l.title.clone(),
@@ -205,16 +251,22 @@ impl Intents {
                 new(&mut i.title, title_line(&l.title));
                 new(&mut i.text, l.intent.trim().to_owned());
                 new(&mut i.open, l.open.trim().to_owned());
-                if *i != was || splits && !i.draft {
+                if l.id == by {
+                    if *i != was && std::mem::take(&mut i.plain) {
+                        (i.draft, i.made) = (true, now);
+                    }
+                } else if *i != was || splits && !i.draft {
                     // Its user says anew that it is ready.
                     i.draft = true;
+                }
+                if *i != was {
                     lot.changed.push((was, i.clone()));
                 }
             }
             l.id.clone()
         };
         for n in &l.under {
-            self.lay_one(&id, n, new, now, lot)?;
+            self.lay_one(by, &id, n, alone, new, now, lot)?;
         }
         Ok(())
     }
@@ -249,6 +301,7 @@ impl Intents {
 
     /// The tree under a session, as its agent reads it.
     pub fn words_under(&self, by: &str) -> String {
+        let next = self.to_settle();
         let one = |i: &Intent, deep: usize| {
             let indent = "  ".repeat(deep);
             let how = match i.stage {
@@ -257,6 +310,7 @@ impl Intents {
                 Stage::Working => "an agent is at it",
                 Stage::NeedsYou => "waits for the user",
                 Stage::Open if i.plain => "a chat without an intent",
+                Stage::Open if next.contains(&i.id.as_str()) => "draft, next to settle",
                 Stage::Open if i.needs_intent() => "draft, needs an intent",
                 Stage::Open if i.draft => "draft",
                 Stage::Open => "ready",
@@ -283,6 +337,19 @@ impl Intents {
     }
 }
 
+/// Whether the session itself takes what its agent wants of its intent.
+fn keeps_goal(i: &Intent, l: &Laid) -> Result<(), String> {
+    let new = |now: &str, new: &str| !new.trim().is_empty() && now != new.trim();
+    if i.is_over() {
+        return Err("What this session is for is done already.".to_owned());
+    }
+    // While it is a draft, it is worked out with the user in this very chat.
+    if !i.plain && !i.draft && !l.agreed && (new(&i.text, &l.intent) || new(&i.open, &l.open)) {
+        return Err("The user marked the intent of this session as ready. Tell them what you would change there, and once they agree give it again with \"agreed\": true.".to_owned());
+    }
+    Ok(())
+}
+
 /// As much of an id as an agent needs.
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
@@ -294,8 +361,8 @@ mod tests {
     use super::*;
 
     const SHOP: &str = r#"[
-        {"title": "Pay", "open": "Which provider?", "under": [{"title": "Look at two", "intent": "A table"}]},
-        {"title": "Imprint", "intent": "There is a page"}
+        {"title": "Pay", "open": "Which provider?", "by_yourself": true, "under": [{"title": "Look at two", "intent": "A table"}]},
+        {"title": "Imprint", "intent": "There is a page", "by_yourself": true}
     ]"#;
 
     fn read(text: &str) -> Vec<Laid> {
@@ -337,7 +404,7 @@ mod tests {
         assert_eq!(t.next(), None);
         assert_eq!(
             t.words_under("s"),
-            "- 2-id Pay (draft, needs an intent)\n  open: Which provider?\n  - 3-id Look at two (draft)\n    intent: A table\n- 4-id Imprint (draft)\n  intent: There is a page"
+            "- 2-id Pay (draft, next to settle)\n  open: Which provider?\n  - 3-id Look at two (draft)\n    intent: A table\n- 4-id Imprint (draft)\n  intent: There is a page"
         );
         let mut back = t.clone();
         assert_eq!(back.undo(&lot, 2).2, 0);
@@ -348,12 +415,69 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_grows_from_the_top_one_level_at_a_time() {
+        let mut t = session();
+        let no = |t: &mut Intents, text: &str, why: &str| {
+            let was = t.clone();
+            let e = lay(t, text).unwrap_err();
+            assert!(e.starts_with("Nothing was laid out. ") && e.contains(why), "{e}");
+            assert_eq!(*t, was, "nothing of it");
+        };
+        const PAY: &str = r#"[{"title": "Pay", "open": "Which bank?"}, {"title": "Imprint", "open": "Whose name?"}]"#;
+        no(&mut t, PAY, "The goal of this session isn't written down yet");
+        no(
+            &mut t,
+            r#"[{"id": "this", "intent": "What: A shop\nDone when: It sells\nOpen: To whom?"}, {"title": "Pay", "open": "x"}]"#,
+            "The goal of this session still has something open: To whom?.",
+        );
+        // The goal makes an intent of the session, which is a draft as any other.
+        let goal = r#"{"id": "this", "intent": "What: A shop\nDone when: It sells\nOpen: none"}"#;
+        let lot = lay(&mut t, goal).unwrap();
+        let s = t.of("s").unwrap();
+        assert!(s.draft && !s.plain);
+        assert_eq!(t.to_settle(), Vec::<&str>::new());
+        let mut back = t.clone();
+        back.undo(&lot, 2);
+        assert_eq!(back, session());
+
+        lay(&mut t, PAY).unwrap();
+        assert_eq!(t.to_settle(), ["2-id"]);
+        no(
+            &mut t,
+            r#"{"id": "2", "under": [{"title": "Look at two", "open": "x"}]}"#,
+            "\"Pay\" doesn't say yet what done means.",
+        );
+        no(
+            &mut t,
+            r#"{"title": "Ship", "open": "x", "under": [{"title": "Look at two", "open": "x"}]}"#,
+            "\"Ship\" is new itself.",
+        );
+        // Once it is settled the next one of its level comes before those under it.
+        lay(&mut t, r#"{"id": "Pay", "intent": "Done when: Cards work"}"#).unwrap();
+        assert_eq!(t.to_settle(), ["3-id"]);
+        lay(&mut t, r#"{"id": "2", "under": [{"title": "Look at two", "open": "x"}]}"#).unwrap();
+        assert_eq!(t.to_settle(), ["3-id"]);
+        change(&mut t, "3-id", IntentChange::Text { text: "A page".into() });
+        assert_eq!(t.to_settle(), ["4-id"]);
+        // What was said once for all holds for all under it.
+        let all = r#"{"id": "4", "by_yourself": true, "under": [{"title": "A", "open": "x", "under": [{"title": "B", "open": "x"}]}]}"#;
+        assert_eq!(lay(&mut t, all).unwrap().added.len(), 2);
+
+        // A goal that is ready is the user's.
+        change(&mut t, "s", IntentChange::Ready { under: false });
+        let other = r#"{"id": "this", "intent": "Done when: It sells more"}"#;
+        no(&mut t.clone(), other, "marked the intent of this session as ready");
+        lay(&mut t, r#"{"title": "Ship", "open": "Where to?"}"#).unwrap();
+        assert!(!t.get("s").unwrap().draft, "more under it changes nothing of it");
+    }
+
+    #[test]
     fn it_goes_on_with_what_is_there_and_leaves_what_is_the_users() {
         let mut t = session();
         lay(&mut t, SHOP).unwrap();
         let before = t.clone();
         let more =
-            r#"[{"id": "2", "intent": "Cards work"}, {"title": "Ship", "open": "Where to?"}]"#;
+            r#"[{"id": "2", "intent": "Cards work"}, {"title": "Ship", "open": "Where to?", "by_yourself": true}]"#;
         let lot = lay(&mut t, more).unwrap();
         assert_eq!((lot.added.len(), lot.changed.len()), (1, 1));
         assert!(!t.get("2-id").unwrap().needs_intent());

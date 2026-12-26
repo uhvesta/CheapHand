@@ -130,14 +130,13 @@ pub fn send_review(
     ))
 }
 
-/// Leaves what is to be laid out under the session in `to`. What comes back says it in a line.
+/// Leaves what is to be laid out under the session in `to`.
 ///
 /// # Errors
 /// Says to the agent what is wrong with it.
-pub fn send_tree(to: &Path, text: &str) -> Result<String, String> {
+pub fn send_tree(to: &Path, text: &str) -> Result<(), String> {
     Laid::read(text).map_err(|e| format!("{e} {LAID}"))?;
-    leave(to, TREES, text)?;
-    Ok("Laid out. What came of it is told to you next.".to_owned())
+    leave(to, TREES, text)
 }
 
 fn leave(to: &Path, kind: &str, text: &str) -> Result<(), String> {

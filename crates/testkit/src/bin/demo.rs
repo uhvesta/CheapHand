@@ -8,7 +8,7 @@ use std::io::stdin;
 use std::time::Duration;
 
 use cheaphand_testkit::{Forge, Say, Script, World, bash, call, says};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const CART: &str = "/// What the customer pays.\npub fn total(items: &[u32], coupon: u32) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon;\n    sum - coupon\n}\n";
 
@@ -48,16 +48,23 @@ fn helps(s: Say) -> Say {
     s.tokens(2_100).costs(45)
 }
 
-/// Lays a goal out as sessions under the one it is asked in.
-const LAY: &str = r#"cheaphand intents lay - <<'EOF'
+/// The goal of the session that codes for customers are laid out in, as its agent writes it down.
+const GOAL: &str = r#"cheaphand intents lay - <<'EOF'
+{"id": "this", "title": "Codes for customers", "intent": "What: Customers who bought once get a code by e-mail that takes 5 off their next order\nWhy: Few of them come back\nDone when: Somebody who paid has one mail with a code, and it takes 5 off one order within a year"}
+EOF"#;
+
+/// The first level under it.
+const LEVEL: &str = r#"cheaphand intents lay - <<'EOF'
 [
-  {"title": "Take a code at checkout", "intent": "What: A field for a code at checkout\nDone when: 20 with a code for 5 makes 15, and `test.sh` shows it"},
-  {"title": "Say when a code ran out", "intent": "What: Codes that end\nWhy: Old ones still take money off\nDone when: An old code takes nothing off, and the customer reads why"},
-  {"title": "Send codes by e-mail", "open": "Who gets one, and when? The shop sends no mail yet.", "under": [
-    {"title": "Pick who sends the mail", "open": "Is there an account with a provider?"}
-  ]}
+  {"title": "Take a code at checkout", "open": "A field for it. Can a code be used more than once?"},
+  {"title": "Say when a code ran out", "open": "It holds for a year. What does the customer read after that?"},
+  {"title": "Send codes by e-mail", "open": "The shop sends no mail yet. What sends it, and when?"}
 ]
 EOF"#;
+
+fn lays(list: &Value) -> Say {
+    bash(&format!("cheaphand intents lay - <<'EOF'\n{list:#}\nEOF"))
+}
 
 /// What a session with a draft comes to.
 const FOUND: &str = "That is all I need to know.\n\n```intent\nWhat: Each customer gets one code by e-mail\nWhy: They come back sooner with one\nDone when: A customer who paid has one mail with a code, and paying again sends no other\nFound: The shop knows the address since `src/coupon.rs`\n```";
@@ -93,10 +100,26 @@ fn script() -> Script {
     ])
     // The tree of intents: one that lays it out, one that is found out first, and those worked on.
     .when("lay out", [
-        talk(bash("cat src/coupon.rs")),
-        talk(bash(LAY)),
-        talk(says("Four pieces. Two are clear, and agents can begin with them once you mark them as ready. Who gets a code by e-mail has to be found out first, in the chats of those two.")),
-        talk(says("Is it for all customers, or only for new ones?")),
+        talk(bash("cat src/coupon.rs src/cart.rs")),
+        talk(says("The cart takes one coupon off, as a number that somebody typed in. Nothing knows of codes or customers yet, and the shop sends no mail.\n\nFirst the goal, before I break anything up. **Who should get a code**: everybody, or only customers who bought something?")),
+        talk(says("Then I'd write the goal down like this:\n\n- **What:** Customers who bought once get a code by e-mail that takes 5 off their next order\n- **Why:** Few of them come back\n- **Done when:** Somebody who paid has one mail with a code, and it takes 5 off one order within a year\n\nIs that it?")),
+        talk(bash(GOAL)),
+        talk(says("The goal is written down. It falls into three, in this order:\n\n1. **Take a code at checkout:** a field for it, and what it takes off\n2. **Say when a code ran out:** they hold for a year\n3. **Send codes by e-mail:** one to each who paid\n\nShould I make these drafts?")),
+        talk(bash(LEVEL)),
+        talk(says("Three drafts are there. **Take a code at checkout** is next. Can a code be used more than once?")),
+        talk(says("Then I'd write it down like this:\n\n- **What:** A field for a code at checkout\n- **Done when:** 20 with a code for 5 makes 15, the same code does nothing the second time, and `test.sh` shows both\n\nIs that it?")),
+        talk(lays(&json!({"id": "Take a code at checkout", "intent": "What: A field for a code at checkout\nDone when: 20 with a code for 5 makes 15, the same code does nothing the second time, and `test.sh` shows both\nFound: `src/cart.rs:4` takes the coupon off"}))),
+        talk(says("The first of three is settled, and one agent can do it. **Say when a code ran out** is next. What should the customer read then?")),
+        talk(lays(&json!([
+            {"id": "Say when a code ran out", "intent": "What: Codes that end after a year\nDone when: An older code takes nothing off, and the customer reads that it ran out"},
+            {"id": "Send codes by e-mail", "intent": "What: Each customer gets one code by e-mail once they paid\nDone when: One mail with a code for one paid order, and paying again sends no other"}
+        ]))),
+        talk(says("All three are settled. The first two are for one agent each. **Send codes by e-mail** is more than that, and falls into two:\n\n1. **Pick who sends the mail:** the shop has no provider yet\n2. **Write the mail:** what it says, and when it goes out\n\nShould I make these drafts under it?")),
+        talk(lays(&json!({"id": "Send codes by e-mail", "under": [
+            {"title": "Pick who sends the mail", "open": "Is there an account with a provider?"},
+            {"title": "Write the mail", "open": "What does it say?"}
+        ]}))),
+        talk(says("They are there. **Pick who sends the mail** is next. Is there an account with a provider already?")),
     ])
     .when("Title: Say when a code ran out", [
         talk(steps(0)),

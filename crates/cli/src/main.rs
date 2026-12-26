@@ -29,7 +29,7 @@ use cheaphand_core::text::plural;
 use cheaphand_core::{
     Config, Env, FROM_PAST, LOOKS_FOR, Look, SENDS, ask_away, copy_foreign, delete_sessions,
     is_agents_own, list_foreign, list_sessions, load_about, now_ms, open_worktree, own_env,
-    send_review, send_tree, with_handed, working_for,
+    send_review, with_handed, working_for,
 };
 use clap::{CommandFactory, Parser};
 
@@ -154,7 +154,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
                 )
             })?;
             let text = std::io::read_to_string(std::io::stdin())?;
-            put!("{}", send_tree(to.as_ref(), &text).map_err(Stop::usage)?);
+            put!("{}", intents::lay(to.as_ref(), &text).await?);
             return Ok(ExitCode::SUCCESS);
         }
         Some(Verb::Review { title, body, base }) => {

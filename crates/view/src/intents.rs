@@ -266,6 +266,8 @@ pub struct Row {
     pub next: bool,
     /// Nobody can say yet what done means.
     pub needs: bool,
+    /// It is the draft that is to be settled next in its tree.
+    pub settle: bool,
     /// Something in it hasn't been seen.
     pub unread: bool,
     pub says: String,
@@ -383,6 +385,7 @@ impl Tree {
     /// The lines that show.
     pub fn rows(&self) -> Vec<Row> {
         let next = self.all.next().map(|i| i.id.as_str());
+        let settle: HashSet<&str> = self.all.to_settle().into_iter().collect();
         let all = self.all.rows();
         // Looked up in one go, since there may be thousands.
         let shown = all.iter().filter(|(i, _)| !i.archived);
@@ -445,6 +448,7 @@ impl Tree {
                 open: holds.then_some(!folded),
                 next: next == Some(id),
                 needs: i.needs_intent(),
+                settle: settle.contains(id),
                 unread: s.is_some_and(|s| s.about.unread > 0),
                 says: self.says(i, count, held.get(i.parent.as_str()).copied()),
                 through: 0,
@@ -524,6 +528,7 @@ fn through_row(id: &str, deep: usize, n: usize) -> Row {
         open: None,
         next: false,
         needs: false,
+        settle: false,
         unread: false,
         says: String::new(),
         through: n,

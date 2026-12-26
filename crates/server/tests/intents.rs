@@ -319,8 +319,8 @@ fn lay(what: &Value) -> Say {
 #[tokio::test]
 async fn a_session_lays_out_a_goal_under_itself_and_takes_it_back() {
     let goal = json!([
-        {"title": "Pay", "open": "Which bank?", "under": [{"title": "Look at two", "intent": "A table of both"}]},
-        {"title": "Imprint", "intent": "There is a page"},
+        {"title": "Pay", "by_yourself": true, "open": "Which bank?", "under": [{"title": "Look at two", "intent": "A table of both"}]},
+        {"title": "Imprint", "by_yourself": true, "intent": "There is a page"},
     ]);
     let w = world!(
         Script::new([
@@ -374,7 +374,7 @@ async fn a_session_lays_out_a_goal_under_itself_and_takes_it_back() {
     );
     // It also heard what came of its own, with their ids.
     assert!(
-        told.contains("It is laid out") && told.contains(&pay.id[..8]),
+        told.contains("What stands under this session now") && told.contains(&pay.id[..8]),
         "{told}"
     );
 
@@ -391,12 +391,64 @@ async fn a_session_lays_out_a_goal_under_itself_and_takes_it_back() {
 }
 
 #[tokio::test]
+async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
+    let level = json!([{"title": "Pay", "open": "Which bank?"}, {"title": "Imprint", "open": "Whose name?"}]);
+    let goal = json!({"id": "this", "intent": "What: A shop\nDone when: It sells"});
+    let w = world!(Script::new([
+        lay(&level),
+        says("First the goal."),
+        lay(&goal),
+        says("The goal is there."),
+        lay(&level),
+        says("Pay comes next."),
+        // It may be told only afterwards what came of a call, and says something to that.
+        says("I built it."),
+        says("I built it."),
+        says("I built it."),
+        says("I built it."),
+    ]));
+    serve(&w);
+    let mut f = front(&w.path("home")).await;
+    let s = f.client.open(&in_work(&w)).await.unwrap().session;
+    let heard = || w.model.asked().last().unwrap()["messages"].to_string();
+    f.turn(&s, "Lay out the shop").await;
+    let told = heard();
+    assert!(told.contains("The goal of this session isn't written down yet"), "{told}");
+    assert_eq!(f.intents().await.intents.len(), 1);
+
+    // The goal is the intent of the session, and what its agent hears of it.
+    f.turn(&s, "Yes, that is the goal").await;
+    let t = f.until(|t| t.of(&s).is_some()).await;
+    let i = t.of(&s).unwrap();
+    assert!(i.draft && i.text.contains("It sells") && !i.laid);
+    assert!(heard().contains("The goal of this session is written down."));
+    let file = w.path(&format!("home/sessions/{s}/intent.md"));
+    f.turn(&s, "Those two").await;
+    let told = heard();
+    assert_eq!(told.matches("It is still a draft").count(), 1, "{told}");
+    let t = f.until(|t| t.intents.len() == 3).await;
+    let next = t.get(t.to_settle()[0]).unwrap();
+    assert_eq!(next.title, "Pay");
+    assert!(told.contains("Pay (draft, next to settle)"), "{told}");
+
+    // Without anything under it, it is done here, where the agent has no way to say that it is.
+    f.call("intents.undo", json!({"session": s})).await.unwrap();
+    f.change(&s, READY).await;
+    f.call("intents.start", json!({"session": s})).await.unwrap();
+    let t = f.until(|t| is(t, &s, Stage::NeedsYou)).await;
+    let why = t.of(&s).unwrap().why.clone().unwrap();
+    assert_eq!((why.kind, why.text.as_str()), (WhyKind::SaysDone, "I built it."));
+    assert!(file.exists());
+    f.client.stop(true).await.unwrap();
+}
+
+#[tokio::test]
 async fn what_the_user_had_to_do_with_stays_when_the_rest_is_taken_back() {
     let goal = json!([
-        {"title": "A", "intent": "a"},
-        {"title": "B", "intent": "b"},
-        {"title": "C", "intent": "c"},
-        {"title": "D", "intent": "d"}
+        {"title": "A", "by_yourself": true, "intent": "a"},
+        {"title": "B", "by_yourself": true, "intent": "b"},
+        {"title": "C", "by_yourself": true, "intent": "c"},
+        {"title": "D", "by_yourself": true, "intent": "d"}
     ]);
     let again = |id: &str| json!({"id": id, "intent": "else"});
     let w = world!(

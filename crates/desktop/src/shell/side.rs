@@ -1046,16 +1046,21 @@ impl Shell {
                         .child(SharedString::from(n.apart.clone())),
                 )
             })
-            .when(n.needs, |e| {
+            .when(n.needs || n.settle, |e| {
                 let (color, line) = if front {
                     (l.on_accent, l.on_accent.opacity(0.5))
                 } else {
-                    (l.quiet, l.line)
+                    let color = if n.settle { l.accent } else { l.quiet };
+                    (color, l.line)
                 };
                 // About what is left for the title beside the whole of it.
                 let fits = 13usize.saturating_sub(2 * n.depth.saturating_sub(1));
                 let whole = n.title.chars().count() <= fits;
-                let word = if whole { "Needs intent" } else { "Intent?" };
+                let word = match whole {
+                    _ if n.settle => "Next",
+                    true => "Needs intent",
+                    false => "Intent?",
+                };
                 // The button for a new one under it takes its place.
                 e.child(chip(word, color, line).group_hover("row", |s| s.invisible()))
             })

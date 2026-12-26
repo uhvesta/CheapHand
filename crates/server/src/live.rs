@@ -25,6 +25,9 @@ pub(crate) struct Live {
     pub handed: Option<Handed>,
     /// An agent made it.
     pub made: bool,
+    /// Its agent can say how far it is with an intent. One that got its intent since it was opened
+    /// can't.
+    pub reports: bool,
     /// When a turn began that its user asked for, until that is over.
     pub began: Option<u64>,
     /// Without it the session ends.
@@ -135,6 +138,7 @@ impl Live {
             bounds: Bounds::default(),
             handed: None,
             made: false,
+            reports: false,
             began: None,
             words,
             paired: false,
