@@ -276,20 +276,32 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      done: ${{ steps.publish.outputs.done }}
     steps:
       - uses: actions/download-artifact@v5
         with:
           name: release
           path: release
-      - env:
+      # GitHub lets no job tag a commit whose workflows aren't those of main now. The push that
+      # changed them has a release of its own, with all that is in this one.
+      - id: publish
+        env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$SHA...main" \
+            --jq '[.files[]? | select(.filename | startswith(".github/workflows/"))] | length')
+          if [ "$changed" -gt 0 ]; then
+            echo "::notice::The workflows have changed since, so the next release has this one's changes."
+            exit 0
+          fi
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "cheaphand $VERSION" --generate-notes
+          echo "done=true" >> "$GITHUB_OUTPUT"
   tap:
     needs: [version, gather, publish]
-    if: ${{ needs.version.outputs.publish == 'true' && !failure() && !cancelled() }}
+    if: ${{ needs.publish.outputs.done == 'true' && !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
