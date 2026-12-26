@@ -50,6 +50,10 @@ async fn session_of(
     named: &str,
     t: &Task,
 ) -> Result<(String, String), Stop> {
+    // A list of thousands is a megabyte, and a way there and back.
+    if t.resume.is_none() && !t.go_on && !named.is_empty() {
+        return Ok((String::new(), far.folder(named)));
+    }
     let all = c.sessions("").await?.sessions;
     if let Some(start) = &t.resume {
         let id = one_of(all.iter().map(|s| s.id.as_str()), start)?;

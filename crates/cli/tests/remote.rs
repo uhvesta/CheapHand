@@ -9,8 +9,8 @@ use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,8 @@ use tokio::sync::watch;
 struct Weather {
     speed: Arc<AtomicU64>,
     there: watch::Sender<bool>,
+    /// All that went over it.
+    went: Arc<Mutex<Vec<u8>>>,
 }
 
 async fn carry(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, w: Weather) {
@@ -36,6 +38,7 @@ async fn carry(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin
             if let Some(ms) = (n as u64 * 1000).checked_div(w.speed.load(Ordering::Relaxed)) {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
+            w.went.lock().unwrap().extend(&buf[..n]);
             if to.write_all(&buf[..n]).await.is_err() {
                 return;
             }
@@ -52,6 +55,7 @@ async fn wire(to: u16) -> (u16, Weather) {
     let w = Weather {
         speed: Arc::default(),
         there: watch::channel(true).0,
+        went: Arc::default(),
     };
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = l.local_addr().unwrap().port();
@@ -426,6 +430,8 @@ async fn through_a_port_of_ones_own() {
         .stderr(Stdio::null());
     let _server = Sshd(server.spawn().unwrap());
     let near = tempfile::tempdir().unwrap();
+    let (port, weather) = wire(port.parse().unwrap()).await;
+    let port = port.to_string();
     let open = |token: &str| {
         let mut c = Command::new(program());
         c.args([
@@ -451,6 +457,13 @@ async fn through_a_port_of_ones_own() {
     let mut t = open(&w.read("home/token"));
     t.sees("Hi there.");
     t.sees(&format!("on localhost:{port}"));
+    // The list of sessions, which can be a megabyte, isn't waited for where a folder is named.
+    let went = String::from_utf8_lossy(&weather.went.lock().unwrap()).into_owned();
+    let asked = |what: &str| went.find(&format!("\"method\":\"{what}\""));
+    assert!(
+        asked("session.open").is_some() && asked("session.list").is_none(),
+        "{went}"
+    );
 }
 
 /// The desktop app has the program beside it, where no PATH leads, and says to run it.
