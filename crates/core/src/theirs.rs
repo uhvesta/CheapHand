@@ -181,7 +181,10 @@ fn names_in_json(text: &str) -> Vec<String> {
         let quote = c == '"' || c == '\'';
         let end = if quote {
             past_text(rest)
-        } else if c.is_whitespace() || "{}[],:".contains(c) {
+        } else if c.is_whitespace() {
+            // All of it at once: what follows is looked at from here.
+            rest.len() - rest.trim_start().len()
+        } else if "{}[],:".contains(c) {
             c.len_utf8()
         } else {
             let ends = |c: char| c.is_whitespace() || "{}[],:".contains(c);
@@ -189,10 +192,12 @@ fn names_in_json(text: &str) -> Vec<String> {
         };
         let (word, after) = rest.split_at(end);
         rest = after;
-        if !after.trim_start().starts_with(':') || word == ":" || word.trim().is_empty() {
+        if c.is_whitespace() || "{}[],:".contains(c) || !after.trim_start().starts_with(':') {
             continue;
         }
-        let bare = if quote { word.trim_matches(c) } else { word };
+        // One quote at each end, for the name may have some of its own there.
+        let bare = word.strip_prefix(c).filter(|_| quote).unwrap_or(word);
+        let bare = bare.strip_suffix(c).filter(|_| quote).unwrap_or(bare);
         out.push(serde_json::from_str(&format!("\"{bare}\"")).unwrap_or_else(|_| bare.to_owned()));
     }
     out
@@ -224,9 +229,9 @@ pub(crate) fn strict(text: &str) -> String {
         let end = if c == '"' {
             past_text(rest)
         } else if rest.starts_with("//") {
-            rest.find('\n').unwrap_or(rest.len())
-        } else if rest.starts_with("/*") {
-            rest.find("*/").map_or(rest.len(), |at| at + 2)
+            rest.find(['\n', '\r']).unwrap_or(rest.len())
+        } else if let Some(said) = rest.strip_prefix("/*") {
+            said.find("*/").map_or(rest.len(), |at| at + 4)
         } else {
             c.len_utf8()
         };
@@ -382,5 +387,20 @@ mod tests {
         let bad = "{\"mcpServers\": {\"a b\" /* c */ : {\"command\": 'x:y'}, 'd': {}, e_1: {}, \"\\u0066\": oops";
         let want = ["mcpServers", "a b", "command", "d", "e_1", "f"];
         assert_eq!(names_in_json(&strict(bad)), want);
+        assert_eq!(names_in_json(r#"{"\"ab\"": 1}"#), ["\"ab\""]);
+        let v: Value =
+            serde_json::from_str(&strict("{\"a\": 1 // x\r, \"b\": 2 /*/ , */}")).unwrap();
+        assert_eq!(v, json!({"a": 1, "b": 2}));
+    }
+
+    #[test]
+    fn a_large_file_is_read_at_once() {
+        let blanks = " ".repeat(2_000_000);
+        let from = std::time::Instant::now();
+        assert_eq!(
+            names_in_json(&format!("{{{blanks}\"a\"{blanks}: 1}}")),
+            ["a"]
+        );
+        assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
     }
 }

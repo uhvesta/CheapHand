@@ -365,3 +365,52 @@ async fn no_hook_lifts_a_rule_of_the_users() {
     let not = said.filter(|m| m.to_string().contains("not run: ")).count();
     assert_eq!(not, held.len(), "{}", s.told());
 }
+
+/// A hook that answers `ask` has the user asked, whatever the rules let run, and what the command is
+/// stands in the question.
+#[tokio::test]
+async fn a_hook_can_have_the_user_asked() {
+    let mut w = world!(Script::new([
+        bash("touch a"),
+        bash("touch b"),
+        says("ok"),
+        bash("touch c"),
+        says("ok"),
+    ]));
+    w.set("allow", json!(["bash(touch:*)"]));
+    w.set("deny", json!(["bash(touch c:*)"]));
+    let ask = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "It looks odd."}});
+    let command = format!("cat > /dev/null; echo '{ask}'");
+    let hook = json!([{"hooks": [{"type": "command", "command": command}]}]);
+    let hooks = json!({"version": 1, "hooks": {"PreToolUse": hook}});
+    w.write("home/hooks/ask.json", &hooks.to_string());
+    let mut s = w.open().await;
+    s.say("go");
+    for (name, decision) in [("touch a", Decision::Once), ("touch b", Decision::Deny)] {
+        let asked = |e: &Event| matches!(e, Event::Permission { .. });
+        let Event::Permission {
+            id,
+            tool,
+            detail,
+            why,
+            ..
+        } = s.until(asked).await.event
+        else {
+            unreachable!()
+        };
+        assert_eq!((&*tool, &*detail), ("bash", name), "{why}");
+        assert!(why.contains("It looks odd."), "{why}");
+        s.tell(Command::Answer {
+            id,
+            decision,
+            feedback: String::new(),
+            rule: String::new(),
+            keep: Keep::Session,
+        });
+    }
+    s.idle().await;
+    assert!(w.path("work/a").exists() && !w.path("work/b").exists());
+    // What is forbidden is no question.
+    s.turn("again").await;
+    assert!(!w.path("work/c").exists(), "{}", s.told());
+}

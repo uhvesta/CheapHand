@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use cheaphand_core::{Config, Runtimes, Start, add_plugin, switch_server};
 use cheaphand_protocol::{
-    AgentMode, Command, Event, Filled, Happened, Keep, McpServer, Reaction, Verdict,
+    AgentMode, Command, Event, Filled, Happened, Keep, McpServer, Permissions, Reaction, Verdict,
 };
 use cheaphand_testkit::{Say, Script, Session, Web, World, bash, call, of_server, says};
 use serde_json::{Value, json};
@@ -996,12 +996,17 @@ async fn a_tool_that_a_server_got_since_it_started_can_be_called() {
 /// of the user's by the same name. It also reads files that aren't strictly JSON.
 #[tokio::test]
 async fn servers_that_are_set_up_in_copilot_cli_alone_never_start() {
-    let mut w = world!(Script::new([
-        says("ok"),
-        adds("sums"),
-        says("ok"),
-        says("ok")
-    ]));
+    let mut w = world!(
+        Script::new([
+            bash("make judged"),
+            says("ok"),
+            says("ok"),
+            adds("sums"),
+            says("ok"),
+            says("ok")
+        ])
+        .when("You decide whether a coding agent may run", [says("ALLOW")])
+    );
     let theirs = |f: &str| sums(&w, f, "4").to_string();
     let plugin = w.path("copilot/installed-plugins/m/p");
     w.write(
@@ -1033,6 +1038,17 @@ async fn servers_that_are_set_up_in_copilot_cli_alone_never_start() {
             "{all}"
         );
     }
+    // The second model of auto has a session of its own.
+    w.write("work/Makefile", "judged:\n\t@touch judged\n");
+    let mut s = w.open().await;
+    s.tell(Command::Permissions {
+        mode: Permissions::Auto,
+    });
+    s.turn("ls").await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    s.close().await;
+    assert!(w.path("work/judged").exists());
+    assert_eq!((starts(&w, "theirs"), starts(&w, "plugins")), (0, 0));
     let own = sums(&w, "own", "4");
     w.set("mcp_servers", json!({"sums": own}));
     let mut s = w.open().await;

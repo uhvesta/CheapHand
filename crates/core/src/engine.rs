@@ -1422,9 +1422,10 @@ impl Engine {
             };
             let model = tier_of(&model).0.to_owned();
             let (who, cwd) = (who.to_owned(), self.core.ground.cwd.clone());
+            let off = self.servers_of_copilot();
             tokio::spawn(async move {
                 let id = j.id.clone();
-                let (verdict, used) = judge(client, model, provider, j, &cwd).await;
+                let (verdict, used) = judge(client, model, provider, j, &cwd, off).await;
                 let _ = inbox.send(Inbox::Judged {
                     who,
                     id,

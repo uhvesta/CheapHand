@@ -90,6 +90,7 @@ pub(crate) async fn judge(
     provider: Option<NamedProviderConfig>,
     spec: JudgeSpec,
     cwd: &Path,
+    mcp_off: Vec<String>,
 ) -> (Result<Option<String>, String>, Vec<(String, Tally)>) {
     let id = Uuid::new_v4().to_string();
     let setup = SessionSetup {
@@ -98,6 +99,8 @@ pub(crate) async fn judge(
         system: JUDGE.to_owned(),
         model,
         provider,
+        // It has no use for any, and the runtime would start those of Copilot CLI.
+        mcp_off,
         ..SessionSetup::default()
     };
     // It has no tools, so nothing will ever be asked here.

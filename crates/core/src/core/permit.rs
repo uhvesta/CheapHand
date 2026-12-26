@@ -83,7 +83,11 @@ impl Core {
         if data.flag("resolvedByHook") {
             return;
         }
-        let r = data.at("permissionRequest");
+        let asked = data.at("permissionRequest");
+        // A hook answered that the user is to be asked. It says so in words of its own, and of our
+        // tools it has to be known what they would do.
+        let hooked = (asked.text("kind") == "hook").then(|| self.of_hook(asked));
+        let r = hooked.as_ref().unwrap_or(asked);
         let command = r.at("args").text("command").to_owned();
         self.weighed
             .push((r.text("toolCallId").to_owned(), command));
@@ -133,7 +137,9 @@ impl Core {
                 }
             }
             // Nor does this: the server's own tool is asked about when that is called.
-            Some(Doer::Agent | Doer::Ask | Doer::Progress | Doer::Servers(_) | Doer::Served(_)) => {
+            Some(Doer::Agent | Doer::Ask | Doer::Progress | Doer::Servers(_) | Doer::Served(_))
+                if hooked.is_none() =>
+            {
                 fx.permits.push((p.id, true, String::new()));
                 return;
             }
@@ -170,7 +176,32 @@ impl Core {
             }
             _ => {}
         }
-        self.weigh(p, fx);
+        if hooked.is_none() {
+            return self.weigh(p, fx);
+        }
+        // Whatever the rules let run, for the hook knows of a reason not to.
+        match self.judge(&p) {
+            Judgement::Refuse { why } => fx.permits.push((p.id, false, why)),
+            _ => {
+                let why = match asked.text("hookMessage") {
+                    "" => "A hook says to ask.".to_owned(),
+                    why => format!("A hook says to ask: {why}"),
+                };
+                self.put(p, why, Vec::new(), fx);
+            }
+        }
+    }
+
+    /// The question that a hook wants put, as the runtime asks about the tool itself.
+    fn of_hook(&self, asked: &Value) -> Value {
+        let mut r = asked.clone();
+        let args = asked.at("toolArgs");
+        let text = args.as_str().and_then(|t| serde_json::from_str(t).ok());
+        r["args"] = text.unwrap_or_else(|| args.clone());
+        if self.tools.doer(asked.text("toolName")).is_some() {
+            r["kind"] = "custom-tool".into();
+        }
+        r
     }
 
     /// Why a call isn't run after all. Where a hook has let it, nobody has judged it, and that says

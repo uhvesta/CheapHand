@@ -13,6 +13,7 @@ use crate::config::{Config, ConfigError, hold, make_home, read_object, write_who
 use crate::json::Json;
 use crate::place::Place;
 use crate::shell::{resolve, tracked};
+use crate::theirs::strict;
 
 /// The files that make commands run without a question, or run something themselves.
 const POWERS: [&str; 9] = [
@@ -174,7 +175,7 @@ fn each_named(root: &Path, at: &Path, out: &mut dyn FnMut(PathBuf)) {
         .filter(|f| f.extension().is_some_and(|e| e == "json"));
     for f in json.filter(|f| f.is_file()) {
         let text = fs::read_to_string(f).unwrap_or_default();
-        let all = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let all = serde_json::from_str(&strict(&text)).unwrap_or(Value::Null);
         scripts(root, &all, "", out);
     }
 }

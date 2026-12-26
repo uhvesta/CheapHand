@@ -117,7 +117,10 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
             program.display()
         );
         let mut c = Command::new("sh");
-        c.args(["-c", &line]).env_clear().envs(w.env());
+        c.args(["-c", &line])
+            .stdin(Stdio::null())
+            .env_clear()
+            .envs(w.env());
         let o = c.current_dir(w.path("work")).output().await.unwrap();
         let err = text(&o.stderr);
         assert!(
@@ -128,13 +131,19 @@ async fn a_reader_that_is_gone_and_odd_input_are_no_failure() {
     if cfg!(target_os = "linux") {
         let line = format!("{} config > /dev/full", program.display());
         let mut c = Command::new("sh");
-        c.args(["-c", &line]).env_clear().envs(w.env());
+        c.args(["-c", &line])
+            .stdin(Stdio::null())
+            .env_clear()
+            .envs(w.env());
         let o = c.current_dir(w.path("work")).output().await.unwrap();
         assert!(text(&o.stderr).contains("can't be written") && !o.status.success());
     }
     let line = format!("printf 'caf\\351' | {} -p -", program.display());
     let mut c = Command::new("sh");
-    c.args(["-c", &line]).env_clear().envs(w.env());
+    c.args(["-c", &line])
+        .stdin(Stdio::null())
+        .env_clear()
+        .envs(w.env());
     let o = c.current_dir(w.path("work")).output().await.unwrap();
     assert_eq!(text(&o.stdout), "Read.\n", "{}", text(&o.stderr));
 }
