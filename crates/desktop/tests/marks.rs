@@ -323,3 +323,12 @@ fn a_review_is_marked() {
         "total(items: &[u32], coupon: &Coupon) -> u32 {\n    let sum: u32 = items.iter().sum();\n    let sum = sum - coupon.worth;"
     );
 }
+
+#[test]
+fn what_is_pasted_after_marking_goes_to_the_message_box() {
+    let mut s = told();
+    s.clicks(300., 185., 2);
+    assert_eq!(copied(&mut s), "First");
+    s.press(with("v"));
+    assert_eq!(s.drafts().0, "First");
+}

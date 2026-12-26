@@ -30,7 +30,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cheaphand_view::{Body, Entry, Menu};
-use gpui::base::input::{InputEvent, InputState, SelectAll, TextareaState};
+use gpui::base::input::{InputEvent, InputState, Paste, SelectAll, TextareaState};
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
@@ -154,6 +154,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with!("shift-u"), MarkUnread, SHELL),
         KeyBinding::new("escape", Escape, SHELL),
         KeyBinding::new(with!("a"), SelectAll, SHELL),
+        KeyBinding::new(with!("v"), Paste, SHELL),
+        KeyBinding::new(with!("v"), gpui::NoAction {}, Some("Terminal")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-a", gpui::NoAction {}, Some("Terminal")),
         KeyBinding::new("escape", Escape, Some("Setting > Input")),
@@ -872,8 +874,7 @@ impl Shell {
         if !(here && (writes || moves) || marked && writes) || m.control || m.alt || m.platform {
             return;
         }
-        let there = |d: &Desk| d.page.is_none() && d.archive.is_none() && d.settings.is_none();
-        if self.store.with_state(there) {
+        if self.store.with_state(Self::has_message_box) {
             cx.stop_propagation();
             self.write_on(window, cx);
             let k = k.clone();
@@ -881,6 +882,22 @@ impl Shell {
                 window.dispatch_keystroke(k, cx);
             });
         }
+    }
+
+    /// The same for what is pasted.
+    fn on_stray_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.store.with_state(Self::has_message_box) {
+            self.write_on(window, cx);
+            window.defer(cx, |window, cx| {
+                window.dispatch_action(Box::new(Paste), cx);
+            });
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn has_message_box(d: &Desk) -> bool {
+        d.page.is_none() && d.archive.is_none() && d.settings.is_none()
     }
 
     /// Draws again after a moment, while something moves by itself.
@@ -1208,6 +1225,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_mark_all))
+            .on_action(cx.listener(Self::on_stray_paste))
             .on_action(cx.listener(Self::on_new_line))
             .on_action(cx.listener(Self::on_complete))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.on_escape(window, cx)))
