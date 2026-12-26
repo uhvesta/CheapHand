@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use cheaphand_core::{
-    Origin, drop_session, edit_session, load_about, load_session, now_ms, put_beside, save_about,
+    Origin, drop_session, edit_session, load_session, now_ms, put_beside, read_about, save_about,
     sessions_beside, write_session, write_whole,
 };
 use cheaphand_protocol::{AboutChange, Attachment, Intent, Intents, Stage, Standing, Step, Why};
@@ -130,7 +130,7 @@ pub(super) fn taken_over(home: &Path) -> Result<Kept, Wrong> {
             0 => from_chat(home, &i.chat),
             p => id(p),
         };
-        let mut about = load_about(home, &id(i.id));
+        let mut about = read_about(home, &id(i.id))?;
         about.parent = if parent.is_empty() {
             "-".to_owned()
         } else {
@@ -293,6 +293,8 @@ fn from_chat(home: &Path, chat: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use cheaphand_core::load_about;
 
     use super::*;
 

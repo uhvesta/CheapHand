@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
     HANDED, SessionInfo, list_sessions, load_about, load_session, losses, notes_path, now_ms,
-    save_about, sessions_beside, spaces_left,
+    read_about, save_about, sessions_beside, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -125,6 +125,12 @@ fn save(home: &Path, id: &str, a: &About) -> Result<(), RpcError> {
     save_about(home, id, a).map_err(wrong)
 }
 
+/// What is kept about it, for a change.
+fn kept(home: &Path, id: &str) -> Result<About, RpcError> {
+    let wrong = |e| RpcError::failed(format!("What is kept about it can't be read: {e}."));
+    read_about(home, id).map_err(wrong)
+}
+
 /// Makes one change. `live` says that the session is open, and so may not be saved yet.
 pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Result<About, RpcError> {
     let _held = hold();
@@ -154,7 +160,7 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
         }
         _ => {}
     }
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     a.apply(c, now_ms(), |s| t.title(s))
         .map_err(RpcError::bad)?;
     save(home, id, &a)?;
@@ -165,7 +171,9 @@ pub(crate) fn change(home: &Path, id: &str, live: bool, c: AboutChange) -> Resul
 /// read.
 pub(crate) fn unread(home: &Path, id: &str) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     if a.unread == 0 {
         (a.unread, a.turns) = (now_ms(), 0);
     }
@@ -176,7 +184,7 @@ pub(crate) fn unread(home: &Path, id: &str) {
 /// Takes in a change that the session's agent sent for review, and says which attachment it is.
 pub(crate) fn sent(home: &Path, id: &str, s: Sent, now: u64) -> Result<u64, RpcError> {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     let which = a.sent(s, now);
     save(home, id, &a)?;
     Ok(which)
@@ -205,7 +213,9 @@ pub(crate) fn in_review_base(home: &Path, session: &str) -> Vec<(String, u64)> {
 pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)>) -> bool {
     let all: Vec<_> = all.collect();
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     let is = |r: &Review| {
         let rb = r.rb.as_ref().map(|rb| rb.number);
         !r.done && { all.iter() }.any(|(n, at)| rb == Some(*n) && *at >= r.sent)
@@ -226,7 +236,9 @@ pub(crate) fn closed(home: &Path, id: &str, all: impl Iterator<Item = (u64, u64)
 /// that is news.
 pub(crate) fn answered(home: &Path, id: &str, which: u64) -> bool {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     let mut all = a.attachments.iter_mut().filter(|a| a.id == which);
     let Some(r) = all.find_map(|a| a.review.as_mut().filter(|r| (!r.new || r.told) && !r.done))
     else {
@@ -253,7 +265,9 @@ pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
 /// The user wrote in a session that an agent made. If it was put away it is back.
 pub(crate) fn wrote(home: &Path, id: &str) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     if a.wrote {
         return;
     }
@@ -290,7 +304,7 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
             continue;
         }
         for f in family {
-            let mut a = load_about(home, f);
+            let Ok(mut a) = kept(home, f) else { continue };
             let away = AboutChange::Stand {
                 standing: Standing::Archived,
             };
@@ -306,7 +320,9 @@ pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
 /// Its user has seen it. `true` if there was something unread.
 pub(crate) fn read(home: &Path, id: &str) -> bool {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return false;
+    };
     if a.unread == 0 && a.says.is_none() {
         return false;
     }
@@ -317,7 +333,9 @@ pub(crate) fn read(home: &Path, id: &str) -> bool {
 /// An agent that worked by itself came to an end there, and nobody saw it.
 pub(crate) fn says(home: &Path, id: &str, why: Why) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     a.says = Some(Box::new(why));
     // Without it the session only shows as unread.
     let _ = save_about(home, id, &a);
@@ -344,7 +362,9 @@ pub(crate) fn through(home: &Path, id: &str) {
 
 fn mark(home: &Path, id: &str, how: impl Fn(&str, &mut Review)) {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let Ok(mut a) = kept(home, id) else {
+        return;
+    };
     let mut new = false;
     let reviews = a.attachments.iter_mut();
     for (at, r) in reviews.filter_map(|a| Some((a.target.as_str(), a.review.as_mut()?))) {
@@ -397,7 +417,7 @@ pub(crate) fn archive(
         if is == on || !on && (when(a) != mine || a.went.is_some()) {
             continue;
         }
-        let mut a = a.clone();
+        let mut a = kept(home, s)?;
         let standing = if on { Standing::Archived } else { a.was };
         a.apply(AboutChange::Stand { standing }, now, |s| t.title(s))
             .map_err(RpcError::bad)?;
@@ -426,7 +446,7 @@ pub(crate) fn leave(home: &Path, parcel: &str, ids: &[String], to: &str) -> Resu
     let now = now_ms();
     // The one that was asked for is last: once it is gone, all are.
     for id in ids.iter().rev() {
-        let mut a = load_about(home, id);
+        let mut a = kept(home, id)?;
         let standing = Standing::Archived;
         a.apply(AboutChange::Stand { standing }, now, |_| String::new())
             .map_err(RpcError::bad)?;
@@ -444,13 +464,13 @@ pub(crate) fn leave(home: &Path, parcel: &str, ids: &[String], to: &str) -> Resu
 /// these are, and their parcel.
 pub(crate) fn come_back(home: &Path, id: &str) -> Result<(Vec<String>, String), RpcError> {
     let _held = hold();
-    let Some(w) = load_about(home, id).went else {
+    let Some(w) = kept(home, id)?.went else {
         return Err(RpcError::failed("The session didn't go anywhere."));
     };
     let mut out = Vec::new();
     let all = list_sessions(home).into_iter().chain(sessions_beside(home));
     for s in all {
-        let mut a = load_about(home, &s.id);
+        let mut a = kept(home, &s.id)?;
         if a.went.as_ref().is_none_or(|x| x.parcel != w.parcel) {
             continue;
         }
@@ -476,7 +496,7 @@ pub(crate) fn lost_with(home: &Path, ids: &[String], open: &[PathBuf]) -> Losses
 /// Writes down what a session's pull request is like.
 pub(crate) fn set_pull(home: &Path, id: &str, pull: &PullOf) -> Result<(), RpcError> {
     let _held = hold();
-    let mut a = load_about(home, id);
+    let mut a = kept(home, id)?;
     a.pull = Some(pull.clone());
     let about = format!("{} · {}", pull.state, pull.title);
     let url = pull.url();
@@ -501,5 +521,25 @@ pub(crate) fn say_everywhere(home: &Path, url: &str, about: &str) {
         if new {
             let _ = save_about(home, &s.id, &a);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cheaphand_core::{session_dir, write_session};
+
+    use super::*;
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let id = write_session(home, "One", Path::new("/w"), "").unwrap();
+        // A folder under its name is there and can't be read, for root too.
+        std::fs::create_dir(session_dir(home, &id).join("about.json")).unwrap();
+        let pin = AboutChange::Pin { on: true };
+        let e = change(home, &id, false, pin).unwrap_err();
+        assert!(e.message.contains("can't be read"), "{}", e.message);
+        assert!(!read(home, &id));
     }
 }

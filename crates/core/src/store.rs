@@ -212,18 +212,24 @@ impl<K: PartialEq, T: Clone> Known<K, T> {
         Self(LazyLock::new(Mutex::default))
     }
 
-    /// What is known of `path` as long as it has the same mark, or else what `read` gives.
-    pub fn get(&self, path: &Path, mark: Option<K>, read: impl FnOnce() -> T) -> T {
+    /// What is known of `path` as long as it has the same mark, or else what `read` gives. A read
+    /// that fails may do better the next time, so it isn't remembered.
+    pub fn get<E>(
+        &self,
+        path: &Path,
+        mark: Option<K>,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(mark) = mark else {
             return read();
         };
         if let Some((_, t)) = all().get(path).filter(|(m, _)| *m == mark) {
-            return t.clone();
+            return Ok(t.clone());
         }
-        let t = read();
+        let t = read()?;
         all().insert(path.to_owned(), (mark, t.clone()));
-        t
+        Ok(t)
     }
 
     /// Lets go of those that aren't `there` any more. There are `count` that are.
@@ -240,6 +246,7 @@ static ABOUTS: Known<Mark, About> = Known::new();
 
 /// Where a record that couldn't be read is put.
 const OLD: &str = "session.json.damaged";
+const OLD_ABOUT: &str = "about.json.damaged";
 
 /// Now, in milliseconds of Unix time.
 pub fn now_ms() -> u64 {
@@ -292,13 +299,14 @@ pub fn notes_path(home: &Path, id: &str) -> PathBuf {
     session_dir(home, id).join("notes.json")
 }
 
-/// Changes the record of a session that isn't open: an open one writes its own.
+/// Changes the record of a session that isn't open: an open one writes its own. One that can't be
+/// read now stays as it is.
 pub fn edit_session(
     home: &Path,
     id: &str,
     change: impl FnOnce(&mut SessionInfo),
 ) -> io::Result<()> {
-    let Some(mut s) = load_session(home, id) else {
+    let Some(mut s) = read_session(home, id)? else {
         return Ok(());
     };
     change(&mut s);
@@ -313,30 +321,51 @@ pub fn drop_session(home: &Path, id: &str) -> io::Result<()> {
     }
 }
 
+/// Whether an id is a name in the folder of the sessions, and never a way out of it.
+fn is_name(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['/', '\0']) && !id.starts_with('.')
+}
+
+fn record_of(home: &Path, id: &str) -> PathBuf {
+    session_dir(home, id).join("session.json")
+}
+
 pub fn load_session(home: &Path, id: &str) -> Option<SessionInfo> {
-    // An id is a name in that folder and never a way out of it.
-    if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
-        return None;
+    read_session(home, id).unwrap_or_else(|_| Some(unread(home, id)))
+}
+
+/// What is known of a session whose record can't be read now.
+fn unread(home: &Path, id: &str) -> SessionInfo {
+    SessionInfo {
+        id: id.to_owned(),
+        ..salvaged("", record_of(home, id))
     }
-    let path = session_dir(home, id).join("session.json");
-    let read = match fs::read(&path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        // It isn't saved yet, or is no session.
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return None;
-        }
-        Err(_) => String::new(),
+}
+
+/// The record of a session, if there is one. The error is one of reading it, which may pass.
+fn read_session(home: &Path, id: &str) -> io::Result<Option<SessionInfo>> {
+    if !is_name(id) {
+        return Ok(None);
+    }
+    let path = record_of(home, id);
+    // Without one it isn't saved yet, or is no session.
+    let Some(bytes) = read_if_there(&path)? else {
+        return Ok(None);
     };
+    let read = String::from_utf8_lossy(&bytes);
     let s = serde_json::from_str(&read).unwrap_or_else(|_| salvaged(&read, path));
-    Some(SessionInfo {
+    Ok(Some(SessionInfo {
         id: id.to_owned(),
         ..s
-    })
+    }))
+}
+
+fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match fs::read(path) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        read => read.map(Some),
+    }
 }
 
 /// What can still be read of a damaged record.
@@ -392,22 +421,36 @@ fn salvaged(text: &str, path: PathBuf) -> SessionInfo {
 pub(crate) const ABOUT: &str = "about.json";
 
 /// What its owner keeps about a session, in a file of its own: the session writes the other one.
+/// Whoever changes it takes [`read_about`].
 pub fn load_about(home: &Path, id: &str) -> About {
-    if id.is_empty() || id.contains(['/', '\0']) || id.starts_with('.') {
-        return About::default();
+    read_about(home, id).unwrap_or_default()
+}
+
+/// The same for a change to it, which would lose all that can't be read now.
+///
+/// # Errors
+/// If there is something and it can't be read. A damaged file isn't that: it is put aside when it is
+/// written anew.
+pub fn read_about(home: &Path, id: &str) -> io::Result<About> {
+    if !is_name(id) {
+        return Ok(About::default());
     }
     let path = session_dir(home, id).join(ABOUT);
     ABOUTS.get(&path, Mark::of(&path), || {
-        let text = fs::read_to_string(&path).ok();
-        let read = text.and_then(|t| serde_json::from_str(&t).ok());
-        read.unwrap_or_default()
+        let bytes = read_if_there(&path)?.unwrap_or_default();
+        Ok(serde_json::from_slice(&bytes).unwrap_or_default())
     })
 }
 
 pub fn save_about(home: &Path, id: &str, about: &About) -> io::Result<()> {
     let dir = session_dir(home, id);
     fs::create_dir_all(&dir)?;
-    write_whole(&dir.join(ABOUT), &serde_json::to_string(about)?)
+    let at = dir.join(ABOUT);
+    let damaged = |b: Vec<u8>| serde_json::from_slice::<About>(&b).is_err();
+    if read_if_there(&at)?.is_some_and(damaged) {
+        fs::rename(&at, dir.join(OLD_ABOUT))?;
+    }
+    write_whole(&at, &serde_json::to_string(about)?)
 }
 
 /// Every session, the latest first, without the chats beside them.
@@ -438,8 +481,9 @@ fn all_sessions(home: &Path) -> Vec<SessionInfo> {
     let ids = dirs.flatten().map(|e| e.file_name());
     let ids: HashSet<String> = ids.map(|n| n.to_string_lossy().into_owned()).collect();
     let read = |id: &String| {
-        let path = session_dir(home, id).join("session.json");
-        SESSIONS.get(&path, Mark::of(&path), || load_session(home, id))
+        let path = record_of(home, id);
+        let read = SESSIONS.get(&path, Mark::of(&path), || read_session(home, id));
+        read.unwrap_or_else(|_| Some(unread(home, id)))
     };
     let mut out: Vec<_> = ids.iter().filter_map(read).collect();
     let there = |p: &Path| {
@@ -600,7 +644,9 @@ mod tests {
             })
         };
         let known = Known::new();
-        let read = |mark, now| known.get(&at, mark, || now);
+        let failed = known.get(&at, mark(1), || Err::<u8, _>("no more files can be open"));
+        assert!(failed.is_err());
+        let read = |mark, now| known.get(&at, mark, || Ok::<_, ()>(now)).unwrap();
         assert_eq!((read(None, 1), read(mark(1), 2)), (1, 2));
         assert_eq!((read(mark(1), 3), read(mark(2), 4)), (2, 4));
         assert_eq!((read(mark(2), 5), read(None, 6)), (4, 6));
@@ -690,6 +736,25 @@ mod tests {
         save_session(t.path(), &load_session(t.path(), "s").unwrap()).unwrap();
         assert_eq!(load_session(t.path(), "s").unwrap().damaged, None);
         assert!(at.with_file_name(OLD).exists());
+    }
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_written_over() {
+        let t = tempfile::tempdir().unwrap();
+        // A folder under its name is there and can't be read, for root too.
+        let at = |name: &str| t.path().join("sessions/s").join(name);
+        fs::create_dir_all(at("session.json")).unwrap();
+        fs::create_dir_all(at(ABOUT)).unwrap();
+        assert!(edit_session(t.path(), "s", |s| s.title = "T".into()).is_err());
+        assert!(at("session.json").is_dir() && !at(OLD).exists());
+        assert!(load_session(t.path(), "s").unwrap().damaged.is_some());
+        assert!(read_about(t.path(), "s").is_err());
+        assert!(save_about(t.path(), "s", &About::default()).is_err());
+        assert!(read_about(t.path(), "none").is_ok());
+        fs::remove_dir(at(ABOUT)).unwrap();
+        fs::write(at(ABOUT), "{\"tags\":[").unwrap();
+        save_about(t.path(), "s", &read_about(t.path(), "s").unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(at(OLD_ABOUT)).unwrap(), "{\"tags\":[");
     }
 
     #[test]

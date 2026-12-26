@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
     Word, above_path, drop_empty_space, drop_session, edit_session, list_sessions, load_about,
-    load_session, make_named_space, now_ms, save_about, sends_of, space_of, take_trees,
+    load_session, make_named_space, now_ms, read_about, save_about, sends_of, space_of, take_trees,
     text::{first_line, plural},
     write_session,
 };
@@ -99,7 +99,7 @@ fn put_under(home: &Path, id: &str, parent: &str) -> std::io::Result<()> {
     let parent = if parent.is_empty() { "-" } else { parent };
     let about = About {
         parent: parent.to_owned(),
-        ..load_about(home, id)
+        ..read_about(home, id)?
     };
     save_about(home, id, &about)
 }
